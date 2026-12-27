@@ -16,13 +16,14 @@ use crate::app::window::native_modal_kit::{
     switch_row_wash,
 };
 use crate::app::window::settings_modal::tabs::remote::YOUR_COMPUTERS;
+use crate::app::window::{EASY_FALLBACK, easy_fallback_info};
 use ghostex_pair_route::mesh::{Access, Listed, NEW_MEMBER_ACCESS_ON};
 
 /// Everything about safety that the list itself doesn't say.
 const ABOUT: &[(&str, &str)] = &[
     (
         "Agent access",
-        "When it’s on for two computers, their agents can read, message and start chats on each other. It gives no direct access to files, terminal or screen.",
+        "When it’s on for two computers, their agents can read, message and start chats on each other. It gives no direct access to files, terminal or screen. Phones that use all your computers can use a computer only while it’s on there.",
     ),
     (
         "Removing a computer",
@@ -30,17 +31,20 @@ const ABOUT: &[(&str, &str)] = &[
     ),
     (
         "Who can change this",
-        "Any computer in your mesh can add or remove others. Each one needs Tailscale.",
+        "Any of your computers can connect or remove others.",
     ),
     (
-        "Hub",
-        "Passes encrypted traffic on when two computers can’t connect directly. It can’t read it.",
+        "Main computer",
+        "Passes encrypted traffic on when two computers can’t connect directly. It can’t read it. When it’s off, the others go on.",
     ),
     (
         "Older links",
-        "Links you approved before the mesh keep working until you turn Agent access off.",
+        "Links you approved one by one before keep working until you turn Agent access off.",
     ),
 ];
+
+/// What the switch under the list means while it is off.
+const EASY_IS_OFF: &str = "Your computers need Tailscale to reach each other";
 
 /// How a member reads under its name.
 fn status_line(member: &Listed, about: &Value, my_name: &str, added_by: &[String]) -> String {
@@ -100,6 +104,19 @@ fn removed_line(behind: &[String]) -> String {
         }
         few => format!("Removed · {} don’t know yet", names(few)),
     }
+}
+
+/// The pill beside the main computer's name.
+fn main_tag() -> gpui::Div {
+    div()
+        .flex_none()
+        .px(px(8.))
+        .py(px(2.))
+        .rounded_full()
+        .bg(titlebar_active_text_color().opacity(0.10))
+        .text_size(px(12.))
+        .text_color(quiet_ink())
+        .child("Main")
 }
 
 /// A warning: what happened, one line on what to do, and its button on the right edge.
@@ -211,28 +228,39 @@ impl GhostexGpuiApp {
         if status["wasRemoved"] == true {
             let ok = Operation::Local(json!({"action":"seenRemoval"}));
             out.push(warning(
-                "This computer was removed from your mesh",
+                "This computer was taken out of your computers",
                 "",
                 Some(self.mesh_press("OK", 2, Look::Secondary, ok, cx)),
             ));
         }
+        if let Some(phone) = shown.phones_that_left().first() {
+            let here = Operation::Local(json!({"action":"phoneHere","phone":"left"}));
+            out.push(warning(
+                ghostex_i18n::tr_args(
+                    "{name} is out, but its key is still here",
+                    &[("name", phone)],
+                ),
+                "It can still sign in over SSH until you delete the key.",
+                Some(self.mesh_press("Delete the key", 19, Look::Secondary, here, cx)),
+            ));
+        }
         if status["broken"] == true && status["mesh"].is_null() {
             out.push(warning(
-                "Your mesh can’t be read here",
-                "Agents are off. Start again, then add this computer from another one.",
+                "Your computers can’t be read here",
+                "Agents are off. Start again, then connect this computer from another one.",
                 Some(start_again(cx)),
             ));
             return out;
         }
         if shown.unreadable {
             out.push(warning(
-                "Your mesh can’t be verified here",
+                "Your computers can’t be verified here",
                 "Check it on another computer.",
                 None,
             ));
         } else if status["broken"] == true {
             out.push(warning(
-                "Your mesh can’t be saved",
+                "Your computers can’t be saved",
                 "Agents are off. Free up disk space.",
                 None,
             ));
@@ -241,11 +269,11 @@ impl GhostexGpuiApp {
             out.push(warning(
                 "Are these all your computers?",
                 if shown.knows_another() {
-                    "This mesh is not the one you had before."
+                    "These are not the ones you had before."
                 } else {
-                    "Another computer added this one."
+                    "Another computer connected this one."
                 },
-                Some(self.mesh_press("Yes, use this mesh", 3, Look::Secondary, mine, cx)),
+                Some(self.mesh_press("Yes, all mine", 3, Look::Secondary, mine, cx)),
             ));
         } else if let Some(problem) = shown
             .key_problem()
@@ -254,13 +282,13 @@ impl GhostexGpuiApp {
             log::debug!("this computer can't change the mesh: {problem}");
             out.push(warning(
                 "Ghostex can’t read its key here",
-                "Your mesh can’t be changed on this computer.",
+                "Your computers can’t be changed from here.",
                 None,
             ));
         } else if shown.mesh.is_some() && !shown.may_change() {
             out.push(warning(
-                "You can’t change your mesh here",
-                "Use another computer in it.",
+                "You can’t change your computers here",
+                "Use another one of them.",
                 None,
             ));
         }
@@ -269,7 +297,7 @@ impl GhostexGpuiApp {
         };
         if mesh.full() {
             out.push(warning(
-                "Your mesh is full",
+                "Too many changes over time",
                 "Agents are off. Start again on each computer.",
                 Some(start_again(cx)),
             ));
@@ -287,6 +315,15 @@ impl GhostexGpuiApp {
                 None,
             ));
         }
+        // Windows asks for an administrator before a phone gets in, or its key goes.
+        for (index, (phone, approval)) in shown.phones_that_wait().into_iter().enumerate() {
+            let here = Operation::Local(json!({"action":"phoneHere","phone":approval}));
+            out.push(warning(
+                ghostex_i18n::tr_args("{name} can’t use this computer yet", &[("name", &phone)]),
+                "Windows asks you first.",
+                Some(self.mesh_press("Let it in", 20 + index, Look::Secondary, here, cx)),
+            ));
+        }
         let hub = members.iter().find(|m| m.id == mesh.hub());
         if let (Some(hub), Some(me)) = (hub, shown.me())
             && hub.id != me.id
@@ -295,8 +332,11 @@ impl GhostexGpuiApp {
             && members.len() > 2
         {
             out.push(warning(
-                format!("The hub, {}, is offline", hub.member.end.name),
-                "Some computers may not connect.",
+                ghostex_i18n::tr_args(
+                    "{name}, your main computer, is offline",
+                    &[("name", &hub.member.end.name)],
+                ),
+                "Some of the others may not reach each other until it’s back.",
                 Some(self.mesh_press(
                     "Use this one",
                     4,
@@ -321,6 +361,7 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let (id, name) = (member.id.clone(), member.member.end.name.clone());
+        let main = members.len() > 1 && shown.mesh.as_ref().is_some_and(|m| m.hub() == id);
         let my_name = shown.me().map_or("", |m| m.member.end.name.as_str());
         let me = shown.me().is_some_and(|m| m.id == id);
         let server = member.member.end.server_id.as_str();
@@ -353,18 +394,6 @@ impl GhostexGpuiApp {
             rows.push(allow_again(&member.member.end.server_id));
         }
         if may_change {
-            if members.len() > 1 {
-                let hub = shown.mesh.as_ref().is_some_and(|m| m.hub() == id);
-                let who = id.clone();
-                rows.push(
-                    item("Use as hub", move |app, _, cx| {
-                        if !hub {
-                            app.mesh_action(Operation::Hub(who.clone()), cx)
-                        }
-                    })
-                    .checked(hub),
-                );
-            }
             if !rows.is_empty() {
                 rows.push(MenuRow::Line);
             }
@@ -372,9 +401,9 @@ impl GhostexGpuiApp {
             rows.push(
                 item(
                     if me {
-                        "Leave mesh…"
+                        "Take this computer out…"
                     } else {
-                        "Remove from mesh…"
+                        "Remove…"
                     },
                     move |app, window, cx| app.ask_about_mesh(Ask::Remove(who.clone()), window, cx),
                 )
@@ -383,7 +412,7 @@ impl GhostexGpuiApp {
         }
         let locked = !may_change || (member.off_by_itself && !me);
         let mut row = row_body(gpui::ElementId::Name(format!("mesh-member-{id}").into()));
-        if !locked {
+        if !locked && !c.air {
             let who = id.clone();
             row = Self::agent_switch_row(
                 row,
@@ -396,7 +425,11 @@ impl GhostexGpuiApp {
         row_frame()
             .child(
                 row.child(self.name_and_use(c, Some(server), &name, line, cx))
-                    .child(Self::agent_switch(on, locked))
+                    // Gx Air has one main computer: the one its settings page names.
+                    .when(!c.air, |row| {
+                        row.when(main, |row| row.child(main_tag()))
+                            .child(Self::agent_switch(on, locked))
+                    })
                     .child(self.dots_menu(
                         format!("member-{id}"),
                         format!("More for {name}"),
@@ -407,13 +440,49 @@ impl GhostexGpuiApp {
             .children(self.readings(c, Some(server)))
     }
 
+    /// "Fall back to Easy Connect" for all of them, under their list.
+    fn easy_row(&self, shown: &Shown, cx: &mut Context<Self>) -> gpui::Div {
+        let on = shown.easy_on();
+        let locked = !shown.may_change();
+        let mut row = row_body("mesh-easy");
+        if !locked {
+            row = Self::agent_switch_row(
+                row,
+                EASY_FALLBACK.into(),
+                on,
+                move |app, cx| app.mesh_action(Operation::Easy(!on), cx),
+                cx,
+            );
+        }
+        let title = h_flex()
+            .items_center()
+            .gap(px(4.))
+            .child(div().font_weight(FontWeight::MEDIUM).child(EASY_FALLBACK))
+            .child(easy_fallback_info(
+                &self.gpui_native_dialog_palette(),
+                "mesh-easy-info",
+            ));
+        row_frame().child(
+            row.child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(title)
+                    .when(!on, |text| text.child(muted(EASY_IS_OFF))),
+            )
+            .child(Self::agent_switch(on, locked))
+            // Where the rows above have their ⋯.
+            .child(self.dots_menu("easy", "", vec![], cx)),
+        )
+    }
+
     /// The menu rows that need a saved connection: the screen and the connections.
     fn saved_rows(&self, c: &Checks, machine: Option<&str>) -> Vec<MenuRow> {
         let Some(machine) = machine else {
             return vec![];
         };
         let mut rows = self.computer_menu(machine);
-        if computers(c).len() >= 2 {
+        if computers(c).len() >= 2 && !c.air {
             let id = machine.to_owned();
             rows.push(item("Connections…", move |app, _, cx| {
                 app.show_connections(&id, cx)
@@ -452,6 +521,7 @@ impl GhostexGpuiApp {
         let wanted = shown.map(Shown::wanted).unwrap_or_default();
         let broken =
             shown.is_some_and(|s| s.status["broken"] == true && s.status["mesh"].is_null());
+        let easy = shown.map(Shown::easy_pick).unwrap_or_default();
         let may_add = shown.is_some_and(Shown::may_change) && !broken;
         let behind: Vec<String> = members
             .iter()
@@ -462,19 +532,27 @@ impl GhostexGpuiApp {
             .map(|m| m.member.end.name.clone())
             .collect();
 
-        let about = shown
-            .map(|_| self.info_note("about-mesh", "About Agent access and your mesh", ABOUT, cx));
-        let mut card = v_flex()
+        let about = shown.map(|_| self.info_note("about-mesh", "About your computers", ABOUT, cx));
+        // One click changes it, and nobody is disconnected.
+        let hub = shown
+            .filter(|shown| members.len() > 1 && shown.may_change())
+            .and_then(|shown| Some(shown.mesh.as_ref()?.hub().to_owned()));
+        let frame = v_flex()
             .id("your-computers")
             .relative()
             .w_full()
             .flex_none()
-            .rounded(px(12.))
-            .border_1()
-            .border_color(titlebar_popup_menu_border_color())
-            .bg(card_fill())
             .px(px(20.))
-            .child(
+            .when(!c.air, |frame| {
+                frame
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(titlebar_popup_menu_border_color())
+            });
+        let mut card = if c.air {
+            frame
+        } else {
+            frame.bg(card_fill()).child(
                 h_flex()
                     .h(px(56.))
                     .items_center()
@@ -488,6 +566,13 @@ impl GhostexGpuiApp {
                     .child(
                         h_flex()
                             .items_center()
+                            .children(hub.map(|hub| {
+                                button("Change main computer", 9502, Look::Secondary, None)
+                                    .mr(px(16.))
+                                    .on_click(cx.listener(move |app, _, window, cx| {
+                                        app.ask_about_mesh(Ask::Main(hub.clone()), window, cx)
+                                    }))
+                            }))
                             // Its icon ends where the switches do.
                             .when(!members.is_empty(), |v| {
                                 v.mr(px(12. + 16. + ICON_INSET))
@@ -495,7 +580,8 @@ impl GhostexGpuiApp {
                             })
                             .children(about),
                     ),
-            );
+            )
+        };
         // While a dialog is open, what it has to say shows there.
         if !c.mesh.notice.is_empty() && self.mesh_question().is_none() {
             card = card.child(warning(c.mesh.notice.clone(), "", None));
@@ -537,6 +623,7 @@ impl GhostexGpuiApp {
             let old = report(c, &computer.id).is_some_and(|r| r["meshVersion"] != 1);
             let new = server.as_ref().filter(|_| !this).map(|server| Candidate {
                 server: server.clone(),
+                machine: computer.id.clone(),
                 name: computer.name.clone(),
                 target: self.link_pair_target(&computer.id).flatten(),
             });
@@ -552,8 +639,12 @@ impl GhostexGpuiApp {
             } else if let Some(block) = block {
                 rows = vec![];
                 if let Some(new) = new.filter(|_| may_add && !old) {
-                    rows.push(item("Add back to mesh…", move |app, window, cx| {
-                        app.ask_about_mesh(Ask::Add(new.clone(), NEW_MEMBER_ACCESS_ON), window, cx)
+                    rows.push(item("Add back…", move |app, window, cx| {
+                        app.ask_about_mesh(
+                            Ask::Add(new.clone(), NEW_MEMBER_ACCESS_ON, None, easy),
+                            window,
+                            cx,
+                        )
                     }));
                 }
                 rows.push(allow_again(server.as_deref().unwrap_or_default()));
@@ -574,12 +665,16 @@ impl GhostexGpuiApp {
                 super::computer_use::NEEDS_UPDATE.to_owned()
             } else {
                 add = new.filter(|_| may_add);
-                "Not in your mesh".to_owned()
+                "Not connected to your others".to_owned()
             };
             let right = match add {
-                Some(new) => button("Add to mesh", 9700 + seen.len(), Look::Primary, None)
+                Some(new) => button("Connect", 9700 + seen.len(), Look::Primary, None)
                     .on_click(cx.listener(move |app, _, window, cx| {
-                        app.ask_about_mesh(Ask::Add(new.clone(), NEW_MEMBER_ACCESS_ON), window, cx)
+                        app.ask_about_mesh(
+                            Ask::Add(new.clone(), NEW_MEMBER_ACCESS_ON, None, easy),
+                            window,
+                            cx,
+                        )
                     }))
                     .into_any_element(),
                 None => self.dots_menu(
@@ -635,6 +730,20 @@ impl GhostexGpuiApp {
                 card = card.child(gone(server, text(block, "name"), line, row, cx));
             }
         }
+        if let Some(shown) = shown.filter(|_| members.len() > 1 && !c.air) {
+            card = card.child(self.easy_row(shown, cx));
+        }
+        if c.air {
+            // The first row's line lies on the card's edge.
+            return div()
+                .w_full()
+                .flex_none()
+                .rounded(px(18.))
+                .border_1()
+                .border_color(titlebar_popup_menu_border_color())
+                .child(card.mt(px(-1.)))
+                .into_any_element();
+        }
         let (flashed, count) = c.search_flash;
         card.children((flashed == Some(YOUR_COMPUTERS)).then(|| controls::search_flash(count)))
             .into_any_element()
@@ -645,14 +754,14 @@ fn joins_line(old: bool) -> String {
     if old {
         super::computer_use::NEEDS_UPDATE.into()
     } else {
-        "Joins when it’s back".into()
+        "Comes in when it’s back".into()
     }
 }
 
 fn blocked_line(block: &Value, behind: &[String]) -> String {
     match block["why"].as_str() {
         Some("removed") => removed_line(behind),
-        Some("off") => "Left · agents stay off".into(),
+        Some("off") => "Taken out · agents stay off".into(),
         _ => "Off on this computer".into(),
     }
 }
@@ -669,7 +778,7 @@ fn allow_again(server: &str) -> MenuRow {
 
 fn dont_add(server: &str) -> MenuRow {
     let server = server.to_owned();
-    item("Don’t add", move |app, _, cx| {
+    item("Don’t connect", move |app, _, cx| {
         app.mesh_action(Operation::Forget(server.clone()), cx)
     })
 }

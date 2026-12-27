@@ -11,6 +11,9 @@
 //! - For a localhost port: HTTP and WebSocket reverse-proxying strictly to `127.0.0.1:<port>`,
 //!   ignoring visitor `Host` headers for routing and stripping spoofed forwarding headers.
 //! Both kinds enforce expiry and optional passcode cookies with brute-force lockout.
+//!
+//! CDXC:Sharing 2026-12-26 WHY:
+//! While a shared port has nothing to show, visitors get a "Back in a moment" page that opens the site by itself once it is back. That page can't cover the time the computer or gxserver is off: TLS ends here, so the relay holds no certificate for the address and can only cut the connection.
 
 use std::{
     collections::VecDeque,
@@ -41,7 +44,11 @@ use crate::{
     visual_pages::{submit_outside_answers, SHARED_PAGE_CONTENT_SECURITY_POLICY},
 };
 
+use super::port_program::PortGuard;
+
 const SHARE_COOKIE_NAME: &str = "__gx_share_auth";
+/// How often a waiting visitor's page looks again.
+const BACK_SOON_RETRY_SECS: &str = "10";
 const UNLOCK_PATH: &str = "/__gx_share/unlock";
 const ANSWERS_PATH: &str = "/__gx_share/answers";
 /// The body of a shared page's answers: the same 1 MiB as the user's own page, so long notes are
@@ -69,6 +76,8 @@ pub(crate) enum ShareProxyTarget {
     Port {
         port: u16,
         title: String,
+        /// Set on a link that came back after a restart (port_program.rs).
+        guard: Option<Arc<PortGuard>>,
     },
 }
 
@@ -264,7 +273,14 @@ async fn handle_request(state: Arc<ProxyState>, req: Request) -> Response<Body> 
             // Hard rule: every other path (including /api/*, /visual/*, etc.) returns 404.
             StatusCode::NOT_FOUND.into_response()
         }
-        ShareProxyTarget::Port { port, .. } => proxy_to_localhost_port(*port, req).await,
+        ShareProxyTarget::Port { port, guard, .. } => {
+            if let Some(guard) = guard {
+                if guard.problem().await.is_some() {
+                    return back_soon(req.headers());
+                }
+            }
+            proxy_to_localhost_port(*port, req).await
+        }
     }
 }
 
@@ -546,20 +562,12 @@ fn verify_passcode_locked(
 async fn proxy_to_localhost_port(target_port: u16, mut req: Request) -> Response<Body> {
     let target_addr = format!("127.0.0.1:{target_port}");
     let Ok(stream) = tokio::net::TcpStream::connect(&target_addr).await else {
-        return plain_or_json(
-            req.headers(),
-            StatusCode::BAD_GATEWAY,
-            "The local server on this port is not responding.",
-        );
+        return back_soon(req.headers());
     };
 
     let io = TokioIo::new(stream);
     let Ok((mut sender, conn)) = hyper::client::conn::http1::handshake(io).await else {
-        return plain_or_json(
-            req.headers(),
-            StatusCode::BAD_GATEWAY,
-            "Could not connect to the local server.",
-        );
+        return back_soon(req.headers());
     };
 
     let is_upgrade = req.headers().get(header::UPGRADE).is_some();
@@ -755,14 +763,48 @@ fn plain_or_json(headers: &HeaderMap, status: StatusCode, message: &str) -> Resp
     if wants_json(headers) {
         json_response(status, json!({ "ok": false, "error": message }))
     } else {
-        let escaped = html_escape(message);
         html_response(
             status,
-            format!(
-                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Ghostex Share</title><style>:root{{color-scheme:dark light;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif}}body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#131313;color:#e5e5e5;padding:24px}}@media(prefers-color-scheme:light){{body{{background:#f0f0f0;color:#18181b}}}}.card{{max-width:420px;width:100%;padding:24px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}}h1{{margin:0 0 8px;font-size:17px}}p{{margin:0;font-size:14px;opacity:.78;line-height:1.45}}</style></head><body><div class=\"card\"><h1>Shared link unavailable</h1><p>{escaped}</p></div></body></html>"
-            ),
+            message_page("Shared link unavailable", message, false),
         )
     }
+}
+
+/// What a visitor sees while the shared site is not there. It never says why: that is the user's
+/// to know (Settings > Share Links).
+fn back_soon(headers: &HeaderMap) -> Response<Body> {
+    let mut res = if wants_json(headers) {
+        json_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "ok": false, "error": "Back in a moment." }),
+        )
+    } else {
+        html_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            message_page(
+                "Back in a moment",
+                "What was shared here isn't running right now. This page opens it by itself once it is back.",
+                true,
+            ),
+        )
+    };
+    res.headers_mut().insert(
+        header::RETRY_AFTER,
+        HeaderValue::from_static(BACK_SOON_RETRY_SECS),
+    );
+    res
+}
+
+fn message_page(title: &str, message: &str, retries: bool) -> String {
+    let refresh = if retries {
+        format!("<meta http-equiv=\"refresh\" content=\"{BACK_SOON_RETRY_SECS}\">")
+    } else {
+        String::new()
+    };
+    let (title, escaped) = (html_escape(title), html_escape(message));
+    format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">{refresh}<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Ghostex Share</title><style>:root{{color-scheme:dark light;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif}}body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#131313;color:#e5e5e5;padding:24px}}@media(prefers-color-scheme:light){{body{{background:#f0f0f0;color:#18181b}}}}.card{{max-width:420px;width:100%;padding:24px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}}h1{{margin:0 0 8px;font-size:17px}}p{{margin:0;font-size:14px;opacity:.78;line-height:1.45}}</style></head><body><div class=\"card\"><h1>{title}</h1><p>{escaped}</p></div></body></html>"
+    )
 }
 
 fn passcode_gate_html(title: &str, error: Option<&str>) -> String {

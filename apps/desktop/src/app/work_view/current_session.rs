@@ -17,8 +17,8 @@
 use ghostex_gx_core::SessionKey;
 use serde_json::{Value, json};
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::runtime_state::*;
 
 impl GhostexGpuiApp {
     /// `{ projectId, sessionId, title, projectName, agentName, remote, machineName?, links }`, or

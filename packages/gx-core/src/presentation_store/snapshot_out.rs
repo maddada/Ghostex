@@ -24,6 +24,7 @@
 //! SEE-ALSO: apps/desktop/src/app/gx_store/remote_last_seen.rs (the only caller today),
 //! packages/gx-core/src/presentation_store/apply.rs (`seed_last_seen`, which reads one back in).
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::ops::Range;
@@ -1268,6 +1269,30 @@ impl MachinePresentation {
             chat_extensions: self.side_state().chat_extensions.clone(),
             icons_by_ref: None,
         })
+    }
+
+    /// The same snapshot for the copy kept on disk, with each project icon in it once.
+    ///
+    /// CDXC:StateSync 2026-12-26 WHY:
+    /// Worktrees share their repository's icon, so a computer with 565 of them stored the same 8
+    /// pictures 565 times: 5.5 of 7 MB. Its copy passed the 8 MiB bound, was refused from then
+    /// on, and an offline computer showed a list days old. `from_snapshot` puts them back.
+    pub fn to_storage_snapshot(&self) -> Option<PresentationSnapshot> {
+        let mut snapshot = self.to_snapshot()?;
+        let mut refs: HashMap<String, String> = HashMap::new();
+        for project in &mut snapshot.projects.rows {
+            let Some(icon) = project.discovered_icon_data_url.take() else {
+                continue;
+            };
+            let next = refs.len();
+            let icon_ref = refs.entry(icon).or_insert_with(|| format!("icon-{next}"));
+            project.discovered_icon_ref = Some(icon_ref.clone());
+        }
+        if !refs.is_empty() {
+            let icons = refs.into_iter().map(|(icon, icon_ref)| (icon_ref, icon));
+            snapshot.icons_by_ref = Some(icons.collect());
+        }
+        Some(snapshot)
     }
 }
 

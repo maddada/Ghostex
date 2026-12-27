@@ -16,14 +16,7 @@ impl CardDeck for NativeChatView {
     }
 
     fn cards_to_come(&self, _: &gpui::App) -> usize {
-        self.inbox_catch_up()["listView"]["sections"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|section| section["items"].as_array())
-            .flatten()
-            .filter(|item| item["state"] == "left")
-            .count()
+        self.inbox_catch_up()["toCome"].as_u64().unwrap_or(0) as usize
     }
 
     fn deck_list_width(&self) -> f32 {

@@ -1,6 +1,8 @@
 //! Linux remote credentials use the same system keyring backend as GPUI.
 
-use crate::app::helpers::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::prelude::*;
 
 const LABEL: &str = "Ghostex Remote";
 

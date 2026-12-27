@@ -141,6 +141,7 @@ impl NativeChatView {
                 match result {
                     Ok(handle) => {
                         chat.rewind_window.handle = Some(handle);
+                        cx.notify();
                         let weak = cx.weak_entity();
                         chat.rewind_window.subscription =
                             Some(cx.on_window_closed(move |cx, id| {

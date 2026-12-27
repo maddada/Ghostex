@@ -116,8 +116,12 @@ pub(super) fn idle_wait_report(
         }
         memory.idle_waits.insert(key.clone(), watch);
     }
+    let answered = memory
+        .turns
+        .get(&key)
+        .is_some_and(|turn| turn.answered_job_reminder);
     let watch = memory.idle_waits.get_mut(&key)?;
-    let due = watch.observe(session, thread, turn_open, now);
+    let due = watch.observe(session, thread, turn_open, answered, now);
     if let Some(progress) = watch.unsaved() {
         if coordinators::save_idle_progress(db, &thread.project_id, &thread.session_id, progress)
             .is_ok()

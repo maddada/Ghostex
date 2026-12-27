@@ -165,6 +165,7 @@ pub(crate) fn official_blocked_by(
 pub(crate) fn official_icon(id: &str) -> &'static str {
     match id {
         "github" | "gitActions" => "modals/settings/git-commit.svg",
+        "work" => "titlebar/layout-board-split.svg",
         "sentry" => "modals/settings/bug.svg",
         "figma" => icon::PALETTE,
         "vercel" => "modals/settings/cloud.svg",
@@ -211,8 +212,8 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "ghostexApps" => "titlebar/device-desktop.svg",
         "allAutomations" => "modals/settings/bolt.svg",
         "computerLoadWarnings" => "modals/settings/alert-triangle.svg",
-        "terminalShaders" => "modals/settings/sparkles.svg",
         "islands" => "titlebar/layout-columns.svg",
+        "gxAir" => "gbots/ghost.svg",
         "toolCallLines" => "titlebar/list-details.svg",
         _ => "modals/settings/world.svg",
     }
@@ -452,6 +453,14 @@ impl InstalledExtension {
     /// The sidebar extension draws a side panel view.
     pub(crate) fn declares_side_panel(&self) -> bool {
         self.manifest()["sidePanel"].is_object()
+    }
+
+    /// It is on and has a view, pop-up, terminal or side panel to open.
+    pub(crate) fn opens(&self) -> bool {
+        self.enabled()
+            && (self.is_terminal_pane()
+                || self.declares_side_panel()
+                || matches!(self.placement().as_str(), "view" | "popup" | "modal"))
     }
 
     /// The sidebar extension has its own sidebar mode.

@@ -1,19 +1,19 @@
-//! The "Autopilot did 3 things" card: what Autopilot did in this chat (gxserver's
-//! `autopilot.actions`, from its log) placed in the transcript by time, one card for each run of
-//! actions with no transcript row between them. Folded it is one line: the action's own sentence
-//! when there is one ("Autopilot approved rm -rf build/"), else "Autopilot did 3 things", with the
-//! time. Open, it has a row each: what was asked, the answer and why, a plane for what it did and
-//! a block for what it declined or left for the user; then "Turn off for this chat" and "Open
-//! Autopilot log".
+//! What Autopilot did in this chat (gxserver's `autopilot.actions`, from its log), placed in the
+//! transcript by time, one card for each run of actions with no transcript row between them. The
+//! card is a title with the time and one line under it: for one action what it did and why
+//! ("Autopilot sent "carry on"" / "It stopped mid-task."), for several how many and what each did.
+//! Only a run of several opens, to a row each with its own time. autopilot_words.rs has the words.
 //!
-//! CDXC:Autopilot 2026-12-05 DECISION:
-//! User, round 2 Autopilot page (Q526 C): one card for a run of actions ("Autopilot did 3 things"), opening to a row each with what was asked, the answer and why (from Autopilot's log), plus "Turn off for this chat" and "Open Autopilot log", and no Undo. "decline needs a block icon instead of the plane icon": a row where Autopilot declined or left it for the user wears a block icon; rows it did wear the plane. gxserver keeps the actions in Autopilot's log, so the card survives a reload. On the phone the card opens on a tap and its two actions sit in the long-press menu.
+//! CDXC:Autopilot 2026-12-26 DECISION:
+//! User, of a row that opened to its own text again ("why duplicate text here"), picked version C on the page "Autopilot row without the repeats" (Q2926): the reason always stands under the title, one action has nothing to open, and several open to one short line each. Then: "I want it to be 'Turn off,' and when you click on it, it says 'This chat' or 'Always,' ... Also, we need to add 'Configure' under there, under a separator line." So the row has one button, "Turn off", whose menu is This chat, Always, a line, Configure (autopilot_switch.rs). Supersedes the 2026-12-05 card (Q526 C) that opened to what was asked, the answer and why, with "Turn off for this chat" and "Open Autopilot log". Kept from it: one card for a run of actions, no Undo, and "decline needs a block icon instead of the plane icon": what Autopilot declined or left for the user wears a block, what it did the plane. On the phone the menu opens on a hold.
 
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, ChatSource, CustomMessage};
 use serde_json::{json, Value};
 
 use crate::extras::autopilot_card::AutopilotAction;
+use crate::extras::autopilot_switch::Switch;
 use crate::state::ChatRow;
+use crate::transcript::autopilot_words;
 
 /// The `customType` of a run's row.
 pub const AUTOPILOT_RUN_CUSTOM_TYPE: &str = "ghostex-autopilot";
@@ -24,7 +24,7 @@ const AUTOPILOT_RUN_ID_PREFIX: &str = "autopilot-run:";
 pub fn with_autopilot_rows(
     transcript: Vec<ChatRow>,
     actions: &[AutopilotAction],
-    turn_off: bool,
+    switch: Switch,
 ) -> Vec<ChatRow> {
     if actions.is_empty() {
         return transcript;
@@ -47,70 +47,53 @@ pub fn with_autopilot_rows(
                 run.push(action.clone());
             }
             if !run.is_empty() {
-                out.push(run_row(&run, turn_off));
+                out.push(run_row(&run, switch, next.peek().is_none()));
             }
         }
         out.push(row);
     }
     let rest: Vec<AutopilotAction> = next.cloned().collect();
     if !rest.is_empty() {
-        out.push(run_row(&rest, turn_off));
+        out.push(run_row(&rest, switch, true));
     }
     out
 }
 
-/// "Autopilot approved rm -rf build/" from the row title "Approved rm -rf build/".
-fn sentence(title: &str) -> String {
-    let mut chars = title.chars();
-    match chars.next() {
-        Some(first) => format!("Autopilot {}{}", first.to_lowercase(), chars.as_str()),
-        None => "Autopilot did something".to_string(),
-    }
-}
-
-fn run_title(run: &[AutopilotAction]) -> String {
-    match run {
-        [one] => sentence(&one.title),
-        _ => format!("Autopilot did {} things", run.len()),
-    }
-}
-
-fn run_row(run: &[AutopilotAction], turn_off: bool) -> ChatRow {
+/// `newest`: the chat's last such row, whose button always shows.
+fn run_row(run: &[AutopilotAction], switch: Switch, newest: bool) -> ChatRow {
     let first = &run[0];
+    let said: Vec<_> = run.iter().map(autopilot_words::words).collect();
+    let title = autopilot_words::run_title(&said);
+    let words = autopilot_words::rows(&said);
+    let reasons: Vec<String> = words.iter().map(autopilot_words::under).collect();
+    // The same reason for every action is said once, under them.
+    let shared = (run.len() > 1 && reasons.iter().all(|reason| *reason == reasons[0]))
+        .then(|| reasons[0].clone())
+        .filter(|reason| !reason.is_empty());
     let rows: Vec<Value> = run
         .iter()
-        .map(|action| {
+        .zip(&words)
+        .zip(&reasons)
+        .map(|((action, words), reason)| {
             json!({
                 "id": action.id,
                 "atMs": action.at_ms,
                 "icon": action.icon,
-                "title": action.title,
-                "asked": action.asked,
-                "answer": action.answer,
-                "why": action.why,
+                "title": words.title,
+                "fullTitle": autopilot_words::full_title(words),
+                "why": if shared.is_some() { "" } else { reason },
             })
         })
         .collect();
-    let mut actions = Vec::new();
-    if turn_off {
-        actions.push(json!({
-            "id": "turnOff",
-            "label": "Turn off for this chat",
-            "icon": "plane",
-            "command": { "type": "toggleAutopilot" },
-        }));
-    }
-    actions.push(json!({
-        "id": "openLog",
-        "label": "Open Autopilot log",
-        "icon": "settings",
-        "command": { "type": crate::extras::autopilot::OPEN_SETTINGS_COMMAND },
-    }));
+    let under = match reasons.as_slice() {
+        [one] => one.clone(),
+        _ => autopilot_words::list_line(&words),
+    };
     std::sync::Arc::new(ChatMessage {
         id: format!("{AUTOPILOT_RUN_ID_PREFIX}{}", first.id),
         role: ChatRole::System,
         blocks: vec![ChatBlock::Text {
-            text: run_title(run),
+            text: title.clone(),
         }],
         async_questions: None,
         timestamp: Some(first.at_ms),
@@ -125,9 +108,14 @@ fn run_row(run: &[AutopilotAction], turn_off: bool) -> ChatRow {
         custom_message: Some(CustomMessage {
             custom_type: AUTOPILOT_RUN_CUSTOM_TYPE.to_string(),
             details: Some(json!({
-                "title": run_title(run),
+                "title": title,
+                "under": under,
                 "rows": rows,
-                "actions": actions,
+                "sharedWhy": shared,
+                "button": switch.button(),
+                "newest": newest,
+                "actionsTitle": switch.menu_title(),
+                "actions": switch.menu(),
                 "lastAtMs": run.last().map_or(first.at_ms, |action| action.at_ms),
             })),
         }),
@@ -166,7 +154,12 @@ pub fn autopilot_run_card(message: &ChatMessage) -> Option<Value> {
         "kind": "autopilot-run",
         "title": details["title"],
         "text": details["title"],
+        "under": details["under"],
         "rows": details["rows"],
+        "sharedWhy": details["sharedWhy"],
+        "button": details["button"],
+        "newest": details["newest"],
+        "actionsTitle": details["actionsTitle"],
         "actions": details["actions"],
         "lastAtMs": details["lastAtMs"],
     }))

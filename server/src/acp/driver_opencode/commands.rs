@@ -10,8 +10,9 @@ use serde_json::{json, Value};
 
 use super::super::approval::AcpApprovalLevel;
 use super::super::host::{now_iso_rfc3339, GxserverEndpoint};
+use super::accepted;
 use super::approvals::{
-    apply_approval_level, build_form_reply_answers, build_session_rules, cancel_all_pending,
+    apply_approval_level, build_session_rules, cancel_all_pending, send_form_reply,
     PendingOpenCodeKind,
 };
 use super::events::reconcile_session;
@@ -28,6 +29,8 @@ use super::{
     DECLINED_PERMISSION_MESSAGE, DECLINED_SYNTHETIC_NOTE, HTTP_LONG_TIMEOUT, HTTP_TIMEOUT,
     SHELL_TIMEOUT,
 };
+use crate::session_chat::SessionChatQuestionSelection;
+use crate::session_chat_opencode::form_reply;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_command(
@@ -264,9 +267,8 @@ pub(super) fn dispatch_command(
             };
             let selections = params
                 .get("selections")
-                .and_then(Value::as_array)
                 .cloned()
-                .unwrap_or_default();
+                .unwrap_or_else(|| json!([]));
             let target_tool_use_id = params
                 .get("toolUseId")
                 .and_then(Value::as_str)
@@ -294,31 +296,26 @@ pub(super) fn dispatch_command(
                 ep.ack(id, false, Value::Null, Some("NO_PENDING_QUESTION"));
                 return false;
             };
-            let body = match build_form_reply_answers(form, &selections) {
-                Ok(body) => body,
-                Err(err) => {
+            let reply = serde_json::from_value::<Vec<SessionChatQuestionSelection>>(selections)
+                .map_err(|_| "Those answers can't be read.".to_string())
+                .and_then(|selections| form_reply(form, &selections))
+                .map_err(|err| (err, true))
+                .and_then(|reply| send_form_reply(&proc.http, &req, reply, HTTP_TIMEOUT));
+            if let Err((err, still_waits)) = reply {
+                // The card comes back with the reason, so the answer can be put right.
+                if still_waits {
                     state
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .pending_requests
                         .push_front(req);
-                    ep.ack(id, false, Value::Null, Some(&err));
-                    return false;
                 }
-            };
-            match proc.http.session(
-                &req.session_id,
-                &format!("/form/{}/reply", req.request_id),
-                "POST",
-                Some(&body),
-                HTTP_TIMEOUT,
-            ) {
-                Ok(_) => {
-                    activity.sync();
-                    ep.ack(id, true, json!({ "answered": true }), None);
-                }
-                Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
+                activity.sync();
+                ep.ack(id, false, Value::Null, Some(&err));
+                return false;
             }
+            activity.sync();
+            ep.ack(id, true, json!({ "answered": true }), None);
         }
         "model" => {
             let Some(proc) = proc_opt.as_ref() else {
@@ -544,11 +541,8 @@ pub(super) fn dispatch_command(
                 if !skills.is_empty() {
                     steer_body["skills"] = Value::Array(skills.clone());
                 }
-                match proc
-                    .http
-                    .session(&sid, "/prompt", "POST", Some(&steer_body), HTTP_TIMEOUT)
-                {
-                    Ok(_) => {
+                match accepted::deliver(&proc.http, state, &sid, steer_body) {
+                    Ok(()) => {
                         println!("\r\n[OpenCode Native] Steered active turn...");
                         let _ = std::io::stdout().flush();
                         ep.ack(
@@ -873,14 +867,8 @@ pub(super) fn dispatch_command(
             if !skills.is_empty() {
                 prompt_body["skills"] = Value::Array(skills);
             }
-            match proc.http.session(
-                &sid,
-                "/prompt",
-                "POST",
-                Some(&prompt_body),
-                HTTP_LONG_TIMEOUT,
-            ) {
-                Ok(_) => {
+            match accepted::deliver(&proc.http, state, &sid, prompt_body) {
+                Ok(()) => {
                     if let Ok(msgs) = proc.http.fetch_messages(&sid) {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.messages = msgs;
@@ -889,7 +877,11 @@ pub(super) fn dispatch_command(
                     ep.ack(
                         id,
                         true,
-                        json!({ "accepted": true, "sessionId": sid }),
+                        json!({
+                            "accepted": true,
+                            "sessionId": sid,
+                            "interruptedTurn": is_working && interrupt,
+                        }),
                         None,
                     );
                 }

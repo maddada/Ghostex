@@ -211,6 +211,18 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // Import answers in the menu of a page's row (native_chat/work_cards/row_parts.rs).
+        if message.get("type").and_then(serde_json::Value::as_str) == Some("importPageAnswers") {
+            let remote = self
+                .remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(
+                    session_id,
+                ))
+                .and_then(|project| {
+                    self.gpui_remote_gxserver_request_target(&project.remote_machine_id)
+                });
+            self.import_answers_to_page(remote, cx);
+            return;
+        }
         if message.get("type").and_then(serde_json::Value::as_str) == Some("shareVisualPage") {
             if let Some(page_id) = message
                 .get("pageId")
@@ -299,6 +311,20 @@ impl GhostexGpuiApp {
                 }),
                 cx,
             );
+            return;
+        }
+        if action == "setNewChatTipsOpen" {
+            if let Some(open) = message.get("open").and_then(serde_json::Value::as_bool) {
+                self.handle_gpui_app_modal_update_settings_patch_message(
+                    &serde_json::json!({
+                        "patch": { "newChatTipsOpen": open },
+                        "source": "chat:newChatTips",
+                        "type": "updateSettingsPatch",
+                    }),
+                    cx,
+                );
+                cx.refresh_windows();
+            }
             return;
         }
         if action == "hideNewChatTips" {
@@ -454,6 +480,10 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        if action == "answerOwnerAsk" {
+            self.answer_owner_ask_of_chat(session_id, &message, cx);
+            return;
+        }
         // The offline-computer card (remote_conn/chat_computers.rs): a message to the chat's
         // computer got no answer, or the card's Retry.
         if matches!(action, "checkComputer" | "reconnectComputer") {
@@ -486,6 +516,19 @@ impl GhostexGpuiApp {
                     self.close_hidden_visual_page(key, cx);
                 }
             }
+            return;
+        }
+        // Gx Air's details panel (native_chat/session_details/air.rs).
+        #[cfg(not(ghostex_web))]
+        if action == "nameAndFace" {
+            if let Some(group_id) = message.get("groupId").and_then(serde_json::Value::as_str) {
+                self.open_name_and_face(group_id, cx);
+            }
+            return;
+        }
+        #[cfg(not(ghostex_web))]
+        if action == "talk" {
+            self.gx_air_talk(session_id, window, cx);
             return;
         }
         // The working card's Links pill (native_chat/links_pill.rs) opens the session's links list.
@@ -1099,6 +1142,30 @@ impl GhostexGpuiApp {
             || action == "openAgentSession"
         {
             self.select_session_chat_fork_branch(session_id, &message, cx);
+            return;
+        }
+        // Sign in again on the card of a coordinator's thread on another computer than this one.
+        if action == "openAccountsSettings" {
+            let Some(session) = self.workspace_terminal_session_key(session_id) else {
+                return;
+            };
+            let (title, detail) = ghostex_gx_chat_core::extras::relayed_approvals::sign_in_there(
+                message["computer"].as_str().unwrap_or_default(),
+            );
+            self.open_accounts_of_thread_computer(
+                session.machine,
+                &message,
+                move |this, cx| {
+                    this.dispatch_gpui_app_modal_toast("warning", &title, &detail, cx);
+                },
+                cx,
+            );
+            return;
+        }
+        // A link to a project (gx_store/chat_follow.rs).
+        if action == "openProject" {
+            let id = |key: &str| message[key].as_str().unwrap_or_default();
+            self.gx_store_open_linked_project(id("serverId"), id("projectId"), cx);
             return;
         }
         // A coordinator's View playbook: the page its sidebar menu row opens

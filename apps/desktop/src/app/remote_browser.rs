@@ -1,5 +1,24 @@
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::browser_favicon_cache::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::browser_route::*;
+use crate::app::helpers::remote::browser_sites::*;
+use crate::app::helpers::remote::browser_tunnel::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::machine_urls::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::browser_parked_runtime::*;
+use crate::app::model::browser_profiles::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::titlebar_mode::*;
+use crate::cef;
+use crate::prelude::*;
+use crate::shared_settings;
 
 #[derive(Default)]
 pub(crate) struct RemoteBrowserRuntime {
@@ -567,6 +586,9 @@ impl GhostexGpuiApp {
             self.copy_path_for_disabled_project_workarea(&site.url, "Browser", cx);
             return;
         }
+        if self.islands_open_site(None, &site, cx) {
+            return;
+        }
         let profile = self.browser_profiles.active_profile_id();
         if let Some(tab_id) = self.browser_tabs.open_loaded_popup_tab(
             site.url.clone(),
@@ -611,6 +633,9 @@ impl GhostexGpuiApp {
                 "Reconnect the machine and recheck its sites before opening.",
                 cx,
             );
+            return;
+        }
+        if self.islands_open_site(Some(machine_id.clone()), &site, cx) {
             return;
         }
         let profile = self.browser_profiles.active_profile_id();

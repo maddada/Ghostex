@@ -1,39 +1,53 @@
 //! Once a minute: boxes nobody uses end, and everything stops at the daily limit. The services' own
 //! timers (sleep after 5 minutes, delete after a day) hold when this computer is off.
 
+use ghostex_gx_cloud::agentbox;
+
 use super::hold::Hold;
 use super::job;
 use super::store::{self, now_ms, RunBox};
 use super::{boxes, limits};
+use crate::agentbox::run_boxes;
 use crate::paths::GxserverPaths;
 
 /// An unused box is deleted after this; the project's saved box stays.
 const UNUSED_MS: i64 = 3 * 3600 * 1000;
 /// Outputs and files of old runs.
 const KEEP_RUNS_MS: i64 = 3 * 24 * 3600 * 1000;
+/// Deleted boxes, for what the last seven days cost (`costs.rs`).
+const KEEP_BOXES_MS: i64 = 8 * 24 * 3600 * 1000;
 
 pub(in crate::cloud_boxes) fn resume_after_start(paths: &GxserverPaths) {
     job::resume_open(paths);
 }
 
 pub(in crate::cloud_boxes) fn tick(paths: &GxserverPaths) {
+    run_boxes::end_left_helper(paths);
     let Ok(rows) = store::live_boxes(paths) else {
         return;
     };
     let open = store::open_runs(paths).unwrap_or_default();
     if !open.is_empty() && limits::reached(paths) {
-        for run in &open {
+        // AgentBox's boxes cost nothing the limit counts.
+        let paid = |run: &&store::Run| !run.provider.as_ref().is_some_and(agentbox::is);
+        for run in open.iter().filter(paid) {
             let _ = job::stop(paths, &run.id, "limit");
         }
     }
     for row in rows {
+        // Nothing here waits until AgentBox made a box; the next minute looks again.
+        if agentbox::is(&row.provider) && run_boxes::busy() {
+            continue;
+        }
         // A run that starts there now has it; its box is looked at again in a minute.
         if let Some(_hold) = Hold::try_on(&row.worktree) {
             let _ = end_unused(paths, &row.id);
         }
     }
     let now = now_ms();
-    for run_id in store::delete_runs_before(paths, now - KEEP_RUNS_MS).unwrap_or_default() {
+    for run_id in store::delete_runs_before(paths, now - KEEP_RUNS_MS, now - KEEP_BOXES_MS)
+        .unwrap_or_default()
+    {
         let _ = std::fs::remove_dir_all(store::run_dir(paths, &run_id));
     }
 }

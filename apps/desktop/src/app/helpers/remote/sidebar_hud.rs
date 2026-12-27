@@ -8,8 +8,16 @@
 
 use std::time::Duration;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::board_gxserver::command_terminal_sessions::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::model::json_helpers::*;
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
 
 /*
 CDXC:RemoteMachines 2026-08-29:

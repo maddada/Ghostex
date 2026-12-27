@@ -1170,7 +1170,7 @@ fn answer(parsed: &ParsedArgs) -> CliResult<()> {
     let title = if raw_title.is_empty() {
         flag_text(&parsed.flags, "title").ok_or_else(|| {
             CliError::Other(
-                "Usage: ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\" [--link <url|label=url>] [--details \"<more>\"] [--json]\nStart the title with the subject you are replying to (e.g. \"Fewer rail icons: keep fixed icons still\"), cover one topic, and make it stand on its own without chat."
+                "Usage: ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\" [--link <url|label=url>] [--json]\nStart the title with the subject you are replying to (e.g. \"Fewer rail icons: keep fixed icons still\"), cover one topic, and make it stand on its own without chat."
                     .into(),
             )
         })?
@@ -1232,30 +1232,14 @@ fn answer(parsed: &ParsedArgs) -> CliResult<()> {
     Ok(())
 }
 
-/// `ghostex coordinator suggest "<title>" [--detail "<why>"] [--json]`: posts a silent
-/// `Suggestion: <title>` row under Statuses in the coordinator's Inbox (never pings).
+/// `ghostex coordinator suggest "<title>" [--type <type>] [--detail "<why>"] [--json]`: posts a
+/// silent row under Suggestions in the coordinator's Inbox (never pings).
 fn suggest(parsed: &ParsedArgs) -> CliResult<()> {
-    let raw_title = parsed.rest.join(" ").trim().to_string();
-    let title = if raw_title.is_empty() {
-        flag_text(&parsed.flags, "title").ok_or_else(|| {
-            CliError::Other(
-                "Usage: ghostex coordinator suggest \"<short idea>\" [--detail \"<why>\"] [--json]"
-                    .into(),
-            )
-        })?
-    } else {
-        raw_title
-    };
-    let (coordinator, flags) = target_coordinator(parsed)?;
     let mut params = serde_json::Map::new();
+    crate::ghostex_cli::needs_you::suggestion_params(parsed, &mut params)?;
+    let (coordinator, flags) = target_coordinator(parsed)?;
     params.insert("projectId".into(), coordinator["projectId"].clone());
     params.insert("sessionId".into(), coordinator["sessionId"].clone());
-    params.insert("op".into(), json!("status"));
-    params.insert("kind".into(), json!("suggestion"));
-    params.insert("title".into(), json!(title));
-    if let Some(detail) = flag_text(&parsed.flags, "detail") {
-        params.insert("detail".into(), json!(detail));
-    }
     let answer = call_gxserver_rpc(
         crate::session_needs_you::SESSION_NEEDS_YOU_ENDPOINT,
         &Value::Object(params),
@@ -1263,14 +1247,9 @@ fn suggest(parsed: &ParsedArgs) -> CliResult<()> {
     )?;
     if parsed.flags.truthy("json") {
         print_json(&answer);
-    } else {
-        println!(
-            "{} added under Suggestions in the Inbox: \"{}\". Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
-            agents::text(&answer, "id"),
-            agents::text(&answer, "title"),
-        );
+        return Ok(());
     }
-    Ok(())
+    crate::ghostex_cli::needs_you::print_suggestion(&answer)
 }
 
 /// `ghostex coordinator withdraw <Q12 | Q12-Q19 | page-id | url | file.html>... [--coordinator <ref>] [--json]`:

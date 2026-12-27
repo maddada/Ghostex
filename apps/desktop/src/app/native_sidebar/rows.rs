@@ -37,9 +37,7 @@ impl GhostexGpuiApp {
 
     fn is_dragging_native_group(&self, group: &NativeSidebarGroup) -> bool {
         let group_id = &group.group_id;
-        let own_line = group.lane.as_ref();
-        let own_line = own_line.filter(|lane| lane.plan.among_projects);
-        if let Some(lead) = own_line.and_then(|lane| lane.lead.as_ref()) {
+        if let Some(lead) = group.lane.as_ref().and_then(|lane| lane.lead.as_ref()) {
             let chat = &lead.row.sidebar_session_id;
             return self.native_sidebar.is_dragging("session", chat);
         }
@@ -116,7 +114,7 @@ impl GhostexGpuiApp {
                             self.render_native_sidebar_chief_placeholder(group, appearance, cx),
                         )
                     })
-                    // CDXC:Projects 2026-12-05 DECISION: User, of the quiet "New Chat" row that ended No project's Chats: "remove this please from the sidebar". No project draws no start row of its own, not even while it has no chats; its header's New Chat button and menu, the sidebar menu's New Chat and the New session button start one. Supersedes the 2026-11-26 and 2026-11-27 decisions that added the row (Q5260 C, Q5263 A, Q5283 A).
+                    // CDXC:Projects 2026-12-05 DECISION: User, of the quiet "New Chat" row that ended No project's Chats: "remove this please from the sidebar". No project draws no start row of its own, and the whole section is left out while it has no chats (2026-12-27, gx-core `is_empty_no_project`); its header's New Chat button and menu, the sidebar menu's New Chat and the New session button start one. Supersedes the 2026-11-26 and 2026-11-27 decisions that added the row (Q5260 C, Q5263 A, Q5283 A).
                     .when(
                         !group.is_home
                             && !group.is_no_project

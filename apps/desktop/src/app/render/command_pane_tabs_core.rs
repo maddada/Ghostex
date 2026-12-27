@@ -24,9 +24,20 @@ use gpui_component::tooltip::ManagedTooltipPlacement;
 use gpui_component::v_flex;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::window_corner_pane::*;
+use crate::app::helpers::even_tabs::TabStrip;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_docks::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tab_chrome::*;
+use crate::app::model::command_terminal_session::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::workspace_tree::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_command_pane_leaf(
@@ -145,6 +156,8 @@ impl GhostexGpuiApp {
         let scroll_handle = self.command_tab_scroll_handle(group_id);
         let wheel_scroll_handle = scroll_handle.clone();
         let tab_count = leaf.tab_group.tabs.len();
+        let strip = self.command_pane_tab_strip(Some(group_id));
+        strip.begin(tab_count);
         let sticky_active_tab = leaf
             .tab_group
             .active_session_index()
@@ -210,6 +223,11 @@ impl GhostexGpuiApp {
             .child(
                 h_flex()
                     .id(format!("ghostex-gpui-command-pane-tabs-{}", group_id.0))
+                    .on_hover(cx.listener(move |_, over: &bool, _, cx| {
+                        if !over && strip.left() {
+                            cx.notify();
+                        }
+                    }))
                     .flex_1()
                     .min_w_0()
                     .h_full()
@@ -329,6 +347,8 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         let flat_tabs = self.command_pane.panel_flat_tab_ids();
         let flat_tab_count = flat_tabs.len();
+        let strip = self.command_pane_tab_strip(None);
+        strip.begin(flat_tab_count);
         let strip_chrome_width = (workspace_width
             - COMMAND_PANE_COLLAPSED_STRIP_LEFT_MARGIN
             - COMMAND_PANE_COLLAPSED_STRIP_RIGHT_MARGIN)
@@ -390,6 +410,11 @@ impl GhostexGpuiApp {
                     .child(
                         h_flex()
                             .id("ghostex-gpui-command-pane-strip-tabs")
+                            .on_hover(cx.listener(move |_, over: &bool, _, cx| {
+                                if !over && strip.left() {
+                                    cx.notify();
+                                }
+                            }))
                             .flex_1()
                             .min_w_0()
                             .h_full()
@@ -478,6 +503,48 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
+    /// Its strip in `tab_strips`: a group's, or the collapsed pane's.
+    pub(crate) fn command_pane_tab_strip(&self, group: Option<CommandPaneGroupId>) -> TabStrip {
+        self.tab_strips.get(&match group {
+            Some(group) => format!("commands-{}", group.0),
+            None => "commands".to_string(),
+        })
+    }
+
+    /// The mouse closes a tab from its strip. The tab that takes its place is under the pointer
+    /// then, which GPUI says only once the pointer moves, so it gets its close button here.
+    pub(crate) fn close_command_pane_tab_by_mouse(
+        &mut self,
+        group_id: CommandPaneGroupId,
+        session_id: CommandSessionId,
+        collapsed: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let tabs = |this: &Self| {
+            if collapsed {
+                return this.command_pane.panel_flat_tab_ids();
+            }
+            let leaf = this.command_pane.find_leaf(group_id);
+            let tabs = leaf.map(|leaf| leaf.tab_group.tabs.iter());
+            let tabs = tabs.into_iter().flatten();
+            tabs.map(|tab| (group_id, tab.session_id)).collect()
+        };
+        let before = tabs(self);
+        let at = before.iter().position(|tab| tab.1 == session_id);
+        let strip = self.command_pane_tab_strip((!collapsed).then_some(group_id));
+        strip.closing(at.is_some_and(|at| at + 1 == before.len()));
+        let hovered = self.hovered_command_tab;
+        if !self.close_command_pane_tab(group_id, session_id, cx) || hovered.is_none() {
+            return;
+        }
+        let after = tabs(self);
+        let next = at.and_then(|at| after.get(at)).or(after.last());
+        self.hovered_command_tab = next.map(|&(group_id, session_id)| CommandPaneHoverTab {
+            group_id,
+            session_id,
+        });
+    }
+
     pub(crate) fn render_command_pane_tab(
         &self,
         group_id: CommandPaneGroupId,
@@ -531,6 +598,7 @@ impl GhostexGpuiApp {
             title: title.clone(),
             tab_status,
         };
+        let strip = self.command_pane_tab_strip((!expand_on_click).then_some(group_id));
         let view = cx.entity().clone();
         let show_insertion_marker = tab_index.is_some_and(|tab_index| {
             self.command_drop_feedback
@@ -559,12 +627,17 @@ impl GhostexGpuiApp {
             ))
             .relative()
             .flex()
-            .flex_grow(1.0)
-            .flex_shrink_1()
-            .flex_basis(relative(0.0))
+            .map(|tab| match strip.held_width() {
+                Some(width) => tab.flex_none().w(px(width.min(COMMAND_PANE_TAB_MAX_WIDTH))),
+                None => tab
+                    .flex_grow(1.0)
+                    .flex_shrink_1()
+                    .flex_basis(relative(0.0))
+                    .min_w(px(COMMAND_PANE_TAB_MIN_WIDTH))
+                    .max_w(px(COMMAND_PANE_TAB_MAX_WIDTH)),
+            })
+            .map(|tab| strip.measured(tab, 0.0))
             .h(px(COMMAND_PANE_TAB_BAR_HEIGHT))
-            .min_w(px(COMMAND_PANE_TAB_MIN_WIDTH))
-            .max_w(px(COMMAND_PANE_TAB_MAX_WIDTH))
             .items_center()
             .overflow_hidden()
             .pl(px(8.0))
@@ -663,7 +736,7 @@ impl GhostexGpuiApp {
                     */
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.close_command_pane_tab(group_id, session_id, cx);
+                    this.close_command_pane_tab_by_mouse(group_id, session_id, expand_on_click, cx);
                 }),
             )
             .when_some(tab_index, |this, tab_index| {
@@ -734,7 +807,12 @@ impl GhostexGpuiApp {
                 |this| this.child(self.render_command_pane_tab_separator()),
             )
             .when(is_tab_hovered, |this| {
-                this.child(self.render_command_pane_tab_close_button(group_id, session_id, cx))
+                this.child(self.render_command_pane_tab_close_button(
+                    group_id,
+                    session_id,
+                    expand_on_click,
+                    cx,
+                ))
             })
             .into_any_element()
     }

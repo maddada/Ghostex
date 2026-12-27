@@ -6,8 +6,13 @@
 
 use std::{fs, time::Duration};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::windows::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 /*
 CDXC:RemoteMachines 2026-07-30:

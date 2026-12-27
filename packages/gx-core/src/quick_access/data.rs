@@ -27,6 +27,9 @@ pub struct QuickAccessSession {
     pub is_favorite: bool,
     pub favicon_data_url: Option<String>,
     pub agent_icon: Option<String>,
+    /// A coordinator, which shows the coordinator icon instead of its agent's logo, as in the
+    /// sidebar (Ask Ghostex AI, which has a mark of its own there, is not one here).
+    pub is_coordinator: bool,
     pub session_kind: Option<String>,
     pub lifecycle_state: Option<String>,
     pub agent_session_id: Option<String>,
@@ -131,6 +134,9 @@ pub struct QuickAccessData {
     /// The connected computers whose screen can be opened, by name.
     pub remote_screens: Vec<QuickAccessRemoteScreen>,
     pub platform: HotkeyPlatformWire,
+    /// Hotkeys (by action id) whose key does nothing on this host: their Commands rows show none
+    /// (the browser, apps/gpui-web/src/app/web_host/hotkeys.rs).
+    pub dead_hotkeys: std::collections::BTreeSet<String>,
     /// The host is the desktop app, which can check for updates, restart and quit.
     pub app_lifecycle: bool,
     /// The focused session is a Native chat, which offers no Sleep or Wake

@@ -1,7 +1,7 @@
 //! Preview of the chat header's trailing controls and its ⋯ menu (Q4196 C), drawn with the app's
 //! own look file (app/helpers/titlebar/header_pins_look.rs): the 16px icon rule, the icon-only
 //! button and the ⋯ rows with their pin. The header strip around them is laid out as
-//! render/workarea_header/action_buttons.rs lays it out (Start and Commit in one outline, Work,
+//! render/workarea_header/action_buttons.rs lays it out (Start and Commit in one outline,
 //! the context ring, ⋯, the divider, the two panel toggles and the side panel's pop-out button); the
 //! menu shows Share and Open in a popup, a divider, then Claude (on), Grok Bot and Voice, with no
 //! group titles, and last, under a divider, Customize header buttons. Point at a row
@@ -176,17 +176,23 @@ fn build_menu(
             .min_w(px(MENU_WIDTH))
             .max_w(px(MENU_WIDTH))
             .check_side(Side::Right);
+        let selected = std::rc::Rc::new(std::cell::Cell::new(None));
+        menu = menu.track_selection(selected.clone());
+        let mut entry = 0;
         for (index, rows) in sections.iter().cloned().enumerate() {
             if index > 0 {
                 menu = menu.separator();
+                entry += 1;
             }
             for row in rows {
                 let action = RunWorkareaHeaderSlot {
                     slot: row.slot.key().to_string(),
                 };
+                let (place, selected) = (entry, selected.clone());
                 menu = menu.menu_element(Box::new(action), move |_, _| {
-                    header_more_row(row.clone(), None)
+                    header_more_row(row.clone(), None, selected.get() == Some(place))
                 });
+                entry += 1;
             }
         }
         menu.separator()
@@ -202,12 +208,16 @@ impl HeaderMoreDemo {
             slot,
             status: status.map(str::to_string),
             live,
+            lines: None,
         };
+        let mut commit = row(HeaderSlot::Commit, None, false);
+        commit.lines = Some((1284, 184));
         let sections = vec![
             vec![
                 row(HeaderSlot::Share, None, false),
                 row(HeaderSlot::Popout, None, false),
             ],
+            vec![commit],
             vec![row(HeaderSlot::Voice, Some("In a call"), true)],
         ];
         let menu = build_menu(sections.clone(), window, cx);

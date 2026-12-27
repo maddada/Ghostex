@@ -13,6 +13,7 @@ impl GhostexGpuiApp {
                 app.release_native_app_modal_window(GpuiAppModalKind::ImportChats, cx);
                 if imported {
                     crate::app::native_sidebar::import_card::note_imported();
+                    cx.refresh_windows();
                 }
                 cx.notify();
             }

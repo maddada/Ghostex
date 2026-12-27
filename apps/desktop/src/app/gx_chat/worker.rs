@@ -45,6 +45,7 @@ pub(crate) struct ChatHostHandle {
     idle: Arc<AtomicBool>,
     holds_unrecorded_send: Arc<AtomicBool>,
     oversized: Arc<AtomicBool>,
+    taken_sends: Arc<Mutex<Vec<String>>>,
 }
 
 static COMMANDS: OnceLock<Arc<Lanes>> = OnceLock::new();
@@ -269,11 +270,14 @@ impl ChatHostHandle {
                 "retainedKey".into(),
                 Value::String(identity.conversation_key()),
             );
+            // `StartConfig::answers_owner_asks`: this app answers as its computer's owner.
+            config.insert("answersOwnerAsks".into(), Value::Bool(true));
         }
         let id = NEXT_SINK.fetch_add(1, Ordering::Relaxed);
         let (outputs, receiver) = mpsc::channel();
         let holds_unrecorded_send = Arc::new(AtomicBool::new(false));
         let oversized = Arc::new(AtomicBool::new(false));
+        let taken_sends = Arc::new(Mutex::new(Vec::new()));
         commands.push(
             Lane::App,
             HostCommand::Attach {
@@ -288,6 +292,7 @@ impl ChatHostHandle {
                     focused: false,
                     holds_unrecorded_send: holds_unrecorded_send.clone(),
                     oversized: oversized.clone(),
+                    taken_sends: taken_sends.clone(),
                 },
             },
         );
@@ -311,6 +316,7 @@ impl ChatHostHandle {
                 .clone(),
             holds_unrecorded_send,
             oversized,
+            taken_sends,
         }
     }
 
@@ -323,6 +329,12 @@ impl ChatHostHandle {
     /// Whether the retained chat core's composed transcript passes `MAX_RETAINED_MESSAGES`.
     pub(crate) fn is_oversized(&self) -> bool {
         self.oversized.load(Ordering::Acquire)
+    }
+
+    /// Whether the core has the send named `id`, also while the view is paused.
+    pub(crate) fn has_taken_send(&self, id: &str) -> bool {
+        let taken = self.taken_sends.lock();
+        taken.is_ok_and(|taken| taken.iter().any(|known| known == id))
     }
 
     /// The chat's retention key, which names it as the chat on screen (`read_aloud.rs`).

@@ -20,8 +20,9 @@ pub(crate) const COORDINATORS_V2_INTRO_MODAL_INITIAL_HEIGHT: f32 = 520.0;
 
 const TITLE: &str = "Meet Coordinators v2";
 const SUBTITLE: &str = "Coordinators are lighter, quieter, and keep your Inbox up to date without waking up for every small step.";
-const FOOTER_NOTE: &str = "Existing coordinators stay on v1 until you migrate them.";
-const MIGRATE_NOTE: &str = "Migrating starts a v2 coordinator with this one's open work. This one stays open as a quiet backup and hands new work to v2.";
+const FOOTER_NOTE: &str =
+    "New coordinators start on v2. The ones you have keep working on v1 until you migrate them.";
+const MIGRATE_NOTE: &str = "Migrating starts a v2 coordinator with this one's open work. This one stays open as a quiet backup that keeps its chat, goal, notes and instructions, and hands new work to v2.";
 const MIGRATE_LABEL: &str = "Migrate to Coordinator v2";
 
 /// CDXC:Coordinators 2026-12-07 DECISION:
@@ -290,7 +291,7 @@ impl Render for GpuiCoordinatorsV2IntroModalWindow {
             .justify_center()
             .child(
                 svg()
-                    .path("titlebar/coordinator-crown-points.svg")
+                    .path(ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH)
                     .size(px(22.0))
                     .text_color(hsla(p.foreground)),
             );

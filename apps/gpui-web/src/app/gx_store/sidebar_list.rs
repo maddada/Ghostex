@@ -92,13 +92,25 @@ impl SidebarList {
                 // Not the stored mode: Manual session order derives Manual from the setting.
                 ghostex_gx_core::SessionSortMode::LastActivity,
             );
-            // CDXC:Sidebar 2026-12-22 SEE-ALSO: apps/desktop/src/app/gx_store/manual_order_seed.rs. An unsaved Session order is Manual only once the computer's app has numbered its rows in the order it showed and saved `manual`; until then the page keeps Recent, as that app does, rather than draw the old numbers.
-            if !self.last_inputs.settings.project_session_order_saved {
-                self.last_inputs.settings.project_session_order =
-                    ghostex_gx_core::ProjectSessionOrder::Recent;
-                self.last_inputs.settings.sort_mode =
-                    ghostex_gx_core::SessionSortMode::LastActivity;
-            }
+        }
+        // CDXC:Sidebar 2026-12-25 SEE-ALSO: server/src/session_order_start.rs, apps/desktop/src/app/gx_store/manual_order_seed.rs. A Session order nobody saved is Manual once this computer's rows are numbered for it, which its Ghostex service says; an older service leaves that to the app, so the page keeps Recent until then rather than draw the old numbers. Worked out on every update: the answer arrives after the settings.
+        if saved.revision() > 0 && !self.last_inputs.settings.project_session_order_saved {
+            let manual = core
+                .presentation()
+                .machine(&ghostex_gx_core::MachineId::Local)
+                .is_some_and(|machine| machine.manual_order_ready());
+            let settings = &mut self.last_inputs.settings;
+            (settings.project_session_order, settings.sort_mode) = if manual {
+                (
+                    ghostex_gx_core::ProjectSessionOrder::Manual,
+                    ghostex_gx_core::SessionSortMode::Manual,
+                )
+            } else {
+                (
+                    ghostex_gx_core::ProjectSessionOrder::Recent,
+                    ghostex_gx_core::SessionSortMode::LastActivity,
+                )
+            };
         }
         // The page's own machine is the gxserver that serves it and the page has no settings file,
         // so this machine's Spaces switch is the one that daemon publishes (CDXC:Spaces 2026-10-06).

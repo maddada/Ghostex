@@ -5,8 +5,9 @@ use std::{
 
 use gpui::{Bounds, Hsla, Pixels, Window, px, rgb};
 
-use super::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::indicator_animation::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
 
 /// Paints the titlebar update-download ring for the normalized Sparkle progress ratio.
 /// Unknown progress (`None`) breathes until the size is known.

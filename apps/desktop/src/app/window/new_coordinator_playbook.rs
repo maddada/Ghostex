@@ -2,7 +2,7 @@
 //! instructions every coordinator reads after Ghostex's playbook, ranked above it), the small
 //! editor page its Edit button opens, and the read-only playbook page its View playbook button
 //! opens. Ghostex's playbook itself is never edited.
-//! See CDXC:Coordinators 2026-11-07 in server/src/coordinators/playbook.rs.
+//! See CDXC:Coordinators 2026-11-07 in server/src/coordinators/playbook/.
 //!
 //! CDXC:Coordinators 2026-11-08 DECISION:
 //! User, of the New Coordinator dialog's "Playbook overrides: None. Coordinators follow Ghostex's playbook as it ships. [Edit]" row: "this ux here sucks, there's no way to see the actual current" playbook. View playbook (here and beside Edit in Settings > Chat > Playbook overrides) opens a scrollable, read-only page of what `ghostex coordinator guide` prints for the project (`/api/readCoordinatorGuide`, which records no read without a session): Ghostex's playbook and the reply format the user chose, then the user's overrides in their own box marked as theirs, with Edit overrides to change them.
@@ -129,7 +129,7 @@ pub(crate) fn old_copies_note(places: &[String]) -> Option<String> {
 }
 
 /// Overrides past this many characters are long: gxserver's
-/// `COORDINATOR_PLAYBOOK_OVERRIDES_LONG_CHARS` (server/src/coordinators/playbook.rs, GitHub #584).
+/// `COORDINATOR_PLAYBOOK_OVERRIDES_LONG_CHARS` (server/src/coordinators/playbook/, GitHub #584).
 const OVERRIDES_LONG_CHARS: usize = 20_000;
 
 /// The row's summary: none, or the overrides' first line, led by their length when they are long

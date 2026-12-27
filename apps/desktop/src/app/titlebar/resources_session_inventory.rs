@@ -1,7 +1,9 @@
 //! The daemon registry owns sessions even when the sidebar does not display them.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::model::titlebar_panels::*;
+use crate::prelude::*;
 use std::collections::HashSet;
 use std::time::Duration;
 

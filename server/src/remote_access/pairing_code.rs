@@ -69,7 +69,7 @@ const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 /*
 CDXC:RemotePairing 2026-12-17 DECISION:
 User (W593, Q1837 "4 letters + numbers (K7M4, no 0/O/1/I/L)"): tighten pairing code lifetime
-from 5 minutes to 3 minutes alongside 4-character PINs (paired with max 3 attempts per 15 min
+from 5 minutes to 3 minutes alongside PINs (paired with max 3 attempts per 15 min
 and 15-minute auto-lockout after 3 failures/denials). Supersedes the 5-minute TTL of 2026-11-08.
 */
 pub const REMOTE_PAIRING_SECRET_TTL: Duration = Duration::minutes(3);
@@ -342,7 +342,7 @@ pub struct PendingPairing {
     pub tailcat_client_key: Option<String>,
     pub device_key: StoredDeviceKey,
     pub approver_key: Option<ApproverKey>,
-    /// 4-character match PIN (CDXC:Security 2026-12-17, Q1837); `None` only for legacy pre-PIN phones.
+    /// The match PIN as the device shows it; `None` only for legacy pre-PIN phones.
     pub pin: Option<String>,
     pub words: Vec<String>,
     /// What the owner approves; spent with exactly these facts.
@@ -444,7 +444,7 @@ impl PendingPairing {
         if let Some(key) = text(&action["replaces"]) {
             approval = approval.replaces(key);
         }
-        let pin = text(&saved["pin"]).or_else(|| request.pin.clone());
+        let pin = text(&saved["pin"]).or_else(|| request.shown_pin().map(str::to_string));
         if let Some(pin) = pin.as_deref() {
             approval = approval.pin(pin);
         }

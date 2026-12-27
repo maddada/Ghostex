@@ -12,8 +12,9 @@ use gpui::{
     MouseUpEvent, PinchEvent, ScrollDelta, ScrollEvent, Subscription, TouchPhase, Window,
 };
 
-use super::stage::{IslandsStage, on_stage};
+use super::stage::{CloseAsked, IslandsStage, on_stage};
 use crate::GhostexGpuiApp;
+use crate::app::swipe_keys::WHOLE_NOTCH;
 
 /// What the pressed pointer is dragging.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,8 +31,16 @@ pub(super) struct Hold {
     _escape: Subscription,
 }
 
-/// Points per notch of a mouse wheel.
-const NOTCH: f32 = 48.0;
+/// How far the strip goes for the points two fingers scroll. X11 has a touchpad scroll three lines
+/// where a wheel turns one notch, which suits a long chat: the strip shot past every pane but the
+/// last.
+const FINGERS: f32 = if cfg!(target_os = "linux") {
+    1.0 / 3.0
+} else {
+    1.0
+};
+/// Points per line of a mouse wheel.
+const LINE: f32 = 48.0;
 /// The pointer moving this long after the last of a pinch says its end got lost.
 const PINCH_LOST: Duration = Duration::from_millis(250);
 
@@ -60,6 +69,14 @@ pub(super) fn listen(stage: &Entity<IslandsStage>, lid: Hitbox, window: &mut Win
     let (entity, over) = (stage.clone(), lid);
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         if phase == DispatchPhase::Capture && over.is_hovered(window) {
+            // The strip keeps a press that brings an island forward, so the menu never hears it.
+            if let Some(app) = entity.read(cx).app.upgrade() {
+                app.update(cx, |app, cx| {
+                    if app.native_sidebar.menu.is_some() {
+                        app.dismiss_native_sidebar_menu_by_press(event.position, window, cx);
+                    }
+                });
+            }
             let taken = entity.update(cx, |stage, cx| stage.press(event, window, cx));
             if taken {
                 take(window, cx);
@@ -77,8 +94,11 @@ pub(super) fn listen(stage: &Entity<IslandsStage>, lid: Hitbox, window: &mut Win
     let entity = stage.clone();
     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase == DispatchPhase::Capture
-            && event.button == MouseButton::Left
-            && entity.update(cx, |stage, cx| stage.release(event.position, window, cx))
+            && entity.update(cx, |stage, cx| match event.button {
+                MouseButton::Left => stage.release(event.position, window, cx),
+                MouseButton::Middle => stage.middle_release(event.position, cx),
+                _ => false,
+            })
         {
             take(window, cx);
         }
@@ -127,16 +147,23 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut phase = gesture_phase(event.touch_phase);
-        let (dx, dy) = match event.delta {
-            ScrollDelta::Pixels(delta) => (delta.x.as_f32(), delta.y.as_f32()),
+        let (dx, dy, notch) = match event.delta {
+            ScrollDelta::Pixels(delta) => {
+                (delta.x.as_f32() * FINGERS, delta.y.as_f32() * FINGERS, 0.0)
+            }
             ScrollDelta::Lines(delta) => {
                 phase = Phase::Wheel;
-                (delta.x * NOTCH, delta.y * NOTCH)
+                let sideways = delta.x.abs() > delta.y.abs();
+                let notch = crate::terminal_wheel::lines_per_notch(sideways) * WHOLE_NOTCH;
+                (delta.x * LINE, delta.y * LINE, notch * LINE)
             }
         };
         // A swipe goes on when the pointer leaves the stage under it.
         if !here && !self.scene.swiping() {
             return false;
+        }
+        if self.scroll_tabs(event.position, (dx, dy), phase, cx) {
+            return true;
         }
         self.catch_up();
         let keys = event.modifiers;
@@ -148,12 +175,15 @@ impl IslandsStage {
             dy,
             phase,
             shift: keys.shift,
+            notch,
             always: false,
             sideways,
+            at: self.driver.scrolled_at(),
         });
         self.swipe_went(route);
         let taken = route == Route::Taken;
-        if taken || self.driver.moving {
+        // Fingers that lift without a swipe send the strip they held on its way too.
+        if taken || self.driver.moving || self.scene.gliding() {
             self.wake(window, cx);
         }
         taken
@@ -173,15 +203,18 @@ impl IslandsStage {
         }
         self.catch_up();
         self.asked = None;
-        let delta = event.delta.pixel_delta(gpui::px(NOTCH));
+        let delta = event.delta.pixel_delta(gpui::px(LINE));
+        let fingers = if event.delta.precise() { FINGERS } else { 1.0 };
         self.scene.scroll(Scroll {
             pos: on_stage(event.position, self.origin),
-            dx: delta.x.as_f32(),
-            dy: delta.y.as_f32(),
+            dx: delta.x.as_f32() * fingers,
+            dy: delta.y.as_f32() * fingers,
             phase,
             shift: event.modifiers.shift,
+            notch: 0.0,
             always: true,
             sideways: Sideways::Strip,
+            at: self.driver.scrolled_at(),
         });
         self.wake(window, cx);
     }
@@ -233,6 +266,8 @@ impl IslandsStage {
     ) -> bool {
         self.catch_up();
         self.scene.finish_pinch();
+        self.scene.stop_coasting();
+        self.middle_pressed = None;
         let at = on_stage(event.position, self.origin);
         let hit = self.scene.hit(at);
         let left = event.button == MouseButton::Left;
@@ -275,7 +310,21 @@ impl IslandsStage {
                 true
             }
             Hit::Gap(_) => true,
-            Hit::Island { tile, .. } => {
+            Hit::Island { tile, whole, .. } => {
+                if event.button == MouseButton::Middle
+                    && let Some(tab) = self.tab_at(tile, event.position)
+                {
+                    self.middle_closed_tab = Some(event.position);
+                    // It closes, and its island doesn't come forward first. The tabs of one that is
+                    // only partly in view hear nothing themselves, under its veil.
+                    if !whole {
+                        cx.emit(CloseAsked(Action::CloseTab(tile, tab)));
+                    }
+                    return !whole;
+                }
+                if event.button == MouseButton::Middle && self.middle_press(tile, whole, event) {
+                    return true;
+                }
                 let focused = |stage: &Self| stage.scene.focused().map(|tile| tile.id);
                 let before = focused(self);
                 let whole = self.scene.press_island(tile);
@@ -321,7 +370,7 @@ impl IslandsStage {
             if window.window_handle().window_id() == here
                 && event.keystroke.key == "escape"
                 && stage
-                    .update(cx, |stage, cx| stage.put_back(cx))
+                    .update(cx, |stage, cx| stage.put_back(cx) && stage.use_escape(cx))
                     .unwrap_or(false)
             {
                 cx.stop_propagation();
@@ -331,6 +380,17 @@ impl IslandsStage {
             what,
             _escape: escape,
         });
+    }
+
+    /// A key that was stopped on its way in still reaches the window's first key listener, which is
+    /// `islands_key_down`, and there Escape also leaves the overview.
+    pub(super) fn use_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        self.escape_used = true;
+        let stage = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = stage.update(cx, |stage, _| stage.escape_used = false);
+        });
+        true
     }
 
     fn drag(
@@ -345,6 +405,7 @@ impl IslandsStage {
             self.scene.finish_pinch();
             self.wake(window, cx);
         }
+        self.middle_moved(event.position);
         if self.held.is_none() {
             return false;
         }

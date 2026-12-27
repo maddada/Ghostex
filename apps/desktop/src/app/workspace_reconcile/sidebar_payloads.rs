@@ -8,9 +8,16 @@ use std::time::Instant;
 use gpui::ClipboardItem;
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::sidebar::native_action_exec::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn receive_sidebar_global_actions_payload(
@@ -126,6 +133,12 @@ impl GhostexGpuiApp {
         }
         if session_id.starts_with(crate::notification_feed::reset_banners::STORAGE_BANNER_PREFIX) {
             self.show_takeover_page(crate::app::claude_web::TakeoverPage::Storage, cx);
+            return;
+        }
+        if session_id
+            .starts_with(crate::notification_feed::reset_banners::SHARE_LINKS_BANNER_PREFIX)
+        {
+            self.open_gpui_settings_tab_from_new_thread_picker("sharing", cx);
             return;
         }
         if let Some(account_id) = session_id

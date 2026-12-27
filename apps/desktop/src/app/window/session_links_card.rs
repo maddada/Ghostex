@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::helpers::window_glass::*;
 use crate::app::native_sidebar::links_list::{
     SESSION_LINKS_CARD_WIDTH, SessionLinksList, SessionLinksListHost, folded_session_link_groups,
     session_links_list_height, session_links_max_height,

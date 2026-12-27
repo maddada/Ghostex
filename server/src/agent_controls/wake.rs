@@ -86,6 +86,7 @@ fn card_addresses() -> Vec<String> {
 
 /// Keeps what a connected computer said its cards are, for when it sleeps.
 pub(crate) fn remember(state: &AppState, server_id: &str, name: &str, reading: &Value) {
+    crate::achievements::note(state, "two-places-at-once");
     let cards: Vec<&str> = reading["wakeAddresses"]
         .as_array()
         .into_iter()

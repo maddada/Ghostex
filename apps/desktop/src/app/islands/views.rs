@@ -3,8 +3,8 @@
 //!
 //! CDXC:Islands 2026-12-25 DECISION:
 //! User (Q99 A, Q100 B, Q102 "New pane"): "New pane" opens
-//! a movable island next to the current chats, starting on the view picker. It is a row of the
-//! sidebar (native_sidebar/flow/new_pane_row.rs) and of an island's menu. A `+` button in the
+//! a movable island next to the current chats, starting on the view picker. It is a button in the
+//! bar of every pane (new_pane_menu.rs). A `+` button in the
 //! island's bar adds more views as tabs inside that same island, and tabs drag out to split or drag
 //! together to combine just as in the islands GPUI demo.
 
@@ -19,6 +19,7 @@ use super::view_pages::{ViewScope, is_of_every_project};
 use super::view_pane::ViewPane;
 use crate::GhostexGpuiApp;
 use crate::app::claude_web::WebPlace;
+use crate::app::helpers::HeaderSlot;
 use crate::app::model::TitlebarMode;
 
 /// Which view tab an island holds. `mode: None` is an empty picker tab waiting for the user to pick
@@ -50,7 +51,7 @@ pub(super) fn keeps_project(mode: TitlebarMode) -> bool {
 
 impl GhostexGpuiApp {
     /// Opens a new movable pane (starting on the view picker) beside the focused island in the
-    /// strip in view: "New pane" in the sidebar and in the menu of an island's bar.
+    /// strip in view: "Empty pane" in New pane's menu, and the hotkey.
     pub(crate) fn islands_open_new_pane(&mut self, cx: &mut Context<Self>) {
         if !self.islands_on() {
             return;
@@ -215,7 +216,7 @@ impl GhostexGpuiApp {
             Some(mode) => (self.island_view_title(id, view, mode), mode.tab_icon()),
             None => (
                 SharedString::from(ghostex_i18n::tr("New pane").to_string()),
-                "titlebar/layout-board-split.svg",
+                HeaderSlot::NewPane.icon(),
             ),
         };
         Face {
@@ -228,6 +229,7 @@ impl GhostexGpuiApp {
             terminal: false,
             page: None,
             dot: None,
+            doing: None,
             both: false,
             body: self.islands.views.get(&id).cloned().map(Body::View),
         }

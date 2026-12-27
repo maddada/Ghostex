@@ -1288,7 +1288,7 @@ fn complete(directory: &Names, hosts: &HostDirectory, facts: SentFacts, cards: &
     }
 }
 
-fn messages_mut(item: &mut TranscriptItem) -> Vec<&mut ProjectedMessage> {
+pub(crate) fn messages_mut(item: &mut TranscriptItem) -> Vec<&mut ProjectedMessage> {
     match item {
         TranscriptItem::Message { message } => vec![message],
         TranscriptItem::Summary {

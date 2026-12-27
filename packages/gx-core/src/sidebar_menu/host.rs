@@ -96,6 +96,8 @@ pub struct MenuHost {
     /// The agentbox locations `/api/agentbox status` last reported ready on this computer; empty
     /// where the host has not read one (the launcher then offers no Run in a Box page).
     pub agentbox_locations: Vec<crate::agentbox::AgentboxLocation>,
+    /// The window can switch to Gx Air: the desktop app with that beta turned on.
+    pub gx_air_offered: bool,
     /// True when the Browser view tab is hidden in Settings, so menus omit Browser rows.
     pub browser_view_tab_hidden: bool,
 }
@@ -134,11 +136,12 @@ impl MenuHost {
             .candidates(place)
             .into_iter()
             .find_map(|agent_id| self.agents.iter().find(|agent| agent.agent_id == agent_id))
-            .or_else(|| self.fallback_agent())
+            .or_else(|| self.fallback_agent(place))
     }
 
     /// The agent a launch starts when none was picked: the HUD's `defaultAgentId` while it is
     /// offered, else the first offered agent whose CLI is not missing, else the first offered.
+    /// Each only where it may start by itself (`agent_choice::starts_by_itself`).
     ///
     /// CDXC:AgentLauncher 2026-12-06 WHY: the first agent in the list was Codex, so a new user's
     /// first chat asked for a Codex they never installed and was refused (57 new installs in 14
@@ -146,11 +149,17 @@ impl MenuHost {
     /// where the refusal notice still tells the user to install one.
     /// SEE-ALSO: `server/src/sidebar_hud/launch_defaults.rs` (the HUD fields),
     /// `apps/desktop/src/app/new_agent_session.rs` (`last_used_agent_for_group`).
-    pub fn fallback_agent(&self) -> Option<&LauncherAgent> {
+    pub fn fallback_agent(&self, place: &super::AgentChoicePlace) -> Option<&LauncherAgent> {
+        let offered = || {
+            self.agents
+                .iter()
+                .filter(|agent| super::starts_by_itself(&agent.agent_id, place))
+        };
         self.default_agent_id
             .as_deref()
-            .and_then(|default| self.agents.iter().find(|agent| agent.agent_id == default))
-            .or_else(|| self.agents.iter().find(|agent| !agent.cli_missing))
+            .and_then(|default| offered().find(|agent| agent.agent_id == default))
+            .or_else(|| offered().find(|agent| !agent.cli_missing))
+            .or_else(|| offered().next())
             .or_else(|| self.agents.first())
     }
 }

@@ -23,23 +23,7 @@ pub(super) fn discover_nested_icon(root: &Path) -> Option<ProjectIcon> {
             let Ok(entry) = entry else { continue };
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            if name.starts_with('.')
-                || matches!(
-                    name,
-                    "node_modules"
-                        | "vendor"
-                        | "dist"
-                        | "build"
-                        | "out"
-                        | "target"
-                        | "coverage"
-                        | "storybook-static"
-                        | "tmp"
-                        | "artifacts"
-                        | "DerivedData"
-                        | "zig-out"
-                )
-            {
+            if name.starts_with('.') || is_generated_folder(name) {
                 continue;
             }
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) || has_own_git(&entry.path()) {
@@ -68,7 +52,26 @@ pub(super) fn discover_nested_icon(root: &Path) -> Option<ProjectIcon> {
     None
 }
 
+/// What a package manager or a build puts in a repository.
+pub(super) fn is_generated_folder(name: &str) -> bool {
+    matches!(
+        name,
+        "node_modules"
+            | "vendor"
+            | "dist"
+            | "build"
+            | "out"
+            | "target"
+            | "coverage"
+            | "storybook-static"
+            | "tmp"
+            | "artifacts"
+            | "DerivedData"
+            | "zig-out"
+    )
+}
+
 /// Whether a folder is the top of a git work tree: `.git` is a folder in a plain checkout and a file in a submodule or linked worktree.
-fn has_own_git(directory: &Path) -> bool {
+pub(super) fn has_own_git(directory: &Path) -> bool {
     directory.join(".git").symlink_metadata().is_ok()
 }

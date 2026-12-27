@@ -1,0 +1,50 @@
+/* A letter per person on a shared page the owner reads (kit/people.js): the letter and its ring in that person's own colour, filled a little once their answer is on the question.
+   CDXC:Sharing 2026-12-26 DECISION: User, of the names at the top right: "we always show them with green outline, instead make the outline match the color" (Q3024). A name's outline, and the label and banner while that person's answers are open, are the colour of their letter. */
+:root{--gx-who-l:.8;--gx-who-c:.13}
+[data-gx-theme=light]{--gx-who-l:.5;--gx-who-c:.15}
+.gx-face,.gx-outside-chip,.gx-outside-viewing,.gx-outside-banner{--gx-who-color:oklch(var(--gx-who-l) var(--gx-who-c) var(--gx-who,0))}
+.gx-face{display:inline-grid;flex:none;place-items:center;width:22px;height:22px;box-sizing:border-box;padding:0;border:1.5px solid var(--gx-who-color);border-radius:50%;background:transparent;color:var(--gx-who-color);font:650 11px/1 var(--font-sans);text-align:center;user-select:none;-webkit-user-select:none}
+button.gx-face{cursor:pointer;transition:background-color .15s,box-shadow .15s}
+button.gx-face:hover:not([aria-disabled]){background:color-mix(in srgb,var(--gx-who-color) 20%,transparent)}
+button.gx-face[aria-disabled]{cursor:default}
+button.gx-face.gx-used{background:color-mix(in srgb,var(--gx-who-color) 26%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--gx-who-color) 34%,transparent)}
+button.gx-face:focus-visible{outline:2px solid var(--gx-who-color);outline-offset:3px}
+.gx-people{display:flex;flex:none;flex-wrap:wrap;gap:6px}
+.gx-q-heading:has(>.gx-many){flex-wrap:wrap}
+.gx-people.gx-many{order:3;flex:1 0 100%}
+.gx-notes>.gx-q-head:has(>.gx-people){margin-bottom:10px}
+.gx-notes>.gx-q-head:has(>.gx-many){flex-wrap:wrap}
+.gx-from{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:9px;font-size:12.5px;line-height:18px;color:var(--gx-muted)}
+.gx-from[hidden],.gx-outside-preview :is(.gx-from,.gx-people),.gx-notes.gx-outside-preview :is(.gx-from,.gx-people){display:none}
+.gx-from-one{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.gx-from-one b{color:var(--gx-fg);font-weight:500;overflow-wrap:anywhere}
+.gx-from-one .gx-face,.gx-outside-chip .gx-face,.gx-outside-viewing .gx-face{width:18px;height:18px;border-width:1.25px}
+.gx-outside-chip:has(>.gx-face){padding-left:7px}
+.gx-outside-banner>.gx-face{flex:none}
+.gx-from-back{padding:0;border:0;background:none;color:var(--gx-fg);font:inherit;font-size:12.5px;line-height:18px;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
+.gx-from-back:hover{text-decoration-style:solid}
+.gx-from-back:focus-visible{outline:2px solid var(--gx-muted);outline-offset:3px;border-radius:3px}
+#gx-who{position:fixed;inset:auto;z-index:2147483646;box-sizing:border-box;margin:0;padding:10px 12px;width:max-content;max-width:min(290px,calc(100vw - 16px));border:1px solid var(--gx-tip-border);border-radius:12px;background:var(--gx-tip-bg);color:var(--gx-tip-fg);-webkit-backdrop-filter:blur(20px) saturate(1.15);backdrop-filter:blur(20px) saturate(1.15);box-shadow:var(--gx-tip-shadow);font:13px/19px var(--font-sans);text-align:left}
+#gx-who[hidden]{display:none}
+#gx-who.gx-who-tip{pointer-events:none}
+.gx-who-head{display:flex;align-items:center;gap:7px;min-width:150px}
+.gx-who-head b{flex:1;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.gx-who-head>span:last-child{flex:none;font-size:12px;opacity:.68}
+.gx-who-pick,.gx-who-note{margin-top:4px;overflow-wrap:anywhere;white-space:pre-line}
+.gx-who-note{max-height:190px;overflow:hidden;opacity:.86}
+.gx-who-hint{margin-top:6px;font-size:12px;line-height:16px;opacity:.68}
+#gx-who.gx-who-menu{padding:5px}
+.gx-who-row{display:block;width:100%;box-sizing:border-box;padding:7px 9px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.gx-who-row:is(:hover,:focus-visible){outline:none;background:color-mix(in srgb,var(--gx-tip-fg) 9%,transparent)}
+#gx-who-shade{position:fixed;inset:0;z-index:2147483645;width:auto;height:auto;margin:0;padding:0;border:0;background:rgba(0,0,0,.42)}
+#gx-who.gx-who-sheet{inset:auto 0 0 0;width:auto;max-width:none;max-height:80vh;overflow-y:auto;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));border-width:1px 0 0;border-radius:18px 18px 0 0;background:var(--gx-bg);color:var(--gx-text);font-size:14px;line-height:21px}
+.gx-who-sheet .gx-who-head b,.gx-who-sheet .gx-who-pick{color:var(--gx-fg)}
+.gx-who-sheet .gx-who-note{max-height:none}
+.gx-who-go,.gx-who-other{display:block;width:100%;height:42px;box-sizing:border-box;margin-top:12px;border:1px solid var(--gx-control);border-radius:12px;background:var(--gx-control);color:var(--gx-bg);font:500 14px/1 var(--font-sans);cursor:pointer}
+.gx-who-other{margin-top:8px;border-color:var(--gx-line-strong);background:transparent;color:var(--gx-fg)}
+#gx-used{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:27;display:flex;align-items:center;gap:12px;box-sizing:border-box;max-width:calc(100vw - 32px);padding:8px 13px;transform:translateX(-50%);border:1px solid var(--gx-tip-border);border-radius:11px;background:var(--gx-tip-bg);color:var(--gx-tip-fg);-webkit-backdrop-filter:blur(20px) saturate(1.15);backdrop-filter:blur(20px) saturate(1.15);box-shadow:var(--gx-tip-shadow);font:500 13px/18px var(--font-sans)}
+#gx-used .gx-from-back{flex:none;color:inherit;font-size:13px}
+html[data-gx-bar=bottom] #gx-used{bottom:calc(var(--gx-bar-bottom,57px) + 12px)}
+@media(pointer:coarse){button.gx-face{position:relative;width:28px;height:28px;font-size:12.5px}button.gx-face::after{content:"";position:absolute;inset:-7px -4px}.gx-people{gap:8px}}
+@media(max-width:600px){.gx-q-heading:has(>.gx-some),.gx-notes>.gx-q-head:has(>.gx-some){flex-wrap:wrap}.gx-people.gx-some{order:3;flex:1 0 100%}}
+@media(max-width:760px){html:not([data-gx-bar=bottom]) #gx-used{bottom:74px;width:max-content}}

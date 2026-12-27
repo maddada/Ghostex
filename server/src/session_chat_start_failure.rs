@@ -502,7 +502,7 @@ fn agent_process_running(session: &Value, cached: bool) -> Option<bool> {
 /// The name the card gives the session's agent (Q1122): "Claude Code couldn't start", not "The
 /// agent couldn't start". It is the CLI the user picked, not its transcript family: an OMP session
 /// reads Pi's transcripts, and its card said "Pi couldn't start" (GitHub #456 follow-up).
-fn card_agent_name(session: &Value) -> Option<&'static str> {
+pub(crate) fn card_agent_name(session: &Value) -> Option<&'static str> {
     match crate::session_chat_composer::session_chat_composer_agent_id(session)?.as_str() {
         "claude" => Some("Claude Code"),
         agent => crate::agents::default_agent_session_title_name(agent),
@@ -536,11 +536,11 @@ fn with_missing_agent_command(notice: SessionChatTerminalNotice) -> SessionChatT
         notice.title = format!("{agent_name} is ready to start again");
         notice.detail = Some(if reachable.contains("mise") {
             format!(
-                "{agent_name} was installed with mise, which this terminal hadn't set up. Try again starts it through mise."
+                "{agent_name} was installed with mise, which your shell hadn't set up. Try again starts it through mise."
             )
         } else {
             format!(
-                "{agent_name} is installed outside this terminal's PATH. Try again starts it directly."
+                "{agent_name} is installed outside your shell's PATH. Try again starts it directly."
             )
         });
         return notice;

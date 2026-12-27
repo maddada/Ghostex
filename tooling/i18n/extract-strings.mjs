@@ -19,9 +19,11 @@ import { join, relative } from 'node:path';
 
 const root = new URL('../..', import.meta.url).pathname;
 const SOURCES = [
+  'apps/desktop/src/app/native_achievements',
   'apps/desktop/src/app/native_chat/unsend.rs',
+  'apps/desktop/src/app/native_inbox/page_actions.rs',
+  'apps/desktop/src/app/gx_air',
   'apps/desktop/src/app/islands',
-  'apps/desktop/src/app/sidebar_rail/window_modes.rs',
   'apps/desktop/src/app/window',
   'apps/desktop/src/app/native_sidebar',
   'apps/desktop/src/app/render/workarea_header',
@@ -30,10 +32,14 @@ const SOURCES = [
   'apps/desktop/src/app/helpers/titlebar',
   'packages/gx-chat-core/src/composer/delivery_card.rs',
   'packages/gx-chat-core/src/composer/delivery_words.rs',
+  'packages/gx-chat-core/src/extras/page_menu.rs',
   'packages/gx-core/src/sidebar_menu',
+  'packages/gx-core/src/sidebar_rail.rs',
+  'packages/gx-core/src/sidebar_rail_off.rs',
   'packages/gx-protocol/src/freefall.rs',
   'packages/gx-protocol/src/remote_screen_words.rs',
   'packages/gx-protocol/src/snooze.rs',
+  'packages/gx-protocol/src/suggestion_types.rs',
   'packages/settings-catalog/src',
 ];
 /** Where a literal passed straight to `tr` or `tr_args` counts, whatever surface draws it. */

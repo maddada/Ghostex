@@ -26,6 +26,11 @@ pub fn usage(key: &str, today: &str) -> HttpRequest {
     )
 }
 
+/// The UTC days `from` to `to`, both counted.
+pub fn usage_between(key: &str, from: &str, to: &str) -> HttpRequest {
+    api(key, Method::Get, &format!("usage?from={from}&to={to}"))
+}
+
 pub fn get(key: &str, id: &str) -> HttpRequest {
     api(key, Method::Get, &format!("instances/{}", encode_query(id)))
 }
@@ -237,6 +242,26 @@ pub fn parse_usage(r: &HttpResponse, today: &str) -> Answer<(f64, f64)> {
         .transpose()?
         .unwrap_or_default();
     Ok((usd(&v)?, day))
+}
+
+/// The dollars of the whole account in those days, and each box's id, dollars and hours awake.
+#[allow(clippy::type_complexity)]
+pub fn parse_usage_by_box(r: &HttpResponse) -> Answer<(f64, Vec<(String, f64, f64)>)> {
+    let v = read(r)?;
+    let number = |v: &Value, key: &str| v[key].as_u64().unwrap_or_default() as f64;
+    let boxes = v["instances"].as_array().into_iter().flatten();
+    Ok((
+        v["total_micros"].as_u64().ok_or_else(invalid)? as f64 / 1e6,
+        boxes
+            .filter_map(|v| {
+                Some((
+                    v["id"].as_str()?.to_owned(),
+                    number(v, "total_micros") / 1e6,
+                    number(v, "awake_minutes") / 60.0,
+                ))
+            })
+            .collect(),
+    ))
 }
 
 pub fn parse_exec(r: &HttpResponse) -> Answer<ExecOutput> {

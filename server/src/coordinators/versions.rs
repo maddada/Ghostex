@@ -37,7 +37,7 @@ pub struct CoordinatorRelease {
 /// stop updating coordinator v1 fully and act as if they are deprecated for now. We only keep
 /// code about migrating from them to coordinator v2, nothing else".
 /// Frozen at 1.4: do not add new v1 releases or edit `playbook_v1.md` / `playbook_chapters_v1.md`;
-/// `version_upgrades.rs` and `playbook.rs` no longer wake or push instruction updates to v1.
+/// `version_upgrades.rs` and `playbook/` no longer wake or push instruction updates to v1.
 pub const V1_RELEASES: &[CoordinatorRelease] = &[
     CoordinatorRelease {
         version: "1.0",
@@ -303,6 +303,16 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "c98a03eb35951279",
         changes: "- **Points finished threads left open come to you, not to the Inbox:** Ghostex no longer makes cards from a closed thread's last message. You get them in a note: drop what is settled, do what is yours, and ask the user only what is still theirs, in your own words with choices.\n- **Words of a card:** stop starting titles with a label (`Go-ahead:`, `Decision:`), saying the title again in `--detail`, and putting `W<n>`/`Q<n>` or inside words in cards. Start with the subject and ask one plain question; Done is only for a step the user does by hand. `needs-you add` and `item ask` now refuse the rest.\n- **A question waited on for 24 hours** shows itself again as a reminder. If it is answered or gone, the wait ends and you are told.",
     },
+    CoordinatorRelease {
+        version: "2.47",
+        instructions: "00ed36c6146b9bf5",
+        changes: "- **Everything written for the user is on the card:** the Details button is gone. All of `--detail` shows as soon as a card opens, so stop using `--details` and leave out IDs, commits and commands they do not need. Links, work numbers and `--note` are under For agents in the card's three dots, which the user does not read.\n- **Stop putting \"not tested\" only in `--note`:** say in the `item done` summary itself what was not tested (\"Only tested on Linux so far.\"). It is refused otherwise.",
+    },
+    CoordinatorRelease {
+        version: "2.48",
+        instructions: "790800c06ddd21fb",
+        changes: "- **Check scoped Claude resets (such as `Fable`) before spending them:** never spend a limit reset (`ghostex accounts use-reset`) on your own. A `scope`-labeled Claude reset like `Fable` (`clears: [\"seven_day_overage_included\"]`) only clears Fable's weekly bucket — it does not reset regular weekly (`7d`) usage for Opus or Sonnet. Before running `use-reset` on a scoped reset (even when the user asks to use a reset), check that bucket's current usage first (`ghostex accounts status` / `--json`); if Fable is at 0% or only regular `7d` is full, do not spend it silently — tell the user plainly that it only clears Fable (currently 0%) and won't give Opus or Sonnet any room, so using it would waste the reset.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
@@ -415,20 +425,12 @@ pub(crate) fn is_version_update(text: &str) -> bool {
     after_version_update(text) == Some("")
 }
 
-/// The settings-file key of "Use Coordinator v2" (Settings > Coordinators).
-pub const USE_COORDINATOR_V2_SETTING: &str = "coordinatorUseV2";
-
 /// The generation a coordinator created now starts on.
 ///
-/// CDXC:Coordinators 2026-12-07 DECISION:
-/// User: "have coordinator v2 available and have a toggle in settings called "Use coordinator v2" when enabled we use it for all new ones". Picked: on, every new coordinator starts on v2; off, on v1; coordinators that exist keep their version either way. Off by default for everyone, so customers stay on v1 until the user has tested v2. Replaces stamping every new coordinator v2 (2026-12 v2 rollout). A v1 coordinator moved with Upgrade to v2 is v2 whatever the switch says.
+/// CDXC:Coordinators 2026-12-27 DECISION:
+/// User, about the "Use Coordinator v2" switch: "turn it on to be by default for all users and even hide the toggle so always has to use this please". Every new or promoted coordinator starts on v2 and nothing can pick v1; `coordinatorUseV2` is retired and a saved value is ignored. Coordinators that exist keep their version until someone moves them. Supersedes the 2026-12-07 switch that was off by default.
 pub fn new_coordinator_generation() -> CoordinatorVersion {
-    let paths = crate::paths::get_gxserver_paths(None);
-    if crate::session_chat_catch_up::chat_setting_enabled(&paths, USE_COORDINATOR_V2_SETTING) {
-        CoordinatorVersion::V2
-    } else {
-        CoordinatorVersion::V1
-    }
+    CoordinatorVersion::V2
 }
 
 /// The model family a coordinator runs on, for telemetry: a closed set, never the model's own

@@ -10,7 +10,9 @@ use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, SharedString, Window};
 
 use super::conversation::VoicePhase;
 use super::panel::controls::{HoldLook, HoldTip};
-use crate::*;
+use crate::app::core::*;
+use crate::app::hotkeys::*;
+use crate::app::model::focus_and_keyboard::*;
 
 /// How long a hint stays in the strip above the panel's buttons.
 const HINT_FOR: std::time::Duration = std::time::Duration::from_millis(2_500);

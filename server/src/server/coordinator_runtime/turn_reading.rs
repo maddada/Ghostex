@@ -23,6 +23,10 @@ pub(super) struct TurnReading {
     /// The newest prompt it took is Ghostex's stall nudge: with the turn ended, it answered the
     /// nudge and nothing new came after.
     pub(super) answered_stall_nudge: bool,
+    /// The same for the reminder of a finished job.
+    pub(super) answered_job_reminder: bool,
+    /// The same for any reminder Ghostex sent by itself.
+    pub(super) answered_reminder: bool,
 }
 
 /// BLOCKING (a transcript tail read, only when the file changed since the last one).
@@ -84,32 +88,36 @@ pub(super) fn read_turn(gate: &mut SessionChatTranscriptGate, session: &Value) -
             format!("Picked up: {}", coordinators::report_headline(line, 120))
         })
     });
-    let answered_stall_nudge = !open
-        && tail
-            .messages
-            .iter()
-            .rev()
-            .filter(|message| message.role == SessionChatRole::User && !message.queued)
-            .filter(|message| {
-                !message
-                    .blocks
-                    .iter()
-                    .any(|block| matches!(block, SessionChatBlock::ToolResult { .. }))
-            })
-            .find_map(|message| {
-                message.blocks.iter().find_map(|block| match block {
-                    SessionChatBlock::Text { text } if !text.trim().is_empty() => Some(text),
-                    _ => None,
+    let answered_prompt = (!open)
+        .then(|| {
+            tail.messages
+                .iter()
+                .rev()
+                .filter(|message| message.role == SessionChatRole::User && !message.queued)
+                .filter(|message| {
+                    !message
+                        .blocks
+                        .iter()
+                        .any(|block| matches!(block, SessionChatBlock::ToolResult { .. }))
                 })
-            })
-            .is_some_and(|text| coordinators::is_stall_nudge_text(text));
+                .find_map(|message| {
+                    message.blocks.iter().find_map(|block| match block {
+                        SessionChatBlock::Text { text } if !text.trim().is_empty() => Some(text),
+                        _ => None,
+                    })
+                })
+        })
+        .flatten();
+    let answered = |is: fn(&str) -> bool| answered_prompt.is_some_and(|text| is(text));
     TurnReading {
         open,
         started_ms,
         last_words,
         last_words_ms,
         started_by,
-        answered_stall_nudge,
+        answered_stall_nudge: answered(coordinators::is_stall_nudge_text),
+        answered_job_reminder: answered(coordinators::is_job_reminder_text),
+        answered_reminder: answered(coordinators::is_reminder_text),
     }
 }
 

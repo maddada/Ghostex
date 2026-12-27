@@ -395,6 +395,8 @@ pub struct GhostexGpuiApp {
     /// Claude is on in this window, with the layout to put back when it goes off
     /// (`app/claude_web/takeover.rs`).
     pub(crate) claude_takeover: Option<crate::app::claude_web::ClaudeTakeover>,
+    /// Which of Gx Air and Gx Max this window shows (app/gx_air/).
+    pub(crate) gx_air: crate::app::gx_air::GxAir,
     /// The strip of chats this window shows instead of its work area (app/islands/).
     pub(crate) islands: crate::app::islands::Islands,
     /// The Agents Hub the rail's takeover draws in the sessions column, made the first time it shows
@@ -406,12 +408,17 @@ pub struct GhostexGpuiApp {
     /// The Storage page while its takeover is on (app/native_storage/ `storage_takeover_view`).
     pub(crate) inbox_takeover: Option<Entity<crate::app::native_inbox::InboxPage>>,
     pub(crate) storage_takeover: Option<Entity<crate::app::native_storage::StoragePage>>,
+    /// The Achievements page while its takeover is on (app/native_achievements/).
+    pub(crate) achievements_takeover:
+        Option<Entity<crate::app::native_achievements::AchievementsPage>>,
     /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
     pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The picker's scroll position, so a long list is reachable in a short panel.
     pub(crate) view_picker_scroll: ScrollHandle,
+    /// More views is open in `Open a view` (render/view_picker.rs).
+    pub(crate) view_picker_more_open: bool,
     /// Where a tab being dragged along the view panel's strip would land, as an index into the
     /// drawn row.
     pub(crate) view_strip_drop_index: Option<usize>,
@@ -667,7 +674,7 @@ pub struct GhostexGpuiApp {
         ),
     >,
     /// The Storybook page whose page bridge Annotate's Send is heard on (`app/storybook.rs`).
-    pub(crate) storybook_annotation_bridge: Option<gpui::WeakEntity<CefSurface>>,
+    pub(crate) storybook_annotation_bridges: Vec<gpui::WeakEntity<CefSurface>>,
     /// Chat-to-terminal drafts waiting for the exact terminal owner to remount.
     /// Each entry names the Saved Prompts row that holds the same text, so
     /// dropping the entry (teardown, a session that never comes back) leaves a
@@ -891,6 +898,8 @@ pub struct GhostexGpuiApp {
     pub(crate) browser_tab_scroll_handles: HashMap<BrowserPaneId, ScrollHandle>,
     /// The view panel has exactly one tab strip, so it needs one handle rather than a map.
     pub(crate) view_tab_scroll_handle: ScrollHandle,
+    /// How wide the tabs of each strip are.
+    pub(crate) tab_strips: crate::app::helpers::TabStrips,
     /// The Code view's window tab row (`render/code_window_tabs.rs`).
     pub(crate) code_window_tab_scroll_handle: ScrollHandle,
     /// The Browser's page row, and the project, page and place it last scrolled to, so it scrolls
@@ -990,6 +999,8 @@ pub struct GhostexGpuiApp {
     /// opened Connect a device over it (easy_connect_helper_notice_lifecycle.rs).
     pub(crate) easy_connect_helper_notice:
         crate::app::easy_connect_helper_notice_lifecycle::HelperNoticeRun,
+    /// The card "Pick your main computer" and what it waits for.
+    pub(crate) main_card: crate::app::native_sidebar::device_checks::main_card::MainCard,
     /// The open security notice's Show code was clicked: its poll asks for the live pairing code.
     pub(crate) security_notice_code_shown: bool,
     /// The open security notice's Easy Connect computer pairings, by Settings > Devices id.
@@ -1106,6 +1117,8 @@ pub struct GhostexGpuiApp {
     /// The built-in Canvas view's drawings and dialog (app/canvas/).
     pub(crate) canvas: crate::app::canvas::CanvasState,
     pub(crate) native_kanban: crate::app::native_kanban::state::NativeKanbanState,
+    /// The session whose row was clicked, until it is in place; see app/row_open.rs.
+    pub(crate) row_open: Option<(ghostex_gx_core::SessionKey, crate::app::row_open::RowOpen)>,
     /// The sessions in windows of their own; see app/session_popup/.
     pub(crate) session_popups: crate::app::session_popup::SessionPopups,
     /// The side panel in a window of its own; see app/side_panel_window/.

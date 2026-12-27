@@ -405,7 +405,7 @@ A section that asks something adds `question` (its text; `tag`, `name`,
 - `choices`: the same fields without pictures, for a plain choice.
 - `"type": "text"` for a text box.
 
-A page with no question is a report (`<gx-page>`, Mark as read). Letters
+A page with no question is a report (`<gx-page>`, Seen). Letters
 (A., B., C.) are added for you. Write the HTML yourself only for what the
 spec can't hold (an interactive tool, a full-window mockup), from the
 skeleton below.
@@ -543,6 +543,10 @@ carry the area, as in the skeleton). `ghostex show --title "…"` overrides
   Columns you lay out yourself in it must also look right when they wrap to
   one: size the tracks to the mockup and add `justify-content: center`.
   `ghostex visual check` fails a wide block whose mockups fill one side only.
+  In `<gx-wide>` Ghostex lines up a tab bar, switch, legend or caption with
+  the page's text, or with the mockup's left edge when that is further left,
+  so give those no side margins; the check warns when your own CSS keeps one
+  far left of the text.
 - A mockup keeps its real size: give the mockup itself a fixed width and put
   it inside a `.gx-frame`, which scrolls sideways on a narrow window instead
   of squeezing it. Put notes and captions above or below it, never beside it.
@@ -575,8 +579,9 @@ phone app. Design mobile-first: write one column, then let it widen.
   edge, instead of the mockup being squashed or cut. Never give the
   `.gx-frame` itself a `width` or `min-width`.
 - No `overflow: hidden` on text without `text-overflow: ellipsis`, no fixed
-  heights on boxes of text, and nothing placed over text (`position:
-  absolute` labels, negative margins).
+  heights on boxes of text, and nothing see-through or in normal flow placed
+  over text (transparent `position: absolute` labels, negative margins; an
+  opaque floating menu or popover over mockup text is fine).
 - Outside a `.gx-frame`: no `width` or `min-width` over 360px, no `100vw`,
   and no `white-space: nowrap` on a sentence.
 - Images shrink to the column by themselves; on the phone a tap opens them
@@ -619,6 +624,24 @@ skip it.
 A file is one page. Both refuse a file that holds a second copy of the page or
 anything after its closing `</html>`, which a script patching the built file
 easily leaves behind. Change the spec and build again instead.
+
+### Section numbers
+
+Ghostex numbers a page's section headings (1, 2, 3) and the headings under
+them (1.1, 2.4), so the reader can write "make 2.4 smaller". Write headings
+without numbers (`<h2>Where it sits</h2>`, `<h3>On a phone</h3>`). Only
+headings have numbers: never type one in front of a bullet, a paragraph, a
+table row or a card, and give a part the reader may want to name a heading.
+
+- `ghostex show` prints the numbers when it publishes, and
+  `ghostex page numbers <page> 2.4` says what one stands for. In a published
+  page's HTML it is the element's `data-gx-n`.
+- A new version of a page (the same file, or `--replaces`) keeps the number of
+  every heading that stayed, also when you reorder sections; new ones get the
+  next free number, and a removed one's number is not used again.
+- Numbers you wrote yourself stay when they count the page's own sections
+  (1. 2. 3., or 1.1 1.2). `data-gx-no-number` on a mockup keeps its headings
+  out of the numbering.
 
 ### No page chrome of your own
 
@@ -777,7 +800,9 @@ works.
    also cap the HTML file itself at 512 KiB). `ghostex visual check` ends
    with the page's size, the space left and its largest parts first (each
    image by its path, inline scripts and styles, what Ghostex adds), so you
-   know what to shrink before `ghostex show` refuses it. Every other request must be
+   know what to shrink before `ghostex show` refuses it. Embed screenshots with
+   `<img>`, at full size while the page fits that limit: the reader can open such
+   a picture and zoom in (not a CSS background), and a shrunken one stays blurry. Every other request must be
    https. Video and audio never play on their own (on Ghostex newer than
    12.8.0 `autoplay` and a `play()` the reader didn't start are refused), so
    give every `<video>` and `<audio>` `controls`.
@@ -789,6 +814,7 @@ works.
    device can play (H.264 first on phones) and tries the others if it fails.
    Web videos load from their host on Play. Avoid private URLs and filenames
    in labels. Share the Live page link so recipients can stream its recordings.
+   Passwords, keys and tokens never go to GitHub, Discord or a public share link.
 2. The page runs in a sandbox with no origin of its own: `localStorage`,
    cookies and requests to `http://` or `localhost` don't work. Keep state in
    memory. The one way back to you is the reader's answers (below).
@@ -827,10 +853,11 @@ works.
 
    A page with no questions (a report, a mockup to look at, a comparison)
    waits for the reader until they mark it seen: Ghostex ends it with a
-   "Reply about this page" box and an Archive button (which switches live to
-   Send to agent as soon as they type a reply), and its
+   "Reply about this page" box and gives it the bar a page with questions has,
+   with Seen in place of Submit (it says Send to agent as soon as they type a
+   reply), and its
    block carries `"awaitsSeen": true`, which keeps it in the reader's list of
-   things that need them. Pressing Archive with no reply marks it read and
+   things that need them. Pressing Seen with no reply marks it seen and
    clears it from their list without sending a message to your chat; if they
    write a reply and press Send to agent, you receive the page's answers
    message with `{"seen": true}` and `"reply"`:
@@ -859,7 +886,8 @@ carry over automatically). To take back a page that is out of date, with its
 open questions, run `ghostex page retire <page>` (newer Ghostex;
 `ghostex page --help` says how). When the reader asks for edits from a Live
 page's menu or send bar, Ghostex sends `<ghostex-page-change>` with their
-note, picks so far, and the exact `--replaces` command; when they withdraw a
+note, what the section numbers in it stand for, picks so far, and the exact
+`--replaces` command; when they withdraw a
 page, Ghostex delivers `<ghostex-page-withdrawn>` so you stop waiting for its
 answers.
 
@@ -1060,6 +1088,11 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   }
   </ghostex-page-answers>
   ```
+- On a page shared through a link the user can put another person's answer on
+  their own page before they send. `answers-from="Q1: Ben's answer; Q2:
+  Chloe's note"` then names whose it was. These are the user's own answers all
+  the same: they chose them. An added note stands under the user's as
+  `Ben: …`.
 
 ### One card on its own
 

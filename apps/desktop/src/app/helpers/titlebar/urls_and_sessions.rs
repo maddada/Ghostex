@@ -3,8 +3,14 @@ use std::collections::HashMap;
 use anyhow::Result;
 use raw_window_handle::RawWindowHandle;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::os_cli::open_confirmed::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::model::json_helpers::*;
+use crate::prelude::*;
 
 pub(crate) fn cef_parent_native_view(window: &Window) -> Result<*mut std::ffi::c_void> {
     /*
@@ -68,6 +74,15 @@ pub(crate) fn normalize_address(value: &str) -> Option<String> {
 }
 
 pub(crate) fn gpui_open_external_http_url(url: &str) -> Result<(), String> {
+    gpui_spawn_os_open(std::ffi::OsStr::new(checked_external_http_url(url)?))
+}
+
+/// The same, waiting to hear whether a browser took it (off the main thread).
+pub(crate) fn gpui_open_external_http_url_confirmed(url: &str) -> Result<(), String> {
+    gpui_os_open_confirmed(std::ffi::OsStr::new(checked_external_http_url(url)?))
+}
+
+fn checked_external_http_url(url: &str) -> Result<&str, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() || trimmed.len() > 4096 {
         return Err("External URL is invalid.".to_string());
@@ -81,7 +96,7 @@ pub(crate) fn gpui_open_external_http_url(url: &str) -> Result<(), String> {
     {
         return Err("External URL is invalid.".to_string());
     }
-    gpui_spawn_os_open(std::ffi::OsStr::new(trimmed))
+    Ok(trimmed)
 }
 
 pub(crate) fn gpui_app_modal_unsupported_settings_command_noop(command_type: &str) -> bool {

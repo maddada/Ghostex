@@ -6,8 +6,10 @@
 
 use std::time::Duration;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::model::app_modal_kind::*;
+use crate::prelude::*;
 
 /// gxserver's `linuxUpdate` for this computer: `{ kind, command, runInTerminal, releaseUrl }`.
 /// Blocking.

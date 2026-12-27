@@ -11,6 +11,7 @@
 //! (`getAccountsConnections()` had one connection there).
 mod add_wizard;
 mod agent_reads;
+mod air;
 mod antigravity_sign_in;
 mod claude_ai_wait;
 pub(crate) mod client;
@@ -28,6 +29,7 @@ mod hub_wizard;
 mod hubs;
 mod hubs_intro;
 mod list;
+mod long_token;
 mod manager;
 mod menus;
 mod overview;
@@ -36,6 +38,7 @@ mod remembered_form;
 mod rules;
 pub(crate) mod sign_in_code_box;
 mod sign_in_watch;
+pub(crate) mod token_paste;
 mod usage_flow;
 mod views;
 pub(crate) mod widgets;
@@ -164,6 +167,8 @@ pub(crate) struct AccountsTab {
     /// Every other computer's accounts as an account's Computers list last read them, by
     /// computer (`local` for this one), with when the read started (`computers.rs`).
     pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
+    /// The Claude accounts' long-lasting tokens (`long_token.rs`).
+    long_tokens: long_token::LongTokens,
 }
 
 /// Where the page's machine pick stands.
@@ -203,10 +208,11 @@ pub(crate) enum Pane {
 }
 
 impl super::HoldsUnsavedInput for AccountsTab {
-    /// A Remove confirmation or an Uninstall confirmation is open (account edits save as they are
+    /// A Remove confirmation, an Uninstall confirmation or a pasted token is open (account edits save as they are
     /// made, and adding an account asks nothing to type).
-    fn holds_unsaved_input(&self, _cx: &gpui::App) -> bool {
+    fn holds_unsaved_input(&self, cx: &gpui::App) -> bool {
         self.editors.values().any(|draft| draft.remove)
+            || self.long_tokens.holds_unsaved_input(cx)
             || self.helpers.confirm_uninstall.is_some()
             || self.hub_drafts.values().any(|draft| draft.remove)
             || self.hub_drafts.get("new").is_some_and(|draft| {
@@ -300,6 +306,7 @@ impl AccountsTab {
             rules_provider: "claude",
             install_then_sign_in: HashSet::new(),
             computer_reads: HashMap::new(),
+            long_tokens: Default::default(),
         };
         // Opened on a machine (a remote session's Reconnect, or a pick made on another page): the
         // page starts there, so the pane and sign-in the opener asked for are kept.
@@ -359,10 +366,9 @@ impl AccountsTab {
         let Some(data) = self.client.read(cx).data.as_ref() else {
             return;
         };
-        let account = data
-            .accounts()
-            .into_iter()
-            .find(|account| account.id() == *id && account.needs_sign_in());
+        let account = data.accounts().into_iter().find(|account| {
+            account.id() == *id && (account.needs_sign_in() || account.on_token_since().is_some())
+        });
         self.pending_reconnect = None;
         match account {
             // A Cursor, Antigravity or Copilot account signs in through its own flow (its Sign in again).
@@ -948,6 +954,9 @@ impl Render for AccountsTab {
         self.apply_preview_state(window, cx);
         self.start_pending_reconnect(cx);
         self.drive_pending_hub_sign_in(cx);
+        if self.store.read(cx).request().air {
+            return self.render_air(&shown, window, cx).into_any_element();
+        }
         let (p, search, searching) = {
             let store = self.store.read(cx);
             (

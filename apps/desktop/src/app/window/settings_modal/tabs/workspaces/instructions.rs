@@ -277,6 +277,7 @@ impl WorkspacesTab {
                     .gap(px(8.0))
                     .child(
                         h_flex()
+                            .flex_wrap()
                             .gap(px(8.0))
                             .items_center()
                             .child(settings_button(

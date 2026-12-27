@@ -8,8 +8,12 @@
 
 use std::time::Duration;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::connect::*;
+use crate::app::helpers::remote::easy_connect_forward::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 /// How long the proof may take there (an SSH sign-in, then a socket-table lookup).
 const PROVE_TIMEOUT: Duration = Duration::from_secs(45);

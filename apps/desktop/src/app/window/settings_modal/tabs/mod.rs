@@ -18,11 +18,13 @@ pub(crate) mod coordinators;
 pub(crate) mod customize_coordinator_modal;
 pub(crate) mod debugging;
 pub(crate) mod extensions;
+pub(crate) mod flow;
 pub(crate) mod follow_main;
 pub(crate) mod freefall;
 pub(crate) mod general;
 pub(crate) mod grok_bot;
 mod hey_ghostex;
+pub(crate) mod hey_ghostex_shortcut;
 pub(crate) mod hotkeys;
 pub(crate) mod integrations;
 pub(crate) mod mac_permissions;
@@ -38,6 +40,7 @@ pub(crate) mod secrets;
 pub(crate) mod security;
 pub(crate) mod sharing;
 pub(crate) mod storage;
+mod swipe_keys;
 pub(crate) mod sync;
 pub(crate) mod theme;
 pub(crate) mod updates;
@@ -99,13 +102,14 @@ pub(crate) fn settings_tab_view(
             integrations::integrations_tab_view(store, tab, cx)
         }
         SettingsTabId::GrokBot => grok_bot::grok_bot_tab_view(store, window, cx),
-        SettingsTabId::CloudBoxes => cloud_boxes::cloud_boxes_tab_view(store, cx),
+        SettingsTabId::CloudBoxes => cloud_boxes::cloud_boxes_tab_view(store, window, cx),
         SettingsTabId::Hotkeys => hotkeys::hotkeys_tab_view(store, cx),
         SettingsTabId::Theme
         | SettingsTabId::TextFonts
         | SettingsTabId::SizeZoom
         | SettingsTabId::WindowLayout => theme::theme_tab_view(store, tab, window, cx),
         SettingsTabId::BroadcastMode => broadcast_mode::broadcast_mode_tab_view(store, cx),
+        SettingsTabId::Flow => flow::flow_tab_view(store, cx),
         SettingsTabId::OpenTargets => open_targets::open_targets_tab_view(store, window, cx),
         SettingsTabId::Beads => beads::beads_tab_view(store, cx),
         SettingsTabId::Storage => storage::storage_tab_view(store, cx),

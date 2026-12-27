@@ -879,6 +879,11 @@ async fn route_http_unboxed(
     if endpoint.path == super::super::held_answers::HOLD_ANSWER_ENDPOINT {
         return super::super::held_answers::handle(&state, &parts.headers, request_id, &body_json);
     }
+    if let Some(response) =
+        super::super::held_answers::answered_elsewhere(&endpoint.path, &request_id, &mut body_json)
+    {
+        return response;
+    }
 
     // The Collab component's own calls carry the host token gxserver gave it at start, which only
     // this handler checks (server/src/collab_shim/http.rs).

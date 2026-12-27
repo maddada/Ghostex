@@ -1,6 +1,8 @@
 use gpui::{Bounds, Hsla, IntoElement, Pixels, Styled as _, Window, point, px, size, svg};
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::hotkeys::*;
+use crate::app::window::titlebar_panels::*;
 
 pub(crate) fn titlebar_svg_icon(
     path: &'static str,
@@ -17,6 +19,17 @@ pub(crate) fn titlebar_tooltip_label(label: &str, action_id: &str) -> gpui::Shar
     match gpui_configured_hotkey_label(action_id) {
         Some(shortcut) if !shortcut.is_empty() => format!("{label} ({shortcut})").into(),
         _ => label.to_string().into(),
+    }
+}
+
+/// The same for a menu row, which draws its label as text: keys with room of their own stand after it on their
+/// own, without the brackets a tooltip takes away.
+pub(crate) fn menu_label_with_hotkey(label: &str, action_id: &str) -> gpui::SharedString {
+    match gpui_configured_hotkey_label(action_id) {
+        Some(keys) if crate::hotkey_label::is_spaced_label(&keys) => {
+            format!("{}   {keys}", ghostex_i18n::tr(label)).into()
+        }
+        _ => titlebar_tooltip_label(label, action_id),
     }
 }
 
@@ -55,6 +68,16 @@ pub(crate) fn list_row_tooltip(
         .build(window, cx)
 }
 
+/// The width of a header dropdown whose longest row's parts and gaps take `content` side by side
+/// (CDXC:ContextMenus 2026-12-27 in native_sidebar/menu_state.rs `fitted_width`).
+pub(crate) fn titlebar_popup_menu_width_for_rows(content: f32) -> f32 {
+    use crate::app::native_sidebar::{MENU_MAX_WIDTH, MENU_MIN_WIDTH};
+    // Outer padding 6+6, border 1+1, row inset 10+10, and 2px for rounding.
+    (content + 36.0)
+        .ceil()
+        .clamp(MENU_MIN_WIDTH, MENU_MAX_WIDTH)
+}
+
 pub(crate) fn titlebar_popup_menu_width(kind: GpuiTitlebarPopupKind) -> f32 {
     match kind {
         GpuiTitlebarPopupKind::AccountUsage(_) => 380.0,
@@ -71,7 +94,8 @@ pub(crate) fn titlebar_popup_menu_width(kind: GpuiTitlebarPopupKind) -> f32 {
         | GpuiTitlebarPopupKind::BrowserActions(_)
         | GpuiTitlebarPopupKind::OpenTargets => TITLEBAR_POPUP_COMPACT_WIDTH,
         GpuiTitlebarPopupKind::Broadcast => 320.0,
-        GpuiTitlebarPopupKind::HeaderMore => 268.0,
+        // Set by its rows (`header_more_popup_width`).
+        GpuiTitlebarPopupKind::HeaderMore => TITLEBAR_POPUP_COMPACT_WIDTH,
         GpuiTitlebarPopupKind::BrowserDeviceView(_) => TITLEBAR_POPUP_BROWSER_DEVICE_VIEW_WIDTH,
         GpuiTitlebarPopupKind::Extensions => TITLEBAR_POPUP_EXTENSIONS_WIDTH,
         GpuiTitlebarPopupKind::Git => TITLEBAR_POPUP_GIT_WIDTH,
@@ -135,6 +159,7 @@ pub(crate) fn titlebar_popup_window_bounds_for_trigger_bounds(
         GpuiTitlebarPopupKind::Resources | GpuiTitlebarPopupKind::RemoteSites => {
             TITLEBAR_POPUP_READING_MENU_MAX_HEIGHT
         }
+        GpuiTitlebarPopupKind::Git => TITLEBAR_POPUP_GIT_MENU_MAX_HEIGHT,
         _ => TITLEBAR_POPUP_MENU_MAX_HEIGHT,
     };
     if let GpuiTitlebarPopupKind::AccountUsage(_) = kind

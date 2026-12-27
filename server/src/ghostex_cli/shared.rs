@@ -6,6 +6,7 @@ pub mod agents;
 pub mod args;
 pub mod automations;
 pub mod built_in_extensions;
+mod code_boxes;
 pub mod codex_shell;
 pub mod computer_code;
 pub mod computers;
@@ -151,6 +152,7 @@ pub const HELP_GATE_EXCLUDED: &[&str] = &[
     "resources",
     "quick-actions",
     "previous-sessions",
+    "project-icon",
     "restore-previous-session",
     "import-chats",
     "saved-prompts",
@@ -286,6 +288,7 @@ pub fn is_known_command(name: &str) -> bool {
         "remove-project",
         "relocate-project",
         "rename-project",
+        "project-icon",
         "project-folder",
         "move-project-folder",
         "restore-recent-project",

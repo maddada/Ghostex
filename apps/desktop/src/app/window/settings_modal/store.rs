@@ -347,6 +347,9 @@ pub(crate) struct SettingsStore {
     advanced_folds: HashMap<SettingsTabId, bool>,
     /// Which pages' Power User Flags folds are open (`power_user_fold_open`).
     power_user_folds: HashMap<SettingsTabId, bool>,
+    /// The optional page left last, until gxserver's next answer says whether it is set up now, and
+    /// whether that was asked already (page_listing.rs).
+    optional_page_left: Option<(SettingsTabId, bool)>,
     closed: bool,
     /// The dialogs and forms the last visit left open (settings_modal/restore.rs).
     open_forms: OpenFormMemory,
@@ -367,9 +370,16 @@ pub(crate) struct SettingsStore {
     /// The Extensions page's open tab (`extensionsTab` in `settingsModalNavigation`; ids from
     /// tabs/extensions/page_tabs.rs), reopened next time (User, Q2044).
     extensions_tab: String,
+    /// Settings > Cloud Boxes (`cloudServices` in `settingsModalNavigation`): the services the last
+    /// visit found set up, and whether the user left the fold of the others open
+    /// (tabs/cloud_boxes/service_groups.rs).
+    cloud_services_on: Option<Vec<String>>,
+    cloud_services_open: Option<bool>,
     /// Bumped whenever page content may have changed (never on scroll-only updates), so
     /// `settings_page` knows when cached offscreen section heights must be remeasured.
     content_epoch: u64,
+    /// The category Settings > Hotkeys was last asked for (`hotkey_category`).
+    hotkey_category: String,
     /// A page switch the app asked for (`show_tab_quietly`), which must not ask it again.
     quiet_switch: bool,
     /// A search matches several Devices pages, whose results show together (`devices_results`).
@@ -425,6 +435,7 @@ impl SettingsStore {
             window_scroll_tops: HashMap::new(),
             advanced_folds: HashMap::new(),
             power_user_folds: HashMap::new(),
+            optional_page_left: None,
             closed: false,
             open_forms,
             picked_machine: None,
@@ -433,7 +444,10 @@ impl SettingsStore {
             reopened_row_cards: Vec::new(),
             row_card_details_open: Vec::new(),
             extensions_tab: String::new(),
+            cloud_services_on: None,
+            cloud_services_open: None,
             content_epoch: 0,
+            hotkey_category: super::rail::MOST_USED_HOTKEYS.to_string(),
             quiet_switch: false,
             devices_results: false,
         };
@@ -458,6 +472,13 @@ impl SettingsStore {
             .filter_map(Value::as_str)
             .map(str::to_string)
             .collect();
+        let cloud_services = store.value("settingsModalNavigation")["cloudServices"].clone();
+        store.cloud_services_on = cloud_services["on"].as_array().map(|on| {
+            (on.iter().filter_map(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        });
+        store.cloud_services_open = cloud_services["open"].as_bool();
         store.extensions_tab = store
             .value("settingsModalNavigation")
             .get("extensionsTab")
@@ -500,7 +521,7 @@ impl SettingsStore {
                 .insert(RailTier::Devices, store.active_tab);
         }
         // The page the app draws for Devices must not change where Settings reopens.
-        if !store.request.drawn_by_app {
+        if !store.request.leaves_no_memory() {
             REMEMBERED_TAB.with(|tab| tab.set(Some(store.active_tab)));
         }
         store
@@ -854,6 +875,10 @@ impl SettingsStore {
         (self.host)(SettingsModalCommand::OpenThemeSettings, cx);
     }
 
+    pub(crate) fn switch_to_gx_max(&self, cx: &mut App) {
+        (self.host)(SettingsModalCommand::SwitchToGxMax, cx);
+    }
+
     // ---- what the app pushes -----------------------------------------------------------------
 
     /// Updates the cached macOS Read Aloud voice choices when warmed asynchronously after open.
@@ -921,6 +946,11 @@ impl SettingsStore {
             // (GitHub #1405, "cannot read SettingsStore while it is already being updated").
             let store = cx.entity();
             cx.defer(move |cx| super::fields::primary_line::refresh_followed_settings(&store, cx));
+        }
+        if kind == super::page_listing::PAGES_IN_USE_PAYLOAD
+            && self.optional_page_left.is_some_and(|(_, asked)| asked)
+        {
+            self.optional_page_left = None;
         }
         self.apply_host_answer(&kind, &payload, cx);
         self.host_payloads.insert(kind.clone(), payload);
@@ -1058,13 +1088,6 @@ impl SettingsStore {
         }
         self.search_query = query;
         self.refresh_search();
-        // Only the search listed this page; without it the page is empty.
-        if !self.is_searching()
-            && self.active_tab == SettingsTabId::WindowLayout
-            && !self.window_layout_listed()
-        {
-            self.show_tab(SettingsTabId::Theme, true, cx);
-        }
         self.open_page_of_named_row(cx);
         self.notify_content(cx);
     }
@@ -1076,6 +1099,7 @@ impl SettingsStore {
     fn open_page_of_named_row(&mut self, cx: &mut Context<Self>) {
         let shown = |tab: SettingsTabId, section: &str, key: &str| {
             self.resolve_tab(tab) == tab
+                && self.page_turned_off(tab).is_none()
                 && if settings_catalog().extra_tab(tab.id()).is_some() {
                     self.tab_searches
                         .get(tab.id())
@@ -1107,9 +1131,6 @@ impl SettingsStore {
             ghostex_settings_catalog::Platform::current(),
             |key| Some(self.string(key)),
         ));
-        // CDXC:Settings 2026-11-27: the Power User Flags of every page whose section is hidden
-        // (`power_user_flags_shown`) leave its rows and the search (search.rs `RowTier`).
-        hidden_keys.extend(self.hidden_power_user_flags());
         // CDXC:CefRuntime 2026-12-08: the rows that only matter with the built-in browser, while it
         // is uninstalled (tabs/general/web_runtime.rs `BUILT_IN_BROWSER_SETTING_KEYS`).
         if super::tabs::general::web_runtime::built_in_browser_removed() {
@@ -1263,6 +1284,10 @@ impl SettingsStore {
     /// A page a whole-feature built-in extension owns (Actions, Open In) leaves the rail and the
     /// search while that extension is off (`built_in_extensions::page_shown_with`).
     pub(crate) fn built_in_extension_allows_page(&self, tab: SettingsTabId) -> bool {
+        // Setting up a cloud box in Gx Air turns its extension on.
+        if self.request.air && tab == SettingsTabId::CloudBoxes {
+            return true;
+        }
         ghostex_settings_catalog::built_in_extensions::page_shown_with(tab.id(), |key| {
             Some(self.bool(key))
         })
@@ -1282,18 +1307,32 @@ impl SettingsStore {
         self.collab_component()["installed"] == true
     }
 
-    /// `resolveSettingsModalTabForVisibility`.
+    /// Where asking for page `tab` leads: itself, whether or not the rail lists it (one whose
+    /// extension is off offers to turn it on, off_page.rs), but Extensions for Shared Chats until
+    /// Collab is installed there, and Chat for a page this kind of computer doesn't have.
     pub(crate) fn resolve_tab(&self, tab: SettingsTabId) -> SettingsTabId {
         if tab == SettingsTabId::Collab && !self.collab_installed() {
             return SettingsTabId::Extensions;
         }
-        if (tab == SettingsTabId::OsIntegration && !self.os_integration_visible())
-            || (tab == SettingsTabId::Connectors && !self.connectors_visible())
-            || !self.built_in_extension_allows_page(tab)
-        {
+        if !self.built_in_extension_allows_page(tab) && self.page_turned_off(tab).is_none() {
             SettingsTabId::Chat
         } else {
             tab
+        }
+    }
+
+    pub(crate) fn optional_page_left(&self) -> Option<SettingsTabId> {
+        self.optional_page_left.map(|(tab, _)| tab)
+    }
+
+    /// An optional page was left and nobody asked gxserver about it since; the caller does.
+    pub(crate) fn take_optional_page_read(&mut self) -> bool {
+        match &mut self.optional_page_left {
+            Some((_, asked)) if !*asked => {
+                *asked = true;
+                true
+            }
+            _ => false,
         }
     }
 
@@ -1306,6 +1345,8 @@ impl SettingsStore {
     /// CDXC:Settings 2026-10-29 WHY (in model.rs): General is several pages now, so a General
     /// section deep link (`initialSection: "power"`, `"sidebarTags"` with `createTag`) opens the
     /// page that renders that section, whichever General page (or `settings`) the message named.
+    /// A Terminal section wins over any page named: Terminal colours was on Themes and Terminal
+    /// text on Text & Fonts until 2026-12-27, and links that name those pages still work.
     fn initial_tab(&self) -> SettingsTabId {
         let section_page = self
             .request
@@ -1323,7 +1364,9 @@ impl SettingsStore {
         }
         if let Some(requested) = self.request.initial_tab {
             let tab = match section_page {
-                Some(page) if requested.is_general_page() => page,
+                Some(page) if requested.is_general_page() || page == SettingsTabId::Terminal => {
+                    page
+                }
                 _ => requested,
             };
             return self.resolve_tab(tab);
@@ -1338,6 +1381,8 @@ impl SettingsStore {
                 .and_then(Value::as_str)
                 .and_then(SettingsTabId::from_id)
         });
+        // The page open last whose extension was turned off since is not asked for by anybody.
+        let remembered = remembered.filter(|tab| self.page_turned_off(*tab).is_none());
         self.resolve_tab(remembered.unwrap_or(requested))
     }
 
@@ -1458,10 +1503,6 @@ impl SettingsStore {
         }
         self.devices_results = false;
         let tab = self.resolve_tab(tab);
-        // The other setup's preview lasts while the Themes page shows it.
-        if tab != SettingsTabId::Theme {
-            self.end_setup_preview(cx);
-        }
         if self.page_history.get(self.page_history_index) != Some(&tab) {
             self.page_history.truncate(self.page_history_index + 1);
             self.page_history.push(tab);
@@ -1485,11 +1526,7 @@ impl SettingsStore {
                 (false, index) => index + 1,
             };
             let tab = self.page_history[index];
-            let hidden = (tab == SettingsTabId::OsIntegration && !self.os_integration_visible())
-                || (tab == SettingsTabId::Connectors && !self.connectors_visible())
-                || (tab == SettingsTabId::WindowLayout
-                    && !self.power_user_flags_shown(SettingsTabId::WindowLayout))
-                || !self.built_in_extension_allows_page(tab);
+            let hidden = !self.built_in_extension_allows_page(tab);
             if tab != self.active_tab && !hidden {
                 self.page_history_index = index;
                 self.set_search_query(String::new(), cx);
@@ -1505,6 +1542,12 @@ impl SettingsStore {
         let prev = self.active_tab;
         self.remember_active_scroll();
         if prev != tab {
+            if super::page_listing::asks_gxserver(prev) {
+                self.optional_page_left = Some((prev, false));
+            }
+            // The other setup's preview lasts while the page that shows it (Themes, or Terminal's
+            // Colors) stays open.
+            self.end_setup_preview(cx);
             // Re-arm scroll restoration for both the page being unmounted and the incoming page:
             // GPUI drops an unmounted scroll element's live offset, so returning to a page within
             // the same Settings window must run `take_scroll_restore` again.
@@ -1526,7 +1569,7 @@ impl SettingsStore {
             }
         }
         self.group_last_tab.insert(tab.tier(), tab);
-        if !self.request.drawn_by_app {
+        if !self.request.leaves_no_memory() {
             REMEMBERED_TAB.with(|remembered| remembered.set(Some(tab)));
         }
         self.active_tab = tab;
@@ -1571,6 +1614,13 @@ impl SettingsStore {
         // Devices' sections are its pages.
         if tab.is_devices_page() && self.app_draws_devices() {
             self.set_active_tab(SettingsTabId::devices_page_of(section).unwrap_or(tab), cx);
+            return;
+        }
+        // Hotkeys shows one category at a time, from the page's top; a search shows every match.
+        if tab == SettingsTabId::Hotkeys && !self.is_searching() && self.is_hotkey_category(section)
+        {
+            self.show_hotkey_category(section, cx);
+            self.set_active_tab(tab, cx);
             return;
         }
         let tracker = self.tracker(tab);
@@ -1650,49 +1700,44 @@ impl SettingsStore {
         }));
     }
 
-    /// Whether Experience is on Advanced, which shows every page's Power User Flags.
-    pub(crate) fn power_user_flags_on(&self) -> bool {
-        ghostex_settings_catalog::power_user_flags::level_is_advanced(&|key| self.value(key))
-    }
-
-    /// Whether page `tab` shows its Power User Flags section: on Experience > Advanced, or while
-    /// one of its flags this platform shows differs from its default (CDXC:Settings 2026-12-05 in
-    /// the settings catalog's power_user_flags.rs).
+    /// Whether page `tab` shows its Power User Flags section (the settings catalog's
+    /// power_user_flags.rs): it has a flag this platform shows.
     pub(crate) fn power_user_flags_shown(&self, tab: SettingsTabId) -> bool {
         ghostex_settings_catalog::power_user_flags::page_shown(
             tab.id(),
-            self.power_user_flags_on(),
             ghostex_settings_catalog::Platform::current(),
-            &|key| self.is_modified(key),
             &|key| Some(self.string(key)),
         )
     }
 
-    /// The flags of the pages whose Power User Flags section is hidden, without the ones a running
-    /// search finds anyway (`power_user_flags::found_by_search`).
-    pub(crate) fn hidden_power_user_flags(&self) -> Vec<&'static str> {
-        let mut hidden = ghostex_settings_catalog::power_user_flags::hidden_keys(
-            self.power_user_flags_on(),
-            ghostex_settings_catalog::Platform::current(),
-            &|key| self.is_modified(key),
-            &|key| Some(self.string(key)),
-        );
-        if self.is_searching() {
-            hidden.retain(|key| !ghostex_settings_catalog::power_user_flags::found_by_search(key));
+    /// The category Settings > Hotkeys shows while nothing is searched: Most used, or a section of
+    /// `HOTKEY_SETTINGS_SECTIONS` that has hotkeys now.
+    pub(crate) fn hotkey_category(&self) -> &str {
+        if self.is_hotkey_category(&self.hotkey_category) {
+            &self.hotkey_category
+        } else {
+            super::rail::MOST_USED_HOTKEYS
         }
-        hidden
     }
 
-    /// Whether the rail lists Window & Layout: while it shows its Power User Flags, or while a
-    /// search finds one of its rows (rail.rs has the DECISION).
-    pub(crate) fn window_layout_listed(&self) -> bool {
-        self.power_user_flags_shown(SettingsTabId::WindowLayout)
-            || (self.is_searching()
-                && ghostex_settings_catalog::power_user_flags::keys_of(
-                    SettingsTabId::WindowLayout.id(),
-                )
+    fn is_hotkey_category(&self, id: &str) -> bool {
+        id == super::rail::MOST_USED_HOTKEYS
+            || self
+                .cached_hotkey_searches()
                 .iter()
-                .any(|key| self.general_search.setting_visible("windowLayout", key)))
+                .any(|(section, _, _)| section == id)
+    }
+
+    /// Opens Settings > Hotkeys on `category`, at its top.
+    pub(crate) fn show_hotkey_category(&mut self, category: &str, cx: &mut Context<Self>) {
+        self.hotkey_category = category.to_string();
+        let tab = SettingsTabId::Hotkeys;
+        self.scroll_handle(tab)
+            .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+        // Each category starts at its top, so the page's remembered position means nothing.
+        self.take_scroll_restore(tab);
+        self.tracker(tab).borrow_mut().restoring = None;
+        self.notify_content(cx);
     }
 
     /// Whether page `tab`'s Advanced fold (a General page's, Autopilot's or Cloud Boxes') is open.
@@ -1760,6 +1805,12 @@ impl SettingsStore {
         if !self.dismissed_row_cards.is_empty() {
             state["dismissedRowCards"] = json!(self.dismissed_row_cards);
         }
+        if self.cloud_services_on.is_some() || self.cloud_services_open.is_some() {
+            state["cloudServices"] = json!({
+                "on": self.cloud_services_on,
+                "open": self.cloud_services_open,
+            });
+        }
         state
     }
 
@@ -1770,7 +1821,7 @@ impl SettingsStore {
         self.pending_patch_task = None;
         let pending = self.pending_patch.take();
         // The page the app draws for Devices saves its edits, never where Settings reopens.
-        let next = if self.request.drawn_by_app {
+        let next = if self.request.leaves_no_memory() {
             self.value("settingsModalNavigation")
         } else {
             self.navigation_state()
@@ -1810,6 +1861,27 @@ impl SettingsStore {
             return;
         }
         self.extensions_tab = id.to_string();
+        self.persist_navigation(cx);
+        self.notify_content(cx);
+    }
+
+    /// The cloud services the last visit found set up; `None` before the first one.
+    pub(crate) fn cloud_services_on(&self) -> Option<&[String]> {
+        self.cloud_services_on.as_deref()
+    }
+
+    pub(crate) fn set_cloud_services_on(&mut self, on: &[&str], cx: &mut Context<Self>) {
+        self.cloud_services_on = Some(on.iter().map(|id| id.to_string()).collect());
+        self.persist_navigation(cx);
+    }
+
+    /// The fold of the other services as the user left it; `None` until they touch it.
+    pub(crate) fn cloud_services_open(&self) -> Option<bool> {
+        self.cloud_services_open
+    }
+
+    pub(crate) fn set_cloud_services_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.cloud_services_open = Some(open);
         self.persist_navigation(cx);
         self.notify_content(cx);
     }
@@ -2133,6 +2205,7 @@ pub(crate) fn new_settings_store(
     // The rail lists Settings > Shared Chats only while Collab is installed.
     refresh_collab_component(&store, cx);
     refresh_claude_rows(&store, cx);
+    super::page_listing::refresh_pages_in_use(&store, cx);
     // The rows' "From <primary>" line (fields/primary_line.rs).
     super::fields::primary_line::refresh_followed_settings(&store, cx);
     store

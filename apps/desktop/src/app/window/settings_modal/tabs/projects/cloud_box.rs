@@ -737,6 +737,7 @@ fn note_row(
         None,
         true,
         div()
+            .min_w_0()
             .whitespace_normal()
             .text_size(px(13.0))
             .text_color(gpui::Hsla::from(p.muted))

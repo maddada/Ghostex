@@ -381,7 +381,8 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    pub(crate) fn retry_pair_removals_on_registration(&self, cx: &mut Context<Self>) {
+    pub(crate) fn retry_pair_removals_on_registration(&mut self, cx: &mut Context<Self>) {
+        self.schedule_main_card(cx);
         let targets = self.collect_pair_remote_targets();
         Self::finish_wanted_joins(targets.clone(), cx);
         cx.spawn(async move |_, _| {

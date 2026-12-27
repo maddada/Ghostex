@@ -4,8 +4,8 @@
 use super::super::super::store::store_gxserver_rpc;
 use super::CloudBoxesTab;
 use ghostex_gx_protocol::cloud_box::{
-    AgentLoginsResult, CloudAgentLogin, CloudAgentLoginState, CloudBox, CloudBoxSize,
-    CloudProvider, CloudSpend, ListResult, ProvidersResult, SizesResult,
+    AgentLoginsResult, CloudAgentLogin, CloudAgentLoginState, CloudBox, CloudBoxSize, CloudPrices,
+    CloudProvider, CloudSpend, ListResult, ProvidersResult, ServiceAbout, SizesResult,
 };
 use gpui::{App, Context, Entity, Task};
 use gpui_component::input::InputState;
@@ -44,7 +44,22 @@ pub(super) struct CloudState {
     pub(super) boxes_error: Option<String>,
     pub(super) logins: Option<Vec<CloudAgentLogin>>,
     pub(super) logins_error: Option<String>,
+    /// The Claude account whose Remove was pressed once: its row says the token still works at
+    /// Claude and asks again.
+    pub(super) removing_login: Option<String>,
+    /// The open form for a Claude token the user already has.
+    pub(super) token_paste: Option<super::super::accounts::token_paste::TokenPaste>,
     pub(super) sizes: Vec<CloudBoxSize>,
+    pub(super) prices: Vec<CloudPrices>,
+    pub(super) about: Vec<ServiceAbout>,
+    /// service_groups.rs: the services on top at the last draw, the ones that moved there during
+    /// this visit, and whether the fold of the others started open.
+    pub(super) shown_on: Option<Vec<&'static str>>,
+    pub(super) moved: Vec<&'static str>,
+    pub(super) rest_open: Option<bool>,
+    pub(super) limit: Option<super::cloud_limit::DailyLimit>,
+    /// The daily limit's number box and the number it was given.
+    pub(super) limit_input: Option<(Entity<InputState>, String)>,
     /// Reads in flight, by action.
     pub(super) loading: HashSet<&'static str>,
     /// Provider ids, box ids and account ids with an action in flight.
@@ -132,7 +147,7 @@ impl CloudBoxesTab {
         );
     }
 
-    fn cloud_read<T: DeserializeOwned + 'static>(
+    pub(super) fn cloud_read<T: DeserializeOwned + 'static>(
         &mut self,
         action: &'static str,
         params: Value,
@@ -173,6 +188,8 @@ impl CloudBoxesTab {
             |cloud, result| {
                 if let Ok(answer) = result {
                     cloud.sizes = answer.sizes;
+                    cloud.prices = answer.prices;
+                    cloud.about = answer.about;
                 }
             },
             cx,
@@ -180,6 +197,7 @@ impl CloudBoxesTab {
     }
 
     pub(super) fn load_cloud_spend(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        self.load_cloud_limit(cx);
         self.cloud_read::<CloudSpend>(
             "spend",
             json!({ "refresh": refresh }),

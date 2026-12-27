@@ -79,12 +79,21 @@ const AGENT_INPUT_LEAD_MS: i64 = 300;
 const AGENT_INPUT_OPEN_MAX_MS: i64 = 10 * 60 * 1_000;
 const AGENT_INPUT_KEPT: usize = 64;
 
+/// How long a quick touch counts as somebody being here.
+const TOUCH_COUNTS_MS: i64 = 2 * 60 * 1_000;
+/// Input that goes on for this long, with no gap as long as the above, is real use.
+const REAL_USE_AFTER_MS: i64 = 60 * 1_000;
+
+/// CDXC:FreeComputers 2026-12-26 DECISION:
+/// User, about a MacBook they only touch from time to time while they work on another Mac ("i do touch it from time to time but maybe that's messing up the agents speed thinking i'm there"), picked "Short touch 2 minutes, real use 15": a quick touch counts for 2 minutes; once the computer has been used for a minute or more, it stays the user's until "I'm away after" (15 minutes) has passed since their last touch. It decides both when heavy work may start and when running work is slowed. Before this, every touch counted for the full 15 minutes.
 #[derive(Default)]
 pub(crate) struct Tracker {
     /// The last input that was the user's.
     user_at: Option<i64>,
     /// When the current stretch of use began.
     used_since: Option<i64>,
+    /// That stretch is real use, not a quick touch.
+    real_use: bool,
     /// When the screen went off; only input after it counts as somebody being back.
     screen_off_at: Option<i64>,
     busy_at: Option<i64>,
@@ -124,16 +133,33 @@ impl Tracker {
         })
     }
 
-    fn user_input(&mut self, at: i64, away_after_ms: i64) {
+    /// How long after the last input the user still counts as here.
+    fn counts_for(&self, away_after_ms: i64) -> i64 {
+        if self.real_use {
+            away_after_ms
+        } else {
+            away_after_ms.min(TOUCH_COUNTS_MS)
+        }
+    }
+
+    fn user_input(&mut self, at: i64, watching_since: i64, away_after_ms: i64) {
         if self.user_at.is_some_and(|last| at <= last) {
             return;
         }
-        let continues = self
-            .user_at
-            .is_some_and(|last| at - last < away_after_ms && self.screen_off_at.is_none());
-        if !continues || self.used_since.is_none() {
-            self.used_since = Some(at);
+        let continues = self.user_at.is_some_and(|last| {
+            at - last < self.counts_for(away_after_ms) && self.screen_off_at.is_none()
+        });
+        if !continues {
+            // Right after gxserver starts nobody knows what came before the first input, so it
+            // may well be the end of an hour's work.
+            self.real_use = self.user_at.is_none() && at - watching_since < away_after_ms;
         }
+        let since = match self.used_since {
+            Some(since) if continues => since,
+            _ => at,
+        };
+        self.used_since = Some(since);
+        self.real_use |= at - since >= REAL_USE_AFTER_MS;
         self.user_at = Some(at);
         if self.screen_off_at.is_some_and(|off| at > off) {
             self.screen_off_at = None;
@@ -152,13 +178,13 @@ impl Tracker {
     /// only a lower bound or nothing is known).
     pub(crate) fn look(&mut self, look: Look, now: i64, away_after_ms: i64) -> (Use, Option<i64>) {
         if let Some(at) = look.hardware_at {
-            self.user_input(at, away_after_ms);
+            self.user_input(at, look.watching_since, away_after_ms);
         }
         if let Input::At(at) | Input::NoScreen(Some(at)) = look.input {
             if self.was_agent(at) {
                 self.agent_at = self.agent_at.max(Some(at));
             } else if self.agent_at < Some(at) {
-                self.user_input(at, away_after_ms);
+                self.user_input(at, look.watching_since, away_after_ms);
             }
         }
         if look.screen_off {
@@ -173,7 +199,8 @@ impl Tracker {
             let since = self.busy_at.or(self.used_since).unwrap_or(now);
             self.busy_at = Some(since);
             self.used_since = Some(since);
-            // The film or call counts as being here until it ends.
+            // The film or call counts as being here until it ends, and as real use.
+            self.real_use = true;
             self.user_at = Some(self.user_at.unwrap_or(now).max(now));
             self.screen_off_at = None;
             return (Use::InUse, Some(since));
@@ -181,7 +208,7 @@ impl Tracker {
         self.busy_at = None;
         if let Some(at) = self.user_at {
             let left = self.screen_off_at.is_some_and(|off| at <= off);
-            if now - at < away_after_ms && !left {
+            if now - at < self.counts_for(away_after_ms) && !left {
                 return (Use::InUse, self.used_since.or(Some(at)));
             }
             self.used_since = None;
@@ -211,6 +238,14 @@ pub(super) fn tracker() -> MutexGuard<'static, Tracker> {
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Whether the program at `path` is the Ghostex app, in any of its builds.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn is_ghostex_program(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .is_some_and(|name| name.to_ascii_lowercase().starts_with("ghostex"))
 }
 
 pub(crate) fn now_ms() -> i64 {

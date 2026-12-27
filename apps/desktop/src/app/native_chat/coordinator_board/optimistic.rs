@@ -61,7 +61,7 @@ impl NativeChatView {
             let auto_open = ov.toggle.target
                 && dock["rows"].as_array().is_some_and(|rows| {
                     rows.iter().any(|row| {
-                        row["kind"] == "approval"
+                        stops_agent(row)
                             || !ov
                                 .row_keys
                                 .iter()
@@ -161,10 +161,10 @@ impl NativeChatView {
     ) {
         let dock = &self.snapshot["workDock"];
         let core_hidden = dock["hidden"] == true;
-        let has_approval = dock["rows"]
+        let has_stop = dock["rows"]
             .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["kind"] == "approval"));
-        if target_hidden && has_approval {
+            .is_some_and(|rows| rows.iter().any(stops_agent));
+        if target_hidden && has_stop {
             self.invoke(json!({ "type": "hideWorkDock" }), cx);
             return;
         }
@@ -220,6 +220,7 @@ impl NativeChatView {
         core_open: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.free_inbox_height();
         let next_open = !self.effective_dock_section_open(section, core_open);
         match self.board.dock_section_overrides.get_mut(section) {
             Some(ov) => ov.flip(next_open),
@@ -356,4 +357,13 @@ impl NativeChatView {
         self.invoke(json!({"type": "coordinatorBoardMore", "group": id}), cx);
         self.notify_board_dock(cx);
     }
+}
+
+/// An approval, a secret request or what only the user may allow: the Inbox never stays collapsed
+/// over one (gx-chat-core `work_cards::dock`).
+fn stops_agent(row: &Value) -> bool {
+    matches!(
+        row["kind"].as_str(),
+        Some("approval" | "secret" | ghostex_gx_chat_core::extras::owner_asks::KIND)
+    )
 }

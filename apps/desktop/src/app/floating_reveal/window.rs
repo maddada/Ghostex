@@ -18,9 +18,14 @@ use gpui::size;
 use gpui_component::h_flex;
 
 use super::model::*;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::helpers::work_area_frame::*;
+use crate::app::model::focus_and_keyboard::*;
 use crate::app::render::agents_workspace_layout::AgentsWorkspaceLayout;
-use crate::*;
+use crate::prelude::*;
 
 /// The root of the floating window. It borrows the app entity and draws the same sidebar and
 /// sessions column the docked layout draws, so there is one implementation of each.

@@ -39,15 +39,15 @@ use super::{
     TERMINAL_AGENT_BAR_ACCOUNT_SUBMENU_GAP, TERMINAL_AGENT_BAR_FLYOUT_WINDOW_MARGIN,
     TerminalAgentBarSurface, TerminalBarPopupBounds,
 };
+use crate::app::core::*;
 use crate::app::helpers::{
     popup_window_surface, titlebar_popup_menu_border_color, titlebar_popup_menu_hover_color,
 };
-use crate::app::model::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::window::frosted_host::{
     FrostedContent, FrostedHostKind, TERMINAL_BAR_FLYOUT_HOST_RADIUS, frosted_hosting_active,
     hide_frosted_host, hide_frosted_host_over, show_frosted_host,
 };
-use crate::*;
 
 /// What the frosted host needs to draw the open flyout over the bar's window.
 #[derive(Clone)]

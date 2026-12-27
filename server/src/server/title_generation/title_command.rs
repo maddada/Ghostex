@@ -839,6 +839,7 @@ pub(crate) fn parse_generated_session_title_text(value: &str) -> Result<String, 
     }) else {
         return Err("Title generation returned an empty session title.".to_string());
     };
+    let line = crate::agents::without_secrets(line);
     let sanitized = line
         .trim()
         .trim_matches(['"', '\'', '`'])

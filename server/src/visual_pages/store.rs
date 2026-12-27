@@ -9,6 +9,8 @@ use std::{
 use rand::TryRng;
 use serde_json::json;
 
+use super::gone::Why;
+
 /// The largest prepared page gxserver stores, local images included.
 pub(crate) const VISUAL_PAGE_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// Titles are card labels; anything longer is cut.
@@ -17,7 +19,7 @@ const VISUAL_PAGE_SESSION_REF_MAX_CHARS: usize = 200;
 const VISUAL_PAGES_DIR_NAME: &str = "visual-pages";
 /// Held while a page's record is read and rewritten, so two answers sent at once cannot both
 /// pass the "not answered yet" check.
-static RECORD_WRITE_LOCK: Mutex<()> = Mutex::new(());
+pub(super) static RECORD_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 pub(super) fn visual_pages_dir(gxserver_state_dir: &Path) -> PathBuf {
     gxserver_state_dir.join(VISUAL_PAGES_DIR_NAME)
@@ -29,8 +31,8 @@ const PAGE_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(90 * crate::storage_cleanup::DAY.as_secs());
 /// CDXC:ServerDaemon 2026-12-16 DECISION (Q1711):
 /// Retired/superseded pages (`retiredAt` present in `<id>.json`) are deleted 7 days after
-/// retirement, and card preview thumbnails expire after 14 days (regenerated if the page is
-/// reopened).
+/// retirement, and card preview thumbnails expire after 14 days (made again when the
+/// page is reopened or its card is on screen, picture_maker.rs).
 const RETIRED_PAGE_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(7 * crate::storage_cleanup::DAY.as_secs());
 const THUMBNAIL_MAX_AGE: std::time::Duration =
@@ -84,12 +86,36 @@ fn thumbnail_page_id(file_name: &str) -> Option<&str> {
     })
 }
 
+/// Hands every stored page's record to `each`, for a one-time count (achievements/past.rs).
+pub(crate) fn each_page_record(
+    gxserver_state_dir: &Path,
+    mut each: impl FnMut(&serde_json::Value),
+) {
+    let Ok(entries) = fs::read_dir(visual_pages_dir(gxserver_state_dir)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.strip_suffix(".json").is_some_and(is_page_id) {
+            continue;
+        }
+        if let Some(record) = fs::read(entry.path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        {
+            each(&record);
+        }
+    }
+}
+
 /// Deletes pages published more than [`PAGE_MAX_AGE`] ago (90 days), retired pages more than
 /// [`RETIRED_PAGE_MAX_AGE`] after retirement (7 days), and preview thumbnails older than
-/// [`THUMBNAIL_MAX_AGE`] (14 days) on surviving pages, plus orphaned thumbnails.
+/// [`THUMBNAIL_MAX_AGE`] (14 days) on surviving pages, plus orphaned thumbnails. The ids of the
+/// deleted pages are added to `gone`.
 pub(crate) fn prune_old_pages(
     gxserver_state_dir: &Path,
     now: std::time::SystemTime,
+    gone: &mut Vec<String>,
 ) -> crate::storage_cleanup::Tally {
     use crate::storage_cleanup::{is_older, remove_file, Since, Tally, DAY};
     let dir = visual_pages_dir(gxserver_state_dir);
@@ -100,6 +126,7 @@ pub(crate) fn prune_old_pages(
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    super::gone::prune_notes(gxserver_state_dir, now);
     let mut html_pages: Vec<(String, PathBuf)> = Vec::new();
     let mut stray_thumbnails: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
@@ -114,20 +141,11 @@ pub(crate) fn prune_old_pages(
     for (id, page) in html_pages {
         let old = fs::metadata(&page)
             .is_ok_and(|metadata| is_older(&metadata, Since::Modified, PAGE_MAX_AGE, now));
-        let retired = !old && retired_past_limit(&dir.join(format!("{id}.json")), now);
+        let retired = retired_past_limit(&dir.join(format!("{id}.json")), now);
         if old || retired {
-            for extension in ALL_PAGE_EXTENSIONS {
-                let path = dir.join(format!("{id}.{extension}"));
-                if let Ok(metadata) = fs::metadata(&path) {
-                    remove_file(&path, &metadata, &mut tally);
-                    if extension == "json" {
-                        invalidate_record_cache(&path);
-                        // The chats that list the page read their lists again.
-                        PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
-                        crate::session_chat_resources::invalidate_page(&id);
-                    }
-                }
-            }
+            let why = if retired { Why::Retired } else { Why::Age };
+            remove_page_files(gxserver_state_dir, &id, why, &mut tally);
+            gone.push(id);
             continue;
         }
         surviving_ids.insert(id.clone());
@@ -153,6 +171,55 @@ pub(crate) fn prune_old_pages(
         }
     }
     tally
+}
+
+/// Deletes one page's files and leaves its note (gone.rs). The caller holds [`RECORD_WRITE_LOCK`].
+fn remove_page_files(
+    gxserver_state_dir: &Path,
+    id: &str,
+    why: Why,
+    tally: &mut crate::storage_cleanup::Tally,
+) {
+    let dir = &visual_pages_dir(gxserver_state_dir);
+    super::gone::leave(gxserver_state_dir, id, why);
+    for extension in ALL_PAGE_EXTENSIONS {
+        let path = dir.join(format!("{id}.{extension}"));
+        if let Ok(metadata) = fs::metadata(&path) {
+            crate::storage_cleanup::remove_file(&path, &metadata, tally);
+            if extension == "json" {
+                invalidate_record_cache(&path);
+                // The chats that list the page read their lists again.
+                PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
+                crate::session_chat_resources::invalidate_page(id);
+            }
+        }
+    }
+    if dir.join(format!("{id}.html")).exists() {
+        super::gone::forget(gxserver_state_dir, id);
+    }
+}
+
+/// Deletes the pages `ids` (space.rs, which decides that they may go), and answers which are gone.
+pub(super) fn delete_pages(
+    gxserver_state_dir: &Path,
+    ids: &[&str],
+) -> (
+    std::collections::HashSet<String>,
+    crate::storage_cleanup::Tally,
+) {
+    let dir = visual_pages_dir(gxserver_state_dir);
+    let mut tally = crate::storage_cleanup::Tally::default();
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut gone = std::collections::HashSet::new();
+    for id in ids.iter().filter(|id| is_page_id(id)) {
+        remove_page_files(gxserver_state_dir, id, Why::Space, &mut tally);
+        if !dir.join(format!("{id}.html")).exists() {
+            gone.insert((*id).to_string());
+        }
+    }
+    (gone, tally)
 }
 
 /// 128 random bits from the operating system's generator, as 32 lowercase hex characters.
@@ -265,6 +332,7 @@ pub(super) fn write_moved_page(
             record["indexedHtmlMtimeNanos"] = json!(nanos);
         }
         write_record(gxserver_state_dir, id, &record)?;
+        super::gone::forget(gxserver_state_dir, id);
     }
     if let Some(req_ms) = change_request_ms {
         super::user_actions::note_active_change_request(gxserver_state_dir, id, req_ms);
@@ -301,10 +369,9 @@ pub(super) fn replace_page_html(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
     let path = visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"));
-    let html = &super::question_numbers::keep_question_numbers(
-        &fs::read_to_string(&path).unwrap_or_default(),
-        html,
-    );
+    let stored = fs::read_to_string(&path).unwrap_or_default();
+    let html = &super::question_numbers::keep_question_numbers(&stored, html);
+    let html = &super::section_numbers::keep_section_numbers(&stored, html);
     let temporary = path.with_extension("html.tmp");
     fs::write(&temporary, html)
         .and_then(|()| fs::rename(&temporary, &path))
@@ -544,7 +611,7 @@ pub(super) fn read_record_shared_checked(gxserver_state_dir: &Path, id: &str) ->
 ///
 /// CDXC:LivePages 2026-12-25 WHY:
 /// A page's file names its chat by its ref, which a move to another project changes. Read as stored, the moved chat no longer owned its own page: an open question turned "Withdrawn" and left the Inbox, and answers sent from it never reached the agent. The record is followed here, where every reader gets it, so pages of chats that moved before this fix count too, and the next write stores the new ref.
-fn with_moved_owner(record: Arc<serde_json::Value>) -> Arc<serde_json::Value> {
+pub(super) fn with_moved_owner(record: Arc<serde_json::Value>) -> Arc<serde_json::Value> {
     const OWNERS: [&str; 3] = [
         "/sessionRef",
         "/replyToSessionRef",
@@ -697,6 +764,7 @@ pub(super) enum StoreAnswersError {
 
 /// Stores the reader's answers on the page's record, once: the first submission wins, so a page
 /// cannot type a stream of answers into the agent.
+#[cfg(test)]
 pub(super) fn store_answers(
     gxserver_state_dir: &Path,
     id: &str,
@@ -728,8 +796,11 @@ pub(super) fn store_composed_answers(
         return Ok(None);
     };
     record["answers"] = answers;
-    record["answeredAt"] =
-        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    // `compose` gives the time itself when the page counts as answered as before (take_back.rs).
+    if !record["answeredAt"].is_string() {
+        record["answeredAt"] =
+            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    }
     // The answers replace the draft they were written from.
     if let Some(fields) = record.as_object_mut() {
         fields.remove("draft");
@@ -1009,7 +1080,7 @@ pub(super) fn is_requested_page(gxserver_state_dir: &Path, id: &str) -> bool {
 
 /// When stored page `id` was answered or marked read via its own footer (`answeredAt`, epoch ms).
 pub(crate) fn page_answered_at_ms(gxserver_state_dir: &Path, id: &str) -> Option<i64> {
-    let record = read_record(gxserver_state_dir, id)?;
+    let record = super::gone::record_or_note(gxserver_state_dir, id)?;
     let raw = record.get("answeredAt")?.as_str()?;
     chrono::DateTime::parse_from_rfc3339(raw)
         .ok()
@@ -1074,6 +1145,7 @@ fn write_record(
     )
     .and_then(|()| fs::rename(&temporary, &path))?;
     store_record_cache(&path, Arc::new(record.clone()));
+    super::take_back::note_written(gxserver_state_dir, id, record);
     PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     Ok(())
 }
@@ -1095,6 +1167,7 @@ fn write_answers_record(
     #[cfg(unix)]
     fs::File::open(visual_pages_dir(gxserver_state_dir))?.sync_all()?;
     store_record_cache(&path, Arc::new(record.clone()));
+    super::take_back::note_written(gxserver_state_dir, id, record);
     PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     Ok(())
 }

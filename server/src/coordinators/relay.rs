@@ -18,7 +18,9 @@ use serde_json::{json, Map, Value};
 
 use super::records::SessionKey;
 use crate::agents::session_chat_prompt_setting;
-use crate::connectors::{connector_card_labels, connector_card_outcome, ConnectorCardAnswer};
+use crate::connectors::{
+    connector_card_label_of, connector_card_labels, connector_card_outcome, ConnectorCardAnswer,
+};
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 use crate::session_chat_interactive::{
@@ -45,7 +47,7 @@ const AUDIT_FILE: &str = "coordinator-relayed-answers.json";
 /// Trust and Remember; since 2026-12-05 also an account wait's choices, a sign-in's or an exited
 /// agent's restart, and a key for a screen Ghostex cannot read row by row. Each goes through the
 /// same checks as on the thread's own card (answer_http.rs), with the caller who clicked.
-const RELAYED_KINDS: [&str; 14] = [
+const RELAYED_KINDS: [&str; 15] = [
     "question",
     "approval",
     "terminalChoice",
@@ -62,12 +64,27 @@ const RELAYED_KINDS: [&str; 14] = [
     // Switch to the other agent (`switch_agent_offer`): stops the wait like Stop, then asks the
     // coordinator to carry the work on (session_chat_send/answer_http.rs).
     "switchAgent",
+    crate::session_snoozed_waits::SNOOZE_WAIT_KIND,
 ];
 
 /// The answers that leave the card open: a key pressed on a screen Ghostex cannot read (the next
-/// key goes to the same screen) and turning on an account (the card then offers it). They mark no
+/// key goes to the same screen), turning on an account (the card then offers it) and a snooze,
+/// which only quiets the thread's dots (session_snoozed_waits.rs). They mark no
 /// card answered and write no audit line; the card ends when the thread's screen moves on.
-const NON_FINAL_KINDS: [&str; 2] = ["terminalKey", "accountTurnOn"];
+const NON_FINAL_KINDS: [&str; 3] = [
+    "terminalKey",
+    "accountTurnOn",
+    crate::session_snoozed_waits::SNOOZE_WAIT_KIND,
+];
+
+/// Whether this is a snooze (or its end) of a thread's wait that has no card to name, such as a
+/// secret: it answers nothing, so it needs none.
+fn snoozes_without_card(kind: &str, key: &str) -> bool {
+    kind == crate::session_snoozed_waits::SNOOZE_WAIT_KIND && key == NO_CARD_KEY
+}
+
+/// The `key` a snooze names when the thread's row carries no card.
+const NO_CARD_KEY: &str = "wait";
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -79,7 +96,7 @@ fn iso(ms: i64) -> String {
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-fn short_hash(text: &str) -> String {
+pub(super) fn short_hash(text: &str) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(Sha256::digest(text.as_bytes()))
         .chars()
@@ -416,11 +433,24 @@ fn ended(relay: &mut ThreadRelay, live: &LiveCard, replaced: bool, now: i64) -> 
         .then(|| live.card["prompt"]["toolUseId"].as_str())
         .flatten()
         .and_then(connector_card_outcome);
-    let label = |index: usize| live.card["labels"][index].as_str().unwrap_or_default();
+    let labels: Vec<String> = live.card["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|label| label.as_str().map(str::to_string))
+        .collect();
     let (status, answer) = match connector_outcome {
-        Some(ConnectorCardAnswer::Approve) => ("answeredInThread", label(0)),
-        Some(ConnectorCardAnswer::Always) => ("answeredInThread", label(1)),
-        Some(ConnectorCardAnswer::Deny) => ("answeredInThread", label(2)),
+        Some(
+            picked @ (ConnectorCardAnswer::Approve
+            | ConnectorCardAnswer::Always
+            | ConnectorCardAnswer::AlwaysApp
+            | ConnectorCardAnswer::Deny),
+        ) => (
+            "answeredInThread",
+            connector_card_label_of(&labels, picked).unwrap_or_default(),
+        ),
+        Some(ConnectorCardAnswer::Held) => ("answeredInThread", "Held by Autopilot"),
+        Some(ConnectorCardAnswer::Unread) => ("movedOn", ""),
         Some(ConnectorCardAnswer::Expired) => ("expired", ""),
         Some(ConnectorCardAnswer::Cancelled | ConnectorCardAnswer::Restarting) => ("movedOn", ""),
         None if replaced => ("movedOn", ""),
@@ -510,6 +540,10 @@ pub fn track_approvals(rows: &mut [Value]) -> Value {
             if let (Some(card), Some(identity)) = (card.as_object_mut(), identity.as_object()) {
                 card.extend(identity.clone());
             }
+            // A computer that isn't connected now has no name to look up: the card keeps its own.
+            if card["computer"] == "" && live.card["computer"].is_string() {
+                card["computer"] = live.card["computer"].clone();
+            }
             card["status"] = json!("open");
             card["askedAt"] = json!(iso(live.asked_ms));
             // Autopilot's line on the thread's card, shown on the relayed one too; older chat
@@ -546,6 +580,29 @@ fn live_card(thread: &RelayKey, key: &str) -> Option<Value> {
         .and_then(|relay| relay.live.as_ref())
         .filter(|live| live.key == key)
         .map(|live| live.card.clone())
+}
+
+/// The open card `key` in the chat of `coordinator`, for its Dismiss (dismissed_cards.rs).
+pub(super) fn open_card_in(
+    db: &rusqlite::Connection,
+    coordinator: &SessionKey,
+    key: &str,
+) -> Result<Option<Value>, DomainStateError> {
+    let open: Vec<(RelayKey, Value)> = relays()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter_map(|(thread, relay)| {
+            let live = relay.live.as_ref().filter(|live| live.key == key)?;
+            Some((thread.clone(), live.card.clone()))
+        })
+        .collect();
+    for (thread, card) in open {
+        if thread_of(db, &thread, coordinator)? {
+            return Ok(Some(card));
+        }
+    }
+    Ok(None)
 }
 
 /// The refusal of an answer to the approval card `key`, which ended with no newer card in its
@@ -774,7 +831,9 @@ pub fn begin_relayed_answer(
                 "That session is not one of this coordinator's threads.",
             ));
         }
-        let Some(card) = live_card(&relay_key, &key) else {
+        let card = live_card(&relay_key, &key)
+            .or_else(|| snoozes_without_card(kind, &key).then_some(Value::Null));
+        let Some(card) = card else {
             return Err(card_ended(&relay_key, &key).unwrap_or_else(|| {
                 refused("That card changed before your answer arrived. Look at it again.")
             }));
@@ -894,6 +953,7 @@ pub fn begin_peer_relayed_answer(
             .ok_or_else(|| refused("That session is not one of this coordinator's threads."))?;
         let card = match super::peer_thread_card(&session) {
             Some(card) if card["key"].as_str() == Some(key.as_str()) => card,
+            _ if snoozes_without_card(kind, &key) => Value::Null,
             None if kind == "approval" => {
                 return Err(crate::session_chat_send::over_approvals::approval_over(
                     &thread.0, &thread.1, params,

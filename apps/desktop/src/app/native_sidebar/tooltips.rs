@@ -4,7 +4,7 @@ use gpui::{
     Styled, Window, div, px,
 };
 use gpui_component::{
-    tooltip::{ManagedTooltipPlacement, Tooltip},
+    tooltip::{ManagedTooltipPlacement, TOOLTIP_MAX_LINES, Tooltip},
     v_flex,
 };
 
@@ -324,6 +324,9 @@ impl Render for TooltipGap {
     }
 }
 
+/// The most lines a bubble's heading wraps to: a GitHub title, the longest it shows, takes five.
+const HEADING_MAX_LINES: usize = 5;
+
 /// The bubble: `fill_width` sizes it to a card, else it fits its text up to `content_width`.
 fn sidebar_tooltip_bubble(
     text: String,
@@ -371,13 +374,19 @@ fn sidebar_tooltip_bubble(
                     .min_w_0()
                     .when(single_lines, |row| row.whitespace_nowrap().truncate());
                 if index == 0 {
-                    row.pb(px(1.0 * scale))
-                        .text_size(px(12.5 * scale))
-                        .line_height(px(17.0 * scale))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(line.to_owned())
+                    row.when(!single_lines, |row| {
+                        row.line_clamp(HEADING_MAX_LINES).text_ellipsis()
+                    })
+                    .pb(px(1.0 * scale))
+                    .text_size(px(12.5 * scale))
+                    .line_height(px(17.0 * scale))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(line.to_owned())
                 } else {
                     row.when(!wrap_details, |row| row.truncate())
+                        .when(wrap_details, |row| {
+                            row.line_clamp(TOOLTIP_MAX_LINES).text_ellipsis()
+                        })
                         .text_size(px(11.0 * scale))
                         .line_height(px(15.0 * scale))
                         .text_color(secondary)

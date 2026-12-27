@@ -18,9 +18,10 @@ USAGE
   ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--full] [--json]
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage
   ghostex coordinator answer "<subject>: <short answer>" --detail "<markdown>" [--link <url|label=url>]
-                              [--details "<markdown>"] [--availability "<pill>"] [--review "<what to check>"]
+                              [--availability "<pill>"] [--review "<what to check>"]
                               [--coordinator <ref>] [--json]
-  ghostex coordinator suggest "<short idea>" [--detail "<why>"] [--coordinator <ref>] [--json]
+  ghostex coordinator suggest "<short idea>" [--type "<save time|bug|risk|save usage|clean up|idea>"]
+                              [--detail "<why>"] [--coordinator <ref>] [--json]
   ghostex coordinator thread <ref>      Brief state and latest report headline
   ghostex coordinator panel show [--json] [--coordinator <ref>]
   ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default|auto>]
@@ -156,7 +157,12 @@ WHAT A COORDINATOR IS
   sound); any other agent session gets that after 8 minutes. A thread that ended
   its turn waiting on a background job (job notifications it never took, or a job
   that no longer runs) is nudged and reported the same way after 10 minutes
-  without a new turn. `coordinator status`
+  without a new turn. A script that still runs is not a finished job, however
+  long it runs: in the agent's background tool, as a Monitor, in a Quick terminal
+  or detached (setsid, nohup). A thread that answered that nudge with nothing new
+  is not nudged again until a job ends or a message arrives, and its answer
+  reaches the coordinator in the summary under its next message instead of waking
+  it. `coordinator status`
   shows when each working thread started and last showed output. The coordinator
   never has to poll. Its role is the coordinator playbook: its first message
   always starts with "Read and adhere to this skill: run `ghostex coordinator
@@ -237,7 +243,8 @@ MAIN COORDINATOR
   Each project has one main coordinator on each computer: the one to contact by
   default when an agent (or Ghostex AI) wants something from that project.
   The first coordinator created in a project gets it; make-main gives it to
-  another coordinator there (right-click > Make main coordinator does the same).
+  another coordinator there (right-click > Coordinator > Make Main Coordinator
+  does the same).
   Closing or deleting the main one passes it to the oldest coordinator left in
   that project. list marks it with "main" (`isMainCoordinator` with --json).
   To reach it without its session ref:
@@ -266,7 +273,15 @@ STATUS
   (and `status --full`) also prints one line per account with each window's
   reset time and any available limit resets with their expiry times (`accountDetails`
   under `usageRoom` with --json). Never spend a limit reset on your own; only run
-  `ghostex accounts use-reset` when the user asks for it.
+  `ghostex accounts use-reset` when the user asks for it. A `scope`-labeled
+  Claude reset like `Fable` (`clears: ["seven_day_overage_included"]`) only
+  clears Fable's weekly bucket and does NOT reset regular weekly (`7d`) usage
+  for Opus or Sonnet. Before running `use-reset` on a scoped reset (even when
+  the user asks), check that bucket's current usage first (`ghostex accounts
+  status` / `--json`): if Fable is at 0% (or only regular weekly `7d` is full),
+  do NOT spend it silently — tell the user plainly that it only clears Fable
+  (currently 0%) and won't give Opus or Sonnet any room, so using it would
+  waste the reset.
 
 THREADS
   start-thread creates an agent session in the coordinator's project, links it,
@@ -315,8 +330,8 @@ THREADS
   user's rule it followed. Ghostex's own
   rule decides instead when the user pinned an account for new sessions in
   Settings > Accounts, when no account has a reading, or when the agent runs on
-  its own login; a workspace's own Claude accounts stay its pool. --account is
-  never capped.
+  its own login. A workspace's own accounts stay its pool and go before a
+  pinned account. --account is never capped.
   --read-only starts the thread's agent in its read-only mode, for a reviewer
   or a researcher that should not change anything: Codex in its read-only
   sandbox (Read Only), which refuses writes; Claude in Plan mode, which blocks
@@ -417,8 +432,7 @@ UPGRADE
   cancel a queued upgrade. --no-import starts v2 blank without moving open work
   yet; --include-sleeping / --skip-sleeping / --no-page / --no-note pass
   through to the import and handover note; --no-start skips launching the new
-  v2 agent immediately (open it in Ghostex to start). Works even while Settings
-  > Coordinators > Use Coordinator v2 is off. Outside a session pass
+  v2 agent immediately (open it in Ghostex to start). Outside a session pass
   <v1-coordinator-ref> (with --computer <name> for a connected computer); a v1
   coordinator calling upgrade with no ref upgrades itself.
 
@@ -468,7 +482,7 @@ WORK ITEMS
   thread, a rebuild, a release step or a question is never an item: attach it
   to one (--thread, item step, item ask). The Work panel lists every item by
   who has the ball; what needs the user sits as rows above their chat box,
-  under a header with the counts (the header's Work button opens the panel), where
+  under a header with the counts (Work in the chat's ⋯ menu opens the panel), where
   they answer, Reply in their own words, Dismiss or Snooze; under the reply
   one line says what the turn changed. An answer or Reply arrives as "W7 Q12: <answer>" and is
   already recorded; a Dismiss withdraws the ask for good. A Needs you item
@@ -594,9 +608,10 @@ WORK ITEMS
   coordinators, done refuses task-instruction titles (pass `--headline "<2 to 6
   plain words>"` to override) and bare internal refs (`Q#`, `W#`, `R#`, thread
   IDs, 7+ char commit hashes) in user text; move internal bookkeeping into
-  `--note "<bookkeeping>"` so it stays collapsed inside Details alongside links
-  and `--landed` turns into a plain availability label with one footer action
-  link. It refuses while an attached thread is still working/waiting or a linked
+  `--note "<bookkeeping>"`, which the user does not read (it is under For agents
+  in the card's three dots, with the links). Say what was not tested in the
+  summary: done refuses when only the note says it. `--landed` turns into a plain
+  availability label with one footer action link. It refuses while an attached thread is still working/waiting or a linked
   PR is open/draft (pass --force to override), and `item edit --status finished`
   directs to `item done`.
   From a v2 coordinator's thread, done finishes silently (without waking the

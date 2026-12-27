@@ -65,6 +65,7 @@ fn catalogs(catalog: &AgentModelCatalog, providers: &[ModelPickerProvider]) -> M
                                 value: model.value.clone(),
                                 label: model.label.clone(),
                                 description: model.description.clone(),
+                                context_window: model.context_window,
                                 legacy: model.group.as_deref()
                                     == Some(crate::menus::catalog::LEGACY_GROUP_ID),
                                 side_list: None,
@@ -92,6 +93,7 @@ fn catalogs(catalog: &AgentModelCatalog, providers: &[ModelPickerProvider]) -> M
                         value: choice.value.clone(),
                         label: choice.label.clone(),
                         description: choice.description.clone(),
+                        context_window: choice.context_window,
                         legacy: choice.group.as_deref()
                             == Some(crate::menus::catalog::LEGACY_GROUP_ID),
                         side_list: crate::menus::picker::model_menu::side_list_of(
@@ -295,6 +297,25 @@ pub fn standalone_pick_row(
         model,
         effort,
     })
+}
+
+/// Whether `pick` is one of `provider`'s models at a level that model has (or at none, its own).
+pub fn standalone_offers(
+    catalog: &AgentModelCatalog,
+    provider: ModelPickerProvider,
+    pick: &StandalonePick,
+) -> bool {
+    let catalogs = catalogs(catalog, &[provider]);
+    let listed = catalogs
+        .get(provider.as_str())
+        .is_some_and(|lineup| lineup.choices.iter().any(|row| row.value == pick.model));
+    listed
+        && (pick.effort.is_empty()
+            || picked_row(&catalogs, catalog, pick).is_some_and(|row| {
+                row["efforts"]
+                    .as_array()
+                    .is_some_and(|levels| levels.iter().any(|level| level["value"] == pick.effort))
+            }))
 }
 
 /// A footer button's pick: Reasoning sets the effort, Context Window the model variant.

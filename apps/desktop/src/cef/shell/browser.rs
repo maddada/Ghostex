@@ -267,6 +267,16 @@ impl CefBrowser {
             }
             window_info
         };
+        #[cfg(target_os = "linux")]
+        struct PendingEmbedHostGuard;
+        #[cfg(target_os = "linux")]
+        impl Drop for PendingEmbedHostGuard {
+            fn drop(&mut self) {
+                platform::discard_pending_embed_host();
+            }
+        }
+        #[cfg(target_os = "linux")]
+        let _pending_embed_host_guard = (!windowless).then_some(PendingEmbedHostGuard);
         /*
         macOS `createBrowserIfNeeded` trusted-clipboard parity: only surfaces
         constructed with a trusted clipboard origin (the code-server editor)
@@ -337,6 +347,7 @@ impl CefBrowser {
         let context_menu_handler = GhostexGpuiContextMenuHandler::new(
             new_browser_route.clone(),
             page_metadata_handler.clone(),
+            profile == crate::app::window::visual_page_modal::VISUAL_PAGE_CEF_PROFILE_ID,
         );
         // Browser pages only: other surfaces keep Alloy's cancel-every-download default.
         let download_handler = page_metadata_handler
@@ -985,7 +996,7 @@ impl CefBrowser {
             }
             self.last_visible.set(Some(visible));
             note_page_view_on_screen(self.identifier(), visible);
-            if visible {
+            if visible && !self.is_waiting() {
                 release_held_download(view_key);
             }
             drop(browser);
@@ -994,10 +1005,12 @@ impl CefBrowser {
         }
         let native_view = platform::native_view_ptr(host.window_handle());
         set_cef_native_view_hidden(native_view, !visible);
+        #[cfg(target_os = "linux")]
+        platform::set_native_view_asleep(native_view, !visible);
         platform::set_native_view_visible(native_view, visible && !self.covered.get());
         self.last_visible.set(Some(visible));
         note_page_view_on_screen(self.identifier(), visible && !self.covered.get());
-        if visible {
+        if visible && !self.is_waiting() {
             release_held_download(native_view);
         }
         drop(browser);
@@ -1215,10 +1228,30 @@ impl CefBrowser {
         self.browser.borrow().go_forward();
     }
 
-    /// The page plays on without a sound.
+    /// The page plays on without a sound. Only a Browser page is still muted after it loads another
+    /// document (`PageSound::mute_new_document`).
+    /// The page was opened before the reader gets to it: until then it can ask nothing of the app
+    /// (`page_is_waiting`).
+    pub fn set_waiting(&self, waiting: bool) {
+        note_page_waiting(self.identifier(), waiting);
+        if !waiting
+            && self.last_visible.get() == Some(true)
+            && let Some(host) = self.browser.borrow().host()
+        {
+            release_held_download(host_view_key(&host));
+        }
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        page_is_waiting(self.identifier())
+    }
+
     pub fn set_muted(&self, muted: bool) {
+        let browser = self.browser.borrow();
         if let Some(sound) = &self.page_sound {
-            sound.set_muted(&self.browser.borrow(), muted);
+            sound.set_muted(&browser, muted);
+        } else if let Some(host) = browser.host() {
+            host.set_audio_muted(c_int::from(muted));
         }
     }
 
@@ -1410,6 +1443,20 @@ impl Drop for CefBrowser {
                 return;
             }
         }
+        #[cfg(target_os = "linux")]
+        if let Some(host) = self.browser.borrow().host() {
+            let native_view = platform::native_view_ptr(host.window_handle());
+            unregister_native_view_browser(native_view);
+            platform::release_native_view(native_view);
+            begin_linux_deferred_close(
+                self.browser.borrow().clone(),
+                self._client.take(),
+                self._request_context.clone(),
+                native_view,
+            );
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
         if let Some(host) = self.browser.borrow().host() {
             #[cfg(not(target_os = "macos"))]
             {
@@ -1441,8 +1488,9 @@ impl Drop for CefBrowser {
             skips DoClose and close_browser is a no-op backstop. Callbacks that
             can fire synchronously in that window (on_before_close) touch only
             thread-local registries, never the gpui App.
-            On Linux release_native_view only unmaps and reparents the embed
-            host; CEF closes its child before on_before_close removes the host.
+            On Linux `begin_linux_deferred_close` above tears down Aura's child
+            window first and then lets CEF close `CefWindowX11` before
+            on_before_close removes the embed host.
             */
             platform::schedule_message_pump_work(0);
         }
@@ -1691,6 +1739,7 @@ pub(crate) fn unregister_native_view_browser(native_view: *mut c_void) {
         .with(|browsers| browsers.borrow_mut().remove(&(native_view as usize)));
     if let Some(closed) = closed {
         note_windowless_page_focus(closed.identifier(), false);
+        note_page_waiting(closed.identifier(), false);
         cef_devtools_relay_browser_closed(closed.identifier());
     }
     KEYBOARD_ZOOM_CEF_NATIVE_VIEWS.with(|views| {

@@ -175,9 +175,8 @@ impl GhostexGpuiApp {
             context.remote_target = self.gpui_remote_gxserver_request_target(remote_machine_id);
         }
         let host = AutomateHostInfo {
-            #[cfg(target_os = "linux")]
+            #[cfg(not(target_os = "macos"))]
             window: window.window_handle(),
-            #[cfg(target_os = "macos")]
             main_window_native_view: self.parent_ns_view,
             main_window_bounds: self.main_window_bounds,
             display_id: self.main_window_display_id,

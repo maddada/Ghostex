@@ -38,7 +38,10 @@ struct Open {
     /// What the user opened a page from, which it goes along with to another lane: a chat, a
     /// terminal or another page.
     from: Option<ContentId>,
-    /// The Action that the top row's Start runs in this terminal.
+    /// The session a page or view was opened from, for its notes (words.rs). It stays when the user
+    /// takes the page to another strip, and when that session is closed, which may come back.
+    opener: Option<SessionKey>,
+    /// The Action that Start runs in this terminal.
     starts: Option<String>,
 }
 
@@ -76,6 +79,13 @@ impl Contents {
         self.find(&What::Page(page.clone()))
     }
 
+    pub(super) fn id_of_view(&self, view: u64) -> Option<ContentId> {
+        self.open.iter().find_map(|(id, open)| match &open.what {
+            What::View(open) if open.id == view => Some(*id),
+            _ => None,
+        })
+    }
+
     /// The session it is; `None` for a page or view.
     pub(super) fn key(&self, id: ContentId) -> Option<&SessionKey> {
         match &self.open.get(&id)?.what {
@@ -109,6 +119,11 @@ impl Contents {
         })
     }
 
+    /// Whether Start runs an Action in this terminal.
+    pub(super) fn is_of_start(&self, id: ContentId) -> bool {
+        self.open.get(&id).is_some_and(|open| open.starts.is_some())
+    }
+
     pub(super) fn set_starts(&mut self, id: ContentId, action: String) {
         if let Some(open) = self.open.get_mut(&id) {
             open.starts = Some(action);
@@ -136,11 +151,23 @@ impl Contents {
                     new_since,
                     as_before: false,
                     from: None,
+                    opener: None,
                     starts: None,
                 },
             );
             id
         })
+    }
+
+    /// The session was closed as `id` and is opened again: it is that one still.
+    pub(super) fn is_again(&mut self, id: ContentId, key: SessionKey, listed: bool) {
+        if self.open.contains_key(&id) || self.id_of(&key).is_some() {
+            return;
+        }
+        let new = self.give(What::Session(key), (!listed).then(Instant::now));
+        if let Some(open) = self.open.remove(&new) {
+            self.open.insert(id, open);
+        }
     }
 
     /// Notes that the session is in its computer's list, or is not.
@@ -235,8 +262,13 @@ impl Contents {
             }
             before = self.from(id);
         }
+        let opener = match self.key(from) {
+            Some(session) => Some(session.clone()),
+            None => self.opener(from).cloned(),
+        };
         if let Some(open) = self.open.get_mut(&page) {
             open.from = Some(from);
+            open.opener = opener;
         }
     }
 
@@ -246,6 +278,20 @@ impl Contents {
         for open in self.open.values_mut() {
             if open.from == Some(page) {
                 open.from = from;
+            }
+        }
+    }
+
+    /// The session a page or view was opened from, whether that is open or not.
+    pub(super) fn opener(&self, page: ContentId) -> Option<&SessionKey> {
+        self.open.get(&page)?.opener.as_ref()
+    }
+
+    /// `closed` came back as `now`.
+    pub(super) fn opener_came_back(&mut self, closed: &SessionKey, now: &SessionKey) {
+        for open in self.open.values_mut() {
+            if open.opener.as_ref() == Some(closed) {
+                open.opener = Some(now.clone());
             }
         }
     }
@@ -265,6 +311,9 @@ impl Contents {
 const TERMINAL: &str = "terminal";
 const PAGE: &str = "page";
 const PANE: &str = "pane";
+
+/// The session a page or view was opened from.
+const OPENER: &str = "openedFrom";
 
 fn mode_from_slug(slug: &str) -> Option<TitlebarMode> {
     TitlebarMode::from_slug(slug).or_else(|| ExtensionId::new(slug).map(TitlebarMode::Extension))
@@ -320,6 +369,9 @@ fn content_to(content: Content, now: &Strip) -> Option<Value> {
         if let Some(from) = now.contents.from(content.id) {
             saved["from"] = name_of(from, now.contents)?;
         }
+        if let Some(opener) = now.contents.opener(content.id) {
+            saved[OPENER] = serde_json::to_value(opener).ok()?;
+        }
         return Some(saved);
     }
     if content.kind == ContentKind::Terminal {
@@ -349,6 +401,8 @@ fn index(value: &Value, name: &str) -> usize {
 /// How a column's width that is kept as it was dragged is marked. The first betas saved the bare
 /// number and rounded it.
 const EXACT: &str = "exactWidth";
+/// The width a column that fills the window was dragged to before.
+const UNFILLED: &str = "unfilledWidth";
 
 fn width_from(column: &Value) -> Width {
     let exact = column.get(EXACT) == Some(&Value::Bool(true));
@@ -420,9 +474,14 @@ fn last_pane(saved: &Value) -> u64 {
 /// learns which of the sidebar's projects they are.
 pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut LaneBook) -> Lanes {
     let before = contents.ids();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    // Lanes and panes get numbers above the time now, so one never has the number of one long gone.
+    // Back knows a pane by its number, also after a restart, and its trail is every window's
+    // (back_forward.rs).
+    let now = now.map_or(0, |now| now.as_millis() as u64);
     // Before any lane is read: a pane that gets another number there must not get one that a later
     // lane still has.
-    contents.view_seq = contents.view_seq.max(last_pane(saved));
+    contents.view_seq = contents.view_seq.max(last_pane(saved)).max(now);
     let mut open = Vec::new();
     let mut lanes = Vec::<Lane>::new();
     for from in list(saved, "lanes") {
@@ -442,9 +501,7 @@ pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut Lane
     open.extend(before);
     contents.keep(&open);
     let in_view = saved.get("inView").and_then(Value::as_u64).map(LaneId);
-    // Lanes get numbers above the time now, so one never has the number of a lane long gone.
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    Lanes::new(lanes, in_view, now.map_or(0, |now| now.as_millis() as u64))
+    Lanes::new(lanes, in_view, now)
 }
 
 /// `open` is everything the lanes before it hold: one is open once.
@@ -469,6 +526,11 @@ fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<C
                 let from = contents.give(from, None);
                 contents.came_from(id, from);
             }
+            if let Some(opener) = session(saved.get(OPENER))
+                && let Some(open) = contents.open.get_mut(&id)
+            {
+                open.opener = Some(opener);
+            }
             if !open.contains(&id) {
                 open.push(id);
                 tabs.push(Content { id, kind });
@@ -491,7 +553,10 @@ fn lane_from(id: LaneId, from: &Value, contents: &mut Contents, open: &mut Vec<C
             }
         }
         if !tiles.is_empty() {
-            columns.push(Column::new(tiles, width_from(column)));
+            let mut read = Column::new(tiles, width_from(column));
+            let unfilled = number(column, UNFILLED).filter(|share| *share > 0.0 && *share <= 2.0);
+            read.unfilled = unfilled.map_or(Width::Auto, Width::Dragged);
+            columns.push(read);
         }
     }
     let name = from.get("name").and_then(Value::as_str);
@@ -548,6 +613,11 @@ fn lane_to(lane: &Lane, now: &Strip) -> Value {
                 .collect::<Vec<_>>();
             let mut saved = json!({ "islands": islands });
             width_to(column.width, &mut saved);
+            if column.width == Width::Fill
+                && let Some(share) = column.unfilled.share()
+            {
+                saved[UNFILLED] = json!(share);
+            }
             saved
         })
         .collect::<Vec<_>>();
@@ -581,7 +651,9 @@ mod tests {
         let panes = lanes.contents().filter_map(|pane| contents.view(pane.id));
         let panes = panes.map(|view| (view.id, view.mode)).collect::<Vec<_>>();
         let files = Some(TitlebarMode::Manage);
-        assert_eq!(panes, [(1, files), (3, files), (2, None)]);
-        assert_eq!(contents.view(opened).map(|view| view.id), Some(4));
+        let new = panes[1].0;
+        assert!(new > 2);
+        assert_eq!(panes, [(1, files), (new, files), (2, None)]);
+        assert_eq!(contents.view(opened).map(|view| view.id), Some(new + 1));
     }
 }

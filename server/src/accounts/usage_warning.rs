@@ -499,6 +499,11 @@ pub(crate) fn simulated_card(
                 SessionChatTerminalNoticeSource::Watchdog,
                 "You've hit your limit",
             );
+            // The same limit on every read: a coordinator's card goes by when it was seen, and a new
+            // time each read made it a new card every few seconds.
+            if let Some(since) = wait["since"].as_str() {
+                notice.detected_at = since.to_string();
+            }
             notice.account_wait = Some(wait);
             Some(notice)
         }
@@ -637,6 +642,8 @@ fn made_up_accounts(used: f64, now: DateTime<Utc>) -> (Registry, Snapshot, Strin
             usage_error: usage_error.map(str::to_string),
             usage_stale: false,
             plan: None,
+            login_ends_at: None,
+            long_token: false,
         };
         let mut saved = json!({
             "id": endpoint::account_id(&found),

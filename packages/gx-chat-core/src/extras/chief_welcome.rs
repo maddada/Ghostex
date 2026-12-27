@@ -159,7 +159,11 @@ pub fn build(data: &Value) -> ChiefWelcome {
             chips: vec![
                 prompt(SET_UP, "settings", SET_UP),
                 prompt(WHAT_CAN, "sparkles", WHAT_CAN),
-                prompt(COORDINATORS, "coordinator-crown-points", COORDINATORS),
+                prompt(
+                    COORDINATORS,
+                    ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON,
+                    COORDINATORS,
+                ),
                 prompt(LOOKS, "palette", LOOKS),
                 report_bug(),
             ],
@@ -189,7 +193,12 @@ pub fn build(data: &Value) -> ChiefWelcome {
         (!signed_in, "Sign in to Claude or Codex", "check", SIGN_IN),
         (!phone, "Put Ghostex on my phone", "devices", PHONE),
         (true, LOOKS, "palette", LOOKS),
-        (true, COORDINATORS, "coordinator-crown-points", COORDINATORS),
+        (
+            true,
+            COORDINATORS,
+            ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON,
+            COORDINATORS,
+        ),
         (true, WHAT_CAN, "sparkles", WHAT_CAN),
     ] {
         if open && not_asked(fill) && teaching.len() < 2 {

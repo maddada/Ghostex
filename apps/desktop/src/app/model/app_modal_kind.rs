@@ -5,6 +5,12 @@
 
 use crate::*;
 
+pub(crate) const NAME_AND_FACE_WIDTH: f32 = 420.0;
+/// First-frame height only; the window is then sized by its layout.
+pub(crate) const NAME_AND_FACE_HEIGHT: f32 = 520.0;
+pub(crate) const AIR_SEARCH_WIDTH: f32 = 520.0;
+pub(crate) const AIR_SEARCH_HEIGHT: f32 = 460.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiAppModalKind {
     AddProject,
@@ -46,6 +52,13 @@ pub(crate) enum GpuiAppModalKind {
     Worktree,
     DeleteWorktree,
     RenameWorktree,
+    /// A project's name and icon (edit_project_modal_lifecycle.rs). Opened directly by the project's
+    /// menu, never by a bridge message.
+    EditProject,
+    /// A project's name and face in Gx Air, a new one's too (gx_air/name_and_face.rs).
+    NameAndFace,
+    /// Gx Air's search (gx_air/search.rs).
+    AirSearch,
     SidebarSpaceEditor,
     MermaidDiagram,
     MarkdownTable,
@@ -61,6 +74,8 @@ pub(crate) enum GpuiAppModalKind {
     NewBot,
     /// The one-time Native mode announcement modal (app/native_mode_intro.rs).
     NativeModeIntro,
+    /// "Say hello to Ghostex Flow", once after updating (app/flow_hello.rs).
+    FlowHello,
     /// Setting up dictation with Hex (app/hex_setup.rs).
     HexSetup,
     HeyGhostexSetup,
@@ -109,6 +124,9 @@ pub(crate) enum GpuiAppModalKind {
     /// The one-time Linux notice that Easy Connect now runs only Ghostex's own helper and phones
     /// need to pair again (easy_connect_helper_notice_lifecycle.rs). Opened when gxserver says so.
     EasyConnectHelperNotice,
+    /// "Pick your main computer" (native_sidebar/device_checks/main_card.rs). Opened when a
+    /// connected computer isn't in with the others yet.
+    MainComputer,
 }
 
 impl GpuiAppModalKind {
@@ -118,6 +136,7 @@ impl GpuiAppModalKind {
             "agentHooksRequired" => Some(Self::AgentHooksRequired),
             "securityUpgrade" => Some(Self::SecurityUpgrade),
             "easyConnectHelperNotice" => Some(Self::EasyConnectHelperNotice),
+            "mainComputer" => Some(Self::MainComputer),
             "settings" => Some(Self::Settings),
             "themeEditor" => Some(Self::ThemeEditor),
             "hotkeys" => Some(Self::Hotkeys),
@@ -144,6 +163,9 @@ impl GpuiAppModalKind {
             "worktree" => Some(Self::Worktree),
             "deleteWorktree" => Some(Self::DeleteWorktree),
             "renameWorktree" => Some(Self::RenameWorktree),
+            "editProject" => Some(Self::EditProject),
+            "nameAndFace" => Some(Self::NameAndFace),
+            "airSearch" => Some(Self::AirSearch),
             "sidebarSpaceEditor" => Some(Self::SidebarSpaceEditor),
             "mermaidDiagram" => Some(Self::MermaidDiagram),
             "markdownTable" => Some(Self::MarkdownTable),
@@ -156,6 +178,7 @@ impl GpuiAppModalKind {
             "newGbot" => Some(Self::NewGbot),
             "newBot" => Some(Self::NewBot),
             "nativeModeIntro" => Some(Self::NativeModeIntro),
+            "flowHello" => Some(Self::FlowHello),
             "hexSetup" => Some(Self::HexSetup),
             "heyGhostexSetup" => Some(Self::HeyGhostexSetup),
             "ghostexWay" => Some(Self::GhostexWay),
@@ -185,6 +208,7 @@ impl GpuiAppModalKind {
             Self::AgentHooksRequired => "agentHooksRequired",
             Self::SecurityUpgrade => "securityUpgrade",
             Self::EasyConnectHelperNotice => "easyConnectHelperNotice",
+            Self::MainComputer => "mainComputer",
             Self::Settings => "settings",
             Self::Docs => "docs",
             Self::ThemeEditor => "themeEditor",
@@ -212,6 +236,9 @@ impl GpuiAppModalKind {
             Self::Worktree => "worktree",
             Self::DeleteWorktree => "deleteWorktree",
             Self::RenameWorktree => "renameWorktree",
+            Self::EditProject => "editProject",
+            Self::NameAndFace => "nameAndFace",
+            Self::AirSearch => "airSearch",
             Self::SidebarSpaceEditor => "sidebarSpaceEditor",
             Self::MermaidDiagram => "mermaidDiagram",
             Self::MarkdownTable => "markdownTable",
@@ -222,6 +249,7 @@ impl GpuiAppModalKind {
             Self::NewGbot => "newGbot",
             Self::NewBot => "newBot",
             Self::NativeModeIntro => "nativeModeIntro",
+            Self::FlowHello => "flowHello",
             Self::HexSetup => "hexSetup",
             Self::HeyGhostexSetup => "heyGhostexSetup",
             Self::GhostexWay => "ghostexWay",
@@ -251,6 +279,7 @@ impl GpuiAppModalKind {
             Self::AgentHooksRequired => "Ghostex Install Required Hooks",
             Self::SecurityUpgrade => "Ghostex Pair Your Devices Again",
             Self::EasyConnectHelperNotice => "Ghostex Easy Connect Is More Secure",
+            Self::MainComputer => "Ghostex Pick Your Main Computer",
             Self::Settings => "Ghostex Settings",
             Self::Docs => "Ghostex Docs",
             Self::ThemeEditor => "Ghostex Floating Editor",
@@ -277,6 +306,9 @@ impl GpuiAppModalKind {
             Self::Worktree => "Ghostex Add Worktree",
             Self::DeleteWorktree => "Ghostex Delete Worktree",
             Self::RenameWorktree => "Ghostex Rename Worktree",
+            Self::EditProject => "Ghostex Edit Project",
+            Self::NameAndFace => "Name and face",
+            Self::AirSearch => "Search",
             Self::SidebarSpaceEditor => "Ghostex Space",
             Self::MermaidDiagram | Self::MarkdownTable | Self::VisualPage => "",
             Self::Extension(_) => "Ghostex Extension",
@@ -285,6 +317,7 @@ impl GpuiAppModalKind {
             Self::NewGbot => "Ghostex New GBot",
             Self::NewBot => "Ghostex New Bot",
             Self::NativeModeIntro => "Ghostex Native Mode",
+            Self::FlowHello => "Ghostex Flow",
             Self::HexSetup => "Ghostex Dictation",
             Self::HeyGhostexSetup => "Hey Ghostex",
             Self::GhostexWay => "How Ghostex works",
@@ -406,6 +439,10 @@ impl GpuiAppModalKind {
                 px(crate::app::window::SECURITY_UPGRADE_MODAL_WIDTH),
                 px(crate::app::window::SECURITY_UPGRADE_MODAL_INITIAL_HEIGHT),
             ),
+            Self::MainComputer => size(
+                px(crate::app::window::MAIN_COMPUTER_MODAL_WIDTH),
+                px(crate::app::window::MAIN_COMPUTER_MODAL_INITIAL_HEIGHT),
+            ),
             Self::EasyConnectHelperNotice => size(
                 px(crate::app::window::EASY_CONNECT_HELPER_NOTICE_WIDTH),
                 px(crate::app::window::EASY_CONNECT_HELPER_NOTICE_INITIAL_HEIGHT),
@@ -452,6 +489,12 @@ impl GpuiAppModalKind {
                 px(APP_MODAL_HOST_COMPACT_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_DELETE_WORKTREE_WINDOW_HEIGHT),
             ),
+            Self::EditProject => size(
+                px(crate::app::window::EDIT_PROJECT_MODAL_WIDTH),
+                px(crate::app::window::EDIT_PROJECT_MODAL_INITIAL_HEIGHT),
+            ),
+            Self::NameAndFace => size(px(NAME_AND_FACE_WIDTH), px(NAME_AND_FACE_HEIGHT)),
+            Self::AirSearch => size(px(AIR_SEARCH_WIDTH), px(AIR_SEARCH_HEIGHT)),
             /*
             CDXC:Spaces 2026-09-13 DECISION:
             User: make the New Space / Edit Space modal narrower, with every color swatch still on one line.
@@ -499,6 +542,10 @@ impl GpuiAppModalKind {
             Self::NativeModeIntro => size(
                 px(crate::app::window::NATIVE_MODE_INTRO_MODAL_WIDTH),
                 px(crate::app::window::NATIVE_MODE_INTRO_MODAL_INITIAL_HEIGHT),
+            ),
+            Self::FlowHello => size(
+                px(crate::app::window::FLOW_HELLO_MODAL_WIDTH),
+                px(crate::app::window::FLOW_HELLO_MODAL_INITIAL_HEIGHT),
             ),
             Self::CoordinatorsV2Intro => size(
                 px(crate::app::window::COORDINATORS_V2_INTRO_MODAL_WIDTH),
@@ -570,7 +617,7 @@ impl GpuiAppModalKind {
             Self::MermaidDiagram => size(px(1248.0), px(912.0)),
             Self::MarkdownTable => size(px(1248.0), px(912.0)),
             Self::VisualPage => size(px(1120.0), px(820.0)),
-            // `THEME_EDITOR_WIDTH` / `THEME_EDITOR_HEIGHT` in window/settings_modal/theme_editor.rs.
+            // `THEME_EDITOR_WIDTH` / `THEME_EDITOR_HEIGHT` in window/settings_modal/theme_editor/sizes.rs.
             Self::ThemeEditor => size(px(320.0), px(640.0)),
         }
     }
@@ -603,6 +650,23 @@ impl GpuiAppModalKind {
 
     pub(crate) fn window_min_size(self, open_message: &serde_json::Value) -> Size<Pixels> {
         self.window_size_for_open(open_message)
+    }
+
+    /// Whether the window's frame draws the one background of the app's dialogs
+    /// (`card_glass`, CDXC:AppModal 2026-12-26 in helpers/frozen_glass.rs) under a clear content.
+    /// Settings and the windows that share its look, Live pages, the setup window and an
+    /// extension's page draw their own.
+    pub(crate) fn on_card(self) -> bool {
+        !self.uses_settings_slot()
+            && !matches!(
+                self,
+                Self::ThemeEditor
+                    | Self::AgentsHub
+                    | Self::GbotSettings
+                    | Self::Onboarding
+                    | Self::VisualPage
+                    | Self::Extension(_)
+            )
     }
 
     /// Whether the window opens in Settings' own slot, which other dialogs leave open: Settings in
@@ -680,12 +744,16 @@ impl GpuiAppModalKind {
             | Self::NewGbot
             | Self::NewBot
             | Self::NativeModeIntro
+            | Self::FlowHello
             | Self::HexSetup
             | Self::HeyGhostexSetup
             | Self::GhostexWay
             | Self::CoordinatorsV2Intro
             | Self::TerminalPasteConfirm
             | Self::CloseSessionsConfirm
+            | Self::EditProject
+            | Self::NameAndFace
+            | Self::AirSearch
             | Self::ChiefNewChat
             | Self::Docs
             | Self::Onboarding => serde_json::json!({
@@ -740,6 +808,7 @@ impl GpuiAppModalKind {
             | Self::AgentHooksRequired
             | Self::SecurityUpgrade
             | Self::EasyConnectHelperNotice
+            | Self::MainComputer
             | Self::CrashReport
             | Self::DeleteWorktree
             | Self::RenameWorktree

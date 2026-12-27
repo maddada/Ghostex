@@ -6,6 +6,7 @@
 
 mod announcements;
 mod approvals;
+mod attention;
 pub(crate) mod call_language;
 mod chatgpt_signin;
 mod clip;
@@ -26,7 +27,9 @@ mod focus_tests;
 mod gbot_call;
 mod hex_waiting;
 mod hey_ghostex;
+mod hey_ghostex_about;
 mod http;
+mod inbox;
 mod interrupted;
 mod keys;
 mod loopback;
@@ -64,13 +67,17 @@ pub(crate) use http::{
     handle_forget_voice_agent_memory_http, handle_read_voice_agent_http,
     handle_set_voice_agent_key_http,
 };
+pub(crate) use keys::any_key_saved;
 pub(crate) use memory::recover_after_restart as recover_voice_agent_memory;
 pub(crate) use read_out::request_fields as read_out_request_fields;
 pub(crate) use recordings::prune_old_recordings as prune_old_dictations;
 pub(crate) use recordings_http::handle_dictation_recordings_http;
 pub(crate) use settings_http::handle_set_voice_agent_settings_http;
 pub(crate) use socket::handle_voice;
-pub(crate) use speech::{dictate_uses_hex, handle_dictate_http, spawn_old_speech_models_delete};
+pub(crate) use speech::{
+    dictate_uses_hex, handle_dictate_http, local_dictation_installed,
+    spawn_old_speech_models_delete,
+};
 
 /// The OpenAI API key saved for the voice agent, for Freefall's brain (server/src/freefall/keys.rs),
 /// which shares it. `None` when none is saved, or when OpenAI uses the ChatGPT sign-in, which is

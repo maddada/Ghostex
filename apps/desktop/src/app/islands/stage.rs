@@ -4,26 +4,30 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use ghostex_islands_core::spring::Spring;
 use ghostex_islands_core::{
     Action, Content, ContentId, Focus, Frame, IslandFrame, LaneId, Lanes, Rect, Row, Scene, Size,
-    TabId, TileId, Was,
+    TileId, Was,
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, Render, SharedString, Styled as _, Task, Window, div,
+    Pixels, Render, SharedString, Styled as _, Task, WeakEntity, Window, div,
 };
 
+use super::bar_buttons::DrawnBar;
 use super::body::Body;
 use super::driver::Driver;
 use super::element::StageElement;
+use super::from_sidebar::Carried;
 use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
 use super::picture::Pictures;
 use super::pointer::Hold;
 use super::view_menu::ViewRow;
+use crate::GhostexGpuiApp;
 use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
 use crate::app::panel_motion::{panel_motion_duration, panel_motion_pace};
@@ -42,6 +46,8 @@ pub(crate) struct Face {
     /// What the menu can do with a view, besides what it can with any island.
     pub(super) view_rows: Vec<ViewRow>,
     pub(super) dot: Option<Hsla>,
+    /// What the dot means, in a word.
+    pub(super) doing: Option<&'static str>,
     /// The session can be shown as its chat and as its terminal.
     pub(super) both: bool,
     pub(super) body: Option<Body>,
@@ -65,6 +71,8 @@ pub(crate) struct Place {
     pub(super) to_come: f32,
     /// How far the window's lights reach into the stage from its top-left corner.
     pub(super) lights: Option<(f32, f32)>,
+    /// How far the window's own buttons reach into the strip from its right edge (caption.rs).
+    pub(super) caption: f32,
 }
 
 /// The lanes show or hold other sessions than before, another one or none has the focus, or something
@@ -83,21 +91,6 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
 
-/// A menu row wants a new view island beside this one.
-pub(crate) struct NewPaneAsked;
-
-/// The three-dot menu button on a chat island's bar was pressed.
-#[derive(Clone)]
-pub(crate) struct ChatMenuAsked {
-    pub(super) tile: TileId,
-    pub(super) content: ContentId,
-    pub(super) both: bool,
-    pub(super) button: Option<Bounds<Pixels>>,
-    pub(super) press: Option<Point<Pixels>>,
-    pub(super) position: Point<Pixels>,
-    pub(super) room: Bounds<Pixels>,
-}
-
 /// The `+` button in a view island's bar wants a new tab added inside that same island.
 pub(crate) struct AddTabAsked(pub(super) TileId);
 
@@ -112,17 +105,29 @@ struct Whereabouts {
 }
 
 pub(crate) struct IslandsStage {
+    /// For the header's controls in a bar (`bar_buttons`).
+    pub(super) app: WeakEntity<GhostexGpuiApp>,
     pub(crate) scene: Scene,
     pub(super) place: Place,
     pub(super) driver: Driver,
     pub(super) held: Option<Hold>,
-    /// The tab under the pointer, which has its button to close it.
-    pub(super) hovered_tab: Option<TabId>,
+    /// The pane whose bar the middle button went down on.
+    pub(super) middle_pressed: Option<TileId>,
+    /// Where the middle button closed a tab, until the pointer moves away.
+    pub(super) middle_closed_tab: Option<gpui::Point<Pixels>>,
+    /// The last swipe or turn of the wheel was for a bar's tabs.
+    pub(super) tabs_scrolled: bool,
+    /// The sidebar's row that is over the strip.
+    pub(super) carried: Option<Carried>,
+    /// The Escape being handled let go of something, which is all it does.
+    pub(super) escape_used: bool,
     /// Where the stage was last drawn in the window.
     pub(super) origin: gpui::Point<Pixels>,
     pub(super) size: gpui::Size<Pixels>,
     /// Over the whole stage as it was last drawn, above the islands.
     pub(super) lid: Option<gpui::Hitbox>,
+    /// The last frame showed the closed hand of a dragged island.
+    pub(super) closed_hand: Cell<bool>,
     /// When fingers last pinched, while they are.
     pub(super) pinched: Option<Instant>,
     faces: HashMap<ContentId, Face>,
@@ -132,6 +137,8 @@ pub(crate) struct IslandsStage {
     pub(super) address: Option<Address>,
     /// The page the last swipe began over.
     pub(super) asked: Option<Asked>,
+    /// The strip was coasting when the app last heard of it.
+    coasted: bool,
     /// The lanes changed since `StageChanged` last said so.
     changed: bool,
     whereabouts: Option<Whereabouts>,
@@ -145,6 +152,7 @@ pub(crate) struct IslandsStage {
     /// The islands slide or change their size, so a terminal keeps the size it has.
     pub(super) busy: Rc<Cell<bool>>,
     pub(super) pictures: RefCell<Pictures>,
+    pub(super) bars: RefCell<HashMap<TileId, DrawnBar>>,
     /// Where the islands are, for the ground's tint to leave out.
     pub(super) ground_cards: GroundCards,
     /// The trigger id of the currently open native menu, so a chat island's bar keeps its buttons
@@ -165,27 +173,32 @@ impl EventEmitter<KeyboardLeft> for IslandsStage {}
 impl EventEmitter<CloseAsked> for IslandsStage {}
 impl EventEmitter<OtherViewAsked> for IslandsStage {}
 impl EventEmitter<PopOutAsked> for IslandsStage {}
-impl EventEmitter<NewPaneAsked> for IslandsStage {}
-impl EventEmitter<ChatMenuAsked> for IslandsStage {}
 impl EventEmitter<PageAsked> for IslandsStage {}
 impl EventEmitter<AddTabAsked> for IslandsStage {}
 
 impl IslandsStage {
-    pub(super) fn new(lanes: Lanes) -> Self {
+    pub(super) fn new(app: WeakEntity<GhostexGpuiApp>, lanes: Lanes) -> Self {
         Self {
+            app,
             scene: Scene::new(lanes),
             place: Place::default(),
             driver: Driver::new(),
             held: None,
-            hovered_tab: None,
+            middle_pressed: None,
+            middle_closed_tab: None,
+            tabs_scrolled: false,
+            carried: None,
+            escape_used: false,
             origin: gpui::Point::default(),
             size: gpui::Size::default(),
             lid: None,
+            closed_hand: Cell::new(false),
             pinched: None,
             faces: HashMap::new(),
             chat_comes: true,
             address: None,
             asked: None,
+            coasted: false,
             changed: false,
             whereabouts: None,
             due: None,
@@ -194,6 +207,7 @@ impl IslandsStage {
             under_way: false,
             busy: Rc::default(),
             pictures: RefCell::default(),
+            bars: RefCell::default(),
             ground_cards: GroundCards::default(),
             open_menu_trigger: None,
         }
@@ -214,6 +228,9 @@ impl IslandsStage {
     /// Nothing fades any more, and a page plays on for as long as anything holds it.
     pub(super) fn let_closed_pages_go(&mut self) {
         let lanes = &self.scene.lanes;
+        self.bars
+            .get_mut()
+            .retain(|id, _| lanes.tile(*id).is_some());
         self.faces.retain(|id, face| {
             !matches!(face.body, Some(Body::Page(_) | Body::View(_))) || lanes.place(*id).is_some()
         });
@@ -268,7 +285,12 @@ impl IslandsStage {
     }
 
     /// The stage is drawn here now.
-    pub(super) fn settle_into(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn settle_into(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.origin = bounds.origin;
         self.size = bounds.size;
         let stage = Size {
@@ -293,8 +315,10 @@ impl IslandsStage {
             view.w = self.scene.view().w;
         }
         self.scene.pace = panel_motion_pace();
-        // Settings' Animations is off, or the system's animations are.
-        self.scene.reduce_motion = cx.reduce_motion() || panel_motion_duration().is_zero();
+        // Settings' Animations is off, or the system's animations are. Without a graphics card a
+        // frame takes about a quarter of a second: a slide is four pictures, a jump is one.
+        self.scene.reduce_motion =
+            cx.reduce_motion() || panel_motion_duration().is_zero() || draws_in_software(window);
         self.scene.set_area(stage, view);
         if self.scene.gliding() {
             self.driver.moving = true;
@@ -319,8 +343,12 @@ impl IslandsStage {
 
     /// Runs a key's or a button's action. Returns whether it did anything.
     pub(super) fn act(&mut self, action: Action, cx: &mut Context<Self>) -> bool {
+        self.change(|scene| scene.act(action), cx)
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Scene) -> bool, cx: &mut Context<Self>) -> bool {
         self.catch_up();
-        let did = self.scene.act(action);
+        let did = change(&mut self.scene);
         if did {
             self.note_change();
             self.nudge(cx);
@@ -331,11 +359,13 @@ impl IslandsStage {
 
     /// Goes to it where it is open, or opens it in `row`.
     /// `order` is the lanes' order with this one among them, so it opens in its place.
+    /// Not open yet, it takes the place of the first of `over` that is in front in the strip of `row`.
     pub(super) fn open_content(
         &mut self,
         content: Content,
         row: &Row,
         order: &[LaneId],
+        over: &[ContentId],
         cx: &mut Context<Self>,
     ) {
         self.held = None;
@@ -343,7 +373,7 @@ impl IslandsStage {
         if !order.is_empty() {
             self.scene.arrange(order);
         }
-        self.scene.open(content, row);
+        self.scene.open_over(content, row, over);
         self.note_change();
         self.nudge(cx);
         self.announce(cx);
@@ -360,6 +390,22 @@ impl IslandsStage {
         self.held = None;
         self.catch_up();
         self.scene.open_beside(content, by, go);
+        self.note_change();
+        self.nudge(cx);
+        self.announce(cx);
+    }
+
+    /// Puts it in a tab right behind the one of `by`.
+    pub(super) fn open_tab_behind(
+        &mut self,
+        content: Content,
+        by: ContentId,
+        go: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.held = None;
+        self.catch_up();
+        self.scene.open_tab_behind(content, by, go);
         self.note_change();
         self.nudge(cx);
         self.announce(cx);
@@ -383,11 +429,9 @@ impl IslandsStage {
             Action::CloseTile(tile) => (lanes.tile(tile), None),
             _ => return Vec::new(),
         };
-        let tabs = tile
-            .into_iter()
-            .flat_map(|tile| tile.tabs.iter().enumerate());
-        tabs.filter(|(i, _)| tab.is_none_or(|tab| tab == *i))
-            .map(|(_, tab)| tab.content)
+        let tabs = tile.into_iter().flat_map(|tile| &tile.tabs);
+        tabs.filter(|open| tab.is_none_or(|tab| tab == open.id))
+            .map(|open| open.content)
             .collect()
     }
 
@@ -423,6 +467,22 @@ impl IslandsStage {
         if !self.scene.in_overview() && lane.is_some_and(|lane| lane.place(id).is_some()) {
             self.focus_content(id, cx);
         }
+    }
+
+    /// A key came while fingers have the strip or it coasts: what it stops at gets the focus. `None`
+    /// when no swipe is at work (`key_goes_where_a_swipe_stops`).
+    pub(super) fn focus_where_it_stops(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ContentId> {
+        if self.scene.focus_where_it_stops() {
+            self.wake(window, cx);
+        } else if !self.scene.coasting() {
+            return None;
+        }
+        self.announce(cx);
+        self.scene.focused().map(|tile| tile.content().id)
     }
 
     /// The keyboard goes back to the last island of the lane when nothing had it. Returns whether
@@ -492,7 +552,12 @@ impl IslandsStage {
             .islands
             .iter()
             .filter(|island| !island.closing)
-            .filter_map(|island| Some(self.scene.lanes.tile(island.tile)?.content().id))
+            .filter_map(|island| {
+                let id = self.scene.lanes.tile(island.tile)?.content().id;
+                // What a swipe only flies past is not woken.
+                let wakes = self.on_screen.contains(&id) || !self.scene.comes_by(island.tile);
+                wakes.then_some(id)
+            })
             .collect::<BTreeSet<_>>();
         if self.driver.moving {
             let open = |id: &&ContentId| self.scene.lanes.place(**id).is_some();
@@ -513,6 +578,11 @@ impl IslandsStage {
         // While a gap is dragged the strip shifts with every step; where it ends up counts.
         if whereabouts != self.whereabouts && self.held.is_none() {
             self.whereabouts = whereabouts;
+            self.changed = true;
+        }
+        // Where a swipe ends counts as visited once the strip is there (`islands_project_now`).
+        let coasts = self.scene.coasting();
+        if std::mem::replace(&mut self.coasted, coasts) && !coasts {
             self.changed = true;
         }
         if std::mem::take(&mut self.changed) {
@@ -542,4 +612,19 @@ pub(super) fn on_stage(
         x: (position.x - origin.x).as_f32(),
         y: (position.y - origin.y).as_f32(),
     }
+}
+
+/// The same for as long as the app runs. Asked first when the strip is laid out, in an open window.
+///
+/// CDXC:Islands 2026-12-27 WHY:
+/// Without a graphics driver, Windows draws on its "Microsoft Basic Render Driver" and does not mark it as software, so `gpui_draws_in_software` says no there and the strip crawled at 15 to 20 pictures a second. It is asked by name here and not corrected there, because that answer also decides how web pages are drawn (`windowless_pages`), and those work in the strip on such a computer.
+fn draws_in_software(window: &Window) -> bool {
+    static ANSWER: OnceLock<bool> = OnceLock::new();
+    *ANSWER.get_or_init(|| {
+        crate::cef::gpui_draws_in_software()
+            || cfg!(target_os = "windows")
+                && window
+                    .gpu_specs()
+                    .is_some_and(|gpu| gpu.device_name == "Microsoft Basic Render Driver")
+    })
 }

@@ -4,9 +4,17 @@
 // just the macOS-only shims that first introduced the import.
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::notifications::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::sidebar::workspace_terminal_actions::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::sidebar_bridge_messages::*;
+#[cfg(target_os = "macos")]
+use crate::ghostty_vt;
 
 impl GhostexGpuiApp {
     pub(crate) fn receive_sidebar_workspace_terminal_rename_command_payload(
@@ -174,15 +182,12 @@ impl GhostexGpuiApp {
         GpuiWorkspaceRenameCommandDelivery::Delivered
     }
 
-    /// The completion sound and the sidebar card's completion flash, which are one event. Called by
-    /// the store's attention host (gx_store/attention/).
-    pub(crate) fn play_session_completion(
+    /// Flashes a session's sidebar card when it finishes or needs the user.
+    pub(crate) fn flash_session_completion(
         &mut self,
-        sound: &str,
-        session_id: Option<String>,
+        session_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        let _ = gpui_play_completion_sound(sound);
         /*
         CDXC:Sessions 2026-09-21 WHY:
         The card's completion flash rides the same message as the sound, because they are the same
@@ -190,9 +195,6 @@ impl GhostexGpuiApp {
         through the old projection's snapshot bridge (the deleted sidebar page), which M4d
         part 2 deletes.
         */
-        let Some(session_id) = session_id else {
-            return;
-        };
         self.native_sidebar
             .completion_flashes
             .retain(|_, started| started.elapsed().as_secs_f32() < 3.0);

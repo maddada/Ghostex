@@ -4,8 +4,9 @@
 //! 2026-10-15 decision there); this file only lays it out. The phone draws the same card in
 //! apps/mobile/app/src/chat/native/transcript/ApiErrorCard.tsx.
 
-use super::tone_card::{ToneButton, ToneCardParts, ToneLook, tone_look};
+use super::tone_card::{ToneButton, ToneCardParts, ToneLook, details_box, tone_look};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use crate::app::native_chat::cursor::ChatCursor as _;
 use ghostex_i18n::tr_sent;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -45,7 +46,80 @@ impl NativeChatView {
         if card["messageId"].as_str() == Some(id) {
             return self.api_error_card(&card, p, cx);
         }
+        if message["apiError"]["tries"].is_object() {
+            return self.api_error_tries(id, &message["apiError"], p, cx);
+        }
         self.api_error_note(&message["apiError"], &message["time"], p)
+    }
+
+    /// All tries of one failure as one quiet line that opens onto each one's time and the agent's
+    /// own words (gx-chat-core `api_error_tries.rs`, the 2026-12-25 decision there).
+    fn api_error_tries(
+        &self,
+        id: &str,
+        error: &Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let key = format!("api-tries:{id}");
+        let open = self.expanded.contains(&key);
+        let motion = self.disclosure_frame(&key, open, cx);
+        let label = tr_sent(&text(&error["tries"], "label"));
+        let row = self.current_disclosure_row();
+        let toggle_key = key.clone();
+        let line = div()
+            .id(gpui::SharedString::from(format!("{key}:toggle")))
+            .role(gpui::Role::Button)
+            .tab_index(0)
+            .aria_label(label.clone())
+            .aria_expanded(open)
+            .flex()
+            .items_start()
+            .self_start()
+            .max_w_full()
+            .min_w_0()
+            .gap(px(6.0 * s))
+            .py(px(2.0 * s))
+            .text_size(px(12.0 * s))
+            .line_height(px(16.0 * s))
+            .text_color(p.muted)
+            .chat_cursor_pointer()
+            .hover(|style| style.text_color(p.foreground))
+            .child(
+                gpui::svg()
+                    .path(format!("titlebar/{}.svg", text(error, "icon")))
+                    .size(px(13.0 * s))
+                    .mt(px(1.5 * s))
+                    .flex_shrink_0()
+                    .text_color(p.muted),
+            )
+            .child(div().min_w_0().child(label))
+            .child(
+                super::disclosure_motion::turned_chevron(self.fold_turn(&key, open, cx), true)
+                    .size(px(12.0 * s))
+                    .mt(px(2.0 * s))
+                    .flex_shrink_0()
+                    .text_color(p.muted),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_marker_disclosure(toggle_key.clone(), open, row, cx);
+            }));
+        let mut column = div().flex().flex_col().w_full().min_w_0().child(line);
+        if open || motion.is_some() {
+            let details: Vec<String> = error["tries"]["details"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|line| line.as_str().map(str::to_owned))
+                .collect();
+            let body = div()
+                .pt(px(6.0 * s))
+                .child(details_box(&key, &details, p))
+                .into_any_element();
+            column = column.child(self.disclosure_body_motion(&key, motion, 0.0, body));
+        }
+        column.into_any_element()
     }
 
     fn api_error_note(&self, error: &Value, time: &Value, p: &ChatAppearance) -> AnyElement {

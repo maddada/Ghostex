@@ -37,10 +37,16 @@ use gpui_component::tooltip::ManagedTooltipPlacement;
 
 use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::browser_profiles::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_toolbar_and_media::*;
 use crate::app::workspace_browser::browser_sign_ins_label;
-use crate::*;
+use crate::prelude::*;
 
 /// The logo of whose sign-ins a tab uses, in the Profile button's bottom right corner.
 const BROWSER_SIGN_INS_MARK_SIZE: f32 = 10.0;

@@ -115,3 +115,289 @@ async fn a_failed_model_change_holds_no_message() {
     let _queue = chat.runs_queue();
     all_taken(&host, &["sent now", "queued"]).await;
 }
+
+/// A stand-in Native host that also handles `"model"` commands so tests can return exact agent
+/// error replies without launching any real CLI or spending credits.
+struct ModelHost {
+    taken: Arc<Mutex<Vec<String>>>,
+    model_attempts: Arc<Mutex<usize>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl ModelHost {
+    fn open(chat: &Chat, model_error: &'static str) -> Self {
+        let taken = Arc::new(Mutex::new(Vec::new()));
+        let model_attempts = Arc::new(Mutex::new(0usize));
+        let (state, log, attempts, agent) = (
+            chat.state.clone(),
+            taken.clone(),
+            model_attempts.clone(),
+            chat.agent,
+        );
+        let reference = json!(format!(
+            "{}:{}:{}",
+            state.metadata.server_id, chat.project, chat.session
+        ));
+        let task = tokio::spawn(async move {
+            loop {
+                let poll = json!({
+                    "action": "poll", "sessionRef": reference, "agent": format!("acp:{agent}"),
+                    "pid": 1, "instance": "i1", "version": 1,
+                    "capabilities": ["state", "send", "model"], "holdMs": 500,
+                });
+                let answer = crate::pi_chat_channel::dispatch(&state, poll.as_object().unwrap())
+                    .await
+                    .unwrap();
+                for command in answer["commands"].as_array().cloned().unwrap_or_default() {
+                    let kind = command["kind"].as_str().unwrap_or_default();
+                    let ack = if kind == "model" {
+                        *attempts.lock().unwrap() += 1;
+                        json!({
+                            "action": "ack", "sessionRef": reference,
+                            "id": command["id"], "ok": false, "error": model_error,
+                        })
+                    } else if kind == "state" {
+                        json!({
+                            "action": "ack", "sessionRef": reference,
+                            "id": command["id"], "ok": true,
+                            "result": {
+                                "family": agent, "working": false, "childExited": false,
+                                "nativeSessionId": "x", "pendingPermission": Value::Null,
+                            },
+                        })
+                    } else {
+                        if kind == "send" {
+                            let text = command["params"]["text"].as_str().unwrap_or_default();
+                            log.lock().unwrap().push(text.to_string());
+                        }
+                        json!({
+                            "action": "ack", "sessionRef": reference,
+                            "id": command["id"], "ok": true, "result": { "accepted": true },
+                        })
+                    };
+                    let _ =
+                        crate::pi_chat_channel::dispatch(&state, ack.as_object().unwrap()).await;
+                }
+            }
+        });
+        Self {
+            taken,
+            model_attempts,
+            task,
+        }
+    }
+
+    fn taken(&self) -> Vec<String> {
+        self.taken
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|text| ghostex_gx_chat_core::session::appended_notes::without_added_notes(text))
+            .collect()
+    }
+
+    fn attempts(&self) -> usize {
+        *self.model_attempts.lock().unwrap()
+    }
+
+    async fn wait_for_messages(&self, expected: &[&str]) {
+        for _ in 0..600 {
+            if self.taken().len() >= expected.len() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(self.taken(), expected);
+    }
+}
+
+impl Drop for ModelHost {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn wait_for_model_channel(chat: &Chat) {
+    for _ in 0..100 {
+        if crate::acp::channel::live(&chat.project, &chat.session, "model").is_some() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("model channel never came up");
+}
+
+fn enqueue_model_pick(chat: &Chat, model: &str, effort: &str) {
+    let params = json!({
+        "projectId": chat.project,
+        "sessionId": chat.session,
+        "model": model,
+        "effort": effort,
+        "scope": "default",
+    });
+    crate::session_chat_model_selection::enqueue(&chat.state, params.as_object().unwrap()).unwrap();
+}
+
+/// GitHub #2774: a permanent 429 ("Usage credits are required for this model") must fail at once,
+/// raise the red dot and "Model change failed" state, and send waiting messages in FIFO order.
+#[tokio::test(flavor = "multi_thread")]
+async fn permanent_model_change_failure_unblocks_waiting_first_message_at_once() {
+    let chat = Chat::new("claude", json!({}));
+    let host = ModelHost::open(
+        &chat,
+        "API error: 429 Usage credits are required for this model · model not changed",
+    );
+    wait_for_model_channel(&chat).await;
+    enqueue_model_pick(&chat, "claude-fable-5-2", "high");
+    let first = chat.write("first waiting message").await;
+    assert_eq!(first["queued"], true, "{first}");
+    let second = chat.write("second waiting message").await;
+    assert_eq!(second["queued"], true, "{second}");
+
+    let _queue = chat.runs_queue();
+    host.wait_for_messages(&["first waiting message", "second waiting message"])
+        .await;
+
+    let pending = crate::session_chat_model_selection::read_pending_for_state(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+    )
+    .expect("failed selection stays for Model change failed row");
+    assert_eq!(pending.state, "failed");
+    assert_eq!(
+        pending.error_message.as_deref(),
+        Some("Usage credits are required for this model.")
+    );
+    assert_eq!(host.attempts(), 1, "permanent failure must not retry");
+    let dot_reason = chat.runtime("/sessionChatModelSelectionFailure");
+    assert!(
+        dot_reason
+            .as_str()
+            .is_some_and(|s| s.contains("Usage credits are required for this model.")),
+        "expected red-dot failure reason, got {dot_reason}"
+    );
+    assert!(chat.waiting().is_empty());
+}
+
+/// GitHub #2774: a passing 429 ("Too Many Requests") retries within 30 seconds, persists its
+/// failure clock across a server restart, fails at 30 seconds, and sends messages queued while
+/// the change was already failing in order.
+#[tokio::test(flavor = "multi_thread")]
+async fn transient_model_change_failure_ends_at_thirty_seconds_after_restart() {
+    let chat = Chat::new("claude", json!({}));
+    let host = ModelHost::open(&chat, "API error: 429 Too Many Requests");
+    wait_for_model_channel(&chat).await;
+    enqueue_model_pick(&chat, "claude-fable-5-2", "high");
+
+    let stop = chat.runs_queue();
+    chat.until("first transient failure persisted", |c| {
+        crate::session_chat_model_selection::read_pending_for_state(
+            &c.state, &c.project, &c.session,
+        )
+        .is_some_and(|p| p.state == "queued" && p.failing_since > 0)
+    })
+    .await;
+    assert_eq!(
+        chat.runtime("/sessionChatModelSelectionFailure"),
+        Value::Null,
+        "red dot must not appear on the first passing 429"
+    );
+
+    // Send messages while the change is already failing.
+    let first = chat.write("sent while failing 1").await;
+    assert_eq!(first["queued"], true, "{first}");
+    let second = chat.write("sent while failing 2").await;
+    assert_eq!(second["queued"], true, "{second}");
+    assert_eq!(chat.waiting().len(), 2);
+    assert!(host.taken().is_empty());
+
+    // Simulate a gxserver restart right before the 30-second deadline expires: backdate
+    // failingSince to 29.5s ago so the post-restart retry crosses 30s without a 30s test wait.
+    let _ = stop.send(());
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    open_gxserver_database(&chat.state.paths)
+        .unwrap()
+        .execute(
+            "UPDATE session_chat_model_selections SET failingSince = ?3, retryAt = ?4 WHERE projectId = ?1 AND sessionId = ?2",
+            rusqlite::params![chat.project, chat.session, now_ms - 29_500, now_ms + 500],
+        )
+        .unwrap();
+    crate::session_chat_queue::recover_session_chat_queue_after_restart(&chat.state.paths).unwrap();
+
+    // Still queued right after restart (29.5s < 30s), with failingSince preserved.
+    let after_restart = crate::session_chat_model_selection::read_pending_for_state(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+    )
+    .unwrap();
+    assert_eq!(after_restart.state, "queued");
+    assert_eq!(after_restart.failing_since, now_ms - 29_500);
+
+    let _queue2 = chat.runs_queue();
+    host.wait_for_messages(&["sent while failing 1", "sent while failing 2"])
+        .await;
+
+    let failed = crate::session_chat_model_selection::read_pending_for_state(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+    )
+    .unwrap();
+    assert_eq!(failed.state, "failed");
+    assert_eq!(failed.error_message.as_deref(), Some("Too Many Requests."));
+    assert!(
+        host.attempts() >= 2,
+        "expected a retry after restart before failing at 30s, got {}",
+        host.attempts()
+    );
+    let dot_reason = chat.runtime("/sessionChatModelSelectionFailure");
+    assert!(
+        dot_reason
+            .as_str()
+            .is_some_and(|s| s.contains("Too Many Requests.")),
+        "expected red-dot reason after 30s timeout, got {dot_reason}"
+    );
+    assert!(chat.waiting().is_empty());
+}
+
+/// GitHub #2774: a chat already stuck in `queued` with a recorded permanent error before updating
+/// gets freed immediately on startup recovery and sends its waiting first message.
+#[tokio::test(flavor = "multi_thread")]
+async fn stuck_model_change_from_older_release_frees_on_update() {
+    let chat = Chat::new(
+        "claude",
+        json!({
+            "sessionChatModelSelectionFailure": "The change to claude-fable-5-2 high failed: Native model change failed: API error: 429 Usage credits are required for this model · model not changed",
+        }),
+    );
+    open_gxserver_database(&chat.state.paths)
+        .unwrap()
+        .execute(
+            "INSERT INTO session_chat_model_selections (projectId, sessionId, selectionId, model, effort, state, errorMessage, retryAt, failingSince) VALUES (?1, ?2, 'old-pick', 'claude-fable-5-2', 'high', 'queued', 'Native model change failed: API error: 429 Usage credits are required for this model · model not changed', 0, 0)",
+            rusqlite::params![chat.project, chat.session],
+        )
+        .unwrap();
+    row(&chat, 0, "stuck first message", "queued");
+
+    crate::session_chat_queue::recover_session_chat_queue_after_restart(&chat.state.paths).unwrap();
+    let recovered = crate::session_chat_model_selection::read_pending_for_state(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+    )
+    .unwrap();
+    assert_eq!(recovered.state, "failed");
+    assert_eq!(
+        recovered.error_message.as_deref(),
+        Some("Usage credits are required for this model.")
+    );
+
+    let host = Host::open(&chat, None);
+    let _queue = chat.runs_queue();
+    all_taken(&host, &["stuck first message"]).await;
+    assert!(chat.waiting().is_empty());
+}

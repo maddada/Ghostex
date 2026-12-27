@@ -310,6 +310,12 @@ impl NativeChatView {
                 (false, false) => format!("{by} \u{b7} {summary}"),
             }
         };
+        let time = text(answers, "answeredTime");
+        let count = match (time.is_empty(), count.is_empty()) {
+            (true, _) => count,
+            (false, true) => time,
+            (false, false) => format!("{time} \u{b7} {count}"),
+        };
         let mut trailing: Vec<AnyElement> = Vec::new();
         if autopilot {
             trailing.push(autopilot_badge(p));

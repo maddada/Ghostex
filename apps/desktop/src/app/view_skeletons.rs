@@ -1,6 +1,11 @@
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::indicator_animation::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
 use gpui::{
     AnyElement, Div, ElementId, Hsla, IntoElement, ParentElement as _, Styled as _, div, px,
     relative,

@@ -4,8 +4,12 @@ use gpui_component::h_flex;
 
 use super::place::WebPlace;
 use super::view::HERMES_WEB_URL;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::prelude::*;
 
 /// The one-use sign-in link `hermes webapp --no-open` prints, when `text` is exactly one: the local
 /// gateway's own address (`HERMES_WEB_URL`, so no other host or port), its launch path and a

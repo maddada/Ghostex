@@ -615,10 +615,11 @@ pub(crate) fn build_agent_fork_plan(
                     &profile,
                 )
             }),
-        // Grok Build (`_x.ai/session/fork`, acp/driver_grok/process.rs) and Antigravity (ACP
-        // `session/fork`, acp/host/) copy the conversation in their Native hosts. A Native Grok
-        // chat must not reach the terminal Grok arm below, which would start a Terminal fork.
-        (Some(family @ ("grok" | "antigravity")), Some(command)) if is_acp_source => {
+        // Grok Build (`_x.ai/session/fork`, acp/driver_grok/process.rs), Antigravity (ACP
+        // `session/fork`, acp/host/) and Pi (`pi --mode rpc --fork`, acp/driver_pi/transport.rs)
+        // copy the conversation in their Native hosts. A Native Grok or Pi chat must not reach its
+        // terminal arm below, which would start a Terminal fork.
+        (Some(family @ ("grok" | "antigravity" | "pi")), Some(command)) if is_acp_source => {
             exact_reference
                 .clone()
                 .filter(|id| is_safe_native_fork_reference(id))
@@ -836,9 +837,12 @@ pub(crate) fn create_agent_fork_session_params(
     source_session: &Value,
     plan: &Value,
 ) -> Value {
-    let agent_id = plan
+    let agent_id = source_session
         .get("agentId")
         .and_then(Value::as_str)
+        // A plan names the CLI family; a fork of Neon Hub is Neon Hub's, not plain OpenCode's.
+        .filter(|id| ghostex_gx_protocol::agent_presets::is_neon_hub(id))
+        .or_else(|| plan.get("agentId").and_then(Value::as_str))
         .or_else(|| source_session.get("agentId").and_then(Value::as_str))
         // Unreached in practice: a fork plan always names its agent (`build_agent_fork_plan`
         // builds a command only for a known agent), so this is only the default-agent fallback.

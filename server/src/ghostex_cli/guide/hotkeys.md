@@ -24,10 +24,10 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Inbox: Mark Seen | `right` |  | none |  | While the Session Inbox has keyboard focus, mark the highlighted item seen. | `inboxMarkRead` |
 | Open Catch up | `ctrl+alt+u` | `cmd+alt+shift+u` | none |  | Go through everything waiting in the focused chat's Session Inbox, one at a time. | `openCatchUp` |
 | Catch up: Later | `left` |  | none |  | While Catch up is open, keep the current item in your Inbox for later and go on. | `catchUpLater` |
-| Catch up: Seen | `right` |  | none |  | While Catch up is open, mark the current item seen and go on. | `catchUpRead` |
+| Catch up: Seen or Next | `right` |  | none |  | While Catch up is open, mark a finished item seen, or go on from anything else and leave it in your Inbox. It never approves or answers. | `catchUpRead` |
 | Catch up: Open Link | `o` |  | none |  | While Catch up is open, open the current item's link (an issue, a pull request or a page). | `catchUpOpenLink` |
 | Catch up: Reply | `r` |  | none |  | While Catch up is open, reply to the current item. | `catchUpReply` |
-| Catch up: Details | `d` |  | none |  | While Catch up is open, show or hide the current item's details. | `catchUpDetails` |
+| Catch up: For agents | `d` |  | none |  | While Catch up is open, show or hide the links and numbers agents use on the current item. | `catchUpDetails` |
 | Catch up: Undo | `z` |  | none |  | While Catch up is open, undo the last step. | `catchUpUndo` |
 | Catch up: Answer 1 | `1` |  | none |  | While Catch up is open, give the first answer of the current item. | `catchUpAnswer1` |
 | Catch up: Answer 2 | `2` |  | none |  | While Catch up is open, give the second answer of the current item. | `catchUpAnswer2` |
@@ -75,7 +75,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Open File | unassigned |  | unassigned |  | Open the Files view with its search box ready: type a file name, or paste the path of any file on this computer, and press Enter. | `openFileInFiles` |
 | Hotkeys | `cmd+/` |  | `cmd+/` | `cmd+alt+/` | Open app hotkeys. | `openHotkeys` |
 | Toggle Sidebar | `cmd+b` |  | `cmd+b` | `cmd+shift+b` | Collapse or expand the sidebar. | `toggleSidebarCollapsed` |
-| Toggle View Panel | `cmd+alt+b` |  | `cmd+alt+b` |  | Open or close the view panel beside your sessions. | `toggleViewPanel` |
+| Toggle View Panel | `cmd+alt+b` |  | `cmd+alt+b` |  | Open or close the view panel beside your sessions. In Ghostex Flow it opens a new pane. | `toggleViewPanel` |
 | Expand Side Panel | `cmd+ctrl+e` |  | `cmd+ctrl+e` |  | Expand the side panel over the Agents Panel, or bring the Agents Panel back. | `expandViewPanel` |
 | Expand Side Panel Fully | `cmd+ctrl+shift+e` |  | `cmd+ctrl+shift+e` |  | Expand the side panel over the Agents Panel and hide the sidebar, or bring both back. | `expandViewPanelFully` |
 | Pop Out Side Panel | unassigned |  | unassigned |  | Move the side panel, with all its tabs, into a window of its own, or bring it back. | `popOutSidePanel` |

@@ -102,6 +102,13 @@ pub(crate) fn crash_reports_dir() -> PathBuf {
     super::logs_directory().join("crash-reports")
 }
 
+/// Saves a dry-run or test-copy crash report request beside the crash records (owner-only).
+pub(crate) fn save_dry_run_request(text: &str) -> std::io::Result<PathBuf> {
+    let path = crash_reports_dir().join("dry-run-request.json");
+    write_private(&path, text)?;
+    Ok(path)
+}
+
 fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;

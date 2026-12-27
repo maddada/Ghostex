@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use ghostex_gx_protocol::snooze::{SnoozeFor, MAX_HOURS};
 use serde_json::{json, Map, Value};
 
-use super::store::{self, NeedsYouRecord, NewItem};
+use super::store::{self, NeedsYouRecord, NewItem, StatusNote};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::security::Principal;
 use crate::server::{after_approval, AppState};
@@ -561,20 +561,31 @@ pub(crate) fn handle_needs_you_request_with_window(
                     }
                 }
             };
+            let kind = text(params, "kind");
+            if kind.eq_ignore_ascii_case("suggestion") {
+                return super::suggestions::post(
+                    state,
+                    db,
+                    repository,
+                    params,
+                    &owner,
+                    &key,
+                    &from_thread,
+                );
+            }
             let _lock = store::write_lock();
             let session = session_of(repository, &owner.0, &owner.1)?;
             let mut record = NeedsYouRecord::of(&session);
-            let kind = text(params, "kind");
             let review = super::review::what_to_check(params.get("review"))?;
             let checkpoint = params.get("checkpoint").and_then(Value::as_bool) == Some(true);
-            let mut title = text(params, "title");
+            let title = text(params, "title");
             // CDXC:Coordinators 2026-12-12 DECISION (Q1105-Q1107 `server-completion-gate`,
             // `explicit-milestone-only`):
             // While a worker thread's attached work item (or its multi-step parent / shared R#
             // group) is still open, `needs-you status` (without `--checkpoint`) updates In
             // progress silently instead of dropping a mid-step Seen card into Inbox > Finished.
             if let Some(ref thread) = thread {
-                if !kind.eq_ignore_ascii_case("suggestion") && !checkpoint {
+                if !checkpoint {
                     if let Ok(all_items) = crate::coordinators::list_work_items(db, &owner) {
                         if let Some(reason) = crate::coordinators::thread_midstep_hold_reason(
                             &all_items,
@@ -615,35 +626,29 @@ pub(crate) fn handle_needs_you_request_with_window(
                     }
                 }
             }
-            if kind.eq_ignore_ascii_case("suggestion")
-                && !title.to_ascii_lowercase().starts_with("suggestion:")
-            {
-                title = format!("Suggestion: {title}");
-            }
+            // Everything an agent sends here is for the user and shows on the card at once
+            // (gx-chat-core extras/inbox_statuses.rs `words_of` has the user's decision): `--details`
+            // joins the detail, so an app or phone that still folds it shows it too.
+            let detail = [text(params, "detail"), text(params, "details")]
+                .into_iter()
+                .filter(|words| !words.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
             let mut note = record.add_status_with_kind(
                 &title,
-                &text(params, "detail"),
+                &detail,
                 &from_thread,
                 &crate::coordinators::now_iso(),
                 &kind,
             )?;
             let availability = text(params, "availability");
-            let details = text(params, "details");
             let link_raw = text(params, "link");
             let action = parse_status_action_link(&link_raw);
-            if !availability.is_empty()
-                || !details.is_empty()
-                || action.is_some()
-                || review.is_some()
-            {
+            if !availability.is_empty() || action.is_some() || review.is_some() {
                 if let Some(stored) = record.statuses.iter_mut().find(|s| s.id == note.id) {
                     if !availability.is_empty() {
                         stored.availability = availability.clone();
                         note.availability = availability;
-                    }
-                    if !details.is_empty() {
-                        stored.details = details.clone();
-                        note.details = details;
                     }
                     if let Some(act) = action {
                         stored.action = Some(act.clone());
@@ -658,6 +663,9 @@ pub(crate) fn handle_needs_you_request_with_window(
             }
             store::write(db, &owner.0, &owner.1, &record)?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
+            if !note.review_why.is_empty() {
+                crate::achievements::note(state, "for-your-eyes");
+            }
             if let Some(thread) = &thread {
                 crate::coordinators::note_thread_status_posted(&key, &note.title);
                 let label = if from_thread.is_empty() {
@@ -850,8 +858,15 @@ pub(crate) fn handle_needs_you_request_with_window(
                 let _lock = store::write_lock();
                 let session = session_of(repository, &owner.0, &owner.1)?;
                 let mut record = NeedsYouRecord::of(&session);
-                if !record.drop_status(&tag) {
-                    return Err(bad(format!("{tag} is not a status of this session.")));
+                let session = format!("{project_id}:{session_id}");
+                match record.withdraw(&tag, &session, owner == key) {
+                    None => return Err(bad(format!("{tag} is not a status of this session."))),
+                    Some(false) => {
+                        return Err(bad(format!(
+                            "{tag} is not your suggestion, so it stays for the user."
+                        )))
+                    }
+                    Some(true) => {}
                 }
                 store::write(db, &owner.0, &owner.1, &record)?;
                 changed(state, db, repository, &owner.0, &owner.1, &record);
@@ -1159,7 +1174,7 @@ fn parse_status_action_link(raw: &str) -> Option<store::StatusAction> {
 }
 
 /// Optional additive fields for auto-posted status cards (Q1088 availability badge, Q1089
-/// collapsed Details Markdown and single footer action link, Q1091-Q1092 pre-seen Recent logging).
+/// text for agents and single footer action link, Q1091-Q1092 pre-seen Recent logging).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StatusNoteExtras {
     pub(crate) availability: String,
@@ -1257,6 +1272,8 @@ pub(crate) fn add_auto_status_note_with_extras(
     let session = session_of(repository, project_id, session_id).ok()?;
     let mut record = NeedsYouRecord::of(&session);
     let wanted = clipped_title.to_ascii_lowercase();
+    let owner = (project_id.to_string(), session_id.to_string());
+    let mut near = Vec::new();
     if !extras.allow_same_title {
         let item = item.trim();
         let same_title =
@@ -1274,6 +1291,13 @@ pub(crate) fn add_auto_status_note_with_extras(
         };
         if known {
             return None;
+        }
+        if kind == "suggestion" {
+            use super::suggestions::{from_reply, FromReply};
+            match from_reply(state, db, repository, &owner, &clipped_title, &clean_detail) {
+                FromReply::Card(others) => near = others,
+                FromReply::Known => return None,
+            }
         }
         // The item finished again before the user read its last card: the new words replace it.
         if !item.is_empty() && !extras.pre_seen {
@@ -1300,6 +1324,16 @@ pub(crate) fn add_auto_status_note_with_extras(
         added.action = extras
             .action
             .filter(|a| !a.label.trim().is_empty() && !a.url.trim().is_empty());
+        if added.is_suggestion() {
+            let own_name = session.get("title").and_then(Value::as_str);
+            added.reported_by = vec![super::suggestion_cards::Report {
+                session: format!("{project_id}:{session_id}"),
+                name: own_name.unwrap_or_default().to_string(),
+                at: now.clone(),
+                kind: added.suggestion_type.clone(),
+                ..Default::default()
+            }];
+        }
         added.review = extras.review;
         added.pull_requests =
             super::review::pull_requests_of(extras.links.iter().map(String::as_str));
@@ -1307,6 +1341,21 @@ pub(crate) fn add_auto_status_note_with_extras(
     }
     store::write(db, project_id, session_id, &record).ok()?;
     changed(state, db, repository, project_id, session_id, &record);
+    if !near.is_empty() {
+        let others: Vec<String> = near
+            .iter()
+            .map(|(reference, title)| format!("{reference} \"{title}\""))
+            .collect();
+        crate::coordinators::record_coordinator_digest(
+            db,
+            &owner,
+            &format!(
+                "Your suggestion {id} is close to {}. The same thing? `ghostex coordinator suggest {id} --same <S\u{2026}>`. One fix or decision for both? `--belongs <S\u{2026}>`. Neither: leave it.",
+                others.join(", "),
+                id = note.id,
+            ),
+        );
+    }
     Some(note.id)
 }
 
@@ -1492,6 +1541,24 @@ pub(crate) fn changed(
     let _ = changed_with_sync(state, db, repository, project_id, session_id, record);
 }
 
+/// After a write whose presentation delta is already handled by `presentation_write`:
+/// updates the frames cache, waiting-window target sync, and open chats without acquiring
+/// `presentation_event_sequence` or broadcasting a duplicate presentation delta.
+pub(crate) fn changed_without_delta(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    record: &NeedsYouRecord,
+) -> crate::notification_feed::screen_target::SyncResult {
+    remember(project_id, session_id, record);
+    crate::inbox_list::hurry();
+    let sync =
+        super::window::sync_after_needs_you_change(state, db, project_id, session_id, record);
+    crate::server::republish_session_chat(state, project_id, session_id);
+    sync
+}
+
 fn changed_with_sync(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -1500,10 +1567,7 @@ fn changed_with_sync(
     session_id: &str,
     record: &NeedsYouRecord,
 ) -> crate::notification_feed::screen_target::SyncResult {
-    remember(project_id, session_id, record);
-    let sync =
-        super::window::sync_after_needs_you_change(state, db, project_id, session_id, record);
-    crate::server::republish_session_chat(state, project_id, session_id);
+    let sync = changed_without_delta(state, db, project_id, session_id, record);
     let _ = crate::server::schedule_presentation_session_delta(
         state, db, repository, project_id, session_id,
     );
@@ -1569,11 +1633,10 @@ pub(crate) fn route_board_answer(
                 Some(length) => length,
                 None => SnoozeFor::Hours(1),
             };
-            let until = store::snooze_end_iso(
-                length
-                    .ends_at(chrono::Utc::now().timestamp_millis())
-                    .map_err(bad)?,
-            );
+            let back = length
+                .ends_at(chrono::Utc::now().timestamp_millis())
+                .map_err(bad)?;
+            let until = store::snooze_end_iso(back);
             // A to-do closed meanwhile (answered elsewhere, taken back) has nothing to snooze and
             // is already off the list: done, quietly (CDXC:Coordinators 2026-12-08 in `status_seen`).
             if !record.set_snoozed(&tag, Some(until.clone())) {
@@ -1582,7 +1645,9 @@ pub(crate) fn route_board_answer(
                 ));
             }
             store::write(db, &project_id, &session_id, &record)?;
+            crate::session_snoozed_waits::wake_at(&project_id, &session_id, back);
             changed(state, db, repository, &project_id, &session_id, &record);
+            crate::notification_feed::broadcast_notification_feed_changed(state);
             return Ok(Some(json!({ "item": tag, "snoozedUntil": until })));
         }
         "unsnooze" => {
@@ -1593,6 +1658,7 @@ pub(crate) fn route_board_answer(
             }
             store::write(db, &project_id, &session_id, &record)?;
             changed(state, db, repository, &project_id, &session_id, &record);
+            crate::notification_feed::broadcast_notification_feed_changed(state);
             return Ok(Some(json!({ "item": tag, "snoozedUntil": Value::Null })));
         }
         "restore" => {
@@ -1769,6 +1835,7 @@ pub(crate) fn route_board_answer(
             after_approval::Subject {
                 reference: &tag,
                 title: &open_title,
+                again: "",
             },
             crate::coordinators::approval_in(&open_title, &words),
         )
@@ -1792,7 +1859,11 @@ fn status_seen(
     let restore = match text(params, "op").as_str() {
         "seen" => false,
         "restore" => true,
-        // A suggestion's Do it and Reply (suggestion_answers.rs); its Not now is Seen.
+        // Something on a suggestion's card is not the same: it comes out, or goes back.
+        op @ ("apart" | "together") => {
+            return suggestion_apart(state, db, repository, params, op == "apart");
+        }
+        // A suggestion's Queue it and Reply (suggestion_answers.rs); its Dismiss is Seen.
         "do" | "reply" => {
             return super::suggestion_answers::answer(state, db, repository, params);
         }
@@ -1816,9 +1887,19 @@ fn status_seen(
     else {
         return Ok(json!({ "item": id, "seen": !restore, "gone": true }));
     };
+    // Take back on a queued one that went out meanwhile: it must not look as if it had not.
+    let note = (record.statuses.iter()).find(|note| note.id.eq_ignore_ascii_case(&id));
+    if restore && params.get("queued") == Some(&json!(true)) {
+        let waiting = note.filter(|note| note.is_queued());
+        let chat = (project_id.as_str(), session_id.as_str());
+        if waiting.is_none_or(|note| super::suggestion_queue::is_going(db, chat, note)) {
+            return Err(bad("It was already sent to the agent."));
+        }
+    }
     let name = format!("{id} \"{}\" (status seen)", title.trim());
     let now = crate::coordinators::now_iso();
-    if record.set_status_seen(&id, (!restore).then_some(now.as_str())) {
+    let why = text(params, "text");
+    if record.set_status_seen(&id, (!restore).then_some(now.as_str()), &why) {
         store::write(db, &project_id, &session_id, &record)?;
         changed(state, db, repository, &project_id, &session_id, &record);
         if restore {
@@ -1829,6 +1910,35 @@ fn status_seen(
         }
     }
     Ok(json!({ "item": id, "seen": !restore }))
+}
+
+/// `op: "apart"` takes `report` out of suggestion card `item`, as a card of its own;
+/// `op: "together"` puts suggestion `item` back on the card it was taken out of (its Undo).
+fn suggestion_apart(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+    apart: bool,
+) -> Result<Value, DomainStateError> {
+    let (project_id, session_id) = (text(params, "projectId"), text(params, "sessionId"));
+    let id = text(params, "item").to_ascii_uppercase();
+    let _lock = store::write_lock();
+    let session = session_of(repository, &project_id, &session_id)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let now = crate::coordinators::now_iso();
+    let changed_card = if apart {
+        record.take_out(&id, &text(params, "report"), &now)
+    } else {
+        record.put_back(&id, &now)
+    };
+    // Gone meanwhile (answered on another device, or taken out there): nothing left to do.
+    let Some(card) = changed_card else {
+        return Ok(json!({ "item": id, "gone": true }));
+    };
+    store::write(db, &project_id, &session_id, &record)?;
+    changed(state, db, repository, &project_id, &session_id, &record);
+    Ok(json!({ "item": id, "card": card.id }))
 }
 
 /// The to-dos a message answers with Reply in chat box pills (`[<title>](answering:Q61) words`,

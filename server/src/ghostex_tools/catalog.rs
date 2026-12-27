@@ -176,9 +176,9 @@ pub(super) const TOOLS: &[Tool] = &[
         command: &["needs-you", "status"],
         words: &[word("title", true, "What happened, in a few words.")],
         flags: &[
-            flag("detail", Takes::Text, "The report (Markdown, up to 4000 characters)."),
+            flag("detail", Takes::Text, "The report (Markdown, up to 4000 characters). The user sees all of it when the card opens."),
             flag("link", Takes::Text, "A link: <url> or <label>=<url>."),
-            flag("details", Takes::Text, "More, behind Details (Markdown)."),
+            flag("details", Takes::Text, "More of the report, shown under it (Markdown)."),
             flag("availability", Takes::Text, "Where the result can be used."),
             flag("checkpoint", Takes::Switch, "Only when the user asked for a check-in mid-task."),
             JSON,

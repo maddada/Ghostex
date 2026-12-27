@@ -52,6 +52,7 @@ fn scope<'a>(
         working,
         // A subagent transcript is always read in normal mode.
         summary: false,
+        agent_name: "The agent".to_string(),
         deferred: &view.deferred,
         agent_path: &view.agent_path,
         working_directory,

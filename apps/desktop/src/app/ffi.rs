@@ -2,7 +2,24 @@
 // move, no logic changes; items made pub(crate) so main.rs and sibling
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::*;
+use crate::app::core::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::keyboard_router::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::main_menus::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::native_event_queue::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::project::menu_bar_status::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::focus_and_keyboard::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
 
 #[cfg(target_os = "macos")]
 #[unsafe(no_mangle)]

@@ -207,7 +207,10 @@ fn forget_launch() {
 /// not OpenCode 2. Custom commands (a wrapper, an absolute path) are left as written.
 pub(crate) fn with_opencode2(agent_id: &str, icon: Option<&str>, command: &str) -> String {
     // Unit tests assert exact commands, which must not depend on the CLIs installed on the machine.
-    if cfg!(test) || (agent_id != "opencode" && icon != Some("opencode")) {
+    if cfg!(test)
+        || (agent_id != "opencode"
+            && icon.and_then(crate::agents::default_agent_icon_to_id) != Some("opencode"))
+    {
         return command.to_string();
     }
     let trimmed = command.trim_start();

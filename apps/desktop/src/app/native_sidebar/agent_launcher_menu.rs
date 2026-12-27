@@ -474,7 +474,7 @@ impl GhostexGpuiApp {
     }
 
     /// A menu row's (i): its `info` text as a real frosted tooltip while the pointer is on it,
-    /// the one tooltip a sidebar menu shows (CDXC:Tooltips 2026-10-17 in menus.rs). Under window
+    /// which a sidebar menu shows while it is open (CDXC:Tooltips 2026-10-17 in menus.rs). Under window
     /// glass it goes to the frosted tooltip window above the menu's own (frosted_host.rs). A
     /// click on it stays on it, so the row it sits in does not run.
     pub(super) fn native_sidebar_menu_info_button(
@@ -515,7 +515,7 @@ impl GhostexGpuiApp {
 
     /// Lifts the open menu's tooltip suppression while the pointer is on a row's (i), so its
     /// tooltip can show, and puts it back when the pointer leaves.
-    fn set_native_sidebar_menu_info_hover(
+    pub(super) fn set_native_sidebar_menu_info_hover(
         &mut self,
         hovered: bool,
         window: &mut gpui::Window,

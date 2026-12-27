@@ -1,6 +1,8 @@
 //! The narrow Inbox beside the current Catch up card.
+use super::super::inbox_pings::dock_header_all;
 use super::super::work_cards::{dock_group_label, dock_row_mark, status_look};
 use super::*;
+use ghostex_gx_chat_core::extras::inbox_hints;
 
 pub(super) const LIST_WIDTH: f32 = 252.0;
 
@@ -15,12 +17,13 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         let dock = &self.snapshot["workDock"];
-        let rows: std::collections::HashMap<_, _> = [&dock["rows"], &dock["statuses"]["rows"]]
-            .into_iter()
-            .filter_map(Value::as_array)
-            .flatten()
-            .filter_map(|row| Some((row["key"].as_str()?, row)))
-            .collect();
+        let rows: std::collections::HashMap<_, _> =
+            [&dock["rows"], &dock["statuses"]["rows"], &dock["recent"]]
+                .into_iter()
+                .filter_map(Value::as_array)
+                .flatten()
+                .filter_map(|row| Some((row["key"].as_str()?, row)))
+                .collect();
         let view = &value["listView"];
         let done = &view["done"];
         let mut children: Vec<AnyElement> = Vec::new();
@@ -32,6 +35,8 @@ impl NativeChatView {
                 gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into()
             } else if section["id"] == "review" {
                 super::super::inbox_statuses::review_ink(p)
+            } else if section["id"] == "suggestions" {
+                p.foreground
             } else {
                 status_look("finished", p).1
             };
@@ -52,35 +57,16 @@ impl NativeChatView {
                         s,
                     ))
                     .when(section["readAll"].is_object(), |header| {
-                        let command = section["readAll"]["command"].clone();
-                        header.child(div().flex_1()).child(
-                            div()
-                                .id(gpui::SharedString::from(format!(
-                                    "inbox-catch-up-read-all:{}",
-                                    text(section, "id")
-                                )))
-                                .role(gpui::Role::Button)
-                                .aria_label(text(&section["readAll"], "label"))
-                                .flex_shrink_0()
-                                .size(px(20.0 * s))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(5.0 * s))
-                                .chat_cursor_pointer()
-                                .hover(|style| style.bg(p.foreground.opacity(0.08)))
-                                .with_tip(&text(&section["readAll"], "hint"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.invoke(command.clone(), cx);
-                                }))
-                                .child(
-                                    svg()
-                                        .path("titlebar/checks.svg")
-                                        .size(px(14.0 * s))
-                                        .text_color(p.card_muted),
-                                ),
-                        )
+                        let kind = text(section, "id");
+                        header.child(div().flex_1()).child(dock_header_all(
+                            format!("inbox-catch-up-read-all:{kind}"),
+                            (kind == "review").then_some("titlebar/checks.svg"),
+                            &serde_json::Value::Null,
+                            &serde_json::Value::Null,
+                            &section["readAll"],
+                            p,
+                            cx,
+                        ))
                     })
                     .into_any_element(),
             );
@@ -96,14 +82,18 @@ impl NativeChatView {
                             &value["ask"]["row"]
                         }
                     });
-                children.push(self.catch_up_list_card(item, row, p, cx));
+                let menu = item["rowKey"].as_str().and_then(|key| rows.get(key));
+                let menu = menu.map_or_else(Vec::new, |row| Self::row_menu(row));
+                children.push(self.catch_up_list_card(item, row, menu, p, cx));
             }
         }
         // The Done row stays pinned under the scrolling cards, so it is always in reach; the rows
         // it opens go at the end of the cards above it.
         let footer = done.is_object().then(|| {
             for item in done["items"].as_array().into_iter().flatten() {
-                children.push(self.catch_up_list_card(item, &Value::Null, p, cx));
+                let recent = item["recentKey"].as_str().and_then(|key| rows.get(key));
+                let menu = done_menu(item, recent.copied());
+                children.push(self.catch_up_list_card(item, &Value::Null, menu, p, cx));
             }
             let command = done["command"].clone();
             div()
@@ -153,14 +143,24 @@ impl NativeChatView {
                     .id("inbox-catch-up-list")
                     .flex_1()
                     .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.0 * s))
-                    .pl(px(12.0 * s))
-                    .pr(px(8.0 * s))
-                    .pb(px(12.0 * s))
                     .overflow_y_scroll()
-                    .children(children),
+                    .track_scroll(&self.board.catch_up_list_scroll)
+                    .child(
+                        self.board.catch_up_list.content(
+                            &self.board.catch_up_list_scroll,
+                            true,
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.0 * s))
+                                .pl(px(12.0 * s))
+                                .pr(px(8.0 * s))
+                                .pb(px(12.0 * s))
+                                .children(children)
+                                .into_any_element(),
+                        ),
+                    ),
             )
             .children(footer)
             .into_any_element()
@@ -171,12 +171,19 @@ impl NativeChatView {
         &self,
         item: &Value,
         row: &Value,
+        menu: Vec<Value>,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
         let state = text(item, "state");
-        let current = state == "current";
+        let current = state == "current" || item["looked"] == true;
+        let restore = item["restore"].clone();
+        let tip = text(&restore, "tip");
+        let open = item["looked"] == true;
+        let stays = text(item, "stays");
+        let id = text(item, "id");
+        let hovered = self.board.done_hovered.as_ref() == Some(&id);
         let gone = !matches!(state.as_str(), "current" | "left");
         let command = item["command"].clone();
         let (icon, icon_color) = if gone {
@@ -197,11 +204,14 @@ impl NativeChatView {
             _ if !thread.is_empty() => format!("{title} · {thread}"),
             _ => title.clone(),
         };
-        div()
-            .id(gpui::SharedString::from(format!(
-                "inbox-catch-up-list-row:{}",
-                text(item, "id")
-            )))
+        let tip = match stays.as_str() {
+            "" => tip,
+            why => format!("{tip}. {why}"),
+        };
+        let name =
+            gpui::SharedString::from(format!("inbox-catch-up-list-row:{}", text(item, "id")));
+        let row = div()
+            .id(name.clone())
             .aria_label(title.clone())
             .w_full()
             .flex_shrink_0()
@@ -211,7 +221,16 @@ impl NativeChatView {
             .px(px(8.0 * s))
             .rounded(px(7.0 * s))
             .when(current, |row| row.bg(p.foreground.opacity(0.08)))
-            .when(gone, |row| row.opacity(0.5))
+            .when(gone && !hovered && !current, |row| row.opacity(0.5))
+            .when(!menu.is_empty(), |row| {
+                row.on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.show_dock_row_menu(menu.clone(), event.position, window, cx);
+                    }),
+                )
+            })
             .with_tip(&tip)
             .when(command.is_object(), |row| {
                 row.role(gpui::Role::Button)
@@ -219,6 +238,7 @@ impl NativeChatView {
                     .hover(|style| style.bg(p.foreground.opacity(0.05)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
+                        this.catch_up_picked(&text(&command, "id"));
                         this.invoke(command.clone(), cx);
                     }))
             })
@@ -244,15 +264,127 @@ impl NativeChatView {
                     })
                     .child(title),
             )
-            .when(!stamp.is_empty(), |line| {
+            .when(item["fresh"] == true, |line| {
                 line.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(11.5 * s))
-                        .text_color(p.muted)
-                        .child(stamp),
+                        .px(px(7.0 * s))
+                        .rounded_full()
+                        .bg(p.foreground.opacity(0.14))
+                        .text_size(px(11.0 * s))
+                        .line_height(px(18.0 * s))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.foreground)
+                        .child("New"),
                 )
             })
-            .into_any_element()
+            // The age keeps its room under Restore, so the title does not move.
+            .when(!stamp.is_empty() || restore.is_object(), |line| {
+                let command = restore["command"].clone();
+                let restores = hovered && restore.is_object();
+                let button = restores.then(|| {
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "inbox-catch-up-restore:{id}"
+                        )))
+                        .role(gpui::Role::Button)
+                        .aria_label(text(&restore, "label"))
+                        .absolute()
+                        .right(px(-4.0 * s))
+                        .top(gpui::relative(0.5))
+                        .mt(px(-11.0 * s))
+                        .size(px(22.0 * s))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0 * s))
+                        .chat_cursor_pointer()
+                        .hover(|style| style.bg(p.foreground.opacity(0.08)))
+                        .child(
+                            svg()
+                                .path("titlebar/arrow-back-up.svg")
+                                .size(px(14.0 * s))
+                                .text_color(p.card_muted),
+                        )
+                        .map(|button| match open {
+                            true => button.with_tip_key(&tip, "catchUpRead"),
+                            false => button.with_tip(&tip),
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.invoke(command.clone(), cx);
+                        }))
+                });
+                line.child(
+                    div()
+                        .relative()
+                        .flex_shrink_0()
+                        .when(restore.is_object(), |end| end.min_w(px(18.0 * s)))
+                        .h(px(18.0 * s))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .child(
+                            div()
+                                .text_size(px(11.5 * s))
+                                .text_color(p.muted)
+                                .when(restores, |stamp| stamp.invisible())
+                                .child(stamp),
+                        )
+                        .children(button),
+                )
+            });
+        // Around the row: its tip listens for the pointer on the row itself.
+        let row = div()
+            .id(gpui::SharedString::from(format!("{name}:over")))
+            .w_full()
+            .flex_shrink_0()
+            .child(row)
+            .when(gone, |row| {
+                row.on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                    let own = this.board.done_hovered.as_ref() == Some(&id);
+                    if *on != own {
+                        this.board.done_hovered = on.then(|| id.clone());
+                        cx.notify();
+                    }
+                }))
+            });
+        self.board.catch_up_list.row(name, row.into_any_element())
     }
+}
+
+/// The right-click menu of a done item: Restore, or for a page all its Recent row has, where Take
+/// back answer stands in for Restore. Restore is Catch up's own, so Mark as unread stays out.
+fn done_menu(item: &Value, recent: Option<&Value>) -> Vec<Value> {
+    let restore = &item["restore"];
+    let mut rows = match recent.filter(|row| row["pageMenu"].is_object()) {
+        Some(row) => {
+            let mut rows = NativeChatView::row_menu(row);
+            rows.retain(|entry| {
+                !row["markUnread"].is_object() || entry["command"] != row["markUnread"]
+            });
+            rows
+        }
+        None => Vec::new(),
+    };
+    let takes_back = rows
+        .iter_mut()
+        .find(|row| row["command"]["type"] == "takeBackAnswer");
+    if let Some(row) = takes_back {
+        // Catch up's own command for it, so its list and its Undo go along.
+        if restore.is_object() {
+            row["command"] = restore["command"].clone();
+        }
+    } else if restore.is_object() {
+        rows.insert(
+            0,
+            json!({
+                "label": restore["label"],
+                "iconPath": "titlebar/arrow-back-up.svg",
+                "tooltip": restore["hint"],
+                "command": restore["command"],
+            }),
+        );
+    }
+    rows
 }

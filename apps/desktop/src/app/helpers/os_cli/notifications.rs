@@ -1,7 +1,21 @@
 use anyhow::Result;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::ffi::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::copy_picture::*;
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::native_event_queue::*;
+use crate::app::helpers::os_cli::sound_volume::*;
+#[cfg(target_os = "windows")]
+use crate::app::helpers::os_cli::windows_notifications::*;
+use crate::app::helpers::project::menu_bar_status::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GpuiMacOSNotificationAuthorizationStatus {
@@ -227,6 +241,13 @@ pub(crate) const GPUI_NOT_MOVING_SOUND_FILE_NAME: &str = "not-moving.mp3";
 /// it is ours to ship. It plays unless agent sounds are off (Agent finished sound set to Off with
 /// Agent needs you sound also Off or following it, or the older `completionBellEnabled` false),
 /// whichever finished sound is picked, since it means something else.
+pub(crate) fn gpui_play_not_moving_sound_at(volume: SoundVolume) -> Result<(), String> {
+    let Some(sound_path) = gpui_completion_sound_path(GPUI_NOT_MOVING_SOUND_FILE_NAME) else {
+        return Err("Ghostex couldn't find the bundled not-moving sound asset.".to_string());
+    };
+    gpui_spawn_completion_sound_player(&sound_path, volume)
+}
+
 pub(crate) fn gpui_play_not_moving_sound() {
     let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();
     let settings = settings_snapshot.object();
@@ -247,10 +268,7 @@ pub(crate) fn gpui_play_not_moving_sound() {
     {
         return;
     }
-    let Some(sound_path) = gpui_completion_sound_path(GPUI_NOT_MOVING_SOUND_FILE_NAME) else {
-        return;
-    };
-    let _ = gpui_spawn_completion_sound_player(&sound_path, SoundVolume::from_settings());
+    let _ = gpui_play_not_moving_sound_at(SoundVolume::from_settings());
 }
 
 /// CDXC:Clipboard 2026-09-15 DECISION:

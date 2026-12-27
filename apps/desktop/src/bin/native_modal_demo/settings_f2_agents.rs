@@ -6,7 +6,8 @@
 //! failed).
 //!
 //! States: `agents` (the Agents story), `agents-hooks` (the `agentHooks` deep link),
-//! `agents-expanded` (Codex and Claude open), `agents-off` (Codex turned off, its panel open), `agents-clis` (ZCode, Claude, Pi and Grok open),
+//! `agents-expanded` (Codex and Claude open), `agents-more-settings` (Claude open with its More
+//! settings fold open), `agents-off` (Codex turned off, its panel open), `agents-clis` (ZCode, Claude, Pi and Grok open),
 //! `agents-cli-running` (Qoder installing), `agents-cli-failed` (Grok's failed update),
 //! `agents-cli-pacman` (Claude from pacman with "Switch, no more passwords", Codex switched with
 //! pacman's copy still installed),
@@ -108,7 +109,8 @@ fn default_agent_buttons() -> Value {
         { "agentId": "amp", "command": "amp", "icon": "amp-cli", "isDefault": true, "name": "Amp CLI" },
         { "agentId": "hermes-agent", "command": "hermes", "icon": "hermes-agent", "isDefault": true, "name": "Hermes Agent" },
         { "agentId": "mastra", "command": "mastracode", "icon": "mastra", "isDefault": true, "name": "Mastra Code" },
-        { "agentId": "zcode", "command": "zcode", "icon": "zcode", "isDefault": true, "name": "ZCode" }
+        { "agentId": "zcode", "command": "zcode", "icon": "zcode", "isDefault": true, "name": "ZCode" },
+        { "agentId": "neon-hub", "command": "opencode", "icon": "neon", "isDefault": true, "name": "Neon Hub" }
     ])
 }
 

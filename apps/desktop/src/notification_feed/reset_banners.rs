@@ -9,8 +9,12 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::titlebar::account_reset::{BOX_TOKEN_ENDS_PREFIX, SIGN_IN_ENDS_PREFIX};
+use crate::app::window::toast::*;
+use crate::shared_settings;
 
 use super::GpuiNotificationFeedState;
 
@@ -22,6 +26,9 @@ const HUB_GOOGLE_LOGIN_NOTICE_PREFIX: &str = "cliproxy-google:";
 pub(crate) const ACCOUNT_RESET_BANNER_PREFIX: &str = "account-reset:";
 /// A low-space banner's id prefix: a click opens Storage, not a session.
 pub(crate) const STORAGE_BANNER_PREFIX: &str = "storage-low:";
+/// The prefix of a banner about a share link that can't come back: a click opens Settings > Share
+/// Links.
+pub(crate) const SHARE_LINKS_BANNER_PREFIX: &str = "share-links:";
 pub(crate) const RESET_EXPIRY_SYSTEM_NOTIFICATIONS_SETTINGS_KEY: &str =
     "resetExpirySystemNotifications";
 /// On the first feed this process reads, only warnings this recent are new enough to announce;
@@ -46,7 +53,7 @@ impl GhostexGpuiApp {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs() as i64);
-        let (fresh_reset, fresh_pool, fresh_hub_google, fresh_storage) = {
+        let (fresh_reset, fresh_pool, fresh_hub_google, fresh_storage, fresh_sign_in) = {
             let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
             let first_read = seen.is_none();
             let seen = seen.get_or_insert_with(HashSet::new);
@@ -54,12 +61,22 @@ impl GhostexGpuiApp {
             let mut fresh_pool = Vec::new();
             let mut fresh_hub_google = Vec::new();
             let mut fresh_storage = Vec::new();
+            let mut fresh_sign_in = Vec::new();
             for item in state.items.iter() {
                 // CDXC:Storage 2026-12-16 WHY: the bell is off by default, so a computer running
                 // low on space (server/src/storage_extension/notices.rs) also shows as a system
                 // notification, once, on any computer's feed; a click opens Storage. What a
                 // cleanup freed is written read and never gets here.
-                if item.open_view.as_deref() == Some("storage") {
+                // A share link that can't come back (server/src/sharing/notice.rs) is said the same
+                // way, for this computer's own links.
+                let share_links =
+                    item.open_view.as_deref() == Some("shareLinks") && item.machine.is_local();
+                if share_links || item.open_view.as_deref() == Some("storage") {
+                    let prefix = if share_links {
+                        SHARE_LINKS_BANNER_PREFIX
+                    } else {
+                        STORAGE_BANNER_PREFIX
+                    };
                     if !item.read
                         && seen.insert(item.id.clone())
                         && (!first_read
@@ -68,7 +85,7 @@ impl GhostexGpuiApp {
                                 .is_some_and(|at| now - at <= FIRST_READ_RECENT_SECS))
                     {
                         fresh_storage.push(GpuiSessionAttentionNotificationCandidate {
-                            session_id: format!("{STORAGE_BANNER_PREFIX}{}", item.id),
+                            session_id: format!("{prefix}{}", item.id),
                             title: item.title.clone(),
                             subtitle: None,
                             body: item.body.clone(),
@@ -105,7 +122,12 @@ impl GhostexGpuiApp {
                         // `low:` is the early warning before an account runs out with no other
                         // account to move to (server/src/accounts/usage_warning.rs).
                         .is_some_and(|id| id.starts_with("pool:") || id.starts_with("low:"));
-                if !is_reset && !is_pool {
+                // A sign-in or cloud box token that ends within the week, said once
+                // (server/src/accounts/sign_in_ends.rs).
+                let is_sign_in = item.account_id.as_deref().is_some_and(|id| {
+                    id.starts_with(SIGN_IN_ENDS_PREFIX) || id.starts_with(BOX_TOKEN_ENDS_PREFIX)
+                });
+                if !is_reset && !is_pool && !is_sign_in {
                     continue;
                 }
                 // On the first feed snapshot after app launch, do not replay pool-limit sound or
@@ -134,17 +156,25 @@ impl GhostexGpuiApp {
                     },
                     icon_data_url: None,
                 };
-                if is_reset {
+                if is_sign_in {
+                    fresh_sign_in.push(candidate);
+                } else if is_reset {
                     fresh_reset.push(candidate);
                 } else {
                     fresh_pool.push(candidate);
                 }
             }
             seen.retain(|id| state.items.iter().any(|item| &item.id == id));
-            (fresh_reset, fresh_pool, fresh_hub_google, fresh_storage)
+            (
+                fresh_reset,
+                fresh_pool,
+                fresh_hub_google,
+                fresh_storage,
+                fresh_sign_in,
+            )
         };
         if gpui_macos_attention_notifications_enabled() {
-            for candidate in fresh_storage {
+            for candidate in fresh_storage.into_iter().chain(fresh_sign_in) {
                 self.deliver_gpui_macos_session_attention_notification(candidate, cx);
             }
         }

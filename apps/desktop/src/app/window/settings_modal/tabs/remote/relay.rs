@@ -5,13 +5,13 @@
 //! User (Q1490 B, approved plan "Setting"): one Easy Connect relay choice, Ghostex relay (the default) or public relays only, plus an optional custom hostname. The choice only adds, replaces or drops the second address; the first one, which every phone paired so far holds, never changes, so the row says phones keep working whichever is picked.
 //! SEE-ALSO: server/src/tailcat/types.rs (`TailcatRelaySetting`), server/src/tailcat/supervisor.rs.
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::{RowSpec, editor_row};
 use super::RemoteTab;
 use super::model::TailcatRelay;
-use super::paired_devices::{remote_row, rows_frame};
 use super::style::*;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Styled as _,
-    Subscription, Window, div, px,
+    Subscription, Window, div,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
@@ -21,9 +21,9 @@ const MODES: [&str; 3] = ["ghostex", "public", "custom"];
 
 /// What each option's (i) says, in the order of [`MODES`].
 const RELAY_INFO: [&str; 3] = [
-    "Phones try Ghostex's own relay (relay-eu.ghostex.dev, in the EU) first and Tailscale's public relays second. Nothing to set up, so it is the right pick for most people. If Ghostex's relay is not answering, phones use the public relays.",
-    "Phones use only Tailscale's public relays. Ghostex's relay is not involved, so pick this to keep connections off a server Ghostex runs. Phones paired earlier keep working.",
-    "Phones try a relay you run yourself first, then Tailscale's public relays. You need a Tailscale relay (derper) reachable at a hostname such as relay.example.com; enter that hostname in the field that appears below.",
+    "Phones and your other computers try Ghostex's own relay (relay-eu.ghostex.dev, in the EU) first, and Tailscale's public relays when it doesn't answer. Nothing to set up, so it is the right pick for most people.",
+    "Phones and your other computers reach this one only through Tailscale's public relays, not Ghostex's. It counts for this computer only, so pick it on each one. Phones paired earlier keep working.",
+    "Phones and your other computers try a relay you run yourself first, and Tailscale's public relays when it doesn't answer. You need a Tailscale relay (derper) reachable at a hostname such as relay.example.com; enter that hostname in the field that appears below.",
 ];
 
 #[derive(Default)]
@@ -117,11 +117,11 @@ fn host_input(
     input
 }
 
-/// What the row says about where phones meet this computer.
+/// What the row says about how phones and the user's other computers reach this one.
 fn relay_detail(relay: &TailcatRelay, custom_open: bool) -> String {
     let name = |host: &str| {
         if relay.mode == "ghostex" {
-            "Ghostex's relay".to_string()
+            ghostex_i18n::tr("Ghostex's relay").to_string()
         } else if crate::app::screenshot_mode::screenshot_mode_on() {
             // A relay the user runs is named by its host, which Broadcast mode hides.
             "your relay".to_string()
@@ -130,29 +130,32 @@ fn relay_detail(relay: &TailcatRelay, custom_open: bool) -> String {
         }
     };
     if custom_open {
-        return "Enter the hostname of a relay you run (Tailscale's derper). Phones fall back to Tailscale's public relays.".to_string();
+        return "Enter the hostname of a relay you run (Tailscale's derper). Tailscale's public relays are used when it doesn't answer.".to_string();
     }
     match (relay.mode.as_str(), relay.host.as_deref()) {
-        ("public", _) | (_, None) => "Phones use Tailscale's public relays only.".to_string(),
-        (_, Some(host)) if relay.reachable == Some(false) => format!(
-            "{} isn't answering, so phones use Tailscale's public relays for now.",
-            name(host)
+        ("public", _) | (_, None) => {
+            "Phones and your other computers reach this one through Tailscale's public relays only."
+                .to_string()
+        }
+        (_, Some(host)) if relay.reachable == Some(false) => ghostex_i18n::tr_args(
+            "{relay} isn't answering, so Tailscale's public relays are used for now.",
+            &[("relay", &name(host))],
         ),
-        (_, Some(host)) => format!(
-            "Phones reach this computer through {} first, then Tailscale's public relays. Phones paired earlier keep working.",
-            name(host)
+        (_, Some(host)) => ghostex_i18n::tr_args(
+            "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.",
+            &[("relay", &name(host))],
         ),
     }
 }
 
-/// The Relay row, at the top of Advanced.
-pub(super) fn relay_section(
+/// The Relay row, at the top of Advanced, and the hostname of a relay the user runs.
+pub(super) fn relay_rows(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
     rpc: bool,
     window: &mut Window,
     cx: &mut Context<RemoteTab>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     let relay = tab
         .easy_connect
         .as_ref()
@@ -203,26 +206,30 @@ pub(super) fn relay_section(
         |tab: &mut RemoteTab, index, _window, cx| select_mode(tab, index, cx),
         cx,
     );
-    let main = v_flex()
+    let picker = div()
         .w_full()
-        .min_w_0()
-        .gap(px(6.0))
-        .child(
-            div()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .text_color(hsla(t.foreground))
-                .child(ghostex_i18n::tr("Relay")),
-        )
-        .child(detail(t, relay_detail(&relay, custom_open), true))
-        .child(
-            div()
-                .w_full()
-                .opacity(if rpc { 1.0 } else { 0.5 })
-                .child(control),
-        )
+        .opacity(if rpc { 1.0 } else { 0.5 })
+        .child(control)
         .into_any_element();
-    let mut rows = vec![remote_row(main, None)];
+    let row = editor_row(
+        &t.p,
+        "easyConnectRelay",
+        RowSpec::new("Relay")
+            .hint(on_screen(relay_detail(&relay, custom_open)))
+            .wide(),
+        picker,
+    );
+    let error = relay
+        .last_error
+        .clone()
+        .map(|error| inset(error_line(t, error)));
+    let mut rows = vec![
+        v_flex()
+            .w_full()
+            .child(row)
+            .children(error)
+            .into_any_element(),
+    ];
     if custom_open || selected == 2 {
         let value = tab
             .relay
@@ -231,18 +238,11 @@ pub(super) fn relay_section(
             .unwrap_or_else(|| relay.custom_host.clone());
         let input = host_input(tab, &value, window, cx);
         super::ssh_form::mask_input_while_broadcasting(&input, window, cx);
-        rows.push(remote_row(
-            v_flex()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .text_color(hsla(t.foreground))
-                        .child(ghostex_i18n::tr("Relay hostname")),
-                )
-                .into_any_element(),
-            Some(remote_input(
+        rows.push(editor_row(
+            &t.p,
+            "easyConnectRelayHost",
+            RowSpec::new("Relay hostname").dependent(),
+            remote_input(
                 &t.p,
                 &input,
                 32.0,
@@ -252,18 +252,10 @@ pub(super) fn relay_section(
                 !rpc,
                 window,
                 cx,
-            )),
+            ),
         ));
     }
-    let mut section = v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(6.0))
-        .child(rows_frame(t, rows));
-    if let Some(error) = relay.last_error.clone() {
-        section = section.child(error_line(t, error));
-    }
-    section.into_any_element()
+    rows
 }
 
 #[cfg(test)]
@@ -281,24 +273,26 @@ mod tests {
     }
 
     #[test]
-    fn the_row_says_which_relay_phones_meet_on() {
+    fn the_row_says_which_relay_leads_here() {
         assert!(
             relay_detail(
                 &relay("ghostex", Some("relay-eu.ghostex.dev"), Some(true)),
                 false
             )
-            .starts_with("Phones reach this computer through Ghostex's relay first")
+            .starts_with(
+                "Phones and your other computers reach this one through Ghostex's relay first"
+            )
         );
         assert_eq!(
             relay_detail(
                 &relay("ghostex", Some("relay-eu.ghostex.dev"), Some(false)),
                 false
             ),
-            "Ghostex's relay isn't answering, so phones use Tailscale's public relays for now."
+            "Ghostex's relay isn't answering, so Tailscale's public relays are used for now."
         );
         assert_eq!(
             relay_detail(&relay("public", None, None), false),
-            "Phones use Tailscale's public relays only."
+            "Phones and your other computers reach this one through Tailscale's public relays only."
         );
         assert!(
             relay_detail(&relay("custom", Some("relay.example.com"), None), false)

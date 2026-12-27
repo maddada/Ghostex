@@ -48,6 +48,10 @@ pub fn help_command(args: &[String]) -> CliResult<()> {
             Ok(())
         }
         Some("ask") => ask(&args[1..]),
+        Some("--all" | "-a" | "all") => {
+            println!("{}", crate::ghostex_cli::usage::usage_all());
+            Ok(())
+        }
         _ => {
             println!("{}", crate::ghostex_cli::usage::usage());
             Ok(())

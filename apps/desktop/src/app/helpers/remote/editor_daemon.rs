@@ -11,8 +11,18 @@ use std::{
     time::Duration,
 };
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::spawn_reaped::*;
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+use crate::app::helpers::project::open_target_scan::*;
+use crate::app::helpers::remote::install::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::windows_terminal_backend;
 
 pub(crate) fn gpui_prompt_editor_backend_setting_is_monaco() -> bool {
     shared_settings::shared_sidebar_settings_snapshot()

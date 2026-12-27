@@ -13,6 +13,7 @@ mod grouping;
 mod lanes;
 mod machines;
 pub(crate) mod repo;
+mod repo_icon;
 mod reveal;
 mod saved;
 #[cfg(test)]

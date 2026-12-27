@@ -595,7 +595,8 @@ impl PermissionsTab {
                 .aria_label(level.label())
                 .aria_toggled(a11y_toggled(selected))
                 .flex_1()
-                .min_w_0()
+                // One under the other when three don't fit.
+                .min_w(px(110.0))
                 .px(px(14.0))
                 .py(px(12.0))
                 .rounded(px(12.0))
@@ -639,6 +640,7 @@ impl PermissionsTab {
             .child(
                 h_flex()
                     .w_full()
+                    .flex_wrap()
                     .gap(px(10.0))
                     .items_stretch()
                     .children(cards),
@@ -792,8 +794,8 @@ impl PermissionsTab {
         settings_fold_row(
             p,
             FoldRow {
-                id,
-                label,
+                id: id.into(),
+                label: label.into(),
                 open,
                 frame: FoldFrame::Card,
                 trailing: None,
@@ -938,7 +940,7 @@ impl PermissionsTab {
             for (key, label, description) in HARD_LIMITS {
                 rows.push(toggle_field_with(
                     p,
-                    key,
+                    *key,
                     RowSpec::new(*label).description(*description).dependent(),
                     config["limits"][*key].as_bool() == Some(true),
                     None,
@@ -1404,6 +1406,12 @@ impl Render for PermissionsTab {
                 .child(settings_page(&self.store, tab, &p, blocks, cx));
         }
         self.follow_picked_machine(cx);
+        let ask_to_skip = self.store.update(cx, |store, _| {
+            std::mem::take(&mut store.request_mut().ask_to_skip)
+        });
+        if ask_to_skip {
+            self.pick_level(PermissionLevel::SkipPermissions, window, cx);
+        }
         let shown = |section: &str| {
             let result = search.section(section);
             !result.is_searching || result.has_visible()

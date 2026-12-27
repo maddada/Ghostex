@@ -13,9 +13,17 @@ use gpui::canvas;
 use gpui::div;
 use gpui::prelude::FluentBuilder as _;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::terminal_glass::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::drag_transfer::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::workspace_tree::*;
+use crate::shared_settings;
 
 use super::terminal_content_layout::terminal_content_frame;
 
@@ -110,7 +118,9 @@ impl GhostexGpuiApp {
             .min_h_0()
             .w_full()
             .overflow_hidden()
-            .bg(command_terminal_placeholder_color())
+            .bg(command_terminal_placeholder_color(
+                gpui_engine_view.is_some(),
+            ))
             .when(body_has_session && terminal_glass_cutout_active(), |this| {
                 this.child(terminal_glass_pane_fill())
             })

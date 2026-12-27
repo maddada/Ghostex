@@ -138,6 +138,7 @@ fn story_settings(state: &str) -> serde_json::Map<String, Value> {
     settings_machines::story_settings(state, &mut settings);
     settings_mac_permissions::story_settings(state, &mut settings);
     settings_updates::story_settings(state, &mut settings);
+    settings_cloud_boxes::story_settings(state, &mut settings);
     if let Ok(Value::Object(extra)) = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS")
         .map_err(|_| ())
         .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|_| ()))
@@ -243,7 +244,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 for payload in settings_e::answers(&message) {
                     deliver(&host_slot, payload, cx);
                 }
-                for payload in settings_browser_profiles::answers(&message) {
+                for payload in settings_browser_profiles::answers(&host_state, &message) {
                     deliver(&host_slot, payload, cx);
                 }
                 for payload in settings_web_runtime::answers(&host_state, &message) {
@@ -369,6 +370,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     .detach();
                     return;
                 }
+                if air()
+                    && let Some(answer) = settings_sync::main_computer_stand_in(&path, &params)
+                {
+                    cx.defer(move |cx| reply(Ok(answer), cx));
+                    return;
+                }
                 if path == "/api/telemetryPreview" {
                     let result = telemetry_preview_demo(&host_state, &host_settings.borrow());
                     cx.defer(move |cx| reply(Ok(result), cx));
@@ -410,6 +417,16 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         let _ = cx.update(|cx| reply(result, cx));
                     })
                     .detach();
+                    return;
+                }
+                // A computer with nothing optional set up, so the rail shows what a new user sees.
+                if path == "/api/readSettingsPagesInUse" {
+                    let pages = json!({
+                        "autopilot": false, "computerUse": false, "dictation": false,
+                        "grokBot": false, "mediaGen": false, "secrets": false, "sharing": false,
+                        "storage": false, "sync": false, "voiceAgent": false,
+                    });
+                    cx.defer(move |cx| reply(Ok(json!({ "pages": pages })), cx));
                     return;
                 }
                 if let Some(result) = orchestrator_playbook_rpc(&host_state, &path, &params) {
@@ -569,6 +586,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             }
             SettingsModalCommand::OpenThemeEditor => eprintln!("open theme editor"),
             SettingsModalCommand::OpenThemeSettings => eprintln!("open theme settings"),
+            SettingsModalCommand::SwitchToGxMax => eprintln!("switch to Gx Max"),
             SettingsModalCommand::OpenAccounts => eprintln!("open accounts"),
             SettingsModalCommand::SaveOpenForms(stored) => eprintln!("open forms: {stored:?}"),
         }
@@ -594,7 +612,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             json!({ "initialTab": "coordinators", "initialSection": "playbook" })
         }
         "terminal" | "select" => json!({ "initialSection": "terminal" }),
-        // Themes' Terminal colours with the terminal background's Pick Color dialog open.
+        // Terminal's Colors in the open fold (`pick-color`: with the terminal background's Pick
+        // Color dialog), by the link that named Themes while the group was there.
         "pick-color" | "theme-terminal-colours" => {
             json!({ "initialTab": "theme", "initialSection": "terminalColours" })
         }
@@ -695,6 +714,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         settings_f2::gxserver_rpc_available(&state) || settings_f1::gxserver_rpc_available(&state)
     };
     request.preview_state = (!state.is_empty()).then(|| state.clone());
+    request.air = air();
+    let (base_width, base_height) = if request.air {
+        super::native_modal_kit::simple_settings_base_size()
+    } else {
+        (SETTINGS_MODAL_WIDTH, SETTINGS_MODAL_HEIGHT)
+    };
     // `GHOSTEX_NATIVE_MODAL_DEMO_GLASS=1`: the frosted palette the app passes under window glass
     // (a translucent fill stands in for the blurred one).
     let palette = if super::env("GHOSTEX_NATIVE_MODAL_DEMO_GLASS") == "1" {
@@ -712,11 +737,11 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     };
     let width = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH")
         .parse::<f32>()
-        .unwrap_or(SETTINGS_MODAL_WIDTH);
+        .unwrap_or(base_width);
     // `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_HEIGHT=<points>`: taller, so a whole page fits one capture.
     let height = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_HEIGHT")
         .parse::<f32>()
-        .unwrap_or(SETTINGS_MODAL_HEIGHT);
+        .unwrap_or(base_height);
     let (window, view) = super::open_settings_dialog_window(
         width,
         height,
@@ -728,6 +753,11 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     for payload in EARLY_PAYLOADS.with(|early| std::mem::take(&mut *early.borrow_mut())) {
         deliver(&slot, payload, cx);
     }
+}
+
+/// `GHOSTEX_NATIVE_MODAL_DEMO_AIR=1`: the state's page as Gx Air's simple settings draw it.
+fn air() -> bool {
+    super::env("GHOSTEX_NATIVE_MODAL_DEMO_AIR") == "1"
 }
 
 /// Standalone preview of the compact draggable floating Theme Editor (`GHOSTEX_NATIVE_MODAL_DEMO=theme-editor`),
@@ -993,6 +1023,7 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
     let host: SettingsModalHost = Rc::new(|command, cx| match command {
         SettingsModalCommand::Close => cx.quit(),
         SettingsModalCommand::OpenThemeSettings => eprintln!("open theme settings"),
+        SettingsModalCommand::SwitchToGxMax => eprintln!("switch to Gx Max"),
         _ => {}
     });
     let width = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH")

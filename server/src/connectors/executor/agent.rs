@@ -10,7 +10,10 @@ use serde_json::{json, Value};
 
 use super::paths;
 use super::relay;
+use super::service::{self, InCall};
 use super::status::{self, Snapshot};
+use super::tool_list;
+use crate::connectors::agent::ToolFacts;
 
 /// What agents see in front of Executor's tool names, next to Composio's `COMPOSIO_*` ones.
 pub(crate) const TOOL_PREFIX: &str = "executor_";
@@ -27,7 +30,7 @@ const NOT_READY: &str = "Check ghostex connectors executor status on the connect
 static TOOLS: Mutex<Option<(String, Vec<Value>)>> = Mutex::new(None);
 
 /// One JSON-RPC request through the CLI's relay to its signed-in host.
-fn rpc(
+pub(super) fn rpc(
     snapshot: &Snapshot,
     method: &str,
     params: Value,
@@ -35,6 +38,15 @@ fn rpc(
 ) -> Result<Value, String> {
     let (found, host) = snapshot.usable().ok_or(NOT_READY)?;
     relay::request(&found.executable, host, method, params, timeout)
+}
+
+/// Holds the local Executor for one call, started first when it isn't running (service.rs).
+/// Nothing to hold for a hosted one.
+pub(super) fn enter(snapshot: &Snapshot) -> Result<Option<InCall>, String> {
+    match snapshot.usable().ok_or(NOT_READY)? {
+        (found, None) => service::enter(&found.executable).map(Some),
+        _ => Ok(None),
+    }
 }
 
 /// Whether agents get Executor's tools: the CLI is Executor 2, signed in, in model mode, or the
@@ -95,6 +107,7 @@ pub(crate) fn agent_tools() -> Result<Vec<Value>, String> {
             return Ok(tools);
         }
     }
+    let _call = enter(&snapshot)?;
     let listed = rpc(&snapshot, "tools/list", json!({}), LIST_TIMEOUT)?;
     let tools: Vec<Value> = listed
         .get("tools")
@@ -109,9 +122,9 @@ pub(crate) fn agent_tools() -> Result<Vec<Value>, String> {
     Ok(tools)
 }
 
-/// One call inside an agent's `executor_call`: its rule key, a label for the card and its input.
+/// One call inside an agent's `executor_call`: what its tool is, a label for the card and its input.
 pub(crate) struct PlannedCall {
-    pub(crate) key: String,
+    pub(crate) facts: ToolFacts,
     pub(crate) label: String,
     pub(crate) input: Value,
 }
@@ -136,7 +149,7 @@ fn tool_label(snapshot: &Snapshot, slug: &str, tool: Option<&str>) -> String {
 /// else is refused, so a call Ghostex couldn't read never runs.
 ///
 /// CDXC:Connectors 2026-11-27 WHY:
-/// The local Executor Ghostex used to run told it which tools only read; through the CLI's MCP relay nothing says so before a call (an undeclared mutation runs without pausing, tried on 2.0.0-beta.79), so every `executor_call` counts as one that may change something and follows the workspace's rules: a card until the user picks Always allow for that tool.
+/// The local Executor Ghostex used to run told it which tools only read; through the CLI's MCP relay no call says so (an undeclared mutation runs without pausing, tried on 2.0.0-beta.79). Executor's own app lists it per tool, so Ghostex asks that first (tool_list.rs); a tool it can't tell about counts as one that may change something and follows the workspace's rules.
 pub(crate) fn plan_calls(arguments: &Value) -> Result<Vec<PlannedCall>, String> {
     let unreadable = || {
         "Ghostex can't read this call: give `calls` as one { path, input } or a list of them."
@@ -158,7 +171,7 @@ pub(crate) fn plan_calls(arguments: &Value) -> Result<Vec<PlannedCall>, String> 
             let input = call.get("input").cloned().ok_or_else(unreadable)?;
             let (slug, tool) = paths::call_path(path)?;
             Ok(PlannedCall {
-                key: format!("executor:{slug}.{tool}"),
+                facts: tool_list::facts(&snapshot, &slug, &tool),
                 label: tool_label(&snapshot, &slug, Some(&tool)),
                 input,
             })
@@ -169,8 +182,8 @@ pub(crate) fn plan_calls(arguments: &Value) -> Result<Vec<PlannedCall>, String> 
 /// An agent's `executor_execute`: its code and what it reaches.
 pub(crate) struct PlannedProgram {
     pub(crate) code: String,
-    /// `executor:<app>.<tool>` for each tool it calls directly.
-    pub(crate) keys: Vec<String>,
+    /// Each tool it calls directly.
+    pub(crate) tools: Vec<ToolFacts>,
     /// Apps it may use any tool of.
     pub(crate) whole_apps: Vec<String>,
     /// Each tool or app it reaches, for the card.
@@ -188,7 +201,7 @@ pub(crate) fn plan_program(arguments: &Value) -> Result<PlannedProgram, String> 
     let snapshot = status::snapshot();
     let mut program = PlannedProgram {
         code: code.to_string(),
-        keys: Vec::new(),
+        tools: Vec::new(),
         whole_apps: Vec::new(),
         labels: Vec::new(),
     };
@@ -197,7 +210,7 @@ pub(crate) fn plan_program(arguments: &Value) -> Result<PlannedProgram, String> 
             .labels
             .push(tool_label(&snapshot, slug, tool.as_deref()));
         match tool {
-            Some(tool) => program.keys.push(format!("executor:{slug}.{tool}")),
+            Some(tool) => program.tools.push(tool_list::facts(&snapshot, slug, tool)),
             None => program.whole_apps.push(slug.clone()),
         }
     }
@@ -266,6 +279,9 @@ fn settle(snapshot: &Snapshot, mut result: Value) -> Result<Step, String> {
                 let app = snapshot.app(app_id);
                 let slug = app.map(|app| app.slug.as_str()).unwrap_or(app_id);
                 let name = app.map(|app| app.name.as_str()).unwrap_or(slug);
+                if snapshot.local {
+                    service::note_pause(&request_id);
+                }
                 return Ok(Step::Approval {
                     key: format!("executor:{slug}.{tool}"),
                     label: format!("{tool} in {name}"),
@@ -307,6 +323,7 @@ pub(crate) fn call(tool: &str, arguments: &Value) -> Result<Step, String> {
         ));
     }
     let snapshot = status::snapshot();
+    let _call = enter(&snapshot)?;
     let result = rpc(
         &snapshot,
         "tools/call",
@@ -324,6 +341,13 @@ pub(crate) fn resume(request_id: &str, approve: bool) -> Result<Step, String> {
     } else {
         json!({ "action": "decline" })
     };
+    let _call = match snapshot.usable().ok_or(NOT_READY)? {
+        (found, None) => Some(service::enter_to_resume(&found.executable)?),
+        _ => None,
+    };
     let result = resume_rpc(&snapshot, request_id, response)?;
+    if snapshot.local {
+        service::forget_pause(request_id);
+    }
     settle(&snapshot, result)
 }

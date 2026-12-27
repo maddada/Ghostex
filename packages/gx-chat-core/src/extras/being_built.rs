@@ -38,13 +38,23 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 /// The pages gxserver says are being built, without those dropped here.
+/// Without the work of a thread whose card waits on the user: that is a row of Pings, and one thing
+/// shows once. It comes back here when the card is answered or dismissed.
 fn pages(state: &ChatState) -> Vec<&Value> {
     let dropped = &state.extras.panels.being_built.dropped;
+    let cards = crate::extras::relayed_approvals::waiting_cards(state);
+    let asks = |page: &Value| {
+        text(page, "kind") == "work"
+            && cards.iter().any(|card| {
+                text(card, "sessionId") == text(&page["builder"], "sessionId")
+                    && text(card, "projectId") == text(&page["builder"], "projectId")
+            })
+    };
     crate::extras::work_source::work_of(state)
         .and_then(|work| work["beingBuilt"].as_array())
         .into_iter()
         .flatten()
-        .filter(|page| !dropped.contains(text(page, "id")))
+        .filter(|page| !dropped.contains(text(page, "id")) && !asks(page))
         .collect()
 }
 
@@ -52,21 +62,17 @@ fn command(op: &str, id: &str) -> Value {
     json!({ "type": "beingBuilt", "op": op, "id": id })
 }
 
-/// "asked 40m ago" / "started 40m ago", "... yesterday", "... just now".
+/// "asked 40m ago" / "started 40m ago", "... just now".
 fn age_words(verb: &str, now_ms: i64, at_ms: i64) -> String {
     match crate::transcript::message_time::age_label(now_ms, at_ms).as_str() {
         "now" => format!("{verb} just now"),
-        "yesterday" => format!("{verb} yesterday"),
         age => format!("{verb} {age} ago"),
     }
 }
 
-/// The short age at a row's title line: "now", "33m", "2h", "1d", "3d".
+/// The short age at a row's title line: "now", "33m", "26h", "3d".
 fn short_age(now_ms: i64, at_ms: i64) -> String {
-    match crate::transcript::message_time::age_label(now_ms, at_ms).as_str() {
-        "yesterday" => "1d".to_string(),
-        age => age.to_string(),
-    }
+    crate::transcript::message_time::age_label(now_ms, at_ms)
 }
 
 /// One page of the list as the renderers draw it.
@@ -167,7 +173,7 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         "stateLabel": label,
         "stateIcon": icon,
         "stateShown": label != "In progress",
-        // CDXC:Coordinators 2026-12-08 DECISION: User picked A "Light touch" + C "State dot" on "Better Being built cards" and "Being built row icon" (Q5, Q6): "A small dot: green while it works, amber when it waits on you (grey when stopped)", knowing it shows a state on rows that are simply being built; then, for the waiting colour, "Pink like other questions": the #f472b6 (#be185d on light) every question waiting on the user takes, not amber. Supersedes the 2026-12-07 "remove this please" for the dot only: a row still shows no "Being built" words. The dot starts the row in place of its icon, the second line is the worker's progress line (pink while it waits on the user), and the row itself opens the message ("Read message" is no longer a button).
+        // CDXC:Coordinators 2026-12-08 DECISION: User picked A "Light touch" + C "State dot" on "Better Being built cards" and "Being built row icon" (Q5, Q6): "A small dot: green while it works, amber when it waits on you (grey when stopped)", knowing it shows a state on rows that are simply being built; then, for the waiting colour, "Pink like other questions": the #f472b6 (#be185d on light) every question waiting on the user takes, not amber. Supersedes the 2026-12-07 "remove this please" for the dot only: a row still shows no "Being built" words. The dot starts the row in place of its icon, the second line is the worker's progress line (pink while it waits on the user), and the row itself opens the message ("Read message" is no longer a button). On the computer that second line is in the title's tooltip since 2026-12-27, as every Inbox row is one line (row_asks.rs); the phone still draws it.
         "dot": dot,
         "dotLabel": dot_label,
         // A click anywhere on the row: the user's message the page was asked in (null when not found).

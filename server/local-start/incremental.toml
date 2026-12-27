@@ -1,0 +1,30 @@
+# Read with `cargo build --config` by every local start's gxserver build (macOS, Linux and Windows), never by a release.
+# CDXC:Build 2026-12-26 WHY: the crates were named in each platform's script and in the kache list, so when nearly all of the server moved into gxserver-core on 2026-12-25 only the thin gxserver crate kept the local-start settings, and a one-line server edit compiled as a full release (4 to 5.6 minutes instead of about 30 seconds on an M5). A crate split out of the server is added here and in opt0.toml, and nowhere else.
+# SEE-ALSO: opt0.toml, apps/desktop/local-start/, tooling/xtask/src/util.rs (hands these crate names to kache, which strips the incremental flag from any other crate).
+[profile.release.package.gxserver]
+incremental = true
+
+[profile.release.package.gxserver-core]
+incremental = true
+
+# The shared code people edit most: it keeps its full optimization and reuses the results of the last build.
+[profile.release.package.ghostex-gx-core]
+incremental = true
+
+[profile.release.package.ghostex-gx-chat-core]
+incremental = true
+
+[profile.release.package.ghostex-gx-protocol]
+incremental = true
+
+[profile.release.package.ghostex-settings-catalog]
+incremental = true
+
+[profile.release.package.ghostex-gx-cloud]
+incremental = true
+
+[profile.release.package.ghostex-gx-visual]
+incremental = true
+
+[profile.release.package.ghostex-find]
+incremental = true

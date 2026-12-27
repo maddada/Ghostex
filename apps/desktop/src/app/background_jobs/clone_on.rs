@@ -9,7 +9,10 @@
 
 use serde_json::Value;
 
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::shared_settings;
 
 /// How many numbered names are tried after the repository's own.
 const FREE_NAME_TRIES: u32 = 9;

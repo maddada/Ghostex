@@ -6,7 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::os_cli::open_target::*;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+use crate::prelude::*;
 
 /*
 CDXC:OsIntegration 2026-10-31 WHY:

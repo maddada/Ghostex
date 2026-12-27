@@ -3,9 +3,18 @@
 use std::collections::HashSet;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace_tree::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn prune_local_workspace_session_mappings(&mut self) {

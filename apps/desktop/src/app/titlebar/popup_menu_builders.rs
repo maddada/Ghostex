@@ -22,8 +22,10 @@ use gpui_component::scroll::ScrollbarMode;
 
 use crate::app::actions::*;
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::popup_rows::*;
 
 /// CDXC:ContextMenus 2026-09-16 DECISION:
 /// User: GPUI context menus use the same style as the shared React sidebar menu.

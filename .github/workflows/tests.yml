@@ -37,6 +37,12 @@ jobs:
     name: What changed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # CDXC:Build 2026-12-27 WHY: pushes to main compare with the last green run of this workflow
+    # instead of github.event.before, because older queued runs are cancelled while one is running.
+    # Only this job needs actions: read to list past runs; the test jobs keep contents: read alone.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       server: ${{ steps.filter.outputs.server }}
       crates: ${{ steps.filter.outputs.crates }}
@@ -47,31 +53,16 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
           submodules: false
-      # A pull request checks out its merge commit, whose first parent is main. A push can bring
-      # several commits, so it is compared with the commit main was at before it.
+      # A pull request checks out its merge commit, whose first parent is main. A push on main
+      # compares with the commit of the last green run on main so cancelled or failed runs cannot
+      # hide untested changes; a manual run or missing base runs every job.
       - name: Pick the test jobs this change needs
         id: filter
         env:
-          BEFORE: ${{ github.event.before }}
           EVENT: ${{ github.event_name }}
-        run: |
-          base=HEAD^1
-          if [[ "$EVENT" == push ]]; then
-            base="$BEFORE"
-            git fetch --quiet --depth=1 origin "$BEFORE" || true
-          fi
-          if [[ "$EVENT" == workflow_dispatch ]] || ! git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed"; then
-            printf 'server=true\ncrates=true\ndesktop=true\n' | tee -a "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          cat "$RUNNER_TEMP/changed"
-          needs() {
-            if grep -qE "$2" "$RUNNER_TEMP/changed"; then echo "$1=true"; else echo "$1=false"; fi | tee -a "$GITHUB_OUTPUT"
-          }
-          shared='^(\.cargo/|\.dependencies/markdown-rs/|\.github/workflows/tests\.yml$|packages/|package\.json$|apps/mobile/app$)'
-          needs server "$shared|^(server/|skills/|agent-model-catalog\.json$)"
-          needs crates "$shared|^(server/(collab|push-relay|share-relay|storage-scan)/|apps/(history-cli|screen-helper)/|tooling/xtask/|\.dependencies/disktree$)"
-          needs desktop "$shared|^(apps/(desktop|gpui-web)/|\.dependencies/)"
+          BRANCH: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: tooling/pick-test-jobs.sh
 
   checks:
     name: Types, formatting and TypeScript tests
@@ -80,8 +71,15 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 2
           persist-credentials: false
           submodules: false
+      - name: No library goes back to an older version
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: tooling/check-library-pins.sh
       # Some tests compare the phone's copy of a rule with the original.
       - name: Check out the phone app
         run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- apps/mobile/app

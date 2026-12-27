@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::store::*;
 use crate::app::claude_web::WebPlace;
-use crate::*;
+use crate::app::core::*;
 
 /// A new link id, unique enough for one person's links.
 fn new_link_id() -> String {
@@ -48,7 +48,7 @@ impl GhostexGpuiApp {
                 crate::app::window::CustomLinkModalMode::IconOnly,
                 cx,
             ),
-            (Some("remove"), Some(id)) => self.remove_custom_link(&id, cx),
+            (Some("remove"), Some(id)) => self.remove_custom_link_with_undo(&id, cx),
             _ => {}
         }
         true
@@ -128,7 +128,38 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// A row's Remove: the link leaves the menu, and its page closes when it is on screen.
+    /// Removes `id` and shows a short notice whose Undo brings it back, its place on the rail too.
+    pub(crate) fn remove_custom_link_with_undo(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
+        let links = saved_custom_links();
+        let Some(index) = links.iter().position(|link| link.id == id) else {
+            return;
+        };
+        let link = links[index].clone();
+        let place = self.rail_pin_place(
+            &ghostex_gx_core::sidebar_rail::rail_link_pin_key(id),
+            &crate::app::sidebar_rail::sidebar_rail_layout(),
+        );
+        self.remove_custom_link(id, cx);
+        self.show_rail_undo(
+            ghostex_i18n::tr("Link removed").to_string(),
+            move |app, cx| {
+                let mut links = saved_custom_links();
+                if links.iter().any(|saved| saved.id == link.id) {
+                    return;
+                }
+                links.insert(index.min(links.len()), link.clone());
+                app.save_custom_links(&links, cx);
+                if let Some(place) = &place {
+                    app.put_rail_pin_back(place, cx);
+                }
+                app.refresh_sidebar_rail_more_menu(cx);
+                cx.notify();
+            },
+            cx,
+        );
+    }
+
+    /// The link leaves the menu, and its page closes when it is on screen.
     pub(crate) fn remove_custom_link(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
         let mut links = saved_custom_links();
         let listed = links.len();

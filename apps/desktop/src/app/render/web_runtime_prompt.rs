@@ -16,11 +16,13 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::px;
 use gpui_component::h_flex;
 
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::helpers::web_runtime::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::render::sleeping_card::{view_card_button, view_card_frame};
-use crate::*;
 
 /// The button that opens and closes a failure's exact reason, on every card and dialog that
 /// shows the failure.

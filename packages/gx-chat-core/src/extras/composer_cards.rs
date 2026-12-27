@@ -287,7 +287,7 @@ fn coordinator_v1_backup_card(state: &ChatState) -> Option<Value> {
     Some(json!({
         "id": COORDINATOR_V1_BACKUP_CARD,
         "tone": "info",
-        "icon": "coordinator-crown-points",
+        "icon": ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON,
         "title": "v1 backup (silenced)",
         "body": "Open items left on this v1 backup stay silenced without pinging you. Send all new work to your v2 coordinator once those are done.",
         "busy": false,

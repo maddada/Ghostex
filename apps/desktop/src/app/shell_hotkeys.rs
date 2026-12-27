@@ -8,7 +8,11 @@
 //! These keys were literal bindings in main.rs and the terminal, so Settings could neither move nor clear them and, on Windows and Linux, Ctrl+W, Ctrl+D, Ctrl+F, Ctrl+T and Ctrl+V never reached the terminal (issue #315). They stay bound to their own actions rather than `RunConfiguredGhostexHotkey`, at the same chords by default, so macOS behaves exactly as before; only the chords now come from the hotkey catalog and the saved settings (CDXC:Hotkeys 2026-10-27 DECISION in packages/settings-catalog/src/hotkey_definitions.rs).
 //! SEE-ALSO: packages/settings-catalog/tests/platform_hotkeys.rs reads `SHELL_HOTKEY_ACTIONS` from this file to pin which action each row runs.
 
-use crate::*;
+use crate::app::actions::*;
+use crate::app::hotkeys::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::terminal_element;
 
 /// The catalog id each app action follows, in the order main.rs bound them. The `shellAction`
 /// rows exist only for this; the others are catalog hotkeys whose `RunConfiguredGhostexHotkey`

@@ -235,7 +235,7 @@ impl Found {
 }
 
 /// What only a person does, as the text test looks for it.
-pub(in crate::server) const NEVER: [&str; 17] = [
+const NEVER: [&str; 17] = [
     " login",
     "auth login",
     "/login",
@@ -254,6 +254,19 @@ pub(in crate::server) const NEVER: [&str; 17] = [
     "credit card",
     "subscribe",
 ];
+
+/// Whether `text`, lowercased, holds one of these words. "Designing", "assigning" and "signing"
+/// hold the letters of "signin" and are no sign-in.
+pub(crate) fn names_person_step(text: &str) -> bool {
+    NEVER.iter().any(|word| {
+        if *word == "signin" {
+            return text
+                .match_indices(word)
+                .any(|(at, _)| !text[at + word.len()..].starts_with('g'));
+        }
+        text.contains(word)
+    })
+}
 
 /// Tools whose text is a file's path or a pattern to search for.
 pub(super) const PATH_TOOLS: [&str; 5] = ["read", "glob", "grep", "ls", "notebookread"];
@@ -558,7 +571,7 @@ pub(in crate::server) fn asked(
         named_limits(all, limits);
         if searched {
             if !connector_call {
-                never |= contains_any(all, &NEVER);
+                never |= names_person_step(all);
             }
             if contains_any(all, &POSTS) {
                 limits.add(Limit::PostPublicly);

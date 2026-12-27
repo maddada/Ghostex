@@ -20,9 +20,10 @@ use base64::Engine as _;
 use futures::FutureExt as _;
 use serde_json::json;
 
+use crate::app::element::cef_surface::*;
 use crate::app::gx_store::gx_rpc;
 use crate::app::helpers::gpui_local_gxserver_api_port;
-use crate::*;
+use crate::app::model::runtime_state::*;
 
 /// The stored picture; exact 2× Retina copy of `thumbnailWidth`/`thumbnailHeight` (800×500) in
 /// packages/gx-chat-core/visual/page-card.json so 11.2.1+ phones keep the exact 1.6 aspect ratio

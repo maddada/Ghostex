@@ -381,6 +381,7 @@ fn settings_button_bound(
         .role(gpui::Role::Button)
         .aria_label(label.clone())
         .flex_shrink_0()
+        .max_w_full()
         .h(px(height))
         .px(px(side))
         // `has-data-[icon=inline-start]`: `pl-2.5` at the default size, `pl-2` at sm and xs.
@@ -416,8 +417,14 @@ fn settings_button_bound(
                 .active(move |this| this.bg(hsla(fills.pressed)))
                 .on_bound_press(on_click)
         })
-        .children(leading_icon.map(|icon| settings_icon(icon, 16.0, text)))
-        .child(label)
+        .children(leading_icon.map(|icon| settings_icon(icon, 16.0, text).flex_shrink_0()))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(label),
+        )
         .into_any_element()
 }
 
@@ -516,13 +523,14 @@ pub(crate) fn toggle_field<V: SettingsPage>(
 /// `ToggleField` with a caller-owned change (an inverted key, a side effect after saving).
 pub(crate) fn toggle_field_with<V: SettingsPage>(
     p: &SettingsPalette,
-    id: &'static str,
+    id: impl Into<SharedString>,
     spec: RowSpec,
     checked: bool,
     on_reset: Option<PageAction<V>>,
     on_change: impl Fn(&mut V, bool, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    let id = id.into();
     let control = switch_control(
         p,
         SharedString::from(format!("{id}-switch")),

@@ -1,4 +1,8 @@
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::runtime_state::*;
+use crate::cef;
 
 use super::{GpuiExtensionPlacement, GpuiExtensionSurfaceContext};
 

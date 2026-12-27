@@ -3,15 +3,19 @@
 //! runs an older Ghostex, and Connect both ways.
 //! SEE-ALSO: apps/desktop/src/app/window/connect_device_modal/computer_way.rs (the pane and its
 //! decision record), server/src/remote_access/computer_pairing.rs and connect_back.rs.
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::link_computers::{self, LinkEnd, is_unknown_route};
+use crate::app::model::app_modal_kind::*;
 use crate::app::remote_conn::easy_connect_machines::EasyConnectMachine;
 use crate::app::window::connect_device_modal::join_target;
+use crate::app::window::connect_device_modal::*;
+use crate::app::window::easy_fallback::*;
 use crate::app::window::settings_modal::tabs::remote::{
     connect_back_code_params, easy_connect_pairing_params,
 };
-use crate::app::window::*;
-use crate::*;
+use crate::prelude::*;
+use crate::shared_settings;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -89,6 +93,34 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// `machine_id` was brought in with the others, or not: the window that connected it says so,
+    /// and a notice says what went wrong once it is closed, unless `quiet`.
+    pub(crate) fn connect_window_joined_others(
+        &mut self,
+        machine_id: &str,
+        done: Result<bool, String>,
+        quiet: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut told = quiet;
+        self.update_connect_window_in(cx, |modal, _, cx| {
+            told |= modal.joined_others(machine_id, done.clone(), cx);
+        });
+        if let (false, true, Err(error)) = (told, self.main_card.is_new(machine_id), done) {
+            self.dispatch_gpui_workspace_action_toast(
+                "warning",
+                "Not connected to the others yet",
+                &error,
+                cx,
+            );
+        }
+    }
+
+    /// The open Connect window shows `now`, or what the user picked there meanwhile.
+    pub(crate) fn show_connect_window_easy(&mut self, now: EasyPick, cx: &mut gpui::Context<Self>) {
+        self.update_connect_window_in(cx, |modal, _, cx| modal.easy_is(now, cx));
+    }
+
     pub(crate) fn handle_gpui_connect_computer_command(
         &mut self,
         command: ConnectDeviceCommand,
@@ -150,6 +182,8 @@ impl GhostexGpuiApp {
                     },
                     cx,
                 );
+                // The user pasted its code. What brings it in comes once it signed in (BringIn).
+                crate::app::native_sidebar::device_checks::mesh_saved::connected_here(&id, cx);
                 self.update_connect_window_in(cx, |modal, window, cx| {
                     if existing {
                         modal.keep_saved_direction();
@@ -186,9 +220,11 @@ impl GhostexGpuiApp {
             ConnectDeviceCommand::Reconnect { remote_machine_id } => {
                 self.reconnect_saved_machine(&remote_machine_id, cx);
             }
-            ConnectDeviceCommand::AddToMesh { remote_machine_id } => {
-                self.join_mesh_after_pairing(&remote_machine_id, cx);
+            ConnectDeviceCommand::BringIn { remote_machine_id } => {
+                self.connecting_from_window();
+                self.join_after_connecting(&remote_machine_id, cx);
             }
+            ConnectDeviceCommand::EasyFallback(easy) => self.easy_picked_connecting(easy, cx),
             ConnectDeviceCommand::AskToManage {
                 remote_machine_id,
                 handover,
@@ -215,6 +251,7 @@ impl GhostexGpuiApp {
                 code,
             } => self.connect_back(remote_machine_id, code, cx),
             ConnectDeviceCommand::AddSshComputer { machine, password } => {
+                self.connecting_from_window();
                 self.connect_device_window_closed(cx);
                 self.add_ssh_computer(machine, password, cx);
             }
@@ -256,6 +293,7 @@ impl GhostexGpuiApp {
             command.insert("password".into(), json!(password));
             self.handle_gpui_save_remote_machine_password_message(&command, cx);
         }
+        self.join_after_connecting(&id, cx);
     }
 
     fn reconnect_saved_machine(&mut self, remote_machine_id: &str, cx: &mut gpui::Context<Self>) {

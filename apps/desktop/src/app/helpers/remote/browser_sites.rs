@@ -1,6 +1,15 @@
 //! Bounded, on-demand discovery and page metadata for the native remote sites menu.
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::app::helpers::remote::browser_tunnel::*;
+use crate::app::helpers::remote::ports::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::windows::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::data_url_image::*;
+use crate::prelude::*;
 use gpui::http_client::Url;
 use html5ever::tendril::TendrilSink;
 use html5ever::{local_name, namespace_url, ns};

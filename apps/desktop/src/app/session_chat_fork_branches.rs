@@ -104,6 +104,11 @@ impl GhostexGpuiApp {
             }
             None => gpui_combined_presentation_session_id(&project_id, &branch_session_id),
         };
+        if message["inPlace"] == true
+            && !self.islands_go_on_in_place(session_id, &sidebar_session_id, cx)
+        {
+            return;
+        }
         if field("lifecycleState").as_deref() != Some("stopped") {
             self.focus_session_chat_fork_branch(&sidebar_session_id, terminal, cx);
             return;
@@ -288,6 +293,50 @@ impl GhostexGpuiApp {
             })
     }
 
+    /// Settings > Accounts of the computer that keeps the account of `sign_in`, with its sign-in
+    /// started (gx-chat-core extras/relayed_approvals.rs `sign_in_of`): the one it names, else
+    /// `chat`, the coordinator's own. Connects to that computer first when it is not connected;
+    /// `failed` runs when this app can't.
+    pub(crate) fn open_accounts_of_thread_computer(
+        &mut self,
+        chat: MachineId,
+        sign_in: &serde_json::Value,
+        failed: impl FnOnce(&mut Self, &mut gpui::Context<Self>) + 'static,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let field = |name: &str| sign_in[name].as_str().map(str::trim).unwrap_or_default();
+        let account = Some(field("accountId").to_string()).filter(|account| !account.is_empty());
+        let machine = match field("serverId") {
+            "" => Some(chat),
+            server => {
+                self.machine_for_server_session(server, field("projectId"), field("sessionId"))
+            }
+        };
+        match machine {
+            Some(MachineId::Local) => {
+                self.open_gpui_settings_accounts_on(account.as_deref(), None, true, None, cx)
+            }
+            Some(MachineId::Remote(machine)) => self.once_remote_machine_live(
+                machine.clone(),
+                move |this, live, cx| {
+                    if !live {
+                        failed(this, cx);
+                        return;
+                    }
+                    this.open_gpui_settings_accounts_on(
+                        account.as_deref(),
+                        Some(&machine),
+                        true,
+                        None,
+                        cx,
+                    )
+                },
+                cx,
+            ),
+            None => failed(self, cx),
+        }
+    }
+
     /// A worker on a machine this app holds only last run's rows of: connects to it, then opens
     /// the worker (`when_remote_machine_live`).
     fn open_worker_once_connected(
@@ -346,15 +395,61 @@ impl GhostexGpuiApp {
         true
     }
 
-    /// Runs `then` once `machine_id`'s rows come from a live stream, connecting it first (the
-    /// machine tab's connect button) unless an attempt is already running; after 30 seconds it
-    /// says the computer isn't connected instead.
+    /// Runs `then` once `machine_id`'s rows come from a live stream, connecting it first; after 30
+    /// seconds it says the computer isn't connected instead ([`Self::once_remote_machine_live`]).
     fn when_remote_machine_live(
         &mut self,
         machine_id: String,
         then: impl FnOnce(&mut Self, &mut gpui::Context<Self>) + 'static,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.once_remote_machine_live(
+            machine_id.clone(),
+            move |this, live, cx| {
+                if live {
+                    then(this, cx);
+                    return;
+                }
+                let label = this
+                    .gx_store
+                    .remote
+                    .tabs()
+                    .iter()
+                    .find(|tab| tab.machine_id == machine_id)
+                    .map_or_else(|| machine_id.clone(), |tab| tab.label.clone());
+                this.dispatch_gpui_app_modal_toast(
+                    "warning",
+                    &format!("{label} isn't connected"),
+                    &format!(
+                        "This worker runs on {label}. Connect to it from the sidebar, then try again."
+                    ),
+                    cx,
+                );
+            },
+            cx,
+        );
+    }
+
+    /// Runs `then` with `true` once `machine_id`'s rows come from a live stream, at once when they
+    /// do already, connecting it first (the machine tab's connect button) unless an attempt is
+    /// already running; with `false` when it did not connect within 30 seconds.
+    fn once_remote_machine_live(
+        &mut self,
+        machine_id: String,
+        then: impl FnOnce(&mut Self, bool, &mut gpui::Context<Self>) + 'static,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let machine = MachineId::Remote(machine_id.clone());
+        if self
+            .gx_store
+            .core
+            .presentation()
+            .loaded_live(&machine)
+            .is_some()
+        {
+            then(self, true, cx);
+            return;
+        }
         let connecting = self
             .remote_machine_connect_states
             .get(machine_id.as_str())
@@ -367,7 +462,6 @@ impl GhostexGpuiApp {
         if !connecting {
             self.remote_reconnect_from_sidebar(&machine_id, cx);
         }
-        let machine = MachineId::Remote(machine_id.clone());
         cx.spawn(async move |this, cx| {
             let started = std::time::Instant::now();
             loop {
@@ -384,27 +478,11 @@ impl GhostexGpuiApp {
                     return;
                 };
                 if live {
-                    let _ = this.update(cx, |this, cx| then(this, cx));
+                    let _ = this.update(cx, |this, cx| then(this, true, cx));
                     return;
                 }
                 if started.elapsed() >= Duration::from_secs(30) {
-                    let _ = this.update(cx, |this, cx| {
-                        let label = this
-                            .gx_store
-                            .remote
-                            .tabs()
-                            .iter()
-                            .find(|tab| tab.machine_id == machine_id)
-                            .map_or_else(|| machine_id.clone(), |tab| tab.label.clone());
-                        this.dispatch_gpui_app_modal_toast(
-                            "warning",
-                            &format!("{label} isn't connected"),
-                            &format!(
-                                "This worker runs on {label}. Connect to it from the sidebar, then try again."
-                            ),
-                            cx,
-                        );
-                    });
+                    let _ = this.update(cx, |this, cx| then(this, false, cx));
                     return;
                 }
             }

@@ -222,6 +222,7 @@ impl Render for GhostexGpuiApp {
         self.main_window_handle = Some(gpui::Window::window_handle(window));
         // The side panel's own window follows the project on screen (app/side_panel_window/).
         self.sync_side_panel_window(cx);
+        self.gx_air_show_one_chat(cx);
         self.sync_browser_tab_window(cx);
         self.note_screen_for_crash_report();
         // The Focus Sidebar hotkey's entry ends at once when its sidebar is no longer drawn.
@@ -230,6 +231,8 @@ impl Render for GhostexGpuiApp {
         self.maybe_open_native_mode_intro(cx);
         // After onboarding: the How Ghostex works window (app/onboarding_wrap_up.rs).
         self.maybe_run_onboarding_wrap_up(cx);
+        // "Say hello to Ghostex Flow", once after updating (app/flow_hello.rs).
+        self.maybe_open_flow_hello(window, cx);
         let lane = self.islands_window_name(cx);
         let name = lane.as_deref().unwrap_or(&self.project_name);
         crate::app::workspace_windows::sync_workspace_window_title(window, name, cx);
@@ -271,7 +274,7 @@ impl Render for GhostexGpuiApp {
         Sidebar layout is normal sibling order, never overlays or hit-test rerouting: expanded is sidebar/divider/workspace, and collapsed mode removes sidebar/divider while preserving the saved expanded width.
         */
         self.sidebar_width =
-            clamp_sidebar_width(self.sidebar_chosen_width, self.sidebar_max_width(window));
+            clamp_sidebar_width(self.sidebar_wanted_width(), self.sidebar_max_width(window));
         // Before anything lays out from the sidebar: a window too narrow for it beside an open view
         // leaves it out of this frame (sidebar_dispatch/sidebar_divider.rs).
         self.sync_sidebar_hidden_for_narrow_window(window, cx);
@@ -311,7 +314,7 @@ impl Render for GhostexGpuiApp {
         self.note_sidebar_leaves_column(cx);
         let sidebar_in_column =
             self.sidebar_closes_to_column() && (sidebar_frame.animating || !sidebar_chrome_visible);
-        let rail = self.render_sidebar_rail(window, cx);
+        let rail = (!self.gx_air_on()).then(|| self.render_sidebar_rail(window, cx));
         let card_left_gutter = self.work_area_gutter_now();
         // The card steps around the macOS lights while its edge is left of theirs.
         let card_notch = self.work_area_card_notch();
@@ -329,17 +332,14 @@ impl Render for GhostexGpuiApp {
             .with_islands_keys(root, cx)
             // CDXC:Hotkeys 2026-09-25 DECISION:
             // User: hotkeys go to the Code editor only while it is focused, not whenever it is open. A CEF page keeps AppKit's first responder until something takes it, so clicking the sidebar, a header or the tab strip left Code (or a browser page) receiving every chord. Clicks inside a CEF page never reach GPUI, so a GPUI mouse-down is always a click outside it and hands the keyboard back to the window.
-            .capture_any_mouse_down(cx.listener(|app, _: &MouseDownEvent, window, cx| {
+            .capture_any_mouse_down(cx.listener(|app, _: &MouseDownEvent, _, cx| {
                 crate::app::gx_store::client_presence::note_user_interaction(cx);
                 app.reclaim_gpui_root_for_chrome_input_focus();
-                crate::app::window::popup_dismissal::note_main_window_pointer_press(
-                    gpui::Window::window_handle(window).window_id(),
-                    cx,
-                );
             }))
             .relative()
             .size_full()
             .bg(window_shell_background())
+            .child(crate::app::window::menu_press::watch_main_window_presses())
             .children(art_backdrop)
             .when(
                 self.titlebar_popup_menu.as_ref().is_some_and(|state| {
@@ -451,6 +451,11 @@ impl Render for GhostexGpuiApp {
             // Space holds Talk in a voice call while nothing has the keyboard, and the hold's key coming
             // up ends it (voice_agent/hold_to_talk.rs); both run before any field or terminal sees the key.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.cancel_native_sidebar_drag(event, window, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 let voice = this.voice_agent_space_down(event, window, cx);
                 let islands = !voice && this.islands_key_down(event, window, cx);
                 // A key that walks Flow's islands types nothing.
@@ -674,7 +679,7 @@ impl Render for GhostexGpuiApp {
                     )
                     // The rail, left of the sidebar; it stays when the sidebar hides
                     // (app/sidebar_rail/).
-                    .child(rail)
+                    .children(rail)
                     .when(sidebar_in_column, |this| {
                         this.child(self.render_sidebar_with_column(sidebar_frame, window, cx))
                     })
@@ -831,7 +836,8 @@ impl Render for GhostexGpuiApp {
                                 .pr(margin)
                                 .pb(margin)
                                 .pl(left)
-                                .child(crate::app::element::work_area_frame_card(card)),
+                                .child(crate::app::element::work_area_frame_card(card))
+                                .children(self.render_gx_air_page(window, cx)),
                         )
                         // The tab keeps the rail's colour with a floating panel open too, which steps
                         // around it (CDXC:Titlebar 2026-12-08 on `floating_reveal_lights_tab`).

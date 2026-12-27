@@ -10,8 +10,11 @@ use gpui_component::ElementExt as _;
 use super::jobs_popover_view::{
     self as view, JOBS_POPOVER_WIDTH, JobRow, JobsAction, JobsHandler, JobsModel,
 };
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::window::titlebar_panels::*;
 
 /// The tallest the popover grows before its window stops following it.
 pub(crate) const JOBS_POPOVER_MAX_HEIGHT: f32 = 520.0;

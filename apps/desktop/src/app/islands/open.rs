@@ -20,6 +20,7 @@ use crate::app::model::{
     GpuiSidebarWorkspaceTerminalFocusMessage, TerminalSessionId,
 };
 use crate::app::native_chat::state::{NativeChatView, PendingDraftSend};
+use crate::app::row_open::RowOpen;
 use crate::app::session_chat_surfaces::session_chat_agent_for_icon;
 
 impl GhostexGpuiApp {
@@ -115,6 +116,7 @@ impl GhostexGpuiApp {
         wake: bool,
         cx: &mut Context<Self>,
     ) -> Option<Content> {
+        let asked = self.take_row_open(&session);
         if self.session_popups.containing(&session).is_some() && self.pops_out_now(&session) {
             self.islands_follow_popups(cx);
         }
@@ -140,8 +142,12 @@ impl GhostexGpuiApp {
         let stage = self.islands_stage(cx);
         let content = self.island_opened(session.clone(), kind);
         let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
+        let over = match asked {
+            Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),
+            Some(RowOpen::Beside) | None => Vec::new(),
+        };
         stage.update(cx, |stage, cx| {
-            stage.open_content(content, &row, &order, cx)
+            stage.open_content(content, &row, &order, &over, cx)
         });
         if wake && kind == ContentKind::Terminal {
             self.ensure_island_terminal(content.id, cx);
@@ -153,6 +159,30 @@ impl GhostexGpuiApp {
             self.islands_focus_moved(cx);
         }
         Some(content)
+    }
+
+    /// The chats open in the strips, the one used last first: what a click in the sidebar opens a
+    /// session in the place of. An agent's session is one in its terminal too; it goes on running
+    /// like any chat that is closed here. A plain terminal is none: closing it would end it.
+    fn islands_chats_by_use(&self, cx: &gpui::App) -> Vec<ContentId> {
+        let Some(stage) = self.islands.stage.as_ref() else {
+            return Vec::new();
+        };
+        let lanes = &stage.read(cx).scene.lanes;
+        let is_chat = |content: &Content| match content.kind {
+            ContentKind::Chat => true,
+            ContentKind::Terminal => self.island_agent_icon(shell_id(content.id)).is_some(),
+            ContentKind::Page | ContentKind::View => false,
+        };
+        let mut chats: Vec<_> = lanes.contents().filter(is_chat).map(|c| c.id).collect();
+        // After a start nothing was used yet, and each strip stands at the island it was left at.
+        let left_at = lanes.contents_in_front();
+        let used = &self.islands.by_use;
+        chats.sort_by_key(|id| {
+            let last = used.iter().position(|used| used == id);
+            (std::cmp::Reverse(last), !left_at.contains(id))
+        });
+        chats
     }
 
     /// Opens a Claude cloud session that runs on claude.ai: its page, signed in as its account
@@ -181,6 +211,7 @@ impl GhostexGpuiApp {
     pub(super) fn island_opened(&mut self, session: SessionKey, kind: ContentKind) -> Content {
         let listed = self.gx_store.core.presentation().session(&session);
         let listed = listed.is_some();
+        self.take_back_finishing(&session);
         self.islands.contents.opened(session, kind, listed)
     }
 
@@ -356,10 +387,10 @@ impl GhostexGpuiApp {
 
     /// The island whose live chat is `view`.
     pub(crate) fn island_of_chat(&self, view: &Entity<NativeChatView>) -> Option<ContentId> {
-        self.islands
-            .chats
-            .iter()
-            .find_map(|(id, chat)| (chat.view() == view).then_some(*id))
+        let chats = self.islands.chats.iter().map(|(id, chat)| (*id, chat));
+        chats
+            .chain(self.islands.finishing.iter())
+            .find_map(|(id, chat)| (chat.view() == view).then_some(id))
     }
 
     /// A draft moved to another project or computer as it was sent: the same island goes on as the
@@ -372,17 +403,23 @@ impl GhostexGpuiApp {
         session: SessionKey,
         cx: &mut Context<Self>,
     ) {
+        if self.island_is_finishing(shell_id(island)) {
+            self.finishing_draft_moved(island, view, send, session, cx);
+            return;
+        }
         let chat = self.island_opened(session.clone(), ContentKind::Chat);
         let shell_session_id = shell_id(chat.id);
         let config = self.island_chat_config(&session, shell_session_id, cx);
         view.update(cx, |view, cx| {
-            let action = send.pending_worktree_action;
-            view.rebind_moved_session(config, action, Some(send.submission), cx);
+            view.rebind_moved_session(config, Some(send.submission), cx);
         });
         self.islands.chats.remove(&island);
+        self.islands.finishing.take(island);
         self.host_island_chat(chat.id, &session, view, cx);
         self.refresh_session_chat_runtime_endpoints(false, cx);
         self.island_is_now(island, chat, session, cx);
+        // It belongs to the strip of its new project, and the view goes along.
+        self.islands_follow_lanes(cx);
     }
 
     /// The session of an island is `session` now, in another project or on another computer. The
@@ -411,6 +448,29 @@ impl GhostexGpuiApp {
         self.island_is_now(island, now, session, cx);
         // It belongs to the strip of its new project, and the view goes along.
         self.islands_follow_lanes(cx);
+    }
+
+    /// The first message of the draft in this island made a worktree: the island goes on as the
+    /// session there. The one who asks opens that session right after, which goes to it.
+    ///
+    /// CDXC:Worktrees 2026-12-26 WHY: opened as any other session it came in as a second pane while
+    /// the draft's closed, and the message the user had just sent slid away and came back.
+    /// Returns `false` when that chat is out of sight by now, and nothing is to be opened.
+    pub(crate) fn islands_go_on_in_place(
+        &mut self,
+        draft: TerminalSessionId,
+        row_id: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.islands_on() && self.island_is_finishing(draft) {
+            return false;
+        }
+        let island = content_id(draft).filter(|id| self.island_content(*id, cx).is_some());
+        let session = SessionKey::parse_sidebar_session_id(row_id);
+        if let (true, Some(island), Some(session)) = (self.islands_on(), island, session) {
+            self.islands_go_on_as(island, session, cx);
+        }
+        true
     }
 
     fn island_is_now(

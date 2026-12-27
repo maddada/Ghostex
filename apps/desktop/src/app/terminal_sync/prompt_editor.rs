@@ -6,10 +6,25 @@ use std::{fs, path::PathBuf};
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::editor_daemon::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::terminal_links::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::toast::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     /// Routes Stash Prompt to the input surface the user can currently see.

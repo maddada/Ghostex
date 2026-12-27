@@ -241,6 +241,9 @@ pub(crate) fn log_answer_submitted(
     kind: &str,
     mut details: Map<String, Value>,
 ) {
+    if origin.sender == "phone" {
+        crate::achievements::note(state, "on-the-go");
+    }
     details.insert("kind".to_string(), json!(kind));
     details.insert("sender".to_string(), json!(origin.sender));
     details.insert("surface".to_string(), json!(origin.surface));

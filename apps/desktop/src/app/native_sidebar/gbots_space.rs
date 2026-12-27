@@ -218,6 +218,27 @@ fn row_tooltip(look: &GbotLook) -> String {
     lines.join("\n")
 }
 
+/// How many chats fold under a GBot's row, a coordinator with its workers as one
+/// (CDXC:Sidebar 2026-12-27 in gx-core sidebar_view/own_rows.rs). The main chat is the row itself,
+/// so what sits right under it counts, as under a lane's Threads heading.
+fn other_chat_count(group: &NativeSidebarGroup) -> usize {
+    let main = main_session(group).map(|main| &main.session_id);
+    let mut own_depth = 0.0;
+    group
+        .sessions
+        .iter()
+        .filter(|session| {
+            let depth = super::threads::thread_depth(session);
+            if depth == 0.0 {
+                let is_main = Some(&session.session_id) == main;
+                own_depth = if is_main { 1.0 } else { 0.0 };
+                return !is_main;
+            }
+            depth == own_depth
+        })
+        .count()
+}
+
 impl GhostexGpuiApp {
     /// The whole GBots space, drawn in place of the projects while the rail's GBots button is on.
     pub(crate) fn render_native_gbots_space(
@@ -412,10 +433,7 @@ impl GhostexGpuiApp {
         let menu = super::gbots_rows::gbot_menu(&look, &machine_id);
         let main = main_session(group).cloned();
         let selected = main.as_ref().is_some_and(|main| main.is_focused);
-        let others = group
-            .sessions
-            .len()
-            .saturating_sub(usize::from(main.is_some()));
+        let others = other_chat_count(group);
         let count = |key: &str| group.summary[key].as_u64().unwrap_or_default();
         let unread = count("attentionCount");
         let waiting = count("questionCount") + count("approvalCount") > 0;
@@ -456,7 +474,7 @@ impl GhostexGpuiApp {
                             svg()
                                 .flex_shrink_0()
                                 .size(px(12.0 * scale))
-                                .path("titlebar/coordinator-crown.svg")
+                                .path("titlebar/crown-filled.svg")
                                 .text_color(appearance.muted),
                         )
                     }),
@@ -612,6 +630,7 @@ impl GhostexGpuiApp {
         session_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.note_row_click(session_id, false);
         self.dispatch_native_sidebar_ui(
             json!({ "type": "selectSession", "sessionId": session_id, "mode": "focus" }),
             cx,

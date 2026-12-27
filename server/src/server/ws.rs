@@ -99,6 +99,7 @@ pub(crate) async fn handle_events(
     let asks = |key: &str| query_value(&uri, key).as_deref() == Some("1");
     let list_shape = super::sessions_list_stream::SummaryShape {
         icon_refs: asks("iconRefs"),
+        chosen_icon_refs: asks("chosenIconRefs"),
         recent_preview: asks("recentPreview"),
         flow_lanes: asks("flowLanes"),
     };
@@ -315,6 +316,7 @@ pub(crate) async fn handle_event_socket_scoped(
         list_shape,
         sign_in_link,
     } = options;
+    let guest = only.is_some();
     let (mut socket_sender, mut socket_receiver) = socket.split();
     let (outbound_tx, mut outbound_rx) = state.event_hub.client_channel();
     let mut broadcast_rx = state.event_hub.subscribe();
@@ -361,9 +363,9 @@ pub(crate) async fn handle_event_socket_scoped(
     Direct client events (including the subscription snapshot) and hub
     broadcasts must enter one FIFO before socket delivery. A separate unbiased
     select over two ready receivers can send revision R+1 before an already
-    queued snapshot R. Forward broadcasts into the client queue instead; the
-    snapshot enqueue is sequenced with presentation producers below, so a
-    later revision cannot enter this queue first.
+    queued snapshot R. Forward broadcasts into the client queue instead; while
+    a snapshot is built they wait in `forward_broadcast`, so a later revision
+    cannot enter this queue first.
     */
     let broadcast_outbound_tx = outbound_tx.clone();
     let broadcast_filter = chat_filter.clone();
@@ -389,7 +391,7 @@ pub(crate) async fn handle_event_socket_scoped(
             } else {
                 event
             };
-            broadcast_outbound_tx.try_send(event).is_ok()
+            broadcast_outbound_tx.forward_broadcast(event).is_ok()
         };
         loop {
             let received = tokio::select! {
@@ -490,6 +492,11 @@ pub(crate) async fn handle_event_socket_scoped(
                 event
             } else {
                 crate::session_chat_agent_sign_in::frame_without_link(event)
+            };
+            let event = if guest {
+                crate::owner_asks::frame_for_guest(crate::secret_requests::frame_for_guest(event))
+            } else {
+                event
             };
             let event = chat_frames.pass(event);
             let sent = match deflater.as_mut() {
@@ -900,9 +907,8 @@ pub(crate) fn send_presentation_snapshot_for_subscription(
     full-snapshot path unchanged: no `lastRevision`, a malformed one, a client
     that is behind (it missed deltas), and a client that is somehow ahead.
 
-    The revision is read while holding the producer sequencer, for the same
-    reason the snapshot below is built while holding it: once this "you are
-    current at R" acknowledgement is in the client's FIFO, producers may
+    The revision is read while holding the producer sequencer: once this "you
+    are current at R" acknowledgement is in the client's FIFO, producers may
     publish R+1 into that same FIFO, never ahead of it.
     */
     if let Some(last_revision) = parsed
@@ -943,25 +949,38 @@ pub(crate) fn send_presentation_snapshot_for_subscription(
         socket_icon_refs || parsed.get("iconRefs").and_then(Value::as_bool) == Some(true);
     let client_id = parsed.get("clientId").and_then(Value::as_str);
     /*
-    Own the producer sequencer at this delivery boundary and answer from the in-memory revision
-    cache (or build once if cold) instead of blocking subscribe on sidecar/zmx repair passes.
-    Once snapshot R enters the client's FIFO, any row changed by the async post-subscribe repair
-    publishes an ordered R+1 delta into the same FIFO.
+    Answer from the in-memory revision cache (or build once if cold) instead of blocking subscribe
+    on sidecar/zmx repair passes. This client's revisioned events wait from before the revision is
+    read until the snapshot is queued (CDXC:StateSync on `hold_revisions`). Once snapshot R enters
+    the client's FIFO, any row changed by the async post-subscribe repair publishes an ordered R+1
+    delta into the same FIFO.
     */
-    let sent = {
-        let Ok(_event_sequence) = lock_presentation_event_sequence(state) else {
-            return true;
-        };
-        let Ok(cached) = read_or_build_cached_full_presentation_snapshot_locked(
-            state,
-            &db,
-            &state.metadata.server_id,
-        ) else {
-            return true;
-        };
-        let event = cached.ws_event(&state.metadata.server_id, client_id, use_icon_refs);
-        outbound_tx.try_send(event).is_ok()
+    let server_id = state.metadata.server_id.as_str();
+    let hold = outbound_tx.hold_revisions();
+    let Ok(mut cached) = read_cached_full_presentation_snapshot_in_sequence(state, &db, server_id)
+    else {
+        return true;
     };
+    let mut event_sequence = None;
+    if !hold.fits_after(cached.revision()) {
+        // More changed during the build than the client's queue can take, and disconnecting it
+        // would only repeat that. Nothing can change while the sequencer is held, so this list is
+        // the newest one, and stays so until it is queued below.
+        let Ok(sequence) = lock_presentation_event_sequence(state) else {
+            return true;
+        };
+        event_sequence = Some(sequence);
+        let Ok(newest) = read_cached_full_presentation_snapshot_in_sequence(state, &db, server_id)
+        else {
+            return true;
+        };
+        cached = newest;
+    }
+    let sent = hold.deliver(
+        cached.ws_event(server_id, client_id, use_icon_refs),
+        cached.revision(),
+    );
+    drop(event_sequence);
     drop(db);
     if sent {
         spawn_post_subscribe_repair(state);
@@ -995,6 +1014,13 @@ fn spawn_post_subscribe_repair(state: &AppState) {
             return;
         };
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let clean_before = (db.is_autocommit() && crate::domain::sessions_active_writers() == 0)
+            .then(|| {
+                crate::presentation::read_presentation_revision(&db)
+                    .ok()
+                    .map(|rev| (crate::domain::sessions_write_generation(), rev))
+            })
+            .flatten();
         let Ok(sessions) = repository.list_presentation_sessions() else {
             return;
         };
@@ -1004,6 +1030,7 @@ fn spawn_post_subscribe_repair(state: &AppState) {
             &repository,
             &sessions,
             "presentation-subscribe",
+            clean_before,
         );
     });
 }

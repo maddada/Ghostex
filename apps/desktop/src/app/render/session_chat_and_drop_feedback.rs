@@ -18,11 +18,17 @@ use gpui::relative;
 use gpui_component::v_flex;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::indicator_animation::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::native_sidebar::drag::SidebarDrag;
 use crate::app::window::native_modal_kit::{NoticeAction, NoticeCard, bind_press};
-use crate::*;
 
 impl GhostexGpuiApp {
     /// CDXC:SessionChat 2026-09-21 WHY:

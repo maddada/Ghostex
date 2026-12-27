@@ -107,6 +107,7 @@ fn rpc_method_name(wire: &str) -> &'static str {
         ChatRpcMethod::ExportVisualPage => "exportVisualPage",
         ChatRpcMethod::WithdrawVisualPage => "withdrawVisualPage",
         ChatRpcMethod::UndoWithdrawVisualPage => "undoWithdrawVisualPage",
+        ChatRpcMethod::TakeBackVisualPageAnswers => "takeBackVisualPageAnswers",
         ChatRpcMethod::RequestVisualPageChanges => "requestVisualPageChanges",
         ChatRpcMethod::SendSessionChatMessage => "sendSessionChatMessage",
         ChatRpcMethod::InterruptSessionChat => "interruptSessionChat",

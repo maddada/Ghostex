@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 
 const ENDPOINT: &str = "/api/updates";
 const RPC_TIMEOUT: Duration = Duration::from_secs(90);

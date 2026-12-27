@@ -16,7 +16,7 @@
 use std::collections::BTreeSet;
 
 use crate::core::Core;
-use crate::keys::ProjectKey;
+use crate::keys::{ProjectKey, SessionKey};
 
 use super::home_space::HOME_SPACE_ID;
 use super::inputs::SidebarInputs;
@@ -108,7 +108,21 @@ fn row_is_inactive(row: &super::view::SessionRow) -> bool {
         && row.activity != "attention"
         && !row.has_question()
         && !row.awaiting_approval
+        && !row.wait_snoozed
         && !row.has_background_work
+}
+
+/// `sidebar_actions::has_busy_threads` of the session a drawn row shows.
+fn has_busy_threads(core: &Core, sidebar_session_id: &str) -> bool {
+    let Some(key) = SessionKey::parse_sidebar_session_id(sidebar_session_id) else {
+        return false;
+    };
+    let Some(loaded) = core.presentation().loaded_live(&key.machine) else {
+        return false;
+    };
+    let mut rows = loaded.server_sessions();
+    rows.find(|row| row.project_id == key.project_id && row.session_id == key.session_id)
+        .is_some_and(|row| crate::sidebar_actions::has_busy_threads(core, &key.machine, row))
 }
 
 /// The plans for `space_id` on the selected machine, or `None` when Spaces are off, the machine
@@ -166,7 +180,10 @@ pub fn plan_space_sleep(
             if in_space.insert(row.sidebar_session_id.as_str()) {
                 plans.space.session_ids.push(row.sidebar_session_id.clone());
             }
-            if row_is_inactive(row) && inactive_seen.insert(row.sidebar_session_id.as_str()) {
+            if row_is_inactive(row)
+                && !has_busy_threads(core, &row.sidebar_session_id)
+                && inactive_seen.insert(row.sidebar_session_id.as_str())
+            {
                 plans
                     .inactive
                     .session_ids

@@ -5,6 +5,7 @@
 //! Nothing here runs while the Project sidebar is selected: the lanes are dropped and the renderer
 //! draws the classic list it always did. The web build compiles this file too.
 
+use crate::app::native_sidebar::project_tile::ProjectMark;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -19,7 +20,7 @@ use ghostex_gx_core::unified_sidebar::{
 use ghostex_gx_core::{
     ChangeSummary, Core, HoverAction, LOCAL_MACHINE_ID, MachineId, MenuHost, MenuItem, ProjectKey,
     RowNesting, SessionKey, SidebarInputs, SidebarMenus, SidebarViewModel,
-    unified_delete_worktree_menu, without_project_rename,
+    unified_delete_worktree_menu,
 };
 use serde_json::Value;
 
@@ -207,8 +208,8 @@ pub(crate) struct UnifiedSidebarHost {
     /// Every repository the list knows, including what the filter and search keep off screen, for
     /// a drag to keep their places.
     all_repos: Vec<UnifiedFilterOption>,
-    /// Each repository's icon as last seen, for a chip whose sessions the filter has all hidden.
-    repo_icons: HashMap<String, Arc<gpui::Image>>,
+    /// Each repository's icon as last seen, for a chip whose projects have all left the list.
+    repo_icons: HashMap<String, ProjectMark>,
     /// The group the picker's launch goes to, set from the picker's pick as it launches.
     pub(crate) picker_target: Option<String>,
     /// A draft moving to another project, taken by the launch it asked for.
@@ -513,8 +514,6 @@ impl UnifiedSidebarHost {
             let inputs = unified_lane_menu_inputs(&lane.inputs);
             let menus = SidebarMenus::new(core, lane.model.view(), &inputs, menu_host, now_ms);
             let mut menu = menus.project_menu(group);
-            // A row here is named by its repository, not the project's name.
-            without_project_rename(&mut menu);
             // A worktree's own menu already ends with its Delete Worktree.
             if group
                 .core
@@ -660,6 +659,29 @@ impl UnifiedSidebarHost {
         })
     }
 
+    /// Every computer's projects with all their chats, for Gx Air's sidebar (app/gx_air/).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn machine_groups(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &ghostex_gx_core::GroupCore,
+            Vec<&ghostex_gx_core::SessionRow>,
+        ),
+    > {
+        self.lanes
+            .values()
+            .flat_map(|lane| lane.model.built_groups())
+    }
+
+    /// The menu of a project as its own computer's list has it.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn machine_group_menu(&self, group_id: &str) -> Option<Arc<Value>> {
+        self.lanes
+            .values()
+            .find_map(|lane| Some(lane.cached_groups.get(group_id)?.menu.clone()))
+    }
+
     /// Brings every machine's list up to date with `changes` and builds the Unified list.
     #[allow(clippy::too_many_arguments)]
     fn update(
@@ -756,31 +778,26 @@ impl UnifiedSidebarHost {
         }
         self.all_repos.clone_from(&view.options.repos);
         let repo_menu_groups = repo_menu_groups(&view.options.repos, &self.lanes);
-        // One icon per repository: the first of its projects, on any machine, that has one.
-        let mut icons: HashMap<String, Arc<gpui::Image>> = HashMap::new();
-        for row in view
-            .drafts
+        // One icon per repository, from the project gx-core picks for it (unified_sidebar/repo_icon.rs).
+        let icons: HashMap<String, ProjectMark> = view
+            .repo_icons
             .iter()
-            .chain(&view.pinned)
-            .chain(&view.active)
-            .chain(&view.working)
-            .chain(&view.snoozed)
-            .chain(&view.parked)
-        {
-            if icons.contains_key(&row.repo.key) {
-                continue;
-            }
-            let icon = self
-                .lanes
-                .get(&row.machine)
-                .and_then(|lane| lane.cached_groups.get(&row.group.core.group_id))
-                .and_then(|group| project_icon(group.project_context.as_ref()));
-            if let Some(icon) = icon {
-                icons.insert(row.repo.key.clone(), icon);
-            }
+            .filter_map(|(key, (machine, group_id))| {
+                let group = self.lanes.get(machine)?.cached_groups.get(group_id)?;
+                let mut icon = ProjectMark::of_context(group.project_context.as_ref())?;
+                if let ProjectMark::Tile(tile) = &mut icon {
+                    // The project's own letter, not the first one of the repository's name.
+                    tile.letter = Some(tile.letter_for(&group.title));
+                }
+                Some((key.clone(), icon))
+            })
+            .collect();
+        for repo in &view.options.repos {
+            match icons.get(&repo.key) {
+                Some(icon) => self.repo_icons.insert(repo.key.clone(), icon.clone()),
+                None => self.repo_icons.remove(&repo.key),
+            };
         }
-        self.repo_icons
-            .extend(icons.iter().map(|(key, icon)| (key.clone(), icon.clone())));
         let repo_icons = filter
             .repos
             .iter()
@@ -1336,7 +1353,8 @@ impl GhostexGpuiApp {
         self.gx_store.unified_sidebar.moved = false;
         #[cfg(not(ghostex_web))]
         {
-            self.gx_store.unified_sidebar.keeps_out_of_reach = self.islands_on();
+            self.gx_store.unified_sidebar.keeps_out_of_reach =
+                self.islands_on() || self.gx_air_on();
         }
         self.gx_store_rebuild_unified_sidebar(changes, cx);
         #[cfg(not(ghostex_web))]
@@ -1344,15 +1362,21 @@ impl GhostexGpuiApp {
             self.gx_store_read_machine_lists(changes);
             let moved = self.gx_store.unified_sidebar.moved;
             self.gx_store_flow_strips_changed(moved, changes, cx);
+            self.gx_air_list_changed(cx);
         }
     }
 
-    /// Brings the lists of the computers up to date for Ghostex Flow while the Unified sidebar,
+    /// Brings the lists of the computers up to date for Ghostex Flow and Gx Air while the Unified sidebar,
     /// which does that itself, is not the one selected.
     #[cfg(not(ghostex_web))]
     fn gx_store_read_machine_lists(&mut self, changes: &ChangeSummary) {
         let settings = &self.gx_store.sidebar_list.last_inputs.settings;
-        if !self.islands_on() || settings.unified_sidebar {
+        if settings.unified_sidebar {
+            return;
+        }
+        if !(self.islands_on() || self.gx_air_on()) {
+            // Nobody reads them now, so they would miss what changes until somebody does again.
+            self.gx_store.unified_sidebar.lanes.clear();
             return;
         }
         let Some(hud) = self.gx_store_sidebar_hud() else {
@@ -1969,17 +1993,4 @@ fn repo_menu_groups(
             Some((repo.key.clone(), group.group_id.clone()))
         })
         .collect()
-}
-
-/// The project's own icon, as its Project sidebar header draws it: the one set for it, else the
-/// one found in its folder.
-fn project_icon(project_context: Option<&Value>) -> Option<Arc<gpui::Image>> {
-    project_context
-        .and_then(|project| {
-            project
-                .get("iconDataUrl")
-                .or_else(|| project.get("discoveredIconDataUrl"))
-        })
-        .and_then(Value::as_str)
-        .and_then(crate::app::native_sidebar::images::sidebar_image)
 }

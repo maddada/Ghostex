@@ -797,8 +797,9 @@ mod tests {
         );
         let projects = summary["projects"].as_array().unwrap();
         assert_eq!(projects.len(), 2);
-        assert_eq!(projects[0]["projectId"], "P1");
-        assert_eq!(projects[1]["projectId"], "PC");
+        // By name, as the computer's sidebar lists them.
+        assert_eq!(projects[0]["projectId"], "PC");
+        assert_eq!(projects[1]["projectId"], "P1");
         assert_eq!(summary["recentProjects"][0]["projectId"], "PR");
         assert!(summary["sessions"].as_array().unwrap().is_empty());
     }

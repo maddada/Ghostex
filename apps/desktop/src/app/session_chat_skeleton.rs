@@ -1,5 +1,6 @@
+use crate::app::core::*;
 use crate::app::native_chat::appearance::ChatAppearance;
-use crate::*;
+use crate::prelude::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div, px,

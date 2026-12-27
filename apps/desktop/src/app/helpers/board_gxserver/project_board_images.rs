@@ -12,8 +12,9 @@ use std::{
 
 use gpui::ImageFormat;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 pub(crate) fn project_board_image_path_from_reference(value: &str) -> Option<PathBuf> {
     let trimmed = value.trim();

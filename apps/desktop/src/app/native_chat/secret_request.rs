@@ -1,6 +1,6 @@
-//! The private secret request cards above the composer (`secretRequests` in the chat core's
-//! document, `extras/secret_requests.rs`): an agent's `ghostex secret request`, answered in a
-//! masked field this view owns.
+//! The private secret request cards (`secretRequests` in the chat core's document,
+//! `extras/secret_requests.rs`): an agent's `ghostex secret request`, answered in a masked field this
+//! view owns. Its row in the Inbox's Pings opens the card floating over the app.
 //!
 //! CDXC:Secrets 2026-11-02 WHY:
 //! The typed value stays in the view's own masked `InputState` until Save, then crosses once in the `answerSecretRequest` action; it is never echoed through the core's document or the composer draft the way the question cards' text boxes are, and the field is dropped as soon as its card closes.
@@ -30,7 +30,8 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub(super) struct SecretRequestInputs {
     name: Option<Entity<InputState>>,
-    pending_paste: Option<String>,
+    /// A pasted key on its way into a card that is still opening, with the card's id.
+    pending_paste: Option<(String, String)>,
     pasted_into: Option<String>,
     fields: HashMap<String, (Entity<InputState>, Subscription)>,
     /// The user clicked into the chat box while a card was open, and it still has the keyboard:
@@ -42,11 +43,21 @@ pub(super) struct SecretRequestInputs {
     /// since when it is inactive.
     window_activation: Option<Subscription>,
     inactive_since: Option<web_time::Instant>,
+    /// Who has the keyboard while a card is open over the chat, and the first look at each key
+    /// (secret_keyboard.rs).
+    pub(super) keyboard: super::secret_keyboard::PrivateFieldKeyboard,
+    pub(super) key_watch: Option<Subscription>,
     /// The last press on the chat box, kept after `composer_pressed_at` is spent: a window that
     /// becomes active through a click on the chat box is the user choosing it.
     last_composer_press: Option<web_time::Instant>,
     /// Where each open card's Keep button was drawn, for its menu.
     keep_triggers: HashMap<String, Rc<Cell<Bounds<Pixels>>>>,
+    /// The open cards the Inbox draws at this draw (`prepare_secret_requests`): the others stand
+    /// between it and the chat box.
+    in_inbox: Vec<String>,
+    /// The open cards on screen at this draw. Only these ever have the keyboard: the field of a
+    /// closed one keeps what was typed until its card is opened again.
+    on_screen: Vec<String>,
 }
 
 /// The chat menu trigger of every card's Keep button: one chat menu shows at a time.
@@ -97,30 +108,33 @@ impl NativeChatView {
         {
             return false;
         }
-        if let Some(id) = self.snapshot["secretRequests"]
+        let typed = |id: &str| {
+            (self.secret_request_inputs.fields.get(id))
+                .is_some_and(|(field, _)| !field.read(cx).value().is_empty())
+        };
+        let id = self.snapshot["secretRequests"]
             .as_array()
-            .and_then(|rows| {
-                rows.iter().find(|row| {
-                    row["open"] == true
-                        && row["busy"] != true
-                        && self
-                            .secret_request_inputs
-                            .fields
-                            .get(row["id"].as_str().unwrap_or_default())
-                            .is_some_and(|(field, _)| {
-                                // A second paste updates the same private offer.
-                                row["attachment"] == true || field.read(cx).value().is_empty()
-                            })
-                })
-            })
-            .map(|row| text(row, "id"))
-        {
-            let field = self.secret_request_inputs.fields[&id].0.clone();
-            field.update(cx, |field, cx| {
-                field.set_masked(true, window, cx);
-                field.set_value(value.to_string(), window, cx)
-            });
-            self.secret_request_inputs.pasted_into = Some(id);
+            .into_iter()
+            .flatten()
+            .filter(|row| row["open"] == true && row["busy"] != true)
+            // A second paste updates the same private offer.
+            .find(|row| row["attachment"] == true || !typed(&text(row, "id")))
+            .map(|row| text(row, "id"));
+        if let Some(id) = id {
+            if self.secret_request_inputs.on_screen.contains(&id)
+                && let Some((field, _)) = self.secret_request_inputs.fields.get(&id)
+            {
+                field.clone().update(cx, |field, cx| {
+                    field.set_masked(true, window, cx);
+                    field.set_value(value.to_string(), window, cx)
+                });
+                self.secret_request_inputs.pasted_into = Some(id);
+            } else {
+                // Its card opens with the key in it (`prepare_secret_requests`).
+                let row = ghostex_gx_chat_core::extras::secret_requests::ROW_KEY.to_string() + &id;
+                self.secret_request_inputs.pending_paste = Some((id, value.to_owned()));
+                self.open_dock_ask_modal_cx(&row, cx);
+            }
             cx.notify();
         } else if !self
             .secret_request_inputs
@@ -128,7 +142,8 @@ impl NativeChatView {
             .contains_key("composer-secret")
         {
             self.secret_request_inputs.composer_chosen = true;
-            self.secret_request_inputs.pending_paste = Some(value.to_owned());
+            self.secret_request_inputs.pending_paste =
+                Some(("composer-secret".to_owned(), value.to_owned()));
             self.invoke(
                 json!({"type":"answerSecretRequest","requestId":"composer-secret","open":true}),
                 cx,
@@ -165,7 +180,8 @@ impl NativeChatView {
             if forwarded && !composer.read(cx).value().is_empty() {
                 self.secret_request_inputs.composer_chosen = true;
             } else {
-                input.update(cx, |input, cx| input.focus(window, cx));
+                let field = input.read(cx).focus_handle(cx);
+                self.focus_private_field(field, window, cx);
             }
         }
         let request_id = id.to_string();
@@ -184,21 +200,30 @@ impl NativeChatView {
         input
     }
 
-    /// Whether a secret request card of this chat is open (unanswered).
+    /// Whether a secret request of this chat is open (unanswered) and its card is on screen.
     pub(super) fn secret_request_open(&self) -> bool {
+        self.open_secret_field().is_some()
+    }
+
+    /// Whether a secret request of this chat waits, its card on screen or not.
+    pub(super) fn secret_request_waits(&self) -> bool {
         self.snapshot["secretRequests"]
             .as_array()
             .is_some_and(|cards| cards.iter().any(|card| card["open"] == true))
     }
 
-    /// The masked field of the oldest open card, once it has been drawn: where the chat box's
-    /// keyboard goes while a card is open.
+    /// The masked field of the oldest open card on screen, once it has been drawn: where the chat
+    /// box's keyboard goes while a card is open.
     pub(super) fn open_secret_field(&self) -> Option<Entity<InputState>> {
         self.snapshot["secretRequests"]
             .as_array()?
             .iter()
             .filter(|card| card["open"] == true)
-            .find_map(|card| self.secret_request_inputs.fields.get(card["id"].as_str()?))
+            .filter_map(|card| card["id"].as_str())
+            .filter(|id| {
+                (self.secret_request_inputs.on_screen.iter()).any(|shown| shown.as_str() == *id)
+            })
+            .find_map(|id| self.secret_request_inputs.fields.get(id))
             .map(|(input, _)| input.clone())
     }
 
@@ -249,7 +274,8 @@ impl NativeChatView {
             .as_ref()
             .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window));
         if composer_focused && let Some(secret) = self.open_secret_field() {
-            secret.update(cx, |secret, cx| secret.focus(window, cx));
+            let field = secret.read(cx).focus_handle(cx);
+            self.focus_private_field(field, window, cx);
         }
         cx.notify();
     }
@@ -265,8 +291,10 @@ impl NativeChatView {
         self.secret_request_inputs.composer_chosen = false;
         self.secret_request_inputs.composer_pressed_at = None;
         self.secret_request_inputs.inactive_since = None;
+        self.watch_keys_for_secret_cards(cx);
         self.secret_request_inputs.window_activation =
             Some(cx.observe_window_activation(window, |this, window, cx| {
+                this.settle_private_field(window, cx);
                 if !window.is_window_active() {
                     this.secret_request_inputs.inactive_since = Some(web_time::Instant::now());
                     return;
@@ -347,9 +375,7 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.chat_menu_toggled_shut(KEEP_MENU_TRIGGER, cx) {
-            return;
-        }
+        self.menu_toggle.arm(KEEP_MENU_TRIGGER);
         self.menu_side = Some(super::option_menu::MenuSide::Left);
         self.show_chat_menu(rows, trigger, KEEP_MENU_WIDTH, window, cx);
     }
@@ -361,13 +387,21 @@ impl NativeChatView {
         );
     }
 
-    /// Every secret request card of this session, oldest first, or `None` when there is none.
-    pub(super) fn render_secret_requests(
+    /// The cards' fields for this draw, made before anything draws a card. `inbox_shown` is false
+    /// where the Inbox is not drawn at all (a maximized chat box, a question in the box's place):
+    /// every card stands above the chat box then, so none is ever open without being on screen.
+    ///
+    /// CDXC:Secrets 2026-12-26 WHY:
+    /// A request in the Inbox is one row, and its field is on the floating card that row opens. The
+    /// field is made when the card first shows and lives as long as the request, so what was typed
+    /// is there when the card is opened again; closed, it never has the keyboard, or keys would go
+    /// into a field nobody sees.
+    pub(super) fn prepare_secret_requests(
         &mut self,
-        p: &ChatAppearance,
+        inbox_shown: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) {
         let cards = self.snapshot["secretRequests"]
             .as_array()
             .cloned()
@@ -395,27 +429,160 @@ impl NativeChatView {
         {
             self.secret_request_inputs.pasted_into = None;
         }
-        if open.is_empty() {
+        if (self.secret_request_inputs.pending_paste.as_ref())
+            .is_some_and(|(id, _)| id != "composer-secret" && !open.contains(id))
+        {
+            self.secret_request_inputs.pending_paste = None;
+        }
+        let requests = |rows: &[Value]| -> Vec<String> {
+            rows.iter()
+                .filter(|row| row["kind"] == "secret")
+                .map(|row| text(row, "requestId"))
+                .collect()
+        };
+        self.secret_request_inputs.in_inbox = if inbox_shown {
+            // A snoozed one waits in the Inbox too, under Snoozed.
+            ["rows", "snoozed"]
+                .iter()
+                .filter_map(|list| self.snapshot["workDock"][*list].as_array())
+                .flat_map(|rows| requests(rows))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let floating = requests(std::slice::from_ref(&self.inbox_catch_up()["ask"]["row"]));
+        self.secret_request_inputs.on_screen = open
+            .iter()
+            .filter(|id| floating.contains(id) || !self.secret_request_inputs.in_inbox.contains(id))
+            .cloned()
+            .collect();
+        if self.secret_request_inputs.on_screen.is_empty() {
             self.secret_request_inputs.composer_chosen = false;
         }
-        if cards.is_empty() {
-            return None;
+        for card in cards.iter().filter(|card| card["open"] == true) {
+            let id = text(card, "id");
+            if !self.secret_request_inputs.on_screen.contains(&id) {
+                continue;
+            }
+            let forwarded = card["fromThread"].is_object();
+            let input =
+                self.secret_request_field(&id, text(card, "placeholder"), forwarded, window, cx);
+            self.secret_request_inputs
+                .keep_triggers
+                .entry(id.clone())
+                .or_default();
+            if let Some((_, value)) =
+                (self.secret_request_inputs.pending_paste).take_if(|(target, _)| *target == id)
+            {
+                input.update(cx, |field, cx| {
+                    field.set_masked(true, window, cx);
+                    field.set_value(value, window, cx)
+                });
+                self.secret_request_inputs.pasted_into = Some(id);
+            }
+            if card["attachment"] == true {
+                self.secret_request_inputs.name.get_or_insert_with(|| {
+                    cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. API_TOKEN"))
+                });
+            }
         }
-        let s = p.scale;
-        let mut column = div().flex().flex_col().gap(px(8.0 * s)).w_full();
-        for card in &cards {
-            column = column.child(self.secret_request_card(card, p, window, cx));
-        }
-        Some(column.into_any_element())
     }
 
-    fn secret_request_card(
+    pub(super) fn secret_field_of(&self, id: &str) -> Option<&Entity<InputState>> {
+        (self.secret_request_inputs.fields.get(id)).map(|(field, _)| field)
+    }
+
+    /// Gives the keyboard to the private field of the request `id`, whose card just came up in
+    /// Catch up or on its own (inbox_catch_up/keys.rs). Whether it has one.
+    pub(super) fn focus_secret_card(
         &mut self,
-        card: &Value,
-        p: &ChatAppearance,
+        id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> bool {
+        let Some(field) = self.secret_field_of(id) else {
+            return false;
+        };
+        let field = field.read(cx).focus_handle(cx);
+        self.secret_request_inputs.composer_chosen = false;
+        self.focus_private_field(field, window, cx);
+        true
+    }
+
+    /// The cards the Inbox does not draw, oldest first, or `None` when there is none: a private
+    /// attachment of the chat box, and every card where there is no Inbox.
+    pub(super) fn render_secret_requests(
+        &self,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let cards: Vec<AnyElement> = self.snapshot["secretRequests"]
+            .as_array()?
+            .iter()
+            .filter(|card| {
+                !self
+                    .secret_request_inputs
+                    .in_inbox
+                    .contains(&text(card, "id"))
+            })
+            .filter_map(|card| {
+                let dismiss = card["dismiss"].is_object().then(|| {
+                    self.dismiss_card_button(&text(card, "id"), card["dismiss"].clone(), p, cx)
+                });
+                self.secret_request_card(card, true, dismiss.into_iter().collect(), p, cx)
+            })
+            .collect();
+        (!cards.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0 * p.scale))
+                .w_full()
+                .children(cards)
+                .into_any_element()
+        })
+    }
+
+    /// The card of the Inbox row Catch up is on (`requestId`), whose bar has the Reply. Floating on
+    /// its own it says who asks, has the Reply, and `floating` at the end of its title's line.
+    pub(super) fn secret_request_row(
+        &self,
+        row: &Value,
+        floating: Option<Vec<AnyElement>>,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let id = text(row, "requestId");
+        let card = self.snapshot["secretRequests"]
+            .as_array()?
+            .iter()
+            .find(|card| card["id"] == id.as_str())?;
+        let reply = floating.is_some();
+        self.secret_request_card(card, reply, floating.unwrap_or_default(), p, cx)
+    }
+
+    /// Whether `words` hold what is typed in a card's private field.
+    pub(super) fn holds_typed_secret(&self, words: &str, cx: &gpui::App) -> bool {
+        self.secret_request_inputs
+            .fields
+            .values()
+            .any(|(field, _)| {
+                let typed = field.read(cx).value();
+                let typed = typed.trim();
+                // A letter or two typed so far is in any sentence.
+                typed.chars().count() >= 4 && words.contains(typed)
+            })
+    }
+
+    /// `None` for an open card whose field is not made yet (`prepare_secret_requests`).
+    fn secret_request_card(
+        &self,
+        card: &Value,
+        reply: bool,
+        header_end: Vec<AnyElement>,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let s = p.scale;
         let id = text(card, "id");
         let mut look = ToneLook {
@@ -464,7 +631,7 @@ impl NativeChatView {
                         .into_any_element(),
                 ]
             };
-            return self.tone_card(
+            return Some(self.tone_card(
                 ToneCardParts {
                     look,
                     title: label,
@@ -478,17 +645,11 @@ impl NativeChatView {
                 None,
                 None,
                 p,
-            );
+            ));
         }
         let busy = card["busy"] == true;
-        let forwarded = card["fromThread"].is_object();
-        let input =
-            self.secret_request_field(&id, text(card, "placeholder"), forwarded, window, cx);
+        let input = self.secret_request_inputs.fields.get(&id)?.0.clone();
         let attachment = card["attachment"] == true;
-        if attachment && let Some(value) = self.secret_request_inputs.pending_paste.take() {
-            input.update(cx, |field, cx| field.set_value(value, window, cx));
-            self.secret_request_inputs.pasted_into = Some(id.clone());
-        }
         let has_text = !input.read(cx).value().trim().is_empty();
         let error = text(card, "error");
         let mut body = vec![
@@ -535,10 +696,7 @@ impl NativeChatView {
                 )
                 .into_any_element(),
         ];
-        if attachment {
-            let name = self.secret_request_inputs.name.get_or_insert_with(|| {
-                cx.new(|cx| InputState::new(window, cx).placeholder("Name, e.g. API_TOKEN"))
-            });
+        if attachment && let Some(name) = &self.secret_request_inputs.name {
             body.insert(
                 1,
                 Input::new(name).disabled(busy).w_full().into_any_element(),
@@ -579,8 +737,21 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
+        let replied = text(card, "replied");
+        if !replied.is_empty() {
+            body.push(
+                div()
+                    .text_size(px(12.5 * s))
+                    .line_height(px(17.0 * s))
+                    .line_clamp(3)
+                    .text_color(p.muted)
+                    .child(crate::app::screenshot_mode::masked_string(replied))
+                    .into_any_element(),
+            );
+        }
         body.push(
             div()
+                .w_full()
                 .flex()
                 .items_start()
                 .gap(px(6.0 * s))
@@ -595,7 +766,8 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .text_color(p.muted),
                 )
-                .child(text(card, "note"))
+                // A bare text child of a row never gets narrower than its line, so it was cut off.
+                .child(div().flex_1().min_w_0().child(text(card, "note")))
                 .into_any_element(),
         );
         // The Keep menu, when gxserver keeps the file for the time picked.
@@ -606,9 +778,9 @@ impl NativeChatView {
             let bounds = self
                 .secret_request_inputs
                 .keep_triggers
-                .entry(id.clone())
-                .or_default()
-                .clone();
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
             let painted = bounds.clone();
             let label = format!(
                 "{}: {}",
@@ -680,20 +852,52 @@ impl NativeChatView {
                 )
             })
             .into_any_element();
-        self.tone_card(
+        // The Inbox's own Reply box, beside the answers and never one of them.
+        let write = card["reply"].clone();
+        let write = (reply && write.is_object()).then(|| {
+            self.tone_button(
+                gpui::SharedString::from(format!("secret-request-reply:{id}")),
+                "Reply",
+                Some("titlebar/arrow-back-up.svg"),
+                ToneButton::Secondary,
+                None,
+                busy,
+                p,
+            )
+            .when(!busy, |button| {
+                button.on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        let at = event.position();
+                        let command = json!({
+                            "question": write.clone(),
+                            "at": [f32::from(at.x), f32::from(at.y)],
+                        });
+                        this.open_row_reply(&command, window, cx);
+                    }),
+                )
+            })
+            .into_any_element()
+        });
+        Some(self.tone_card(
             ToneCardParts {
                 look,
                 title: label,
-                detail: text(card, "title"),
-                trailing: Vec::new(),
+                // In Catch up, whose line above says who asks, and whose bar has the Reply.
+                detail: if reply {
+                    text(card, "title")
+                } else {
+                    String::new()
+                },
+                trailing: header_end,
                 body,
                 footer_start,
                 footer_note: None,
-                footer_end: vec![decline, save],
+                footer_end: write.into_iter().chain([decline, save]).collect(),
             },
             None,
             None,
             p,
-        )
+        ))
     }
 }

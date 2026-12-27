@@ -1,7 +1,9 @@
 //! Open and close plumbing for the native Mermaid diagram popup.
 //! SEE-ALSO: apps/desktop/src/app/window/mermaid_diagram_modal.rs (the window entity), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path).
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::mermaid_diagram_modal::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Opens the popup for the `mermaidDiagram` open message (its `source` is the diagram's
@@ -19,7 +21,7 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        let palette = self.gpui_native_modal_palette();
+        let palette = self.gpui_native_dialog_palette();
         let host = self.native_app_modal_host(cx, |app, command, cx| {
             app.handle_gpui_mermaid_diagram_modal_command(command, cx);
         });

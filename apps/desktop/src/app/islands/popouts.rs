@@ -195,7 +195,7 @@ impl GhostexGpuiApp {
             || self.popped_out_on_screen().contains(&id) == self.island_works(id)
     }
 
-    fn island_works(&self, id: ContentId) -> bool {
+    pub(super) fn island_works(&self, id: ContentId) -> bool {
         self.islands.chats.get(&id).is_some_and(|chat| chat.shown())
             || self.island_terminal_shown(id)
     }

@@ -11,8 +11,26 @@ use gpui::{
     div, px, rgb,
 };
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::board_gxserver::command_terminal_sessions::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::helpers::theme_roles::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::chrome_tints::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::command_terminal_session::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace_tree::*;
+use crate::cef;
+use crate::shared_settings;
+#[cfg(target_os = "macos")]
+use crate::terminal_ghostty_surface;
 
 static SHOW_ACTIVE_PANE_OUTLINE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -167,6 +185,13 @@ pub(crate) fn refresh_gpui_visual_settings(
         u64::from(u32::from_be_bytes([0, red, green, blue])),
         Ordering::Relaxed,
     );
+    GPUI_TERMINAL_KEPT_BACKGROUND_RGB.store(
+        crate::terminal_gpui_engine::palette_kept_background(&terminal_settings, terminal_is_light)
+            .map_or(u64::MAX, |[red, green, blue]| {
+                u64::from(u32::from_be_bytes([0, red, green, blue]))
+            }),
+        Ordering::Relaxed,
+    );
 
     /*
     CDXC:Theming 2026-07-22:
@@ -292,6 +317,14 @@ pub(crate) fn workspace_terminal_placeholder_color() -> Hsla {
     rgb(GPUI_TERMINAL_PADDING_BACKGROUND_RGB.load(Ordering::Relaxed) as u32).into()
 }
 
+/// The solid colour a running terminal's pane paints when its palette keeps its own background, in
+/// place of the look's colour or the glass. Panes that only stand in for a terminal keep the look's,
+/// which their cards and skeletons are drawn for.
+pub(crate) fn terminal_kept_background_color() -> Option<Hsla> {
+    let kept = GPUI_TERMINAL_KEPT_BACKGROUND_RGB.load(Ordering::Relaxed);
+    (kept != u64::MAX).then(|| rgb(kept as u32).into())
+}
+
 pub(crate) fn terminal_search_count_label(search: &GpuiTerminalSearchState) -> String {
     if search.needle.trim().is_empty() {
         return String::new();
@@ -361,6 +394,11 @@ pub(crate) fn terminal_search_bar_button_hover_color() -> Hsla {
 pub(crate) fn workspace_terminal_body_color(
     presentation_state: Option<TerminalSessionPresentationState>,
 ) -> Hsla {
+    if presentation_state == Some(TerminalSessionPresentationState::Running)
+        && let Some(kept) = terminal_kept_background_color()
+    {
+        return kept;
+    }
     match presentation_state {
         // Under window glass the grid paints no default background either, so the pane shows the
         // frosted column all the way to its padding. The other states and an empty work area
@@ -881,7 +919,10 @@ pub(crate) fn command_pane_split_handle_color() -> Hsla {
     command_pane_panel_separator_color()
 }
 
-pub(crate) fn command_terminal_placeholder_color() -> Hsla {
+pub(crate) fn command_terminal_placeholder_color(running: bool) -> Hsla {
+    if running && let Some(kept) = terminal_kept_background_color() {
+        return kept;
+    }
     glass_clear(workspace_terminal_placeholder_color())
 }
 

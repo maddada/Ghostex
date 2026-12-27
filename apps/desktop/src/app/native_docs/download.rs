@@ -15,7 +15,10 @@ use serde_json::{Value, json};
 use super::download_transfer::{DownloadError, DownloadProgress, DownloadSource, download};
 use super::entry::is_review_path;
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::window::toast::{
     GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
     GpuiChatUndoToast,

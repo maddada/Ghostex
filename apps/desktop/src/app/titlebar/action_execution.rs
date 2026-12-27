@@ -18,9 +18,21 @@
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::browser_sites::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::agents_terminal_startup::startup_types::*;
+use crate::app::model::command_pane_action_run::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::launch_payload::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::titlebar_mode::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn open_gpui_titlebar_action_links(
@@ -68,7 +80,7 @@ impl GhostexGpuiApp {
                             url: link.url.clone(),
                             reuse: GpuiBrowserRendererOpenReuse::Similar,
                             from_quick_header: false,
-                            project_id: None,
+                            project_id: self.islands_action_project(),
                         },
                         window,
                         cx,
@@ -81,6 +93,14 @@ impl GhostexGpuiApp {
                 }
             }
         }
+    }
+
+    /// CDXC:Islands 2026-12-25 WHY:
+    /// Start runs in the strip's project. A page that names none opens in the project Classic has selected when a view like Files has the focus, so in Flow an Action's page names the strip's. Classic names none, as before.
+    fn islands_action_project(&self) -> Option<String> {
+        self.islands_on()
+            .then(|| self.view_project_id().map(str::to_owned))
+            .flatten()
     }
 
     pub(crate) fn open_gpui_browser_action_url(
@@ -115,7 +135,7 @@ impl GhostexGpuiApp {
             url: url.clone(),
             reuse: GpuiBrowserRendererOpenReuse::Similar,
             from_quick_header: false,
-            project_id: None,
+            project_id: self.islands_action_project(),
         };
         if self.islands_open_link(&message, cx) {
             return;

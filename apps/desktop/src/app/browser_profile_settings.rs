@@ -7,10 +7,12 @@
 //! window that lists the profile.
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/browser_profiles.rs (the page),
 //! apps/desktop/src/cef/shell/browser.rs (`clear_memory_browser_profile`).
+use crate::app::core::*;
 use crate::app::custom_links::{CUSTOM_LINK_OWN_PROFILE, custom_link_page_profile};
-use crate::app::model::*;
+use crate::app::model::browser_profiles::*;
+use crate::app::model::browser_tabs::types::*;
 use crate::app::workspace_windows::other_workspace_window_apps;
-use crate::*;
+use crate::cef;
 use serde_json::{Value, json};
 
 /// The Settings page id (`SettingsTabId::BrowserProfiles`).

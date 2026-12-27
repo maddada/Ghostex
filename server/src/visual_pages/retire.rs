@@ -545,6 +545,33 @@ pub(super) fn retire(state: &AppState, given: &[String]) -> Value {
         // from `waiting` to `withdrawn` on the first pass instead of leaving stale `waiting` rows.
         note_retired(dir, &id);
         remember_retired(&id);
+        // The page that replaces this one (`carry_to_replacement`), unless the reader asked for
+        // changes: that new version is one they wait for.
+        let newest = record
+            .pointer("/replacedBy/id")
+            .and_then(Value::as_str)
+            .filter(|_| record.get("changeRequest").is_none_or(Value::is_null));
+        if let Some(newest) = newest {
+            // Not only `noted_chats`: a coordinator puts off its thread's page, which is the
+            // thread's own.
+            for (project_id, session_id) in
+                crate::session_chat_open_questions::sessions_putting_off(&db, &id)
+            {
+                if let Err(error) = crate::session_chat_open_questions::carry_later(
+                    state,
+                    &db,
+                    &project_id,
+                    &session_id,
+                    &id,
+                    newest,
+                ) {
+                    log_failure(state, Some(&id), &error);
+                }
+                if !noted_chats.contains(&(project_id.clone(), session_id.clone())) {
+                    emit_frame(state, &project_id, &session_id);
+                }
+            }
+        }
         let mut taken_back = 0;
         for (project_id, session_id) in &noted_chats {
             crate::coordinators::forget_unlinked_coordinator_pages(
@@ -654,14 +681,15 @@ pub(super) fn remember_retired(id: &str) {
 
 /// Clears `id` from the in-memory retirement cache (used when the user undoes "Withdraw page"
 /// within the 10-second Undo window).
-pub(super) fn forget_retired(id: &str) {
+pub(crate) fn forget_retired(id: &str) {
     if let Ok(mut memo) = retired_memo().lock() {
         memo.insert(id.to_string(), false);
     }
 }
 
+/// Whether page `id` was retired or is deleted: either way it waits on nobody.
 pub(crate) fn is_page_retired(dir: &std::path::Path, id: &str) -> bool {
-    page_retired(dir, id)
+    page_retired(dir, id) || super::gone::has_note(dir, id)
 }
 
 fn page_retired(dir: &std::path::Path, id: &str) -> bool {
@@ -692,8 +720,17 @@ pub(crate) fn take_back_retired_pages<'a>(
 ) -> Vec<String> {
     let dir = &state.paths.root_dir;
     let mut taken = Vec::new();
+    let noted = read_retired_page_ids(db, project_id, session_id);
     for id in waiting {
-        if !page_retired(dir, id) {
+        if !is_page_retired(dir, id) {
+            continue;
+        }
+        // Both lists are bounded: a page either has dropped is not put back, or two pages would
+        // push each other out on every refresh.
+        if noted.iter().any(|known| known == id)
+            || (noted.len() >= RETIRED_LIMIT && super::gone::has_note(dir, id))
+        {
+            taken.push(id.to_string());
             continue;
         }
         let result = note_retired_in_session(db, project_id, session_id, id).and_then(|()| {
@@ -752,6 +789,13 @@ const RETIRED_KEY: &str = "sessionChatPagesRetired";
 const RETIRED_LIMIT: usize = 500;
 
 /// The pages this session's agent retired, for the chat's frames (`retiredPageIds`).
+/// The same from a chat's settings.
+pub(crate) fn retired_page_ids(runtime: &Value) -> Vec<String> {
+    crate::domain::repository::kept_session::json_setting(runtime, RETIRED_KEY)
+        .and_then(|ids| serde_json::from_value(ids).ok())
+        .unwrap_or_default()
+}
+
 pub(crate) fn read_retired_page_ids(
     db: &rusqlite::Connection,
     project_id: &str,

@@ -5,8 +5,9 @@ use std::{
 
 use anyhow::Result;
 
-use super::*;
-use crate::app::helpers::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::manage_docs::file_operations::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
 
 pub(crate) fn manage_docs_action_item<'a>(
     context: ManageDocsContext<'a>,

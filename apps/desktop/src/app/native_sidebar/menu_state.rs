@@ -1,3 +1,6 @@
+use crate::app::helpers::menu_letters::{
+    MENU_KEY_TEXT, hotkey_waits_for_pointer, menu_row_key, width_with_hidden_hotkeys,
+};
 use ghostex_gx_core::menu_letters::MenuRowLetters;
 use gpui::{Bounds, FocusHandle, Pixels, Point};
 use serde_json::Value;
@@ -238,6 +241,17 @@ fn row_confirm_id(item: &Value) -> Option<String> {
     (item["confirm"] == true).then(|| format!("row:{}", item["command"]))
 }
 
+/// A text's width in the menu's font at a size, both before the zoom.
+pub(crate) type MenuTextWidth = std::rc::Rc<dyn Fn(&str, f32) -> f32>;
+
+/// The narrowest a menu gets, so one with short rows doesn't look thin.
+pub(crate) const MENU_MIN_WIDTH: f32 = 178.0;
+/// The widest rows make a menu; a longer text ends in "…".
+pub(crate) const MENU_MAX_WIDTH: f32 = 400.0;
+/// Between a row's parts, and the size of its icons at the end (an arrow, a tick, a pin).
+const ROW_GAP: f32 = 8.0;
+const ROW_END_ICON: f32 = 14.0;
+
 #[derive(Clone)]
 pub(crate) struct SidebarMenuPanel {
     pub(crate) items: Vec<Value>,
@@ -266,12 +280,16 @@ pub(crate) struct SidebarMenuPanel {
     /// The panel's width (before the zoom) and how many quick-row tiles it fits, from the last
     /// `fit_quick_tiles`; rows swapped in later keep that fit.
     pub(crate) quick_fit: Option<(f32, usize)>,
-    /// The width (before the zoom) that shows every row whole, measured when the menu opened. Set
-    /// for the sidebar's ☰ menu only, which then opens wider than a narrow sidebar.
-    pub(crate) whole_rows_width: Option<f32>,
+    /// Shows every row whole even in a sidebar narrower than that: the sidebar's ☰ menu and New
+    /// session's, which then open wider than the sidebar.
+    pub(crate) whole_rows: bool,
+    /// Measures a text in the menu's font; `None` (tests) estimates it from its length.
+    pub(crate) measure: Option<MenuTextWidth>,
     /// Snooze's Custom… picker, shown in place of the rows (window/snooze_picker.rs); the rows it
     /// came from are the last of `pages`.
     pub(crate) picker: Option<gpui::Entity<crate::app::window::snooze_picker::SnoozePicker>>,
+    /// Set once rows were swapped under the pointer: the panel keeps its top and width.
+    pub(crate) hold: Option<MenuHold>,
     /// How many times the list was sent back to its top, which a removal must not do. The handle
     /// only moves when it next lays out, so a test can't read the move from it.
     #[cfg(test)]
@@ -288,8 +306,13 @@ pub(crate) struct SidebarMenuState {
     pub(crate) trigger: Option<String>,
     pub(crate) scale: f32,
     /// Keeps `window`'s tooltips hidden while the menu is up (`Root::suppress_tooltips`). `None`
-    /// only while the pointer is on a row's (i), whose tooltip is the one exception.
+    /// only while the pointer is on a row's (i) or on a row with a hint of its own, the exceptions.
     pub(crate) tooltips: Option<gpui::TooltipSuppression>,
+    /// The row under the pointer whose hint is up or on its way: its panel and place in it
+    /// (menus/row_hint.rs).
+    pub(crate) hinted: Option<(usize, usize)>,
+    /// The row under the pointer, its panel and place in it, if its hotkey shows only then.
+    pub(crate) hovered: Option<(usize, usize)>,
     /// Where the menu may sit, when it opens outside the sidebar (the Beads view's menus, in the
     /// side panel); `None` keeps it inside the sidebar.
     pub(crate) region: Option<Bounds<Pixels>>,
@@ -301,10 +324,45 @@ pub(crate) struct SidebarMenuState {
     pub(crate) opened_at: web_time::Instant,
 }
 
+/// What a row's x (its `turnOff`, menus/turn_off.rs) is armed by, apart from the row's other
+/// two-click buttons.
+pub(super) fn turn_off_id(item: &Value) -> Option<String> {
+    let turn_off = item.get("turnOff")?;
+    Some(format!("off:{}", turn_off["command"]))
+}
+
+/// Where a panel stays while its rows change under the pointer (menus/turn_off.rs).
+#[derive(Clone, Copy)]
+pub(crate) struct MenuHold {
+    pub(crate) top: Pixels,
+    /// Before the zoom.
+    pub(crate) width: f32,
+}
+
 /// Whether a row ends in an arrow: it opens a submenu.
 pub(super) fn row_has_arrow(item: &Value) -> bool {
     item.get("children").is_some()
         || item["command"]["type"] == "sessionAccounts" && item["command"]["action"] == "load"
+}
+
+/// Whether a row ends in an icon that shows only under the pointer, such as a pin.
+pub(super) fn row_has_hover_pin(item: &Value) -> bool {
+    item["secondary"]["hoverOnly"] == true
+}
+
+/// Whether these rows are a menu that shows no letters (`SidebarMenuPanel::letters`).
+fn no_letters(rows: &[Value]) -> bool {
+    rows.iter().any(|row| row["noLetters"] == true)
+}
+
+/// Whether a row keeps the column right of a menu's keys for every row: it ends in an arrow, or in
+/// a button that always shows (the workspace menu's new-window button). A pin stands in the key's
+/// own place, and a tick alone before it (helpers/menu_letters.rs `menu_key_cell`).
+pub(super) fn row_keeps_end_column(item: &Value) -> bool {
+    let button = &item["secondary"];
+    row_has_arrow(item)
+        || button.is_object()
+            && !matches!(button["icon"].as_str(), Some("pin-outline" | "pin-filled"))
 }
 
 impl SidebarMenuPanel {
@@ -324,8 +382,10 @@ impl SidebarMenuPanel {
             armed: None,
             armed_at: None,
             quick_fit: None,
-            whole_rows_width: None,
+            whole_rows: false,
+            measure: None,
             picker: None,
+            hold: None,
             #[cfg(test)]
             back_to_top: 0,
         }
@@ -426,8 +486,15 @@ impl SidebarMenuPanel {
     /// The letters its common actions are picked with (gx-core menu_letters.rs), read from the
     /// rows as they are now. A panel that narrows as the user types has none, nor has the Agent
     /// Launcher, whose rows are agents.
+    ///
+    /// CDXC:ContextMenus 2026-12-27 DECISION:
+    /// User, pointing at the V beside Voice Call in the rail's ⋯ menu: "remove the v or hotkeys here pls in the 3 dots". That menu, and the menu of a link's row in it, shows no letters and picks nothing by one (`noLetters` on its rows). Every other menu keeps its letters.
     pub(crate) fn letters(&self) -> MenuRowLetters {
-        if self.search.is_some() || self.picker.is_some() || self.is_agent_launcher() {
+        if self.search.is_some()
+            || self.picker.is_some()
+            || self.is_agent_launcher()
+            || no_letters(&self.items)
+        {
             return MenuRowLetters::default();
         }
         MenuRowLetters::new(&self.items, super::menus::menu_text)
@@ -438,6 +505,29 @@ impl SidebarMenuPanel {
         self.armed
             .as_ref()
             .is_some_and(|(armed, _)| confirm_id(item).as_ref() == Some(armed))
+    }
+
+    /// Whether this row's x is red, waiting for its second click.
+    pub(crate) fn turn_off_is_armed(&self, item: &Value) -> bool {
+        self.armed
+            .as_ref()
+            .is_some_and(|(armed, _)| turn_off_id(item).as_ref() == Some(armed))
+    }
+
+    /// The first row at or after `index` that can be picked, else the last one before it.
+    pub(crate) fn selectable_near(&self, index: usize) -> Option<usize> {
+        let enabled = |item: &Value| {
+            item["separator"] != true
+                && item["heading"] != true
+                && item["disabled"] != true
+                && item.get("quick").is_none()
+        };
+        let rows = || self.items.iter().enumerate();
+        rows()
+            .skip(index)
+            .find(|(_, item)| enabled(item))
+            .or_else(|| rows().rev().find(|(_, item)| enabled(item)))
+            .map(|(index, _)| index)
     }
 
     /// The first click of a two-click button, or `false` when `item` has none.
@@ -462,7 +552,7 @@ impl SidebarMenuPanel {
     /// `confirm_in_place::confirm_press`): `id` is what it is armed by. Arms it on the first
     /// click (`arming` names the arming, for its timer), ignores a second one under 200 ms, and
     /// stands it down on the click that runs it.
-    fn press_confirm(
+    pub(super) fn press_confirm(
         &mut self,
         id: String,
         arming: u64,
@@ -578,39 +668,21 @@ impl SidebarMenuPanel {
         let selected = self.selected;
         self.narrow_rows();
         if let Some(selected) = selected {
-            let enabled = |item: &Value| {
-                item["separator"] != true
-                    && item["heading"] != true
-                    && item["disabled"] != true
-                    && item.get("quick").is_none()
-            };
-            self.selected = self
-                .items
-                .iter()
-                .enumerate()
-                .skip(selected)
-                .find(|(_, item)| enabled(item))
-                .or_else(|| {
-                    self.items
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .find(|(_, item)| enabled(item))
-                })
-                .map(|(index, _)| index);
+            self.selected = self.selectable_near(selected);
         }
     }
 
-    /// The rows the panel's width is worked out from: all of them, so typing doesn't resize it.
+    /// The rows the panel's width is worked out from, by page: all of them, so typing doesn't
+    /// resize it.
     /// CDXC:ContextMenus 2026-11-07 WHY:
-    /// A row that opens a page (Sort & Filter in the sidebar's ☰ menu) swaps the rows in place, and the panel used to refit to the page's labels, so the page opened wider and further left than the menu it replaced and the menu jumped sideways. The panel now fits the widest label of its first page and every page it can open, so each page keeps the same width and edges.
-    fn width_rows(&self) -> Vec<&Value> {
+    /// A row that opens a page (Sort & Filter in the sidebar's ☰ menu) swaps the rows in place, and the panel used to refit to the page's labels, so the page opened wider and further left than the menu it replaced and the menu jumped sideways. The panel now fits the longest row of its first page and every page it can open, so each page keeps the same width and edges.
+    fn width_pages(&self) -> Vec<&[Value]> {
         if let Some(search) = self.search.as_ref() {
-            return search.rows.iter().collect();
+            return vec![&search.rows];
         }
-        fn with_pages<'a>(rows: &'a [Value], out: &mut Vec<&'a Value>) {
+        fn with_pages<'a>(rows: &'a [Value], out: &mut Vec<&'a [Value]>) {
+            out.push(rows);
             for row in rows {
-                out.push(row);
                 if row["presentation"] == "page"
                     && let Some(children) = row["children"].as_array()
                 {
@@ -618,17 +690,16 @@ impl SidebarMenuPanel {
                 }
             }
         }
-        let mut rows = Vec::new();
+        let mut pages = Vec::new();
         with_pages(
             self.pages
                 .first()
                 .map_or(self.items.as_slice(), Vec::as_slice),
-            &mut rows,
+            &mut pages,
         );
-        rows
+        pages
     }
 
-    /// Swaps the rows in place; the old selection and measured height describe rows that are gone.
     pub(crate) fn replace_items(&mut self, items: Vec<Value>) {
         self.items = items;
         if let Some((_, fit)) = self.quick_fit {
@@ -648,16 +719,13 @@ impl SidebarMenuPanel {
     /// A quick row's height: one line of labels, or two when a label is wider than its tile
     /// ("Files & Links"); the tiles share the panel's width.
     pub(crate) fn quick_row_height(&self, buttons: &[Value]) -> f32 {
-        // 11px label, slightly wide so a one-line estimate never clips a wrapped label.
-        const TILE_PX_PER_CHAR: f32 = 6.4;
         let count = buttons.len().max(1) as f32;
         let width = self
             .quick_fit
-            .map_or_else(|| self.fitted_width(false), |(width, _)| width);
+            .map_or_else(|| self.fitted_width(), |(width, _)| width);
         let tile = (width - QUICK_ROW_INSET - 4.0 * (count - 1.0)) / count - 8.0;
         let wraps = buttons.iter().any(|button| {
-            button["label"].as_str().unwrap_or_default().chars().count() as f32 * TILE_PX_PER_CHAR
-                > tile
+            self.text_width(button["label"].as_str().unwrap_or_default(), 11.0) > tile
         });
         if wraps {
             SIDEBAR_MENU_QUICK_ROW_HEIGHT + QUICK_ROW_SECOND_LINE
@@ -666,109 +734,217 @@ impl SidebarMenuPanel {
         }
     }
 
-    /// CDXC:ContextMenus 2026-09-21 WHY:
-    /// Compact session menus stay at 178px (nested 204px) to match React, but Configure Machines wraps onto a second line there. Grow to the longest label so every row stays on one line without widening short menus.
-    fn fitted_width(&self, nested: bool) -> f32 {
+    /// The width of `text` (as the menu shows it) at `size`, before the zoom.
+    fn text_width(&self, text: &str, size: f32) -> f32 {
+        let text = super::menus::menu_text(text);
+        match &self.measure {
+            Some(measure) => measure(&text, size),
+            None => text.chars().count() as f32 * size * 0.58,
+        }
+    }
+
+    /// CDXC:ContextMenus 2026-12-27 DECISION:
+    /// User, of the sidebar's ☰ menu: "way too wide man". A menu is as wide as its longest row needs, measured in the menu's own font and language from the parts the row draws, and never narrower than 178px or wider than 400px, where the text is cut. Widths used to be guessed at 8px a letter from the English words, with room for an arrow and a key on every row, so menus were wide in English and still cut longer words in other languages. Everything a row can show counts (its letter or pin, "Are you sure?"), so the width doesn't change under the pointer.
+    fn fitted_width(&self) -> f32 {
         if self.is_agent_launcher() {
             return super::agent_launcher_menu::AGENT_LAUNCHER_MENU_WIDTH;
         }
         if self.picker.is_some() {
             return crate::app::window::snooze_picker::SNOOZE_PICKER_WIDTH + QUICK_ROW_INSET;
         }
+        let (rows, lit) = self.rows_width();
+        let rows = rows.min(MENU_MAX_WIDTH);
+        let lit = lit.min(MENU_MAX_WIDTH);
+        // As wide as the button that opened it, and wider only for a text that needs it.
+        if let Some(button) = self.button_width() {
+            return if self.whole_rows {
+                width_with_hidden_hotkeys(rows.max(button), lit)
+            } else {
+                button
+            };
+        }
         let min = if self.search.is_some() {
             // The field's placeholder has to fit.
             260.0
-        } else if nested {
-            204.0
         } else {
-            178.0
+            MENU_MIN_WIDTH
         };
-        // Panel padding 6+6, border 1+1, row inset 10+10, icon 16, gap 8.
-        const CHROME: f32 = 58.0;
-        // 13px UI font; slightly wide so a label cannot wrap after rounding.
-        const PX_PER_CHAR: f32 = 8.0;
-        let rows = self.width_rows();
-        let marks = rows
-            .iter()
-            .any(|item| row_has_arrow(item) || item["checked"] == true);
-        // A quick row: its buttons side by side, each wide enough for a short label ("Copy ID") at
-        // 11px, 4px apart, inside the panel's padding and border. Tiles a narrow panel moved to
-        // rows still count, so the width a fit is worked out from never changes with the fit.
-        let tiles = rows
-            .iter()
-            .map(|item| {
-                item["quick"].as_array().map_or(0, Vec::len)
-                    + usize::from(ghostex_gx_core::quick_tiles::is_quick_overflow(item))
-            })
-            .sum::<usize>() as f32;
-        let tiles_width = if tiles > 0.0 {
-            QUICK_ROW_INSET + tiles * QUICK_BUTTON_MIN_WIDTH + (tiles - 1.0) * 4.0
-        } else {
-            0.0
-        };
-        rows.into_iter()
-            .filter(|item| item["separator"] != true && item.get("quick").is_none())
-            .map(|item| {
-                let label = item["label"].as_str().unwrap_or("");
-                let suffix = item["suffix"].as_str().unwrap_or("");
-                let mut extra = 0.0;
-                // The arrow's or tick's column.
-                if marks {
-                    extra += 22.0;
-                }
-                // Its hotkey, an icon or a letter each about 13px wide, or room for its letter.
-                extra += match item["keyLabel"].as_str() {
-                    Some(keys) => 18.0 + keys.chars().count() as f32 * 13.0,
-                    None => 24.0,
-                };
-                if item.get("secondary").is_some() {
-                    extra += 36.0;
-                }
-                if item["supportsChat"] == true {
-                    extra += 18.0;
-                }
-                // A row's chip ("Recommended"): 11px text in 5px of padding, 4px after the label.
-                if let Some(tag) = item["tag"].as_str() {
-                    extra += 16.0 + tag.chars().count() as f32 * 7.0;
-                }
-                CHROME
-                    + extra
-                    + (label.chars().count() + suffix.chars().count()) as f32 * PX_PER_CHAR
-            })
-            .fold(f32::max(min, tiles_width), f32::max)
-            .ceil()
+        // Rows that change under the pointer keep the width they had.
+        let held = self.hold.map_or(0.0, |hold| hold.width);
+        let resting = rows.max(self.tiles_width()).max(min);
+        width_with_hidden_hotkeys(resting, lit).max(held).ceil()
     }
 
-    /// The width (before the zoom) that shows every row's label and hotkey whole. `measure` gives
-    /// a text's width in the menu's font at 13px.
-    pub(crate) fn whole_rows_width(&self, measure: impl Fn(&str) -> f32) -> f32 {
-        // Panel padding 6+6, border 1+1, row inset 10+10, icon 16, gap 8.
-        const CHROME: f32 = 58.0;
-        let marks = self
-            .items
-            .iter()
-            .any(|item| row_has_arrow(item) || item["checked"] == true);
-        self.items
-            .iter()
-            .filter(|item| item["separator"] != true && item.get("quick").is_none())
-            .map(|item| {
-                let mut width = CHROME + measure(item["label"].as_str().unwrap_or_default());
-                let keys = item["keyLabel"].as_str();
-                // A row without a key gives the arrow's column to its label.
-                if row_has_arrow(item) || marks && keys.is_some() {
-                    width += 22.0;
+    /// The width its quick row needs: its tiles side by side, 4px apart, each wide enough for the
+    /// longest word of any of them. Tiles a narrow panel moved to rows still count, so the width a
+    /// fit is worked out from never changes with the fit.
+    fn tiles_width(&self) -> f32 {
+        let mut tiles = 0;
+        let mut tile_width = QUICK_BUTTON_MIN_WIDTH;
+        for item in self.width_pages().into_iter().flatten() {
+            let quick = item["quick"].as_array().into_iter().flatten();
+            let moved = ghostex_gx_core::quick_tiles::is_quick_overflow(item).then_some(item);
+            for tile in quick.chain(moved) {
+                tiles += 1;
+                let label = super::menus::menu_text(tile["label"].as_str().unwrap_or_default());
+                for word in label.split_whitespace() {
+                    tile_width = tile_width.max(self.text_width(word, 11.0).ceil() + 10.0);
                 }
-                if let Some(keys) = keys {
-                    width += 18.0 + measure(keys);
+            }
+        }
+        if tiles == 0 {
+            return 0.0;
+        }
+        let tiles = tiles as f32;
+        QUICK_ROW_INSET + tiles * tile_width + (tiles - 1.0) * 4.0
+    }
+
+    /// The width that shows the longest row whole, and the one that also shows the hotkeys that wait
+    /// for the pointer.
+    fn rows_width(&self) -> (f32, f32) {
+        // Panel padding 6+6, border 1+1, row inset 10+10, and 2px for rounding.
+        const CHROME: f32 = 36.0;
+        let mut widest: f32 = 0.0;
+        let mut lit: f32 = 0.0;
+        for page in self.width_pages() {
+            let letters = if self.search.is_some() || no_letters(page) {
+                MenuRowLetters::default()
+            } else {
+                MenuRowLetters::new(page, super::menus::menu_text)
+            };
+            let end_column = page.iter().any(row_keeps_end_column);
+            for (index, item) in page.iter().enumerate() {
+                if item["separator"] == true || item["quick"].is_array() {
+                    continue;
                 }
-                // The chip's 5px of padding, its border and the 4px before it.
-                if let Some(tag) = item["tag"].as_str() {
-                    width += 16.0 + measure(tag);
-                }
-                width
-            })
-            .fold(0.0, f32::max)
-            .ceil()
+                let hotkey = item["keyLabel"].as_str();
+                let key = if hotkey_waits_for_pointer(hotkey) {
+                    if item.get("turnOff").is_none() {
+                        lit = lit.max(self.row_width(item, hotkey, false));
+                    }
+                    None
+                } else {
+                    menu_row_key(letters.letter(index, None), hotkey)
+                };
+                widest = widest.max(self.row_width(item, key.as_deref(), end_column));
+            }
+        }
+        ((widest + CHROME).ceil(), (lit + CHROME).ceil())
+    }
+
+    /// What one row's parts take side by side, as menus/panels.rs draws them.
+    fn row_width(&self, item: &Value, key: Option<&str>, end_column: bool) -> f32 {
+        let text = |value: &Value, size| self.text_width(value.as_str().unwrap_or_default(), size);
+        let heading = item["heading"] == true;
+        let confirm = item["secondary"]["confirm"] == true;
+        let hover_pin = row_has_hover_pin(item);
+
+        let mut label = text(&item["label"], if heading { 11.0 } else { 13.0 });
+        if item["primary"] == true {
+            // Semibold runs wider.
+            label *= 1.06;
+        }
+        if item["tag"].is_string() {
+            // The chip's 5px of padding, its border and the 4px before it.
+            label += 16.0 + text(&item["tag"], 11.0);
+        }
+        if item["suffix"].is_string() {
+            let size = if order_menu_command(item).is_some() {
+                13.0
+            } else {
+                11.0
+            };
+            label += 4.0 + text(&item["suffix"], size);
+        }
+        if item["confirm"] == true {
+            let ask = ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL;
+            label = label.max(self.text_width(ask, 13.0));
+        }
+        if item["callout"] != true {
+            label = label.max(text(&item["detail"], 11.0));
+        }
+
+        let mut width = label;
+        let mut part = |size: f32| width += size + ROW_GAP;
+        let badge = item["badge"] == true;
+        if !badge && (item["icon"].is_string() || item["iconPath"].is_string()) {
+            part(16.0);
+        }
+        if item["imageDataUrl"].is_string() {
+            part(16.0);
+        }
+        if item["color"].is_string() {
+            part(if badge { 16.0 } else { 14.0 });
+        }
+        // "+1.3k −184" in 12px text, 6px apart (`commit_lines`).
+        if let Some(lines) = item["lines"].as_array() {
+            use super::project_status::compact_count;
+            let counts = lines.iter().filter_map(Value::as_u64);
+            let counts: Vec<_> = counts.filter(|lines| *lines > 0).collect();
+            if !counts.is_empty() {
+                let numbers = counts.iter().map(|lines| {
+                    // Medium weight runs wider.
+                    self.text_width(&format!("+{}", compact_count(*lines)), 12.0) * 1.04
+                });
+                part(numbers.sum::<f32>() + 6.0 * (counts.len() - 1) as f32);
+            }
+        }
+        let key_width = key.map(|key| 8.0 + self.text_width(key, MENU_KEY_TEXT));
+        let turn_off = item.get("turnOff").is_some();
+        if turn_off && hover_pin {
+            // Beside the x the pin is a button of its own: 22px, 4px of it in the row's padding.
+            part(18.0);
+        }
+        match key_width {
+            // Its x stands in the key's place, right of its pin.
+            key if turn_off => part(key.unwrap_or(0.0).max(ROW_END_ICON)),
+            Some(key) if hover_pin => part(key.max(ROW_END_ICON)),
+            Some(key) => part(key),
+            None if hover_pin => part(ROW_END_ICON),
+            None => {}
+        }
+        if item["info"].is_string() {
+            part(18.0);
+        }
+        if item["supportsChat"] == true {
+            part(ROW_END_ICON);
+        }
+        // The row's start button and its ⋯, each 20px and 6px into the padding.
+        for button in ["rowAction", "rowMenu"] {
+            if item.get(button).is_some() {
+                part(14.0);
+            }
+        }
+        if let Some(button) = item.get("secondary").filter(|_| !hover_pin) {
+            let label = text(&button["label"], 13.0);
+            part(if confirm {
+                17.0
+            } else if label > 0.0 {
+                27.0 + label
+            } else {
+                18.0
+            });
+        }
+        let ticked = item["checked"] == true;
+        if ticked && !confirm {
+            part(ROW_END_ICON);
+        }
+        // The arrow, or its column beside this row's key.
+        let keeps_column = end_column
+            && !heading
+            && key.is_some()
+            && !ticked
+            && (hover_pin || item.get("secondary").is_none());
+        if row_has_arrow(item) || keeps_column {
+            part(ROW_END_ICON);
+        }
+        width
+    }
+
+    /// The width (before the zoom) of the button this menu matches, when it asks for that.
+    pub(crate) fn button_width(&self) -> Option<f32> {
+        let width = self.items.first()?["menuButtonWidth"].as_f64()?;
+        Some(width as f32)
     }
 
     /// The middle this panel's submenus are centred on, when it is centred on a row itself.
@@ -794,7 +970,7 @@ impl SidebarMenuPanel {
     ) -> Bounds<Pixels> {
         let margin = gpui::px(12.0 * scale);
         let launcher = self.is_agent_launcher();
-        let fitted_width = gpui::px(self.fitted_width(nested) * scale);
+        let fitted_width = gpui::px(self.fitted_width() * scale);
         // A menu wider than the sidebar's inner width may come closer to its sides than `margin`,
         // so a label keeps its last letters beside its row's key.
         let side = if launcher {
@@ -843,8 +1019,14 @@ impl SidebarMenuPanel {
                 fitted_width,
                 height,
             ) {
+                // Held where it was, moved up only for rows that came back.
+                let top = self.hold.map_or(origin.y, |hold| {
+                    hold.top
+                        .min(room.bottom() - height - margin)
+                        .max(room.top() + margin)
+                });
                 return Bounds {
-                    origin,
+                    origin: Point::new(origin.x, top),
                     size: gpui::size(fitted_width, height),
                 };
             }
@@ -861,7 +1043,11 @@ impl SidebarMenuPanel {
         } = self.placement
         {
             // Still under its button, and past the sidebar's side only by what its rows need.
-            let whole = gpui::px(self.whole_rows_width.unwrap_or(0.0) * scale);
+            let whole = if self.whole_rows {
+                fitted_width
+            } else {
+                gpui::px(0.0)
+            };
             let right = sidebar.right().max(sidebar.left() + side + whole);
             let width = width.max(whole);
             let left = match align {
@@ -957,6 +1143,15 @@ impl SidebarMenuPanel {
 }
 
 impl SidebarMenuState {
+    /// Opens a submenu, which measures its rows as the menu it opens from does.
+    pub(super) fn push_panel(&mut self, mut panel: SidebarMenuPanel) {
+        panel.measure = self.panels.first().and_then(|root| root.measure.clone());
+        if self.hovered.is_some_and(|(at, _)| at >= self.panels.len()) {
+            self.hovered = None;
+        }
+        self.panels.push(panel);
+    }
+
     /// Whether the button `trigger` opened this menu.
     pub(crate) fn opened_by(&self, trigger: &str) -> bool {
         self.trigger.as_deref() == Some(trigger)

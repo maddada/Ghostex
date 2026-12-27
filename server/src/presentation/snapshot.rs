@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
@@ -106,6 +106,10 @@ impl CachedPresentationSnapshot {
         )
     }
 
+    pub(crate) fn revision(&self) -> i64 {
+        self.revision
+    }
+
     pub(crate) fn ws_event(
         &self,
         server_id: &str,
@@ -166,6 +170,8 @@ fn build_presentation_snapshot_ws_event(
 
 struct SnapshotCacheEntry {
     key: PresentationSnapshotCacheKey,
+    /// The `SnapshotBuildTurn` that built it.
+    build: u64,
     cached_at: Instant,
     entry: Arc<CachedPresentationSnapshot>,
 }
@@ -244,7 +250,90 @@ pub(crate) fn get_cached_presentation_snapshot(
     hit
 }
 
+#[derive(Default)]
+struct SnapshotBuilds {
+    started: u64,
+    running: bool,
+}
+
+fn snapshot_builds() -> &'static (Mutex<SnapshotBuilds>, Condvar) {
+    static BUILDS: OnceLock<(Mutex<SnapshotBuilds>, Condvar)> = OnceLock::new();
+    BUILDS.get_or_init(Default::default)
+}
+
+/// The right to build the full snapshot, held by one caller at a time and given back on drop.
+pub(crate) struct SnapshotBuildTurn {
+    build: u64,
+}
+
+impl Drop for SnapshotBuildTurn {
+    fn drop(&mut self) {
+        let (builds, finished) = snapshot_builds();
+        builds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .running = false;
+        finished.notify_all();
+    }
+}
+
+pub(crate) enum SnapshotBuild {
+    Mine(SnapshotBuildTurn),
+    Shared(Arc<CachedPresentationSnapshot>),
+}
+
+/// CDXC:StateSync 2026-12-26 WHY:
+/// Any write to the database changes the cache key, so with many agents at work nearly every
+/// reader missed the cache and built the whole list itself, one after another. A reader may share
+/// a list whose build started after it asked: that build saw everything the reader could have
+/// expected to see, its own writes included. So a burst of readers costs at most two builds,
+/// and nobody gets an older list than if they had built it themselves.
+///
+/// The builder must not take the presentation event sequencer: subscribers wait here holding it.
+pub(crate) fn join_presentation_snapshot_build(db_path: &str, server_id: &str) -> SnapshotBuild {
+    let (builds, finished) = snapshot_builds();
+    let mut state = builds
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let asked_after = state.started;
+    loop {
+        if state.started > asked_after {
+            if let Some(shared) = snapshot_built_after(db_path, server_id, asked_after) {
+                return SnapshotBuild::Shared(shared);
+            }
+        }
+        if !state.running {
+            state.running = true;
+            state.started += 1;
+            return SnapshotBuild::Mine(SnapshotBuildTurn {
+                build: state.started,
+            });
+        }
+        state = finished
+            .wait(state)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+}
+
+fn snapshot_built_after(
+    db_path: &str,
+    server_id: &str,
+    asked_after: u64,
+) -> Option<Arc<CachedPresentationSnapshot>> {
+    let cache = snapshot_cache().lock().ok()?;
+    cache
+        .entries
+        .iter()
+        .find(|item| {
+            item.build > asked_after
+                && item.key.db_path == db_path
+                && item.key.server_id == server_id
+        })
+        .map(|item| Arc::clone(&item.entry))
+}
+
 pub(crate) fn put_cached_presentation_snapshot(
+    turn: &SnapshotBuildTurn,
     key: PresentationSnapshotCacheKey,
     snapshot: Value,
 ) -> Arc<CachedPresentationSnapshot> {
@@ -269,6 +358,7 @@ pub(crate) fn put_cached_presentation_snapshot(
         }
         cache.entries.push_back(SnapshotCacheEntry {
             key,
+            build: turn.build,
             cached_at: now,
             entry: Arc::clone(&entry),
         });
@@ -365,7 +455,7 @@ pub fn read_presentation_snapshot(
     let attention_event_ids = stored_attention_event_ids(&sessions);
     let revision = read_presentation_revision(db)?;
     let mut background_sessions = std::collections::HashSet::new();
-    let mut snapshot = repository.with_project_metadata(|projects| {
+    let (mut snapshot, raw_sessions) = repository.with_project_metadata(|projects| {
         let supervisor_projects: std::collections::HashSet<&str> = projects
             .iter()
             .filter(|project| crate::autopilot::is_supervisor_project(project))
@@ -385,7 +475,13 @@ pub fn read_presentation_snapshot(
                 }
             }
         }
-        project_snapshot_with_families(projects, sessions, &families, revision, sidebar_v2_selected)
+        project_snapshot_with_families_and_raw(
+            projects,
+            sessions,
+            &families,
+            revision,
+            sidebar_v2_selected,
+        )
     })?;
     insert_attention_notification_ids_presentation_payload(
         &mut snapshot,
@@ -394,7 +490,13 @@ pub fn read_presentation_snapshot(
     )?;
     insert_delayed_send_presentation_payload(db, &mut snapshot)?;
     crate::close_after_done::insert_close_after_done_presentation_payload(&mut snapshot, db);
-    crate::coordinators::insert_coordinator_presentation_payload(&mut snapshot, db, &repository);
+    crate::coordinators::insert_coordinator_presentation_payload_with_raw_sessions(
+        &mut snapshot,
+        db,
+        &repository,
+        Some(&raw_sessions),
+    );
+    drop(raw_sessions);
     crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
     crate::agents::subworker_links::insert_subworker_presentation_payload(
         &mut snapshot,
@@ -414,6 +516,7 @@ pub fn read_presentation_snapshot(
     insert_sidebar_spaces_presentation_payload(&mut snapshot, db)?;
     insert_sidebar_workspaces_presentation_payload(&mut snapshot, db)?;
     insert_sidebar_spaces_enabled_presentation_payload(&mut snapshot, sidebar_spaces_enabled);
+    insert_manual_session_order_presentation_payload(&mut snapshot, db)?;
     insert_custom_session_tags_presentation_payload(&mut snapshot, db)?;
     Ok(snapshot)
 }
@@ -444,6 +547,7 @@ pub fn read_sessions_only_presentation_snapshot(
     let families = read_session_fork_families(db, server_id)?;
     let attention_event_ids = stored_attention_event_ids(&sessions);
     let mut background_sessions = std::collections::HashSet::new();
+    let mut raw_sessions: HashMap<(String, String), Value> = HashMap::new();
     let mut snapshot = repository.with_project_metadata(|projects| {
         let mut sessions_by_project: HashMap<Option<String>, Vec<Value>> = HashMap::new();
         for session in sessions {
@@ -489,6 +593,7 @@ pub fn read_sessions_only_presentation_snapshot(
                     string_field(&session, "sessionId"),
                 ) {
                     families.insert_fork_fields(&session_id, output);
+                    raw_sessions.insert((project_id.clone(), session_id), session);
                 }
                 presentation_sessions.push(presentation_session);
             }
@@ -509,7 +614,13 @@ pub fn read_sessions_only_presentation_snapshot(
     )?;
     insert_delayed_send_presentation_payload(db, &mut snapshot)?;
     crate::close_after_done::insert_close_after_done_presentation_payload(&mut snapshot, db);
-    crate::coordinators::insert_coordinator_presentation_payload(&mut snapshot, db, &repository);
+    crate::coordinators::insert_coordinator_presentation_payload_with_raw_sessions(
+        &mut snapshot,
+        db,
+        &repository,
+        Some(&raw_sessions),
+    );
+    drop(raw_sessions);
     crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
     crate::agents::subworker_links::insert_subworker_presentation_payload(
         &mut snapshot,
@@ -605,7 +716,7 @@ pub fn list_previous_sessions_with_chat_matches(
     let threads = crate::coordinators::ThreadSessions::read(db);
     let is_hidden_thread = |session: &Value| {
         string_field(session, "sessionId").as_deref() != Some(id_query.as_str())
-            && (threads.contains(session) || crate::flow_agent::is_flow_chat(session))
+            && (threads.left_out_of_search(session) || crate::flow_agent::is_flow_chat(session))
     };
     let hidden_keys = sessions
         .iter()
@@ -705,7 +816,7 @@ pub(crate) fn closed_chat_names(
             .filter(|session| {
                 is_previous_session_history_candidate(session)
                     && (outside_chats || !crate::agent_data_access::is_imported_session(session))
-                    && !threads.contains(session)
+                    && !threads.left_out_of_search(session)
                     && !crate::flow_agent::is_flow_chat(session)
             })
             .filter_map(|session| {
@@ -992,6 +1103,15 @@ pub(crate) fn open_project_inventory(
             by_project.entry(id).or_default().push(session);
         }
     }
+    let mut listed: Vec<(String, String)> = Vec::new();
+    for (project_id, sessions) in by_project {
+        for session in select_presentation_sessions(sessions) {
+            if let Some(session_id) = string_field(&session, "sessionId") {
+                listed.push((project_id.clone(), session_id));
+            }
+        }
+    }
+    let counts = crate::coordinators::own_session_counts(repository.connection(), &listed)?;
     repository.with_project_metadata(|projects| {
         let mut visible: Vec<_> = projects
             .iter()
@@ -1004,10 +1124,7 @@ pub(crate) fn open_project_inventory(
             .map(|p| {
                 let mut row = project_presentation_project_with_mounts(p, mounts.as_deref());
                 let id = string_field(p, "projectId").unwrap_or_default();
-                row["sessionCount"] = json!(by_project
-                    .remove(&id)
-                    .map(select_presentation_sessions)
-                    .map_or(0, |sessions| sessions.len()));
+                row["sessionCount"] = json!(counts.get(&id).copied().unwrap_or(0));
                 row
             })
             .collect();
@@ -1015,6 +1132,7 @@ pub(crate) fn open_project_inventory(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn project_snapshot_with_families(
     projects: &[Value],
     sessions: Vec<Value>,
@@ -1022,6 +1140,23 @@ pub(crate) fn project_snapshot_with_families(
     revision: i64,
     sidebar_v2_selected: bool,
 ) -> Value {
+    project_snapshot_with_families_and_raw(
+        projects,
+        sessions,
+        families,
+        revision,
+        sidebar_v2_selected,
+    )
+    .0
+}
+
+fn project_snapshot_with_families_and_raw(
+    projects: &[Value],
+    sessions: Vec<Value>,
+    families: &SessionForkFamilies,
+    revision: i64,
+    sidebar_v2_selected: bool,
+) -> (Value, HashMap<(String, String), Value>) {
     let generated_at = now_iso();
     /*
     CDXC:StateSync 2026-11-10 WHY:
@@ -1052,6 +1187,7 @@ pub(crate) fn project_snapshot_with_families(
     let mut presentation_projects = Vec::new();
     let mut groups = Vec::new();
     let mut presentation_sessions = Vec::new();
+    let mut raw_sessions: HashMap<(String, String), Value> = HashMap::new();
     // Take one live kernel mount-table snapshot for this projection pass so projecting hundreds of
     // projects does not re-read `getmntinfo`/`/proc/self/mounts` per project and never reuses a
     // stale cross-pass table.
@@ -1084,6 +1220,7 @@ pub(crate) fn project_snapshot_with_families(
                     string_field(&session, "sessionId"),
                 ) {
                     families.insert_fork_fields(&session_id, output);
+                    raw_sessions.insert((project_id.clone(), session_id), session);
                 }
                 presentation_session
             })
@@ -1104,14 +1241,17 @@ pub(crate) fn project_snapshot_with_families(
         ));
         presentation_sessions.extend(project_presentation_sessions);
     }
-    json!({
-        "capabilities": presentation_capabilities(sidebar_v2_selected),
-        "generatedAt": generated_at,
-        "groups": groups,
-        "projects": presentation_projects,
-        "revision": revision,
-        "sessions": presentation_sessions,
-    })
+    (
+        json!({
+            "capabilities": presentation_capabilities(sidebar_v2_selected),
+            "generatedAt": generated_at,
+            "groups": groups,
+            "projects": presentation_projects,
+            "revision": revision,
+            "sessions": presentation_sessions,
+        }),
+        raw_sessions,
+    )
 }
 
 /*

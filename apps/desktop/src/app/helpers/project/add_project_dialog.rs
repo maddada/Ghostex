@@ -6,7 +6,13 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::app::helpers::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+#[cfg(target_os = "windows")]
+use crate::prelude::*;
 
 pub(crate) fn gpui_add_project_dialog_params(
     operation: GpuiAddProjectDialogOperation,

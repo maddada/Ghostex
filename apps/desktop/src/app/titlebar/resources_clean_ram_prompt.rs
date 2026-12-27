@@ -6,7 +6,7 @@
 //! The prompt carries the panel's own rows so the agent starts from what the user saw, and points at `ghostex resources --json` for fresh per-pid data.
 //! SEE-ALSO: apps/desktop/src/app/window/titlebar_panels/resources.rs.
 
-use crate::app::model::*;
+use crate::app::model::titlebar_panels::*;
 use crate::app::window::titlebar_panels::{
     format_gpui_resource_cpu_compact, format_gpui_resource_memory_compact,
 };

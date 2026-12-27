@@ -1,5 +1,11 @@
-use super::*;
-use crate::*;
+use crate::app::model::browser_profiles::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_tree::*;
+use crate::app::model::resize_drag_state::*;
+use crate::app::model::workspace_tree::*;
+use crate::cef;
+use crate::prelude::*;
 
 impl BrowserTabModel {
     /// `drawn_order` is the order the strip draws the pages in: a pane whose selected tab closes

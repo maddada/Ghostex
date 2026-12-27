@@ -6,10 +6,13 @@ use crate::document::TranscriptItem;
 use crate::extras::minimap::{minimap_rows, minimap_shows};
 use crate::extras::minimap_rail::MinimapMarkerRow;
 use crate::state::{ChatContext, ChatState, TranscriptViewState, EAGER_TAIL_ITEMS};
+use crate::transcript::api_errors::open_failure;
 use crate::transcript::foreign::{is_working, order_cmp, order_key};
+use crate::transcript::internal_wake::is_error_retry;
 use crate::transcript::presentation::{
-    build_items, drop_hidden_rows, hide_running_work, item_index, latest_worked_turn, line_breaks,
-    prune_cache, Builder, Projection, ProjectionCache, ProjectionScope,
+    build_items, draw_scope_tries, drop_hidden_rows, hide_running_work, item_index,
+    latest_worked_turn, line_breaks, prune_cache, Builder, Projection, ProjectionCache,
+    ProjectionScope,
 };
 use crate::transcript::sent_message::{learn_names, resolve_recipients_after};
 use crate::transcript::thinking_card::RunningThinking;
@@ -105,6 +108,7 @@ fn build_after(
 ) -> Option<(Projection, SharedChunks)> {
     let composed = &state.messages.composed;
     let working = is_working(state);
+    let open = open_failure(composed).map(|row| row.id.as_str());
     let summary = settled.key.summary;
     let grouped = settled.key.grouped_work && !summary;
     let coordinator = crate::transcript::quiet_view::is_coordinator_chat(state);
@@ -152,15 +156,15 @@ fn build_after(
             return None;
         }
     }
-    let mut tail = project_chat_segment(&stretch, working, &settled.redone, grouped);
+    let mut tail = project_chat_segment(&stretch, working, &settled.redone, grouped, open);
     // A prompt or a wake after them restarts the response, which folds what came before it.
-    if settled.has_active() && restarts_response(&tail.0) {
+    if settled.has_active() && restarts_response(&tail.0, false) {
         settled.drop_active();
         stretch = rows_after(settled);
         if !settled.can_follow(&stretch) {
             return None;
         }
-        tail = project_chat_segment(&stretch, working, &settled.redone, grouped);
+        tail = project_chat_segment(&stretch, working, &settled.redone, grouped, open);
     }
     let later = settled.later_scans(order, &stretch);
     let scans = later.as_ref().unwrap_or(&settled.prefix_scans);
@@ -172,6 +176,7 @@ fn build_after(
         expanded_quotes: &view.expanded_quotes,
         working,
         summary: view.summary_mode,
+        agent_name: crate::announcements::agent_display_name(state),
         deferred: &view.deferred,
         agent_path: &view.agent_path,
         working_directory: view.working_directory.as_deref(),
@@ -221,9 +226,9 @@ fn build_after(
         .first()
         .filter(|_| live_side_question.is_none())
     {
-        let rest = project_chat_segment(&stretch[next..], working, &settled.redone, grouped);
+        let rest = project_chat_segment(&stretch[next..], working, &settled.redone, grouped, open);
         let (projection, own_redone) =
-            project_chat_segment(&stretch[..next], false, &settled.redone, grouped);
+            project_chat_segment(&stretch[..next], false, &settled.redone, grouped, open);
         if !own_redone.is_empty() {
             break;
         }
@@ -286,16 +291,22 @@ fn build_after(
         && !quiet_reads_whole
         && live_side_question.is_none()
         && stretch.len() >= ACTIVE_STRETCH_ROWS
-        && !restarts_response(&tail.0)
+        && !restarts_response(&tail.0, true)
     {
         let keep = stretch.len() - ACTIVE_TAIL_ROWS;
+        // The tries of a failed call are one line: a turn Ghostex tried again keeps them whole in
+        // its first chunk (`seams`).
+        let tried = stretch
+            .iter()
+            .rposition(|row| is_error_retry(row))
+            .unwrap_or(0);
         if let Some(&cut) = active_seams(&stretch)
             .iter()
             .rev()
-            .find(|cut| **cut <= keep)
+            .find(|cut| **cut <= keep && **cut > tried)
         {
             let (projection, own_redone) =
-                project_chat_segment(&stretch[..cut], true, &settled.redone, grouped);
+                project_chat_segment(&stretch[..cut], true, &settled.redone, grouped, open);
             if own_redone.is_empty() && !asks_resend(&stretch[..cut]) {
                 let start = settled.messages.len();
                 let eager_from = (settled.render_count() + render_len(&tail.0, summary))
@@ -321,7 +332,7 @@ fn build_after(
                     if !settled.can_follow(&stretch) {
                         return None;
                     }
-                    tail = project_chat_segment(&stretch, working, &settled.redone, grouped);
+                    tail = project_chat_segment(&stretch, working, &settled.redone, grouped, open);
                 }
             }
         }
@@ -338,6 +349,7 @@ fn build_after(
                 &settled.redone,
                 Some(question),
                 grouped,
+                open,
             );
             let settled_asks = settled.chunks.iter().any(|chunk| {
                 chunk
@@ -436,6 +448,7 @@ fn build_after(
     let tail_used = std::mem::take(&mut builder.used);
     drop(builder);
     drop_hidden_rows(&mut items, &projection);
+    draw_scope_tries(&mut items, &projection, &scope, context);
     let tail_learned = learn_names(&items);
     settled.name_chunks(
         fresh,

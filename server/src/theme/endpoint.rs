@@ -690,6 +690,12 @@ async fn save_current_theme(
                     .collect()
             })
             .unwrap_or_default();
+    // The terminal's colours are on Settings > Terminal, and still part of a theme.
+    keys.extend(
+        ghostex_settings_catalog::terminal_look::TERMINAL_THEME_KEYS
+            .iter()
+            .map(|key| (*key).to_string()),
+    );
     keys.retain(|key| !SAVED_THEME_EXCLUDED.contains(&key.as_str()));
     keys.extend(SAVED_THEME_EXTRA_KEYS.iter().map(|key| (*key).to_string()));
     let mut snapshot = Map::new();

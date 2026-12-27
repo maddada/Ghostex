@@ -158,7 +158,7 @@ const AUTOPILOT_MENU_WIDTH: f32 = 280.0;
 const STASHED_PILL: &str = "stashed";
 
 /// The Side chats pill's id (gx-chat-core extras/side_chats.rs); its menu is side_chats.rs.
-const SIDE_CHATS_PILL: &str = ghostex_gx_chat_core::extras::side_chats::SIDE_CHATS_PILL;
+pub(super) const SIDE_CHATS_PILL: &str = ghostex_gx_chat_core::extras::side_chats::SIDE_CHATS_PILL;
 
 pub(super) const CONTROL_PANEL: &str = "coordinator-panel";
 
@@ -193,7 +193,7 @@ pub(super) fn pill_icon(id: &str) -> &'static str {
         return super::minimized_pages::PAGE_ICON;
     }
     match id {
-        CONTROL_PANEL => "titlebar/coordinator-crown.svg",
+        CONTROL_PANEL => ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
         "threads" => "titlebar/users-group.svg",
         super::coordinator_board::BOARD_MENU => "titlebar/layout-board-split.svg",
         ghostex_gx_chat_core::extras::coordinator_board::BLOCKED_PILL => {
@@ -371,7 +371,7 @@ impl NativeChatView {
     /// User: "for questions if there's 2 or more questions i want to go between showing ? and showing the number pls (every x seconds)". With two or more unanswered questions the pill shows the ? for 2 s, then the count for 2 s, and so on (`countSwapMs` in packages/gx-chat-core/visual/scroll-bottom.json); with one it stays a ?. The swap is a plain cut, not a crossfade, because a GPUI fade redraws the whole chat for every frame of it. One timer per chat drives it (question_ping.rs), dropped when fewer than two wait, and the pill's fixed width keeps the row still. The phone does the same in ChatPills.tsx.
     ///
     /// CDXC:SessionChat 2026-10-28 DECISION:
-    /// User: "let's not show the ? pill here unless there's an unanswered question (that i didn't set to 'for later')". The pill shows only while a question form or page is unanswered and not put off For later (`openQuestions.count`); answered, withdrawn and For later ones are reached from the Resources pill (questions_list.rs). A click steps only through the waiting ones. The user's words are on gx-chat-core's questions/open_questions.rs. Supersedes the 2026-10-27 pill that stayed while the chat had any question.
+    /// User: "let's not show the ? pill here unless there's an unanswered question (that i didn't set to 'for later')". The pill shows only while a question form or page is unanswered and not put off For later (`openQuestions.count`); answered, withdrawn and For later ones are reached from the Resources pill (questions_list.rs). A click steps only through the waiting ones. The user's words are on gx-chat-core's questions/open_questions/. Supersedes the 2026-10-27 pill that stayed while the chat had any question.
     pub(super) fn previous_question_icon_pill(
         &self,
         p: &ChatAppearance,
@@ -484,15 +484,12 @@ impl NativeChatView {
         }
     }
 
-    /// One panel pill in the Worked row's chip look (completed_work_row.rs): icon, label, count, and
-    /// the amber dot when something in it needs the user. A click opens its menu.
-    ///
-    /// `collapsed` drops the label when the row has no room for it (pills_strip.rs): the icon and
-    /// the count or dots stay, and the tooltip says what the pill is.
+    /// One panel pill in the Worked row's chip look (completed_work_row.rs): its icon and its count
+    /// or dots, never its name, which the tooltip says (pills_strip.rs has the user's words). A click
+    /// opens its menu.
     pub(super) fn chat_pill(
         &self,
         pill: &Value,
-        collapsed: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -508,7 +505,7 @@ impl NativeChatView {
                     || self.chat_menu_is_open(super::coordinator_board::BOARD_COLUMNS_TRIGGER)));
         let bounds = self.pill_bounds.cell(&id);
         let measured = bounds.clone();
-        // What the pill flags, inside it after its label; with any, they stand in for its count.
+        // What the pill flags, inside it after its icon; with any, they stand in for its count.
         let dots: Vec<(gpui::Hsla, String)> = pill["dots"]
             .as_array()
             .into_iter()
@@ -520,18 +517,8 @@ impl NativeChatView {
         } else {
             String::new()
         };
-        // The Work pill says its counts in words while it has its label ("Work · 4 need you · 7
-        // in progress", gx-chat-core `coordinator_board::pill`); the coloured counts stand in for
-        // them once a tight row drops the label.
-        let dots = (!dots.is_empty() && (collapsed || !board)).then(|| inline_dots(&dots, p));
-        // A pill with no label (Blocked) is drawn like the ? pill: its icon and dot, its word in
-        // the tooltip.
+        let dots = (!dots.is_empty()).then(|| inline_dots(&dots, p));
         let name = text(pill, "label");
-        let label = if collapsed {
-            String::new()
-        } else {
-            name.clone()
-        };
         // A switch pill (Autopilot) opens its small menu; its tooltip says where it stands.
         let switch = pill["switch"].as_bool();
         let row_menu = opens_row_menu(pill);
@@ -541,7 +528,7 @@ impl NativeChatView {
         // appeared." The pill was there, but drawn grey with a red dot like Workers beside it, so
         // nothing marked it; the core has always meant it "red like the sidebar's approval dot"
         // (gx-chat-core `relayed_approvals::pill`). While it shows (a card waits on the user) its
-        // border, icon and label take that red, as the model warning's pill takes amber. The
+        // border and icon take that red, as the model warning's pill takes amber. The
         // phone does the same in ChatPills.tsx.
         let alert = if id == super::relayed_approval::APPROVALS_MENU {
             waiting_color(&text(pill, "waiting"))
@@ -551,20 +538,21 @@ impl NativeChatView {
         let tone = alert.unwrap_or(p.card_muted);
         // CDXC:ExplainGhostex 2026-12-09: a pill that says what it is for (gx-chat-core
         // `ChatPill::hint`: Autopilot, Workers, Resources, Subagents, Background) shows that on
-        // hover, named when the row folded its label away.
+        // hover, after its name.
         let hint = text(pill, "hint");
         let tooltip = if !hint.is_empty() {
+            // Autopilot's own line names it, whatever it stands at.
             Some(
-                if collapsed && !name.is_empty() && !hint.starts_with(&name) {
+                if switch.is_none() && !name.is_empty() && !hint.starts_with(&name) {
                     format!("{name}: {hint}")
                 } else {
                     hint
                 },
             )
-        } else if row_menu || (collapsed && !name.is_empty()) {
+        } else if row_menu || !name.is_empty() {
             Some(text(pill, "ariaLabel"))
         } else {
-            Some(text(pill, "meta")).filter(|meta| label.is_empty() && !meta.is_empty())
+            Some(text(pill, "meta")).filter(|meta| !meta.is_empty())
         };
         div()
             .id(trigger)
@@ -577,7 +565,7 @@ impl NativeChatView {
             .flex_shrink_0()
             .gap(px(5.0 * s))
             .h(px(PILL_HEIGHT * s))
-            .px(px(if label.is_empty() { 7.0 } else { 8.0 } * s))
+            .px(px(7.0 * s))
             .py(px(2.0 * s))
             .rounded_full()
             .border(px(s))
@@ -592,7 +580,7 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .when_some(
                 tooltip.as_deref().and_then(|title| {
-                    crate::app::window::native_modal_kit::button_tooltip(&label, title, "")
+                    crate::app::window::native_modal_kit::button_tooltip("", title, "")
                 }),
                 |pill, tip| pill.tooltip(tip),
             )
@@ -600,12 +588,16 @@ impl NativeChatView {
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
             .child(
                 svg()
-                    .path(pill_icon(&id))
+                    // While an extension's action runs its pill shows it, as on the phone.
+                    .path(if extensions && pill["running"] == true {
+                        "titlebar/loader2.svg"
+                    } else {
+                        pill_icon(&id)
+                    })
                     .size(px(14.0 * s))
                     .flex_shrink_0()
                     .text_color(tone),
             )
-            .when(!label.is_empty(), |pill| pill.child(label))
             .when(switch == Some(true), |pill| {
                 pill.child(
                     div()
@@ -729,7 +721,14 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .text_color(amber),
                 )
-                .child(text(pill, "label"))
+                .children(self.band_label(
+                    super::pills_strip::SQUEEZE_CHIPS,
+                    &text(pill, "label"),
+                    gpui::FontWeight::NORMAL,
+                    13.0,
+                    p,
+                    cx,
+                ))
                 .child(
                     div()
                         .id("chat-pill-coordinator-quality-x")
@@ -798,9 +797,7 @@ impl NativeChatView {
         match at {
             Some(at) => self.show_chat_menu_at(rows, at, AUTOPILOT_MENU_WIDTH, window, cx),
             None => {
-                let (anchor, side) = self
-                    .pills_strip
-                    .menu_anchor(self.pill_bounds.cell(id).get());
+                let (anchor, side) = self.pill_menu_anchor(self.pill_bounds.cell(id).get());
                 self.menu_side = Some(side);
                 self.show_chat_menu(rows, anchor, AUTOPILOT_MENU_WIDTH, window, cx);
             }
@@ -825,7 +822,7 @@ impl NativeChatView {
         };
         // Upward from the chat box's top edge, lined up with the pill (`PillsStripCells::menu_anchor`
         // has the user's words).
-        let (mut trigger, side) = self.pills_strip.menu_anchor(pill);
+        let (mut trigger, side) = self.pill_menu_anchor(pill);
         // The work items list opens from the dock's header, so it stands above the dock rather
         // than over the button that opened it.
         if id == super::coordinator_board::BOARD_MENU
@@ -943,6 +940,9 @@ impl NativeChatView {
         if trigger == "chat-pill-tasks" {
             // The done list comes back in its short form the next time the menu opens.
             self.invoke(json!({"type":"toggleAgentTasksCompleted","step":0}), cx);
+        }
+        if trigger == super::relayed_approval::APPROVALS_TRIGGER {
+            self.approvals_fit.forget();
         }
         if trigger == "chat-pill-threads" {
             self.invoke(json!({"type":"toggleCoordinatorThreadsMore","step":0}), cx);

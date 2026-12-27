@@ -12,10 +12,11 @@
 
 use ghostex_gx_chat_core::composer::terminal_snippets::TerminalSnippet;
 
+use crate::app::core::*;
 use crate::app::docs_annotation_feedback::DocsAnnotationFeedbackRpcTarget;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::terminal_session_state::*;
 
 impl GhostexGpuiApp {
     /// The agent session whose chat takes text added from `target`'s terminal, or `None` when no

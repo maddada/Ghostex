@@ -5,6 +5,7 @@
 //!
 //! {"islands":true}                    the rail's switch
 //! {"open":"<sidebar session id>"}     what clicking that row opens
+//! {"open_beside":"<the same>"}        what Option- or Alt-clicking it opens
 //! {"page":"http://localhost:8000"}    a page beside what is focused
 //! {"do":"FocusRight"}                 one of the strip's actions, or for whole strips: LaneNext,
 //!                                     LanePrev, Lane 2, Overview
@@ -16,16 +17,20 @@
 //! {"ask_docs":"how do I ..."}        opens the Docs window and asks there
 //! {"drag":{"x":1,"y":2,"to_x":3,"to_y":4,"ms":400,"hold":false}}   hold: do not let go
 //! {"release":{"x":3,"y":4}}
-//! {"swipe":{"x":900,"y":500,"dx":-400,"dy":0,"ms":180}}   two fingers, without coasting
+//! {"swipe":{"x":900,"y":500,"dx":-400,"dy":0,"ms":180}}   two fingers. "rest": milliseconds they lie
+//!                                     still before they lift, "hold": they do not lift, "coast": the
+//!                                     system's coasting follows, as after a real throw
 //! {"pinch":{"x":900,"y":500,"by":-0.6,"ms":250}}   less than 0 zooms out
 //! {"wait":500}                        milliseconds
 //! "state"                             where everything is, and how many frames were drawn
+//! "times"                             when each frame since the last "times" was drawn, in ms
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -47,10 +52,15 @@ const STEP: f32 = 8.0;
 
 static LISTENING: AtomicBool = AtomicBool::new(false);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
+static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+static TIMES: Mutex<Vec<f64>> = Mutex::new(Vec::new());
 
 /// The strip was drawn.
 pub(super) fn count_frame() {
     FRAMES.fetch_add(1, Ordering::Relaxed);
+    if let (true, Ok(mut times)) = (LISTENING.load(Ordering::Relaxed), TIMES.lock()) {
+        times.push(START.elapsed().as_secs_f64() * 1000.0);
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -96,6 +106,12 @@ struct Swipe {
     dy: f32,
     #[serde(default)]
     ms: f32,
+    #[serde(default)]
+    rest: f32,
+    #[serde(default)]
+    hold: bool,
+    #[serde(default)]
+    coast: bool,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +128,7 @@ struct Pinch {
 enum Command {
     Islands(bool),
     Open(String),
+    OpenBeside(String),
     Page(String),
     Do(String),
     Key(String),
@@ -126,6 +143,7 @@ enum Command {
     AskDocs(String),
     Wait(u64),
     State,
+    Times,
 }
 
 struct Request {
@@ -344,18 +362,34 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
             events
         }
         Command::Release(at) => vec![(0.0, up(at, MouseButton::Left, 1, false))],
-        Command::Swipe(Swipe { x, y, dx, dy, ms }) => {
+        Command::Swipe(Swipe {
+            x,
+            y,
+            dx,
+            dy,
+            ms,
+            rest,
+            hold,
+            coast,
+        }) => {
             let at = At { x, y };
             let n = steps(ms.max(60.0));
             let mut events = vec![
                 (0.0, moved(at, false)),
                 (0.0, scrolled(at, 0.0, 0.0, TouchPhase::Started)),
             ];
+            let (mut dx, mut dy) = (dx / n as f32, dy / n as f32);
             for _ in 0..n {
-                let (dx, dy) = (dx / n as f32, dy / n as f32);
                 events.push((STEP, scrolled(at, dx, dy, TouchPhase::Moved)));
             }
-            events.push((STEP, scrolled(at, 0.0, 0.0, TouchPhase::Ended)));
+            if hold {
+                return events;
+            }
+            events.push((STEP + rest, scrolled(at, 0.0, 0.0, TouchPhase::Ended)));
+            while coast && dx.hypot(dy) > 0.1 {
+                (dx, dy) = (dx * 0.975, dy * 0.975);
+                events.push((STEP, scrolled(at, dx, dy, TouchPhase::Moved)));
+            }
             events
         }
         Command::Pinch(Pinch { x, y, by, ms }) => {
@@ -385,8 +419,10 @@ async fn run(
             app.update(cx, |app, cx| app.set_islands_on(*on, cx))?;
             Ok(did)
         }
-        Command::Open(row) => {
+        Command::Open(row) | Command::OpenBeside(row) => {
+            let beside = matches!(command, Command::OpenBeside(_));
             let known = app.update(cx, |app, cx| {
+                app.note_row_click(row, beside);
                 app.gx_store_focus_session_row(row, RowFocusOptions::default(), cx)
             })?;
             Ok(json!({ "ok": known }))
@@ -445,6 +481,12 @@ async fn run(
             pause(*ms as f32, cx).await;
             Ok(did)
         }
+        Command::Times => Ok(json!(
+            TIMES
+                .lock()
+                .map(|mut times| std::mem::take(&mut *times))
+                .unwrap_or_default()
+        )),
         Command::State => app.update(cx, |app, cx| app.islands_state(cx)),
         gesture => {
             // By the clock, so a gesture lasts its time however busy the app is.

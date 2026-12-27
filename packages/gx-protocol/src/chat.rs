@@ -459,7 +459,7 @@ pub struct TurnLifecycle {
 /// | Key | Absent means |
 /// | --- | --- |
 /// | `prompt`, `terminalNotice`, `terminalActivity`, `agentFleet`, `agentTasks`, `agentGone` | CLEARED |
-/// | `selectedOptions`, `draft`, `appCommands`, `returnedPrompt`, `coordinatorThreads`, `sideChats`, `agentMessageDeliveries`, `secretRequests`, `needsYou`, `branchChange` | UNCHANGED |
+/// | `selectedOptions`, `draft`, `appCommands`, `returnedPrompt`, `coordinatorThreads`, `sideChats`, `agentMessageDeliveries`, `secretRequests`, `ownerAsks`, `needsYou`, `branchChange` | UNCHANGED |
 /// | `queue` | the daemon has no queue support (present even when empty otherwise) |
 /// | `screenProbed` | not probed yet (sticky once true) |
 /// | `agentSessionId` | snapshot or replaced: cleared; state: unchanged |
@@ -548,6 +548,17 @@ pub struct ChatSideState {
     /// its composer. gxserver writes it on every frame. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_requests: Option<Value>,
+    /// Which waits this chat shows were snoozed, on any chat or in the Inbox (`{ card,
+    /// "secret:<id>", "thread:<projectId>:<sessionId>" }`: when each is back in epoch ms, 0 for one
+    /// brought back by hand; server/src/session_snoozed_waits.rs). It wins over the chat's own list
+    /// of what is put off. Absent means unchanged, and on an older gxserver never known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_waits: Option<Value>,
+    /// What agents ask gxserver for that only the user may allow (`[{ id, createdAtMs, title,
+    /// detail, threads, answers, request }]`, server/src/owner_asks/); blocked rows on top of the
+    /// Inbox. gxserver writes it on every frame. Absent means unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_asks: Option<Value>,
     /// Owner can save a private file without an agent prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_attach_secret: Option<bool>,
@@ -721,7 +732,7 @@ pub struct ChatQuietViewSettings {
     pub chats: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expand_last: Option<bool>,
-    /// Calm Quiet View (`chatQuietViewCalm`, Settings > Experience's Chill); absent from an older
+    /// Calm Quiet View (`chatQuietViewCalm`, Settings > Chat Transcript); absent from an older
     /// computer, which is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calm: Option<bool>,

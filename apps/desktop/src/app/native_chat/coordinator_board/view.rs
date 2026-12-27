@@ -13,6 +13,10 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) motion: crate::app::panel_motion::PanelMotion,
     /// The pane had room to dock last frame; a change of it snaps instead of sliding.
     pub(super) fits: bool,
+    /// `open` as last drawn: the column slides only when it is `open` that changed.
+    pub(super) drawn_open: Option<bool>,
+    /// The app has said how this chat's panel was left (`restore_work_panel`).
+    pub(in crate::app::native_chat) restored: bool,
     /// How wide the docked column was last drawn, sliding included; 0 while it is not docked.
     pub(in crate::app::native_chat) dock_drawn_width: f32,
     pub(in crate::app::native_chat) scroll: ScrollHandle,
@@ -49,12 +53,19 @@ pub(crate) struct CoordinatorBoardView {
     /// The dock's rows' width at its last paint (unscaled), 0 before the first: what decides
     /// whether a row's answers fit beside its question (work_cards/ `dock_row`).
     pub(in crate::app::native_chat) dock_width: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The dock's box at its last paint, which a row's Choices menu stays inside (answers_menu.rs).
+    pub(in crate::app::native_chat) dock_bounds:
+        std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// The ask whose Choices menu opened last, so a second press on its button shuts it.
+    pub(in crate::app::native_chat) answers_open: String,
     /// The dock's rows' scroll position.
     pub(in crate::app::native_chat) dock_scroll: gpui::ScrollHandle,
     /// When each approval row was first drawn, by row key: its answers take no click for
     /// `APPROVAL_ARM_MS` after it appears (work_actions.rs `approval_armed`).
     pub(in crate::app::native_chat) approval_seen:
         std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, web_time::Instant>>>,
+    /// The threads' approvals whose answers are drawn here (relayed_answers.rs).
+    pub(in crate::app::native_chat) relayed_seen: super::super::relayed_answers::RelayedSeen,
     /// Where the window header's Work button was painted (the app's, set every frame): the
     /// floating card opens under it (work_topic.rs).
     pub(in crate::app::native_chat) header_anchor:
@@ -81,8 +92,13 @@ pub(crate) struct CoordinatorBoardView {
     /// What the row said it was replied to when the panel showed it: a change means a Reply from
     /// the panel was taken, which closes it.
     pub(in crate::app::native_chat) dock_modal_replied: String,
-    /// Whether the open status card's collapsed Details fold (`detailsBody`) is expanded.
-    pub(in crate::app::native_chat) dock_modal_details_open: bool,
+    /// Whether the open panel shows its text for agents (`detailsBody`, dock_row_card.rs).
+    pub(in crate::app::native_chat) dock_modal_for_agents: bool,
+    /// Queue it moved the open card on to the next suggestion: the card no longer shrinks, so the
+    /// button stays under the pointer (suggestion_queue.rs).
+    pub(in crate::app::native_chat) dock_modal_moved_on: bool,
+    /// The suggestion card whose "Came up 3 times" is folded open (suggestion_reports.rs).
+    pub(in crate::app::native_chat) suggestion_reports_open: Option<String>,
     /// The panel's window once open, and while it opens.
     pub(in crate::app::native_chat) dock_modal_window: Option<gpui::AnyWindowHandle>,
     pub(in crate::app::native_chat) dock_modal_opening: bool,
@@ -101,19 +117,28 @@ pub(crate) struct CoordinatorBoardView {
     /// The Catch up ask last opened full size (inbox_catch_up.rs `sync_inbox_catch_up`), so each
     /// ask opens once.
     pub(in crate::app::native_chat) catch_up_seq: Option<String>,
+    /// The list beside the card of Catch up.
+    pub(in crate::app::native_chat) catch_up_list: super::super::steady_list::SteadyList,
+    pub(in crate::app::native_chat) catch_up_list_scroll: gpui::ScrollHandle,
+    /// The done row under the pointer, in that list or in Recent, which shows its Restore.
+    pub(in crate::app::native_chat) done_hovered: Option<String>,
+    /// The open run knows that this chat tells it when a page is sent (`hearsPages`).
+    pub(in crate::app::native_chat) catch_up_told: bool,
     /// Catch up's end card has its close after `closeAfterMs` on the way.
-    pub(in crate::app::native_chat) catch_up_closing: bool,
+    pub(in crate::app::native_chat) catch_up_closing: Option<gpui::Task<()>>,
     /// The Catch up ask whose Snooze lengths show in the card's bar (inbox_catch_up.rs).
     pub(in crate::app::native_chat) catch_up_snooze: Option<String>,
     /// The Live page Catch up's centered card shows (catch_up_page.rs, one copy per host).
     pub(in crate::app::native_chat) catch_up_page: super::catch_up_page::CatchUpPage,
     /// Its background, and how its cards come, grow and leave (inbox_catch_up/look.rs).
     pub(in crate::app::native_chat) catch_up_look: super::inbox_catch_up::CatchUpLook,
+    /// Who has the keyboard while it is open (inbox_catch_up/keys.rs).
+    pub(in crate::app::native_chat) catch_up_keys: super::inbox_catch_up::CatchUpKeys,
     /// Catch up's Keep open pin is on: a click on the dimmed window around its card leaves it
     /// open (inbox_catch_up.rs `catch_up_controls`). Kept across runs while the chat lives.
     pub(in crate::app::native_chat) catch_up_keep_open: bool,
     /// The Catch up card (by its row key) whose Details fold is open.
-    pub(in crate::app::native_chat) catch_up_details: Option<String>,
+    pub(in crate::app::native_chat) catch_up_for_agents: Option<String>,
     /// Where Catch up's ⋯ button was last drawn, which its menu lines up with.
     pub(in crate::app::native_chat) catch_up_more:
         std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
@@ -144,6 +169,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) picture_preview_task: Option<(String, gpui::Task<()>)>,
     /// The Inbox rows held in place while the pointer is over its list (inbox_hold.rs).
     pub(in crate::app::native_chat) inbox_hold: Option<super::inbox_hold::InboxHold>,
+    /// The height the Inbox's list was last drawn at, for `keep_inbox_height`.
+    pub(in crate::app::native_chat) inbox_list_height: std::rc::Rc<std::cell::Cell<f32>>,
     /// Which Inbox header count chip the pointer is currently over, so hovering a chip never lights
     /// up the collapse bar behind it (Q4680).
     pub(in crate::app::native_chat) dock_count_hovered: Option<&'static str>,
@@ -157,7 +184,7 @@ pub(crate) struct CoordinatorBoardView {
     /// clicking the Inbox header responds on the next frame instead of waiting behind the chat
     /// host thread's queue.
     pub(in crate::app::native_chat) dock_hidden_override: Option<OptimisticDockHidden>,
-    /// Optimistic Inbox section fold overrides (`pings`, `statuses`, `beingBuilt`).
+    /// Optimistic Inbox section fold overrides (`pings`, `statuses`, `beingBuilt`, `queued`).
     pub(in crate::app::native_chat) dock_section_overrides:
         std::collections::HashMap<&'static str, OptimisticToggle>,
     /// Optimistic Work Items section open/collapsed overrides (`toggleCoordinatorBoardGroup`).

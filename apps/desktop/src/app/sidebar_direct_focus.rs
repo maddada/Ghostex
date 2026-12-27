@@ -1,7 +1,17 @@
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::native_sidebar::model::NativeSidebarSession;
-use crate::*;
+use crate::shared_settings;
 use std::sync::Arc;
 
 /// What a row click did in process.
@@ -153,11 +163,20 @@ impl GhostexGpuiApp {
                 if row.is_browser() {
                     return false;
                 }
-                let focused_pane = self.agents_workspace.focused_pane;
-                let Some(shell) = self
-                    .agents_workspace
-                    .add_mounting_session_to_pane(focused_pane)
-                else {
+                let (focused_pane, showed) = self.front_pane();
+                let session = ghostex_gx_core::SessionKey::local(
+                    key.project_id.clone(),
+                    key.session_id.clone(),
+                );
+                let beside = self.take_open_beside(&session) && showed.is_some();
+                let workspace = &mut self.agents_workspace;
+                let shell = if beside {
+                    let split = workspace.split_mounting_session_to_right_of_pane(focused_pane);
+                    split.map(|(_, shell)| shell)
+                } else {
+                    workspace.add_mounting_session_to_pane(focused_pane)
+                };
+                let Some(shell) = shell else {
                     return false;
                 };
                 let icon = gpui_sidebar_agent_icon(row.agent_icon.as_deref());

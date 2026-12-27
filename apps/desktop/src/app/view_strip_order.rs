@@ -3,9 +3,15 @@
 
 use gpui::Window;
 
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_tree::*;
+use crate::app::model::drag_transfer::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
 use crate::app::render::view_tab_strip_browser_tabs::ViewStripBrowserTab;
-use crate::*;
+use crate::prelude::*;
 
 /// One drawn tab of the strip.
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -133,6 +133,7 @@ fn check_low_space(state: &AppState) {
         occurred_at_ms: chrono::Utc::now().timestamp_millis(),
         worker: false,
         open_session_id: None,
+        inbox_item: None,
         url: Some(STORAGE_LINK.to_string()),
         screen_target: None,
     });

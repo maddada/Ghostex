@@ -309,7 +309,7 @@ impl GhostexGpuiApp {
         initial: Option<Value>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let palette = self.gpui_native_panel_palette();
+        let palette = self.gpui_native_dialog_palette();
         #[cfg(not(ghostex_web))]
         let machine_key = remote
             .as_ref()

@@ -2,8 +2,14 @@
 //! SEE-ALSO: apps/desktop/src/app/window/browser_history_modal.rs (the window),
 //! apps/desktop/src/app/browser_history.rs (`show_browser_history_popup`, the Cmd+Y / toolbar entry),
 //! apps/desktop/src/browser_history.rs (the visit store).
-use crate::app::window::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::browser_tabs::tab_and_history::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::window::browser_history_modal::*;
+use crate::cef;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Opens the window for the `browserHistory` open message: `paneId` is the Browser pane a

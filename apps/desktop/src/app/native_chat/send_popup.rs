@@ -1,22 +1,24 @@
 //! The Send button's popup: Send, Queue, Interrupt & Send and Compact & Send, each with its icon
-//! and its key on the right, drawn over the chat box above the toolbar. Pointing at Send opens it
-//! after a moment and it closes once the pointer leaves both; a right-click opens it until a pick,
-//! a click elsewhere or Escape.
+//! and its key on the right, drawn over the chat box above the toolbar. A right-click on Send opens
+//! it until a pick, a click elsewhere or Escape; the arrow keys and Enter pick from it too.
+//!
+//! CDXC:SessionChat 2026-12-26 DECISION:
+//! User: "when i hover on the send key in the chat box i see the other ways to send please dont show this show a tooltip saying right click for more options and then that shows the other options for sending please". So pointing at Send only shows that tooltip (send_control.rs), and only while there is another way to send (`send_has_other_ways`). Supersedes the 2026-11-28 hover opening.
 //!
 //! CDXC:SessionChat 2026-11-28 DECISION:
 //! User, of Send's right-click menu (Interrupt & Send, Compact & Send): "add queue as an option
 //! here"; of its hover hint (Send, Queue, Compact & Send): "i dont see interrupt and send here";
 //! then "combine these 2 into 1 modal please", and "make this new menu that appears on hover/right
 //! click on send button appear over the chat box like [the menu] does, not outside of the chat box
-//! pls". So one popup replaces both, opened by hover and by right-click, drawn in the chat's own
-//! window over the chat box (as History's card menu is, sent_history.rs) rather than as a menu
-//! window or a tooltip. Its rows come from one list (`send_popup_rows`), so what it offers and the
-//! keys it names stay in step. From the mockup page the user picked Send first (Send, Queue,
-//! Interrupt & Send, Compact & Send) and dimming a row that does not apply right now rather than
-//! hiding it (Interrupt & Send with nothing to interrupt), so the rows never move. A right-click
-//! opens it with an empty box too, every row dimmed; pointing at Send then shows only its tooltip. Queue names Tab only while Settings >
-//! Chat > Tab to queue is on (`keyboard::tab_queues`); off, it says Hold, since holding Send still
-//! queues. Option-click on Send is still Compact & Send.
+//! pls". So it is one popup, drawn in the chat's own window over the chat box (as History's card
+//! menu is, sent_history.rs) rather than as a menu window or a tooltip. Its rows come from one list
+//! (`send_popup_rows`), so what it offers and the keys it names stay in step. From the mockup page
+//! the user picked Send first (Send, Queue, Interrupt & Send, Compact & Send) and dimming a row
+//! that does not apply right now rather than hiding it (Interrupt & Send with nothing to
+//! interrupt), so the rows never move. A right-click opens it with an empty box too, every row
+//! dimmed. Queue names Tab only while Settings > Chat > Tab to queue is on
+//! (`keyboard::tab_queues`); off, it says Hold, since holding Send still queues. Option-click on
+//! Send is still Compact & Send.
 
 use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -25,12 +27,6 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, px, svg,
 };
-use std::time::Duration;
-
-/// How long the pointer rests on Send before the popup opens, and how long it may be away from
-/// both Send and the popup (crossing the gap between them) before it closes.
-const OPEN_DELAY: Duration = Duration::from_millis(350);
-const CLOSE_DELAY: Duration = Duration::from_millis(220);
 
 /// The popup's rows, as the chat's menus draw them (option_menu/render.rs `MenuMetrics::REGULAR`).
 const PADDING: f32 = 6.0;
@@ -47,15 +43,11 @@ pub(super) struct SendPopupRow {
     pub(super) mode: &'static str,
 }
 
-/// Whether the popup is open, and how: `pinned` by a right-click (it stays until a pick, a click
-/// elsewhere or Escape), else by hover (it closes once the pointer leaves).
+/// Whether the popup is open, and the row the arrow keys reached.
 #[derive(Default)]
 pub(crate) struct SendPopupState {
     open: bool,
-    pinned: bool,
-    over_button: bool,
-    over_popup: bool,
-    timer: Option<gpui::Task<()>>,
+    keyed: Option<usize>,
 }
 
 impl NativeChatView {
@@ -117,71 +109,93 @@ impl NativeChatView {
         ]
     }
 
+    /// Whether something in the popup sends in another way than a click on Send does now.
+    pub(super) fn send_has_other_ways(&self) -> bool {
+        let click = if self.snapshot["sendWillQueue"] == true {
+            "queue"
+        } else {
+            "send"
+        };
+        self.send_popup_rows()
+            .iter()
+            .any(|row| row.enabled && row.mode != click)
+    }
+
     pub(super) fn send_popup_open(&self) -> bool {
         self.send_popup.open
     }
 
-    /// Right-click on Send: opens the popup until a pick, a click elsewhere or Escape; a second
-    /// right-click closes it.
-    pub(super) fn toggle_send_popup_pinned(&mut self, cx: &mut Context<Self>) {
-        let popup = &mut self.send_popup;
-        popup.timer = None;
-        if popup.open && popup.pinned {
-            popup.open = false;
-            popup.pinned = false;
-        } else {
-            popup.open = true;
-            popup.pinned = true;
+    /// Right-click on Send: opens the popup, and a second one closes it. The chat box takes the
+    /// keyboard, so the arrow keys and Escape reach the popup (`send_popup_key_down`).
+    pub(super) fn toggle_send_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_send_popup(cx) {
+            return;
         }
-        cx.notify();
+        self.send_popup.open = true;
+        self.focus_composer_from_hotkey(window, cx);
     }
 
-    /// Closes the popup; true when it was open (Escape closes it before anything else).
+    /// Closes the popup; true when it was open.
     pub(super) fn close_send_popup(&mut self, cx: &mut Context<Self>) -> bool {
-        let popup = &mut self.send_popup;
-        popup.timer = None;
-        popup.pinned = false;
-        if !std::mem::take(&mut popup.open) {
+        self.send_popup.keyed = None;
+        if !std::mem::take(&mut self.send_popup.open) {
             return false;
         }
         cx.notify();
         true
     }
 
-    /// The pointer came onto or left Send.
-    pub(super) fn send_button_hovered(
+    /// The open popup's keys, ahead of the chat box's own: the arrows step over the rows that can
+    /// run, Enter runs the one they reached, and Escape closes the popup before it would do
+    /// anything else (interrupt the agent, deny an approval). Before an arrow is pressed Enter
+    /// stays the chat box's own, as do the shortcuts the rows name.
+    pub(super) fn send_popup_key_down(
         &mut self,
-        hovered: bool,
-        window: &Window,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        self.send_popup.over_button = hovered;
-        self.schedule_send_popup(window, cx);
-    }
-
-    fn schedule_send_popup(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let popup = &mut self.send_popup;
-        if popup.pinned {
-            return;
+    ) -> bool {
+        if !self.send_popup.open {
+            return false;
         }
-        let pointed = popup.over_button || popup.over_popup;
-        if pointed == popup.open {
-            popup.timer = None;
-            return;
+        // Send turned into Stop under the popup, which is no longer drawn.
+        if self.send_is_stop() {
+            self.close_send_popup(cx);
+            return false;
         }
-        let delay = if pointed { OPEN_DELAY } else { CLOSE_DELAY };
-        popup.timer = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = this.update(cx, |this, cx| {
-                let popup = &mut this.send_popup;
-                popup.timer = None;
-                if popup.pinned {
-                    return;
+        if event.keystroke.modifiers.modified() {
+            return false;
+        }
+        let rows = self.send_popup_rows();
+        let step = match event.keystroke.key.as_str() {
+            "escape" => return self.close_send_popup(cx),
+            "down" => 1,
+            "up" => rows.len() - 1,
+            "enter" => {
+                let Some(row) = self.send_popup.keyed.and_then(|index| rows.get(index)) else {
+                    return false;
+                };
+                if row.enabled && !event.is_held {
+                    self.close_send_popup(cx);
+                    self.submit(row.mode, window, cx);
                 }
-                popup.open = popup.over_button || popup.over_popup;
+                return true;
+            }
+            _ => return false,
+        };
+        let mut index = self
+            .send_popup
+            .keyed
+            .unwrap_or(if step == 1 { rows.len() - 1 } else { 0 });
+        for _ in 0..rows.len() {
+            index = (index + step) % rows.len();
+            if rows[index].enabled {
+                self.send_popup.keyed = Some(index);
                 cx.notify();
-            });
-        }));
+                break;
+            }
+        }
+        true
     }
 
     /// The popup, hung from the top right of Send (its parent draws this at Send's corner), over
@@ -192,8 +206,10 @@ impl NativeChatView {
         let rows: Vec<AnyElement> = self
             .send_popup_rows()
             .into_iter()
-            .map(|row| {
+            .enumerate()
+            .map(|(index, row)| {
                 let enabled = row.enabled;
+                let keyed = enabled && self.send_popup.keyed == Some(index);
                 let mode = row.mode;
                 div()
                     .id(SharedString::from(format!("chat-send-popup:{mode}")))
@@ -209,6 +225,7 @@ impl NativeChatView {
                     .rounded(px(6.0 * s))
                     .whitespace_nowrap()
                     .opacity(if enabled { 1.0 } else { 0.42 })
+                    .when(keyed, |row| row.bg(glass.hover))
                     .when(enabled, |row| {
                         let hover = glass.hover;
                         row.hover(move |style| style.bg(hover))
@@ -255,13 +272,10 @@ impl NativeChatView {
             .text_size(px(13.0 * s))
             .line_height(px(18.2 * s))
             .occlude()
-            .on_hover(cx.listener(|chat, hovered: &bool, window, cx| {
-                chat.send_popup.over_popup = *hovered;
-                chat.schedule_send_popup(window, cx);
-            }))
-            .on_mouse_down_out(cx.listener(|chat, _: &gpui::MouseDownEvent, _, cx| {
+            .on_mouse_down_out(cx.listener(|chat, event: &gpui::MouseDownEvent, _, cx| {
                 // Send's own presses decide for themselves (a right-click toggles it).
-                if chat.send_popup.pinned && !chat.send_popup.over_button {
+                let send = chat.composer_button_bounds.send.get();
+                if !send.contains(&event.position) {
                     chat.close_send_popup(cx);
                 }
             }))

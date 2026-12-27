@@ -9,11 +9,19 @@
 //! CDXC:Notifications 2026-11-12 DECISION:
 //! User, of the panel's header and its All / This computer / Remote bar: "need these to be smaller width", "Mark all read <- needs to be shorter pls", "i dont like this bar here, i think let's remove it and just add a icon next to the title instead of the pc (like we have in app's sidebar)". On the options page they picked the computer's own icon right after the title as in a sidebar row, in place of the name chip (Q2735 B), and this computer's rows wearing its icon too, the sidebar's rule (Q2741 B). The tabs are gone, so Mark all read and Clear all cover every row. The phone's list does the same (apps/mobile/app AttentionList.tsx). The header's actions are CDXC:Notifications 2026-11-29 on `render_notifications_header`, which supersedes the "..." menu picked here (Q2734 C).
 use super::resources_style::*;
-use crate::app::helpers::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::window::titlebar_panels::*;
 use crate::notification_feed::{
     GpuiNotificationFeedItem, GpuiNotificationFeedState, notification_feed_relative_time,
 };
-use crate::*;
+use crate::prelude::*;
 use ghostex_gx_core::{MachineId, NotificationFeedTab, SessionKey};
 
 const NOTIFICATION_PANEL_BELL_ICON: &str = "titlebar/bell.svg";
@@ -990,10 +998,12 @@ impl GpuiTitlebarReadingPanel {
                                 .text_size(px(13.))
                                 .line_height(px(18.))
                                 .font_weight(FontWeight::BOLD)
+                                .line_clamp(3)
+                                .text_ellipsis()
                                 .child(title.clone()),
                         )
                         .when_some(body.clone(), |this, body| {
-                            this.child(div().text_size(px(13.)).line_height(px(18.)).child(body))
+                            this.child(div().text_size(px(13.)).line_height(px(18.)).line_clamp(gpui_component::tooltip::TOOLTIP_MAX_LINES).text_ellipsis().child(body))
                         })
                 })
                 .px(px(10.))

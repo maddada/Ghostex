@@ -23,8 +23,6 @@ pub struct FlowProjectInput {
     pub space: Option<FlowSpaceRef>,
     /// What the Group its computer has it in is called among the lanes (`project_groups.rs`).
     pub group: Option<String>,
-    /// Its computer is not connected, and this is what it said last.
-    pub out_of_reach: bool,
     /// The sidebar does not list it: the user hid it, or it has no chats.
     pub hidden: bool,
 }
@@ -147,28 +145,6 @@ impl FlowLane {
         self.own && lead.is_some_and(|lead| lead.id == chat)
     }
 
-    /// Whether its header is of a chat, or else of projects, on a computer that is not connected.
-    pub fn is_out_of_reach(&self) -> bool {
-        match &self.coordinator {
-            Some(lead) => lead.is_out_of_reach(),
-            None => !self.projects.is_empty() && !self.has_project_in_reach(),
-        }
-    }
-
-    /// Whether a chat can be started in it now.
-    pub fn can_start_chat(&self) -> bool {
-        if !self.projects.is_empty() {
-            return self.has_project_in_reach();
-        }
-        let lead = self.coordinator.as_ref().filter(|_| self.own);
-        !lead.is_some_and(FlowChat::is_out_of_reach)
-    }
-
-    fn has_project_in_reach(&self) -> bool {
-        let mut copies = self.projects.iter().flat_map(|project| &project.copies);
-        copies.any(|copy| !copy.out_of_reach)
-    }
-
     /// How many chats it holds. The threads of a coordinator go with it, as in its row's fold.
     pub(super) fn chat_count(&self) -> usize {
         self.coordinator.iter().len() + self.chats.len()
@@ -187,7 +163,6 @@ pub struct FlowLaneProject {
 pub struct FlowCopy {
     pub server_id: String,
     pub project_id: String,
-    pub out_of_reach: bool,
 }
 
 /// How many of a lane's chats show each status, its coordinator among them.
@@ -254,12 +229,6 @@ pub struct FlowChat {
 }
 
 impl FlowChat {
-    /// Whether its computer is not connected.
-    pub fn is_out_of_reach(&self) -> bool {
-        let row = self.row.as_deref();
-        row.is_some_and(|row| row.is_out_of_reach == Some(true))
-    }
-
     /// Pinned, and not put away.
     pub(super) fn is_pinned(&self) -> bool {
         !self.resting && self.row.as_deref().is_some_and(|row| row.is_pinned)

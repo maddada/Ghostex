@@ -595,7 +595,13 @@ fn work(checkout: &Value) -> Option<(u64, u64, u64)> {
 /// Uncommitted files, a moved submodule or commits not on origin: work a release would miss.
 /// Stashes are listed but left out, since they are usually set aside on purpose.
 fn unpushed(checkout: &Value) -> bool {
-    work(checkout).is_some_and(|(changed, commits, _)| changed + commits > 0)
+    unpushed_work(checkout).is_some()
+}
+
+/// How many files and commits that are.
+pub(super) fn unpushed_work(checkout: &Value) -> Option<(u64, u64)> {
+    let (changed, commits, _) = work(checkout)?;
+    (changed + commits > 0).then_some((changed, commits))
 }
 
 fn print_table(project_name: &str, origin: Option<&str>, rows: &[Row]) {

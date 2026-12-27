@@ -10,8 +10,8 @@
 //! React greys and the lifted #2b2b2b this window first shipped with.
 use crate::app::window::native_modal_kit::MODAL_UI_FONT;
 use crate::app::window::native_modal_kit::{
-    LIFTED_DIALOG_GLASS_ALPHA, LIFTED_MENU_LIFT_DARK, LIFTED_MENU_LIFT_LIGHT, css_mix,
-    frosted_dialog_washes, modal_rgba, rgba_of,
+    DARK_MUTED_TEXT, LIFTED_DIALOG_GLASS_ALPHA, LIFTED_MENU_LIFT_DARK, LIFTED_MENU_LIFT_LIGHT,
+    card_grey_text, css_mix, frosted_dialog_washes, modal_rgba, rgba_of,
 };
 use gpui::{Rgba, SharedString};
 
@@ -51,7 +51,12 @@ impl FindPalette {
     /// `light` is the app appearance and `glass` window glass. The window is the theme's chrome
     /// colour; under glass it is the app's frosted fill of it, with ink washes for raised fills.
     pub(crate) fn resolve(light: bool, glass: bool) -> Self {
-        Self::derive(light, glass).with_theme_roles(light)
+        let mut palette = Self::derive(light, glass).with_theme_roles(light);
+        if glass {
+            let card = Rgba::from(crate::app::helpers::modal_surface_background());
+            palette.muted = card_grey_text(palette.muted, card, light);
+        }
+        palette
     }
 
     /// The theme roles over the derived colours (helpers/theme_roles.rs).
@@ -96,7 +101,8 @@ impl FindPalette {
         // buttons' hover at the raised wash, the lines at the hairline.
         let washes = frosted_dialog_washes(light);
         Self {
-            background: crate::app::helpers::frosted_panel_fill(chrome.into()).into(),
+            // Its window frame draws the background (`GpuiAppModalKind::on_card`).
+            background: rgba_of(chrome, 0.0),
             accent: washes.raised_hover,
             button_hover: washes.raised,
             field: washes.raised,
@@ -140,7 +146,7 @@ impl FindPalette {
             light,
             background: window,
             foreground: modal_rgba(0xc8cdd5, 1.0),
-            muted: modal_rgba(0x747b85, 1.0),
+            muted: modal_rgba(DARK_MUTED_TEXT, 1.0),
             border: modal_rgba(0xffffff, 0.11),
             hairline: modal_rgba(0xffffff, 0.066),
             accent: modal_rgba(0x262626, 1.0),

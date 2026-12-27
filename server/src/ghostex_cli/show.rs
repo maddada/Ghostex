@@ -232,7 +232,12 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         report
     };
     let visual_page_check::PublishGateReport {
-        phone, picks, fill, ..
+        phone,
+        picks,
+        fill,
+        adrift,
+        overlap_hints,
+        ..
     } = gate;
     // Read from the page's HTML (works for local and `--computer` remote pages alike).
     let media = if skip_gate {
@@ -359,6 +364,16 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         } else {
             format!(",\"media\":{}", json!(media))
         };
+        let adrift = if adrift.is_empty() {
+            String::new()
+        } else {
+            format!(",\"outOfLine\":{}", json!(adrift))
+        };
+        let overlap_hints = if overlap_hints.is_empty() {
+            String::new()
+        } else {
+            format!(",\"overlapHints\":{}", json!(overlap_hints))
+        };
         let fill = if fill.is_empty() {
             String::new()
         } else {
@@ -410,8 +425,12 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             .filter(|arr| !arr.is_empty())
             .map(|arr| format!(",\"retireForbidden\":{}", Value::Array(arr.clone())))
             .unwrap_or_default();
+        let numbers = result
+            .get("numbers")
+            .map(|numbers| format!(",\"numbers\":{numbers}"))
+            .unwrap_or_default();
         println!(
-            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{forwarded_json}{assigned_json}{retired_json}{retire_not_found_json}{retire_forbidden_json}{hint}{repairs}{skipped}{phone}{picks}{media}{videos}{fill}}}",
+            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{numbers}{forwarded_json}{assigned_json}{retired_json}{retire_not_found_json}{retire_forbidden_json}{hint}{repairs}{skipped}{phone}{picks}{media}{videos}{fill}{adrift}{overlap_hints}}}",
             json_string(id),
             json_string(title),
             json_string(&url),
@@ -443,6 +462,9 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         }
         if let Some(tags) = assigned_tags.as_deref() {
             eprintln!("Auto-assigned question tags: {}.", tags.join(", "));
+        }
+        if let Some(note) = numbers_note(id, &result) {
+            eprintln!("{note}");
         }
         if let Some(retired) = result.get("retired").and_then(Value::as_array) {
             for item in retired {
@@ -505,11 +527,43 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         if !media.is_empty() {
             eprintln!("\n{}", media_note(&media));
         }
+        if !adrift.is_empty() {
+            eprintln!(
+                "\nOut of line (the page is published; fix it in your next version):\n  - {}",
+                adrift.join("\n  - ")
+            );
+        }
+        if !overlap_hints.is_empty() {
+            eprintln!(
+                "\nCovered text (hint — the page is published; check the screenshot if unintended):\n  - {}",
+                overlap_hints.join("\n  - ")
+            );
+        }
         if !fill.is_empty() {
             eprintln!("\n{}", fill_note(&fill));
         }
     }
     Ok(())
+}
+
+/// How many numbered lines `ghostex show` prints; the rest are a command away.
+const NUMBERS_SHOWN: usize = 40;
+
+/// The page's section numbers, so the agent knows what the reader means by "2.4".
+fn numbers_note(id: &str, result: &Value) -> Option<String> {
+    let lines = crate::ghostex_cli::page::number_lines(result.get("numbers")?);
+    if lines.is_empty() {
+        return None;
+    }
+    let more = lines.len().saturating_sub(NUMBERS_SHOWN);
+    let mut note = format!(
+        "Numbers the reader sees on the page (they may write \"2.4\"):\n  {}",
+        lines[..lines.len() - more].join("\n  ")
+    );
+    if more > 0 {
+        note.push_str(&format!("\n  and {more} more: ghostex page numbers {id}"));
+    }
+    Some(note)
 }
 
 /// Refusal message printed when the pre-publish gate blocks a broken page before any card is

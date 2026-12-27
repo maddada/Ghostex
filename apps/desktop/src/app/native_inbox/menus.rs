@@ -1,8 +1,12 @@
 //! The page's menus, drawn by the sidebar's menu builder: an item's own, a question's Choices, a
-//! project's Mute, and which projects the Inbox shows. Their rows come back as `inboxMenu` commands
+//! project's and the whole Inbox's ⋯, and which projects the Inbox shows. Their rows come back as `inboxMenu` commands
 //! (native_sidebar/actions.rs).
 
+use ghostex_gx_chat_core::extras::inbox_hints::PINGS_READ;
+use ghostex_gx_chat_core::extras::inbox_snooze_all;
+use ghostex_gx_chat_core::extras::page_menu::{self, PageAction};
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, point, px,
@@ -13,7 +17,9 @@ use super::page::InboxPage;
 use super::parts::{icon_button, small_button};
 use super::rows::text;
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::{InboxItemRef, InboxWrite};
+use crate::app::gx_store::{
+    InboxItemRef, InboxSweep, InboxWrite, SnoozeSection, can_read_pings, can_sweep, offered,
+};
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
 };
@@ -70,7 +76,8 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
 
 /// What a row's ⋯ and right-click have, and with `on_screen` the ⋯ of the item that is open in
 /// Catch up, whose bar has Approve, Reply, Snooze and Seen, and whose page has its own Ask for
-/// changes. `key` names the item; `gone` when it was answered somewhere else.
+/// changes. `key` names the item; `gone` when it was answered somewhere else; `agents_shown` when its
+/// card shows its links and numbers.
 ///
 /// Which rows and in what order is the item's own `menu` (gx-chat-core `extras/inbox_menu.rs`), the
 /// same one its row has in the chat.
@@ -80,6 +87,7 @@ pub(super) fn item_menu(
     key: &str,
     on_screen: bool,
     gone: bool,
+    agents_shown: bool,
 ) -> Vec<Value> {
     let command = |op: &str| {
         json!({
@@ -90,12 +98,23 @@ pub(super) fn item_menu(
             "sessionId": session.session_id,
         })
     };
+    // The page's own rows (gx-chat-core `extras/page_menu.rs`); on a done row they are the menu.
+    let page_rows = |entries: &[Value]| page_rows(entries, session, row);
     let answered = gone || row["busy"] == true;
     let mut chat = command("chat");
     if row["finished"] != true && !gone {
         chat["ask"] = row["id"].clone();
     }
-    let own_page = (on_screen && row["page"].is_object()).then(|| {
+    let page_on_screen = on_screen && row["page"].is_object();
+    let done = |rows: Vec<Value>| {
+        let rows = headed(rows);
+        if page_on_screen && on_this_client(PageAction::Reload) {
+            add_page_on_screen_rows(rows)
+        } else {
+            rows
+        }
+    };
+    let own_page = page_on_screen.then(|| {
         let mut page = command("page");
         page["url"] = row["page"]["url"].clone();
         json!({ "label": "Open page on its own", "icon": "external-link", "command": page })
@@ -113,7 +132,35 @@ pub(super) fn item_menu(
     let item = |label: &str, icon: &str, command: Value| {
         Some(json!({ "label": label, "icon": icon, "command": command }))
     };
-    let menu = row["menu"].as_array().filter(|_| !answered);
+    // Named here and not in the item's own `menu`, where a phone from before it would draw a row that
+    // does nothing (gx-chat-core `extras/inbox_catch_up/items.rs` `menu_of`).
+    let for_agents = (!text(row, "forAgents").is_empty()).then(|| {
+        json!({
+            "label": "For agents",
+            "icon": "robot",
+            "tooltip": "Show the links and numbers agents use, such as pull requests and work numbers.",
+            "checked": on_screen && agents_shown,
+            "command": write("forAgents"),
+        })
+    });
+    // What its row has no button for: Always allow.
+    let mut more_answers: Vec<Value> = (row["answers"].as_array().into_iter().flatten())
+        .filter(|answer| !on_screen && !answered && answer["role"] == "more")
+        .filter_map(|answer| {
+            let label = text(answer, "label");
+            let mut entry = item(label, "check", run("answered", label, &answer["command"]))?;
+            // A plain check would say that it is on.
+            entry["iconPath"] = json!("titlebar/shield-check.svg");
+            entry["tooltip"] = answer["description"].clone();
+            Some(entry)
+        })
+        .collect();
+    if !more_answers.is_empty() {
+        more_answers.push(json!({ "separator": true }));
+    }
+    let menu = (row["pageRows"].as_array())
+        .or_else(|| row["menu"].as_array())
+        .filter(|_| !answered);
     let Some(menu) = menu else {
         // Sending, answered elsewhere, or from a Ghostex that lists no menu with its items yet.
         let dismiss = &row["dismiss"];
@@ -121,16 +168,26 @@ pub(super) fn item_menu(
         let dismiss = (!answered && dismiss.is_object())
             .then(|| item(label, "x", run("notNeeded", label, &dismiss["command"])))
             .flatten();
-        return item("Show in chat", "message-share", chat)
-            .into_iter()
-            .chain(own_page)
-            .chain(dismiss)
-            .collect();
+        let (_, page) = page_menu::row_entries(row);
+        let elsewhere = json!({ "label": page_menu::ELSEWHERE, "heading": true });
+        return done(
+            (more_answers.into_iter())
+                .chain(dismiss)
+                .chain([elsewhere])
+                .chain(item("Show in chat", "message-share", chat))
+                .chain(page_rows(&page))
+                .chain(own_page)
+                .chain(for_agents.filter(|_| on_screen))
+                .collect(),
+        );
     };
     let rows = menu.iter().filter_map(|entry| {
         let label = text(entry, "label");
         if entry["heading"] == true {
             return Some(json!({ "label": label, "heading": true }));
+        }
+        if entry["separator"] == true {
+            return Some(entry.clone());
         }
         let action = text(entry, "action");
         let in_bar = matches!(action, "approve" | "reply" | "snooze" | "askForChanges")
@@ -159,17 +216,126 @@ pub(super) fn item_menu(
                 item(label, "x", run("notNeeded", "Dismissed", &row["read"]))
             }
             "seen" => item(label, "check", run("read", "Seen", &row["read"])),
+            // Catch up's bar has it.
+            "dismiss" if on_screen && row["link"].is_null() => None,
             "dismiss" => {
                 let dismiss = &row["dismiss"]["command"];
                 item(label, "x", run("notNeeded", "Dismissed", dismiss))
             }
             "copyCommand" => item(label, "copy", copy(text(row, "command"))),
             "showInChat" | "openChat" => item(label, "message-share", chat.clone()),
-            "copyReference" => item(label, "hash", copy(text(row, "reference"))),
-            _ => None,
+            "copyReference" => {
+                let link = match text(row, "reference") {
+                    "" => text(&row["pageMenu"], "reference"),
+                    link => link,
+                };
+                item(label, "hash", copy(link))
+            }
+            _ => page_rows(std::slice::from_ref(entry)).pop(),
         }
     });
-    headed(rows.chain(own_page).collect())
+    // Beside the item's own menu, as on the phone: a client from before it would draw a dead row.
+    let remove = (row["removable"] == true).then(|| {
+        let mut remove = command("removeAnswer");
+        remove["item"] = row["id"].clone();
+        json!({ "label": "Remove", "icon": "trash", "command": remove })
+    });
+    done(
+        (more_answers.into_iter())
+            .chain(rows)
+            .chain(own_page)
+            .chain(for_agents)
+            .chain(remove)
+            .collect(),
+    )
+}
+
+/// The right-click menu of a done row in Catch up's list. `restore` names the item when it can be
+/// open again.
+pub(super) fn done_menu(
+    session: &SessionKey,
+    row: &Value,
+    restore: Option<&str>,
+    label: &str,
+) -> Vec<Value> {
+    let restore = restore.map(|key| {
+        json!({
+            "label": label,
+            "icon": "arrow-back-up",
+            "command": { "type": "inboxMenu", "op": "restore", "key": key },
+        })
+    });
+    (restore.into_iter())
+        .chain(item_menu(session, row, "", false, true, false))
+        .collect()
+}
+
+/// The rows of a page's menu among `entries`, each run by [`GhostexGpuiApp::run_inbox_page_action`].
+fn page_rows(entries: &[Value], session: &SessionKey, row: &Value) -> Vec<Value> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            if entry["separator"] == true || entry["heading"] == true {
+                return Some(entry.clone());
+            }
+            let action = PageAction::named(text(entry, "action"), &row["pageMenu"])?;
+            if !on_this_client(action) {
+                return None;
+            }
+            let mut item = json!({
+                "label": action.label(),
+                "iconPath": action.icon(),
+                "tooltip": action.hint(),
+            });
+            if let Some(rows) = entry["rows"].as_array() {
+                item["children"] = json!(page_rows(rows, session, row));
+            } else if action == PageAction::CopyReference {
+                let link = text(&row["pageMenu"], "reference");
+                item["command"] = json!({ "type": "inboxMenu", "op": "copy", "text": link });
+            } else {
+                item["command"] = json!({
+                    "type": "inboxMenu",
+                    "op": "pageMenu",
+                    "action": action.name(),
+                    "page": row["pageMenu"],
+                    "machineId": session.machine.remote_id(),
+                    "projectId": session.project_id,
+                    "sessionId": session.session_id,
+                });
+            }
+            Some(item)
+        })
+        .collect()
+}
+
+/// Puts Export as PDF and Reload under More where the open page's own menu has them
+/// (`page_menu::more`).
+fn add_page_on_screen_rows(mut rows: Vec<Value>) -> Vec<Value> {
+    let entry = |action: PageAction, op: &str| {
+        json!({
+            "label": action.label(),
+            "iconPath": action.icon(),
+            "tooltip": action.hint(),
+            "command": { "type": "inboxMenu", "op": op },
+        })
+    };
+    let more = (rows.iter_mut()).find(|row| row["label"] == PageAction::More.label());
+    if let Some(more) = more.and_then(|more| more["children"].as_array_mut()) {
+        let export = (more.iter()).position(|row| row["label"] == PageAction::Export.label());
+        let at = export.map_or(more.len(), |at| at + 1);
+        more.insert(at, entry(PageAction::ExportPdf, "exportPagePdf"));
+        more.push(entry(PageAction::Reload, "reloadPage"));
+    }
+    rows
+}
+
+/// Share link, Import answers, Export as PDF and Reload need the app.
+pub(crate) fn on_this_client(action: PageAction) -> bool {
+    !cfg!(ghostex_web)
+        || !matches!(
+            action,
+            PageAction::ShareLink | PageAction::Import | PageAction::ExportPdf | PageAction::Reload
+        )
 }
 
 /// Leaves out a heading with nothing under it, and the only one there is.
@@ -223,18 +389,114 @@ fn run_command(op: &str, key: &str, words: &str, command: &Value) -> Value {
     })
 }
 
-pub(super) fn project_menu(project: &InboxProject) -> Vec<Value> {
-    vec![json!({
+/// Snooze all's lengths for `section`, under what they apply to; empty with nothing to snooze.
+fn snooze_all_choices(list: &InboxList, section: &SnoozeSection) -> Vec<Value> {
+    let count = section.count(list);
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut command = json!({ "type": "inboxMenu", "op": "snoozeAll" });
+    if let SnoozeSection::Project(machine, project_id) = section {
+        command["machineId"] = json!(machine.remote_id());
+        command["projectId"] = json!(project_id);
+    }
+    let heading = json!({ "label": inbox_snooze_all::heading(count, "items"), "heading": true });
+    let rows = ghostex_gx_protocol::snooze::menu_rows(&command);
+    std::iter::once(heading)
+        .chain(rows.as_array().cloned().unwrap_or_default())
+        .collect()
+}
+
+/// Snooze all as a row of a ⋯, as in the chat's Inbox.
+fn snooze_all_row(choices: &[Value]) -> Option<Value> {
+    (!choices.is_empty())
+        .then(|| json!({ "label": inbox_snooze_all::LABEL, "icon": "moon", "children": choices }))
+}
+
+/// The ⋯ of Urgent.
+pub(super) fn urgent_menu(list: &InboxList) -> Vec<Value> {
+    snooze_all_row(&snooze_all_choices(list, &SnoozeSection::Urgent))
+        .into_iter()
+        .collect()
+}
+
+/// What goes for all rows of `projects` at once; `of` says which projects they are.
+fn sweep_rows<'a>(
+    projects: impl Iterator<Item = &'a InboxProject> + Clone,
+    of: Value,
+) -> Vec<Value> {
+    let row = |label: &str, icon: &str, hint: &str, mut command: Value| {
+        if let (Some(command), Some(of)) = (command.as_object_mut(), of.as_object()) {
+            command.extend(of.clone());
+        }
+        json!({ "label": label, "icon": icon, "tooltip": hint, "command": command })
+    };
+    let read = projects.clone().any(can_read_pings).then(|| {
+        let command = json!({ "type": "inboxMenu", "op": "readPings" });
+        row("Mark all pings as read", "mail-opened", PINGS_READ, command)
+    });
+    let sweeps = offered(projects).into_iter().map(|sweep| {
+        let (label, icon) = sweep.menu_row();
+        row(label, icon, sweep.hint(), sweep_command(sweep))
+    });
+    read.into_iter().chain(sweeps).collect()
+}
+
+fn sweep_command(sweep: InboxSweep) -> Value {
+    json!({ "type": "inboxMenu", "op": "sweep", "sweep": sweep.name() })
+}
+
+/// The ⋯ of Suggestions, which are every project's.
+pub(super) fn suggestions_menu<'a>(
+    projects: impl Iterator<Item = &'a InboxProject> + Clone,
+) -> Vec<Value> {
+    (InboxSweep::FOR_SUGGESTIONS.into_iter())
+        .filter(|sweep| projects.clone().any(|project| can_sweep(project, *sweep)))
+        .map(|sweep| {
+            let (label, icon) = sweep.menu_row();
+            let mut command = sweep_command(sweep);
+            command["all"] = json!(true);
+            json!({ "label": label, "icon": icon, "tooltip": sweep.hint(), "command": command })
+        })
+        .collect()
+}
+
+/// The top bar's ⋯: what goes for every project shown.
+pub(super) fn all_menu(list: &InboxList) -> Vec<Value> {
+    let shown: Vec<&InboxProject> = list.shown().collect();
+    sweep_rows(shown.iter().copied(), json!({ "all": true }))
+}
+
+pub(super) fn project_menu(list: &InboxList, project: &InboxProject) -> Vec<Value> {
+    let sweeps = sweep_rows(
+        std::iter::once(project),
+        json!({
+            "machineId": project.machine.remote_id(),
+            "projectId": project.project_id,
+        }),
+    );
+    let snooze = snooze_all_row(&snooze_all_choices(list, &section_of(project)));
+    let mut rows: Vec<Value> = snooze.into_iter().chain(sweeps).collect();
+    let mute = json!({
         "label": "Mute project",
         "icon": "volume-off",
-        "detail": "Not shown or counted",
         "command": {
             "type": "inboxMenu",
             "op": "mute",
             "machineId": project.machine.remote_id(),
             "projectId": project.project_id,
         },
-    })]
+    });
+    if !rows.is_empty() {
+        rows.push(json!({ "separator": true }));
+    }
+    rows.push(mute);
+    rows
+}
+
+/// What stands under a project's own heading.
+pub(super) fn section_of(project: &InboxProject) -> SnoozeSection {
+    SnoozeSection::Project(project.machine.clone(), project.project_id.clone())
 }
 
 /// The projects the Inbox can show, ticked when it does; the muted ones say so.
@@ -290,29 +552,21 @@ impl InboxPage {
         );
     }
 
-    /// The ⋯ at the end of a row, there while the pointer is on the row (`group`) or the keyboard
-    /// on the button. It opens `items` under it.
+    /// The ⋯ at the end of a row: always there without a `group`, else while the pointer is on the
+    /// row (`group`) or the keyboard on the button. It opens `items` under it.
     pub(super) fn more_button(
         &self,
         id: gpui::SharedString,
-        group: gpui::SharedString,
+        group: Option<gpui::SharedString>,
         items: Vec<Value>,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let owner = MenuOwner::default();
         let record = record_menu_owner(&owner);
-        let (raised, ring) = (p.raised, p.focus_border);
         gpui_component::ElementExt::on_prepaint(
             icon_button(id.clone(), "titlebar/dots.svg", "More", p)
-                .invisible()
-                .group_hover(group, |button| button.visible())
-                .focus_visible(move |button| {
-                    button
-                        .visible()
-                        .bg(hsla(raised))
-                        .shadow(ui_focus_ring_inset(ring))
-                })
+                .map(|button| self.header_button(button, &id, group, p, cx))
                 .on_click(
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         let Some(bounds) = owner.get() else { return };
@@ -323,6 +577,65 @@ impl InboxPage {
             record,
         )
         .into_any_element()
+    }
+
+    /// `button` as one of a header's (`group`): seen while the pointer is on the header, the keyboard
+    /// on the button, or its menu (`id`) open. Its room stays, so nothing moves. Without a `group`,
+    /// or on a touch screen, it is always there.
+    pub(super) fn header_button(
+        &self,
+        button: gpui::Stateful<gpui::Div>,
+        id: &str,
+        group: Option<gpui::SharedString>,
+        p: &ModalPalette,
+        cx: &gpui::App,
+    ) -> gpui::Stateful<gpui::Div> {
+        let (raised, ring) = (p.raised, p.focus_border);
+        let group = group.filter(|_| {
+            crate::app::native_chat::pointer_can_hover()
+                && self.open_menu(cx).as_deref() != Some(id)
+        });
+        button
+            .when_some(group, |button, group| {
+                button
+                    .invisible()
+                    .group_hover(group, |button| button.visible())
+            })
+            .focus_visible(move |button| {
+                button
+                    .visible()
+                    .bg(hsla(raised))
+                    .shadow(ui_focus_ring_inset(ring))
+            })
+    }
+
+    /// Snooze all on a heading, folded or not: a clock that opens the lengths. `None` with nothing to
+    /// snooze (CDXC:Coordinators 2026-12-27 in gx-chat-core extras/inbox_snooze_all.rs).
+    pub(super) fn snooze_all_button(
+        &self,
+        id: gpui::SharedString,
+        section: &SnoozeSection,
+        group: gpui::SharedString,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let items = snooze_all_choices(&self.list(cx), section);
+        if items.is_empty() {
+            return None;
+        }
+        let owner = MenuOwner::default();
+        let record = record_menu_owner(&owner);
+        let button = icon_button(id.clone(), "titlebar/clock.svg", inbox_snooze_all::LABEL, p)
+            .map(|button| self.header_button(button, &id, Some(group), p, cx))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let Some(bounds) = owner.get() else { return };
+                    let press = press_position(event);
+                    this.show_menu(id.to_string(), items.clone(), bounds, press, window, cx);
+                }),
+            );
+        Some(gpui_component::ElementExt::on_prepaint(button, record).into_any_element())
     }
 
     /// A small button that opens `items` under it.
@@ -393,7 +706,7 @@ impl GhostexGpuiApp {
                     _ => InboxMark::NotNeeded,
                 };
                 self.inbox_run_answer(
-                    &InboxStepId::One(text(command, "key").to_string()),
+                    &InboxStepId(text(command, "key").to_string()),
                     mark,
                     text(command, "words"),
                     command["command"].clone(),
@@ -408,6 +721,31 @@ impl GhostexGpuiApp {
                 };
                 self.write_in_inbox_run(text(command, "key"), write, cx);
             }
+            "removeAnswer" => {
+                let session = SessionKey {
+                    machine,
+                    project_id,
+                    session_id: text(command, "sessionId").to_string(),
+                };
+                let row = json!({ "id": command["item"] });
+                self.gx_store_remove_inbox_answer(session, &row, cx);
+            }
+            "forAgents" => self.toggle_inbox_run_for_agents(text(command, "key"), cx),
+            #[cfg(not(ghostex_web))]
+            "reloadPage" => {
+                let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
+                if let Some(inbox) = inbox.cloned() {
+                    inbox.update(cx, |inbox, cx| inbox.reload_live_page(cx));
+                }
+            }
+            #[cfg(not(ghostex_web))]
+            "exportPagePdf" => {
+                let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
+                let surface = inbox.and_then(|inbox| inbox.read(cx).live_page_on_screen());
+                self.export_page_as_pdf(surface, cx);
+            }
+            "restore" => self.inbox_run_restore(text(command, "key"), cx),
+            "pageMenu" => self.run_inbox_page_action(machine, command, cx),
             "copy" => {
                 let words = text(command, "text").to_string();
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
@@ -424,6 +762,22 @@ impl GhostexGpuiApp {
                 } else {
                     self.open_inbox_page(&session, text(command, "url"), cx);
                 }
+            }
+            op @ ("sweep" | "readPings") => {
+                let project = (command["all"] != true).then_some((machine, project_id));
+                if op == "readPings" {
+                    self.gx_store_read_inbox_pings(project, cx);
+                } else if let Some(sweep) = InboxSweep::named(text(command, "sweep")) {
+                    self.gx_store_sweep_inbox(sweep, project, cx);
+                }
+            }
+            "snoozeAll" => {
+                let section = if project_id.is_empty() {
+                    SnoozeSection::Urgent
+                } else {
+                    SnoozeSection::Project(machine, project_id)
+                };
+                self.gx_store_snooze_inbox(section, command, cx);
             }
             "mute" => self.gx_store_choose_inbox_project(
                 machine,

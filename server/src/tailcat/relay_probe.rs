@@ -1,4 +1,10 @@
-use std::{fs, path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::Path,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use serde::Deserialize;
 
@@ -97,6 +103,30 @@ CDXC:RemotePairing 2026-11-06 WHY:
 The second helper keeps running while its relay is down (tailcat retries the relay by itself), so "is it running" says nothing about whether a phone could reach this computer through it. The QR carries the second address only while the relay answers this check; otherwise it carries the public one, which every phone can still use, and phones that already hold both skip the relay that does not answer.
 */
 pub(crate) fn probe_relay(node: &KeyRelayNode) -> bool {
+    let answers = ask_relay(node);
+    let mut known = PROBED.lock().unwrap_or_else(|e| e.into_inner());
+    known.insert(node.host.clone(), (Instant::now(), answers));
+    answers
+}
+
+/// What each relay last answered, for whoever asks next.
+static PROBED: Mutex<BTreeMap<String, (Instant, bool)>> = Mutex::new(BTreeMap::new());
+
+/// The last answer when it is younger than `max_age`, so that the phones' helper, the door of the
+/// user's computers and every call to one of them don't each ask the relay.
+pub(crate) fn relay_answers(node: &KeyRelayNode, max_age: Duration) -> bool {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let known = PROBED.lock().unwrap_or_else(|e| e.into_inner());
+    let last = known.get(&node.host).copied();
+    drop(known);
+    match last {
+        Some((at, answers)) if at.elapsed() < max_age => answers,
+        _ => probe_relay(node),
+    }
+}
+
+fn ask_relay(node: &KeyRelayNode) -> bool {
     let mut config = crate::http_agent::config()
         .timeout_global(Some(PROBE_TIMEOUT))
         .http_status_as_error(false);

@@ -6,8 +6,17 @@
 
 use std::time::Duration;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::project_board_bridge::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::project::project_beads::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::previous_sessions::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
 
 pub(crate) enum GpuiAutomationBoardNavigation {
     FocusSession(String),

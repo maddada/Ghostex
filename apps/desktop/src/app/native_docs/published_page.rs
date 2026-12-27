@@ -13,9 +13,19 @@ use gpui::{Context, Entity};
 use serde_json::{Value, json};
 
 use super::state::{DocsDocument, DocsDocumentLoad, DocsFileKind};
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
-use crate::*;
+use crate::cef;
+use crate::prelude::*;
 
 /// Where page documents live; never read from or written to disk.
 pub(crate) const PAGE_DOCUMENT_ROOT: &str = ".ghostex-page";
@@ -384,21 +394,6 @@ impl GhostexGpuiApp {
             .map(|document| document.path.to_string());
         if let Some(path) = open {
             self.native_docs_close(&path, cx);
-        }
-    }
-
-    /// Opens the open page in the reader's browser (the header's Open in browser).
-    pub(crate) fn native_docs_open_page_in_browser(&mut self, cx: &mut Context<Self>) {
-        let Some(url) = self.native_docs_page_browser_area_url() else {
-            return;
-        };
-        if let Err(error) = gpui_open_external_http_url(&url) {
-            self.dispatch_gpui_app_modal_toast(
-                "warning",
-                "The page could not be opened in your browser",
-                &error,
-                cx,
-            );
         }
     }
 }

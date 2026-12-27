@@ -8,9 +8,13 @@
 use ghostex_gx_core::ExtensionViewOpenMode;
 use serde_json::{Value, json};
 
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::project_editor_shell::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::view_scopes::*;
 use crate::app::window::{GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastLevel};
-use crate::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Whether this app can show `id` as a side panel view at all: an enabled `view` extension,

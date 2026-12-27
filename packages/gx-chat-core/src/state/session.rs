@@ -174,6 +174,11 @@ pub struct SessionState {
     pub side_chat_of: Option<Value>,
     /// The session's secret requests (`extras::secret_requests`); unchanged on omission.
     pub secret_requests: Option<Value>,
+    /// Which waits are snoozed, on any chat (`extras::row_snooze`); unchanged on omission, `None`
+    /// with a gxserver from before it.
+    pub snoozed_waits: Option<Value>,
+    /// What only the user may allow (`extras::owner_asks`); unchanged on omission.
+    pub owner_asks: Option<Value>,
     pub can_attach_secret: bool,
     /// The session's Needs you to-dos (`extras::needs_you`); unchanged on omission.
     pub needs_you: Option<Value>,
@@ -331,6 +336,8 @@ impl Default for SessionState {
             side_chats: None,
             side_chat_of: None,
             secret_requests: None,
+            snoozed_waits: None,
+            owner_asks: None,
             can_attach_secret: false,
             needs_you: None,
             branch_change: None,

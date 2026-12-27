@@ -1061,6 +1061,9 @@ pub fn may_suppress_turn(role: &ChatRole) -> bool {
 
 /// Which marker, status row, or nothing a turn renders as.
 pub fn classify_suppressed_turn(message: &ChatMessage) -> Option<SuppressedTurn> {
+    if crate::transcript::published_pages::is_asked_place(message) {
+        return Some(SuppressedTurn::Hidden);
+    }
     if !may_suppress_turn(&message.role) {
         return None;
     }

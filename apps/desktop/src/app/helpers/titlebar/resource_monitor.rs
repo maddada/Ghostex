@@ -3,7 +3,11 @@ use std::{
     process::{Command, Stdio},
 };
 
-use crate::*;
+use crate::app::model::titlebar_panels::*;
+#[cfg(target_os = "windows")]
+use crate::prelude::*;
+#[cfg(target_os = "windows")]
+use crate::windows_terminal_backend;
 
 pub(crate) fn gpui_parse_native_resource_processes(
     output: &str,

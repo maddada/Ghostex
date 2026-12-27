@@ -124,7 +124,12 @@ pub(super) fn open_chat_for_agent(
         shows: family.is_empty()
             || crate::agents::chat_supported_base_agent_id(Some(&family)).is_some(),
         model: (!had_it && !family.is_empty())
-            .then(|| super::model::for_new_chat(&family, record.model.as_ref()))
+            .then(|| {
+                super::model::for_new_chat(
+                    crate::agent_model_pins::default_key(agent_id, &family),
+                    record.model.as_ref(),
+                )
+            })
             .flatten(),
         family,
         record,
@@ -283,7 +288,8 @@ fn replace_pinned(
         let family = rows
             .iter()
             .find(|row| row.get("agentId").and_then(Value::as_str) == Some(agent_id.as_str()))
-            .and_then(coordinator_launcher_family);
+            .and_then(coordinator_launcher_family)
+            .map(|family| crate::agent_model_pins::default_key(&agent_id, family));
         let kept = family.and_then(|family| super::model::for_new_chat(family, old.model.as_ref()));
         let model = picked
             .model
@@ -499,15 +505,17 @@ fn create_chief_session(
             state.metadata.server_id.as_str(),
         );
     }
-    let model = family.and_then(|family| super::model::for_new_chat(family, hand_pick.as_ref()));
+    let model_key = family.map(|family| crate::agent_model_pins::default_key(agent_id, family));
+    let model = model_key.and_then(|key| super::model::for_new_chat(key, hand_pick.as_ref()));
     // The coordinator's automatic catalog pick would count as an explicit model, bypassing
     // the Terminal-based OpenCode launch default. Keep a model the person picked for Chief.
-    let opencode_default =
-        if family == Some("opencode") && !model.as_ref().is_some_and(|model| model.by_hand) {
-            crate::session_chat_opencode::terminal_launch_default(&read_agent_settings(db)?)
-        } else {
-            None
-        };
+    let opencode_default = if family == Some("opencode")
+        && !model.as_ref().is_some_and(|model| model.by_hand)
+    {
+        crate::session_chat_opencode::terminal_launch_default(agent_id, &read_agent_settings(db)?)
+    } else {
+        None
+    };
     let mut params = coordinator_create_params(CoordinatorLaunch {
         agent_rows: &agent_rows,
         project_id: &project_id,
@@ -547,6 +555,8 @@ fn create_chief_session(
     // Publish the pinned record and role only with a successful work transfer.
     let sql = |e: rusqlite::Error| DomainStateError::corrupt_state(e.to_string());
     let _threads_guard = previous.map(|_| crate::coordinators::CoordinatorThreadsWriteGuard::new());
+    let _remote_threads_guard =
+        previous.map(|_| crate::coordinators::RemoteThreadsWriteGuard::new());
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(sql)?;
     if read_record(db).map(|r| r.key()).as_ref() != previous {
@@ -579,7 +589,7 @@ fn create_chief_session(
         // What this chat starts on; with none to pick, an earlier hand pick stays remembered.
         model: opencode_default
             .map(|pin| super::model::ChiefModel {
-                family: "opencode".to_string(),
+                family: model_key.unwrap_or("opencode").to_string(),
                 model: pin.model,
                 effort: pin.effort,
                 by_hand: false,
@@ -621,6 +631,7 @@ fn create_chief_session(
     super::record::store_record(db, &record)?;
     super::record::commit_pin(tx, &state.paths, record.key())?;
     drop(_threads_guard);
+    drop(_remote_threads_guard);
     crate::session_chat_opencode::queue_start_model(db, &project, &session);
     if let Some(family) = crate::agents::session_agent_family_id(&project, &session) {
         // The record is written: a failed skill install or queue is the role's problem to report,
@@ -703,6 +714,8 @@ pub(super) fn move_coordinator(
     let own_transaction = db.is_autocommit();
     let _threads_guard =
         own_transaction.then(crate::coordinators::CoordinatorThreadsWriteGuard::new);
+    let _remote_threads_guard =
+        own_transaction.then(crate::coordinators::RemoteThreadsWriteGuard::new);
     let transaction = if own_transaction {
         Some(
             rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
@@ -759,7 +772,10 @@ pub(super) fn move_coordinator(
     if let Some(tx) = transaction {
         tx.commit().map_err(sql)?;
     }
+    drop(_threads_guard);
+    drop(_remote_threads_guard);
     crate::coordinators::note_work_items_written();
+    crate::coordinators::note_remote_threads_written();
     Ok(())
 }
 
@@ -893,6 +909,29 @@ mod tests {
         assert_eq!(old_record.expect("old row kept").goal, "The goal");
         let new_record = read_coordinator(&db, &new.0, &new.1).expect("read new");
         assert_eq!(new_record.expect("new row").goal, "");
+    }
+
+    #[test]
+    fn move_coordinator_invalidates_cached_remote_threads() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let db_path = temp.path().join("state.db");
+        let mut db = Connection::open(&db_path).expect("open db");
+        crate::storage::run_gxserver_migrations(&mut db).expect("migrations");
+        let old = ("P1".to_string(), "OLD".to_string());
+        let new = ("P1".to_string(), "NEW".to_string());
+        insert_coordinator(&db, &old.0, &old.1, "Chief", "").expect("old");
+        let remote_key = ("S4k".to_string(), "P7".to_string(), "R1".to_string());
+        crate::coordinators::link_remote_thread(&db, &remote_key, &old, "Task", "Task")
+            .expect("link");
+
+        // Warm the file-backed cache under `old`.
+        let before = crate::coordinators::cached_remote_threads_presentation_by_coordinator(&db);
+        assert!(before.contains_key(&old));
+
+        move_coordinator(&db, &old, &new).expect("move");
+        let after = crate::coordinators::cached_remote_threads_presentation_by_coordinator(&db);
+        assert!(!after.contains_key(&old));
+        assert!(after.contains_key(&new));
     }
 
     #[test]

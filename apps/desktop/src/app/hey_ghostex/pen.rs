@@ -1,54 +1,61 @@
 //! The pen: a picture of every screen, laid over it, to draw on.
 //!
-//! CDXC:HeyGhostex 2026-12-24 DECISION: User picked "Pen on right away" (Q2473): the name puts the pen
-//! in the user's hand; the arrow button gives the mouse back, the pen button takes a new picture.
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User picked "Pen on right away" (Q2473): the name puts the tools
+//! in the user's hand; Mouse gives the mouse back, and a tool takes new pictures of the screens.
 //!
 //! CDXC:HeyGhostex 2026-12-24 WHY: the user draws on a still picture, not on the live screen: what they
-//! circle is exactly what is sent, menus that would close stay open, and no app under it can react.
+//! point at is exactly what is sent, menus that would close stay open, and no app under it can react.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    App, BackgroundExecutor, Bounds, Context, CursorStyle, ImageSource, MouseButton,
+    BackgroundExecutor, BorderStyle, Bounds, Context, CursorStyle, Hsla, ImageSource, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, RenderImage,
-    Subscription, WeakEntity, Window, WindowBackgroundAppearance, canvas, div, img, point, px, rgb,
+    Subscription, WeakEntity, Window, WindowBackgroundAppearance, canvas, div, fill, img, outline,
+    point, px, rgb, size,
 };
 use image::RgbaImage;
 
+use super::app_windows::{self, AppWindow};
 use super::card;
-use super::floating::{Floating, watch};
+use super::drawing::{Shape, Stroke, Tool};
+use super::floating::{Floating, TITLE, watch_only};
 use super::flow::render_image;
-use super::picture::{self, INK, PEN};
-use super::said::Said;
+use super::picture::{ARROW_HEAD, CORNER, INK, NUMBER, NUMBER_TEXT, PEN};
 use super::screens;
-use super::state::{Circle, Stage, Stroke};
+use super::state::{Stage, Talk};
 use crate::GhostexGpuiApp;
+use crate::app::ghostex_capture::editor::export::arrow_head;
 use crate::app::ghostex_capture::placement::Screen;
 use crate::app::ghostex_capture::{grab, platform};
 
 /// How long the desktop needs to take our own windows off the screen (Ghostex Capture's).
 const SETTLE: Duration = Duration::from_millis(140);
-/// A press that hardly moved is a click, not a circle.
-const LEAST_STROKE: f32 = 24.0;
-/// A second stroke this near the last circle belongs to it,
-const NEAR: f32 = 14.0;
-/// when it is drawn this soon after.
-const JOINS: Duration = Duration::from_millis(2500);
-const MOST_CIRCLES: usize = 12;
+/// The card is gone from the screen by then, also when the computer is too busy to say so.
+const CARD_GOES: Duration = Duration::from_millis(500);
+/// What was drawn fades away before the pictures of the screens go.
+const INK_FADES: Duration = Duration::from_millis(140);
+/// Over what the picture won't show.
+const SHADE: f32 = 0.45;
 
 pub(super) struct PenScreen {
     pub(super) screen: Screen,
     pub(super) shot: Arc<RgbaImage>,
-    render: Arc<RenderImage>,
-    /// The card is on this one.
-    pub(super) card: bool,
+    pub(super) render: Arc<RenderImage>,
+    /// The windows on every screen when the picture was taken.
+    pub(super) windows: Arc<Vec<AppWindow>>,
     window: Option<Floating<PenView>>,
 }
 
-/// A screen and its picture, in memory and as GPUI draws it.
-pub(super) type Shot = (Screen, RgbaImage, Arc<RenderImage>);
+/// A screen and its picture, in memory and as GPUI draws it, with the windows there were.
+pub(super) struct Shot {
+    screen: Screen,
+    picture: RgbaImage,
+    render: Arc<RenderImage>,
+    windows: Arc<Vec<AppWindow>>,
+}
 
 /// The pictures of `screens`; none when the computer doesn't allow it.
 pub(super) async fn pictures(
@@ -59,15 +66,27 @@ pub(super) async fn pictures(
     if !grab::screen_access(false) {
         return Vec::new();
     }
+    let places = screens.clone();
+    let windows = executor.spawn(async move { app_windows::read(&places, scale) });
     let shots = screens.into_iter().map(|screen| {
         executor.spawn(async move {
-            let shot = grab::grab_area(screen.bounds, scale)?;
-            let render = render_image(&shot);
-            Some((screen, shot, render))
+            let picture = grab::grab_area(screen.bounds, scale)?;
+            let render = render_image(&picture);
+            Some((screen, picture, render))
         })
     });
-    let shots = futures::future::join_all(shots).await;
-    shots.into_iter().flatten().collect()
+    let (windows, shots) = futures::join!(windows, futures::future::join_all(shots));
+    let windows = Arc::new(windows);
+    shots
+        .into_iter()
+        .flatten()
+        .map(|(screen, picture, render)| Shot {
+            screen,
+            picture,
+            render,
+            windows: windows.clone(),
+        })
+        .collect()
 }
 
 impl GhostexGpuiApp {
@@ -82,9 +101,18 @@ impl GhostexGpuiApp {
         }
         talk.opening_pen = true;
         // The card doesn't belong in the picture.
-        talk.window.close(cx);
+        self.hide_hey_ghostex_card(cx);
         let screens = screens::all(scale, cx);
         cx.spawn(async move |this, cx| {
+            let began = Instant::now();
+            while began.elapsed() < CARD_GOES
+                && this
+                    .update(cx, |app, _| !app.hey_ghostex.card.unseen())
+                    .unwrap_or(false)
+            {
+                let soon = cx.background_executor().timer(Duration::from_millis(10));
+                soon.await;
+            }
             cx.background_executor().timer(SETTLE).await;
             let shots = pictures(screens, scale, cx.background_executor()).await;
             let _ = this.update(cx, |app, cx| app.open_hey_ghostex_screens(shots, cx));
@@ -93,49 +121,51 @@ impl GhostexGpuiApp {
     }
 
     pub(super) fn open_hey_ghostex_screens(&mut self, shots: Vec<Shot>, cx: &mut Context<Self>) {
-        let scale = self.hey_ghostex_scale();
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
         talk.opening_pen = false;
         if !matches!(talk.stage, Stage::Talking) {
-            return;
+            self.unhide_hey_ghostex_card(cx);
+            return self.show_hey_ghostex_card(cx);
         }
-        let places: Vec<Screen> = shots.iter().map(|(screen, ..)| screen.clone()).collect();
+        let places: Vec<Screen> = shots.iter().map(|shot| shot.screen.clone()).collect();
         if places.is_empty() {
             talk.no_pen = true;
             self.hey_ghostex.early = None;
-            self.show_hey_ghostex_card(cx);
-            return;
+            self.unhide_hey_ghostex_card(cx);
+            return self.show_hey_ghostex_card(cx);
         }
-        let card = screens::with_pointer(&places, scale);
         talk.pen_round += 1;
         talk.screens = shots
             .into_iter()
-            .enumerate()
-            .map(|(index, (screen, shot, render))| PenScreen {
-                screen,
-                shot: Arc::new(shot),
-                render,
-                card: index == card,
+            .map(|shot| PenScreen {
+                screen: shot.screen,
+                shot: Arc::new(shot.picture),
+                render: shot.render,
+                windows: shot.windows,
                 window: None,
             })
             .collect();
         let round = talk.pen_round;
         let app = cx.weak_entity();
+        let ink = self.hey_ghostex.ink.clone();
         self.hey_ghostex_pen_opens();
         cx.defer(move |cx| {
             for (index, screen) in places.into_iter().enumerate() {
-                let owner = app.clone();
+                let (owner, ink) = (app.clone(), ink.clone());
                 let window = Floating::open(
+                    TITLE,
                     screen.bounds,
                     WindowBackgroundAppearance::Opaque,
                     cx,
                     move |_, cx| {
                         cx.new(|cx| PenView {
-                            _observe: watch(&owner, cx),
+                            _observe: watch_only(ink, cx),
                             app: owner.clone(),
                             index,
+                            seen: None,
+                            goes: None,
                         })
                     },
                 );
@@ -157,16 +187,84 @@ impl GhostexGpuiApp {
                         Some(entry) => entry.window = Some(window),
                         None => window.close(cx),
                     }
-                    app.redraw_hey_ghostex(cx);
+                    app.redraw_hey_ghostex_ink(cx);
                 });
             }
-            let _ = app.update(cx, |app, cx| app.follow_hey_ghostex_early(cx));
+            let _ = app.update(cx, |app, cx| {
+                app.follow_hey_ghostex_early(cx);
+                // Over the pictures, in the place it had.
+                app.unhide_hey_ghostex_card(cx);
+                app.hey_ghostex.card.raise();
+                app.show_hey_ghostex_card(cx);
+                app.hey_ghostex_tools_take_keys(cx);
+            });
         });
     }
 
-    /// The arrow button: the mouse works in the apps again.
+    /// While the user talks and the screens can be drawn on, the keys choose a tool.
+    ///
+    /// CDXC:HeyGhostex 2026-12-26 DECISION: User: "i want while im talking i just hit e for elipse l for line or a for arrow or c for select area (crop) like this so i can select what to capture while im drawing". So the card takes the keyboard after the name, once it is sure and pictures of the screens lie over every app: nobody can be typing there. It goes back with the mouse, and as soon as the talk is over.
+    pub(super) fn hey_ghostex_tools_take_keys(&mut self, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        if talk.types() {
+            // Behind the windows that just opened.
+            return self.give_hey_ghostex_keyboard(cx);
+        }
+        let ready = matches!(talk.stage, Stage::Talking) && !talk.unchecked;
+        if ready && !talk.screens.is_empty() {
+            talk.draws = true;
+            self.hey_ghostex.card.keys_for_tools = !self.hey_ghostex.card.keyboard;
+            self.give_hey_ghostex_keyboard(cx);
+        }
+    }
+
+    pub(super) fn use_hey_ghostex_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        if talk.no_pen || !matches!(talk.stage, Stage::Talking) {
+            return;
+        }
+        talk.tool = tool;
+        talk.draws = true;
+        if talk.screens.is_empty() {
+            self.hey_ghostex_pen(cx);
+        } else {
+            self.give_hey_ghostex_keyboard(cx);
+        }
+        self.redraw_hey_ghostex_ink(cx);
+    }
+
+    /// The mouse works in the apps again.
     pub(super) fn hey_ghostex_mouse(&mut self, cx: &mut Context<Self>) {
         self.hey_ghostex.early = None;
+        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            talk.draws = false;
+        }
+        self.leave_hey_ghostex_screens(cx);
+        if self.hey_ghostex.talk.as_ref().is_some_and(Talk::types) {
+            self.give_hey_ghostex_keyboard(cx);
+        }
+    }
+
+    /// Tab, while the user types: the keys go from the text to the tools, and back.
+    pub(super) fn switch_hey_ghostex_keys(&mut self, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut().filter(|talk| talk.types()) else {
+            return;
+        };
+        if talk.draws {
+            talk.draws = false;
+            self.give_hey_ghostex_keyboard(cx);
+        } else {
+            let tool = talk.tool;
+            self.use_hey_ghostex_tool(tool, cx);
+        }
+    }
+
+    /// The user is done drawing: only the card stays.
+    pub(super) fn leave_hey_ghostex_screens(&mut self, cx: &mut Context<Self>) {
         self.close_hey_ghostex_screens(cx);
         self.show_hey_ghostex_card(cx);
     }
@@ -176,125 +274,102 @@ impl GhostexGpuiApp {
             return;
         };
         talk.stroke = None;
-        for window in talk.screens.drain(..).filter_map(|entry| entry.window) {
-            window.close(cx);
+        talk.close_pictures();
+        let windows: Vec<_> = talk
+            .screens
+            .drain(..)
+            .filter_map(|entry| entry.window)
+            .collect();
+        if windows.is_empty() {
+            return;
         }
+        self.hey_ghostex_tools_leave_keys(cx);
+        self.redraw_hey_ghostex_ink(cx);
+        let fades = if cx.reduce_motion() {
+            Duration::ZERO
+        } else {
+            INK_FADES
+        };
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(fades).await;
+            cx.update(|cx| windows.into_iter().for_each(|window| window.close(cx)));
+        })
+        .detach();
     }
 
-    fn hey_ghostex_stroke(
+    fn begin_hey_ghostex_stroke(
         &mut self,
         index: usize,
         at: Point<Pixels>,
-        begin: bool,
         cx: &mut Context<Self>,
     ) {
-        if begin {
-            self.end_hey_ghostex_early(index, at, cx);
-        }
+        self.end_hey_ghostex_early(index, at, cx);
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
-        match &mut talk.stroke {
-            Some(stroke) if !begin => {
-                if stroke.screen == index && stroke.points.last() != Some(&at) {
-                    stroke.points.push(at);
-                }
-            }
-            stroke if begin => {
-                *stroke = Some(Stroke {
-                    screen: index,
-                    points: vec![at],
-                    began: Instant::now(),
-                });
-            }
-            _ => return,
+        talk.stroke = Some(Stroke {
+            screen: index,
+            shape: Shape::new(talk.tool, at, at, false),
+            began: Instant::now(),
+        });
+        if talk.types() {
+            talk.draws = true;
         }
-        self.redraw_hey_ghostex(cx);
+        if self.hey_ghostex.card.keyboard {
+            // The press may have taken it.
+            self.give_hey_ghostex_keyboard(cx);
+        }
+        self.redraw_hey_ghostex_ink(cx);
+    }
+
+    fn move_hey_ghostex_stroke(
+        &mut self,
+        index: usize,
+        at: Point<Pixels>,
+        straight: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let talk = self.hey_ghostex.talk.as_mut();
+        let stroke = talk.and_then(|talk| talk.stroke.as_mut());
+        let Some(stroke) = stroke.filter(|stroke| stroke.screen == index) else {
+            return;
+        };
+        let shape = Shape::new(stroke.shape.tool, stroke.shape.from, at, straight);
+        if stroke.shape != shape {
+            stroke.shape = shape;
+            self.redraw_hey_ghostex_ink(cx);
+        }
     }
 
     fn end_hey_ghostex_stroke(&mut self, cx: &mut Context<Self>) {
-        self.redraw_hey_ghostex(cx);
+        self.redraw_hey_ghostex_ink(cx);
         let stroke = self
             .hey_ghostex
             .talk
             .as_mut()
             .and_then(|talk| talk.stroke.take());
         if let Some(stroke) = stroke {
-            self.add_hey_ghostex_circle(stroke, Instant::now(), cx);
+            self.add_hey_ghostex_drawing(stroke, Instant::now(), cx);
         }
     }
+}
 
-    pub(super) fn add_hey_ghostex_circle(
-        &mut self,
-        stroke: Stroke,
-        ended: Instant,
-        cx: &mut Context<Self>,
-    ) {
-        let scale = self.hey_ghostex_scale();
-        self.redraw_hey_ghostex(cx);
-        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
-            return;
-        };
-        let index = stroke.screen;
-        let Some(entry) = talk.screens.get(index) else {
-            return;
-        };
-        let mut after = ghostex_hey_ghostex::words::count(&talk.words);
-        let halfway = stroke.began + ended.saturating_duration_since(stroke.began) / 2;
-        let mut at = halfway.saturating_duration_since(talk.sound_began);
-        let mut said = Said::Waiting;
-        let mut strokes = vec![stroke.points];
-        let Some(drawn) = picture::around(&strokes) else {
-            return;
-        };
-        if f32::from(drawn.size.width + drawn.size.height) <= LEAST_STROKE {
-            return;
-        }
-        // A circle drawn in two strokes, or an arrow added to one.
-        let round = talk.pen_round;
-        let joins = talk.circles.last().is_some_and(|last| {
-            (last.round, last.screen) == (round, index)
-                && stroke.began.saturating_duration_since(last.drawn) < JOINS
-                && picture::around(&last.strokes)
-                    .is_some_and(|last| last.dilate(px(NEAR)).intersects(&drawn))
-        });
-        let number = if joins {
-            let mut last = talk.circles.pop().expect("a circle to join");
-            last.strokes.append(&mut strokes);
-            strokes = last.strokes;
-            // It belongs to the word it was begun at.
-            (after, at, said) = (last.after, last.at, last.said);
-            last.number
-        } else if talk.circles.len() >= MOST_CIRCLES {
-            return;
-        } else {
-            talk.circles.last().map_or(1, |last| last.number + 1)
-        };
-        let size = entry.screen.bounds.size;
-        let (Some(cut), Some(preview)) = (
-            picture::cut(&entry.shot, size, &strokes),
-            picture::preview(&entry.shot, size, &strokes, card::PREVIEW, scale),
-        ) else {
-            return;
-        };
-        talk.circles.push(Circle {
-            number,
-            round,
-            screen: index,
-            strokes,
-            after,
-            at,
-            said,
-            drawn: ended,
-            picture: Arc::new(cut),
-            preview: render_image(&preview),
-        });
-    }
+/// The picture of a screen and what is drawn on it: the shapes, where each number goes, and the area
+/// the picture shows.
+#[derive(Clone)]
+struct Seen {
+    picture: Arc<RenderImage>,
+    shapes: Vec<Shape>,
+    numbers: Vec<(u32, Point<Pixels>)>,
+    area: Option<Bounds<Pixels>>,
 }
 
 pub(super) struct PenView {
     app: WeakEntity<GhostexGpuiApp>,
     index: usize,
+    /// What it showed last, and since when that fades away.
+    seen: Option<Seen>,
+    goes: Option<Instant>,
     _observe: Subscription,
 }
 
@@ -310,45 +385,82 @@ impl PenView {
     }
 }
 
-impl PenView {
-    /// Tells how high the card is, for the window that shows it after the pictures are gone.
-    fn card_height(&self) -> impl IntoElement {
-        let owner = self.app.clone();
-        canvas(
-            move |bounds: Bounds<Pixels>, _, cx: &mut App| {
-                cx.defer(move |cx| {
-                    let _ = owner.update(cx, |app, _| {
-                        if let Some(talk) = app.hey_ghostex.talk.as_mut() {
-                            talk.card_height = Some(bounds.size.height.ceil());
-                        }
-                    });
-                });
-            },
-            |_, _, _, _| (),
-        )
+fn picture_of(render: Arc<RenderImage>, viewport: gpui::Size<Pixels>) -> impl IntoElement {
+    img(ImageSource::Render(render))
         .absolute()
-        .inset_0()
+        .left(px(0.0))
+        .top(px(0.0))
+        .w(viewport.width)
+        .h(viewport.height)
+}
+
+fn paint_shape(shape: &Shape, origin: Point<Pixels>, ink: Hsla, window: &mut Window) {
+    let (from, to) = (shape.from + origin, shape.to + origin);
+    let mut line = |to: Point<Pixels>| {
+        let mut path = PathBuilder::stroke(px(PEN));
+        path.move_to(from);
+        path.line_to(to);
+        if let Ok(path) = path.build() {
+            window.paint_path(path, ink);
+        }
+    };
+    match shape.tool {
+        Tool::Arrow => {
+            let flat = |at: Point<Pixels>| (f32::from(at.x), f32::from(at.y));
+            let place = |at: (f32, f32)| point(px(at.0), px(at.1));
+            let (head, end) = arrow_head(flat(from), flat(to), ARROW_HEAD);
+            line(place(end));
+            let mut path = PathBuilder::fill();
+            path.move_to(place(head[0]));
+            path.line_to(place(head[1]));
+            path.line_to(place(head[2]));
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, ink);
+            }
+        }
+        Tool::Line => line(to),
+        Tool::Box => {
+            let bounds = shape.bounds();
+            let bounds = Bounds::new(bounds.origin + origin, bounds.size);
+            window.paint_quad(
+                outline(bounds.dilate(px(PEN / 2.0)), ink, BorderStyle::Solid)
+                    .border_widths(px(PEN))
+                    .corner_radii(px(CORNER)),
+            );
+        }
+        // Its edge is what isn't shaded.
+        Tool::Area => {}
     }
 }
 
-/// The strokes, as the pen leaves them.
-fn ink(strokes: Vec<Vec<Point<Pixels>>>) -> impl IntoElement {
+/// What was drawn. Everything but `area` is shaded.
+fn ink(shapes: Vec<Shape>, area: Option<Bounds<Pixels>>, shown: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, _, window, _| {
-            for points in &strokes {
-                let mut path = PathBuilder::stroke(px(PEN));
-                let mut points = points.iter().map(|at| *at + bounds.origin);
-                let Some(first) = points.next() else {
-                    continue;
-                };
-                path.move_to(first);
-                for at in points {
-                    path.line_to(at);
+            if let Some(area) = area {
+                let shade = gpui::black().opacity(SHADE * shown);
+                let (wide, high) = (bounds.size.width, bounds.size.height);
+                let zero = px(0.0);
+                for (at, extent) in [
+                    (point(zero, zero), size(wide, area.top())),
+                    (point(zero, area.bottom()), size(wide, high - area.bottom())),
+                    (point(zero, area.top()), size(area.left(), area.size.height)),
+                    (
+                        point(area.right(), area.top()),
+                        size(wide - area.right(), area.size.height),
+                    ),
+                ] {
+                    window.paint_quad(fill(Bounds::new(at + bounds.origin, extent), shade));
                 }
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, rgb(INK));
-                }
+                let edge = Bounds::new(area.origin + bounds.origin, area.size);
+                let color = gpui::white().opacity(0.9 * shown);
+                window.paint_quad(outline(edge.dilate(px(1.0)), color, BorderStyle::Solid));
+            }
+            let ink = Hsla::from(rgb(INK)).opacity(shown);
+            for shape in &shapes {
+                paint_shape(shape, bounds.origin, ink, window);
             }
         },
     )
@@ -369,13 +481,15 @@ impl Render for PenView {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     let at = event.position;
-                    this.with_app(cx, |app, cx| app.hey_ghostex_stroke(index, at, true, cx));
+                    this.with_app(cx, |app, cx| app.begin_hey_ghostex_stroke(index, at, cx));
                 }),
             )
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 if event.pressed_button == Some(MouseButton::Left) {
-                    let at = event.position;
-                    this.with_app(cx, |app, cx| app.hey_ghostex_stroke(index, at, false, cx));
+                    let (at, straight) = (event.position, event.modifiers.shift);
+                    this.with_app(cx, |app, cx| {
+                        app.move_hey_ghostex_stroke(index, at, straight, cx)
+                    });
                 }
             }))
             .on_mouse_up(
@@ -388,64 +502,69 @@ impl Render for PenView {
             return root;
         };
         let app = owner.read(cx);
-        let Some((talk, entry)) = app
-            .hey_ghostex
-            .talk
-            .as_ref()
-            .and_then(|talk| Some((talk, talk.screens.get(index)?)))
-        else {
+        let talk = app.hey_ghostex.talk.as_ref();
+        let entry = talk.and_then(|talk| Some((talk, talk.screens.get(index)?)));
+        // Only the picture that opened this window: the next pen has windows of its own.
+        let entry = entry.filter(|(_, entry)| {
+            let seen = self.seen.as_ref();
+            self.goes.is_none() && seen.is_none_or(|seen| Arc::ptr_eq(&seen.picture, &entry.render))
+        });
+        let shown = if let Some((talk, entry)) = entry {
+            let open = |id: u32| {
+                let mut pictures = talk.pictures.iter();
+                pictures.any(|one| one.id == id && one.open && one.screen == index)
+            };
+            let marks: Vec<(u32, Shape)> = talk
+                .pictures
+                .iter()
+                .filter(|picture| open(picture.id))
+                .flat_map(|picture| talk.marks(picture.id))
+                .collect();
+            let mut shapes: Vec<Shape> = marks.iter().map(|(_, shape)| *shape).collect();
+            let drawing = talk.stroke.as_ref().filter(|stroke| stroke.screen == index);
+            shapes.extend(drawing.map(|stroke| stroke.shape));
+            if let Some(early) = &app.hey_ghostex.early {
+                shapes.extend(early.shapes(entry.screen.bounds));
+            }
+            let area = drawing
+                .map(|stroke| stroke.shape)
+                .filter(|shape| shape.tool == Tool::Area && !shape.small());
+            let mut pictures = talk.pictures.iter();
+            let area = area.map(|shape| shape.bounds()).or_else(|| {
+                let picture = pictures.find(|picture| open(picture.id))?;
+                picture.area
+            });
+            let numbers = marks.into_iter().map(|(number, shape)| {
+                let half = px(NUMBER / 2.0);
+                let corner = shape.number_at() - point(half, half);
+                (number, point(corner.x.max(px(2.0)), corner.y.max(px(2.0))))
+            });
+            self.seen = Some(Seen {
+                picture: entry.render.clone(),
+                shapes,
+                numbers: numbers.collect(),
+                area,
+            });
+            1.0
+        } else {
+            let goes = *self.goes.get_or_insert_with(Instant::now);
+            let gone = goes.elapsed().as_secs_f32() / INK_FADES.as_secs_f32();
+            if gone < 1.0 {
+                window.request_animation_frame();
+            }
+            (1.0 - gone).max(0.0)
+        };
+        let Some(seen) = self.seen.clone() else {
             return root;
         };
-        let here: Vec<&Circle> = talk
-            .circles
-            .iter()
-            .filter(|circle| circle.round == talk.pen_round && circle.screen == index)
-            .collect();
-        let mut strokes: Vec<Vec<Point<Pixels>>> = here
-            .iter()
-            .flat_map(|circle| circle.strokes.clone())
-            .collect();
-        let drawing = talk.stroke.as_ref().filter(|stroke| stroke.screen == index);
-        strokes.extend(drawing.map(|stroke| stroke.points.clone()));
-        if let Some(early) = &app.hey_ghostex.early {
-            strokes.extend(early.ink(entry.screen.bounds));
-        }
-        let viewport = window.viewport_size();
-        root.child(
-            img(ImageSource::Render(entry.render.clone()))
-                .absolute()
-                .left(px(0.0))
-                .top(px(0.0))
-                .w(viewport.width)
-                .h(viewport.height),
-        )
-        .child(ink(strokes))
-        .children(here.iter().filter_map(|circle| {
-            let corner = picture::around(&circle.strokes)?.origin - point(px(9.0), px(9.0));
-            Some(
-                card::badge(circle.number, 22.0, 13.0)
+        root.child(picture_of(seen.picture, window.viewport_size()))
+            .child(ink(seen.shapes, seen.area, shown))
+            .children(seen.numbers.into_iter().map(|(number, corner)| {
+                card::badge(&number.to_string(), NUMBER, NUMBER_TEXT)
                     .absolute()
-                    .left(corner.x.max(px(2.0)))
-                    .top(corner.y.max(px(2.0))),
-            )
-        }))
-        // Out of the way while something is drawn, so a circle can go under it.
-        .when(entry.card && talk.stroke.is_none(), |root| {
-            root.child(
-                div()
-                    .absolute()
-                    .left(px(0.0))
-                    .right(px(0.0))
-                    .bottom(px(card::FROM_BOTTOM))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .relative()
-                            .children(card::card(app, &self.app, cx))
-                            .child(self.card_height()),
-                    ),
-            )
-        })
+                    .left(corner.x)
+                    .top(corner.y)
+                    .opacity(shown)
+            }))
     }
 }

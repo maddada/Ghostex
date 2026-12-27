@@ -201,7 +201,7 @@ impl GhostexGpuiApp {
             .presentation()
             .machine(&MachineId::Local)
             .filter(|entry| entry.loaded().is_some_and(|loaded| !loaded.last_seen))
-            .and_then(|entry| entry.to_snapshot())
+            .and_then(|entry| entry.to_storage_snapshot())
             .filter(|snapshot| {
                 self.gx_store.local_last_seen.written_revision != Some(snapshot.revision)
             })

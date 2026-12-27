@@ -36,6 +36,7 @@
 use serde_json::{json, Map, Value};
 
 use crate::keys::ProjectKey;
+use crate::sidebar_menu::ASK_FOR_PROJECT_ACTION;
 use crate::sidebar_view::{SidebarView, LOCAL_MACHINE_ID};
 
 use super::plan::{ActionEffect, SidebarActionPlan};
@@ -105,8 +106,11 @@ fn plan_sidebar_action(view: &SidebarView, action: &str) -> Option<SidebarAction
             "initialSidebarTagsAction": "createTag",
         }),
         "accounts" => json!({ "type": "open", "modal": "settings", "initialTab": "accounts" }),
-        "addProject" => {
+        "addProject" | ASK_FOR_PROJECT_ACTION => {
             let mut open = json!({ "type": "open", "modal": "addProject" });
+            if action == ASK_FOR_PROJECT_ACTION {
+                open["askAgent"] = Value::Bool(true);
+            }
             if machine_id != LOCAL_MACHINE_ID {
                 open["machineId"] = Value::String(machine_id.to_string());
             }

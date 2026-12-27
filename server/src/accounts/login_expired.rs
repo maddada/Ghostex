@@ -19,6 +19,7 @@ use crate::{
         },
     },
     server::AppState,
+    session_chat_history_facts::{history_facts, Newest, Window},
 };
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
@@ -97,40 +98,52 @@ struct TranscriptLogin {
     replied_at: Option<i64>,
 }
 
-fn read_transcript(text: &str) -> TranscriptLogin {
-    let mut found = TranscriptLogin::default();
-    for line in text.lines() {
-        let Ok(record) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if record["isSidechain"] == true {
-            continue;
-        }
+/// The same two as the history file's rows give them (session_chat_history_facts.rs).
+#[derive(Clone, Default)]
+pub(crate) struct LoginFacts {
+    expired_at: Newest<i64>,
+    replied_at: Newest<i64>,
+}
+
+impl LoginFacts {
+    pub(crate) fn row(&mut self, at: u64, record: &Value) {
         let Some(timestamp) = crate::session_chat::parse_timestamp(record.get("timestamp")) else {
-            continue;
+            return;
         };
-        if transcript_record_login_expired(&record) {
-            found.expired_at = Some(timestamp);
-        } else {
-            let payload = &record["payload"];
-            let claude_reply = record["type"] == "assistant"
-                && record["isApiErrorMessage"] != true
-                && record["message"]["model"]
-                    .as_str()
-                    .is_some_and(|model| model != "<synthetic>");
-            let codex_reply = (record["type"] == "response_item"
-                && payload["type"] == "message"
-                && payload["role"] == "assistant")
-                || (record["type"] == "event_msg" && payload["type"] == "agent_message")
-                || (record["type"] == "event_msg"
-                    && payload["type"] == "item_completed"
-                    && payload["item"]["type"] == "AgentMessage");
-            if claude_reply || codex_reply {
-                found.replied_at = Some(timestamp);
-            }
+        if transcript_record_login_expired(record) {
+            self.expired_at.set(at, timestamp);
+            return;
+        }
+        let payload = &record["payload"];
+        let claude_reply = record["type"] == "assistant"
+            && record["isApiErrorMessage"] != true
+            && record["message"]["model"]
+                .as_str()
+                .is_some_and(|model| model != "<synthetic>");
+        let codex_reply = (record["type"] == "response_item"
+            && payload["type"] == "message"
+            && payload["role"] == "assistant")
+            || (record["type"] == "event_msg" && payload["type"] == "agent_message")
+            || (record["type"] == "event_msg"
+                && payload["type"] == "item_completed"
+                && payload["item"]["type"] == "AgentMessage");
+        if claude_reply || codex_reply {
+            self.replied_at.set(at, timestamp);
         }
     }
-    found
+
+    fn login(&self, window: Window) -> TranscriptLogin {
+        TranscriptLogin {
+            expired_at: self.expired_at.get(window).copied(),
+            replied_at: self.replied_at.get(window).copied(),
+        }
+    }
+}
+
+#[cfg(test)]
+fn read_transcript(text: &str) -> TranscriptLogin {
+    let (facts, window) = crate::session_chat_history_facts::HistoryFacts::of_text(text);
+    facts.login.login(window)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -185,7 +198,11 @@ fn reading_at(id: &str) -> Option<i64> {
         .iter()
         .find(|account| super::endpoint::account_id(account) == id)
         .filter(|account| {
-            account.status == "ready" && account.usage_error.is_none() && !account.usage_stale
+            account.status == "ready"
+                && account.usage_error.is_none()
+                && !account.usage_stale
+                // A token's reading was taken with another computer's sign-in.
+                && !account.long_token
         })
         .and_then(|account| millis(account.usage_updated_at.as_deref()))
 }
@@ -222,7 +239,8 @@ fn supports_login_expired(provider: Provider) -> bool {
     matches!(provider, Provider::Claude | Provider::Codex)
 }
 
-fn transcript_tail(session: &Value, provider: Provider) -> Option<String> {
+/// BLOCKING (`history_facts`).
+fn transcript_login(session: &Value, provider: Provider) -> Option<TranscriptLogin> {
     let agent_id = match provider {
         Provider::Claude => "claude",
         Provider::Codex => "codex",
@@ -237,7 +255,7 @@ fn transcript_tail(session: &Value, provider: Provider) -> Option<String> {
             .pointer("/runtimeSettings/agentSessionPath")
             .and_then(Value::as_str),
     )?;
-    crate::session_chat_options::transcript_tail_text(&path).ok()
+    history_facts(&path, |facts, window| facts.login.login(window))
 }
 
 /// Recovery-pass step for one running session: marks its account when the session shows the
@@ -290,7 +308,7 @@ fn observe(
     {
         return Ok(());
     }
-    let Some(text) = transcript_tail(old, provider) else {
+    let Some(transcript) = transcript_login(old, provider) else {
         return Ok(());
     };
     let since = millis(
@@ -299,13 +317,7 @@ fn observe(
     )
     .unwrap_or(i64::MIN);
     let confirmed_at = millis(pre_confirmed_raw.as_deref()).max(reading_at(&id));
-    let Some(change) = decide(
-        &read_transcript(&text),
-        since,
-        marked_at,
-        confirmed_at,
-        card,
-    ) else {
+    let Some(change) = decide(&transcript, since, marked_at, confirmed_at, card) else {
         return Ok(());
     };
     let _gate = state.accounts.mutation_gate();
@@ -362,16 +374,8 @@ fn mark(
     account.login_expired_at = DateTime::<Utc>::from_timestamp_millis(at)
         .map(|at| at.to_rfc3339())
         .or_else(|| Some(Utc::now().to_rfc3339()));
-    let label = launch::saved_account_label(account);
-    let email = super::runtime::current_snapshot()
-        .accounts
-        .iter()
-        .find(|found| endpoint::account_id(found) == id)
-        .map(|found| found.email.clone())
-        .unwrap_or_default();
     let name = account.name.clone();
-    let provider = account.provider;
-    let provider_id = provider.id();
+    let provider_id = account.provider.id();
     store::write(db, &registry)?;
     super::epoch::bump(id);
     state.accounts.invalidate();
@@ -384,7 +388,13 @@ fn mark(
             "projectId": session["projectId"], "sessionId": session["sessionId"],
         }),
     );
-    announce(state, db, session, provider, &label, &email);
+    let account = registry.accounts.iter().find(|a| a.id == id);
+    super::long_token::night_cover::note_login_error(db, id);
+    if let Some(account) =
+        account.filter(|_| !super::long_token::night_cover::holds_bell(state, db, id, session))
+    {
+        announce(state, db, session, account);
+    }
     Ok(true)
 }
 
@@ -471,25 +481,30 @@ fn restart_given_up(state: &AppState, db: &rusqlite::Connection, accounts: &[Str
 }
 
 /// The one bell row that says the account needs signing in again, on the session that found out.
-fn announce(
+pub(super) fn announce(
     state: &AppState,
     db: &rusqlite::Connection,
     session: &Value,
-    provider: Provider,
-    label: &str,
-    email: &str,
+    account: &SavedAccount,
 ) {
+    let label = launch::saved_account_label(account);
+    let email = super::runtime::current_snapshot()
+        .accounts
+        .iter()
+        .find(|found| endpoint::account_id(found) == account.id)
+        .map(|found| found.email.clone())
+        .unwrap_or_default();
     let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str())
     else {
         return;
     };
     // `label` is "account ST", or "account <email>" for an account with no short name.
-    let who = if email.is_empty() || label.contains(email) {
-        label.to_string()
+    let who = if email.is_empty() || label.contains(&email) {
+        label.clone()
     } else {
         format!("{label} ({email})")
     };
-    let pname = provider_name(provider);
+    let pname = provider_name(account.provider);
     let row = NewNotificationFeedRow {
         project_id: pid.to_string(),
         session_id: sid.to_string(),
@@ -510,7 +525,7 @@ fn announce(
 /// When the session's transcript holds a login error for `account` that nothing answered since:
 /// recorded after the session moved to the account, under the account's own login, after its
 /// login last worked, with no real reply after it. Milliseconds.
-fn unanswered_error(
+pub(super) fn unanswered_error(
     state: &AppState,
     registry: &Registry,
     session: &Value,
@@ -519,7 +534,7 @@ fn unanswered_error(
     if disabled::written_by_other_login(state, registry, session, &account.id) {
         return None;
     }
-    let found = read_transcript(&transcript_tail(session, account.provider)?);
+    let found = transcript_login(session, account.provider)?;
     let since = millis(
         session
             .pointer("/runtimeSettings/accountSuppressedUsageNoticeAt")
@@ -594,6 +609,8 @@ fn replacement(
                 && a.auto_switchable()
                 && a.id != current
                 && super::workspace_pool::in_pool(&a.id, allowed_ids)
+                // Nobody reads what is left on it.
+                && super::long_token::night_cover::on(&a.id).is_none()
         })
         .filter(|a| {
             snapshot.accounts.iter().any(|found| {
@@ -673,6 +690,22 @@ pub(crate) fn recover(
         })
     };
     let pname = provider_name(provider);
+    // The account's own long-lasting token, once no other account can take the chat.
+    let covered = |session: &Value| -> Result<bool, DomainStateError> {
+        let Some(account) = registry.accounts.iter().find(|a| a.id == current) else {
+            return Ok(false);
+        };
+        if !super::long_token::night_cover::begin(state, db, session, account) {
+            return Ok(false);
+        }
+        super::recovery::save(
+            state,
+            repo,
+            session,
+            super::long_token::night_cover::waiting(),
+        )?;
+        Ok(true)
+    };
     // An account set to Manual (rigid) keeps its sessions (`SavedAccount::keeps_its_sessions`).
     if registry
         .accounts
@@ -680,6 +713,9 @@ pub(crate) fn recover(
         .find(|a| a.id == current)
         .is_some_and(SavedAccount::keeps_its_sessions)
     {
+        if covered(&session)? {
+            return Ok(true);
+        }
         super::recovery::save(
             state,
             repo,
@@ -699,6 +735,9 @@ pub(crate) fn recover(
         &current,
         workspace_pool.as_deref(),
     ) else {
+        if covered(&session)? {
+            return Ok(true);
+        }
         super::recovery::save(
             state,
             repo,
@@ -802,6 +841,7 @@ pub(crate) fn signed_in(
     store::write(db, &registry)?;
     for id in &accounts {
         super::epoch::bump(id);
+        super::long_token::night_cover::signed_in(db, id);
     }
     state.accounts.invalidate();
     restart_given_up(state, db, &accounts);

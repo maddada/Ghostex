@@ -1,8 +1,10 @@
 //! Open and save for the Add link, Edit link, and Change icon dialog
 //! (window/custom_link_modal.rs), from the rail's ⋯ menu and a pinned link's right-click menu
 //! (app/custom_links/).
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::custom_link_modal::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Opens the dialog: empty for Add link…, filled from link `id` for its Edit… or Change icon….

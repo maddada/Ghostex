@@ -2,8 +2,10 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_app_modal_sidebar_command(

@@ -3,7 +3,8 @@
 
 use std::{path::Path, time::Duration};
 
-use crate::app::helpers::*;
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::prelude::*;
 
 /// CDXC:OsIntegration 2026-10-14 WHY:
 /// macOS charges a child process's privacy checks and requests to its responsible process, so `spaceo` started by Ghostex asks for Ghostex's grants and its prompt registers Ghostex, never SpaceO (why SpaceO was missing from System Settings > Screen Recording). Spawning it with responsibility disclaimed makes it its own responsible process, the identity its launchd-run daemon has, the way Chromium and Xcode start helpers that hold their own grants.

@@ -1,7 +1,13 @@
 use base64::Engine as _;
 
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::browser_parked_runtime::*;
+use crate::app::model::browser_tabs::tab_and_history::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::titlebar_mode::*;
 use crate::browser_history::{self, HistoryPage};
-use crate::*;
+use crate::prelude::*;
 
 pub(crate) fn history_page(
     tab: &BrowserTab,

@@ -213,7 +213,8 @@ impl GhostexGpuiApp {
                             }),
                         };
                         if let Some(annotation) = annotation {
-                            self.deliver_page_annotation(annotation, cx);
+                            // Files follow the strip, so there is no other project to go to.
+                            self.deliver_page_annotation(annotation, None, cx);
                         }
                         self.dispatch_manage_files_answer(&page, &response.to_string(), cx);
                     } else if action == "annotationSendTarget" {
@@ -493,8 +494,9 @@ impl GhostexGpuiApp {
         the projectless Quick header), so the Customize refusal is checked
         first and answers with the copied link rather than a dead click.
         */
+        let address = self.browser_open_address(&message);
         if gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Browser) {
-            self.copy_path_for_disabled_project_workarea(&message.url, "Browser", cx);
+            self.copy_path_for_disabled_project_workarea(&address, "Browser", cx);
             return;
         }
         /*
@@ -504,8 +506,14 @@ impl GhostexGpuiApp {
         CDXC:CefRuntime 2026-11-28 WHY:
         12.5.0 smoke: the ☰ menu's Browser row (and a project header's New Browser Tab) showed nothing on a fresh home while Cmd+T showed the Browser's Install prompt, because the row's launch page took the link fallback above and went to the system browser. A New Browser Tab is the user asking for the Browser, not a link, so it opens the Browser here like Cmd+T, which says the browser component is loading until it is in. The web page keeps its own browser's tab. `ghostex browser open` never falls back either (`open_browser_url_behind_install_prompt`).
         */
-        if link_fallback && link_needs_system_browser(&message, remote_machine_id.as_deref()) {
-            if let Some(url) = normalize_address(&message.url) {
+        // CDXC:GxAir 2026-12-26 DECISION: User: no internal browser in Gx Air, so a link opens in the system's. A page that one cannot reach (another computer's localhost) needs Gx Max, and says so. A page an agent opens for itself still loads in the Browser, out of sight.
+        let system_browser = link_needs_system_browser(&message, remote_machine_id.as_deref())
+            || (self.gx_air_on() && remote_machine_id.is_none());
+        if link_fallback && !system_browser && self.gx_air_keeps_out(cx) {
+            return;
+        }
+        if link_fallback && system_browser {
+            if let Some(url) = normalize_address(&address) {
                 let _ = gpui_open_external_http_url(&url);
             }
             return;
@@ -532,7 +540,7 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }
-                if let Some(url) = normalize_address(&message.url) {
+                if let Some(url) = normalize_address(&address) {
                     self.open_browser_url_in_parked_project(
                         project_id,
                         url,
@@ -550,7 +558,7 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        let Some(url) = normalize_address(&message.url) else {
+        let Some(url) = normalize_address(&address) else {
             return;
         };
         if let Some((pane_id, tab_id)) = self.browser_tabs.find_renderer_open_reuse_tab(

@@ -12,8 +12,12 @@
 use crate::app::helpers::web_bridge_types::SidebarRuntimeSettingsSnapshot;
 use anyhow::Result;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::board_gxserver::focus_state::*;
+use crate::app::helpers::browser::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::shared_settings;
 
 pub(crate) fn gpui_sidebar_open_browser_url_from_json(
     text: &str,

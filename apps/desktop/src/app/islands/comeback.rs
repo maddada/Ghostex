@@ -98,6 +98,7 @@ impl GhostexGpuiApp {
                 app.islands_reconcile(cx);
             });
         }
+        self.islands.contents.opener_came_back(closed, now);
         let known = &mut self.islands.closed;
         let at = known.iter().rposition(|known| known.session == *closed);
         let Some(Closed {
@@ -122,6 +123,7 @@ impl GhostexGpuiApp {
             return false;
         }
         let listed = self.gx_store.core.presentation().session(now).is_some();
+        self.take_back_finishing(now);
         let contents = &mut self.islands.contents;
         let content = contents.came_back(now.clone(), was.kind(), listed);
         for page in pages {

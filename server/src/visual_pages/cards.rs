@@ -69,7 +69,7 @@ const UNSEND_WINDOW_MS: i64 = 5_000;
 /// a token, so it must not be able to type to the agent without end.
 const MAX_CHANGES: u32 = 20;
 const BATCH_PREFIX: &str = "card-";
-const RECORD_KEY: &str = "sentCards";
+pub(super) const RECORD_KEY: &str = "sentCards";
 const REPORT_TEXT_MAX_CHARS: usize = 120;
 /// How many newer versions of a page a report follows.
 const REPLACED_MAX_HOPS: usize = 8;
@@ -82,6 +82,9 @@ pub(super) struct SentCard {
     title: String,
     /// The card's own keys only: its pick and its notes.
     answers: Map<String, Value>,
+    /// Whose answer the owner took over for it (taken.rs), or "".
+    #[serde(skip_serializing_if = "String::is_empty")]
+    from: String,
     at_ms: i64,
     /// The job that carries it (`answerDeliveries`).
     batch: String,
@@ -225,6 +228,14 @@ pub(super) fn own_answers(kit: &Map<String, Value>, key: &str, to: &str) -> Map<
         .collect()
 }
 
+/// Whether two answers of the page say the same on the question `key`.
+pub(super) fn same_answers_of(key: &str, was: &Value, now: &Value) -> bool {
+    match (was.as_object(), now.as_object()) {
+        (Some(was), Some(now)) => own_answers(was, key, key) == own_answers(now, key, key),
+        _ => was == now,
+    }
+}
+
 /// Whether a card opened for a change differs from what was sent, the page's own suggestion
 /// included.
 pub(super) fn has_unsent_change(record: &Value) -> bool {
@@ -295,8 +306,13 @@ fn escape_attribute(value: &str) -> String {
 }
 
 fn tags_attribute(cards: &[&(String, SentCard)]) -> String {
+    let from = super::taken::attribute(
+        cards
+            .iter()
+            .map(|(key, card)| (name_of(key, &card.tag), card.from.as_str())),
+    );
     if cards.iter().all(|(_, card)| card.tag.is_empty()) {
-        return String::new();
+        return from;
     }
     let tags: Vec<&str> = cards
         .iter()
@@ -308,7 +324,7 @@ fn tags_attribute(cards: &[&(String, SentCard)]) -> String {
             }
         })
         .collect();
-    format!(" tags=\"{}\"", escape_attribute(&tags.join(" ")))
+    format!(" tags=\"{}\"{from}", escape_attribute(&tags.join(" ")))
 }
 
 fn pretty(value: &Value) -> String {
@@ -456,6 +472,12 @@ fn check_page(record: &Value) -> Result<(), Refusal> {
     if answered_in(record) {
         return Err(ALL_SENT);
     }
+    if super::take_back::changes_an_answer(record) {
+        return Err(Refusal(
+            StatusCode::CONFLICT,
+            "You took this page's answer back. Send the whole page again.",
+        ));
+    }
     if record["replacedBy"]["id"]
         .as_str()
         .is_some_and(|id| !id.is_empty())
@@ -548,8 +570,10 @@ fn hold(
     given: Vec<(String, Map<String, Value>)>,
     change: bool,
     server_id: &str,
+    taken: Option<&Value>,
 ) -> Result<Option<String>, Refusal> {
     let mut cards = cards_in(record);
+    let taken = super::taken::Taken::read(taken, record);
     let known = |cards: &Cards, key: &str| cards.iter().position(|(sent, _)| sent == key);
     // The first press counts: a card another device already sent is refused, unless this is the
     // same press arriving twice.
@@ -599,6 +623,7 @@ fn hold(
             tag: question.map_or_else(String::new, |question| question.tag.trim().to_string()),
             title: question.map_or_else(String::new, |question| question.title.clone()),
             answers,
+            from: taken.on(&key).to_string(),
             at_ms: now,
             batch: batch.clone(),
             ..SentCard::default()
@@ -763,7 +788,15 @@ pub(crate) async fn submit_http(
                                 }
                             }
                         }
-                        hold(record, id, &questions, cards, op == "change", server_id)
+                        hold(
+                            record,
+                            id,
+                            &questions,
+                            cards,
+                            op == "change",
+                            server_id,
+                            body.get("taken"),
+                        )
                     }
                     Some("unsend") => {
                         let keys: Vec<String> = body
@@ -1500,10 +1533,18 @@ mod tests {
     }
 
     fn send(record: &mut Value, key: &str, pick: &str) -> String {
-        hold(record, ID, &questions(), card(key, pick), false, SERVER)
-            .ok()
-            .flatten()
-            .expect("sent")
+        hold(
+            record,
+            ID,
+            &questions(),
+            card(key, pick),
+            false,
+            SERVER,
+            None,
+        )
+        .ok()
+        .flatten()
+        .expect("sent")
     }
 
     fn deliver(record: &mut Value, batch: &str) {

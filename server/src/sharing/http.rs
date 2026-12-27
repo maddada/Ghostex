@@ -230,14 +230,18 @@ pub(crate) async fn handle_sharing_http(
                 ),
             }
         }
-        "stopAll" => {
-            let status = state.share_manager.stop_all(Some(&state)).await;
-            routed_json(
+        "stopAll" => match state.share_manager.stop_all(&state).await {
+            Ok(status) => routed_json(
                 Some(endpoint_path),
                 StatusCode::OK,
                 rpc_success(request_id, status),
-            )
-        }
+            ),
+            Err(message) => routed_json(
+                Some(endpoint_path),
+                StatusCode::BAD_REQUEST,
+                rpc_error("shareFailed", message, Some(request_id)),
+            ),
+        },
         other => routed_json(
             Some(endpoint_path),
             StatusCode::BAD_REQUEST,

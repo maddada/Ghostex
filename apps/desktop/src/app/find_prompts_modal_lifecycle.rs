@@ -1,9 +1,14 @@
 //! Open, focus-a-result, launch-a-result and close for the native Search by Prompt window.
 //! SEE-ALSO: apps/desktop/src/app/window/find_prompts/ (the window),
 //! apps/gpui-web/src/app/web_host/find_prompts.rs (the web build's twin of this file).
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::find_prompts::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// CDXC:Sessions 2026-11-27 DECISION: User chose to retire the Search by Prompt window: every

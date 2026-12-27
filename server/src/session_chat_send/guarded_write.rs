@@ -14,6 +14,9 @@ pub enum InputGuard {
     Holds(String),
     /// Require the message alone before clearing a held message or submitting a report.
     HoldsOnly(String),
+    /// The input box holds exactly this outgoing message (`OutgoingMessage::is_alone_in`): before
+    /// the Return of a message an earlier try left there.
+    HoldsOutgoing(Box<OutgoingMessage>),
     /// Checked like `InputBox`; carries the text the write submits, for the clear watcher when the
     /// write is refused (a Return whose text a slow agent may not have drawn yet).
     ReturnFor(String),
@@ -275,6 +278,16 @@ pub(crate) fn guarded_write_refusal(
             ));
         }
     }
+    if let InputGuard::HoldsOutgoing(message) = guard {
+        if !reads_box
+            .as_deref()
+            .is_some_and(|agent| message.is_alone_in(agent, screen))
+        {
+            return Err(GuardRefusal::InputBox(
+                "The input box no longer holds exactly the message.".to_string(),
+            ));
+        }
+    }
     if let InputGuard::Holds(text) = guard {
         let needles = session_chat_paste_needles(text);
         if !needles.is_empty() {
@@ -497,7 +510,7 @@ pub(crate) async fn write_session_chat_payload_guarded(
         Ok((Ok(crate::zmx::ZmxCheckedSend::Refused(reason)), refusal)) => {
             let (kind, screen) = refusal.unwrap_or((GuardRefusal::InputBox(reason), None));
             let screen = match guard {
-                InputGuard::Empty | InputGuard::HoldsOnly(_) => None,
+                InputGuard::Empty | InputGuard::HoldsOnly(_) | InputGuard::HoldsOutgoing(_) => None,
                 _ => screen.as_deref(),
             };
             Err(refused(project_id, session_id, &kind, screen))

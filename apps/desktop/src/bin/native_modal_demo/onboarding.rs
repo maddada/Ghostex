@@ -1,6 +1,6 @@
 //! Preview host for the native Onboarding (the 2026-12-10 reference flow: Welcome, Customize how
-//! Ghostex looks, Pick your agents, Setting your agents up, Sign in, Integrations & Permissions,
-//! Bring your setup to Ghostex, Ghostex on your phone, You're all set). States
+//! Ghostex looks, Pick your agents, Setting your agents up, Sign in, Permissions,
+//! Bring your chats to Ghostex, You're all set). States
 //! (`GHOSTEX_NATIVE_MODAL_DEMO_STATE`): `welcome` (default), `welcome-video` (the video popup,
 //! without its web view), `look`, `pick` (Claude Code and Codex installed), `pick-none-installed`, `pick-codex` (only
 //! Codex picked while it isn't installed), `pick-several` (Claude Code, Codex, Pi Agent and
@@ -16,8 +16,9 @@
 //! `permissions-granted` (Full Disk Access granted), `permissions-notifications` (the
 //! pointer at macOS's banner), `permissions-notice` (the Skip permissions question open),
 //! `migrate` (Bring your chats: Claude Code, the Claude app and Codex found), `migrate-importing`
-//! (the import started), `migrate-none` (nothing found), `phone`, `phone-sheet`,
-//! `phone-sheet-android`, `done`, `done-no-project`. The macOS permission card shows on every
+//! (the import started), `migrate-none` (nothing found),
+//! `done`, `done-no-project`, `first-run` and `first-run-no-chats`
+//! (Welcome of a first setup, to click through to the end). The macOS permission card shows on every
 //! platform here.
 //! The host simulates the app: the agent scan answers at once (after 1.4s on a rescan), the helper
 //! connects after 0.9s, an install finishes about 5.5s after it starts, a started sign-in finishes
@@ -108,6 +109,28 @@ fn agent_roster() -> Vec<Value> {
             entry
         })
         .collect()
+}
+
+/// Gx Air's ghost without its project's icon, which only the app draws.
+fn plain_ghost(face: AirFace, _light: bool, _behind: gpui::Hsla, size: f32) -> gpui::AnyElement {
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _, div, px, rgb, svg};
+    let layer = |path: String, color: u32| {
+        svg()
+            .absolute()
+            .size(px(size))
+            .path(path)
+            .text_color(rgb(color))
+    };
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .child(layer("gbots/ghost.svg".into(), face.color))
+        .child(layer(
+            format!("gbots/face-{}.svg", face.expression),
+            0x161616,
+        ))
+        .into_any_element()
 }
 
 struct DemoHost {
@@ -261,7 +284,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         signing_in: false,
     }));
     let host_for_commands = host_state.clone();
-    let chats_none = state == "migrate-none";
+    let chats_none = matches!(state, "migrate-none" | "first-run-no-chats");
     let host: OnboardingHost = Rc::new(move |command, cx: &mut App| {
         let host = host_for_commands.clone();
         match command {
@@ -279,6 +302,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     });
                 });
             }
+            OnboardingCommand::ReadProjects => {}
             OnboardingCommand::RescanAgents => {
                 let first = host.borrow().view.is_none();
                 let delay = Duration::from_millis(if first { 0 } else { 1400 });
@@ -319,12 +343,14 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 });
             }
             OnboardingCommand::EnableAgents(agent_ids) => eprintln!("enableAgents {agent_ids:?}"),
+            OnboardingCommand::DisableAgents(agent_ids) => eprintln!("disableAgents {agent_ids:?}"),
+            OnboardingCommand::OpenAccounts => eprintln!("openAccounts"),
             OnboardingCommand::OpenExternalUrl(url) => eprintln!("open {url}"),
             OnboardingCommand::OpenShownCommandTerminal(command_id) => {
                 eprintln!("openShownCommandTerminal {command_id}")
             }
-            OnboardingCommand::Finish(target, after) => {
-                eprintln!("finish -> {target:?}, after setup {after:?}");
+            OnboardingCommand::Finish(target) => {
+                eprintln!("finish -> {target:?}");
                 cx.quit();
             }
             OnboardingCommand::Leave => {
@@ -332,6 +358,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 cx.quit();
             }
             // A started sign-in finishes 4s later; a status answers at once.
+            OnboardingCommand::MakeFirstProject(project) => eprintln!("makeFirst {project:?}"),
+            OnboardingCommand::ConnectComputer => eprintln!("connectComputer"),
             OnboardingCommand::AgentSignIn {
                 agent_id,
                 operation,
@@ -439,7 +467,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let config = OnboardingConfig {
         resume: None,
         save_progress: None,
-        first_run: false,
+        first_run: state.starts_with("first-run"),
         has_projects: state != "done-no-project",
         settings: OnboardingSettings::from_object(&settings),
         palette: demo.palette,
@@ -464,11 +492,17 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 ))
             })
             .collect(),
+        // `GHOSTEX_NATIVE_MODAL_DEMO_AIR=1`: Gx Air's first start (`first`, `pick`, `sign-in`).
+        air: (super::env("GHOSTEX_NATIVE_MODAL_DEMO_AIR") == "1").then_some(plain_ghost as _),
     };
     let host_for_window = host_state.clone();
+    let (width, height) = match config.air {
+        Some(_) => (AIR_START_WIDTH, AIR_START_HEIGHT),
+        None => (ONBOARDING_MODAL_WIDTH, ONBOARDING_MODAL_HEIGHT),
+    };
     let (window, view) = super::open_modal_window(
-        ONBOARDING_MODAL_WIDTH,
-        ONBOARDING_MODAL_HEIGHT,
+        width,
+        height,
         move |window, cx| cx.new(|cx| GpuiOnboardingWindow::new(config, host, window, cx)),
         cx,
     );
@@ -595,17 +629,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 view.preview_chats(chats_scan(false), Some(41), cx);
             }
             "migrate-none" => {
-                view.preview_screen(Screen::Migrate, cx);
                 view.preview_chats(chats_scan(true), None, cx);
-            }
-            "phone" => view.preview_screen(Screen::Phone, cx),
-            "phone-sheet" => {
-                view.preview_screen(Screen::Phone, cx);
-                view.preview_phone_sheet(false, cx);
-            }
-            "phone-sheet-android" => {
-                view.preview_screen(Screen::Phone, cx);
-                view.preview_phone_sheet(true, cx);
+                view.preview_screen(Screen::Migrate, cx);
             }
             "done" | "done-no-project" => view.preview_screen(Screen::Done, cx),
             _ => {}

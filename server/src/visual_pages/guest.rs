@@ -193,6 +193,7 @@ pub(crate) fn save_guest_answers(
         &delivery,
     )
     .map_err(|_| "The answers could not be saved.".to_string())?;
+    super::outside_carry::forward_late(&state.paths.root_dir, page_id);
     {
         let mut details = serde_json::Map::new();
         details.insert("pageId".to_string(), serde_json::json!(page_id));

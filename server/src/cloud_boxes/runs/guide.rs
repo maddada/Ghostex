@@ -3,6 +3,9 @@
 
 use std::path::Path;
 
+use ghostex_gx_cloud::agentbox;
+use ghostex_gx_protocol::cloud_box::CloudProviderId;
+
 use super::store;
 use super::{limits, project};
 use crate::paths::GxserverPaths;
@@ -60,16 +63,22 @@ pub(super) fn text(paths: &GxserverPaths, cwd: &str) -> String {
                 }
             ),
             _ => format!(
-                "{} hasn't used a box yet. Your first run asks the user once, on a card in Ghostex; the command waits for the answer.",
+                "{} hasn't used a box yet. Your first run asks the user once: the question waits in the Inbox and on their phone, and the command goes on by itself after a yes. If your command ends first, Ghostex tells you the answer.",
                 project.name
             ),
         },
     };
-    let connected = if services.is_empty() {
+    let mut connected = if services.is_empty() {
         NOT_CONNECTED.to_string()
     } else {
         format!("Connected: {}.", services.join(", "))
     };
+    let agentbox = CloudProviderId::from_wire(agentbox::PROVIDER);
+    if project::agentbox_ready(paths, Some(&agentbox)).is_ok() {
+        connected.push_str(
+            " AgentBox is installed: --on agentbox runs in a free box in Docker on this computer.",
+        );
+    }
     format!(
         "{connected}\n{here}\nToday the boxes cost ${:.2} of the ${:.2} daily limit.\n\n{}",
         limits::spent_today(paths).unwrap_or_default(),

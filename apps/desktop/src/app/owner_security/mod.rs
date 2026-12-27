@@ -21,6 +21,7 @@
 //! door's calls alone (pairing codes and Approve, [`door_token`]), which gxserver keeps from the
 //! token file once this computer has an owner device.
 
+pub(crate) mod chat_asks;
 mod executor_install;
 pub(crate) mod handover;
 pub(crate) mod mesh_sign;
@@ -98,10 +99,10 @@ struct OwnerSession {
     door_only: bool,
     /// When `token` was opened: a door session lapses (`DOOR_SESSION_REFRESH`).
     opened_at: Option<Instant>,
-    /// The 4-character PIN (or legacy words from older servers) of this app's waiting "act as you"
+    /// The PIN (or legacy words from older servers) of this app's waiting "act as you"
     /// request there, which its card shows too.
     key_words: Option<String>,
-    /// True when `key_words` holds a 4-character PIN rather than legacy words.
+    /// True when `key_words` holds a PIN rather than legacy words.
     key_is_pin: bool,
     /// The server id that computer gave when this app asked there (review round 3, R3-4: the
     /// waiting message names the computer and id this app means, the card there names its own).
@@ -226,6 +227,12 @@ pub(crate) fn is_computer_link_path(path: &str) -> bool {
 fn is_door_call(path: &str, params: &Value) -> bool {
     match path {
         "/api/remotePairingCode" => params.get("openTunnel").and_then(Value::as_bool) == Some(true),
+        // Settings > Cloud Boxes: the daily limit, which gxserver raises for the owner alone
+        // (server/src/cloud_boxes/runs/raise.rs).
+        "/api/cloudBoxes" => {
+            params.get("action").and_then(Value::as_str) == Some("runLimit")
+                && params.get("raise") == Some(&Value::Bool(true))
+        }
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"
@@ -247,6 +254,7 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         | "/api/signOutExecutorCli"
         | "/api/removeOldExecutor"
         | "/api/setConnectorRule"
+        | "/api/setConnectorAppRule"
         | "/api/setConnectorsMainComputer"
         | "/api/removeConnectorServer"
         | "/api/disconnectComposioApp"
@@ -273,6 +281,29 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         _ => false,
     }
 }
+
+/// A call that may start one of the user's cloud boxes for a chat: gxserver starts it at once for the
+/// owner's click, and counts it toward the daily limit, or asks first, for anyone else
+/// (server/src/cloud_boxes/runs/chat_boxes.rs). A message or a new chat never waits for this app to
+/// become an owner, so without that it goes as every other call does.
+fn may_start_cloud_box(path: &str, params: &Value) -> bool {
+    let is = |key: &str, names: &[&str]| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|name| names.contains(&name))
+    };
+    match path {
+        "/api/cloudBoxes" => is("action", &["create", "resume"]),
+        "/api/gbots" => is("op", &["newChat", "openMain", "clearMain"]),
+        _ => false,
+    }
+}
+
+/// Why a background retry didn't reach a computer this app doesn't manage. Never shown by itself:
+/// the user's own click asks there and says where to approve.
+pub(crate) const NOT_OWNER_IN_BACKGROUND: &str =
+    "Sign in as an owner in Settings › Devices to finish this.";
 
 /// The token for a call to this computer's gxserver that makes a pairing code (`openTunnel`) or
 /// approves: the owner session, opened first if needed (blocks: never on the main thread).
@@ -307,14 +338,17 @@ fn door_token_for(
             .strip_prefix("/api/computers/")
             .and_then(|p| p.strip_suffix("/relay/api/coordinatorBoard"))
             .is_some_and(|sid| !sid.is_empty() && !sid.contains('/'));
+    if may_start_cloud_box(path, params) {
+        return quiet_owner_session(transport).map(Ok);
+    }
     if !linked_board && !is_door_call(path, params) {
         return None;
     }
     if is_computer_link_path(path) && params["background"] == true {
         // Reconnect retries must never open an enrollment or PIN prompt.
-        return Some(quiet_owner_session(transport).ok_or_else(|| {
-            "Sign in as an owner in Settings › Devices to finish this.".to_owned()
-        }));
+        return Some(
+            quiet_owner_session(transport).ok_or_else(|| NOT_OWNER_IN_BACKGROUND.to_owned()),
+        );
     }
     // Part of LEGACY-SHARED-KEY-SESSION: the old key's door session, for its one Approve there.
     if let Some(token) = SharedKeyDoorToken::for_transport(transport) {
@@ -810,7 +844,7 @@ fn text(value: &Value, key: &str) -> Option<String> {
 }
 
 /// The name this computer goes by everywhere (host_name.rs), the one other computers know it by.
-fn this_computer_name() -> String {
+pub(crate) fn this_computer_name() -> String {
     crate::host_name::local_computer_name()
 }
 
@@ -880,6 +914,7 @@ fn open_owner_session(transport: &Transport, may_ask: bool) -> Result<String, St
             "key": key_json(&public_key, &public_key, "Ghostex app"),
             "scope": ghostex_gx_protocol::approval::OWNER_SCOPE_DOOR,
             "supportsPin": true,
+            "supportsFullPin": true,
         });
         // The approver key goes along, so the one approval that lets this app act as the owner
         // there also lets it answer requests there (server/src/server/security_http.rs,
@@ -1541,6 +1576,13 @@ fn check_server_id(transport: &Transport, server_id: &str, pin: bool) -> Result<
     Ok(())
 }
 
+/// Whether the saved computer behind `target` is still the one it was: it answers with the server id
+/// it first registered with, and [`check_server_id`] would let this app sign for that. Reads files.
+pub(crate) fn is_same_computer(target: &GpuiRemoteGxserverRequestTarget, server_id: &str) -> bool {
+    re_added::first_server_id(&target.machine_id).is_none_or(|first| first == server_id)
+        && check_server_id(&Transport::Remote(target.clone()), server_id, false).is_ok()
+}
+
 /*
 CDXC:Security 2026-11-08 WHY:
 When another owner key is already enrolled on a computer (a second computer connecting to it), enrolling this app's owner key there asks for that owner's approval. The owner session is retried every minute, and each request lapsed after ten minutes, so the Mac's log gained a new "Let M7-DESKTOP (Ghostex app) (windows) act as the owner of Ghostex on this computer" request every ten minutes all day (30 on 8 Nov). The app now asks once: it waits on that request, sends its key again with the approval once it is approved, and stops asking there until it restarts when it is denied or lapses.
@@ -1574,6 +1616,12 @@ fn key_id_of(public_key_b64: &str) -> Option<String> {
 /// which two Macs share after Migration Assistant (CDXC:Security 2026-11-10 in `plain.rs`).
 pub(crate) fn asked_by_this_app(request: &ApprovalRequest) -> bool {
     plain::is_own_request(&request.id)
+}
+
+/// What a phone's pairing card also says: the other computers the same Approve lets it use. Read
+/// where the card is drawn, as only what was on the screen counts.
+pub(crate) fn pairing_also_lets(approval_id: &str) -> Option<String> {
+    crate::app::native_sidebar::device_checks::mesh_phones::drawn(approval_id)
 }
 
 /// Whether `request` asks a connected computer to let this very app act as the owner there: only
@@ -1794,12 +1842,21 @@ fn enroll_owner_key(transport: &Transport, params: Value) -> Result<Value, Strin
         && (text(&refused, "error").as_deref() == Some(OWNER_APPROVAL_NEEDED_ERROR)
             || waiting_request_in(status, &body).is_some())
     {
+        // Its card is up there from now on, so the PIN to compare is known here before the try over
+        // SSH ends.
+        if let Some(request) = waiting_request_in(status, &body) {
+            note_key_words(transport, &request);
+            with_session(&key, |session| {
+                session.waiting_approval = Some(request.id.clone())
+            });
+        }
         let mut ssh_params = params.clone();
         if let Some(obj) = ssh_params.as_object_mut() {
             obj.remove("managerProof");
             obj.remove("askOwner");
         }
         if let Ok(enrolled) = handover::enroll_manager_over_ssh(&target.machine_id, &ssh_params) {
+            with_session(&key, |session| session.waiting_approval = None);
             return Ok(enrolled);
         }
     }
@@ -1875,7 +1932,7 @@ fn build_trusted_manager_proof(transport: &Transport, params: &Value) -> Option<
         .flatten()
 }
 
-/// Keeps the 4-character PIN (or legacy words from older servers) of this app's own "act as you"
+/// Keeps the PIN (or legacy words from older servers) of this app's own "act as you"
 /// request on `transport`, worked out here from the request's nonce and the key id it names.
 fn note_key_words(transport: &Transport, request: &ApprovalRequest) {
     let Some(key_id) = request.target.as_deref() else {
@@ -1887,10 +1944,12 @@ fn note_key_words(transport: &Transport, request: &ApprovalRequest) {
             &ring::digest::SHA256,
             &ghostex_gx_protocol::approval::owner_key_pin_input(&request.nonce, key_id),
         );
-        (
-            ghostex_gx_protocol::approval::owner_key_pin(digest.as_ref()),
-            true,
-        )
+        let mut pin = ghostex_gx_protocol::approval::owner_key_pin(digest.as_ref());
+        // A gxserver that knows four characters shows those.
+        if request.full_pin.is_none() {
+            pin = ghostex_gx_protocol::pairing::short_pairing_pin(&pin).to_string();
+        }
+        (pin, true)
     } else {
         let digest = ring::digest::digest(
             &ring::digest::SHA256,
@@ -2043,6 +2102,57 @@ pub(crate) fn ask_to_manage(
     }
 }
 
+/// Where this app's own ask to manage a connected computer stands.
+pub(crate) enum OwnAsk {
+    /// It waits for an Approve there, whose card shows these characters or words.
+    Waiting(String),
+    /// Approved, and this app is signed in there now, or refused: the next call finds out which.
+    Answered,
+}
+
+/// Whether this app has its owner session on `target`'s computer now.
+pub(crate) fn signed_in(target: &GpuiRemoteGxserverRequestTarget) -> bool {
+    with_session(&Transport::Remote(target.clone()).key(), |session| {
+        session.token.is_some()
+    })
+}
+
+/// The characters or words on the card there while this app's ask waits, without asking there.
+pub(crate) fn own_ask_words(target: &GpuiRemoteGxserverRequestTarget) -> Option<String> {
+    with_session(&Transport::Remote(target.clone()).key(), |session| {
+        session.waiting_approval.as_ref()?;
+        session.key_words.clone()
+    })
+}
+
+/// This app's ask on `target`'s computer, `None` when none waits. Never makes one.
+pub(crate) fn own_ask(target: &GpuiRemoteGxserverRequestTarget) -> Option<OwnAsk> {
+    let transport = Transport::Remote(target.clone());
+    let key = transport.key();
+    let (id, words) = with_session(&key, |session| {
+        (session.waiting_approval.clone(), session.key_words.clone())
+    });
+    match request_state(&transport, &id?) {
+        RequestState::Pending(_) | RequestState::Unknown => words.map(OwnAsk::Waiting),
+        _ => {
+            with_session(&key, |session| {
+                clear_quiet_refusal(session);
+                session.last_attempt = None;
+            });
+            // The Approve itself opens the session too ([`note_owner_key_approved`]): a call made
+            // while that runs would go without it and be refused.
+            for _ in 0..100 {
+                ensure_owner_session(&transport, true);
+                if !with_session(&key, |session| session.opening) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Some(OwnAsk::Answered)
+        }
+    }
+}
+
 /// Who may answer a computer's requests.
 pub(crate) enum Answerer {
     /// This app: Approve here signs it.
@@ -2123,8 +2233,13 @@ pub(crate) fn answerer_for(transport: &Transport, request: &ApprovalRequest) -> 
         can_ask: !asked && flooded.is_none(),
         note: flooded.or_else(|| {
             words.filter(|_| asked).map(|words| {
-                let kind = if is_pin { "PIN" } else { "the key words" };
-                format!("Approve that ask only if it shows {kind} {words} and names {there}.")
+                if is_pin {
+                    format!("Approve that ask only if it shows PIN {words} and names {there}.")
+                } else {
+                    format!(
+                        "{there} has an older Ghostex, so that ask shows words instead of a PIN: approve it only if they are {words} and it names {there}. Update Ghostex there to get a PIN."
+                    )
+                }
             })
         }),
     }
@@ -2243,6 +2358,15 @@ pub(crate) fn approve_request(
     transport: &Transport,
     request: &ApprovalRequest,
 ) -> Result<(), String> {
+    sign_approval(transport, request)?;
+    // The computer let in here may connect back in a moment, and then comes in with the others.
+    if matches!(transport, Transport::Local) {
+        crate::app::native_sidebar::device_checks::mesh_join::note_approved(request);
+    }
+    Ok(())
+}
+
+fn sign_approval(transport: &Transport, request: &ApprovalRequest) -> Result<(), String> {
     if request.action.is_executor_setup() {
         return executor_install::approve(transport, request);
     }

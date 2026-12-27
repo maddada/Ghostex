@@ -152,7 +152,12 @@ impl GhostexGpuiApp {
                     // The first read after the app starts is no change: what was on stays as the
                     // user left it in the header.
                     let seen_before = EXTENSIONS_SNAPSHOT_SEEN.swap(true, Ordering::Relaxed);
+                    // Most refreshes return what is already shown; only a change redraws the window.
+                    let changed = this.extensions_snapshot != snapshot
+                        || this.extension_projects != projects
+                        || this.extension_session_details != session_details;
                     this.extensions_snapshot = snapshot;
+                    this.sidebar_rail_extensions_answered(None, cx);
                     this.forget_stopped_extension_view_runtimes(cx);
                     if seen_before {
                         this.pin_newly_enabled_extension_views(&views_before, &views_now, cx);
@@ -162,7 +167,9 @@ impl GhostexGpuiApp {
                     this.coerce_active_mode_to_available_project_context(cx);
                     this.broadcast_extension_context_changes(cx);
                     this.start_pinned_extension_runtimes(pinned_popup_runtimes, cx);
-                    cx.notify();
+                    if changed {
+                        cx.notify();
+                    }
                 }
             });
         })

@@ -12,17 +12,28 @@ use gpui::{
 };
 use gpui_component::ElementExt as _;
 
-use crate::app::helpers::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::native_chat::session_details::{session_details_ring, session_details_ring_label};
-use crate::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_workarea_header_session_details_button(
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        let chat = self.session_details_target_chat()?;
-        let open = self.session_details_target_open();
+        self.render_session_details_button(self.session_details_target_session()?, cx)
+    }
+
+    /// The button for the chat of `session`, which is the one in front.
+    pub(crate) fn render_session_details_button(
+        &self,
+        session: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<AnyElement> {
+        let chat = self.native_chat_view_for_shell_session(session)?;
+        let open = self.session_details_open(session);
         let (percent, label, tokens) = {
             let chat = chat.read(cx);
             if !chat.session_details_available() {

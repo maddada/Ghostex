@@ -363,7 +363,7 @@ pub(crate) async fn send_while(
         Ok(result) => Ok(result),
         Err(ChannelError::Unavailable(_)) => Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
-            message: "The Native host is reconnecting. Your message will be retried automatically."
+            message: "The agent is reconnecting. Your message will be retried automatically."
                 .to_string(),
         }),
         Err(ChannelError::Failed(message)) if message == "ACP_AGENT_RESTARTING" => {
@@ -421,7 +421,7 @@ pub(crate) async fn steer(
         Err(ChannelError::Unsupported(_)) => send(paths, target, text, &[], true).await,
         Err(ChannelError::Unavailable(_)) => Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
-            message: "The Native host is reconnecting. Your answer will be retried automatically."
+            message: "The agent is reconnecting. Your answer will be retried automatically."
                 .to_string(),
         }),
         Err(ChannelError::Failed(message)) if message == "ACP_AGENT_RESTARTING" => {
@@ -470,7 +470,7 @@ pub(crate) async fn abort(project_id: &str, session_id: &str) -> Result<(), Doma
     if live(project_id, session_id, "abort").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected.".to_string(),
+            message: "The agent is not connected.".to_string(),
         });
     }
     match request(
@@ -519,11 +519,12 @@ pub(crate) async fn answer_permission(
     decision: &str,
     option_id: Option<&str>,
     tool_use_id: Option<&str>,
+    declined_by: Option<&str>,
 ) -> Result<Value, DomainStateError> {
     if live(project_id, session_id, "approve").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected to receive this approval.".to_string(),
+            message: "The agent is not connected to receive this approval.".to_string(),
         });
     }
     request(
@@ -534,6 +535,7 @@ pub(crate) async fn answer_permission(
             "decision": decision,
             "optionId": option_id,
             "toolUseId": tool_use_id,
+            "declinedBy": declined_by,
         }),
         Duration::from_secs(15),
     )
@@ -554,7 +556,7 @@ pub(crate) async fn answer_question(
     if live(project_id, session_id, "answer_question").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected to receive this answer.".to_string(),
+            message: "The agent is not connected to receive this answer.".to_string(),
         });
     }
     request(
@@ -571,11 +573,11 @@ pub(crate) async fn answer_question(
     .map_err(|error| match error {
         ChannelError::Failed(msg) if msg == "NO_PENDING_QUESTION" => DomainStateError {
             code: "noPendingQuestion",
-            message: "No blocking Native question prompt is pending.".to_string(),
+            message: "The agent isn't waiting for an answer any more.".to_string(),
         },
         other => DomainStateError {
             code: "invalidState",
-            message: format!("Could not answer the Native question: {other}"),
+            message: other.to_string(),
         },
     })
 }
@@ -621,7 +623,7 @@ pub(crate) async fn set_model(
     if host_family.is_none() || wrong_host {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected yet.".to_string(),
+            message: "The agent is not connected yet.".to_string(),
         });
     }
     request(
@@ -635,9 +637,12 @@ pub(crate) async fn set_model(
         Duration::from_secs(15),
     )
     .await
-    .map_err(|error| DomainStateError {
-        code: "invalidParams",
-        message: format!("Native model change failed: {error}"),
+    .map_err(|error| {
+        crate::session_chat_model_selection_errors::domain_error_from_channel(
+            error,
+            "The Native host is not connected yet.",
+            "The agent did not answer the model change in time.",
+        )
     })
 }
 
@@ -686,7 +691,7 @@ pub(crate) async fn set_codex_turn_options(
     if live(project_id, session_id, "state").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected yet.".to_string(),
+            message: "The agent is not connected yet.".to_string(),
         });
     }
     if let Some(error) = codex_turn_options_refusal(project_id, session_id) {
@@ -707,9 +712,12 @@ pub(crate) async fn set_codex_turn_options(
         Duration::from_secs(15),
     )
     .await
-    .map_err(|error| DomainStateError {
-        code: "invalidParams",
-        message: format!("Native option change failed: {error}"),
+    .map_err(|error| {
+        crate::session_chat_model_selection_errors::domain_error_from_channel(
+            error,
+            "The Native host is not connected yet.",
+            "The agent did not answer the option change in time.",
+        )
     })
 }
 
@@ -722,7 +730,7 @@ pub(crate) async fn set_agent(
     if live(project_id, session_id, "model").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected yet.".to_string(),
+            message: "The agent is not connected yet.".to_string(),
         });
     }
     request(
@@ -733,9 +741,12 @@ pub(crate) async fn set_agent(
         Duration::from_secs(15),
     )
     .await
-    .map_err(|error| DomainStateError {
-        code: "invalidParams",
-        message: format!("Could not switch the Kiro agent: {error}"),
+    .map_err(|error| {
+        crate::session_chat_model_selection_errors::domain_error_from_channel(
+            error,
+            "The Native host is not connected yet.",
+            "The agent did not answer the Kiro agent switch in time.",
+        )
     })
 }
 
@@ -1292,7 +1303,7 @@ async fn set_approval_level_locked(
                 crate::pi_chat_channel::mark_approval_sync_needed(project_id, session_id);
                 return Err(DomainStateError {
                     code: "dependencyUnavailable",
-                    message: "The Native host is busy or reconnecting. Your approval level was saved and will apply on its next poll.".to_string(),
+                    message: "The agent is busy or reconnecting. Your approval level was saved and will apply as soon as it is ready.".to_string(),
                 });
             }
             Err(error) => {
@@ -1348,7 +1359,7 @@ async fn set_approval_level_locked(
 
     Err(DomainStateError {
         code: "dependencyUnavailable",
-        message: "The Native host is starting or reconnecting. Your approval level was saved and will apply as soon as it reconnects.".to_string(),
+        message: "The agent is starting or reconnecting. Your approval level was saved and will apply as soon as it is ready.".to_string(),
     })
 }
 
@@ -1847,6 +1858,9 @@ pub(crate) enum SwitchOrigin {
     /// First-launch bulk switch (`switch_eligible_sessions_to_acp`): live running non-draft
     /// sessions without an explicit Terminal override or coordinator-thread role.
     Bulk,
+    /// Agents in the terminal are hidden and the chat is idle (`leave_terminal.rs`): running or
+    /// sleeping, explicit Terminal choices, coordinators and threads included.
+    LeavingTerminal,
 }
 
 /// Result of checking whether a running Terminal session can safely sleep and wake in Native mode
@@ -1949,7 +1963,7 @@ pub(crate) fn session_native_switch_family(session: &Value) -> Result<String, Do
 /// and command. The mode is read from the same transcript and launch evidence as the model
 /// (Claude's `permissionMode`, Codex's `/permissions` profile) and only fills a session that has
 /// no remembered level, on a switch the user's own device asked for.
-fn terminal_approval_level(
+pub(super) fn terminal_approval_level(
     family: &str,
     selection: &crate::session_chat_options::SessionChatDetectedSelection,
 ) -> Option<super::AcpApprovalLevel> {
@@ -2497,7 +2511,7 @@ pub(crate) async fn execute_switch_to_acp(
     // WaitOutBusyAgent or account switch): fail fast with `sessionBusy` so bulk moves on to
     // unrelated idle sessions and queued switches re-queue cleanly.
     let _switch_guard = match origin {
-        SwitchOrigin::Bulk | SwitchOrigin::Queued => {
+        SwitchOrigin::Bulk | SwitchOrigin::Queued | SwitchOrigin::LeavingTerminal => {
             lock.try_lock_owned().map_err(|_| DomainStateError {
                 code: "sessionBusy",
                 message: "Cannot switch right now: a message or switch is in progress.".to_string(),
@@ -2589,6 +2603,14 @@ pub(crate) async fn execute_switch_to_acp(
                 });
             }
         }
+        SwitchOrigin::LeavingTerminal => {
+            if is_draft || !(was_running || lifecycle == "sleeping") {
+                return Err(DomainStateError {
+                    code: "sessionNotRunning",
+                    message: "The chat is neither running nor asleep.".to_string(),
+                });
+            }
+        }
         SwitchOrigin::Single => {}
     }
 
@@ -2611,6 +2633,13 @@ pub(crate) async fn execute_switch_to_acp(
         }
     }
 
+    let leaving_terminal = origin == SwitchOrigin::LeavingTerminal;
+    let moved_line = if leaving_terminal {
+        super::leave_terminal::prepare(state, &session, was_running).await?
+    } else {
+        None
+    };
+
     // 2b. Snapshot the live Terminal session's model and effort right before sleeping it so a
     //     Terminal -> Native switch carries the exact running model, effort, and Claude 1M context
     //     over to the Native host (including changes made via `/model` inside the terminal).
@@ -2628,7 +2657,11 @@ pub(crate) async fn execute_switch_to_acp(
             let Some(selection) = detected.options.as_ref().map(|opts| &opts.selection) else {
                 return (None, None);
             };
-            let level = terminal_approval_level(&fam_det, selection);
+            let level = if leaving_terminal {
+                super::leave_terminal::terminal_level(&fam_det, selection)
+            } else {
+                terminal_approval_level(&fam_det, selection)
+            };
             let model = selection
                 .model
                 .as_ref()
@@ -2669,6 +2702,15 @@ pub(crate) async fn execute_switch_to_acp(
                 code: "notFound",
                 message: "The session no longer exists.".to_string(),
             })?;
+        if leaving_terminal
+            && !was_running
+            && crate::presentation::effective_lifecycle_state(&session) != "sleeping"
+        {
+            return Err(DomainStateError {
+                code: "sessionBusy",
+                message: "The chat woke up while it was being moved.".to_string(),
+            });
+        }
         let mut runtime_settings = session
             .get("runtimeSettings")
             .and_then(Value::as_object)
@@ -2763,6 +2805,22 @@ pub(crate) async fn execute_switch_to_acp(
             .and_then(Value::as_str)
             .and_then(super::AcpApprovalLevel::parse)
             .is_some();
+        let kept_level = if !leaving_terminal {
+            detected_terminal_level.filter(|_| !has_stored_level)
+        } else if was_running && !force_ask {
+            let project = repository.get_project(&pid)?.unwrap_or(Value::Null);
+            let settings = crate::agents::read_agent_settings(&db)
+                .unwrap_or_else(|_| crate::agents::normalize_agent_settings(None));
+            super::leave_terminal::level_to_keep(
+                &project,
+                &session,
+                &settings,
+                &family_for_db,
+                detected_terminal_level,
+            )
+        } else {
+            None
+        };
         // Both levels below are kept at later starts instead of following the level settings
         // (CDXC:NativeApprovals 2026-12-18 in `approval.rs` `saved_level_counts`).
         if force_ask || (!caller_is_user_device && !has_stored_level) {
@@ -2774,7 +2832,7 @@ pub(crate) async fn execute_switch_to_acp(
                 super::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(),
                 json!(true),
             );
-        } else if let Some(level) = detected_terminal_level.filter(|_| !has_stored_level) {
+        } else if let Some(level) = kept_level {
             runtime_settings.insert(
                 super::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
                 json!(level.as_str()),
@@ -2938,6 +2996,9 @@ pub(crate) async fn execute_switch_to_acp(
         }
     }
 
+    if let Some(line) = moved_line {
+        super::leave_terminal::write_line(state, project_id, session_id, line).await;
+    }
     super::pending_switch::broadcast_state(state, project_id, session_id).await;
 
     if let Some(canonical) = super::canonical_native_family(&family) {

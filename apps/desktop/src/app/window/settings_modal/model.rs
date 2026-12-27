@@ -49,6 +49,9 @@ pub(crate) enum SettingsTabId {
     /// Broadcast Mode (id `broadcastMode`): what Ghostex hides while the screen is shared
     /// (tabs/broadcast_mode.rs), the Interface group's last page.
     BroadcastMode,
+    /// Flow (id `flow`): turning Ghostex Flow on and every setting that only counts in it
+    /// (tabs/flow.rs), wherever Flow exists.
+    Flow,
     Integrations,
     /// Browser Use (id `browserUse`) and Computer Use (id `computerUse`), right after Integrations
     /// (CDXC:Settings 2026-12-09 at `RAIL_ORDER`).
@@ -121,7 +124,7 @@ pub(crate) enum SettingsTabId {
 /// User: "notifications under appearance makes 0 sense, same for hotkeys. please adjust the headings for the sections in the sidebar of the settings and move settings around so things make full sense". Q2510 (arrangement A, "Each heading names its pages"): Updates and Interface stand on top with no label; Working (Chat, Sidebar & Sessions, Terminal, Files & Links, Projects), Keyboard & voice (Hotkeys, Dictation, Voice Agent), Agents & accounts (Agents, Accounts, Autopilot, Secrets, Integrations), Connections (Remote, Sync, Collab) and System (Notifications, Power & Sleep, Security, About). Extensions and the pages that fold under it are unchanged, and no page is renamed, split or merged. Every page keeps its own show/hide rule; a group whose pages are all hidden shows no label. Supersedes the six groups of 2026-11-08 (Q1770: Working, Appearance, Voice, Agents & accounts, Connections, Privacy & system) and Q1771's Updates alone on top.
 ///
 /// CDXC:Settings 2026-12-02 DECISION:
-/// User (Q5668 = icon-rail, Q5669 = inside-extensions, for 12.8): the single scrolling sidebar is replaced by two columns: a narrow icon rail (64px) with one neutral icon and short label for each of the eight groups (General, Interface, Working, Keys, Agents, Connect, System, Extensions) beside a sub-page list showing the selected group's pages with full labels under the group's heading. About joins General (Updates, Experience, About); Extensions lists the Extensions page first followed flatly by each enabled extension's page (Workspaces, Cloud Boxes, Connectors, Actions, Open In, Beads, OS Integration, Debugging) with the Installed fold removed. Empty groups (from search, Experience/Power User Flags or disabled extensions) hide their icon. Supersedes the single-column labelled rail of 2026-11-11 and the Installed fold of 2026-10-27. The General group and the Keys label are superseded by 2026-12-05 below.
+/// User (Q5668 = icon-rail, Q5669 = inside-extensions, for 12.8): the single scrolling sidebar is replaced by two columns: a narrow icon rail (64px) with one neutral icon and short label for each of the eight groups (General, Interface, Working, Keys, Agents, Connect, System, Extensions) beside a sub-page list showing the selected group's pages with full labels (its heading is gone since 2026-12-26, CDXC:Settings at `rail_columns` in rail.rs). About joins General (Updates, Experience, About); Extensions lists the Extensions page first followed flatly by each enabled extension's page (Workspaces, Cloud Boxes, Connectors, Actions, Open In, Beads, OS Integration, Debugging) with the Installed fold removed. Empty groups (from search, Experience/Power User Flags or disabled extensions) hide their icon. Supersedes the single-column labelled rail of 2026-11-11 and the Installed fold of 2026-10-27. The General group and the Keys label are superseded by 2026-12-05 below.
 ///
 /// CDXC:Settings 2026-12-05 DECISION:
 /// User: "please make these 3 appear without being under a tag in the sidebar. make about appear bottom of the main settings sidebar rail ... i just dont want general to have these 3 basically, they should be outside on the main rail directly instead", and "doesn't make sense we have the voice agent and dictation under 'keys' call them input instead please". The General group is gone: Updates (with its count) and Experience stand on the icon rail by themselves at the top, where General was, and About stands alone at the rail's bottom; picking one opens its page with no page list beside it. The Keys group (Hotkeys, Dictation, Voice Agent) is called Input, on the rail and as its heading. Page ids are unchanged, so saved navigation and deep links keep working. Supersedes the General group and the Keys / Keyboard & voice labels of 2026-12-02.
@@ -131,11 +134,13 @@ pub(crate) enum SettingsTabId {
 ///
 /// CDXC:Settings 2026-12-24 DECISION:
 /// User: "let's please move devices to be on the left on the rail in settings, and the tabs here at the top should be on the left instead of on the top like we have them now". Devices is a rail entry of its own right above Connect, and its tabs (Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote screen, Advanced) are the pages listed beside it; the tab row on the page is gone. Connect keeps Sync, Shared Chats and Share Links. The `remote` id opens Overview and a section's id opens its page, so deep links and saved navigation keep working. Supersedes Devices as Connect's first page and its tab strip (CDXC:RemoteMachines 2026-12-13 in native_sidebar/device_checks/controls.rs).
+///
+/// CDXC:Settings 2026-12-27: Experience is called General since the levels left it (CDXC:Experience 2026-12-27 in packages/settings-catalog/src/agents_in_terminal.rs); its id and place are unchanged. It is one page, not the group the 2026-12-05 decision took away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RailTier {
     /// Updates on its own, first on the rail.
     Updates,
-    /// Experience on its own, right under Updates.
+    /// General on its own, right under Updates.
     Experience,
     /// Themes, Text & Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions, Broadcast Mode
     /// (CDXC:Settings 2026-11-18 at `SettingsTabId::tier`).
@@ -226,7 +231,7 @@ impl RailTier {
         }
     }
 
-    /// The full heading shown at the top of the group's sub-page list.
+    /// The group's full name, which screen readers hear for its rail button and its page list.
     pub(crate) fn title(self) -> &'static str {
         match self {
             RailTier::Updates | RailTier::Experience | RailTier::Accounts | RailTier::About => {
@@ -265,7 +270,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 59] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 60] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -275,6 +280,8 @@ impl SettingsTabId {
         // CDXC:Settings 2026-12-07 DECISION (#1353, in the settings catalog's general/sidebar.rs `sidebar_look`): the Sidebar page sits right before Sidebar & Sessions.
         SettingsTabId::SidebarLook,
         SettingsTabId::Sidebar,
+        // CDXC:Islands 2026-12-26 DECISION (in packages/settings-catalog/src/pages/flow.rs): "a new settings page in settings under interface called flow".
+        SettingsTabId::Flow,
         // CDXC:ScreenshotMode 2026-12-23 DECISION (in app/screenshot_mode.rs): Broadcast Mode is a page of the Interface group, last because it covers the whole app and not one part of its look.
         SettingsTabId::BroadcastMode,
         SettingsTabId::Chat,
@@ -383,6 +390,7 @@ impl SettingsTabId {
             // User: "please move sidebar related stuff to interface since it's interface not "working" IMO". Sidebar and Sidebar & Sessions are Interface pages, right after Window & Layout (only Broadcast Mode follows them since 2026-12-23); Working keeps Chat, Boosts, Terminal, Files & Links, Browser, Browser Profiles and Projects.
             | SettingsTabId::SidebarLook
             | SettingsTabId::Sidebar
+            | SettingsTabId::Flow
             | SettingsTabId::BroadcastMode => RailTier::Interface,
             SettingsTabId::Chat
             | SettingsTabId::ChatBox
@@ -490,6 +498,7 @@ impl SettingsTabId {
             SettingsTabId::SizeZoom => "sizeZoom",
             SettingsTabId::WindowLayout => "windowLayout",
             SettingsTabId::BroadcastMode => "broadcastMode",
+            SettingsTabId::Flow => ghostex_settings_catalog::FLOW_PAGE,
             SettingsTabId::Integrations => "integrations",
             SettingsTabId::BrowserUse => "browserUse",
             SettingsTabId::ComputerUse => "computerUse",
@@ -600,7 +609,7 @@ impl SettingsTabId {
     pub(crate) fn title(self) -> &'static str {
         match self {
             SettingsTabId::Updates => "Updates",
-            SettingsTabId::Experience => "Experience",
+            SettingsTabId::Experience => "General",
             SettingsTabId::Chat => "Chat",
             SettingsTabId::ChatBox => "Chat Box",
             SettingsTabId::ChatTranscript => "Chat Transcript",
@@ -619,6 +628,7 @@ impl SettingsTabId {
             SettingsTabId::SizeZoom => "Size & Zoom",
             SettingsTabId::WindowLayout => "Window & Layout",
             SettingsTabId::BroadcastMode => "Broadcast Mode",
+            SettingsTabId::Flow => "Flow",
             SettingsTabId::Integrations => "Integrations",
             SettingsTabId::BrowserUse => "Browser Use",
             SettingsTabId::ComputerUse => "Computer Use",
@@ -666,7 +676,7 @@ impl SettingsTabId {
     pub(crate) fn icon(self) -> &'static str {
         match self {
             SettingsTabId::Updates => "modals/settings/circle-arrow-up.svg",
-            SettingsTabId::Experience => "modals/settings/adjustments-horizontal.svg",
+            SettingsTabId::Experience => "titlebar/settings.svg",
             SettingsTabId::Chat => "modals/settings/message-circle.svg",
             SettingsTabId::ChatBox => "titlebar/send.svg",
             SettingsTabId::ChatTranscript => "titlebar/messages.svg",
@@ -685,6 +695,7 @@ impl SettingsTabId {
             SettingsTabId::SizeZoom => "modals/settings/arrows-maximize.svg",
             SettingsTabId::WindowLayout => "modals/settings/browser.svg",
             SettingsTabId::BroadcastMode => "titlebar/broadcast.svg",
+            SettingsTabId::Flow => "titlebar/islands.svg",
             SettingsTabId::Integrations => "modals/settings/tools.svg",
             SettingsTabId::BrowserUse => "modals/settings/browser.svg",
             SettingsTabId::ComputerUse => "modals/settings/device-laptop.svg",
@@ -705,7 +716,9 @@ impl SettingsTabId {
             SettingsTabId::BackgroundModel => "modals/settings/bolt.svg",
             SettingsTabId::MediaGen => "modals/settings/photo.svg",
             SettingsTabId::Accounts => "modals/settings/users.svg",
-            SettingsTabId::Coordinators => "modals/settings/sitemap.svg",
+            SettingsTabId::Coordinators => {
+                ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH
+            }
             SettingsTabId::Permissions => "modals/settings/barrier-block.svg",
             SettingsTabId::Autopilot => "modals/settings/plane.svg",
             SettingsTabId::Boosts => "modals/settings/sparkles.svg",
@@ -812,6 +825,10 @@ pub(crate) struct SettingsOpenRequest {
     /// The store behind the page the app draws for Devices, not the Settings window's own: it
     /// never saves which page Settings reopens on.
     pub(crate) drawn_by_app: bool,
+    /// The simple settings of Gx Air (settings_modal/air/), set by the host.
+    pub(crate) air: bool,
+    /// Permissions asks for Skip permissions as it opens: Gx Air's "Ask me before anything big".
+    pub(crate) ask_to_skip: bool,
     /// The preview binary's state name, for page states no open message reaches (an open
     /// dialog, an expanded row, a scripted interaction). Always `None` in the app.
     pub(crate) preview_state: Option<String>,
@@ -908,6 +925,8 @@ impl SettingsOpenRequest {
             gxserver_rpc_available: false,
             read_aloud_voices: Vec::new(),
             drawn_by_app: false,
+            air: false,
+            ask_to_skip: false,
             preview_state: None,
         }
     }
@@ -935,6 +954,24 @@ impl SettingsOpenRequest {
                 .initial_remote_section
                 .as_ref()
                 .map(|_| SettingsTabId::Remote))
+    }
+
+    /// Opens Gx Air's simple settings, on General unless a page is named.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn show_air(&mut self) {
+        self.air = true;
+        let named = self.initial_tab.is_some()
+            || self.initial_section.is_some()
+            || self.initial_sidebar_tags_action.is_some()
+            || self.devices_page().is_some();
+        if !named {
+            self.initial_tab = Some(super::air::GENERAL);
+        }
+    }
+
+    /// Whether this Settings never changes where the next one opens.
+    pub(crate) fn leaves_no_memory(&self) -> bool {
+        self.drawn_by_app || self.air
     }
 
     /// `initialTab` as the React modal saw it (Chat, the old `settings` page, when nothing named one).
@@ -1049,6 +1086,8 @@ pub(crate) enum SettingsModalCommand {
     OpenThemeEditor,
     /// Closes the floating Theme Editor and opens Settings > Themes (Q4386).
     OpenThemeSettings,
+    /// From Gx Air's settings.
+    SwitchToGxMax,
     /// A sign-in the Accounts page started finished after the page closed: show Settings at
     /// Accounts (`tabs/accounts/sign_in_watch.rs`).
     OpenAccounts,
@@ -1113,7 +1152,7 @@ mod tests {
             grouped,
             [
                 ("Updates", "Updates", vec!["Updates"]),
-                ("Experience", "Experience", vec!["Experience"]),
+                ("General", "General", vec!["General"]),
                 (
                     "Interface",
                     "Interface",
@@ -1124,6 +1163,7 @@ mod tests {
                         "Window & Layout",
                         "Sidebar",
                         "Sessions",
+                        "Flow",
                         "Broadcast Mode"
                     ]
                 ),

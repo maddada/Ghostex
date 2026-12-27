@@ -17,9 +17,13 @@ use gpui_component::ElementExt as _;
 
 use crate::app::actions::{CloseAgentsPane, MergeAllTabsForPane, OpenAgentsPaneInNewWindow};
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::drag_ghost::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::workspace_tree::*;
 
 /// The strip's height. Every pane of a split keeps it, so moving focus between panes never
 /// resizes a terminal grid.

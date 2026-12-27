@@ -13,7 +13,7 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -49,6 +49,12 @@ pub const SUSPECT_AFTER: Duration = Duration::from_secs(6);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 /// How long an idle-refresh liveness probe waits for the far side before replacing the client.
 const IDLE_REFRESH_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/*
+CDXC:RemotePairing 2026-12-26 WHY:
+A MacBook woke after three hours with its network back at once, and every connect through Easy Connect failed for a minute: the helper from before the sleep still ran and carried nothing, and the link only noticed by the rules for a link in use ([`SUSPECT_AFTER`]). A sleep is the likely moment for that: the addresses and relay connections the helper held are gone, and it takes up to two minutes to see it by itself. So the link checks its client right after a sleep, without waiting for a connection to go unanswered. It asks only while this computer has a way to the relay, so a network that is still coming back is no reason to start again, and at most one client goes per sleep: the next one hasn't carried a byte yet, and only a client that has is checked.
+*/
+/// How long after a sleep the link keeps checking a client nothing was heard from.
+const CHECK_AFTER_SLEEP_FOR: Duration = Duration::from_secs(120);
 /// A client that never carried a byte is given this long from its first unanswered connection: a
 /// first rendezvous over a relay takes up to about ten seconds.
 const NEVER_CARRIED_TIMEOUT: Duration = Duration::from_secs(20);
@@ -503,7 +509,7 @@ fn supervise_client(
     client_key: ClientKeyProvider,
     events: ForwardEventSink,
 ) {
-    let relays = relay_hosts(&spec);
+    let relays = relay_hosts(&spec.binary_path, &spec.address_blob);
     let mut backoff = CLIENT_RESTART_MIN;
     while !shared.stopping() {
         let started = Instant::now();
@@ -587,15 +593,23 @@ fn run_client_once(
             }
         })
     });
+    let mut sleep = crate::sleep_watch::SleepWatch::default();
+    let mut woke = None;
     let reason = loop {
         if shared.stopping() {
             break ClientEnd::Stopped;
+        }
+        if sleep.slept() {
+            woke = Some(shared.health.now_ms());
         }
         if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
             break ClientEnd::Exited;
         }
         if shared.refresh.swap(false, Ordering::SeqCst) {
             break ClientEnd::Refreshed;
+        }
+        if carries_nothing_since_sleep(&mut woke, spec, shared, relays) {
+            break ClientEnd::CarriedNothing;
         }
         if let Some(reason) = client_carries_nothing(spec, shared, relays) {
             break reason;
@@ -836,6 +850,41 @@ fn cut_connections(shared: &Shared) {
     }
 }
 
+/// Whether the client from before the sleep that ended at `woke` doesn't reach the far side any
+/// more. `woke` is cleared once that is answered.
+fn carries_nothing_since_sleep(
+    woke: &mut Option<u64>,
+    spec: &ForwardSpec,
+    shared: &Shared,
+    relays: &[String],
+) -> bool {
+    let Some(at) = *woke else {
+        return false;
+    };
+    let heard = || shared.health.last_rx_ms.load(Ordering::SeqCst) > at;
+    let waited = Duration::from_millis(shared.health.now_ms().saturating_sub(at));
+    if heard() || !shared.health.carried() || waited >= CHECK_AFTER_SLEEP_FOR {
+        *woke = None;
+        return false;
+    }
+    let Some(port) = shared.client_state().port else {
+        return false;
+    };
+    if network_is_down(relays) {
+        thread::sleep(Duration::from_millis(500));
+        return false;
+    }
+    match probe_client_with_timeout(port, spec.probe, shared, PROBE_TIMEOUT, false) {
+        ProbeOutcome::Answered => {
+            shared.health.note_answered();
+            *woke = None;
+            false
+        }
+        ProbeOutcome::Silent => !heard() && !network_is_down(relays),
+        ProbeOutcome::Aborted => false,
+    }
+}
+
 /// Whether the running client stopped reaching the far side, and how that is called. `relays` are
 /// the address's relays ([`relay_hosts`]).
 fn client_carries_nothing(
@@ -919,8 +968,8 @@ fn has_route_to(address: &std::net::SocketAddr) -> bool {
 
 /// The relay host names in `address_blob`, as `tailcat parse` prints them (`Region[].Nodes[].HostName`);
 /// empty for an address that names a relay region by number only, or when the helper says nothing.
-fn relay_hosts(spec: &ForwardSpec) -> Vec<String> {
-    let mut command = Command::new(&spec.binary_path);
+pub fn relay_hosts(binary_path: &Path, address_blob: &str) -> Vec<String> {
+    let mut command = Command::new(binary_path);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -928,7 +977,7 @@ fn relay_hosts(spec: &ForwardSpec) -> Vec<String> {
     }
     let Ok(output) = command
         .arg("parse")
-        .arg(&spec.address_blob)
+        .arg(address_blob)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()

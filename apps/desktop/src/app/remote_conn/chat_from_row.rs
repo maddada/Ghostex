@@ -8,9 +8,14 @@ use ghostex_gx_core::SessionKey;
 use ghostex_gx_protocol::PresentationSession;
 use serde_json::{Value, json};
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::cloud_box_attach::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::workspace_tree::*;
 
 impl GhostexGpuiApp {
     /// Shows the chat of a session whose click armed the Chat view. False when its row can't say
@@ -37,7 +42,7 @@ impl GhostexGpuiApp {
     }
 
     /// What the attach would say of a listed session whose agent has a chat.
-    fn remote_chat_metadata(&self, key: &GpuiRemoteAttachSessionKey) -> Option<Value> {
+    pub(super) fn remote_chat_metadata(&self, key: &GpuiRemoteAttachSessionKey) -> Option<Value> {
         let session = SessionKey::remote(
             key.remote_machine_id.as_str(),
             key.project_id.as_str(),
@@ -74,12 +79,16 @@ impl GhostexGpuiApp {
             return false;
         }
         let key = self.arm_remote_session_open(reference, message, cx);
+        let beside = self.remote_opens_beside(&key);
         self.set_sidebar_gxserver_remote_attach_focus_state(&key, cx);
         if self.remote_attach_sessions.contains_key(&key) {
             self.show_rearming_gpui_remote_attach_tab(&key, cx);
         } else {
             let pane_id = self.agents_workspace.focused_pane;
             self.show_remote_chat_from_row(&key, pane_id, cx);
+        }
+        if let Some(front) = beside {
+            self.split_remote_beside(&key, front, cx);
         }
         self.pending_keep_view_remote_focus.remove(&key);
         self.remote_chat_is_open(&key)
@@ -115,6 +124,7 @@ pub(super) fn failed_open_needs_notice(chat_open: bool, message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::helpers::project::attach_terminal::gpui_workspace_attach_title;
 
     fn row(agent_icon: Option<&str>) -> PresentationSession {
         serde_json::from_value(json!({

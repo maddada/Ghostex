@@ -17,10 +17,18 @@ use std::time::Duration;
 
 use super::place::WebPlace;
 use crate::app::consts::*;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::render::agents_workspace_layout::AgentsWorkspaceLayout;
 use crate::app::render::resize_rail::*;
-use crate::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// The work area's main column: the sessions, or Claude's or Grok's page while it is on.
@@ -59,10 +67,10 @@ impl GhostexGpuiApp {
                 );
             }
             Some(super::place::TakeoverPage::Storage) => {
-                let storage = self.storage_takeover_view(window, cx);
+                let storage = self.render_storage_page(window, cx);
                 return self.render_takeover_native_column(
                     "ghostex-gpui-storage-takeover",
-                    gpui::AnyView::from(storage).into_any_element(),
+                    storage,
                     layout,
                     window,
                 );
@@ -72,6 +80,15 @@ impl GhostexGpuiApp {
                 return self.render_takeover_native_column(
                     "ghostex-gpui-media-gen-takeover",
                     gpui::AnyView::from(media_gen).into_any_element(),
+                    layout,
+                    window,
+                );
+            }
+            Some(super::place::TakeoverPage::Achievements) => {
+                let achievements = self.achievements_takeover_view(window, cx);
+                return self.render_takeover_native_column(
+                    "ghostex-gpui-achievements-takeover",
+                    gpui::AnyView::from(achievements).into_any_element(),
                     layout,
                     window,
                 );
@@ -206,7 +223,11 @@ impl GhostexGpuiApp {
         layout: AgentsWorkspaceLayout,
         window: &Window,
     ) -> AnyElement {
-        let outer_rail_edges = self.main_workspace_outer_rail_edges(window);
+        let outer_rail_edges = RailFacingEdges {
+            // Gx Air draws no line between its header and the page.
+            top: self.gx_air_on(),
+            ..self.main_workspace_outer_rail_edges(window)
+        };
         let rail_edges = match layout {
             AgentsWorkspaceLayout::Column { .. } => RailFacingEdges {
                 right: true,

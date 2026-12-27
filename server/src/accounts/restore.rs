@@ -225,6 +225,16 @@ fn attempt(home: &Path, selector: &str) -> Plan {
     if !crate::agent_data_access::sign_ins_allowed() {
         return Plan::Unknown;
     }
+    // The slot holds the account's long-lasting token because its sign-in is over, and every
+    // sign-in reads newer than a token, which carries no end (long_token/night_cover.rs).
+    if ClaudeSlot::read(home, selector).is_ok_and(|slot| {
+        super::long_token::night_cover::owns_slot(&super::endpoint::id_of(
+            Provider::Claude,
+            &slot.identity(),
+        ))
+    }) {
+        return Plan::Unknown;
+    }
     {
         let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((at, plan)) = last.get(selector) {
@@ -300,21 +310,24 @@ fn read_state(home: &Path, slot: &ClaudeSlot) -> SlotState {
 
 /// cswap's saved copy of the slot's login: its `claude-swap` Keychain item, else its file store.
 fn saved_copy(home: &Path, slot: &ClaudeSlot) -> Result<Option<Generation>, ()> {
-    let account = format!("account-{}-{}", slot.selector(), slot.email());
-    if let Some(text) = keychain("claude-swap", &account)? {
-        return Ok(Generation::read(&text));
+    Ok(saved_login(home, slot.selector(), slot.email())?
+        .as_deref()
+        .and_then(Generation::read))
+}
+
+/// The credentials text of cswap's saved copy for `selector`, filed under `email`.
+pub(super) fn saved_login(home: &Path, selector: &str, email: &str) -> Result<Option<String>, ()> {
+    if let Some(text) = keychain("claude-swap", &format!("account-{selector}-{email}"))? {
+        return Ok(Some(text));
     }
-    let vault = super::claude_resets::swap_root(home).join(format!(
-        "credentials/.creds-{}-{}.enc",
-        slot.selector(),
-        slot.email()
-    ));
+    let vault = super::claude_resets::swap_root(home)
+        .join(format!("credentials/.creds-{selector}-{email}.enc"));
     Ok(std::fs::read_to_string(vault).ok().and_then(|text| {
         use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(text.trim())
             .ok()?;
-        Generation::read(&String::from_utf8(bytes).ok()?)
+        String::from_utf8(bytes).ok()
     }))
 }
 
@@ -345,6 +358,11 @@ fn profile_names_account(session: &Path, slot: &ClaudeSlot) -> bool {
             let organization = account["organizationUuid"].as_str().unwrap_or_default();
             format!("{}:{organization}", email.to_lowercase()) == slot.identity()
         })
+}
+
+/// Whether a Claude runs on slot `selector`'s session profile.
+pub(super) fn slot_profile_live(home: &Path, selector: &str) -> bool {
+    ClaudeSlot::read(home, selector).is_ok_and(|slot| profile_live(Path::new(&slot.session_dir())))
 }
 
 /// A Claude runs on the profile: Claude writes `sessions/<pid>.json` there while it runs. A record

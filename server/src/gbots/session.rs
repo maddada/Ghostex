@@ -450,6 +450,7 @@ pub(crate) fn create_bot_chat_with(
     if let Some(opened) = super::computer::start_elsewhere(state, db, repository, bot, opening)? {
         return Ok(opened);
     }
+    super::computer::box_may_start(state, db, bot, opening)?;
     let ChatStart {
         params,
         project,
@@ -604,6 +605,7 @@ fn chat_start(
         && bot.model.is_none()
         && bot.effort.is_none()
         && crate::session_chat_opencode::terminal_launch_default(
+            &bot.agent_id,
             &crate::agents::read_agent_settings(db)?,
         )
         .is_some()

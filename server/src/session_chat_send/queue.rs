@@ -45,6 +45,9 @@ pub enum SessionChatSendFailure {
     /// raised) and typed nothing into it (session_chat_send/guarded_write.rs). Callers map it to
     /// `promptWaiting`: the message waits for the answer, which is no missing input box.
     PromptWaiting,
+    /// `GuardShellPrompt` found the terminal busy, so nothing was typed. `NotAttempted` can't say
+    /// that: it also stands for a worker that stopped halfway.
+    TerminalBusy,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

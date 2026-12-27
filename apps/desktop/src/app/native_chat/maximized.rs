@@ -46,6 +46,7 @@ impl Render for MaximizedComposer {
                 .items_center()
                 .justify_center()
                 .bg(scrim)
+                .child(crate::app::window::menu_press::watch_presses())
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|chat, _, _, cx| chat.close_maximized(cx)),
@@ -200,6 +201,7 @@ impl NativeChatView {
                     }
                     Ok(handle) => {
                         this.maximized_window = Some(handle);
+                        cx.notify();
                         let chat = cx.weak_entity();
                         this.window_subscription = Some(cx.on_window_closed(move |cx, id| {
                             let _ = chat.update(cx, |chat, cx| {

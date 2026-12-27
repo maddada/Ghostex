@@ -212,10 +212,12 @@ pub(crate) async fn handle_remote_access_http(
                 let db = open_gxserver_database(&paths)?;
                 let devices = list_paired_devices_json(&db)?;
                 let phone_apps = super::phone_apps::phone_apps_json(&devices);
+                // `stillOpen`: the computers a phone removed here can still use, and why.
                 Ok(json!({
                     "devices": devices,
                     "pending": waiting_devices(&pairing_runtime, &security),
                     "phoneApps": phone_apps,
+                    "stillOpen": crate::connected_computers::mesh::phones_still_open(),
                 }))
             })
             .await
@@ -301,6 +303,16 @@ pub(crate) async fn handle_remote_access_http(
                     return Err(RemoteAccessHttpError::unknown_device(&device_id));
                 };
                 forget_approver_key(&security, &device, &caller);
+                // Out on this computer is out on all of them (CDXC:RemotePairing 2026-12-26 in
+                // connected_computers/mesh/phone_removal.rs).
+                let phone_key = device
+                    .device_key
+                    .as_ref()
+                    .filter(|_| device.api_token_hash.is_some())
+                    .map(|key| key.public_key.as_str());
+                let told = phone_key.map_or(Ok(()), |key| {
+                    crate::connected_computers::mesh::phone_removed(&paths, key, &device.name)
+                });
                 let retired_owner_devices =
                     security.retire_trusted_manager_keys_for_device_ids(&device.id);
                 // A server link to it ends both ways (CDXC:ServerLinks 2026-12-05 in server_links.rs).
@@ -321,9 +333,18 @@ pub(crate) async fn handle_remote_access_http(
                     crate::audit::Outcome::Done,
                     None,
                 );
+                told.map_err(|error| RemoteAccessHttpError {
+                    status: StatusCode::INTERNAL_SERVER_ERROR,
+                    code: "notSaved",
+                    message: error.to_string(),
+                })?;
+                if let Some(key) = phone_key {
+                    crate::connected_computers::mesh::wait_for_the_others(key);
+                }
                 Ok(json!({
                     "devices": list_paired_devices_json(&db)?,
                     "pending": waiting_devices(&pairing_runtime, &security),
+                    "stillOpen": crate::connected_computers::mesh::phones_still_open(),
                 }))
             })
             .await;

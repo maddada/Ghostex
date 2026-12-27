@@ -1,6 +1,9 @@
 //! Native GPUI Onboarding: Welcome, the look, pick your agents (Setting your agents up, sign in),
-//! Integrations & Permissions, Bring your chats to Ghostex, Ghostex on your phone, You're all set. One
-//! window in the look of Settings and the other app dialogs.
+//! Permissions, Bring your chats to Ghostex, You're all set. One window in the look of Settings and
+//! the other app dialogs.
+//!
+//! CDXC:Onboarding 2026-12-27 DECISION:
+//! User, shown new ways to start: "let's just simplify the current onboarding ... i just want a nice onboarding and i think current almost there". On the "Today's setup, made shorter" Live page (Q3176) they kept: Permissions shows only what is still needed (Ghostex for agents hides once installed), Bring your chats lists only apps that have chats and is skipped when none has; and from the page before it: the phone is asked for later, in the sidebar's Getting started card, not here; only the agents they pick are on; How Ghostex works no longer opens by itself (it is in the sidebar menu's Ghostex rows). Sign in stays also when signed in, "cuz of claude swap later/codex swap ... we have to tell them u can use as many calude/codex accounts as u want and switch between them as u like". Permissions stay early "so ppls agents dont get blocked later while working". Supersedes the phone step and the four-app chats list of the 2026-12-10 decision below.
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
 //! User, on the "Onboarding: today vs the reference flow" Live page: "I want the EXACT same flow", then "Build this flow" with every step kept as proposed (Q1166 to Q1178). The flow follows the reference app's onboarding step for step, in Ghostex's own name, icon, words and look: Welcome (with the intro video as a card, Q1183 "Video card", playing in a popup, Q1184), Customize how Ghostex looks, the agent screens (pick with a star for the default agent, set up, sign in), Integrations & Permissions (Ghostex for agents, macOS permissions in a sheet with Grant…, the drag into System Settings, Granted, and a pointer at the Notifications banner; How agents ask as one row), Bring your chats to Ghostex (CDXC:Onboarding 2026-12-10 in migrate.rs), Ghostex on your phone (with the download QR sheet), and You're all set with three keys from the user's keymap. Supersedes the parts of the 2026-12-09 decision below that dropped the Welcome page, the intro video and the theme picker; the calm look (neutral fills, no blue, explanations behind info icons) stays.
@@ -13,6 +16,7 @@
 //! the screen setup ended on.
 //! SEE-ALSO: apps/desktop/src/app/onboarding_modal_lifecycle.rs (open, first-run gating, host commands), apps/desktop/src/app/onboarding_wrap_up.rs (the look question and the Live page after setup), apps/desktop/src/bin/native_modal_demo/onboarding.rs (standalone preview).
 mod agent_cli;
+mod air;
 mod finish_step;
 mod integrations;
 mod intro_web_view;
@@ -20,16 +24,17 @@ mod look_step;
 mod migrate;
 pub(crate) mod model;
 mod permissions_step;
-mod phone_step;
 mod pick;
 mod progress;
 pub(crate) use progress::SetupProgress;
 mod setting_up;
 mod sign_in;
+mod terminal_row;
 mod ui;
 mod welcome;
 
 pub(crate) use agent_cli::AgentCliRequest;
+pub(crate) use air::{AIR_START_HEIGHT, AIR_START_WIDTH, AirFace, DrawAirFace, FirstProject};
 pub(crate) use finish_step::KEYS as DONE_KEY_ACTIONS;
 pub(crate) use integrations::{MacPermission, MacPermissionState};
 pub(crate) use model::OnboardingSettings;
@@ -75,6 +80,8 @@ pub(crate) struct OnboardingConfig {
     pub(crate) video_popup: bool,
     /// You're all set's three keys as the user's keymap labels them (finish_step.rs `KEYS`).
     pub(crate) done_keys: Vec<Option<String>>,
+    /// Gx Air's first start instead of setup (air.rs), with the app's way to draw its faces.
+    pub(crate) air: Option<DrawAirFace>,
 }
 
 /// Where the flow goes once it closes.
@@ -86,18 +93,13 @@ pub(crate) enum FinishTarget {
     Chat(String),
 }
 
-/// What setup queued for after it closes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AfterSetup {
-    /// Pair on the phone step: the Connect a Device window opens as soon as setup closes.
-    pub(crate) pair_phone: bool,
-}
-
 /// Commands the onboarding sends to the app.
 #[derive(Clone, Debug)]
 pub(crate) enum OnboardingCommand {
     /// `updateSettingsPatch` with `source: firstLaunch:preferences`.
     UpdateSettings(Map<String, Value>),
+    /// Whether there is a project by now.
+    ReadProjects,
     /// `requestAgentHookStatus`.
     RescanAgents,
     /// `readSidebarHud { includeAgentRoster }`, for the More agents list.
@@ -107,10 +109,14 @@ pub(crate) enum OnboardingCommand {
     /// Turns the picked agents on for new chats (`setSidebarAgentsEnabled`), as Settings > Agents
     /// does.
     EnableAgents(Vec<String>),
+    /// Turns agents off for new chats: the installed ones a first setup did not pick.
+    DisableAgents(Vec<String>),
+    /// Settings on its Accounts page; setup waits behind it (app/onboarding_wrap_up.rs).
+    OpenAccounts,
     OpenExternalUrl(String),
     /// `completeFirstLaunchSetup`, then open `FinishTarget` (and Add Project when the app has no
-    /// project yet), and queue what setup asked for.
-    Finish(FinishTarget, AfterSetup),
+    /// project yet).
+    Finish(FinishTarget),
     /// Applies a built-in theme of Settings > Themes (`/api/theme`), the way its tile does, with
     /// `background` (one of its backgrounds; None: the one it starts with) and `overrides` (the
     /// look screen's Artwork switch) over its changes.
@@ -155,6 +161,10 @@ pub(crate) enum OnboardingCommand {
         agent_id: String,
         request: AgentCliRequest,
     },
+    /// Gx Air's first start: makes the project with its coordinator and closes the window.
+    MakeFirstProject(FirstProject),
+    /// Gx Air's first start: the window that connects this computer with another one.
+    ConnectComputer,
     /// Zero-PII onboarding funnel milestone (`onboarding.step`), with the screen setup ended on
     /// for `completed` and `skipped`.
     TelemetryStep(&'static str, Option<&'static str>),
@@ -177,8 +187,11 @@ pub(crate) enum Screen {
     SignIn,
     Integrations,
     Migrate,
-    Phone,
+    /// `phone` was a screen before this one until 2026-12-27; setup left there resumes here.
+    #[serde(alias = "phone")]
     Done,
+    /// What would you like to do first? (Gx Air, air.rs).
+    First,
 }
 
 impl Screen {
@@ -192,8 +205,7 @@ impl Screen {
             Self::SignIn => "agent_sign_in",
             Self::Integrations => "integrations",
             Self::Migrate => "import_chats",
-            Self::Phone => "phone",
-            Self::Done => "done",
+            Self::Done | Self::First => "done",
         }
     }
 }
@@ -211,6 +223,18 @@ struct Notice {
 }
 
 const NOTICE_TIME: Duration = Duration::from_millis(4000);
+
+impl Notice {
+    /// When the notice goes away on its own.
+    fn ends_at(&self) -> Instant {
+        self.shown_at
+            + if self.warning {
+                NOTICE_TIME * 3
+            } else {
+                NOTICE_TIME
+            }
+    }
+}
 
 pub(crate) struct GpuiOnboardingWindow {
     save_progress: Option<fn(Option<SetupProgress>)>,
@@ -256,11 +280,11 @@ pub(crate) struct GpuiOnboardingWindow {
     look: look_step::LookState,
     integrations: integrations::IntegrationsState,
     chats: migrate::ChatsState,
-    phone: phone_step::PhoneState,
-    /// Pair on the phone step's sheet: Connect a Device opens once setup closes.
-    phone_queued: bool,
     notice: Option<Notice>,
+    /// Redraws the window when the next thing it waits for is due (`wake_when_due`).
+    clock: Option<(Instant, gpui::Task<()>)>,
     closed: bool,
+    air: Option<air::AirStart>,
 }
 
 impl GpuiOnboardingWindow {
@@ -287,6 +311,10 @@ impl GpuiOnboardingWindow {
                 .map_or("claude", |agent| agent.agent_id)
                 .to_string(),
         ];
+        let screen = match config.air {
+            Some(_) => Screen::First,
+            None => Screen::Welcome,
+        };
         let mut this = Self {
             save_progress: config.save_progress,
             host,
@@ -297,7 +325,7 @@ impl GpuiOnboardingWindow {
             has_projects: config.has_projects,
             cli_available: config.cli_available,
             settings: config.settings,
-            screen: Screen::Welcome,
+            screen,
             picked,
             picked_by_user: false,
             more_agents: None,
@@ -320,10 +348,10 @@ impl GpuiOnboardingWindow {
             look: Default::default(),
             integrations: Default::default(),
             chats: Default::default(),
-            phone: Default::default(),
-            phone_queued: false,
             notice: None,
+            clock: None,
             closed: false,
+            air: config.air.map(air::AirStart::new),
         };
         if let Some(saved) = config.resume {
             this.restore(saved, cx);
@@ -352,7 +380,7 @@ impl GpuiOnboardingWindow {
     /// User: "if it's first run ever browser/docs is actually applied as default enabled; for regular current users if they revisit the onboarding by clicking on the setup button in the tips dropdown this shouldn't happen."
     ///
     /// CDXC:Onboarding 2026-11-24 DECISION:
-    /// User: "pls make native chat default for all new useres and dont even offerthem anything about terminal based chat which we're taking out soon". Brand-new users start straight in Native Chat (`preferredAgentInterface = "chat"`) with the first-run Experience preset, while any explicit preference an existing user already saved is kept.
+    /// User: "pls make native chat default for all new useres and dont even offerthem anything about terminal based chat which we're taking out soon". Brand-new users start straight in Native Chat (`preferredAgentInterface = "chat"`) with agents in the terminal hidden (CDXC:Experience 2026-12-27 in packages/settings-catalog/src/agents_in_terminal.rs; Pick your agents asks, and skipping the setup counts as Rarely), while any explicit preference an existing user already saved is kept.
     ///
     /// CDXC:Spaces 2026-12-12 DECISION:
     /// User: "no need for spaces to be enabled by default". Only a brand-new profile starts
@@ -364,7 +392,7 @@ impl GpuiOnboardingWindow {
             (model::ViewKey::Docs, true),
             (model::ViewKey::Code, false),
             (model::ViewKey::Kanban, false),
-            (model::ViewKey::Automate, false),
+            (model::ViewKey::Automate, true),
         ]);
         if !self.settings.preferred_interface_explicit {
             patch.insert(
@@ -386,15 +414,21 @@ impl GpuiOnboardingWindow {
                 patch.insert("agentSessionMode".to_string(), modes);
             }
         }
-        for (key, value) in ghostex_settings_catalog::experience::writes_all(
-            ghostex_settings_catalog::experience::FIRST_RUN_PRESET,
-        ) {
-            patch.insert(key.to_string(), value);
+        // Skipping the setup leaves agents in the terminal hidden; an answer already saved stays.
+        if self.settings.agents_in_terminal.is_none() {
+            patch.insert(
+                ghostex_settings_catalog::agents_in_terminal::KEY.to_string(),
+                Value::from(ghostex_settings_catalog::agents_in_terminal::Answer::Rarely.id()),
+            );
         }
         self.update_settings(patch, cx);
     }
 
     fn send(&self, command: OnboardingCommand, cx: &mut App) {
+        // The funnel counts setup, which Gx Air's first start is not.
+        if self.air.is_some() && matches!(command, OnboardingCommand::TelemetryStep(..)) {
+            return;
+        }
         (self.host)(command, cx);
     }
 
@@ -436,6 +470,10 @@ impl GpuiOnboardingWindow {
             self.leave_setup();
         }
         self.screen = screen;
+        // The very first start can open setup before gxserver has made "No project", which counts.
+        if !self.has_projects && self.air.is_none() {
+            self.send(OnboardingCommand::ReadProjects, cx);
+        }
         match screen {
             Screen::SignIn => self.enter_sign_in(cx),
             Screen::Integrations => {
@@ -462,6 +500,9 @@ impl GpuiOnboardingWindow {
                     cx.notify();
                     return;
                 }
+                if self.air.is_some() {
+                    return;
+                }
                 Screen::Look
             }
             // Sign in goes back through the agents it walked before going back to the first screen.
@@ -473,13 +514,13 @@ impl GpuiOnboardingWindow {
                 cx.notify();
                 return;
             }
-            Screen::SettingUp | Screen::SignIn => Screen::Pick,
+            Screen::SettingUp | Screen::SignIn | Screen::First => Screen::Pick,
             // With every picked agent left out there was no Sign in; Back goes to Pick.
             Screen::Integrations if self.sign_in_agents().is_empty() => Screen::Pick,
             Screen::Integrations => Screen::SignIn,
             Screen::Migrate => Screen::Integrations,
-            Screen::Phone => Screen::Migrate,
-            Screen::Done => Screen::Phone,
+            Screen::Done if self.chats_found() == Some(false) => Screen::Integrations,
+            Screen::Done => Screen::Migrate,
         };
         self.go(previous, cx);
     }
@@ -534,14 +575,12 @@ impl GpuiOnboardingWindow {
         self.close_intro_video(cx);
         self.reset_permissions_sheet();
         self.closed = true;
-        let after = AfterSetup {
-            pair_phone: self.phone_queued,
-        };
+        self.turn_off_unpicked_agents(cx);
         self.send(
             OnboardingCommand::TelemetryStep("completed", Some(self.screen.telemetry_name())),
             cx,
         );
-        self.send(OnboardingCommand::Finish(target, after), cx);
+        self.send(OnboardingCommand::Finish(target), cx);
     }
 
     /// Persist `analyticsEnabled` explicitly when finishing setup so gxserver's pre-onboarding
@@ -558,7 +597,7 @@ impl GpuiOnboardingWindow {
     ///
     /// CDXC:Onboarding 2026-10-28 WHY:
     /// Closing with no project keeps setup unfinished and opens Add Project so the
-    /// user never lands in an empty app. The explicit Skip on Welcome finishes instead.
+    /// user never lands in an empty app.
     fn leave(&mut self, cx: &mut Context<Self>) {
         if self.closed {
             return;
@@ -583,8 +622,19 @@ impl GpuiOnboardingWindow {
         self.has_projects
     }
 
+    /// A new user's setup: only its last screen closes it.
+    fn must_finish(&self) -> bool {
+        self.first_run && self.air.is_none()
+    }
+
     /// The window's close control: finishes setup once a project exists, otherwise leaves it.
+    ///
+    /// CDXC:Onboarding 2026-12-27 DECISION:
+    /// User, on the first setup: "pls remove skip for now, they have to do this onboarding". So a first setup has no Skip and no X, and the window manager's close does nothing; quitting brings it back at the same screen on the next start. A setup opened again later still closes.
     pub(crate) fn close_from_chrome(&mut self, cx: &mut Context<Self>) {
+        if self.must_finish() {
+            return;
+        }
         if self.has_projects {
             self.finish(FinishTarget::None, cx);
         } else {
@@ -593,6 +643,12 @@ impl GpuiOnboardingWindow {
     }
 
     // Host replies ---------------------------------------------------------------------------
+
+    pub(crate) fn receive_has_projects(&mut self, has_projects: bool, cx: &mut Context<Self>) {
+        // An older answer can come in last.
+        self.has_projects |= has_projects;
+        cx.notify();
+    }
 
     /// An `agentHookStatus` payload (a partial of the progressive walk, the final one, or an install reply).
     pub(crate) fn receive_agent_hook_status(&mut self, payload: Value, cx: &mut Context<Self>) {
@@ -606,9 +662,13 @@ impl GpuiOnboardingWindow {
             }
             self.pick_installed_when_untouched();
             self.checkpoint();
+            self.air_scanned(cx);
         }
         self.advance_setup(complete, cx);
-        cx.notify();
+        // The scan answers once per agent; the first two screens draw nothing of it.
+        if !matches!(self.screen, Screen::Welcome | Screen::Look) {
+            cx.notify();
+        }
     }
 
     /// A `readSidebarHud { includeAgentRoster }` answer (`None` when it failed). A default agent
@@ -691,12 +751,7 @@ impl GpuiOnboardingWindow {
     /// setup's wait for Ghostex's helper, and the bottom line.
     fn tick(&mut self, now: Instant, cx: &mut Context<Self>) {
         if let Some(notice) = &self.notice
-            && now.saturating_duration_since(notice.shown_at)
-                >= if notice.warning {
-                    NOTICE_TIME * 3
-                } else {
-                    NOTICE_TIME
-                }
+            && now >= notice.ends_at()
         {
             self.notice = None;
         }
@@ -710,13 +765,45 @@ impl GpuiOnboardingWindow {
         }
     }
 
-    /// Whether the clock has anything to wait for, so the window asks for the next frame.
-    fn waiting_on_clock(&self) -> bool {
-        self.notice.is_some()
-            || self.setup.waiting()
-            || self.cli_rows.any_polling()
-            || (self.screen == Screen::SignIn && self.sign_in.next_poll.is_some())
-            || (self.screen == Screen::Integrations && self.integrations.waiting())
+    /// When `tick` next has something to do, if anything waits on the clock.
+    fn next_due(&self) -> Option<Instant> {
+        [
+            self.notice.as_ref().map(Notice::ends_at),
+            self.setup.due(),
+            self.cli_rows.next_poll(),
+            (self.screen == Screen::SignIn)
+                .then(|| self.sign_in.due())
+                .flatten(),
+            (self.screen == Screen::Integrations)
+                .then(|| self.integrations.due())
+                .flatten(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// Draws the window again when `tick` next has something to do.
+    ///
+    /// CDXC:Onboarding 2026-12-26 WHY:
+    /// The window used to ask for every display frame while anything waited on the clock, so a notice, an install or a browser sign-in, which look at the time once a second or less, redrew it nonstop: harmless on a graphics card, several processor cores without one.
+    fn wake_when_due(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let Some(due) = self.next_due() else {
+            self.clock = None;
+            return;
+        };
+        if self.clock.as_ref().is_some_and(|(at, _)| *at == due) {
+            return;
+        }
+        let wait = due.saturating_duration_since(now);
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                this.clock = None;
+                cx.notify();
+            });
+        });
+        self.clock = Some((due, task));
     }
 
     fn handle_key_down(
@@ -739,7 +826,7 @@ impl GpuiOnboardingWindow {
             cx.stop_propagation();
             return;
         }
-        if self.sign_in_code_focused(window, cx) {
+        if self.sign_in_code_focused(window, cx) || self.first_words_focused(window, cx) {
             return;
         }
         match self.screen {
@@ -784,16 +871,12 @@ impl GpuiOnboardingWindow {
             }
             Screen::Integrations => {
                 if !self.permissions_step.notice_open && !self.integrations.sheet_open {
-                    self.go(Screen::Migrate, cx);
+                    self.go_to_chats(cx);
                 }
             }
             Screen::Migrate => self.continue_from_chats(cx),
-            Screen::Phone => {
-                if !self.phone.sheet_open {
-                    self.go(Screen::Done, cx);
-                }
-            }
             Screen::Done => self.start_chatting(cx),
+            Screen::First => self.send_first_words(cx),
         }
         let _ = window;
     }
@@ -839,20 +922,20 @@ impl Render for GpuiOnboardingWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
         self.tick(now, cx);
-        if self.waiting_on_clock() {
-            window.request_animation_frame();
-        }
+        self.wake_when_due(now, cx);
         let p = self.palette;
         let (body, footer) = match self.screen {
             Screen::Welcome => self.render_welcome(cx),
             Screen::Look => self.render_look(cx),
+            Screen::Pick if self.air.is_some() => self.render_air_pick(cx),
             Screen::Pick => self.render_pick(cx),
             Screen::SettingUp => self.render_setting_up(cx),
+            Screen::SignIn if self.air.is_some() => self.render_air_sign_in(window, cx),
             Screen::SignIn => self.render_sign_in(window, cx),
             Screen::Integrations => self.render_integrations(cx),
             Screen::Migrate => self.render_migrate(cx),
-            Screen::Phone => self.render_phone(cx),
             Screen::Done => self.render_done(cx),
+            Screen::First => self.render_first(window, cx),
         };
         let overlay = match self.screen {
             Screen::Integrations if self.permissions_step.notice_open => {
@@ -861,11 +944,11 @@ impl Render for GpuiOnboardingWindow {
             Screen::Integrations if self.integrations.sheet_open => {
                 Some(self.render_permissions_sheet(cx))
             }
-            Screen::Phone if self.phone.sheet_open => Some(self.render_phone_sheet(window, cx)),
-            Screen::Welcome if self.video_open => Some(self.render_video_popup(cx)),
+            Screen::Welcome if self.video_open => Some(self.render_video_popup(window, cx)),
             _ => None,
         };
         let pointer = self.render_notification_pointer();
+        let centred = self.air.is_some() && self.screen != Screen::SettingUp;
         div()
             .id("onboarding-root")
             .key_context(KEY_CONTEXT)
@@ -887,10 +970,11 @@ impl Render for GpuiOnboardingWindow {
                     .flex()
                     .flex_col()
                     .items_center()
+                    .when(centred, |page| page.justify_center())
                     .px(px(48.0))
                     .pt(px(36.0))
                     .pb(px(28.0))
-                    .children(self.screen_icon().map(|icon| {
+                    .children(self.screen_icon(window).map(|icon| {
                         div()
                             .flex_none()
                             .mb(px(16.0))
@@ -901,7 +985,7 @@ impl Render for GpuiOnboardingWindow {
                         div()
                             .w_full()
                             .max_w(px(760.0))
-                            .flex_1()
+                            .when(!centred, |page| page.flex_1())
                             .min_h_0()
                             .flex()
                             .flex_col()
@@ -924,19 +1008,24 @@ impl Render for GpuiOnboardingWindow {
 
 impl GpuiOnboardingWindow {
     /// The large icon over the screen's title.
-    fn screen_icon(&self) -> Option<AnyElement> {
+    fn screen_icon(&self, window: &Window) -> Option<AnyElement> {
+        if let Some(ghost) = self.air_ghost() {
+            return Some(ghost);
+        }
         let p = &self.palette;
         Some(match self.screen {
+            Screen::Welcome if window.viewport_size().height < px(welcome::ICON_FROM) => {
+                return None;
+            }
             Screen::Welcome => ui::app_icon(p, 88.0, false),
             Screen::Look => ui::step_icon(p, "modals/settings/palette.svg"),
             Screen::Pick => ui::step_icon(p, "modals/settings/sparkles.svg"),
             Screen::SignIn => ui::step_icon(p, "modals/settings/key.svg"),
             Screen::Integrations => ui::step_icon(p, "modals/settings/puzzle.svg"),
             Screen::Migrate => ui::step_icon(p, "modals/settings/arrow-up-right.svg"),
-            Screen::Phone => ui::step_icon(p, "modals/settings/device-mobile.svg"),
             Screen::Done => ui::app_icon(p, 80.0, true),
             // Setting your agents up shows the agent's own logo.
-            Screen::SettingUp => return None,
+            Screen::SettingUp | Screen::First => return None,
         })
     }
 }
@@ -1002,5 +1091,9 @@ impl super::native_modal_kit::ModalCornerClose for GpuiOnboardingWindow {
     fn close_from_corner(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         // Escape never closes onboarding; the corner button is the window's close.
         self.close_from_chrome(cx);
+    }
+
+    fn shows_corner_close(&self, _cx: &gpui::App) -> bool {
+        !self.must_finish()
     }
 }

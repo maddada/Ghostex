@@ -47,9 +47,19 @@ use gpui_component::h_flex;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::sidebar::command_id_helpers::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace_tree::*;
+use crate::shared_settings;
+use crate::terminal_element;
 
 /*
 Geometry is derived from the chat composer (apps/desktop/src/app/native_chat/composer.rs)
@@ -428,6 +438,24 @@ impl GhostexGpuiApp {
             && agent_session_id.is_none()
         {
             return reserve_bar.then(|| Self::reserved_terminal_agent_bar(surface, session_id));
+        }
+        // While agents in the terminal are hidden (CDXC:Experience 2026-12-27 in
+        // packages/settings-catalog/src/agents_in_terminal.rs), an agent the user typed into a
+        // terminal of their own is just that terminal. An open chat of an agent that only runs in a
+        // terminal keeps its bar until it is closed.
+        if presentation_session
+            .agent_icon
+            .as_deref()
+            .is_some_and(|icon| {
+                let settings = shared_settings::shared_sidebar_settings_snapshot();
+                !ghostex_settings_catalog::agents_in_terminal::shown(settings.object())
+                    && ghostex_settings_catalog::agents_in_terminal::runs_native(
+                        settings.object(),
+                        icon,
+                    ) == Some(true)
+            })
+        {
+            return None;
         }
         if !self.terminal_agent_bar_sessions.contains(&session_id) {
             // Rendering only reads the app; the set is updated right after this frame.

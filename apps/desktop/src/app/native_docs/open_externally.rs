@@ -14,8 +14,20 @@ use super::entry::is_review_path;
 use super::state::DocsFileKind;
 use crate::GhostexGpuiApp;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
+use crate::app::element::CefSurface;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::os_cli::open_confirmed::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
+use crate::app::model::runtime_state::ProjectWorkareaCefSurfaceSlotKey;
+use crate::app::model::titlebar_mode::TitlebarMode;
+use crate::app::open_outside::{Closed, Leaving};
 
 thread_local! {
     /// Where the header's Open With chevron is, so its menu opens below it.
@@ -132,26 +144,101 @@ impl GhostexGpuiApp {
         Some((reference, target))
     }
 
-    /// Opens `path`'s link in the default browser, or in `browser`. Unsaved edits are saved first
-    /// so the browser shows what the editor shows.
+    /// Opens `path`'s link in the default browser, or in `browser`, and closes it here when it is
+    /// open. Unsaved edits are saved first so the browser shows what the editor shows; when that
+    /// fails nothing opens and it stays.
     pub(crate) fn native_docs_open_externally(
         &mut self,
         path: &str,
         browser: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let dirty = self
-            .native_docs
-            .document(path)
-            .is_some_and(|document| document.dirty);
-        if dirty {
-            let path_owned = path.to_string();
-            self.native_docs_save(path, cx, move |this, cx| {
-                this.native_docs_open_file_link(path_owned, browser, cx)
-            });
-        } else {
-            self.native_docs_open_file_link(path.to_string(), browser, cx);
+        let path_owned = path.to_string();
+        self.native_docs_saved_then(path, cx, move |this, cx| {
+            this.native_docs_open_file_link(path_owned, browser, cx)
+        });
+    }
+
+    fn native_docs_saved_then(
+        &mut self,
+        path: &str,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        match self.native_docs.document(path) {
+            // A tab from the last run whose edits have no editor yet to save them from.
+            Some(document)
+                if document.dirty && document.editor.is_none() && document.live.is_none() =>
+            {
+                let why = "It has unsaved changes. Click its tab, then try again.";
+                self.native_docs_say_not_opened(why, cx);
+            }
+            Some(document) if document.dirty => self.native_docs_save(path, cx, then),
+            _ => then(self, cx),
         }
+    }
+
+    /// Opens what is at `path` outside with `open`, then closes it here if it is open.
+    ///
+    /// CDXC:Docs 2026-12-27 DECISION:
+    /// A document that opened outside closes in Files, like a page (CDXC:Browser 2026-12-27 DECISION in app/open_outside.rs): the user, "by default we should just close it in ghostex and open it externally". It stays with edits made since the save, or a note being written.
+    fn native_docs_leave(
+        &mut self,
+        path: String,
+        open: impl FnOnce() -> Result<(), String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let page = self.native_docs_page_of(&path);
+        let was_open = self.native_docs.document(&path).is_some();
+        let generation = self.native_docs.generation;
+        self.open_outside(
+            Leaving {
+                page: page.as_ref().map(gpui::Entity::downgrade),
+                open: Box::new(open),
+                close: was_open.then_some(Box::new(move |this, _, cx| {
+                    if this.native_docs.generation != generation {
+                        return Closed::Done;
+                    }
+                    let Some(document) = this.native_docs.document(&path) else {
+                        return Closed::Done;
+                    };
+                    let writes_note = this.native_docs.composer.is_some()
+                        && this.native_docs.active.as_deref() == Some(path.as_str());
+                    if document.dirty || document.saving || writes_note {
+                        return Closed::Unsaved;
+                    }
+                    this.native_docs_close(&path, cx);
+                    Closed::Done
+                })),
+            },
+            cx,
+        );
+    }
+
+    /// The page the browser area shows the open file in.
+    fn native_docs_page_of(&self, path: &str) -> Option<gpui::Entity<CefSurface>> {
+        let document = self.native_docs.active_document()?;
+        if document.path != path || !document.kind.uses_browser_area() {
+            return None;
+        }
+        let slot = ProjectWorkareaCefSurfaceSlotKey::for_titlebar_mode(TitlebarMode::Manage)?;
+        let page = self.project_workarea_runtime_cef_surfaces.get(&slot)?;
+        Some(page.surface.clone())
+    }
+
+    /// Opens the open Live page in the reader's browser (the header's Open in browser).
+    pub(crate) fn native_docs_open_page_in_browser(&mut self, cx: &mut Context<Self>) {
+        let Some(url) = self.native_docs_page_browser_area_url() else {
+            return;
+        };
+        let Some(path) = self.native_docs.active.clone() else {
+            return;
+        };
+        self.native_docs_leave(
+            path,
+            move || gpui_open_external_http_url_confirmed(&url),
+            cx,
+        );
     }
 
     fn native_docs_open_file_link(
@@ -160,82 +247,64 @@ impl GhostexGpuiApp {
         browser: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let request = self.native_docs_request("openLink", json!({ "path": path }));
+        let request = self.native_docs_request("openLink", json!({ "path": &path }));
         let additional_docs_folders =
             gpui_manage_additional_docs_folders_text(&self.sidebar_runtime_settings_snapshot);
         let remote = self.native_docs_remote_target();
-        let background = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            let opened = background
-                .spawn(async move {
-                    let mut params = json!({
-                        "action": "openLink",
-                        "additionalDocsFolders": additional_docs_folders,
-                        "path": request["path"],
-                        "projectId": request["projectId"],
-                        "requestId": request["requestId"],
-                        "scope": "project",
-                    });
-                    let timeout = Duration::from_secs(15);
-                    let (base, response) = match remote {
-                        Some((reference, target)) => {
-                            let target = target.ok_or_else(|| {
-                                "Reconnect the remote machine to open its files.".to_string()
-                            })?;
-                            params["projectId"] = Value::String(reference.project_id.clone());
-                            let response = gpui_remote_gxserver_rpc_result(
-                                &target,
-                                "/api/runProjectDocsAction",
-                                &params,
-                                timeout,
-                            )?;
-                            (format!("http://127.0.0.1:{}", target.local_port), response)
-                        }
-                        None => {
-                            let response = gpui_gxserver_rpc_result(
-                                "/api/runProjectDocsAction",
-                                &params,
-                                timeout,
-                            )?;
-                            (
-                                format!(
-                                    "http://{GPUI_GXSERVER_LOCAL_API_HOST}:{}",
-                                    gpui_local_gxserver_api_port()
-                                ),
-                                response,
-                            )
-                        }
-                    };
-                    if let Some(error) = response["error"].as_str() {
-                        return Err(error.to_string());
-                    }
-                    let link = response["linkPath"]
-                        .as_str()
-                        .filter(|link| link.starts_with('/'))
-                        .ok_or_else(|| {
-                            "This version of gxserver can't open files in a browser. Update Ghostex on that computer.".to_string()
-                        })?;
-                    let url = format!("{base}{link}");
-                    match browser {
-                        Some(browser) => {
-                            gpui_open_with_application(&browser, std::ffi::OsStr::new(&url))
-                        }
-                        None => gpui_open_external_http_url(&url),
-                    }
-                })
-                .await;
-            if let Err(error) = opened {
-                let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_workspace_action_toast(
-                        "error",
-                        "Couldn't open the file",
-                        &error,
-                        cx,
-                    );
-                });
+        let open = move || {
+            let mut params = json!({
+                "action": "openLink",
+                "additionalDocsFolders": additional_docs_folders,
+                "path": request["path"],
+                "projectId": request["projectId"],
+                "requestId": request["requestId"],
+                "scope": "project",
+            });
+            let timeout = Duration::from_secs(15);
+            let (base, response) = match remote {
+                Some((reference, target)) => {
+                    let target = target.ok_or_else(|| {
+                        "Reconnect the remote machine to open its files.".to_string()
+                    })?;
+                    params["projectId"] = Value::String(reference.project_id.clone());
+                    let response = gpui_remote_gxserver_rpc_result(
+                        &target,
+                        "/api/runProjectDocsAction",
+                        &params,
+                        timeout,
+                    )?;
+                    (format!("http://127.0.0.1:{}", target.local_port), response)
+                }
+                None => {
+                    let response =
+                        gpui_gxserver_rpc_result("/api/runProjectDocsAction", &params, timeout)?;
+                    (
+                        format!(
+                            "http://{GPUI_GXSERVER_LOCAL_API_HOST}:{}",
+                            gpui_local_gxserver_api_port()
+                        ),
+                        response,
+                    )
+                }
+            };
+            if let Some(error) = response["error"].as_str() {
+                return Err(error.to_string());
             }
-        })
-        .detach();
+            let link = response["linkPath"]
+                .as_str()
+                .filter(|link| link.starts_with('/'))
+                .ok_or_else(|| {
+                    "This version of gxserver can't open files in a browser. Update Ghostex on that computer.".to_string()
+                })?;
+            let url = format!("{base}{link}");
+            match browser {
+                Some(browser) => {
+                    gpui_open_with_application_confirmed(&browser, std::ffi::OsStr::new(&url))
+                }
+                None => gpui_open_external_http_url_confirmed(&url),
+            }
+        };
+        self.native_docs_leave(path, open, cx);
     }
 
     /// Opens the file itself with `app`, a row the user picked in Open With (local projects only).
@@ -260,24 +329,62 @@ impl GhostexGpuiApp {
             );
             return;
         }
-        let request = self.native_docs_request("resolveOpenWithTarget", json!({ "path": path }));
-        self.run_docs_files_request(request.to_string(), cx, move |this, response, cx| {
-            let opened = match (response["error"].as_str(), response["openPath"].as_str()) {
-                (Some(error), _) => Err(error.to_string()),
-                (None, Some(target)) => {
-                    gpui_open_with_application(&app, std::ffi::OsStr::new(target))
-                }
-                (None, None) => Err("The file is unavailable.".to_string()),
-            };
-            if let Err(error) = opened {
-                this.dispatch_gpui_workspace_action_toast(
-                    "error",
-                    "Couldn't open the file",
-                    &error,
-                    cx,
-                );
+        #[cfg(target_os = "windows")]
+        let chooser = app.as_os_str() == crate::app::helpers::GPUI_OPEN_WITH_CHOOSER;
+        #[cfg(not(target_os = "windows"))]
+        let chooser = false;
+        self.native_docs_open_file(path, cx, move |this, path, file, cx| {
+            if !chooser {
+                let open = move || gpui_open_with_application_confirmed(&app, file.as_os_str());
+                this.native_docs_leave(path, open, cx);
+            } else if let Err(error) = gpui_open_with_application(&app, file.as_os_str()) {
+                // Windows' own dialog, which can still be cancelled: the document stays.
+                this.native_docs_say_not_opened(&error, cx);
             }
         });
+    }
+
+    /// Opens a file Files does not show (a PDF, an `.mp4` the embedded browser cannot play, a
+    /// binary) in the system's own app.
+    pub(crate) fn native_docs_open_with_system_app(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.native_docs_remote_target().is_some() {
+            self.native_docs_say_not_opened(
+                "Files on a remote computer can't open in this computer's apps.",
+                cx,
+            );
+            return;
+        }
+        self.native_docs_open_file(path, cx, |this, path, file, cx| {
+            let open = move || gpui_os_open_confirmed(file.as_os_str());
+            this.native_docs_leave(path, open, cx);
+        });
+    }
+
+    /// Saves `path`, asks where it is on this computer, and hands both to `then`.
+    fn native_docs_open_file(
+        &mut self,
+        path: &str,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, String, PathBuf, &mut Context<Self>) + 'static,
+    ) {
+        let path_owned = path.to_string();
+        self.native_docs_saved_then(path, cx, move |this, cx| {
+            let path = path_owned;
+            let request =
+                this.native_docs_request("resolveOpenWithTarget", json!({ "path": &path }));
+            this.run_docs_files_request(request.to_string(), cx, move |this, response, cx| match (
+                response["error"].as_str(),
+                response["openPath"].as_str(),
+            ) {
+                (Some(error), _) => this.native_docs_say_not_opened(error, cx),
+                (None, Some(file)) => then(this, path, PathBuf::from(file), cx),
+                (None, None) => this.native_docs_say_not_opened("The file is unavailable.", cx),
+            });
+        });
+    }
+
+    fn native_docs_say_not_opened(&mut self, why: &str, cx: &mut Context<Self>) {
+        self.dispatch_gpui_workspace_action_toast("error", "Couldn't open the file", why, cx);
     }
 
     /// The Open With rows for `path`: the browsers for its link, then (for a file on this

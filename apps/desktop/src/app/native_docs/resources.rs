@@ -3,9 +3,14 @@
 
 use std::sync::Arc;
 
+use crate::app::core::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::manage_docs_chat_files::*;
 use crate::app::helpers::manage_docs_resources::{ManageDocsResourceRoot, ManageDocsResourceScope};
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::source_code_server::*;
 
 impl GhostexGpuiApp {
     /// The current project's Docs resource scope: the project root and mounted Docs folders for a

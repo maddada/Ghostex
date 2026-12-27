@@ -22,7 +22,15 @@ pub(crate) fn select(id: &str, params: &Map<String, Value>) -> Result<Value, Dom
         if !effort.is_empty() {
             reference["variant"] = json!(effort);
         }
-        client.session(id, "/model", "POST", Some(json!({"model":reference})))?;
+        client
+            .try_session(id, "/model", "POST", Some(json!({"model":reference})))
+            .map_err(|failure| {
+                if matches!(failure.status, Some(400 | 401 | 402 | 403 | 404)) {
+                    crate::session_chat_codex_picker::unsupported_selection(failure.error.message)
+                } else {
+                    failure.error
+                }
+            })?;
     }
     if let Some(mode) = options.mode {
         client.session(id, "/agent", "POST", Some(json!({"agent":mode})))?;
@@ -206,8 +214,10 @@ fn configured_variant(model: &Value) -> Option<&str> {
         })
 }
 
-/// A Terminal-based default can take the place of an automatic coordinator catalog pick.
+/// A Terminal-based default of `agent_id` can take the place of an automatic coordinator catalog
+/// pick.
 pub(crate) fn terminal_launch_default(
+    agent_id: &str,
     settings: &Map<String, Value>,
 ) -> Option<crate::agent_model_pins::ModelPin> {
     let native = crate::acp::agent_acp_setting(settings, "opencode")
@@ -215,7 +225,8 @@ pub(crate) fn terminal_launch_default(
     if native {
         return None;
     }
-    crate::agent_model_pins::resolve_launch_default("opencode", Some(settings))
+    let key = crate::agent_model_pins::default_key(agent_id, "opencode");
+    crate::agent_model_pins::resolve_launch_default(key, Some(settings))
 }
 
 /// Queues the startup model for a newly created chat before the caller submits its first prompt.

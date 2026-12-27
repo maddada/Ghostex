@@ -27,7 +27,7 @@ const PROMPT_POLL: Duration = Duration::from_millis(150);
 
 impl GhostexGpuiApp {
     /// `submit` presses Enter after the command (Run); without it the command is only typed
-    /// (Paste).
+    /// (Paste). The task ends once the terminal has its command.
     pub(crate) fn gx_store_create_command_terminal(
         &mut self,
         project: ProjectKey,
@@ -35,7 +35,7 @@ impl GhostexGpuiApp {
         command: String,
         submit: bool,
         cx: &mut gpui::Context<Self>,
-    ) {
+    ) -> gpui::Task<()> {
         self.gx_store.create.counters.terminal_creates += 1;
         let remote = match project.machine.remote_id() {
             Some(machine_id) => match self.gpui_remote_gxserver_request_target(machine_id) {
@@ -47,12 +47,12 @@ impl GhostexGpuiApp {
                         Some("That computer is not connected."),
                         cx,
                     );
-                    return;
+                    return gpui::Task::ready(());
                 }
             },
             None => {
                 if !self.gx_store_ensure_local_project_path_available(&project.project_id, cx) {
-                    return;
+                    return gpui::Task::ready(());
                 }
                 None
             }
@@ -131,6 +131,5 @@ impl GhostexGpuiApp {
                 }
             });
         })
-        .detach();
     }
 }

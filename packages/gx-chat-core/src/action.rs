@@ -93,6 +93,8 @@ action_kinds! {
     PageChangeFailed => "pageChangeFailed",
     WithdrawPage => "withdrawPage",
     UndoWithdrawPage => "undoWithdrawPage",
+    TakeBackAnswer => "takeBackAnswer",
+    PutAnswerBack => "putAnswerBack",
     RequestPageChanges => "requestPageChanges",
     SnoozeWorkAsk => "snoozeWorkAsk",
     SetWorkTopic => "setWorkTopic",
@@ -109,6 +111,8 @@ action_kinds! {
     ShowWorkDock => "showWorkDock",
     InsertBoardReference => "insertBoardReference",
     ToggleAutopilot => "toggleAutopilot",
+    // An Autopilot row's switch, `{everywhere, on}` (extras/autopilot_switch.rs).
+    SetAutopilot => "setAutopilot",
     // Chat extensions (extras/chat_extensions.rs): an Extensions pill row, a slot's answer, Undo.
     RunChatExtensionAction => "runChatExtensionAction",
     ApplyChatExtensionEffects => "applyChatExtensionEffects",
@@ -131,9 +135,12 @@ action_kinds! {
     BringBackSideChat => "bringBackSideChat",
     DeleteSideChat => "deleteSideChat",
     AnswerSecretRequest => "answerSecretRequest",
+    AnswerOwnerAsk => "answerOwnerAsk",
+    OwnerAskSettled => "ownerAskSettled",
     // The cards above the chat box the core makes itself (extras/composer_cards.rs).
     ComposerCard => "composerCard",
     AnswerRelayedApproval => "answerRelayedApproval",
+    DismissThreadCard => "dismissThreadCard",
     SearchOpen => "searchOpen",
     SearchClose => "searchClose",
     SearchQuery => "searchQuery",

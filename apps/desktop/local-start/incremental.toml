@@ -1,0 +1,20 @@
+# Read with `cargo build --config` by every local start's desktop build (macOS, Linux and Windows), never by a release.
+# A crate split out of ghostex-gpui is added here and in opt0.toml, and nowhere else (CDXC:Build 2026-12-26 in server/local-start/incremental.toml).
+[profile.release.package.ghostex-gpui]
+incremental = true
+
+# The shared code people edit most: it keeps its full optimization and reuses the results of the last build.
+[profile.release.package.ghostex-gx-core]
+incremental = true
+
+[profile.release.package.ghostex-gx-chat-core]
+incremental = true
+
+[profile.release.package.ghostex-gx-protocol]
+incremental = true
+
+[profile.release.package.ghostex-settings-catalog]
+incremental = true
+
+[profile.release.package.ghostex-islands-core]
+incremental = true

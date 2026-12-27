@@ -1,4 +1,5 @@
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::terminal_state_types::*;
 
 impl GhostexGpuiApp {
     fn session_chat_runtime_key(&self, generation: u64) -> Option<GpuiWorkspaceTerminalSessionKey> {

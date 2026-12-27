@@ -5,7 +5,7 @@
 //! agents with this Mac?", opening with Deny focused; `GHOSTEX_NATIVE_MODAL_DEMO_KEYS=tab` shows
 //! Approve focused), `approval-phone` ("Add iPhone 17 to this Mac?"), `approval-mesh-on`, `-off`,
 //! `-add` and `-remove` (a phone asking to change the mesh, worded by `plain_ask`), `account`,
-//! `setup-failed` (a failed install: Retry and Copy details), `agent-not-installed` (Pick another agent and Install Codex), `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
+//! `setup-failed` (a failed install: Retry and Copy details), `approve-elsewhere` (its button names two computers with long names), `agent-not-installed` (Pick another agent and Install Codex), `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
 //! `file-too-big`, `display-scale`, `linux-update`, `terminal-error`, `terminal-folder-missing`, `terminal-gone`,
 //! `terminal-unreachable`, `git-error`, `gxserver-failed`, `queue`
 //! (three waiting: "1 of 3"), `copied` (Copy details just pressed). Every click is printed and the
@@ -34,6 +34,7 @@ fn item(
         copy_text: copy.map(str::to_string),
         hint: None,
         middle_label: None,
+        middle_lasts: false,
         pairing: None,
     }
 }
@@ -75,7 +76,7 @@ fn case(state: &str) -> NoticeModalItem {
         // Settings > Permissions' "Require Touch ID or your password to approve" is on.
         "approval-presence" => approval(
             "approval-presence",
-            "Pair an iPhone that calls itself \"Mo's iPhone\". Approve only if the phone shows the same three words: harbor · koala · angle.",
+            "Pair an iPhone that calls itself \"Mo's iPhone\". Approve only if the phone shows PIN: H4W8PC.",
             "A new phone",
             "This computer",
             "Approve asks for Touch ID or your password first.",
@@ -86,16 +87,58 @@ fn case(state: &str) -> NoticeModalItem {
             source: Vec::new(),
             message: Some("It can then open your chats and terminals on M7-Desktop.".to_string()),
             middle_label: None,
+            middle_lasts: false,
             pairing: Some(NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
                 phone: false,
-                pin: Some("K7M4".to_string()),
+                pin: Some("K7M4QX".to_string()),
                 words: Vec::new(),
                 check: "Approve only if m7-arch shows the same PIN.".to_string(),
             }),
             ..item(
                 "approval-pairing",
+                Approval,
+                "Let m7-arch connect to M7-Desktop?",
+                "",
+                Some("Approve"),
+                None,
+            )
+        },
+        // A request only its owner can answer, from a computer with a 40 character name.
+        "approve-elsewhere" => NoticeModalItem {
+            source: Vec::new(),
+            message: Some("Let design-laptop connect to workstation-in-the-back-office-3rd-floor-1? Approve it in Ghostex on the computer or phone that owns workstation-in-the-back-office-3rd-floor-1.".to_string()),
+            middle_label: None,
+            middle_lasts: false,
+            ..item(
+                "approve-elsewhere",
+                Info,
+                "workstation-in-the-back-office-3rd-floor-1 asks for your approval",
+                "",
+                Some("Let design-laptop-on-the-ground-floor-by-door manage workstation-in-the-back-office-3rd-floor-1"),
+                None,
+            )
+        },
+        // The same from a computer whose Ghostex is older than 13.7.0: it has no PIN to show.
+        "approval-older" => NoticeModalItem {
+            source: Vec::new(),
+            message: Some("It can then open your chats and terminals on M7-Desktop.".to_string()),
+            middle_label: None,
+            middle_lasts: false,
+            pairing: Some(NoticeModalPairing {
+                name: String::new(),
+                kind_label: String::new(),
+                phone: false,
+                pin: None,
+                words: vec!["harbor".into(), "koala".into(), "angle".into()],
+                check: format!(
+                    "Approve only if m7-arch shows the same words. {}",
+                    ghostex_gx_protocol::plain_ask::OLDER_SHOWS_WORDS
+                ),
+            }),
+            ..item(
+                "approval-older",
                 Approval,
                 "Let m7-arch connect to M7-Desktop?",
                 "",
@@ -111,11 +154,12 @@ fn case(state: &str) -> NoticeModalItem {
                     .to_string(),
             ),
             middle_label: None,
+            middle_lasts: false,
             pairing: Some(NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
                 phone: false,
-                pin: Some("R9P2".to_string()),
+                pin: Some("R9P2VN".to_string()),
                 words: Vec::new(),
                 check: "Approve only if m7-arch shows the same PIN.".to_string(),
             }),
@@ -159,11 +203,12 @@ fn case(state: &str) -> NoticeModalItem {
                     .to_string(),
             ),
             middle_label: None,
+            middle_lasts: false,
             pairing: Some(NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
                 phone: true,
-                pin: Some("H4W8".to_string()),
+                pin: Some("H4W8PC".to_string()),
                 words: Vec::new(),
                 check: "Approve only if your phone shows the same PIN.".to_string(),
             }),
@@ -180,6 +225,7 @@ fn case(state: &str) -> NoticeModalItem {
         "remote-screen-ask" => NoticeModalItem {
             deny_label: Some("Decline".to_string()),
             middle_label: Some("Allow once".to_string()),
+            middle_lasts: false,
             ..item(
                 "remote-screen-ask",
                 Approval,
@@ -201,6 +247,7 @@ fn case(state: &str) -> NoticeModalItem {
         // 2026-12-09): Pick another agent beside Install Codex, no Close.
         "agent-not-installed" => NoticeModalItem {
             middle_label: Some("Pick another agent".to_string()),
+            middle_lasts: false,
             ..item(
                 "agent-not-installed",
                 Warning,
@@ -346,7 +393,7 @@ fn case(state: &str) -> NoticeModalItem {
         ),
         _ => approval(
             "approval-remote",
-            "Pair an iPhone that calls itself \"Mo's iPhone\". Approve only if the phone shows the same three words: harbor · koala · angle.",
+            "Pair an iPhone that calls itself \"Mo's iPhone\". Approve only if the phone shows PIN: H4W8PC.",
             "A new phone",
             "studio-mac",
             "",

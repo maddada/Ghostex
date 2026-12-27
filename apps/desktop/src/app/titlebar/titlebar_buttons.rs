@@ -13,11 +13,31 @@
 // Cluster: titlebar menus, popups, actions, and titlebar render_* builders
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::view_scopes::*;
+use crate::app::window::titlebar_panels::*;
 
 impl GhostexGpuiApp {
+    /// As wide as its longest app name, with its icon and the tick's column.
+    pub(crate) fn titlebar_open_targets_popup_width(&self, window: &gpui::Window) -> f32 {
+        let widest = gpui_visible_open_targets_from_current_settings()
+            .iter()
+            .map(|target| {
+                let label = crate::app::screenshot_mode::masked_string(target.label.clone());
+                let (_, icon) = crate::titlebar_open_target_icon_for_id(&target.id);
+                icon.max(TITLEBAR_POPUP_MENU_ROW_ICON_SIZE)
+                    + crate::app::native_sidebar::link_chips::ui_text_width(
+                        window.text_system(),
+                        &label,
+                        TITLEBAR_POPUP_MENU_ROW_TEXT_SIZE,
+                    )
+            })
+            .fold(0.0, f32::max);
+        titlebar_popup_menu_width_for_rows(widest + 8.0 + 24.0)
+    }
+
     pub(crate) fn titlebar_open_targets_popup_content_height(&self) -> f32 {
         let target_count = gpui_visible_open_targets_from_current_settings().len();
         let mut rows = vec![TITLEBAR_POPUP_MENU_ROW_HEIGHT; target_count];

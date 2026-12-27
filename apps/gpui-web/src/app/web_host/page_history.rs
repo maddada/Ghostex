@@ -15,13 +15,6 @@ pub(crate) struct WebPageHistory {
     index: usize,
 }
 
-/// The part of the desktop's focus state the reveal button reads.
-#[derive(Default)]
-pub(crate) struct WebPresentationFocus {
-    pub(crate) focused_session_id: Option<String>,
-    pub(crate) active_project_id: Option<String>,
-}
-
 const MAX_ENTRIES: usize = 50;
 
 impl GhostexGpuiApp {
@@ -36,10 +29,6 @@ impl GhostexGpuiApp {
             }
             history.index = history.entries.len() - 1;
         }
-        self.sidebar_gxserver_presentation_focus_state = WebPresentationFocus {
-            focused_session_id: Some(session.session_id.clone()),
-            active_project_id: Some(session.project_id.clone()),
-        };
         self.web_page_history_sync();
     }
 
@@ -88,7 +77,8 @@ impl GhostexGpuiApp {
             {
                 self.page_history.index = next;
                 let terminal = self.show_terminal;
-                self.web_open_session_in_work_area(session, terminal, cx);
+                self.web_open_session_in_work_area(session.clone(), terminal, cx);
+                self.show_session_row_in_sidebar(&session, cx);
                 break;
             }
             history.entries.remove(next);
@@ -100,18 +90,9 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    pub(crate) fn active_sidebar_session_reveal_id(&self) -> Option<String> {
-        self.web_visible_session()
-            .map(SessionKey::to_sidebar_session_id)
-    }
-
-    /// Unfolds what hides the open chat's row, floating the sidebar out when it is hidden.
-    pub(crate) fn reveal_sidebar_session(&mut self, session_id: &str, cx: &mut Context<Self>) {
-        self.web_open_floating_reveal(cx);
-        self.web_hold_narrow_sidebar();
-        if let Some(session) = SessionKey::parse_sidebar_session_id(session_id) {
-            self.gx_store_unified_reveal_session(&session, cx);
-        }
+    /// Unfolds what hides the row of the chat an arrow went to.
+    fn show_session_row_in_sidebar(&mut self, session: &SessionKey, cx: &mut Context<Self>) {
+        self.gx_store_unified_reveal_session(session, cx);
         // The Project sidebar's own headings, as `gx_store_apply_sidebar_reveal` opens them.
         let now_ms = web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
@@ -123,7 +104,7 @@ impl GhostexGpuiApp {
                 &store.core,
                 &store.sidebar_list.last_inputs,
                 store.sidebar_list.view(),
-                session_id,
+                &session.to_sidebar_session_id(),
                 now_ms,
             )
         };

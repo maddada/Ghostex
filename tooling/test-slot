@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""test-slot: test apps, Android emulators and headless browsers take turns, so a few run well instead of many at once.
+
+  test-slot app|emulator|browser <command> [args...]    waits for a slot, then runs the command at low priority, with the
+                                                        limits below. Same pid, output and exit code as the bare command
+  test-slot take app|emulator|browser --pid <pid>       waits, then the slot belongs to that running process (a script that
+                                                        starts the test itself: --pid $$). Prints the limits for agent-run.sh
+  test-slot status                                      who holds a slot, who waits
+
+A slot is free again when its process ends. A session that holds one kind gets its first of another kind without waiting for
+the shared total, so two sessions that each need an app and an emulator can't block each other. The total can go over by that.
+Only a Linux computer that set up ghostex-agent-work.slice has slots; anywhere else the command just runs (agent-run.sh).
+
+CDXC:Build 2026-12-26 WHY: a slot is a file named after the pid, checked against the process's start time, not a held lock: an emulator hands open files to the adb server it starts, which would then hold the lock for good, and a waiting parent process would change the pid that scripts save to stop the test later.
+"""
+import contextlib, fcntl, json, os, subprocess, sys, time
+
+CORES = {"app": 3, "emulator": 4, "browser": 3}
+MEMORY = {"app": 3, "emulator": 6, "browser": 2}     # GB
+ALL_CORES, ALL_MEMORY = 12, 18                       # together: leaves room in the group (16 cores, 32 GB) for builds and test servers
+FORGOTTEN = 2 * 3600                                 # seconds
+KEEP_FREE = 8                                        # GB that stay available on the computer after a test took its share
+SLICE = "ghostex-agent-work.slice"
+RUNTIME = f"/run/user/{os.getuid()}" if hasattr(os, "getuid") else ""
+FOLDER = os.environ.get("TEST_SLOT_DIR") or RUNTIME + "/ghostex-test-slots"
+HERE = os.path.dirname(os.path.realpath(__file__))
+
+
+def stat(pid):
+    """(parent, start time), or None when it ended."""
+    try:
+        with open(f"/proc/{pid}/stat") as f: s = f.read()
+    except OSError: return None
+    f = s[s.rindex(")") + 2:].split()
+    return None if f[0] in "ZX" else (int(f[1]), int(f[19]))
+
+
+def entries(sub):
+    """The records of processes that still run; the others are removed."""
+    found = []
+    for name in os.listdir(f"{FOLDER}/{sub}"):
+        path = f"{FOLDER}/{sub}/{name}"
+        try:
+            with open(path) as f: e = json.load(f)
+            now = stat(e["pid"])
+            if now and now[1] == e["start"]: found.append(e)
+            else: os.unlink(path)
+        except (OSError, ValueError, KeyError): pass   # another test-slot just removed it
+    return sorted(found, key=lambda e: e["since"])
+
+
+def write(sub, pid, kind, **more):
+    e = {"pid": pid, "start": stat(pid)[1], "kind": kind, "since": time.time(), **more}
+    tmp = f"{FOLDER}/.{sub}-{os.getpid()}-{pid}"
+    with open(tmp, "w") as f: json.dump(e, f)
+    os.rename(tmp, f"{FOLDER}/{sub}/{pid}")
+
+
+def prepare():
+    for sub in ("held", "waiting"): os.makedirs(f"{FOLDER}/{sub}", mode=0o700, exist_ok=True)
+
+
+def lock(name):
+    f = open(f"{FOLDER}/{name}.lock", "a")
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
+def covered(pid, held):
+    """Already part of a test that holds a slot."""
+    pids, hops = {e["pid"] for e in held}, 0
+    while pid > 1 and hops < 60:
+        if pid in pids: return True
+        now = stat(pid)
+        if not now: return False
+        pid, hops = now[0], hops + 1
+    return False
+
+
+def available():
+    with open("/proc/meminfo") as f: return next(int(l.split()[1]) for l in f if l.startswith("MemAvailable")) / 1048576
+
+
+def total(held):
+    """(cores, GB) in use. A test that ran for hours is most likely forgotten and idle: only its memory counts then."""
+    return sum(CORES[e["kind"]] for e in held if time.time() - e["since"] < FORGOTTEN), sum(MEMORY[e["kind"]] for e in held)
+
+
+def second_kind(kind, session, held):
+    mine = {e["kind"] for e in held if session and e.get("session") == session}
+    return bool(mine) and kind not in mine
+
+
+def missing(kind, session, held):
+    """Why this test has to wait, or "" when it can start."""
+    # What a test that just started will take does not show in the free memory yet.
+    free = available() - sum(MEMORY[e["kind"]] for e in held if e.get("slot", True) and time.time() - e["since"] < 60)
+    if free < MEMORY[kind] + KEEP_FREE: return f"only {free:.0f} GB of memory is free, it needs {MEMORY[kind] + KEEP_FREE}"
+    if second_kind(kind, session, held): return ""
+    cores, memory = total(held)
+    if held and (cores + CORES[kind] > ALL_CORES or memory + MEMORY[kind] > ALL_MEMORY): return "all slots are taken"
+    return ""
+
+
+def line(e):
+    minutes = round((time.time() - e["since"]) / 60)
+    return f"{e['kind']:9}{minutes:4} min  pid {e['pid']}  {e.get('session') or 'no session':20} {e.get('folder', '')}{'' if e.get('slot', True) else '  (started without test-slot)'}"
+
+
+def take(kind, pid):
+    """Waits until the slot belongs to pid. False when it is part of a test that already has one."""
+    prepare()
+    session, said = os.environ.get("GHOSTEX_SESSION_ID", ""), 0
+    if covered(pid, entries("held")): return False
+    write("waiting", os.getpid(), kind, session=session, folder=os.getcwd())
+    try:
+        # First come, first served, per kind. Not for a session's second kind: it holds a slot others may wait for.
+        with contextlib.nullcontext() if second_kind(kind, session, entries("held")) else lock(f"queue-{kind}"):
+            while True:
+                if not stat(pid): sys.exit(f"test-slot: process {pid} ended")
+                with lock("held"):
+                    held = entries("held")
+                    why = missing(kind, session, held)
+                    if not why:
+                        write("held", pid, kind, session=session, folder=os.getcwd())
+                        return True
+                if time.time() - said > 60:
+                    said = time.time()
+                    print(f"test-slot: waiting to start this {kind}: {why}. Running now:", *map(line, held), sep="\n  ", file=sys.stderr, flush=True)
+                time.sleep(1.5)
+    finally:
+        try: os.unlink(f"{FOLDER}/waiting/{os.getpid()}")
+        except OSError: pass
+
+
+def limits(kind): return ["--cores", str(CORES[kind]), "--memory", str(MEMORY[kind])]
+
+
+def set_up():
+    if not sys.platform.startswith("linux"): return False
+    try: r = subprocess.run(["systemctl", "--user", "show", "-P", "FragmentPath", SLICE], capture_output=True, text=True, timeout=20,
+                            env={**os.environ, "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR") or RUNTIME})
+    except (OSError, subprocess.TimeoutExpired): return False
+    return bool(r.stdout.strip()) and os.path.isdir(RUNTIME)
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["status"]:
+        if not os.path.isdir(FOLDER): return print("No test has asked for a slot yet.")
+        prepare()
+        held, waiting = entries("held"), entries("waiting")
+        cores, memory = total(held)
+        print(f"Running: {cores} of {ALL_CORES} cores, {memory} of {ALL_MEMORY} GB, {available():.0f} GB free on the computer")
+        for e in held: print(" ", line(e))
+        print(f"Waiting: {len(waiting)}")
+        for e in waiting: print(" ", line(e))
+        return
+    if len(args) == 4 and args[0] == "take" and args[1] in CORES and args[2] == "--pid" and args[3].isdigit():
+        if set_up() and take(args[1], int(args[3])): print(*limits(args[1]))
+        return
+    if len(args) < 2 or args[0] not in CORES: sys.exit(__doc__.split("\n\n")[1])
+    kind, command = args[0], args[1:]
+    run = next(p for p in (f"{HERE}/agent-run.sh", f"{HERE}/agent-run") if os.path.exists(p))
+    own = limits(kind) if set_up() and take(kind, os.getpid()) else []
+    os.execv(run, [run, *own, *command])
+
+
+if __name__ == "__main__":
+    try: main()
+    except KeyboardInterrupt: sys.exit(130)

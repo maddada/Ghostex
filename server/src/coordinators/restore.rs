@@ -7,7 +7,7 @@ use crate::domain::DomainStateError;
 
 /// Moves the coordinator records of a closed session onto the session that restored it: its own
 /// coordinator record (goal, instructions, memory), the threads it leads, its link when it was
-/// a thread itself, the record of the guide it last read (playbook.rs `carry_guide_records`), and
+/// a thread itself, the record of the guide it last read (playbook/guide_reads.rs `carry_guide_records`), and
 /// its v2 rollout state (v2_rollout.rs `carry_rollout_records`). Neither its record, its guide
 /// records, nor its rollout state move when the restored session already has a coordinator record
 /// of its own.
@@ -23,6 +23,7 @@ pub fn carry_coordinator_to_restored_session(
         return Ok(());
     }
     let _threads_guard = super::records::CoordinatorThreadsWriteGuard::new();
+    let _remote_threads_guard = super::remote_threads::RemoteThreadsWriteGuard::new();
     let transaction =
         Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(sql_error)?;
     let timestamp = now_iso();
@@ -102,6 +103,9 @@ pub fn carry_coordinator_to_restored_session(
     crate::secret_requests::carry_lines_to_restored_session(&transaction, from, to)
         .map_err(sql_error)?;
     transaction.commit().map_err(sql_error)?;
+    drop(_threads_guard);
+    drop(_remote_threads_guard);
+    super::remote_threads::note_remote_threads_written();
     crate::session_chat_resources::invalidate_session(&from.0, &from.1);
     crate::session_chat_resources::invalidate_session(&to.0, &to.1);
     crate::secret_requests::repoint_coordinator(&from.0, &from.1, &to.0, &to.1);

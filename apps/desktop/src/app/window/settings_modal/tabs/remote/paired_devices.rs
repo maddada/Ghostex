@@ -34,23 +34,28 @@ pub(super) fn rows_frame(t: &RemoteTokens, rows: Vec<AnyElement>) -> AnyElement 
         .into_any_element()
 }
 
-/// `.settings-remote-row`: 40px min, 8px/12px padding, the main text left and the value right.
+/// A device's row, as tall and as inset as every Settings row: the main text left and the value right, or
+/// under the text when it would leave it too little room.
 pub(super) fn remote_row(main: AnyElement, value: Option<AnyElement>) -> AnyElement {
     h_flex()
         .w_full()
         .min_w_0()
-        .min_h(px(40.0))
-        .px(px(12.0))
-        .py(px(8.0))
-        .gap(px(12.0))
+        .min_h(px(52.0))
+        .px(px(20.0))
+        .py(px(10.0))
+        .flex_wrap()
+        .gap_x(px(12.0))
+        .gap_y(px(8.0))
         .items_center()
-        .justify_between()
+        // On a line of its own the value stays on the right.
+        .justify_end()
         // A row with no value on its right takes the whole width, so a control in it (the Relay
         // picker) stretches across the card instead of sizing to its text.
         .child(
             div()
                 .min_w_0()
-                .when(value.is_none(), |this| this.flex_1())
+                .flex_1()
+                .when(value.is_some(), |this| this.flex_basis(px(150.0)))
                 .child(main),
         )
         .children(value)
@@ -64,7 +69,7 @@ pub(super) fn device_rows(
     t: &RemoteTokens,
     rpc: bool,
     cx: &mut Context<RemoteTab>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     // A confirmation for a device that went away is dropped.
     if let Some(confirming) = tab.confirming_device.clone()
         && tab
@@ -120,7 +125,15 @@ pub(super) fn device_rows(
                     )
                     .child(detail(
                         t,
-                        format_paired_device_detail(&device, tab.now),
+                        if device.all_computers {
+                            format!(
+                                "{} · {}",
+                                format_paired_device_detail(&device, tab.now),
+                                ghostex_i18n::tr("uses all your computers")
+                            )
+                        } else {
+                            format_paired_device_detail(&device, tab.now)
+                        },
                         false,
                     ))
                     .into_any_element();
@@ -139,11 +152,32 @@ pub(super) fn device_rows(
                     let remove_id = device.id.clone();
                     h_flex()
                         .flex_shrink_0()
+                        .max_w_full()
+                        .flex_wrap()
+                        .justify_end()
                         .items_center()
                         .gap(px(6.0))
                         .text_size(px(13.0))
                         .text_color(hsla(t.muted))
-                        .child(detail(t, format!("Remove {shown_name}?"), false))
+                        .child(detail(
+                            t,
+                            if device.out_everywhere {
+                                let asks = ghostex_i18n::tr_args(
+                                    "Remove {name} from all your computers?",
+                                    &[("name", &shown_name)],
+                                );
+                                match device.over_ssh || device.keeps_own_ssh {
+                                    true => format!(
+                                        "{asks} {}",
+                                        ghostex_i18n::tr("Its own SSH login stays.")
+                                    ),
+                                    false => asks,
+                                }
+                            } else {
+                                format!("Remove {shown_name}?")
+                            },
+                            false,
+                        ))
                         .child(compact_button(
                             &t.p,
                             SharedString::from(format!("remote-device-{id}-confirm")),
@@ -218,7 +252,13 @@ pub(super) fn device_rows(
         .pending_devices
         .clone()
         .into_iter()
-        .map(|device| pending_device_row(tab, t, rpc, device, cx))
+        .map(|device| {
+            // Its own 12px and these make the rows' side space.
+            div()
+                .px(px(8.0))
+                .child(pending_device_row(tab, t, rpc, device, cx))
+                .into_any_element()
+        })
         .collect();
     if !pending.is_empty() {
         // An empty-list placeholder makes no sense beside a phone that is pairing.
@@ -227,21 +267,27 @@ pub(super) fn device_rows(
         }
         rows.splice(0..0, pending);
     }
-    rows_frame(t, rows)
+    // Said where Remove was pressed, until those computers have followed.
+    rows.extend(
+        tab.still_open
+            .iter()
+            .map(|line| remote_row(detail(t, line.clone(), true).into_any_element(), None)),
+    );
+    rows
 }
 
 /*
 CDXC:RemotePairing 2026-11-08 DECISION:
 User (GitHub #495, Q1721): a phone that scanned the QR is Pending until the owner compares three words shown on both screens and approves with Touch ID, Windows Hello or the system password. The row shows the words; Approve here (or on the approval card) runs Touch ID, Windows Hello or the system password and signs the approval (`owner_security`), so an agent driving the GUI can't click it through. Deny needs no approval: it only closes a door.
 */
-fn pending_device_row(
+pub(super) fn pending_device_row(
     tab: &RemoteTab,
     t: &RemoteTokens,
     rpc: bool,
     device: PendingDevice,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
-    // The same request reads the same everywhere on the computer: the device, its three words,
+    // The same request reads the same everywhere on the computer: the device, its code,
     // one sentence, Not my phone beside Approve (CDXC:RemotePairing 2026-11-10 in
     // window/connect_device_modal.rs).
     let phone = is_phone_platform(&device.platform);
@@ -341,8 +387,12 @@ fn pending_device_row(
             &t.p.modal,
             device.pin.as_deref(),
             &device.words,
-            true,
+            CodeSize::Row,
         ))
+        .children(
+            crate::app::owner_security::pairing_also_lets(&device.approval_id)
+                .map(|also| detail(t, also, true)),
+        )
         .child(
             h_flex()
                 .w_full()
@@ -387,7 +437,7 @@ fn pending_kind_label(platform: &str) -> &'static str {
 /// A paired or waiting device's name as the list draws it: in Broadcast mode its kind and place
 /// ("Phone 2"), since the name is the owner's ("Jordan's iPhone") and the screen mask can't tell
 /// (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs; the plan's inventory #6).
-fn shown_device_name(name: &str, platform: &str, index: Option<usize>) -> String {
+pub(super) fn shown_device_name(name: &str, platform: &str, index: Option<usize>) -> String {
     if !crate::app::screenshot_mode::screenshot_mode_on() {
         return name.to_string();
     }

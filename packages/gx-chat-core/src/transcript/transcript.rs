@@ -162,6 +162,8 @@ pub struct TranscriptProjection {
     pub live_ids: Vec<String>,
     /// The user rows that reached the agent mid-response (`turns::mid_response_rows`).
     pub mid_response: std::collections::HashSet<String>,
+    /// The failed calls Ghostex tried again, each one line (`api_error_tries.rs`).
+    pub tries: Vec<crate::transcript::api_error_tries::Tries>,
 }
 
 /// The one pass every renderer starts from.
@@ -177,6 +179,7 @@ pub fn project_chat_transcript(
     live_side_question: Option<&str>,
     grouped: bool,
 ) -> TranscriptProjection {
+    let open = crate::transcript::api_errors::open_failure(messages).map(|row| row.id.as_str());
     let mut normalized = normalize_chat_transcript(messages);
     let hidden_rows = crate::transcript::question_forms::hide_redone_forms(&mut normalized);
     if let Some(question) = live_side_question {
@@ -188,21 +191,24 @@ pub fn project_chat_transcript(
         working,
         interacted_message_ids,
         grouped,
+        open,
     )
 }
 
 /// [`project_chat_transcript`] for one stretch of the list after a settled prefix
 /// (`transcript/settled.rs`), which the prefix's redone forms are stripped from as well. Hands back
 /// the forms this stretch itself redoes beside its projection: those strip the prefix too, so the
-/// caller can only use the stretch alone when there are none.
+/// caller can only use the stretch alone when there are none. `open` is the whole list's failed call
+/// the error card stands for (`api_errors::open_failure`).
 pub(crate) fn project_chat_segment(
     messages: &[ChatRow],
     working: bool,
     prior_redone: &[(String, String)],
     grouped: bool,
+    open: Option<&str>,
 ) -> (TranscriptProjection, Vec<(String, String)>) {
     let (projection, own, _) =
-        project_chat_segment_with(messages, working, prior_redone, None, grouped);
+        project_chat_segment_with(messages, working, prior_redone, None, grouped, open);
     (projection, own)
 }
 
@@ -214,6 +220,7 @@ pub(crate) fn project_chat_segment_with(
     prior_redone: &[(String, String)],
     live_side_question: Option<&str>,
     grouped: bool,
+    open: Option<&str>,
 ) -> (TranscriptProjection, Vec<(String, String)>, bool) {
     use crate::transcript::question_forms::{redone_forms, strip_redone_forms};
     let mut normalized = normalize_chat_transcript(messages);
@@ -226,7 +233,7 @@ pub(crate) fn project_chat_segment_with(
         crate::transcript::side_question::hide_newest_side_question(&mut normalized, question)
     });
     (
-        project_normalized(normalized, hidden_rows, working, &[], grouped),
+        project_normalized(normalized, hidden_rows, working, &[], grouped, open),
         own,
         hid,
     )
@@ -238,7 +245,9 @@ fn project_normalized(
     working: bool,
     interacted_message_ids: &[String],
     grouped: bool,
+    open: Option<&str>,
 ) -> TranscriptProjection {
+    let (normalized, tries) = crate::transcript::api_error_tries::fold_tries(normalized, open);
     // Read before the late results move: a message that landed mid-response has the time of the
     // result right before it.
     let mid_response = crate::transcript::turns::mid_response_rows(&normalized);
@@ -271,5 +280,6 @@ fn project_normalized(
         rendered,
         hidden_rows,
         mid_response,
+        tries,
     }
 }

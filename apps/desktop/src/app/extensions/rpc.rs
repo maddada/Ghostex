@@ -6,10 +6,13 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 
+use crate::app::core::*;
+use crate::app::extensions::types::*;
 use crate::app::helpers::{
     gpui_background_command, gpui_bundled_ghostex_cli_resource_dir, gpui_gxserver_rpc_result,
 };
-use crate::*;
+use crate::cef;
+use crate::prelude::*;
 
 use super::{
     GpuiExtensionBridgeResponder, GpuiExtensionCloseHandler, GpuiExtensionPermission,

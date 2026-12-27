@@ -14,6 +14,10 @@ RUN A COMMAND
   dist=/tmp/dist` puts it elsewhere). Nothing else the command writes comes back.
   --box <name> uses another box, so commands can run side by side.
   --on instabox|agent37|boat picks the service; otherwise the first one that can start is used.
+  --on agentbox makes the box in Docker on this computer, --on agentbox:<server> on a server of the
+  user's: free of the daily limit, never picked by itself, and only once the user installed AgentBox
+  (agent-box.sh) in Settings › Cloud Boxes. The one here takes up to half of this computer. It asks
+  the user once per project of its own, and --save doesn't work with it.
   --max <minutes> is the longest it may take: 720 at most, 360 without it. The box stays awake that
   long with this computer off; without --max, an hour.
   --no-wait returns as soon as it started.
@@ -48,6 +52,8 @@ WHAT STAYS HERE
   only by the name of the branch or folder.
 
 LIMIT
-  At the daily limit the boxes stop until midnight. `ghostex cloud limit` shows it; raising it asks
-  the user. A box made some other way, with a service's key, is outside the limit, and the user has
+  At the daily limit the boxes stop until midnight. `ghostex cloud limit` shows it.
+  `ghostex cloud limit 50 --why "<reason>"` asks the user for more with a card: for today, or from
+  now on. After a no it can't be asked for an hour. `ghostex cloud spend` shows what each box cost.
+  A box made some other way, with a service's key, is outside the limit, and the user has
   not agreed to one.

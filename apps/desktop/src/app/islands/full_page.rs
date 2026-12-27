@@ -13,7 +13,8 @@ use gpui::{AnyElement, Context, FocusHandle, Focusable as _, IntoElement as _, W
 use super::view_pages::ViewScope;
 use crate::GhostexGpuiApp;
 use crate::app::claude_web::{TakeoverPage, WebPlace};
-use crate::app::model::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 
 /// How long a folder that was just opened may take to be a project of the sidebar.
 const FOLDER_LOOKS: usize = 50;
@@ -64,6 +65,7 @@ impl GhostexGpuiApp {
             TakeoverPage::Usage => self.usage_takeover = None,
             TakeoverPage::Storage => self.storage_takeover = None,
             TakeoverPage::MediaGen => self.media_gen_takeover = None,
+            TakeoverPage::Achievements => self.achievements_takeover = None,
             TakeoverPage::AllAutomations | TakeoverPage::Inbox | TakeoverPage::Web(_) => {}
         }
     }
@@ -98,6 +100,9 @@ impl GhostexGpuiApp {
             Some(TakeoverPage::MediaGen) => {
                 Some(self.media_gen_takeover.as_ref()?.read(cx).focus.clone())
             }
+            Some(TakeoverPage::Achievements) => {
+                Some(self.achievements_takeover.as_ref()?.read(cx).focus.clone())
+            }
             Some(_) => None,
         }
     }
@@ -113,8 +118,11 @@ impl GhostexGpuiApp {
                 self.render_native_automate_all_projects_surface(window, cx)
             }
             TakeoverPage::Usage => self.usage_takeover_view(window, cx).into_any_element(),
-            TakeoverPage::Storage => self.storage_takeover_view(window, cx).into_any_element(),
+            TakeoverPage::Storage => self.render_storage_page(window, cx),
             TakeoverPage::MediaGen => self.media_gen_takeover_view(window, cx).into_any_element(),
+            TakeoverPage::Achievements => self
+                .achievements_takeover_view(window, cx)
+                .into_any_element(),
             TakeoverPage::Inbox | TakeoverPage::Web(_) => return None,
         };
         Some(page)

@@ -104,6 +104,14 @@ impl AgentsTab {
             Some(roster) => roster.clone(),
             None => agents_from_hud(self.store.read(cx).hud()),
         };
+        // Agents that only run in a terminal have no row while those are hidden (CDXC:Experience
+        // 2026-12-27 in packages/settings-catalog/src/agents_in_terminal.rs).
+        use ghostex_settings_catalog::agents_in_terminal;
+        let answer =
+            agents_in_terminal::answer(Some(&self.store.read(cx).string(agents_in_terminal::KEY)));
+        if !answer.shows_agents_in_terminal() {
+            agents.retain(|agent| !agent.terminal_only);
+        }
         for agent in &mut agents {
             if let Some(enabled) = self.pending_enabled.get(&agent.agent_id) {
                 agent.enabled = *enabled;
@@ -150,7 +158,7 @@ impl AgentsTab {
     /// The CLI an agent runs: a custom agent that works like a built-in runs that built-in's CLI.
     pub(super) fn cli_agent_id(&self, agent: &AgentButton) -> String {
         super::model::default_agent_by_icon(agent.icon.as_deref())
-            .map(|default| default.agent_id.clone())
+            .map(|default| super::model::cli_agent_of(&default.agent_id).to_string())
             .unwrap_or_else(|| agent.agent_id.clone())
     }
 

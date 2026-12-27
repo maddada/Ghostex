@@ -11,9 +11,10 @@
 //! CDXC:Git 2026-11-30 in packages/gx-chat-core/src/extras/branch_picker.rs). The project half
 //! still opens the details.
 //!
-//! The pill counts in the strip's fit (`pills_strip.rs`, `plan_strip_with_where`): the panel pills
-//! drop their labels first, then the pill shortens its texts (`WhereTier::Short`), then drops the
-//! project (`WhereTier::Icon`), and only then do panel pills go into the "+N" pill.
+//! The pill counts in the strip's fit (`pills_strip.rs`, `plan_strip_with_where`): hidden pages'
+//! pills drop their titles first, then the pill shortens its texts (`WhereTier::Short`), then drops the
+//! project (`WhereTier::Icon`), and only then do panel pills go into the "+N" pill. In a
+//! band still too narrow it keeps its two icons alone (`WhereTier::Glyphs`).
 //!
 //! CDXC:SessionChat 2026-11-18 DECISION:
 //! User, of the pill reading "Ghostex · This computer | main": "no need to mention the name of the
@@ -22,11 +23,10 @@
 //! do); its icon is the computer's own, the one the sidebar draws for it (picked in Settings >
 //! Devices, else its system's), and today's plain icons only while that is not known yet.
 //!
-//! CDXC:SessionChat 2026-12-25 DECISION:
-//! User: "computer name back in pill if flow mode is on since we stopped showing the branch ok?
-//! otherwise no computer name in the pill in classic mode". So in Ghostex Flow the pill is the
-//! computer's icon and name, then the chat's project (`flow_pill`; its lane until a strip became a
-//! project the same day, islands/flow.rs), and everywhere else the 2026-11-18 decision stands.
+//! CDXC:SessionChat 2026-12-26 DECISION:
+//! User (Q2985, "Yes, all of it: the branch comes back and the computer's name goes"): the pill is
+//! the same in Ghostex Flow as in Classic. It replaces the 2026-12-25 pill of Flow alone, which
+//! named the computer because the branch was gone from it.
 
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
 use crate::app::native_sidebar::tooltips::CardInk;
@@ -37,7 +37,6 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, canvas, div, px, svg,
 };
 use serde_json::{Value, json};
-use std::borrow::Cow;
 
 /// The pill's menu id and its menu-toggle key (chat_pills.rs `trigger_id`).
 pub(super) const WHERE_MENU: &str = "wherePill";
@@ -73,16 +72,25 @@ pub(super) enum WhereTier {
     Short,
     /// The computer's icon | branch, shorter.
     Icon,
+    /// The computer's icon | the branch's icon, in a band too narrow for anything more
+    /// (pills_strip.rs `plan_band`).
+    Glyphs,
 }
 
 impl WhereTier {
-    pub(super) const ALL: [WhereTier; 3] = [WhereTier::Full, WhereTier::Short, WhereTier::Icon];
+    pub(super) const ALL: [WhereTier; 4] = [
+        WhereTier::Full,
+        WhereTier::Short,
+        WhereTier::Icon,
+        WhereTier::Glyphs,
+    ];
 
     pub(super) fn index(self) -> usize {
         match self {
             WhereTier::Full => 0,
             WhereTier::Short => 1,
             WhereTier::Icon => 2,
+            WhereTier::Glyphs => 3,
         }
     }
 
@@ -92,6 +100,7 @@ impl WhereTier {
             WhereTier::Full => (170.0, 220.0),
             WhereTier::Short => (130.0, 150.0),
             WhereTier::Icon => (0.0, 110.0),
+            WhereTier::Glyphs => (0.0, 0.0),
         }
     }
 }
@@ -179,9 +188,6 @@ fn branch_icon(pill: &Value) -> String {
         "git-branch"
     })
 }
-
-/// What Flow keeps to the agent (the 2026-12-23 decision at `NativeChatConfig::in_flow`).
-const NOT_IN_FLOW: [&str; 4] = ["worktree", "branch", "counts", "folder"];
 
 fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_string()
@@ -332,53 +338,9 @@ fn card_rows(pill: &Value, ink: CardInk, s: f32) -> gpui::Div {
 const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(1_400);
 
 impl NativeChatView {
-    /// The `wherePill` value, while the session has one; Flow's own in Ghostex Flow.
-    pub(super) fn where_pill(&self) -> Option<Cow<'_, Value>> {
-        let pill = Some(&self.snapshot["wherePill"]).filter(|pill| pill.is_object())?;
-        Some(if self.config.in_flow {
-            Cow::Owned(self.flow_pill(pill))
-        } else {
-            Cow::Borrowed(pill)
-        })
-    }
-
-    /// `pill` with the computer's name before the project's, or the worktree's for a chat in one, and
-    /// nothing else of the folder.
-    fn flow_pill(&self, pill: &Value) -> Value {
-        let mut pill = pill.clone();
-        let machine = &pill["machine"];
-        let name = machine["name"].as_str().unwrap_or_default();
-        let computer = match machine["kind"].as_str() {
-            Some("cloudBox" | "box") => name.to_string(),
-            _ => {
-                let picked =
-                    crate::app::gx_store::computer_picked_short_name(&self.config.machine_id);
-                ghostex_gx_core::computer_short_names::computer_short_name(name, picked.as_deref())
-            }
-        };
-        let mut rows = pill["card"]["rows"].as_array().into_iter().flatten();
-        // The views beside the chat are about it too (islands/project.rs).
-        let worktree = rows.find(|row| row["id"] == "worktree");
-        let project = match worktree {
-            Some(worktree) => text(worktree, "value"),
-            None => text(&pill, "project"),
-        };
-        if worktree.is_some() {
-            pill["card"]["title"] = json!(project);
-        }
-        pill["ariaLabel"] = json!(match project.is_empty() {
-            false => format!("{project} on {computer}"),
-            true => computer.clone(),
-        });
-        pill["project"] = json!(computer);
-        pill["branch"] = json!((!project.is_empty()).then_some(project));
-        for of_the_folder in ["branchMenu", "worktree", "detached"] {
-            pill[of_the_folder] = Value::Null;
-        }
-        if let Some(rows) = pill["card"]["rows"].as_array_mut() {
-            rows.retain(|row| !NOT_IN_FLOW.iter().any(|id| row["id"] == **id));
-        }
-        pill
+    /// The `wherePill` value, while the session has one.
+    pub(super) fn where_pill(&self) -> Option<&Value> {
+        Some(&self.snapshot["wherePill"]).filter(|pill| pill.is_object())
     }
 
     /// CDXC:Titlebar 2026-11-18 DECISION:
@@ -398,7 +360,7 @@ impl NativeChatView {
 
     /// The pill's border box width at each tier (unscaled), before it is drawn, for the strip's
     /// fit (`plan_strip_with_where`).
-    pub(super) fn where_pill_widths(&self, p: &ChatAppearance, cx: &gpui::App) -> Option<[f32; 3]> {
+    pub(super) fn where_pill_widths(&self, p: &ChatAppearance, cx: &gpui::App) -> Option<[f32; 4]> {
         let pill = self.where_pill()?;
         let width = |label: &str| {
             super::fonts::label_width(label, &p.font, FontWeight::NORMAL, 13.0 * p.scale, cx)
@@ -419,7 +381,7 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let pill = self.where_pill()?.into_owned();
+        let pill = self.where_pill()?.clone();
         let s = p.scale;
         let project = text(&pill, "project");
         let branch = pill["branch"].as_str().map(str::to_string);
@@ -532,8 +494,6 @@ impl NativeChatView {
                 // A switch in flight shows on the chip it started from.
                 .child(if branch_busy {
                     icon(icon_path("loader2"), p.card_muted)
-                } else if self.config.in_flow {
-                    icon(icon_path("folder"), p.card_muted)
                 } else {
                     icon(branch_icon(&pill), p.card_muted)
                 })
@@ -851,7 +811,7 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let pill = self.where_pill()?.into_owned();
+        let pill = self.where_pill()?.clone();
         let s = p.scale;
         let ink = CardInk {
             foreground: p.foreground,

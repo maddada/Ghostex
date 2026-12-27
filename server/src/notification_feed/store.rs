@@ -59,6 +59,11 @@ pub(crate) const COORDINATOR_REPORTS_NOTICE_MARK: &str = "coordinator-reports";
 /// (CDXC:Notifications 2026-12-23, GitHub #2069, Q1126/Q1127). Clients receive only the additive
 /// boolean `coordinatorAsk: true`.
 pub(crate) const WORKER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:";
+/// A question only the user may answer for gxserver (owner_asks/): a worker's ask in every way but
+/// one, that it goes read by itself and not with the coordinator's last ask.
+pub(crate) const OWNER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:owner:";
+/// Ghostex's own question about a usage reset (accounts/reset_asks/), which goes read by itself too.
+pub(crate) const RESET_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:reset:";
 /// An agent's turn ended on an error Ghostex positively identified (failure.rs); clients draw it red.
 pub(crate) const NOTIFICATION_FEED_KIND_FAILED: &str = "failed";
 /// A banked usage reset of a saved account expires soon; clients draw it red.
@@ -87,6 +92,12 @@ pub(crate) const STORAGE_NOTIFICATION_SESSION_PREFIX: &str = "account:storage:";
 pub(crate) const NOTIFICATION_FEED_KIND_STORAGE: &str = "storage";
 /// The `projectId` Storage rows are stored under.
 pub(crate) const STORAGE_NOTIFICATION_PROJECT_ID: &str = "storage";
+/// Share links that can't come back (server/src/sharing/notice.rs): one row per notice, with the
+/// account prefix for the same reason as the Storage rows above, and `openView: "shareLinks"`, which
+/// opens Settings > Share Links.
+pub(crate) const SHARE_LINKS_NOTIFICATION_SESSION_PREFIX: &str = "account:share-links:";
+/// The `projectId` share link rows are stored under.
+pub(crate) const SHARE_LINKS_NOTIFICATION_PROJECT_ID: &str = "sharing";
 /// This computer running low on disk or memory (server/src/computer_load/notice.rs): one row per
 /// episode under `COMPUTER_LOAD_NOTIFICATION_SESSION_ID`, which names no session, so the orphan
 /// sweep keeps it; it carries `computerLoad: true`, and a click starts a No project session with
@@ -370,7 +381,8 @@ pub(crate) fn mark_session_notifications_read(
         "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1), deferredAt = NULL WHERE sessionId = ?2 AND readAt IS NULL"
     } else {
         // Attention ending on its own says nothing about a message that was not sent, nor about a
-        // worker's question: that one is read once it is answered (`mark_worker_ask_notifications_read`).
+        // worker's question: that one is read once it is answered, snoozed or marked read
+        // (`mark_worker_ask_notifications_read`).
         "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind <> 'sendFailed' AND COALESCE(attentionEventId, '') NOT LIKE 'worker-ask:%'"
     };
     db.execute(sql, params![now_iso(), session_id])
@@ -458,12 +470,26 @@ pub(crate) fn mark_worker_ask_notifications_read(
     session_id: &str,
 ) -> DomainResult<usize> {
     db.execute(
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3",
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3 AND COALESCE(attentionEventId, '') NOT LIKE ?4 AND COALESCE(attentionEventId, '') NOT LIKE ?5",
         params![
             now_iso(),
             session_id,
-            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%")
+            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
+            format!("{OWNER_ASK_NOTIFICATION_PREFIX}%"),
+            format!("{RESET_ASK_NOTIFICATION_PREFIX}%")
         ],
+    )
+    .map_err(sql_error)
+}
+
+/// Every unread row made for `attention_event_id`.
+pub(crate) fn mark_event_notifications_read(
+    db: &Connection,
+    attention_event_id: &str,
+) -> DomainResult<usize> {
+    db.execute(
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1), deferredAt = NULL WHERE attentionEventId = ?2 AND readAt IS NULL",
+        params![now_iso(), attention_event_id],
     )
     .map_err(sql_error)
 }
@@ -710,6 +736,30 @@ fn safety_card_title(db: &Connection, row: &Value) -> DomainResult<Option<String
         .and_then(|session| crate::model_switch_question::open_card_title(&session)))
 }
 
+/// Whether all this session asks of the user is snoozed in the Inbox: its rows that ask for them
+/// leave the bell's count and the app icon's until a snooze ends or something new is asked
+/// (CDXC:SessionStatus 2026-12-27 in session_snoozed_waits.rs).
+fn asks_are_snoozed(db: &Connection, project_id: &str, session_id: &str) -> DomainResult<bool> {
+    let Some(session) = DomainRepository::new(db, "").get_session(project_id, session_id)? else {
+        return Ok(false);
+    };
+    let now = now_iso();
+    let waits_snoozed = crate::session_snoozed_waits::all_snoozed(&session, &now);
+    let waits = !waits_snoozed
+        && (crate::session_approval::session_asks_permission(&session, &now)
+            || crate::session_approval::session_awaits_answer(&session));
+    let key = (project_id.to_string(), session_id.to_string());
+    if waits
+        || crate::session_chat_async_questions::pending_question_count(&session) > 0
+        || crate::session_chat_open_questions::open_question_count(&session) > 0
+        || crate::session_needs_you::open_count(&session) > 0
+        || crate::coordinators::open_unsnoozed_ask_count(db, &key) > 0
+    {
+        return Ok(false);
+    }
+    Ok(waits_snoozed || crate::session_snoozed_waits::has_snoozed_asks(db, &session))
+}
+
 fn approval_row_waits(
     db: &Connection,
     id: &str,
@@ -785,11 +835,23 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     {
         item["coordinatorAsk"] = Value::Bool(true);
     }
+    // The line of the Inbox it is about, as `/api/readInbox` names it (inbox_list/approvals.rs).
+    if let Some(request) = attention_event_id
+        .as_deref()
+        .and_then(|id| id.strip_prefix(OWNER_ASK_NOTIFICATION_PREFIX))
+    {
+        item["inboxItem"] = Value::String(crate::inbox_list::approval_row_id(request));
+    }
     if item["sessionId"]
         .as_str()
         .is_some_and(|id| id.starts_with(STORAGE_NOTIFICATION_SESSION_PREFIX))
     {
         item["openView"] = Value::String("storage".to_string());
+    } else if item["sessionId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with(SHARE_LINKS_NOTIFICATION_SESSION_PREFIX))
+    {
+        item["openView"] = Value::String("shareLinks".to_string());
     } else if let Some(account_id) = item["sessionId"]
         .as_str()
         .and_then(|id| id.strip_prefix(ACCOUNT_NOTIFICATION_SESSION_PREFIX))
@@ -858,7 +920,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
     }
     let mut statement = db
         .prepare(
-            "SELECT id, projectId, sessionId, readAt, deferredAt, seenAt FROM notification_feed \
+            "SELECT id, projectId, sessionId, readAt, deferredAt, seenAt, kind FROM notification_feed \
              ORDER BY (deferredAt IS NOT NULL) ASC, \
              CASE WHEN deferredAt IS NULL THEN createdAt END DESC, deferredAt ASC, id DESC",
         )
@@ -872,17 +934,20 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
+                row.get::<_, String>(6)?,
             ))
         })
         .map_err(sql_error)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(sql_error)?;
     let mut approvals = std::collections::HashMap::new();
+    let mut snoozed = std::collections::HashMap::new();
     let mut seen_by_id = std::collections::HashMap::new();
     let mut unread_count = 0usize;
     let mut unseen_count = 0usize;
     let mut next_unread: Option<(String, Option<String>)> = None;
-    for (id, project, session, read_at, deferred_at, seen_at) in rows {
+    let mut quiet_rows = std::collections::HashSet::new();
+    for (id, project, session, read_at, deferred_at, seen_at, kind) in rows {
         let approval = match approvals.get(&session) {
             Some(approval) => *approval,
             None => {
@@ -895,6 +960,20 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
             && newest_by_session
                 .get(&session)
                 .is_some_and(|newest| newest == &id);
+        if approval_row || (read_at.is_none() && kind == NOTIFICATION_FEED_KIND_NEEDS_INPUT) {
+            let quiet = match snoozed.get(&session) {
+                Some(quiet) => *quiet,
+                None => {
+                    let quiet = asks_are_snoozed(db, &project, &session)?;
+                    snoozed.insert(session.clone(), quiet);
+                    quiet
+                }
+            };
+            if quiet {
+                quiet_rows.insert(id);
+                continue;
+            }
+        }
         let is_seen = seen_at.is_some() || (read_at.is_some() && !approval_row);
         seen_by_id.insert(id.clone(), is_seen);
         if read_at.is_none() || approval_row {
@@ -908,6 +987,15 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
         }
     }
     for item in &mut items {
+        // Stored as it was, so it is unread again when the snooze ends.
+        if item["id"]
+            .as_str()
+            .is_some_and(|id| quiet_rows.contains(id))
+        {
+            item["read"] = Value::Bool(true);
+            item["seen"] = Value::Bool(true);
+            continue;
+        }
         let active = item["sessionId"].as_str().is_some_and(|session| {
             approvals.get(session) == Some(&true)
                 && newest_by_session

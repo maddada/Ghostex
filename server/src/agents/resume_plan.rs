@@ -422,6 +422,16 @@ pub(crate) fn to_agent_resume_input(
     resume_input_for(project, session, settings, ResumeTarget::SameSession)
 }
 
+/// The permission level this session's Native host would start in, whatever it runs as now.
+/// `None` is the agent's own default.
+pub(crate) fn native_starting_level(
+    project: &Value,
+    session: &Value,
+    settings: &Map<String, Value>,
+) -> Option<crate::acp::AcpApprovalLevel> {
+    to_agent_resume_input(project, session, settings).acp_approval_level
+}
+
 fn resume_input_for(
     project: &Value,
     session: &Value,
@@ -781,7 +791,13 @@ fn resume_input_for(
             );
             let default_pin = custom_agent
                 .is_none()
-                .then(|| crate::agent_model_pins::resolve_launch_default(fam, Some(settings)))
+                .then(|| {
+                    let key = crate::agent_model_pins::default_key(
+                        configured_agent_id.as_deref().unwrap_or_default(),
+                        fam,
+                    );
+                    crate::agent_model_pins::resolve_launch_default(key, Some(settings))
+                })
                 .flatten();
             let non_placeholder = |value: Option<String>| {
                 value.filter(|v| {
@@ -960,7 +976,8 @@ fn with_codex_moved_cwd(family: Option<&str>, session: &Value, command: String) 
 /// saved command was launched with: a `/model` typed in its terminal, or a chat pick on a session
 /// whose account command a pick never rewrote, otherwise came back on the launch model. With
 /// nothing remembered, a command that names a model keeps it, and one that names none starts on
-/// the agent's default (CDXC:AgentProviders 2026-10-07).
+/// the agent's default (CDXC:AgentProviders 2026-10-07). A Hermes conversation brings its own model
+/// back, so its `--resume` drops these flags again (`without_hermes_route_options`).
 fn with_resume_model_pin(
     family: Option<&str>,
     project: &Value,
@@ -1150,7 +1167,8 @@ pub(crate) fn build_agent_resume_command(
             } else {
                 exact_reference.map(|reference| {
                     format!(
-                        "{agent_command} --resume {}",
+                        "{} --resume {}",
+                        without_hermes_route_options(agent_command),
                         quote_shell_double_arg(&reference)
                     )
                 })
@@ -1593,7 +1611,7 @@ pub(crate) fn build_agent_resume_fallback_command(input: &AgentResumeInput) -> O
 }
 
 /// The CLI-family agent id resume planning keys off. A built-in id passes
-/// through; a `custom-…` configuration id resolves to the family its icon
+/// through; Neon Hub is OpenCode; a `custom-…` configuration id resolves to the family its icon
 /// declares (custom config icon first, then the session's launch icon), using
 /// the same icon-to-id mapping as accept-all resolution. An unresolvable id is
 /// returned unchanged so it still fails `restorable_agent_id` explicitly.
@@ -1603,6 +1621,9 @@ pub(crate) fn resume_agent_family_id(
     launch_settings: &Map<String, Value>,
 ) -> Option<String> {
     let configured = agent_id?;
+    if let Some(family) = ghostex_gx_protocol::agent_presets::preset_agent_family(&configured) {
+        return Some(family.to_string());
+    }
     if !is_custom_agent_id(&configured) {
         return Some(configured);
     }

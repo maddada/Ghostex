@@ -13,13 +13,16 @@ use gpui::{AppContext as _, Context, Entity, Subscription, Task};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::open_target::*;
 use crate::app::model::GpuiAppModalKind;
 use crate::app::voice_agent::microphones::{self, MicrophoneAccess};
 use crate::app::voice_agent::{
     Dictate, DictateEvent, DictatePhase, MICROPHONE_REFUSED, refresh_engine, set_hex_setup_percent,
 };
-use crate::app::window::*;
+use crate::app::window::hex_setup_modal::*;
+use crate::prelude::*;
 
 const ENDPOINT: &str = "/api/managedTools";
 const HEX_SITE: &str = "https://anoma.ly/hex/";

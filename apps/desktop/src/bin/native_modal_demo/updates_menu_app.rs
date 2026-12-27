@@ -77,6 +77,14 @@ pub(crate) mod gx_chat {
         pub(crate) fn machine_icon(_machine_id: &str) -> crate::native_modal_kit::ComputerGlyph {
             crate::native_modal_kit::ComputerGlyph::PLAIN
         }
+
+        pub(crate) fn place_icon(_machine_id: &str) -> crate::native_modal_kit::ComputerGlyph {
+            crate::native_modal_kit::ComputerGlyph::PLAIN
+        }
+
+        pub(crate) fn computer_icon(_server_id: &str) -> crate::native_modal_kit::ComputerGlyph {
+            crate::native_modal_kit::ComputerGlyph::PLAIN
+        }
     }
 }
 
@@ -816,7 +824,7 @@ pub(crate) mod render {
 }
 
 pub(crate) mod window {
-    pub(crate) use crate::native_modal_kit;
+    pub(crate) use crate::{menu_press, native_modal_kit, popup_dismissal, space_editor_modal};
 
     /// app/window/popup_frame.rs without its open animation: a preview shows the settled pop-up.
     pub(crate) mod popup_frame {
@@ -896,6 +904,13 @@ pub(crate) mod window {
     }
 }
 
+/// The line a phone's pairing card gets from the app that signs for this computer (app/owner_security).
+pub(crate) mod owner_security {
+    pub(crate) fn pairing_also_lets(_approval_id: &str) -> Option<String> {
+        Some("It can also use studio and laptop, and computers you add later.".to_owned())
+    }
+}
+
 /// gxserver's calls (app/gx_store): the demo has no gxserver. Only the onboarding's Import step
 pub(crate) mod model {
     #[derive(Clone, Debug)]
@@ -961,7 +976,7 @@ pub(crate) mod gx_store {
         }))
     }
 
-    /// app/gx_store/language_files.rs, which Settings > Experience reads for the Language row's
+    /// app/gx_store/language_files.rs, which Settings > General reads for the Language row's
     /// status line. The preview asks no gxserver for a language file, so nothing is ever
     /// downloading or failed and the row shows no status line.
     pub(crate) mod language_files {
@@ -992,16 +1007,30 @@ pub(crate) mod gx_store {
     }
 }
 
+/// The ⋯ menu's Commit numbers, as the app draws them.
+#[allow(dead_code)]
+#[path = "../../app/native_sidebar/commit_lines.rs"]
+pub(crate) mod commit_lines;
+
 /// The sidebar items Settings reads (app/native_sidebar): the Ask Ghostex AI flower icon
 /// (Settings > Extensions) and the 4pt corner dot an account with an issue wears (Settings >
-/// Accounts). The demo already compiles the chief row's own file, so that one is the app's.
+/// Accounts). The demo already compiles the chief row's and the project icons' own files, so those
+/// are the app's.
 pub(crate) mod native_sidebar {
-    pub(crate) use crate::chief_row_view;
+    pub(crate) use super::commit_lines;
+    pub(crate) use crate::{chief_row_view, project_tile};
 
     /// The import card's note that an import ran (app/native_sidebar/import_card.rs), which the
     /// onboarding's Import step sends; the demo has no sidebar card to hide.
     pub(crate) mod import_card {
         pub(crate) fn note_imported() {}
+    }
+
+    /// The Connect dialog notes here who added a computer; the preview connects none.
+    pub(crate) mod device_checks {
+        pub(crate) mod mesh_saved {
+            pub(crate) fn connected_here(_machine: &str, _cx: &gpui::App) {}
+        }
     }
 
     pub(crate) mod status {

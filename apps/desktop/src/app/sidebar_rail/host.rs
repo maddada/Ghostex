@@ -32,12 +32,21 @@ impl GhostexGpuiApp {
     /// What item `key` shows now: whether it applies here and whether its page or view is on screen.
     pub(crate) fn sidebar_rail_item_state(&self, key: &str, cx: &gpui::App) -> RailItemState {
         let mut state = self.sidebar_rail_item_state_in_work_area(key, cx);
+        // Turned off from ⋯ (off.rs): neither the rail nor ⋯ has it, whether or not it is pinned.
+        if super::rail_item_off(key) {
+            state.available = false;
+        }
         // Islands is where the pages go, so none of them is on screen.
         if self.islands_on()
             && (rail_web_place(key).is_some()
                 || matches!(
                     key,
-                    "usage" | "storage" | "mediaGen" | "agentsHub" | "allAutomations"
+                    "usage"
+                        | "storage"
+                        | "mediaGen"
+                        | "achievements"
+                        | "agentsHub"
+                        | "allAutomations"
                 ))
         {
             state.showing = false;
@@ -77,14 +86,6 @@ impl GhostexGpuiApp {
                 state.available = true;
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::Usage);
             }
-            // CDXC:Chief 2026-11-27 DECISION:
-            // User: "icon in the rail for a Ask Ghostex AI shows red dot when it needs something lets not show dot on thhat rail icon pls". The rail's Ask Ghostex AI button draws no dot or badge in any state of its session (needs you or working); its sidebar row, notifications, Needs you and Inbox still show it.
-            "mainHub" => {
-                let chief = snapshot
-                    .and_then(|snapshot| snapshot.chiefs.iter().find(|chief| chief.is_local));
-                state.available = true;
-                state.showing = chief.is_some_and(|chief| chief.is_focused) && !self.claude_on();
-            }
             // The Storage page (app/native_storage/), drawn while the Storage scanner is installed
             // on this computer (CDXC:Storage 2026-12-16 in gx-core sidebar_rail.rs) and, before
             // that, while its page is open from ⋯ to install it, so the button can leave it.
@@ -97,12 +98,25 @@ impl GhostexGpuiApp {
                 state.available = true;
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::MediaGen);
             }
+            "achievements" => {
+                state.available = true;
+                state.showing = self.takeover_page_on() == Some(TakeoverPage::Achievements);
+            }
             "agentsHub" => {
                 state.available = true;
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::AgentsHub);
             }
+            // The two kinds of window (gx-core `RAIL_FLOW_ITEM`): one of them is always on.
+            "classic" => {
+                state.available = self.islands_offered();
+                state.showing = !self.islands_on();
+            }
+            "flow" => {
+                state.available = self.islands_offered();
+                state.showing = self.islands_on();
+            }
             "allAutomations" => {
-                state.available = true;
+                state.available = ghostex_gx_core::sidebar_rail::rail_item_ready(key);
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::AllAutomations);
             }
             "hermes" => {
@@ -129,6 +143,12 @@ impl GhostexGpuiApp {
             "freefall" => {
                 state.available = crate::app::freefall::freefall_on();
                 state.showing = self.freefall.active();
+            }
+            // CDXC:HeyGhostex 2026-12-27 in app/hey_ghostex/rail.rs: lit while it listens.
+            "heyGhostex" => {
+                state.available = crate::app::hey_ghostex::rail::supported();
+                state.showing = crate::app::hey_ghostex::rail::now()
+                    == crate::app::hey_ghostex::rail::Now::Listens;
             }
             _ => {}
         }
@@ -297,6 +317,71 @@ impl GhostexGpuiApp {
         serde_json::Value::Array(items)
     }
 
+    /// Shows the page or panel `key` (gx-core `EXTENSION_PLACES`); one that is on screen stays.
+    pub(crate) fn open_extension_place(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(view) = key.strip_prefix(ghostex_gx_core::sidebar_rail::SIDE_PANEL_VIEW_PLACE) {
+            self.open_built_in_view_place(view, cx);
+            return;
+        }
+        let page = match key {
+            "storage" => TakeoverPage::Storage,
+            "mediaGen" => TakeoverPage::MediaGen,
+            "achievements" => TakeoverPage::Achievements,
+            "allAutomations" => TakeoverPage::AllAutomations,
+            _ => {
+                match ghostex_gx_core::sidebar_rail::rail_item(key) {
+                    Some(item) if self.sidebar_rail_item_state(item.key, cx).showing => {}
+                    Some(item) => self.run_sidebar_rail_item(item.key, None, window, cx),
+                    None => self.open_rail_menu_panel(key, window, cx),
+                }
+                return;
+            }
+        };
+        self.show_takeover_page(page, cx);
+    }
+
+    /// Opens the side panel view of the built-in extension `id` for the project on screen.
+    fn open_built_in_view_place(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
+        let scope_key = crate::app::view_scopes::official_view_scope_key(id);
+        let opened = self.in_strip_project(|app| {
+            let mode = app
+                .view_picker_modes()
+                .into_iter()
+                .map(|item| item.mode)
+                .find(|mode| match mode {
+                    // The one built-in view without a scope: it is the same in every project.
+                    crate::TitlebarMode::BotFeed => id == "botAutomations",
+                    mode => app.titlebar_mode_view_scope_key(*mode).as_ref() == Some(&scope_key),
+                });
+            mode.is_some_and(|mode| app.activate_mode(mode, cx))
+        });
+        if opened {
+            cx.notify();
+            return;
+        }
+        let has_project = self.in_strip_project(|app| {
+            app.project_scoped_workarea_availability()
+                .titlebar_mode_available(crate::TitlebarMode::Changes)
+        });
+        let (title, text) = if has_project {
+            (
+                "Not set up for this project",
+                "Set it up on its card in Settings > Extensions, or open another project.",
+            )
+        } else {
+            (
+                "Open a project first",
+                "This view shows one project. Open a project, then press Open again.",
+            )
+        };
+        self.dispatch_gpui_app_modal_toast("info", title, text, cx);
+    }
+
     /// A click on item `key`, on the rail or its ⋯ menu.
     pub(crate) fn run_sidebar_rail_item(
         &mut self,
@@ -314,14 +399,9 @@ impl GhostexGpuiApp {
             "search" => self.dispatch_native_sidebar_ui(sidebar_action("search"), cx),
             "commands" => self
                 .dispatch_native_sidebar_ui(sidebar_action(ghostex_gx_core::COMMANDS_ACTION), cx),
-            "mainHub" => self.handle_native_sidebar_action(
-                &NativeSidebarAction {
-                    command: json!({ "type": "chief", "op": "open" }),
-                },
-                window,
-                cx,
-            ),
             "agentsHub" => self.toggle_takeover_page(TakeoverPage::AgentsHub, window, cx),
+            "classic" => self.choose_window_kind(false, cx),
+            "flow" => self.choose_window_kind(true, cx),
             "allAutomations" => self.toggle_takeover_page(TakeoverPage::AllAutomations, window, cx),
             "remote" => self.toggle_remote_from_rail(window, cx),
             "remoteScreen" => {
@@ -346,9 +426,11 @@ impl GhostexGpuiApp {
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "voiceCall" => self.toggle_voice_agent_conversation(cx),
             "freefall" => self.toggle_freefall(cx),
+            "heyGhostex" => self.toggle_hey_ghostex_from_rail(cx),
             "usage" => self.toggle_usage_takeover(cx),
             "storage" => self.toggle_takeover_page(TakeoverPage::Storage, window, cx),
             "mediaGen" => self.toggle_takeover_page(TakeoverPage::MediaGen, window, cx),
+            "achievements" => self.toggle_takeover_page(TakeoverPage::Achievements, window, cx),
             "docs" => self.open_docs_window(None, None, cx),
             // The ☰ menu's Settings row and the Settings hotkey open it the same way.
             "settings" => {

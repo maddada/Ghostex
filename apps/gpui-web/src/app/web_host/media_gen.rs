@@ -23,6 +23,8 @@ impl GhostexGpuiApp {
             self.inbox_takeover = None;
             self.storage_open = false;
             self.storage_takeover = None;
+            self.achievements_open = false;
+            self.achievements_takeover = None;
         } else {
             self.media_gen_takeover = None;
         }

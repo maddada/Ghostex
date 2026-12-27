@@ -20,8 +20,13 @@ mod detail;
 mod download_failure;
 mod filter_bar;
 mod folder_install;
+mod gx_air_card;
+mod header_pins_rows;
+mod more_pages;
 mod on_tab;
 pub(crate) mod page_tabs;
+pub(crate) mod place;
+mod rail_off_rows;
 mod remembered_form;
 mod remote_machine;
 mod scope_editor;
@@ -737,6 +742,15 @@ impl Render for ExtensionsTab {
             let section = self.render_custom_views_section(&p, window, cx);
             blocks.push(PageBlock::section("customViews", section));
         }
+        if matches!(
+            tab,
+            page_tabs::PageTab::StaffPicks | page_tabs::PageTab::BuiltIn
+        ) && !searching
+            && !dropdowns_active
+            && let Some(section) = self.render_more_pages_section(&p, cx)
+        {
+            blocks.push(PageBlock::section("morePages", section));
+        }
         if let Some(dialog) = self.render_arrange_dialog(&p, window, cx) {
             blocks.push(PageBlock::plain(dialog));
         }
@@ -753,7 +767,7 @@ impl Render for ExtensionsTab {
         let tab_counts = self.page_tab_counts(cx);
         let bar = counts
             .any_section
-            .then(|| self.render_page_tabs(&p, &tab_counts, cx));
+            .then(|| self.render_page_tabs(&p, &tab_counts, window, cx));
         v_flex()
             .size_full()
             .children(bar)

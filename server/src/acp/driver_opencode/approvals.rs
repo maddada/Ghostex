@@ -5,15 +5,16 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use super::super::approval::{
     evaluate_permission, AcpApprovalLevel, AcpPermissionOption, PermissionDecision,
 };
 use super::super::host::PendingPermission;
-use super::http::OpenCodeHttp;
+use super::http::{readable_provider_error_message, OpenCodeHttp};
 use super::state::{OpenCodeActivityReporter, OpenCodeState};
 use super::{DISMISSED_FORM_MESSAGE, HTTP_TIMEOUT};
+use crate::session_chat_opencode::{asks_nothing, form_reply, FormReply};
 
 #[derive(Clone, Debug)]
 pub(super) enum PendingOpenCodeKind {
@@ -31,6 +32,8 @@ pub(super) struct PendingOpenCodeRequest {
     pub(super) request_id: String,
     pub(super) session_id: String,
     pub(super) is_subagent: bool,
+    /// The folder a form of no session belongs to (`GLOBAL_SESSION`).
+    pub(super) directory: Option<String>,
     pub(super) tool_name: String,
     pub(super) summary: String,
     pub(super) reason: Option<String>,
@@ -249,121 +252,44 @@ fn synthetic_acp_permission_params(action: &str, resources: &[String]) -> Value 
     })
 }
 
-pub(super) fn asked_form_fields(form: &Value) -> Option<Vec<&Value>> {
-    let fields = form.get("fields")?.as_array()?;
-    if fields.iter().any(|field| field["type"] == "external") {
-        return None;
-    }
-    Some(
-        fields
-            .iter()
-            .filter(|field| field["hidden"] != true)
-            .collect(),
-    )
-}
-
-pub(super) fn external_form_url(form: &Value) -> Option<String> {
-    form.get("fields")?
-        .as_array()?
-        .iter()
-        .find(|field| field["type"] == "external")
-        .and_then(|field| field.get("url").and_then(Value::as_str))
-        .map(str::to_string)
-}
-
-fn form_condition_holds(field: &Value, answers: &Map<String, Value>) -> bool {
-    let Some(when) = field.get("when").filter(|w| w.is_object()) else {
-        return true;
+/// Sends a form's reply, or cancels it. `Err` says why, and whether the form still waits for one.
+pub(super) fn send_form_reply(
+    http: &OpenCodeHttp,
+    req: &PendingOpenCodeRequest,
+    reply: FormReply,
+    timeout: Duration,
+) -> Result<(), (String, bool)> {
+    let form = format!("/api/session/{}/form/{}", req.session_id, req.request_id);
+    let (method, path, body) = match reply {
+        FormReply::Answer(body) => ("POST", format!("{form}/reply"), Some(body)),
+        FormReply::Cancel => (
+            "DELETE",
+            form,
+            // A subagent goes on without the answer, told why.
+            req.is_subagent
+                .then(|| json!({ "message": DISMISSED_FORM_MESSAGE })),
+        ),
     };
-    let Some(answer) = when["key"].as_str().and_then(|key| answers.get(key)) else {
-        return false;
-    };
-    let equal = match answer {
-        Value::Array(values) => values.contains(&when["value"]),
-        other => other == &when["value"],
-    };
-    if when["op"] == "neq" {
-        !equal
-    } else {
-        equal
-    }
-}
-
-pub(super) fn build_form_reply_answers(
-    form: &Value,
-    selections: &[Value],
-) -> Result<Value, String> {
-    let fields = asked_form_fields(form)
-        .ok_or_else(|| "This OpenCode form includes an unsupported external step.".to_string())?;
-    if fields.len() != selections.len() {
-        return Err("Answer every OpenCode question.".to_string());
-    }
-    let mut answers = Map::new();
-    for (field, sel) in fields.iter().copied().zip(selections) {
-        let key = field["key"]
-            .as_str()
-            .ok_or_else(|| "Invalid OpenCode question key.".to_string())?;
-        if !form_condition_holds(field, &answers) {
-            continue;
+    let directory = req.directory.as_deref();
+    match http.request_raw(method, &path, directory, body.as_ref(), timeout) {
+        Ok((status, _)) if (200..300).contains(&status) => Ok(()),
+        Ok((404 | 409, _)) => Err((
+            "OpenCode isn't waiting for this answer any more.".to_string(),
+            false,
+        )),
+        Ok((status, body)) => {
+            let (_, message) = readable_provider_error_message(&body);
+            Err((
+                if message.is_empty() {
+                    format!("OpenCode didn't take the answer (HTTP {status}).")
+                } else {
+                    message
+                },
+                true,
+            ))
         }
-        let indices: Vec<usize> = sel
-            .get("indices")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_u64)
-                    .map(|n| n as usize)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let other = sel
-            .get("other")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-
-        let mut values = Vec::new();
-        if field["type"] != "boolean" {
-            for idx in &indices {
-                let opt = field["options"]
-                    .get(*idx)
-                    .and_then(|o| {
-                        o.get("value")
-                            .or_else(|| o.get("label"))
-                            .and_then(Value::as_str)
-                    })
-                    .ok_or_else(|| "A selected option no longer exists.".to_string())?;
-                values.push(opt.to_string());
-            }
-        }
-        if let Some(custom) = other {
-            values.push(custom.to_string());
-        }
-
-        let value = if field["type"] == "boolean" {
-            match indices.as_slice() {
-                [0] => json!(true),
-                [1] => json!(false),
-                _ => return Err("Choose Yes or No.".to_string()),
-            }
-        } else if field["type"] == "multiselect" {
-            json!(values)
-        } else {
-            if values.len() != 1 {
-                return Err("Provide one answer for each question.".to_string());
-            }
-            if matches!(field["type"].as_str(), Some("number" | "integer")) {
-                serde_json::from_str::<Value>(&values[0])
-                    .ok()
-                    .filter(|v| v.is_number())
-                    .ok_or_else(|| "This question needs a number.".to_string())?
-            } else {
-                json!(values[0])
-            }
-        };
-        answers.insert(key.to_string(), value);
+        Err(message) => Err((message, true)),
     }
-    Ok(json!({ "answer": Value::Object(answers) }))
 }
 
 pub(super) fn handle_incoming_permission(
@@ -460,6 +386,7 @@ pub(super) fn handle_incoming_permission(
         tool_name,
         summary,
         reason,
+        directory: None,
         kind: PendingOpenCodeKind::Permission { action, resources },
     };
     let was_empty = {
@@ -473,11 +400,14 @@ pub(super) fn handle_incoming_permission(
     }
 }
 
+/// `directory` is the folder a form of [`GLOBAL_SESSION`] belongs to, which its reply names.
 pub(super) fn handle_incoming_form(
+    http: &OpenCodeHttp,
     state: &Arc<Mutex<OpenCodeState>>,
     activity: &OpenCodeActivityReporter,
     form: &Value,
     target_session_id: &str,
+    directory: Option<&str>,
     is_subagent: bool,
 ) {
     let Some(form_id) = form
@@ -487,12 +417,6 @@ pub(super) fn handle_incoming_form(
     else {
         return;
     };
-    if asked_form_fields(form).is_none() {
-        let url = external_form_url(form);
-        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-        s.external_form_url = url.or_else(|| Some(String::new()));
-        return;
-    }
     let summary = form
         .get("title")
         .and_then(Value::as_str)
@@ -505,8 +429,16 @@ pub(super) fn handle_incoming_form(
         tool_name: "AskUserQuestion".to_string(),
         summary,
         reason: None,
+        directory: directory.map(str::to_string),
         kind: PendingOpenCodeKind::Form { form: form.clone() },
     };
+    // Only hidden fields: there is nothing to ask, so it goes out with their defaults.
+    if asks_nothing(form) {
+        if let Ok(reply) = form_reply(form, &[]) {
+            let _ = send_form_reply(http, &pending, reply, HTTP_TIMEOUT);
+        }
+        return;
+    }
     let was_empty = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         if s.pending_requests.iter().any(|p| p.request_id == form_id) {
@@ -520,9 +452,6 @@ pub(super) fn handle_incoming_form(
         activity.sync();
     }
 }
-
-/// Reconcile full session state from the HTTP API (used on startup, after turn events, and on
-/// SSE reconnect).
 
 pub(super) fn cancel_all_pending(http: &OpenCodeHttp, state: &Arc<Mutex<OpenCodeState>>) {
     let drained: Vec<PendingOpenCodeRequest> = {
@@ -541,16 +470,7 @@ pub(super) fn cancel_all_pending(http: &OpenCodeHttp, state: &Arc<Mutex<OpenCode
                 );
             }
             PendingOpenCodeKind::Form { .. } => {
-                let body = req
-                    .is_subagent
-                    .then(|| json!({ "message": DISMISSED_FORM_MESSAGE }));
-                let _ = http.session(
-                    &req.session_id,
-                    &format!("/form/{}", req.request_id),
-                    "DELETE",
-                    body.as_ref(),
-                    Duration::from_secs(5),
-                );
+                let _ = send_form_reply(http, &req, FormReply::Cancel, Duration::from_secs(5));
             }
         }
     }

@@ -293,10 +293,10 @@ pub(crate) fn inspect_session_protection(
     }
     let now_ms = chrono::Utc::now().timestamp_millis();
     let pending_sec = state.security.approvals.list_pending(now_ms.max(0) as u64);
-    if pending_sec.iter().any(|req| {
-        req.requested_by.project_id.as_deref() == Some(project_id)
-            && req.requested_by.session_id.as_deref() == Some(session_id)
-    }) {
+    if pending_sec
+        .iter()
+        .any(|req| req.is_asked_by(project_id, session_id))
+    {
         protected_reasons.push("pendingSecurityApproval".to_string());
     }
     if !crate::secret_requests::list_for_session(project_id, session_id).is_empty() {

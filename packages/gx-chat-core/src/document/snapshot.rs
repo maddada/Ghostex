@@ -105,6 +105,19 @@ pub struct Document {
     pub final_ids: Vec<String>,
     /// The published pages (`ghostex show`) whose answers arrived, so their cards read Answered.
     pub answered_pages: Vec<String>,
+    /// When each of [`answered_pages`](Self::answered_pages) was answered, by page id: the words left
+    /// of "Answered" on its card and the full time over them (`{label, title}`, as under a message;
+    /// `transcript::page_answers::answered_times`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page_answered_at: BTreeMap<String, Value>,
+    /// When each page that still waits, or that asks nothing, was sent, by page id, worded the same
+    /// way for its card (`transcript::page_answers::sent_times`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page_sent_at: BTreeMap<String, Value>,
+    /// Where the reader's answer to a page is, by page id, `sent` or `takenBack`: its card's menu
+    /// offers Take back answer or Put answer back (`extras::page_menu::answers_of`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page_answer: BTreeMap<String, String>,
     /// The forms and pages whose answers card is the next row after the reply asking them, so
     /// their own Answered line is left out (`transcript::page_answers::answers_below`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -118,7 +131,7 @@ pub struct Document {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub page_open_questions: BTreeMap<String, usize>,
     /// The question pages and forms put off "For later" that still wait for answers, so their
-    /// cards say so and offer "Back to unanswered" (`questions::later`).
+    /// cards say so and offer "Not for later" (`questions::later`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub later_questions: Vec<String>,
     /// The pages the reader starred, by page id, each star on the newest version of its file
@@ -193,7 +206,7 @@ pub struct Document {
     pub sends_taken: Vec<String>,
     pub composer_overflow: ComposerOverflow,
     pub composer_actions: ComposerActions,
-    /// What the chat box row leaves out (Settings > Experience, `composer/row.rs`).
+    /// What the chat box row leaves out (Settings > Chat Box, `composer/row.rs`).
     #[serde(default)]
     pub composer_row: crate::composer::row::ComposerRow,
     pub composer_chrome: ComposerChrome,
@@ -208,10 +221,6 @@ pub struct Document {
     /// Family d.
     #[serde(default)]
     pub saved_draft_pill: Option<super::panels::SavedDraftPill>,
-    /// The "Option + Enter to compact then send" hint on a Codex chat idle for over 30 minutes, pinned
-    /// at the left of the pill strip, or absent (`composer::compact_hint`). Family d.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compact_hint: Option<super::panels::CompactHint>,
     /// The Ask-on-Enter compact-before-sending offer (`composer::compact_prompt`), present when
     /// the chat is long and its prompt cache has expired. Family d.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -259,7 +268,7 @@ pub struct Document {
     /// (`questions/resource_modal.rs`); a form's picks are in `questionForms` under its id.
     #[serde(default)]
     pub resource_modal: Value,
-    /// The Previous question pill and the jumps to a question (`questions/open_questions.rs`).
+    /// The Previous question pill and the jumps to a question (`questions/open_questions/`).
     #[serde(default)]
     pub open_questions: crate::questions::open_questions::OpenQuestions,
     pub notice_visible: bool,
@@ -362,7 +371,7 @@ pub struct Document {
     pub side_chats_panel: Tri<Value>,
     /// A side chat's own bar (`{ parentSessionId, parentTitle }`), or `null`. Family f.
     pub side_chat_of: Tri<Value>,
-    /// The private secret request cards above the composer (`extras::secret_requests::project`),
+    /// The private secret request cards, on top of the Inbox's Pings (`extras::secret_requests::project`),
     /// an array, empty when none. Family f.
     pub secret_requests: Tri<Value>,
     pub can_attach_secret: Tri<bool>,
@@ -412,6 +421,10 @@ pub struct Document {
     /// a sent message's answering pill reads. Family f.
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub question_states: Tri<SharedValue>,
+    /// The cards the user's messages here answered, by the `ref` of the message's `pageChange`
+    /// chip (`extras::reply_cards`): its title and what a click opens. Family f.
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub reply_cards: Tri<SharedValue>,
     /// The background tasks the agent left running (`extras::background_tasks`), which the
     /// Background pill's menu lists, or `null`. Family f.
     pub background_tasks_panel: Tri<Value>,

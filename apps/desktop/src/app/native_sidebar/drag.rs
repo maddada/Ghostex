@@ -23,6 +23,9 @@ pub(crate) struct SidebarDrag {
     /// reorder line, no move), because the row has no place in this computer's list to move to
     /// (a session of another machine's project).
     pub(crate) panes_only: bool,
+    /// The selected rows that go along, the dragged one among them, in the list's order; empty
+    /// when it goes alone (selection_drag.rs).
+    pub(crate) selection: std::rc::Rc<[String]>,
 }
 
 /// How strongly the dragged row shows while it is over a pane that cannot take it.
@@ -184,6 +187,30 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        if source.kind == "session" && !source.selection.is_empty() {
+            let down = super::selection_drag::down_in(bounds, pointer_y);
+            let command = self.native_sidebar_selection_command(source, |id| {
+                self.native_sidebar_section_move_command(
+                    id,
+                    target_kind,
+                    target_id,
+                    group_id,
+                    position,
+                )
+                .or_else(|| {
+                    self.native_sidebar_session_move_command(
+                        id,
+                        target_kind,
+                        target_id,
+                        group_id,
+                        position,
+                        down,
+                    )
+                })
+            });
+            self.set_native_sidebar_session_drop(command, source, cx);
+            return;
+        }
         // A session aimed at another section of its project moves there (section_move.rs); a
         // section heading takes nothing else.
         if source.kind == "session"
@@ -223,51 +250,22 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        if target_kind == "section" {
-            // A heading of another group takes no section move from this row, but it is still
-            // that group: the drop puts the chat with another project (gx-core
-            // `check_session_place`) or moves it into its own project's other group, a session
-            // group or the project's list (gx-core `heading_takes_row_into_group`).
-            if source.kind == "session"
-                && let Some(group_id) = group_id
-            {
-                self.set_native_sidebar_session_drop(
-                    Some(json!({"type": "moveSession", "sessionId": source.id, "groupId": group_id, "position": "before", "overHeading": true, "headingSection": target_id})),
-                    source,
-                    cx,
-                );
-                return;
-            }
+        if target_kind == "section" && source.kind != "session" {
             if self.native_sidebar.drop_command.take().is_some() {
                 cx.notify();
             }
             return;
         }
         if source.kind == "session" {
-            let command = match target_kind {
-                "session" => Some(
-                    json!({"type": "moveSession", "sessionId": source.id, "groupId": group_id, "targetSessionId": target_id, "position": position}),
-                ),
-                "group" | "session-group" | "collection" => {
-                    let down = (pointer_y - bounds.top()) / bounds.size.height;
-                    let zone = (target_kind != "session-group")
-                        .then(|| self.native_sidebar_edge_zone(target_kind, target_id, down))
-                        .flatten();
-                    // Between the projects of a Group there is no line of its own to be had.
-                    (zone.is_some() || target_kind != "collection").then(|| {
-                        json!({"type": "moveSession", "sessionId": source.id, "groupId": target_id, "position": "before", "zone": zone})
-                    })
-                }
-                GROUP_GAP | COLLECTION_GAP => Some(
-                    json!({"type": "moveSession", "sessionId": source.id, "groupId": target_id, "position": "after", "zone": ghostex_gx_core::SESSION_DROP_ZONE_BELOW}),
-                ),
-                // CDXC:Sidebar 2026-12-24 WHY:
-                // The empty list space under the last block gives a chat a line of its own at the end of the list (the user's decision in gx-core sidebar_drag/session_place.rs). Until then it was the last block's, so a session dropped below an empty session group joined that one; its header takes it.
-                "ungroup" => Some(
-                    json!({"type": "moveSession", "sessionId": source.id, "groupId": "", "position": "after", "zone": ghostex_gx_core::SESSION_DROP_ZONE_LIST_END}),
-                ),
-                _ => None,
-            };
+            let down = super::selection_drag::down_in(bounds, pointer_y);
+            let command = self.native_sidebar_session_move_command(
+                &source.id,
+                target_kind,
+                target_id,
+                group_id,
+                position,
+                down,
+            );
             self.set_native_sidebar_session_drop(command, source, cx);
             return;
         }
@@ -335,6 +333,49 @@ impl GhostexGpuiApp {
         if self.native_sidebar.drop_command != command {
             self.native_sidebar.drop_command = command;
             cx.notify();
+        }
+    }
+
+    /// What dropping one session here asks for, a move to another section of its project aside
+    /// (section_move.rs). `down` is how far down the target the pointer is, from 0 to 1.
+    fn native_sidebar_session_move_command(
+        &self,
+        session_id: &str,
+        target_kind: &str,
+        target_id: &str,
+        group_id: Option<&str>,
+        position: &str,
+        down: f32,
+    ) -> Option<Value> {
+        match target_kind {
+            // A heading of another group takes no section move from this row, but it is still
+            // that group: the drop puts the chat with another project (gx-core
+            // `check_session_place`) or moves it into its own project's other group, a session
+            // group or the project's list (gx-core `heading_takes_row_into_group`).
+            "section" => group_id.map(|group_id| {
+                json!({"type": "moveSession", "sessionId": session_id, "groupId": group_id, "position": "before", "overHeading": true, "headingSection": target_id})
+            }),
+            "session" => Some(
+                json!({"type": "moveSession", "sessionId": session_id, "groupId": group_id, "targetSessionId": target_id, "position": position}),
+            ),
+            "group" | "session-group" | "collection" => {
+                let zone = (target_kind != "session-group")
+                    .then(|| self.native_sidebar_edge_zone(target_kind, target_id, down))
+                    .flatten();
+                // Between the projects of a Group there is no line of its own to be had.
+                (zone.is_some() || target_kind != "collection").then(|| {
+                    json!({"type": "moveSession", "sessionId": session_id, "groupId": target_id, "position": "before", "zone": zone})
+                })
+            }
+            GROUP_GAP | COLLECTION_GAP => Some(
+                json!({"type": "moveSession", "sessionId": session_id, "groupId": target_id, "position": "after", "zone": ghostex_gx_core::SESSION_DROP_ZONE_BELOW}),
+            ),
+            // CDXC:Sidebar 2026-12-24 WHY:
+            // The empty list space under the last block gives a chat a line of its own at the end of the list (the user's decision in gx-core sidebar_drag/session_place.rs). Until then it was the last block's, so a session dropped below an empty session group joined that one; its header takes it.
+            "ungroup" => Some(
+                json!({"type": "moveSession", "sessionId": session_id, "groupId": "", "position": "after", "zone": ghostex_gx_core::SESSION_DROP_ZONE_LIST_END}),
+            ),
+            _ => None,
         }
     }
 
@@ -423,12 +464,24 @@ impl GhostexGpuiApp {
     ) {
         let command = command.and_then(|command| {
             self.resolve_native_sidebar_drop_landing(command, |app, command| {
-                app.with_native_sidebar_session_drop_landing(command)
+                match command["type"] == super::selection_drag::SELECTION_COMMAND {
+                    true => app.with_native_sidebar_selection_landing(command),
+                    false => app.with_native_sidebar_session_drop_landing(command),
+                }
             })
         });
         let own_line = command.as_ref();
         let own_line = own_line.is_some_and(|command| command["place"]["ownLine"] == true);
-        *source.hint.borrow_mut() = own_line.then(|| ghostex_i18n::tr("Its own line").into());
+        let stays = command
+            .as_ref()
+            .and_then(|command| command["stays"].as_str());
+        *source.hint.borrow_mut() = match stays {
+            Some(stays) => Some(stays.to_owned().into()),
+            None => own_line.then(|| match source.selection.is_empty() {
+                true => ghostex_i18n::tr("Its own line").into(),
+                false => "Lines of their own".into(),
+            }),
+        };
         if self.native_sidebar.drop_command != command {
             self.native_sidebar.drop_command = command;
             cx.notify();
@@ -436,27 +489,12 @@ impl GhostexGpuiApp {
     }
 
     fn with_native_sidebar_session_drop_landing(&mut self, mut command: Value) -> Option<Value> {
-        let stale = |session_id: &str| {
-            self.native_sidebar.listed().is_some_and(|snapshot| {
-                snapshot.groups.iter().any(|group| {
-                    group.sessions.iter().any(|session| {
-                        session.session_id == session_id && group.is_out_of_reach(session)
-                    })
-                })
-            })
-        };
-        let stale_group = |group_id: &str| {
-            self.native_sidebar.listed().is_some_and(|snapshot| {
-                snapshot
-                    .groups
-                    .iter()
-                    .any(|group| group.is_stale && group.group_id == group_id)
-            })
-        };
         {
             let session_id = command["sessionId"].as_str()?;
             let target = command["targetSessionId"].as_str();
-            if stale(session_id) || target.is_some_and(stale) {
+            if self.is_native_sidebar_row_out_of_reach(session_id)
+                || target.is_some_and(|id| self.is_native_sidebar_row_out_of_reach(id))
+            {
                 return None;
             }
             // The planned command, which may aim at a coordinator instead of the hovered thread,
@@ -466,21 +504,10 @@ impl GhostexGpuiApp {
             // header it goes to lights up (`native_sidebar_group_drop_target`); on its own it
             // stands where the line is, as a project does.
             if let Some(place) = &drop.place {
-                match &place.lands {
-                    SessionPlaceLands::On(group) if stale_group(group) => return None,
-                    SessionPlaceLands::On(group) => {
-                        command["place"] = json!({ "groupId": group });
-                    }
-                    SessionPlaceLands::Beside { item, below } => {
-                        let kind = match item.kind {
-                            OrderKind::Collection => "collection",
-                            OrderKind::Project => "group",
-                        };
-                        let side = if *below { "after" } else { "before" };
-                        command["place"] = json!({ "ownLine": true });
-                        command["landing"] = json!({ side: { "kind": kind, "id": item.id } });
-                    }
-                    SessionPlaceLands::Alone => command["place"] = json!({ "ownLine": true }),
+                let (place, landing) = self.native_sidebar_place_landing(place)?;
+                command["place"] = place;
+                if let Some(landing) = landing {
+                    command["landing"] = landing;
                 }
                 return Some(command);
             }
@@ -488,20 +515,69 @@ impl GhostexGpuiApp {
             if landing.unchanged {
                 return None;
             }
-            let joins_group = drop
-                .messages
-                .iter()
-                .any(|message| message["type"] == "moveSessionToGroup");
+            let landing = Self::native_sidebar_row_landing(&landing, &drop.messages);
             command = drop.command;
-            command["landing"] = json!({
-                "groupId": landing.group_id,
-                "section": landing.section,
-                "afterSessionId": landing.after_session_id,
-                "beforeSessionId": landing.before_session_id,
-                "joinsGroup": joins_group,
-            });
+            command["landing"] = landing;
             Some(command)
         }
+    }
+
+    /// Whether the row's computer can't be reached, so that it takes part in no drop.
+    pub(super) fn is_native_sidebar_row_out_of_reach(&self, session_id: &str) -> bool {
+        self.native_sidebar.listed().is_some_and(|snapshot| {
+            snapshot.groups.iter().any(|group| {
+                group.sessions.iter().any(|session| {
+                    session.session_id == session_id && group.is_out_of_reach(session)
+                })
+            })
+        })
+    }
+
+    /// `place` and `landing` of a drop that gives chats another place: the header that lights up,
+    /// or the line. `None` when the project's computer can't be reached.
+    pub(super) fn native_sidebar_place_landing(
+        &self,
+        place: &ghostex_gx_core::SessionPlace,
+    ) -> Option<(Value, Option<Value>)> {
+        let own_line = json!({ "ownLine": true });
+        Some(match &place.lands {
+            SessionPlaceLands::On(group_id) => {
+                let stale = self.native_sidebar.listed().is_some_and(|snapshot| {
+                    let mut groups = snapshot.groups.iter();
+                    groups.any(|group| group.is_stale && group.group_id == *group_id)
+                });
+                if stale {
+                    return None;
+                }
+                (json!({ "groupId": group_id }), None)
+            }
+            SessionPlaceLands::Beside { item, below } => {
+                let kind = match item.kind {
+                    OrderKind::Collection => "collection",
+                    OrderKind::Project => "group",
+                };
+                let side = if *below { "after" } else { "before" };
+                let landing = json!({ side: { "kind": kind, "id": item.id } });
+                (own_line, Some(landing))
+            }
+            SessionPlaceLands::Alone => (own_line, None),
+        })
+    }
+
+    pub(super) fn native_sidebar_row_landing(
+        landing: &ghostex_gx_core::DropLanding,
+        messages: &[Value],
+    ) -> Value {
+        let joins_group = messages
+            .iter()
+            .any(|message| message["type"] == "moveSessionToGroup");
+        json!({
+            "groupId": landing.group_id,
+            "section": landing.section,
+            "afterSessionId": landing.after_session_id,
+            "beforeSessionId": landing.before_session_id,
+            "joinsGroup": joins_group,
+        })
     }
 
     /// Where a session drop's line is drawn on this row: above the row the dropped one lands right
@@ -567,7 +643,9 @@ impl GhostexGpuiApp {
 
     pub(crate) fn finish_native_sidebar_drop(&mut self, cx: &mut Context<Self>) {
         if let Some(command) = self.native_sidebar.drop_command.take() {
-            if command.get("place").is_some() {
+            if command["type"] == super::selection_drag::SELECTION_COMMAND {
+                self.finish_native_sidebar_selection_drop(&command, cx);
+            } else if command.get("place").is_some() {
                 self.gx_store_drop_chat_in_place(&command, cx);
             } else if Self::is_unified_pinned_drop(&command) {
                 self.finish_unified_pinned_drop(&command, cx);

@@ -28,7 +28,7 @@ pub(crate) enum GroupKind {
     Project,
     /// A user-made session group inside a project.
     Subgroup,
-    /// A lane of Ghostex Flow, or the chats without one (`lanes.rs`).
+    /// A chat on a line of its own (`lanes.rs`).
     Lane,
 }
 
@@ -39,6 +39,8 @@ pub(crate) struct ProjectContextInput {
     pub(crate) title: String,
     pub(crate) path: String,
     pub(crate) icon_data_url: Option<String>,
+    pub(crate) icon_tile: Option<ghostex_gx_protocol::ProjectIconTile>,
+    pub(crate) ghost_color: Option<String>,
     pub(crate) discovered_icon_data_url: Option<String>,
     pub(crate) worktree: Option<WorktreeView>,
     /// The names of the repos the folder covers when it covers several.
@@ -72,8 +74,8 @@ pub(crate) struct ProjectContextInput {
     /// Ask Ghostex AI's project (`PresentationProject::is_help_home`): its chats are listed in
     /// Main Hub (`chief.rs` `lift_into_home`) and its own group is never drawn empty.
     pub(crate) is_help_home: bool,
-    /// The No project project (`PresentationProject::is_no_project`): drawn even when empty, and
-    /// its menu offers only New Chat and Hide (Q5282 A).
+    /// The No project project (`PresentationProject::is_no_project`): drawn only while it
+    /// holds a session (`is_empty_no_project` in assemble.rs), and its menu offers only New Chat and Hide (Q5282 A).
     pub(crate) is_no_project: bool,
     /// Autopilot's supervisor system project (`PresentationProject::autopilot_supervisor_project`):
     /// its sessions are listed under Autopilot in Ghostex AI while Main Hub is on, and its own
@@ -125,7 +127,7 @@ pub(crate) struct GroupPlan {
     pub(crate) action_target: Option<PlanActionTarget>,
     /// [`GroupCore::folded_worktrees`]: set by `worktree_fold.rs` (and carried by the merge).
     pub(crate) folded_worktrees: Vec<FoldedWorktreePlan>,
-    /// What makes it a lane (`lanes.rs`), and whether that is open.
+    /// What a chat's own line needs (`lanes.rs`), and whether that is open.
     pub(crate) lane: Option<(LanePlan, bool)>,
 }
 
@@ -180,6 +182,7 @@ pub(crate) fn keep_same_groups(before: &[GroupView], groups: &mut [GroupView]) {
 }
 
 /// Builds one group.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_group(
     plan: &GroupPlan,
     focus: &FocusKey,
@@ -189,6 +192,8 @@ pub(crate) fn build_group(
     coordinator_titles: &HashMap<SessionKey, String>,
     home_folder: Option<&str>,
     now_ms: u64,
+    reusable_folded_worktrees: Option<Arc<Vec<FoldedWorktree>>>,
+    skip_folded_worktrees: bool,
 ) -> GroupBuild {
     let rows: Vec<Arc<SessionRow>> = plan.rows.iter().map(|row| row.row.clone()).collect();
     let is_active = focus.active_group_id.as_deref() == Some(plan.group_id.as_str());
@@ -268,9 +273,6 @@ pub(crate) fn build_group(
             session.nesting.threads = *tally;
         }
         session.thread_of = thread_drawn_apart(&session.row, &session.nesting, coordinator_titles);
-        if lane.is_some_and(|lane| !lane.among_projects) {
-            session.nesting.leave_folders_to_the_agent();
-        }
     }
     let summary = group_summary(&sessions);
     let collapsed = match &plan.lane {
@@ -286,7 +288,7 @@ pub(crate) fn build_group(
                 super::project_tooltip::project_title_tooltip(
                     plan,
                     project,
-                    sessions.len(),
+                    super::own_rows::own_row_count(&sessions),
                     home_folder,
                 )
             }),
@@ -319,15 +321,22 @@ pub(crate) fn build_group(
                 project_context: project_context_view(&target.project),
                 remote_machine: target.remote_machine.clone(),
             }),
-            folded_worktrees: plan
-                .folded_worktrees
-                .iter()
-                .map(|folded| FoldedWorktree {
-                    group_id: folded.group_id.clone(),
-                    project_context: project_context_view(&folded.project),
-                    remote_machine: folded.remote_machine.clone(),
-                })
-                .collect(),
+            folded_worktrees: if skip_folded_worktrees {
+                Arc::default()
+            } else if let Some(reused) = reusable_folded_worktrees {
+                reused
+            } else {
+                Arc::new(
+                    plan.folded_worktrees
+                        .iter()
+                        .map(|folded| FoldedWorktree {
+                            group_id: folded.group_id.clone(),
+                            project_context: project_context_view(&folded.project),
+                            remote_machine: folded.remote_machine.clone(),
+                        })
+                        .collect(),
+                )
+            },
         };
     GroupBuild {
         deadline_ms: rows
@@ -346,6 +355,8 @@ fn project_context_view(project: &ProjectContextInput) -> ProjectContextView {
         project_id: project.project_id.clone(),
         path: project.path.clone(),
         icon_data_url: project.icon_data_url.clone(),
+        icon_tile: project.icon_tile.clone(),
+        ghost_color: project.ghost_color.clone(),
         discovered_icon_data_url: project.discovered_icon_data_url.clone(),
         diff_stats: project.diff_stats,
         worktree: project.worktree.clone(),
@@ -482,19 +493,13 @@ pub(crate) fn lay_out_group_rows(
     let older_threads = lead
         .as_ref()
         .is_some_and(|lead| lead.nesting.older_threads > 0);
-    let mut layout = project_session_sections(
+    let layout = project_session_sections(
         &sessions,
         &section_by_session,
         is_active,
         section_collapse,
         older_threads,
     );
-    if let Some(pages) = lane
-        .map(|lane| &lane.pages)
-        .filter(|pages| !pages.is_empty())
-    {
-        layout.add_pages(pages, section_collapse);
-    }
     GroupLayout {
         sessions,
         lead,
@@ -528,7 +533,10 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
         if row.lifecycle_state == "running" {
             summary.running_count += 1;
         }
-        if row.lifecycle_state == "running" && is_terminal_or_browser {
+        if row.lifecycle_state == "running"
+            && is_terminal_or_browser
+            && session.nesting.is_own_row()
+        {
             summary.awake_count += 1;
         }
     }

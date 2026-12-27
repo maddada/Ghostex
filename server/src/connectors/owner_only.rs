@@ -10,13 +10,14 @@ use serde_json::{Map, Value};
 use super::servers::own_server_service;
 
 /// Routes only the user's own app or a paired phone may call.
-const OWNER_ONLY: [&str; 9] = [
+const OWNER_ONLY: [&str; 10] = [
     // Changes what a Claude login loads (claude_logins/add_server.rs).
     super::ADD_SERVER_TO_CLAUDE_LOGIN_ENDPOINT,
     "/api/installExecutorCli",
     "/api/signOutExecutorCli",
     "/api/removeOldExecutor",
     "/api/setConnectorRule",
+    "/api/setConnectorAppRule",
     // Removing a connection.
     "/api/removeConnectorServer",
     "/api/disconnectComposioApp",
@@ -61,7 +62,9 @@ pub(crate) fn refused_for_agents(path: &str, params: &Map<String, Value>) -> Opt
         return Some("Only the owner can install Executor directly. On the main computer for connectors, ask for a one-time approval with `ghostex connectors executor setup --server-id <id>`. Check the computer first with `ghostex connectors main`.".into());
     }
     let (what, section) = match path {
-        "/api/setConnectorRule" => ("Ask / Allow / Never rules are", "rules"),
+        "/api/setConnectorRule" | "/api/setConnectorAppRule" => {
+            ("Ask / Allow / Never rules are", "rules")
+        }
         "/api/removeConnectorServer" | "/api/disconnectComposioApp" => {
             ("Removing a connection is", "services")
         }

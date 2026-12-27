@@ -14,10 +14,14 @@ use gpui::Styled as _;
 use gpui::Window;
 use gpui::div;
 
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::drag_transfer::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
 use crate::app::render::view_instance_tabs::{ViewInstance, ViewInstanceRow, ViewInstanceTab};
 use crate::app::render::view_tab_strip_browser_tabs::{BrowserPageTabParts, ViewStripBrowserTab};
-use crate::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// The pages in the row's order: the strip's one stored order, so turning the setting off puts
@@ -89,7 +93,11 @@ impl GhostexGpuiApp {
             _ => false,
         };
         if !unchanged {
-            if let Some((_, index)) = selected {
+            // After the mouse closed a tab the row stays where it is (helpers/even_tabs.rs).
+            let strip = self
+                .tab_strips
+                .get(ViewInstanceRow::BrowserPages.element_id());
+            if let Some((_, index)) = selected.filter(|_| strip.held_width().is_none()) {
                 self.browser_page_tab_scroll_handle.scroll_to_item(index);
             }
             self.browser_page_tab_revealed = selected

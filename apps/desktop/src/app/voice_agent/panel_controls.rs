@@ -228,25 +228,29 @@ pub(crate) fn toggle_button(
 
 /// The header's key hint: "Space" while Space would hold Talk, lit while it is held.
 pub(crate) fn keycap(text: &'static str, lit: bool, colors: ControlColors) -> AnyElement {
+    let label = crate::hotkey_label::key_cap_label(text);
+    let spaced = crate::hotkey_label::is_spaced_label(&label);
     div()
         .flex_none()
         .h(px(16.0))
-        .px(px(5.0))
         .flex()
         .items_center()
-        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-        .border_1()
-        .border_b_2()
-        .border_color(if lit {
-            colors.text.opacity(0.7)
-        } else {
-            colors.border
+        .when(!spaced, |this| {
+            this.px(px(5.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
+                .border_1()
+                .border_b_2()
+                .border_color(if lit {
+                    colors.text.opacity(0.7)
+                } else {
+                    colors.border
+                })
+                .when(lit, |this| this.bg(colors.ink.opacity(0.12)))
         })
-        .when(lit, |this| this.bg(colors.ink.opacity(0.12)))
         .text_size(px(11.0))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(if lit { colors.text } else { colors.muted })
-        .child(crate::hotkey_label::key_cap_label(text))
+        .child(label)
         .into_any_element()
 }
 

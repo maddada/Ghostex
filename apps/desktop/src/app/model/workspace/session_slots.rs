@@ -1,5 +1,10 @@
-use super::*;
-use crate::*;
+use crate::app::model::agents_terminal_body_presentation::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::agents_terminal_startup::startup_types::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_tree::*;
 
 impl WorkspaceModel {
     pub(crate) fn session(&self, id: TerminalSessionId) -> Option<&TerminalSession> {

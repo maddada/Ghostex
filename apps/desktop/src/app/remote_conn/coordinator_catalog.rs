@@ -11,9 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::model::runtime_state::*;
 use crate::app::window::RemoteModelCatalog;
-use crate::*;
 
 /// How long the read waits for the computer to answer at all before treating it as not reached.
 const CATALOG_READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -67,7 +68,8 @@ fn read_remote_model_catalog(
             cancel.store(true, Ordering::SeqCst);
         });
     }
-    let mut stream = gpui_remote_gxserver_open_presentation_websocket(target, &cancel).ok()?;
+    let mut stream =
+        gpui_remote_gxserver_open_presentation_websocket(target, &cancel, None).ok()?;
     let frame_timeout = stream.read_timeout().ok()?;
     let mut liveness = GpuiRemoteGxserverPresentationLiveness::new();
     let mut ready = false;

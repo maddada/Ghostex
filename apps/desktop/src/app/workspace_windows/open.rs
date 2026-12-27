@@ -14,8 +14,23 @@ use super::registry::{
     register_workspace_window,
 };
 use super::slots::*;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::app_state_persistence::*;
+use crate::app::helpers::os_cli::main_menus::*;
+use crate::app::helpers::remote::editor_daemon::*;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use crate::app::helpers::titlebar::window_caption::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::helpers::work_area_frame::*;
+use crate::app::window::space_editor_modal::*;
+use crate::app::window::titlebar_panels::*;
+use crate::cef;
+use crate::gpui_platform_window_app_id;
+use crate::gpui_platform_window_icon;
+use crate::prelude::*;
+use crate::support_logs;
+use crate::support_logs::*;
 
 /// How far a New Window opens from the window it was opened from, down and to the right.
 const NEW_WINDOW_CASCADE_OFFSET: f32 = 28.0;
@@ -235,7 +250,7 @@ pub(crate) fn open_workspace_window(
         if activate {
             window.activate_window();
         }
-        let view = GhostexGpuiApp::new_workspace_window(window, &start, cx)
+        let view = GhostexGpuiApp::new_workspace_window(window, &start, false, cx)
             .expect("failed to create Ghostex app");
         view.update(cx, |app, _| app.restore_window_workspace(&start));
         let window_handle = gpui::Window::window_handle(window);

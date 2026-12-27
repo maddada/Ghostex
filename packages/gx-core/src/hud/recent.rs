@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::keys::{MachineId, ProjectKey};
 use crate::presentation_store::PresentationStore;
+use crate::sidebar_view::{own_rows_by_project, ListedSession};
 
 /// `SIDEBAR_COMMAND_ICON_IDS` (packages/shared/sidebar-command-icons.ts (deleted 2026-10-01)).
 const SIDEBAR_COMMAND_ICON_IDS: [&str; 59] = [
@@ -271,15 +272,16 @@ pub(crate) fn recent_projects(
         let machine = MachineId::Remote(machine_id.clone());
         // The runtime reconciled against the machine's LIVE presentation only.
         let presentation = store.loaded_live(&machine);
-        let mut counts = BTreeMap::new();
-        if let Some(loaded) = presentation {
-            for session in loaded
-                .server_sessions()
-                .filter(|session| session.listed_in_sidebar())
-            {
-                *counts.entry(session.project_id.as_str()).or_insert(0_i64) += 1;
-            }
-        }
+        let counts = presentation
+            .map(|loaded| {
+                let listed: Vec<ListedSession<'_>> = loaded
+                    .server_sessions()
+                    .filter(|session| session.listed_in_sidebar())
+                    .map(ListedSession::of)
+                    .collect();
+                own_rows_by_project(&listed)
+            })
+            .unwrap_or_default();
         for project in projects {
             let project_id = trimmed(project.get("projectId"));
             let presented = presentation.and_then(|loaded| loaded.project(project_id));
@@ -304,7 +306,7 @@ pub(crate) fn recent_projects(
                 continue;
             }
             let session_count = match presentation {
-                Some(_) => counts.get(project_id).copied().unwrap_or(0),
+                Some(_) => counts.get(project_id).map_or(0, |count| *count as i64),
                 None => session_count(project.get("sessionCount")),
             };
             let mut row = Map::new();

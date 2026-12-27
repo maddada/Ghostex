@@ -10,9 +10,12 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::px;
 use gpui_component::v_flex;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::prelude::*;
 
 /// The size a caller draws the sleeping pill's icon at.
 pub(crate) const SLEEPING_CARD_ICON_SIZE: f32 = 18.0;

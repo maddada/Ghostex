@@ -42,6 +42,16 @@ pub struct RemotePairedDeviceRecord {
     pub legacy_key_line_removed: bool,
 }
 
+impl RemotePairedDeviceRecord {
+    /// Paired through its own SSH login (`/api/pairOverSsh`): a token, but neither an SSH key line
+    /// nor an Easy Connect key.
+    pub(crate) fn is_over_ssh(&self) -> bool {
+        self.api_token_hash.is_some()
+            && self.ssh_key_fingerprint.is_empty()
+            && self.tailcat_client_key.is_none()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PairedDeviceStatus {
     #[default]
@@ -302,6 +312,17 @@ impl<'a> RemotePairingRepository<'a> {
             )
             .with_context(|| "replace paired device token")?;
         Ok(updated > 0)
+    }
+
+    /// The Easy Connect key of a phone that came in while Easy Connect was off here.
+    pub(crate) fn set_tailcat_client_key(&self, id: &str, client_key: &str) -> Result<()> {
+        self.db
+            .execute(
+                "UPDATE remote_paired_devices SET tailcatClientKey = ?2 WHERE id = ?1",
+                params![id, client_key],
+            )
+            .with_context(|| "save a paired phone's Easy Connect key")?;
+        Ok(())
     }
 
     /// Marks a legacy row's SSH key line as gone.

@@ -252,6 +252,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InboxCatchUp
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
+        | ActionKind::TakeBackAnswer
+        | ActionKind::PutAnswerBack
         | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
@@ -260,6 +262,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::ShowWorkDock
         | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::SetAutopilot
         | ActionKind::RunChatExtensionAction
         | ActionKind::ApplyChatExtensionEffects
         | ActionKind::UndoChatExtension
@@ -279,8 +282,11 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::BringBackSideChat
         | ActionKind::DeleteSideChat
         | ActionKind::AnswerSecretRequest
+        | ActionKind::AnswerOwnerAsk
+        | ActionKind::OwnerAskSettled
         | ActionKind::ComposerCard
         | ActionKind::AnswerRelayedApproval
+        | ActionKind::DismissThreadCard
         | ActionKind::SearchOpen
         | ActionKind::SearchClose
         | ActionKind::SearchQuery
@@ -494,6 +500,8 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::InboxCatchUp
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
+        | ActionKind::TakeBackAnswer
+        | ActionKind::PutAnswerBack
         | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
@@ -502,6 +510,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::SetAutopilot
         | ActionKind::RunChatExtensionAction
         | ActionKind::ApplyChatExtensionEffects
         | ActionKind::UndoChatExtension
@@ -521,8 +530,11 @@ fn clears_error(kind: &ActionKind) -> bool {
             | ActionKind::BringBackSideChat
             | ActionKind::DeleteSideChat
             | ActionKind::AnswerSecretRequest
+            | ActionKind::AnswerOwnerAsk
+            | ActionKind::OwnerAskSettled
             | ActionKind::ComposerCard
             | ActionKind::AnswerRelayedApproval
+            | ActionKind::DismissThreadCard
             | ActionKind::SearchOpen
             | ActionKind::SearchClose
             | ActionKind::SearchQuery
@@ -592,6 +604,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
             | ActionKind::ToggleAutopilot
+            | ActionKind::SetAutopilot
             | ActionKind::RunChatExtensionAction
             | ActionKind::ApplyChatExtensionEffects
             | ActionKind::UndoChatExtension
@@ -611,8 +624,11 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::BringBackSideChat
             | ActionKind::DeleteSideChat
             | ActionKind::AnswerSecretRequest
+            | ActionKind::AnswerOwnerAsk
+            | ActionKind::OwnerAskSettled
             | ActionKind::ComposerCard
             | ActionKind::AnswerRelayedApproval
+            | ActionKind::DismissThreadCard
             | ActionKind::SearchOpen
             | ActionKind::SearchClose
             | ActionKind::SearchQuery

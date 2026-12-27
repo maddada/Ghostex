@@ -182,7 +182,15 @@ pub(super) fn stop_claude_turn_or_kill(
         s.safety_stop_taken_back = false;
         s.compacting = false;
         s.compacting_started_at = None;
-        s.active_turn_user_msg = None;
+        // Stop is about this message: it does not go out again by itself (unrecorded.rs).
+        let stopped = s.active_turn_user_msg.take();
+        if let Some(uuid) = stopped
+            .as_ref()
+            .filter(|_| !require_idle)
+            .and_then(|message| message["uuid"].as_str())
+        {
+            s.unrecorded.forget(uuid);
+        }
         s.pending_auth_retry = None;
         s.last_error = None;
         s.last_auth_error = None;

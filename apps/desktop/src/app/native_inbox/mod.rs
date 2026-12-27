@@ -17,15 +17,19 @@
 mod menus;
 mod motion;
 mod page;
+mod page_actions;
 mod parts;
 mod render;
 mod rows;
 mod run;
 
-#[cfg(not(ghostex_web))]
+pub(crate) use menus::on_this_client;
 pub(crate) use page::InFlow;
 pub(crate) use page::InboxPage;
-pub(crate) use rows::row_icon;
+pub(crate) use page_actions::PageAnswerChange;
+#[cfg(not(ghostex_web))]
+pub(crate) use page_actions::import_page_answers;
+pub(crate) use rows::{is_notice, row_icon};
 
 #[cfg(not(ghostex_web))]
 use ghostex_gx_core::SessionKey;
@@ -137,6 +141,7 @@ impl GhostexGpuiApp {
         url: &str,
         cx: &mut Context<Self>,
     ) {
+        crate::app::native_sidebar::getting_started::note_page_opened_from_inbox(cx);
         let remote = session.machine.remote_id().map(|machine_id| {
             crate::app::helpers::GpuiRemoteProjectReference {
                 remote_machine_id: machine_id.to_string(),

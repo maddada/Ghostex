@@ -235,7 +235,7 @@ impl NativeChatView {
             return;
         };
         let key = self.links_session_key();
-        cx.spawn_in(window, async move |chat, cx| {
+        let loading = cx.spawn_in(window, async move |chat, cx| {
             let places = app
                 .update(cx, |app, _| app.gx_store_session_menu_places(&key))
                 .ok()
@@ -244,8 +244,8 @@ impl NativeChatView {
             let _ = chat.update_in(cx, |chat, window, cx| {
                 chat.open_actions(places, position, window, cx)
             });
-        })
-        .detach();
+        });
+        self.menu_toggle.note_loading(MORE_ACTIONS_TRIGGER, loading);
     }
 
     fn open_actions(
@@ -359,6 +359,14 @@ impl NativeChatView {
             "stashPrompt" => self.stash_menu_row().map(named).into_iter().collect(),
             "skills" => vec![self.skills_row()],
             "chatOptions" => self.folded_option_rows(),
+            "coordinator" => {
+                let mut rows = match shared.get(place) {
+                    Some(items) => items.iter().map(sidebar_row_to_chat).collect(),
+                    None => self.unlisted_place(place, shared.is_empty()),
+                };
+                rows.extend(self.control_panel_menu_row());
+                rows
+            }
             _ => match shared.get(place) {
                 Some(items) => items.iter().map(sidebar_row_to_chat).collect(),
                 None => self.unlisted_place(place, shared.is_empty()),
@@ -366,19 +374,42 @@ impl NativeChatView {
         }
     }
 
+    /// Control panel, while the chat box is maximized: its pill is in the strip, which that box lacks.
+    ///
+    /// CDXC:CoordinatorControl 2026-12-26 DECISION:
+    /// User, of the crown pill alone in the bottom row of a coordinator's maximized chat box: "pls remove this from the maximized chat box". That row has the model pill and the buttons only.
+    fn control_panel_menu_row(&self) -> Option<Value> {
+        self.maximized_window?;
+        let pill = self.control_panel_pill()?;
+        Some(json!({
+            "label": pill["label"],
+            "iconPath": format!(
+                "titlebar/{}.svg",
+                ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON
+            ),
+            "command": {"type":"composerHost","action":"controlPanel"},
+        }))
+    }
+
     /// A shared place the store had no row for. A coordinator's chat still offers View Playbook
-    /// from the chat core, and a session no list draws (a filter hides another computer's row,
+    /// from the chat core, in the Coordinator submenu it always stands in, and a session no list draws (a filter hides another computer's row,
     /// or the list is not ready) still offers Close, so those never vanish with the sidebar row.
     fn unlisted_place(&self, place: &str, unlisted: bool) -> Vec<Value> {
         match place {
             "coordinator" => self
                 .host_action("viewPlaybook")
                 .map(|action| {
-                    json!({
-                        "label": action["label"],
-                        "iconPath": "titlebar/book.svg",
-                        "command": {"type":"host","action":"viewPlaybook"},
-                    })
+                    named_row(
+                        "coordinator",
+                        json!({
+                            "openOnHover": false,
+                            "children": [{
+                                "label": action["label"],
+                                "iconPath": "titlebar/book.svg",
+                                "command": {"type":"host","action":"viewPlaybook"},
+                            }],
+                        }),
+                    )
                 })
                 .into_iter()
                 .collect(),
@@ -795,6 +826,9 @@ impl NativeChatView {
             cx.emit(super::state::NativeChatEvent::Host(
                 action.command["event"].clone(),
             ));
+        } else if action.command["type"] == super::page_card::PAGE_CARD_IMPORT_COMMAND {
+            #[cfg(not(ghostex_web))]
+            self.pick_exported_answers(cx);
         } else if action.command["type"] == "host" {
             self.host(
                 action.command["action"].as_str().unwrap_or_default(),

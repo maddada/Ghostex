@@ -1,4 +1,4 @@
-//! A question page's send bar (count, (i), Ask for changes), drawn in the
+//! A Live page's send bar (count, (i); a page without questions has no count), drawn in the
 //! window's own row, across from its round buttons. The page is a native view nothing drawn in this
 //! window can sit above, so the page hands over a copy of its bar (`__ghostexHostBar`,
 //! send_bar.js) and this draws it; a press goes back to the page, which presses its own button.
@@ -65,7 +65,7 @@ struct SendBarItem {
 #[derive(Default)]
 pub(super) struct SendBar {
     items: Vec<SendBarItem>,
-    /// Which of the window's round buttons the Tab key is on ("more", "pin", "hide", "close").
+    /// Which of the window's round buttons the Tab key is on ("more", "pin", "hide", "fit", "close").
     pub(super) focused_button: String,
     /// How far the row last gave way, and what the page was last told of it.
     fold: u8,
@@ -115,9 +115,9 @@ impl SendBar {
         }
     }
 
-    /// Whether the page's bar has an Ask for changes button.
-    pub(super) fn has_ask(&self) -> bool {
-        self.items.iter().any(|item| item.id == "ask")
+    /// Whether the page has a send bar, which has Ask for changes too.
+    pub(super) fn has_items(&self) -> bool {
+        !self.items.is_empty()
     }
 
     /// Whether the ⋯ menu has to offer Ask for changes, which the row has no room for.
@@ -239,7 +239,7 @@ impl GpuiVisualPageModalWindow {
         if self.send_bar.items.is_empty() {
             return None;
         }
-        let room = f32::from(window.viewport_size().width) - taken - DRAG_ROOM - CONTROL_INSET;
+        let room = f32::from(self.page_area(window).size.width) - taken - DRAG_ROOM - CONTROL_INSET;
         let fold = fold_for(&self.send_bar.items, room, |item, words| {
             item_width(item, words, window)
         });

@@ -1,15 +1,19 @@
 //! One item of the Inbox: its mark, title, what an approval would allow, and the buttons that
 //! answer it without opening its chat.
 //!
-//! CDXC:Inbox 2026-12-23 WHY:
-//! An approval's row always shows the command or path it allows, and says when some of it is cut:
-//! Allow is one click here, far from the chat that explains it, so it is never offered blind.
+//! CDXC:Inbox 2026-12-26 WHY:
+//! An approval is never answered blind: its row says what is asked and has no Allow, and the card it
+//! opens shows the command or path it allows, and says when some of it is cut.
+//!
+//! CDXC:Inbox 2026-12-26 DECISION:
+//! User, of rows with their reason or command under them: "i want every item in the inbox to just be 1 line item", and that text belongs in "the floating card when i click on one of these items". So no row has a second line, also not for an answer that did not go through.
 
 use ghostex_gx_core::{InboxProject, InboxStepId};
+use ghostex_gx_protocol::suggestion_types;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Rgba,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Pixels, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
@@ -17,30 +21,46 @@ use serde_json::Value;
 use super::menus::item_menu;
 use super::motion::{Rows, row_name};
 use super::page::{InboxPage, row_key, session_of};
-use super::parts::{COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, small_button};
+use super::parts::{
+    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
+};
+use crate::app::native_chat::fonts::label_width;
+use crate::app::native_chat::{DISMISS_ICON, QUEUE_ICON, rest_word};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_hover_wash};
+use crate::ui_fonts::UI_FONT;
 
 /// A command longer than this shows its start and says there is more.
 const SHORT_LINES: usize = 3;
 const SHORT_CHARS: usize = 240;
-/// The width the ages take, so every row's buttons end on one line.
-const AGE_WIDTH: f32 = 40.0;
+/// The least a one-line row's icon and title take; past it the project's name is cut.
+const TITLE_LEAST: f32 = 45.0;
 
 pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     let words = value[key].as_str().unwrap_or_default();
-    if value["kind"] == "savedAnswer" && matches!(key, "title" | "detail") {
+    if value["kind"] == "savedAnswer" && key == "detail" {
         ghostex_i18n::tr(words)
     } else {
         words
     }
 }
 
+/// Whether `row` is a notice: a secret request, an approval, a pairing or another ask with a card of
+/// its own. It is one line that says what is asked, and opens its card floating over the list
+/// (CDXC:Inbox 2026-12-26 in gx-chat-core `notice_rows.rs`).
+pub(crate) fn is_notice(row: &Value) -> bool {
+    matches!(text(row, "kind"), "secret" | "approval") || !text(row, "notice").is_empty()
+}
+
 /// The icon of a row, by its name in the titlebar's set, for the search.
 pub(crate) fn row_icon(row: &Value) -> &'static str {
-    if row["review"].is_object() {
-        let path = crate::app::native_chat::review_icon(&row["review"]);
+    let own = if row["review"].is_object() {
+        Some(crate::app::native_chat::review_icon(&row["review"]))
+    } else {
+        (row["kind"] == "suggestion").then(|| crate::app::native_chat::suggestion_icon(row))
+    };
+    if let Some(path) = own {
         return path
             .strip_prefix("titlebar/")
             .and_then(|name| name.strip_suffix(".svg"))
@@ -66,14 +86,32 @@ pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
         );
     }
     match text(row, "kind") {
+        "secret" => (
+            "titlebar/lock.svg",
+            crate::app::native_chat::secret_lock_color(p.light)
+                .map_or(gpui::rgb(APPROVAL_COLOR), gpui::Rgba::from),
+        ),
         "approval" => ("titlebar/shield-alert.svg", gpui::rgb(APPROVAL_COLOR)),
         "page" => ("titlebar/file-text.svg", pink),
         "todo" => ("titlebar/checkbox.svg", pink),
         "blocked" => ("titlebar/barrier-block.svg", pink),
         "wait" => ("titlebar/clock.svg", pink),
+        "suggestion" => (crate::app::native_chat::suggestion_icon(row), p.muted),
         _ if row["finished"] == true => ("titlebar/circle-check.svg", p.success),
         _ => ("titlebar/help-circle.svg", pink),
     }
+}
+
+/// The word in front of a suggestion's title ("Save time"), as in its chat.
+pub(super) fn suggestion_word(row: &Value, p: &ModalPalette) -> Option<gpui::Div> {
+    let word = crate::app::native_chat::suggestion_word(row);
+    (!word.is_empty()).then(|| {
+        div()
+            .flex_shrink_0()
+            .text_size(at(ROW_TEXT))
+            .text_color(hsla(p.muted))
+            .child(word)
+    })
 }
 
 /// The start of `code` as a row shows it, and whether there is more of it.
@@ -91,6 +129,19 @@ fn short(code: &str) -> (String, bool) {
     (out, cut)
 }
 
+/// How wide Allow and Deny both are on a row: as the wider one, so they stand under each other from
+/// row to row in every language.
+fn answer_width(cx: &gpui::App) -> Pixels {
+    let size = f32::from(at(ROW_TEXT));
+    ["Allow", "Deny"]
+        .map(|label| {
+            let label = ghostex_i18n::tr(label);
+            px(label_width(label, UI_FONT, FontWeight::NORMAL, size, cx).ceil()) + at(20.0)
+        })
+        .into_iter()
+        .fold(at(58.0), Pixels::max)
+}
+
 /// Where a row's title starts, and the middle of its line.
 const TITLE_AT: (f32, f32) = (55.0, 18.0);
 
@@ -99,53 +150,78 @@ impl InboxPage {
         &self,
         project: &InboxProject,
         row: &Value,
-        // In the Urgent group, whose rows say which project they are from.
-        urgent: bool,
+        // In a group of every project (Urgent, Suggestions), whose rows say which one they are from.
+        named: bool,
         rows: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = row_key(project, row);
-        let saved = row["kind"] == "savedAnswer";
-        let extra = saved || row["allows"].is_object() || !text(row, "refused").is_empty();
-        let height = (!extra).then_some(36.0);
-        if let Some(space) = rows.space(row_name(&key), TITLE_AT, height) {
+        // Why an answer did not go through is on a notice's card.
+        let notice = is_notice(row);
+        let refused = if notice { "" } else { text(row, "refused") }.to_string();
+        if let Some(space) = rows.space(row_name(&key), TITLE_AT, Some(36.0)) {
             return space;
         }
         let session = session_of(project, row);
         let (icon, color) = mark(row, p);
-        let title = masked_string(text(row, "title"));
+        let title = masked_string(match text(row, "notice") {
+            "" => text(row, "title"),
+            asked => asked,
+        });
         let finished = row["finished"] == true;
         let review = &row["review"];
-        // For review reads like a ping until it was opened; the rest of what is finished is quiet.
-        let quiet = finished && (!review.is_object() || review["opened"] == true);
+        // For review reads like a ping until it was opened; the rest of what is finished is quiet,
+        // and so is a ping that was marked read.
+        let quiet = if finished {
+            !review.is_object() || review["opened"] == true
+        } else {
+            row["kind"] != "savedAnswer" && row["unread"] == false
+        };
         // The computer that holds the chat names the row, and one from before 2026-12-25 still names
         // every row (Pictures, Page, To check; gx-chat-core `extras/inbox_review.rs`).
         let pill = match text(review, "icon") {
             "git-pull-request" => text(review, "pill").to_string(),
-            _ => String::new(),
+            // How often a suggestion came up, and how many belong with it.
+            _ => text(row, "count").to_string(),
         };
         let from = masked_string(text(row, "from"));
         let detail = match text(review, "what") {
             "" => text(row, "detail"),
             what => what,
         };
+        // Its time, where a word stands in its place.
+        let since = (row["at"].as_i64())
+            .filter(|_| ghostex_gx_chat_core::extras::row_asks::asks(row).is_some())
+            .map(|since| age(Some(since)));
         let tip = match (from.is_empty(), detail) {
             (true, "") => title.clone(),
             (true, detail) => masked_string(detail),
             (false, "") => from.clone(),
             (false, detail) => format!("{from}\n\n{}", masked_string(detail)),
         };
+        // The whole answer, which its one line may cut.
+        let saved = row["kind"] == "savedAnswer";
+        let tip = match saved {
+            true => format!("{}\n\n{tip}", masked_string(text(row, "command"))),
+            false => tip,
+        };
+        let tip = match since {
+            None => tip,
+            Some(since) => format!("{tip}\n\n{since}"),
+        };
         let wash = ui_hover_wash(p.foreground);
         let open_key = key.clone();
-        let menu = item_menu(&session, row, &key, false, false);
+        let menu = item_menu(&session, row, &key, false, false, false);
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
-        let refused = text(row, "refused").to_string();
-        let group = SharedString::from(format!("inbox-row-group-{key}"));
-        let line = v_flex()
-            .id(SharedString::from(format!("inbox-row-{key}")))
-            .group(group.clone())
+        let (press_name, press_menu) = (menu_name.clone(), menu.clone());
+        // At rest one word; its buttons and ⋯ take that place under the pointer or the keyboard.
+        let at_rest = self.at_rest(&key, cx);
+        let busy = row["busy"] == true;
+        let line = v_flex().id(SharedString::from(format!("inbox-row-{key}")));
+        let line = self
+            .rests(line, &key, cx)
             .w_full()
             .rounded(at(8.0))
             .hover(move |row| row.bg(hsla(wash)))
@@ -162,7 +238,7 @@ impl InboxPage {
                     .min_h(at(36.0))
                     .pl(at(30.0))
                     .pr(at(8.0))
-                    .gap(at(10.0))
+                    .gap_x(at(10.0))
                     .child(
                         h_flex()
                             .id(SharedString::from(format!("inbox-open-{key}")))
@@ -170,7 +246,8 @@ impl InboxPage {
                             .aria_label(title.clone())
                             .tab_index(0)
                             .flex_1()
-                            .min_w_0()
+                            // Its icon and the start of the title, which nothing ever covers.
+                            .min_w(at(TITLE_LEAST))
                             .h(at(36.0))
                             .gap(at(10.0))
                             .cursor_pointer()
@@ -186,6 +263,7 @@ impl InboxPage {
                                 }
                             })
                             .child(icon_at(icon, 15.0, color))
+                            .children(suggestion_word(row, p))
                             .child(
                                 div()
                                     .min_w_0()
@@ -194,97 +272,103 @@ impl InboxPage {
                                     .text_color(hsla(if quiet { p.muted } else { p.foreground }))
                                     .child(title.clone()),
                             )
+                            .when(!refused.is_empty(), |line| {
+                                line.child(
+                                    // Shares the line with a long title, so both keep their start.
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(at(ROW_TEXT))
+                                        .text_color(hsla(p.destructive))
+                                        .child(masked_string(refused)),
+                                )
+                            })
                             .tooltip(move |window, cx| {
                                 crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                             })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let id = InboxStepId::One(open_key.clone());
-                                this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
-                            })),
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    // Its chat is gone, so there is nothing to open but what it can do.
+                                    if saved {
+                                        let at = gpui::Bounds::new(
+                                            event.position(),
+                                            gpui::size(px(1.0), px(1.0)),
+                                        );
+                                        let (name, rows) = (press_name.clone(), press_menu.clone());
+                                        this.show_menu(name, rows, at, None, window, cx);
+                                        return;
+                                    }
+                                    let id = InboxStepId(open_key.clone());
+                                    this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
+                                },
+                            )),
                     )
-                    .when(!pill.is_empty(), |line| {
-                        line.child(
-                            div()
-                                .flex_shrink_0()
-                                .px(at(8.0))
-                                .rounded_full()
-                                .bg(hsla(p.raised))
-                                .text_size(at(PILL_TEXT))
-                                .line_height(at(20.0))
-                                .text_color(hsla(p.muted))
-                                .child(pill),
-                        )
-                    })
-                    .when(urgent, |line| {
-                        line.child(
-                            div()
-                                .flex_shrink_0()
-                                .max_w(at(180.0))
-                                .truncate()
-                                .text_size(at(ROW_TEXT))
-                                .text_color(hsla(p.muted))
-                                .child(masked_string(project.name.clone())),
-                        )
-                    })
-                    .children(self.row_buttons(project, row, &key, p, cx))
                     .child(
-                        // ⋯ takes the place of the age while the pointer is on the row.
                         h_flex()
-                            .relative()
-                            .flex_shrink_0()
-                            .w(at(AGE_WIDTH))
-                            .h(at(26.0))
+                            .max_w_full()
+                            .min_w_0()
                             .justify_end()
-                            .text_size(at(ROW_TEXT))
-                            .text_color(hsla(p.muted))
-                            .child(
-                                div()
-                                    .group_hover(group.clone(), |age| age.invisible())
-                                    .child(age(row["at"].as_i64())),
-                            )
-                            .child(div().absolute().top_0().right_0().child(self.more_button(
-                                SharedString::from(format!("inbox-more-{key}")),
-                                group,
-                                more,
-                                p,
-                                cx,
-                            ))),
+                            .ml_auto()
+                            .min_h(at(36.0))
+                            .gap_x(at(10.0))
+                            .gap_y(at(4.0))
+                            .when(!at_rest && !pill.is_empty(), |line| {
+                                line.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px(at(8.0))
+                                        .rounded_full()
+                                        .bg(hsla(p.raised))
+                                        .text_size(at(PILL_TEXT))
+                                        .line_height(at(20.0))
+                                        .text_color(hsla(p.muted))
+                                        .child(pill),
+                                )
+                            })
+                            .when(!at_rest && named, |line| {
+                                line.child(
+                                    div()
+                                        .min_w_0()
+                                        .max_w(at(180.0))
+                                        .truncate()
+                                        .text_size(at(ROW_TEXT))
+                                        .text_color(hsla(p.muted))
+                                        .child(masked_string(project.name.clone())),
+                                )
+                            })
+                            .when(at_rest && !busy, |line| {
+                                let age = row["at"].as_i64().map(|since| age(Some(since)));
+                                line.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .whitespace_nowrap()
+                                        .text_size(at(ROW_TEXT))
+                                        .text_color(hsla(p.muted))
+                                        .child(rest_word(row, age.unwrap_or_default())),
+                                )
+                            })
+                            .when(!at_rest || busy, |line| {
+                                line.children(self.row_buttons(project, row, &key, p, cx))
+                            })
+                            .when(!at_rest, |line| {
+                                line.child(self.more_button(
+                                    SharedString::from(format!("inbox-more-{key}")),
+                                    None,
+                                    more,
+                                    p,
+                                    cx,
+                                ))
+                            }),
                     ),
-            )
-            .children(self.allows(row, &key, false, p, cx))
-            .when(saved, |line| {
-                let preview = short(text(row, "command")).0;
-                line.child(
-                    div()
-                        .pl(at(55.0))
-                        .pr(at(8.0))
-                        .pb(at(8.0))
-                        .text_size(at(COMMAND_TEXT))
-                        .text_color(hsla(p.muted))
-                        .child(masked_string(format!("{detail}\n{preview}"))),
-                )
-            })
-            .when(!refused.is_empty(), |row| {
-                row.child(
-                    div()
-                        .pl(at(55.0))
-                        .pr(at(8.0))
-                        .pb(at(8.0))
-                        .text_size(at(COMMAND_TEXT))
-                        .text_color(hsla(p.destructive))
-                        .child(masked_string(refused)),
-                )
-            });
+            );
         rows.row(row_name(&key), TITLE_AT, line)
     }
 
-    /// What an approval lets the agent do, whole or with its cut said; `alone` when it is the one
-    /// item on screen and not a row of the list.
+    /// What an approval lets the agent do on its card, whole or with its cut said.
     pub(super) fn allows(
         &self,
         row: &Value,
         key: &str,
-        alone: bool,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -306,7 +390,6 @@ impl InboxPage {
         let toggle_key = key.to_string();
         Some(
             v_flex()
-                .when(!alone, |column| column.ml(at(55.0)).mr(at(8.0)).mb(at(8.0)))
                 .gap(at(4.0))
                 .when(!text(allows, "path").is_empty(), |column| {
                     column.child(line(text(allows, "path")))
@@ -368,21 +451,9 @@ impl InboxPage {
         let id = |name: &str| SharedString::from(format!("inbox-{name}-{key}"));
         let title = text(row, "title").to_string();
         let mut buttons = Vec::new();
+        // Copy and Remove are in its menu (CDXC:Inbox 2026-12-26 DECISION, inbox_list/read.rs).
         if row["kind"] == "savedAnswer" {
-            let answer = text(row, "command").to_string();
-            return vec![
-                small_button(
-                    id("copy-answer"),
-                    None,
-                    ghostex_i18n::tr("Copy answer").to_owned(),
-                    false,
-                    p,
-                )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(answer.clone()))
-                }))
-                .into_any_element(),
-            ];
+            return buttons;
         }
         if row["busy"] == true {
             buttons.push(
@@ -443,14 +514,105 @@ impl InboxPage {
             }
             return buttons;
         }
+        let role = |role: &str| {
+            let answers = row["answers"].as_array()?;
+            answers.iter().find(|answer| answer["role"] == role)
+        };
+        if let (Some(allow), Some(deny)) = (role("allow"), role("deny")) {
+            // The same two words on every row, whatever its card calls them, so they line up.
+            let width = answer_width(cx);
+            return [("Allow", allow), ("Deny", deny)]
+                .into_iter()
+                .map(|(label, answer)| {
+                    let (session, row) = (session.clone(), row.clone());
+                    let says = text(answer, "label").to_string();
+                    let command = answer["command"].clone();
+                    let words = format!("{says}: {title}");
+                    small_button(id(label), None, label, false, p)
+                        .min_w(width)
+                        .justify_center()
+                        .when(says != label, |button| {
+                            button.tooltip(move |window, cx| {
+                                crate::app::screenshot_mode::tooltip(says.clone()).build(window, cx)
+                            })
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.answer(
+                                session.clone(),
+                                &row,
+                                command.clone(),
+                                Some(words.clone()),
+                                cx,
+                            )
+                        }))
+                        .into_any_element()
+                })
+                .collect();
+        }
+        if is_notice(row) {
+            let open_key = key.to_string();
+            let label = match text(row, "kind") {
+                "secret" => "Enter secret",
+                _ => "Answer",
+            };
+            return vec![
+                small_button(id("notice"), None, label, false, p)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = InboxStepId(open_key.clone());
+                        this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
+                    }))
+                    .into_any_element(),
+            ];
+        }
         let answers = row["answers"]
             .as_array()
             .filter(|_| row["multiple"] != true);
+        let queue_it = (answers.into_iter().flatten()).find(|answer| answer["queues"] == true);
+        // Icons, as on its row in the chat's Inbox (CDXC:Coordinators 2026-12-26 DECISION,
+        // native_chat/suggestion_queue.rs). Reply and the rest of it are on its card.
+        if let Some(queue_it) = queue_it {
+            let dismiss = super::run::run_dismiss(row).unwrap_or_default();
+            let queued = crate::app::gx_store::queued_in(row);
+            for (name, icon, label, command, words) in [
+                (
+                    "queue",
+                    QUEUE_ICON,
+                    suggestion_types::QUEUE_IT,
+                    &queue_it["command"],
+                    format!("{queued}: {title}"),
+                ),
+                (
+                    "dismiss",
+                    DISMISS_ICON,
+                    suggestion_types::DISMISS,
+                    &dismiss,
+                    format!("Dismissed: {title}"),
+                ),
+            ] {
+                if !command.is_object() {
+                    continue;
+                }
+                let (session, row, command) = (session.clone(), row.clone(), command.clone());
+                buttons.push(
+                    icon_button(id(name), icon, label, p)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.answer_on(
+                                session.clone(),
+                                &row,
+                                command.clone(),
+                                Some(words.clone()),
+                                cx,
+                            )
+                        }))
+                        .into_any_element(),
+                );
+            }
+            return buttons;
+        }
         match answers.map(Vec::as_slice) {
-            // Few enough to stand on the row: Done, or Deny and Allow.
-            Some(few @ ([_] | [_, _])) if few.len() == 1 || text(row, "kind") == "approval" => {
-                // Allow ends the row, where the other rows' one button is.
-                for (index, answer) in few.iter().enumerate().rev() {
+            // Few enough to stand on the row: Done.
+            Some(few @ [_]) => {
+                for (index, answer) in few.iter().enumerate() {
                     let (session, row) = (session.clone(), row.clone());
                     let (label, command) =
                         (text(answer, "label").to_string(), answer["command"].clone());

@@ -238,10 +238,21 @@ impl Client {
         method: &str,
         body: Option<Value>,
     ) -> Result<Value, DomainStateError> {
+        self.try_session(id, suffix, method, body)
+            .map_err(|failure| failure.error)
+    }
+
+    pub(crate) fn try_session(
+        &self,
+        id: &str,
+        suffix: &str,
+        method: &str,
+        body: Option<Value>,
+    ) -> Result<Value, RequestFailure> {
         if !safe_id(id) {
-            return Err(error("Invalid OpenCode session ID."));
+            return Err(error("Invalid OpenCode session ID.").into());
         }
-        self.request(method, &format!("/api/session/{id}{suffix}"), body)
+        self.try_request(method, &format!("/api/session/{id}{suffix}"), body)
     }
 
     /// Whether the service holds conversation `id`; only its "not found" answer reads as no.
@@ -459,7 +470,7 @@ impl Client {
             }
             if started.elapsed() > Duration::from_secs(10) {
                 return Err(error(
-                    "OpenCode has not confirmed the shell command. Check its terminal before retrying.",
+                    "OpenCode has not confirmed the shell command. Check the chat before you send it again.",
                 ));
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -470,5 +481,5 @@ impl Client {
 pub(crate) fn session_id(session: &Value) -> Result<String, DomainStateError> {
     crate::server::read_runtime_text(session, "agentSessionId")
         .filter(|id| safe_id(id))
-        .ok_or_else(|| error("OpenCode is still starting in the terminal. Send again in a moment."))
+        .ok_or_else(|| error("OpenCode is still starting. Send again in a moment."))
 }

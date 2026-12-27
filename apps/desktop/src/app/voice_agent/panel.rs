@@ -25,8 +25,16 @@ use super::conversation::{
 };
 use super::focus::VoiceFocus;
 use super::memory::{VoiceMemory, VoiceMemoryState};
+use crate::app::actions::*;
+use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
 #[cfg(not(target_os = "windows"))]
 use crate::app::native_chat::child_window::move_child_window;
 use crate::app::render::workarea_header::workarea_header_bottom_y;
@@ -34,8 +42,7 @@ use crate::app::window::resources_style::{
     RESOURCE_CONTROL_RADIUS, RESOURCE_PANEL_RADIUS, resource_glass_washes, resource_header,
 };
 use crate::app::window::settings_modal::catalog::settings_catalog;
-use crate::app::window::*;
-use crate::*;
+use crate::app::window::toast::*;
 use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 
 #[path = "panel_confirm_card.rs"]

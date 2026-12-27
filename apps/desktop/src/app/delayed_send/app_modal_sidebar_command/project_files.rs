@@ -6,9 +6,11 @@ use std::time::Duration;
 use gpui::Window;
 use serde_json::{Map, Value};
 
-use crate::app::helpers::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::types::*;
 use crate::app::session_chat_context_menu::GpuiResolvedSessionChatFile;
-use crate::*;
+use crate::shared_settings;
 
 /// How long a picked file waits for its project to become the active one.
 const PROJECT_ACTIVATION_POLL: Duration = Duration::from_millis(100);

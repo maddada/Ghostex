@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 
 use super::conversation::{VoicePhase, VoiceRow};
 use super::endpoint::local_voice_endpoint;
-use crate::*;
+use crate::app::core::*;
+use crate::prelude::*;
 
 /// What a row reads in place of a computer's name for this one.
 /// The computer the app runs on, by its name (never "this computer").
@@ -484,7 +485,15 @@ impl GhostexGpuiApp {
                 .core
                 .presentation()
                 .session(&focus.key)
-                .and_then(|session| session.agent_icon.clone());
+                .and_then(|session| {
+                    if session.coordinator_role.as_deref() == Some("coordinator")
+                        && !session.is_chief
+                    {
+                        Some(crate::app::helpers::COORDINATOR_AGENT_ICON.to_string())
+                    } else {
+                        session.agent_icon.clone()
+                    }
+                });
             focus
         });
         self.voice_agent.focus = focus;

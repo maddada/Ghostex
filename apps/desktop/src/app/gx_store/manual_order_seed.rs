@@ -13,6 +13,12 @@
 //! numbers for a frame. Someone who never saved a Session order (the old default, Recent) is shown
 //! Recent until their rows are numbered, and then `projectSessionOrder: manual` is saved, so this
 //! happens once and the phone, which reads the saved value, follows.
+//!
+//! CDXC:Sidebar 2026-12-25 WHY:
+//! gxserver numbers the rows itself at its first start while no order is saved
+//! (server/src/session_order_start.rs) and says so (`manual_order_ready`). Numbering them again
+//! here would undo what was dragged since, in the browser or on the phone, so the app then only
+//! saves `manual`.
 
 use std::time::Duration;
 
@@ -33,6 +39,8 @@ const ORDER_RPC_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) struct ManualOrderSeed {
     /// The Session order the list was last built under; `None` before the first build.
     drawn: Option<ProjectSessionOrder>,
+    /// `drawn` was a saved order, not the Recent an unsaved one waits under.
+    drawn_by_choice: bool,
     /// The last build under `drawn` read this computer's loaded rows, so they can be numbered.
     drawn_loaded: bool,
     /// Rows were numbered and `projectSessionOrder: manual` is being saved.
@@ -55,6 +63,7 @@ impl GhostexGpuiApp {
         let seed = &mut self.gx_store.manual_order_seed;
         if target != ProjectSessionOrder::Manual {
             seed.drawn = Some(target);
+            seed.drawn_by_choice = true;
             seed.drawn_loaded = local_loaded;
             seed.saving = false;
             return settings;
@@ -74,6 +83,25 @@ impl GhostexGpuiApp {
             seed.drawn = Some(ProjectSessionOrder::Manual);
             return settings;
         };
+        let numbered_by_server = !settings.project_session_order_saved
+            && !seed.drawn_by_choice
+            && self
+                .gx_store
+                .core
+                .presentation()
+                .machine(&MachineId::Local)
+                .is_some_and(|machine| machine.manual_order_ready());
+        if numbered_by_server {
+            let seed = &mut self.gx_store.manual_order_seed;
+            seed.drawn = Some(ProjectSessionOrder::Manual);
+            seed.saving = true;
+            cx.spawn(async move |this, cx| {
+                let _ = this.update(cx, |this, cx| this.save_manual_session_order(cx));
+            })
+            .detach();
+            return settings;
+        }
+        let seed = &self.gx_store.manual_order_seed;
         let ready = seed.drawn == Some(leaving)
             && seed.drawn_loaded
             && self.gx_store.sidebar_list.built()
@@ -125,20 +153,23 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |this, cx| {
                 this.gx_store.manual_order_seed.failures += failures;
                 if save {
-                    this.handle_gpui_app_modal_update_settings_patch_message(
-                        &json!({
-                            "type": "updateSettingsPatch",
-                            "source": "sidebar:projectSessionOrderDefault",
-                            "patch": {
-                                ghostex_gx_core::PROJECT_SESSION_ORDER_SETTING_KEY: "manual",
-                            },
-                        }),
-                        cx,
-                    );
+                    this.save_manual_session_order(cx);
                 }
             });
         })
         .detach();
         settings
+    }
+
+    /// Saves Manual as the Session order the default became.
+    fn save_manual_session_order(&mut self, cx: &mut gpui::Context<Self>) {
+        self.handle_gpui_app_modal_update_settings_patch_message(
+            &json!({
+                "type": "updateSettingsPatch",
+                "source": "sidebar:projectSessionOrderDefault",
+                "patch": { ghostex_gx_core::PROJECT_SESSION_ORDER_SETTING_KEY: "manual" },
+            }),
+            cx,
+        );
     }
 }

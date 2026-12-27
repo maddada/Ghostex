@@ -8,7 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::app::helpers::*;
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::app::helpers::os_cli::cua_driver_status::*;
+use crate::app::helpers::os_cli::disclaimed_spawn::*;
+use crate::app::helpers::os_cli::spaceo_status::*;
+use crate::prelude::*;
 
 /// CDXC:ManagedTools 2026-10-14 DECISION:
 /// User: "We should always show the status of each permission after it's done." Its live status stays visible after the grant (Allowed, Not allowed, Needs restart); Settings re-checks from a fresh process, since a running process never sees a new grant. Since 2026-12-24 (Q2566) that is one row per tool on Settings > macOS Permissions (CDXC:MacPermissions in packages/gx-protocol/src/mac_permissions.rs), and Computer Use keeps one line that opens it; before, each tool had two rows with a Grant button there.

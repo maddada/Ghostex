@@ -20,6 +20,7 @@ use serde_json::{json, Map, Value};
 
 use super::brief::report_headline;
 use super::endpoint::session_title_of;
+use super::kept::KeptRemoteThreads;
 use super::live::{thread_live, ThreadLive};
 use super::records::{
     coordinator_threads_write_generation, list_coordinator_keys_with_lifecycle,
@@ -33,6 +34,7 @@ use super::state::{
 };
 use crate::domain::DomainRepository;
 use crate::presentation::{effective_lifecycle_state, now_iso};
+use crate::storage::kept_rows::kept;
 
 /// How long after its last activity a thread that neither works nor waits is still listed.
 const RECENT_THREAD_MS: i64 = 2 * 60 * 60 * 1000;
@@ -480,6 +482,8 @@ struct PanelInputs {
     ),
     /// Coordinators v2 rollout summary (version, queued, idle, silenced, conversion links).
     v2_upgrade: Value,
+    /// The threads' cards the user dismissed (dismissed_cards.rs).
+    dismissed: Vec<super::dismissed_cards::DismissedCard>,
 }
 
 fn next_snooze_expiry(
@@ -1338,6 +1342,9 @@ fn rebuild_log() -> &'static Mutex<RebuildLog> {
 }
 
 fn read_remote_thread_stamp(db: &Connection) -> (i64, Option<String>) {
+    if let Some(kept) = kept::<KeptRemoteThreads>(db) {
+        return (kept.all.len() as i64, kept.updated_at.clone());
+    }
     db.prepare_cached("SELECT COUNT(*), MAX(updatedAt) FROM coordinator_remote_threads")
         .ok()
         .and_then(|mut stmt| {
@@ -1576,7 +1583,7 @@ fn rebuild_coordinator_panels(
         .iter()
         .map(|coordinator| coordinator.key.clone())
         .collect();
-    // The open threads read now, the resolved ones from memory unless one changed (thread_reads.rs).
+    // From memory, with only the changed ones read again (thread_reads.rs).
     let all_threads = super::read_all_threads(db).ok();
     let threads = all_threads
         .as_ref()
@@ -1590,7 +1597,6 @@ fn rebuild_coordinator_panels(
     let mut coming_pages = super::coming_pages::list_open_coming_pages(db);
     let rollout_store = super::v2_rollout::read_store(db);
     let chief = crate::chief::read_record(db).map(|record| record.key());
-    let v2_offered = super::v2_rollout::upgrade_to_v2_offered();
     let generated_at = now_iso();
     let now = chrono::Utc::now();
     let mut previous_rows = rows()
@@ -1771,7 +1777,6 @@ fn rebuild_coordinator_panels(
         let v2_upgrade = super::v2_rollout::v2_upgrade_panel_value_cached(
             &rollout_store,
             chief.as_ref(),
-            v2_offered,
             &key,
             coord_session.as_deref(),
             local_threads,
@@ -1780,6 +1785,7 @@ fn rebuild_coordinator_panels(
             &generated_at,
         );
         let subworker_rows = subworker_rows_of(&subworkers, &key);
+        let dismissed = super::dismissed_cards::stored(coord_session.as_deref());
         if let Some(last) = inputs.remove(&key).filter(|last| {
             panels.contains_key(&key)
                 && last.topic == topic
@@ -1793,6 +1799,7 @@ fn rebuild_coordinator_panels(
                 && last.row_ids == row_ids
                 && last.remote_rows == remote_rows
                 && last.subworker_rows == subworker_rows
+                && last.dismissed == dismissed
         }) {
             next_inputs.insert(key.clone(), last);
             kept.push(key);
@@ -1812,7 +1819,11 @@ fn rebuild_coordinator_panels(
         // A thread's subworker is in that thread's own Workers list; only its card shows here.
         let listed = panel_rows.len();
         panel_rows.extend(subworker_rows.0.iter().cloned());
-        let approvals = super::relay::track_approvals(&mut panel_rows);
+        let mut approvals = super::relay::track_approvals(&mut panel_rows);
+        if let Some(left) = super::dismissed_cards::mark(&dismissed, &mut approvals, &panel_rows) {
+            super::dismissed_cards::save_pruned(db, &key, &dismissed, &left);
+        }
+        super::dismissed_cards::note_quiet(&key, &approvals);
         let listed_rows = panel_rows[..listed].to_vec();
         // Its board and Inbox hold a subworker only while that one needs the user (a secret, a
         // sign-in, an approval with no card).
@@ -1985,6 +1996,7 @@ fn rebuild_coordinator_panels(
                 built_at: std::time::Instant::now(),
                 coming,
                 v2_upgrade,
+                dismissed,
             },
         );
     }
@@ -2069,7 +2081,14 @@ fn rebuild_coordinator_panels(
             lead_rows.push(row);
         }
         lead_rows.extend(subworker_rows_of(&subworkers, &lead_key).1);
-        let lead_approvals = super::relay::track_approvals(&mut lead_rows);
+        let mut lead_approvals = super::relay::track_approvals(&mut lead_rows);
+        let dismissed = super::dismissed_cards::stored(sessions.get(&lead_key).as_deref());
+        if let Some(left) =
+            super::dismissed_cards::mark(&dismissed, &mut lead_approvals, &lead_rows)
+        {
+            super::dismissed_cards::save_pruned(db, &lead_key, &dismissed, &left);
+        }
+        super::dismissed_cards::note_quiet(&lead_key, &lead_approvals);
         let panel = cached_panel(
             lead_rows,
             Value::Null,

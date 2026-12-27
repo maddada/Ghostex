@@ -20,6 +20,7 @@ use super::data::{
     missing_required_preferences, permission_description, permission_label, preference_string,
     preference_values,
 };
+use super::place::{INSTALLED_PLACE_LINE, open_button};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -97,9 +98,6 @@ impl ExtensionsTab {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
                                     .text_size(px(16.0))
                                     .line_height(px(24.0))
                                     .text_color(hsla(p.foreground))
@@ -209,12 +207,17 @@ impl ExtensionsTab {
             .py(px(12.0))
             .items_center()
             .justify_between()
-            .gap(px(16.0))
+            // A switch keeps its place beside the text; a wider control goes under it.
+            .when(control.toggle.is_none(), |row| row.flex_wrap())
+            .gap_x(px(16.0))
+            .gap_y(px(8.0))
             .when_some(control.toggle, |row, press| {
                 row.switch_row_press(switch_row_wash(p.foreground), false, press)
             })
             .child(
                 h_flex()
+                    .flex_1()
+                    .flex_basis(px(150.0))
                     .min_w_0()
                     .items_start()
                     .gap(px(10.0))
@@ -560,6 +563,14 @@ impl ExtensionsTab {
             &enabled_subtitle,
             enabled_switch,
         )];
+        if extension.opens() {
+            let message = json!({ "type": "launchExtension", "extensionId": id });
+            let open = open_button(p, "extension-detail-open", message, cx);
+            status_rows.insert(
+                0,
+                Self::detail_control_row(p, None, "Open", INSTALLED_PLACE_LINE, open),
+            );
+        }
         // A sidebar extension has no header icon to pin.
         if !extension.is_sidebar() {
             status_rows.push(Self::detail_control_row(

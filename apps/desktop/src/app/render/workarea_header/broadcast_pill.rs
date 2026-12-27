@@ -30,7 +30,7 @@ thread_local! {
 }
 
 impl GhostexGpuiApp {
-    pub(super) fn render_workarea_header_broadcast_pill(
+    pub(crate) fn render_workarea_header_broadcast_pill(
         &self,
         compact: bool,
         cx: &mut gpui::Context<Self>,

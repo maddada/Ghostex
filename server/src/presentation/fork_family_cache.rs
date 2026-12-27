@@ -1,13 +1,75 @@
+use std::borrow::Borrow;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, Row};
 
 use super::{SessionForkFacts, SessionForkFamilies};
-use crate::domain::{sql_error, DomainRepository, DomainStateError};
+use crate::domain::{
+    repository::session::{read_session_fork_row, SESSION_FORK_COLUMNS},
+    sql_error, DomainRepository, DomainStateError,
+};
+use crate::storage::kept_rows::{kept, FollowedTable, KeptTable, Rows, Store};
 
 const MAX_DATABASES: usize = 4;
-const MAX_CACHED_SESSIONS: usize = 16_384;
+
+/// What the graph needs of every chat, in the order the builder picks among duplicates.
+struct KeptForkFacts(Vec<Arc<ForkRow>>);
+
+#[derive(PartialEq)]
+struct ForkRow {
+    updated_at: String,
+    facts: SessionForkFacts,
+}
+
+impl Borrow<SessionForkFacts> for Arc<ForkRow> {
+    fn borrow(&self) -> &SessionForkFacts {
+        &self.facts
+    }
+}
+
+/// CDXC:StateSync 2026-12-27 WHY:
+/// The graph is built again whenever a chat starts, sleeps, closes or gets a new agent conversation, about 15 times a minute with 40 working agents, and each time every chat's JSON was read for it: 18 MB for 2,300 chats, and on every single update past 16,384 chats, which were never cached (issue #2587). The facts stay in memory now and only the rows written since the last build are read.
+impl KeptTable for KeptForkFacts {
+    type Row = ForkRow;
+    const TABLE: FollowedTable = FollowedTable::Sessions;
+    const NAME: &'static str = "sessions";
+    const COLUMNS: &'static str = SESSION_FORK_COLUMNS;
+
+    fn store() -> &'static Store<Self> {
+        static STORE: Store<KeptForkFacts> = Store::new();
+        &STORE
+    }
+
+    fn read(row: &Row<'_>) -> rusqlite::Result<ForkRow> {
+        Ok(ForkRow {
+            updated_at: row.get("updatedAt")?,
+            facts: SessionForkFacts::from_session(&read_session_fork_row(row)?),
+        })
+    }
+
+    fn shape(rows: &Rows<ForkRow>, _before: Option<&Self>) -> Self {
+        let mut ordered: Vec<_> = rows.values().cloned().collect();
+        ordered.sort_by(|left, right| {
+            right
+                .updated_at
+                .cmp(&left.updated_at)
+                .then_with(|| left.facts.project_id.cmp(&right.facts.project_id))
+                .then_with(|| left.facts.session_id.cmp(&right.facts.session_id))
+        });
+        Self(ordered)
+    }
+}
+
+/// The graph of the chats as `db` sees them now.
+fn build(db: &Connection, server_id: &str) -> Result<SessionForkFamilies, DomainStateError> {
+    if let Some(kept) = kept::<KeptForkFacts>(db) {
+        return Ok(SessionForkFamilies::build_from_facts(&kept.0));
+    }
+    let facts = DomainRepository::new(db, server_id)
+        .map_session_fork_rows(|row| SessionForkFacts::from_session(&row))?;
+    Ok(SessionForkFamilies::build_from_facts(&facts))
+}
 
 struct CachedFamilies {
     database: String,
@@ -18,57 +80,57 @@ struct CachedFamilies {
 
 /// CDXC:StateSync 2026-09-13 WHY:
 /// A presentation delta formerly extracted every session's JSON and rebuilt the fork graph, even for a title-only update.
-/// Read the durable lineage token and rows in one SQLite snapshot, and never publish a caller's uncommitted graph into the shared cache.
+/// The durable lineage token a graph is cached under must belong to the same moment as its rows, and a caller's uncommitted graph is never published into the shared cache.
 pub(crate) fn read_session_fork_families(
     db: &Connection,
     server_id: &str,
 ) -> Result<Arc<SessionForkFamilies>, DomainStateError> {
-    let database = db.path().filter(|path| !path.is_empty());
-    if !db.is_autocommit() || database.is_none() {
-        return Ok(Arc::new(SessionForkFamilies::build_from_facts(
-            &DomainRepository::new(db, server_id)
-                .map_session_fork_rows(|row| SessionForkFacts::from_session(&row))?,
-        )));
-    }
+    let build_uncached = || build(db, server_id).map(Arc::new);
+    let Some(database) = db.path().filter(|path| !path.is_empty()) else {
+        return build_uncached();
+    };
     static CACHE: OnceLock<Mutex<VecDeque<CachedFamilies>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Mutex::default);
-    let transaction = db.unchecked_transaction().map_err(sql_error)?;
-    let revision: String = transaction
-        .query_row(
-            "SELECT value FROM metadata WHERE key = 'sessionForkRevision'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(sql_error)?;
-    /*
-    CDXC:StateSync 2026-09-18 WHY:
-    Legacy registries carry the same sessionId under several projects, and the builder picks among such rows by updatedAt order, which a title write can change without touching the lineage token.
-    The cache used to refuse those registries outright, so one with 50 duplicates rebuilt the whole graph from 9,000 rows on every delta (over half of gxserver's CPU). The duplicates' own order joins the key instead; it is a few rows to read and changes exactly when the pick could.
-    */
-    let database = database.unwrap();
-    let revision = format!(
-        "{revision}|{}",
-        duplicate_session_order(&transaction, database, &revision)?
-    );
-    let lookup = || -> Result<Option<Arc<SessionForkFamilies>>, DomainStateError> {
-        let mut cache = cache
-            .lock()
-            .map_err(|_| DomainStateError::corrupt_state("Session fork cache is poisoned."))?;
-        Ok(cache
-            .iter()
-            .position(|entry| {
-                entry.database == database
-                    && entry.server_id == server_id
-                    && entry.revision == revision
-            })
-            .map(|index| {
-                let entry = cache.remove(index).unwrap();
-                let families = entry.families.clone();
-                cache.push_back(entry);
-                families
-            }))
+    let lookup = |revision: &str| -> Result<Option<Arc<SessionForkFamilies>>, DomainStateError> {
+        let cached = {
+            let mut cache = cache
+                .lock()
+                .map_err(|_| DomainStateError::corrupt_state("Session fork cache is poisoned."))?;
+            cache
+                .iter()
+                .position(|entry| {
+                    entry.database == database
+                        && entry.server_id == server_id
+                        && entry.revision == revision
+                })
+                .map(|index| {
+                    let entry = cache.remove(index).unwrap();
+                    let families = entry.families.clone();
+                    cache.push_back(entry);
+                    families
+                })
+        };
+        Ok(match cached {
+            Some(families) if families.closed_fork_uses_hold(db).map_err(sql_error)? => {
+                Some(families)
+            }
+            _ => None,
+        })
     };
-    if let Some(families) = lookup()? {
+    /*
+    CDXC:StateSync 2026-12-26 WHY:
+    A write transaction used to skip the cache, so every session edit read all lineage rows again while it held SQLite's writer and the presentation event sequencer, and all other writes waited for that scan. The token is read inside the same transaction and its triggers move it with the first lineage change there, so an unchanged token means the cached graph still fits. A transaction that did change lineage builds its own and never fills the cache.
+    */
+    if !db.is_autocommit() {
+        let revision = lineage_revision(db, database)?;
+        return match lookup(&revision)? {
+            Some(families) => Ok(families),
+            None => build_uncached(),
+        };
+    }
+    let transaction = db.unchecked_transaction().map_err(sql_error)?;
+    let revision = lineage_revision(&transaction, database)?;
+    if let Some(families) = lookup(&revision)? {
         transaction.commit().map_err(sql_error)?;
         return Ok(families);
     }
@@ -80,17 +142,20 @@ pub(crate) fn read_session_fork_families(
     let _building = BUILD
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(families) = lookup()? {
+    if let Some(families) = lookup(&revision)? {
         transaction.commit().map_err(sql_error)?;
         return Ok(families);
     }
-    let rows = DomainRepository::new(&transaction, server_id)
-        .map_session_fork_rows(|row| SessionForkFacts::from_session(&row))?;
-    let families = Arc::new(SessionForkFamilies::build_from_facts(&rows));
     transaction.commit().map_err(sql_error)?;
-    let cacheable = rows.len() <= MAX_CACHED_SESSIONS;
-    drop(rows);
-    if cacheable {
+    let Some(facts) = kept::<KeptForkFacts>(db) else {
+        return build_uncached();
+    };
+    // The token belongs to these facts only when they are the same before and after it is read. A
+    // graph that is already behind is right for this caller, but not kept.
+    let revision = lineage_revision(db, database)?;
+    let unchanged = kept::<KeptForkFacts>(db).is_some_and(|now| Arc::ptr_eq(&now, &facts));
+    let families = Arc::new(SessionForkFamilies::build_from_facts(&facts.0));
+    if unchanged {
         let mut cache = cache
             .lock()
             .map_err(|_| DomainStateError::corrupt_state("Session fork cache is poisoned."))?;
@@ -106,6 +171,24 @@ pub(crate) fn read_session_fork_families(
         });
     }
     Ok(families)
+}
+
+/// The key a lineage graph is cached under: the durable token, and the order of duplicated rows.
+fn lineage_revision(db: &Connection, database: &str) -> Result<String, DomainStateError> {
+    let revision: String = db
+        .query_row(
+            "SELECT value FROM metadata WHERE key = 'sessionForkRevision'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    /*
+    CDXC:StateSync 2026-09-18 WHY:
+    Legacy registries carry the same sessionId under several projects, and the builder picks among such rows by updatedAt order, which a title write can change without touching the lineage token.
+    The cache used to refuse those registries outright, so one with 50 duplicates rebuilt the whole graph from 9,000 rows on every delta (over half of gxserver's CPU). The duplicates' own order joins the key instead; it is a few rows to read and changes exactly when the pick could.
+    */
+    let duplicates = duplicate_session_order(db, database, &revision)?;
+    Ok(format!("{revision}|{duplicates}"))
 }
 
 /// One database's duplicated rows as of one lineage token.

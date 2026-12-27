@@ -3,7 +3,14 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 /// One account a session can be resumed under, as published by the owning
 /// gxserver on the presentation session and forwarded verbatim by the sidebar
@@ -130,10 +137,10 @@ pub(crate) struct GpuiSidebarOpenBrowserUrlMessage {
 
 impl GpuiSidebarOpenBrowserUrlMessage {
     /// A New Browser Tab (the ☰ menu's Browser row, a project header's New Browser Tab, Quick
-    /// Access): the launch page in a fresh tab, which the user asked for as a Browser, not a link.
+    /// Access): a fresh tab on no address yet, which the user asked for as a Browser, not a link.
     pub(crate) fn is_new_browser_tab(&self) -> bool {
         self.reuse == GpuiBrowserRendererOpenReuse::None
-            && self.url == ghostex_gx_core::DEFAULT_BROWSER_LAUNCH_URL
+            && self.url == ghostex_gx_core::NEW_BROWSER_PAGE
     }
 }
 

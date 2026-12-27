@@ -160,10 +160,20 @@ impl Retained {
     /// 4 MB), or as the oldest of 12, so leaving the session and coming back opened a new core and
     /// the message was gone from the chat while the terminal still showed it queued. Such a chat
     /// is kept as if a view watched it, for at most [`UNRECORDED_SEND_HOLD`] after the send.
+    ///
+    /// So is one whose Dismiss all waits out its Undo (gx-chat-core `inbox_dismiss_all`): its
+    /// timer is all that sends the dismissals. And one whose message has not left yet: it waits out
+    /// its Unsend, or a worktree is made for it.
     pub(super) fn holds_unrecorded_send(&self) -> bool {
         let now_ms = super::platform::now_millis();
+        let state = self.core.state();
+        if state.extras.panels.inbox_dismiss_all.is_some()
+            || ghostex_gx_chat_core::menus::draft_worktree::message_is_leaving(state, now_ms)
+        {
+            return true;
+        }
         let hold_ms = UNRECORDED_SEND_HOLD.as_millis() as i64;
-        self.core.state().pending.sends.iter().any(|send| {
+        state.pending.sends.iter().any(|send| {
             now_ms.saturating_sub(send.sent_at_ms) < hold_ms
                 && ghostex_gx_chat_core::session::persistence::keeps(send)
         })

@@ -31,7 +31,6 @@ pub(crate) struct PendingDraftTarget {
 pub(super) struct PendingTargetTray {
     pub(super) project_id: String,
     pub(super) answer: Value,
-    pub(super) mode: Option<String>,
     pub(super) base_branch: Option<String>,
     pub(super) worktree_key: Option<String>,
 }
@@ -53,9 +52,6 @@ pub(crate) struct PendingDraftSend {
     pub(crate) send_request_id: String,
     pub(crate) submission: Value,
     pub(crate) original_draft: String,
-    /// Worktree/branch pick chosen for `target` before Send, applied on the target chat right
-    /// before dispatching `submission`.
-    pub(crate) pending_worktree_action: Option<Value>,
 }
 
 /// A keystroke captured while a switched-to chat view was still mounting, replayed in order
@@ -158,12 +154,10 @@ pub(crate) struct NativeChatConfig {
     pub(crate) parent_native_view: *mut std::ffi::c_void,
     pub(crate) initial_snapshot: Option<Value>,
     pub(crate) initial_presentation: Option<Value>,
-    /// The chat is an island of Ghostex Flow (app/islands/chats.rs). It says lane and chat where
-    /// Classic says session, and leaves the project, folder, branch and worktree out of what it
-    /// shows; it works in the same folder as ever.
+    /// The chat is an island of Ghostex Flow (app/islands/chats.rs).
     ///
-    /// CDXC:Islands 2026-12-23 DECISION:
-    /// User: "the concept or folders/git branches doesn't matter. we don't need to display it in the ui honestly. agent should manage it for the user automatically."
+    /// CDXC:Islands 2026-12-26 DECISION:
+    /// User: "why are we differentiating classic vs flow here? aren't they mostly the same now? I removed the requirement for no git or folders for flow for now." A chat shows its folder, branch and worktree in Flow as in Classic (Q2985). It replaces the 2026-12-23 decision that left them out.
     pub(crate) in_flow: bool,
     /// The Live page this view is the "Ask for changes" box of (page_box.rs): it draws only its chat
     /// box, whose draft is that page's own.
@@ -212,6 +206,8 @@ pub(crate) struct NativeChatView {
     pub(super) page_box_sent: bool,
     /// Words for a page box that came before it was ready to take them.
     pub(super) page_box_words: Option<String>,
+    /// "goes to PM v2", which a page box says in its empty field.
+    pub(crate) page_box_hint: String,
     input_subscription: Option<Subscription>,
     input_observer: Option<Subscription>,
     pub(super) suggestions: super::suggestions::SuggestionWindowState,
@@ -356,10 +352,12 @@ pub(crate) struct NativeChatView {
     /// True while this session's pane is off screen: its modal windows stay closed, and the state behind them waits for the pane to come back.
     pub(super) pane_hidden: bool,
     /// Its document stands still (`set_document_paused`).
-    pub(super) document_paused: bool,
+    pub(crate) document_paused: bool,
     pub(crate) main_window: Option<gpui::AnyWindowHandle>,
     /// The native view of `main_window`, which the chat's own child windows attach to and are placed in.
     pub(super) drawn_native_view: Option<*mut std::ffi::c_void>,
+    /// What Catch up's Live page is made in, in that window. Linux names one here only: its child windows are placed without a parent.
+    pub(super) drawn_page_parent: Option<*mut std::ffi::c_void>,
     /// The content size of the window that drew the chat last, which an expanded table or picture opens over.
     pub(in crate::app::native_chat) drawn_window_size: gpui::Size<gpui::Pixels>,
     /// Where the composer's model pill was last painted, which Option+P opens the model pop-up against.
@@ -643,6 +641,8 @@ pub(crate) struct NativeChatView {
     pub(super) no_project_return: Option<PendingDraftTarget>,
     /// Prewarmed `/api/draftWorktree` answer and choices for `pending_draft_target`.
     pub(super) pending_target_tray: Option<PendingTargetTray>,
+    /// Where the user last picked that this draft runs, while it is aimed at another project.
+    pub(super) pending_worktree_mode: Option<String>,
     /// Generation counter for background `/api/draftWorktree` prewarm reads so stale replies drop.
     pub(super) pending_target_tray_generation: u64,
     /// True while a Send with a `pending_draft_target` is committing on gxserver.
@@ -702,6 +702,8 @@ pub(crate) struct NativeChatView {
     /// The row picked on a usage limit card's pick list, by card key (relayed_approval.rs
     /// `relayed_pick_list`); a card not in it has its first row picked.
     pub(super) relay_picks: HashMap<String, usize>,
+    /// How tall the Needs you menu's cards are and may be (relayed_approval.rs).
+    pub(super) approvals_fit: std::rc::Rc<super::relayed_approval::ApprovalsFit>,
     /// Delivery-failure status rows whose Retry button was clicked in this view.
     pub(super) retried_delivery_notices: HashSet<String>,
     /// The composer's dictation session, made the first time the reader presses Dictate.
@@ -743,6 +745,9 @@ pub(crate) struct NativeChatView {
     pub(super) composer_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
     /// Whether this frame overlays `ComposerHost` on top of a fixed-height `TranscriptHost`.
     pub(super) composer_overlay_active: bool,
+    /// The last frame drew rows, so the chat box over them has been measured with what it holds
+    /// beside them (`composer_overlay_active`).
+    pub(super) rows_drawn: bool,
     /// The transcript minimap's dashes, hover and measured column (minimap.rs).
     pub(super) minimap: super::minimap::MinimapState,
     /// The subagent viewer's list, kept apart so opening it never disturbs the main transcript's scroll.
@@ -779,6 +784,11 @@ pub(crate) struct NativeChatView {
     /// The transcript starts at the window's top edge under the floating work area header, so its
     /// first row reserves the header's height (`set_under_workarea_header`).
     pub(crate) under_workarea_header: bool,
+    /// Gx Air shows this chat: its box has no strip of pills (`set_in_gx_air`).
+    pub(crate) in_gx_air: bool,
+    /// The solid middle of the panel behind the transcript over a dotted or ASCII artwork, as last
+    /// drawn: its width and colour (`art_reading_panel`).
+    pub(crate) art_panel: std::cell::Cell<Option<(f32, gpui::Hsla)>>,
     /// How far a resize rail's grab strip on the pane's right reaches into it; the pane keeps
     /// that much room so the strip never covers the scrollbar (`set_right_rail_reach`).
     pub(crate) right_rail_reach: f32,
@@ -931,6 +941,12 @@ impl NativeChatView {
                 initial_option_labels["modelDisplay"] = json!(model_label);
             }
         }
+        // Until the core's first document.
+        let placeholder = if config.page_box.is_some() {
+            ghostex_gx_chat_core::composer::page_box::PLACEHOLDER
+        } else {
+            ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER
+        };
         Self {
             draft_id: format!(
                 "{}-{}",
@@ -944,7 +960,7 @@ impl NativeChatView {
             runtime,
             error,
             snapshot: Arc::new(json!({
-                "composerPlaceholder": ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER,
+                "composerPlaceholder": placeholder,
                 "composerActions": {"summary": true, "note": false, "stash": true, "attach": true, "terminal": true},
                 "optionLabels": initial_option_labels
             })),
@@ -956,6 +972,7 @@ impl NativeChatView {
             input_enter_sends: true,
             page_box_sent: false,
             page_box_words: None,
+            page_box_hint: String::new(),
             input_subscription: None,
             input_observer: None,
             suggestions: Default::default(),
@@ -976,6 +993,7 @@ impl NativeChatView {
             pending_draft_target: None,
             no_project_return: None,
             pending_target_tray: None,
+            pending_worktree_mode: None,
             pending_target_tray_generation: 0,
             pending_target_move_in_flight: false,
             draft_project_picker: None,
@@ -1042,6 +1060,7 @@ impl NativeChatView {
             document_paused: false,
             main_window: None,
             drawn_native_view: None,
+            drawn_page_parent: None,
             drawn_window_size: gpui::Size::default(),
             model_pill_bounds: Default::default(),
             menu_outside_pane: false,
@@ -1203,6 +1222,7 @@ impl NativeChatView {
             code_wrap_default: false,
             code_expanded: Arc::new(HashSet::new()),
             relay_picks: HashMap::new(),
+            approvals_fit: Default::default(),
             retried_delivery_notices: HashSet::new(),
             dictation: None,
             dictate_pressed: Default::default(),
@@ -1217,6 +1237,7 @@ impl NativeChatView {
             composer_outer_bounds: Default::default(),
             composer_outer_height: Default::default(),
             composer_overlay_active: false,
+            rows_drawn: false,
             minimap: Default::default(),
             subagent_list,
             subagent_focus: cx.focus_handle(),
@@ -1235,6 +1256,8 @@ impl NativeChatView {
             api_error_tick: std::cell::Cell::new(false),
             tool_clock_tick: std::cell::Cell::new(false),
             under_workarea_header: false,
+            in_gx_air: false,
+            art_panel: Default::default(),
             right_rail_reach: 0.0,
             where_pill_shows_project: false,
             where_copied: None,
@@ -1312,8 +1335,12 @@ impl NativeChatView {
                 .unwrap_or_default(),
             super::keyboard::tab_queues(),
         );
+        let placeholder = match self.in_gx_air {
+            true => ghostex_i18n::tr("Message").into(),
+            false => self.page_box_placeholder(placeholder),
+        };
         if self.input_placeholder != placeholder {
-            self.input_placeholder = placeholder.to_owned();
+            self.input_placeholder = placeholder.into_owned();
             self.input.as_ref().unwrap().update(cx, |input, cx| {
                 input.set_placeholder(self.input_placeholder.clone(), window, cx)
             });
@@ -1446,6 +1473,7 @@ impl NativeChatView {
         // And while a card is open, a chat box that holds the keyboard without having been clicked
         // into hands it to the card at every draw: GPUI runs the field's own shortcuts (Paste)
         // before the chat's key handler (`secret_card_key`) can send them to the card.
+        self.settle_private_field(window, cx);
         if self.input_window == Some(window.window_handle().window_id()) {
             let composer_focused = self
                 .input
@@ -1456,10 +1484,12 @@ impl NativeChatView {
             } else if !self.secret_request_inputs.composer_chosen
                 && let Some(secret) = self.open_secret_field()
             {
-                secret.update(cx, |secret, cx| secret.focus(window, cx));
+                let field = secret.read(cx).focus_handle(cx);
+                self.focus_private_field(field, window, cx);
             }
         }
-        if self.focus_requested {
+        // Catch up covers the chat box, which gets the keyboard once it closes.
+        if self.focus_requested && !self.inbox_catch_up().is_object() {
             self.focus_requested = false;
             if let Some(input) = &self.input {
                 let composer = input.read(cx).focus_handle(cx);
@@ -1476,7 +1506,8 @@ impl NativeChatView {
                 } else if was_focused || !self.chat_text_field_focused(window, cx) {
                     match self.open_secret_field() {
                         Some(secret) => {
-                            secret.update(cx, |secret, cx| secret.focus(window, cx));
+                            let field = secret.read(cx).focus_handle(cx);
+                            self.focus_private_field(field, window, cx);
                             focused_secret = true;
                         }
                         None => {
@@ -1657,7 +1688,6 @@ impl NativeChatView {
     pub(crate) fn rebind_moved_session(
         &mut self,
         mut config: NativeChatConfig,
-        pending_worktree_action: Option<Value>,
         submission: Option<Value>,
         cx: &mut Context<Self>,
     ) {
@@ -1670,14 +1700,12 @@ impl NativeChatView {
         self.config = config;
         self.pending_draft_target = None;
         self.pending_target_tray = None;
+        self.pending_worktree_mode = None;
         self.pending_target_tray_generation = self.pending_target_tray_generation.wrapping_add(1);
         self.pending_target_move_in_flight = false;
         self.retarget_send_watch();
         let runtime = Self::start_runtime(&self.config, cx);
         runtime.set_focused(self.pane_focused);
-        if let Some(worktree_action) = pending_worktree_action {
-            runtime.call("action", vec![worktree_action]);
-        }
         if let Some(action) = submission {
             runtime.call("action", vec![action]);
         }
@@ -1703,11 +1731,16 @@ impl NativeChatView {
             self.draft_coordinator_mode = true;
         }
         self.cancel_send_watch(send_request_id);
-        if self.draft.is_empty() && !original_draft.is_empty() {
-            self.draft = original_draft.to_string();
-            self.draft_revision += 1;
-            self.input_needs_sync = true;
-            self.focus_requested = true;
+        // What was typed while it waited stays, behind the message that comes back.
+        self.held_send = None;
+        if !original_draft.is_empty() && self.draft != original_draft {
+            let draft = if self.draft.trim().is_empty() {
+                original_draft.to_string()
+            } else {
+                format!("{original_draft}\n\n{}", self.draft)
+            };
+            // Saved too: the kept draft is what was typed last.
+            self.replace_draft(&draft, false, false, cx);
             cx.emit(NativeChatEvent::DraftState(false));
         }
         cx.notify();
@@ -1725,6 +1758,11 @@ impl NativeChatView {
         // Catch up's ⋯ menu Pop out (inbox_catch_up.rs): the app opens the page, never the core.
         if action.get("type").and_then(Value::as_str) == Some(super::inbox_catch_up::POP_OUT) {
             self.catch_up_pop_out(cx);
+            return;
+        }
+        // A row's or card's ⋯ menu For agents (dock_row_card.rs): only what the card shows.
+        if action.get("type").and_then(Value::as_str) == Some(super::work_cards::FOR_AGENTS) {
+            self.toggle_for_agents(action["key"].as_str().unwrap_or_default(), cx);
             return;
         }
         // The long paste toast's Keep inline (long_paste.rs): the chat box's own text.
@@ -1802,6 +1840,14 @@ impl NativeChatView {
         let next =
             ghostex_gx_chat_core::composer::review_comments::append_to_draft(&self.draft, &content);
         self.replace_draft(&next, false, false, cx);
+    }
+
+    /// The same for a chat the user is not in: the keyboard stays where it is, also when the chat
+    /// is drawn next.
+    pub(crate) fn append_prompt_without_focus(&mut self, content: &str, cx: &mut Context<Self>) {
+        let focus_requested = self.focus_requested;
+        self.append_prompt(content, cx);
+        self.focus_requested = focus_requested;
     }
 
     pub(super) fn replace_draft(
@@ -2319,6 +2365,13 @@ impl NativeChatView {
                 Some("host") if request["method"] == "workReplyFailed" => self.reopen_failed_reply(&request["params"], cx),
                 // The offline-computer card's check and Retry name the chat's machine for the app
                 // (remote_conn/chat_computers.rs).
+                // The user's answer to what only they may allow, which the app gives as this
+                // computer's owner (owner_security/chat_asks.rs).
+                Some("host") if request["method"] == "answerOwnerAsk" => {
+                    let mut answer = request["params"].clone();
+                    answer["machineId"] = json!(self.config.machine_id);
+                    self.host("answerOwnerAsk", answer, cx)
+                }
                 Some("host") if matches!(request["method"].as_str(), Some("checkComputer" | "reconnectComputer")) => {
                     self.host(request["method"].as_str().unwrap_or_default(), json!({"machineId": self.config.machine_id}), cx)
                 }

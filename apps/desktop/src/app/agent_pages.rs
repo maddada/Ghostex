@@ -26,12 +26,16 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if !ghostex_gx_core::app_page_ready(page) {
+            return Err("This page is not in this version of Ghostex.".into());
+        }
         match page {
             "usage" => _ = self.show_takeover_page(TakeoverPage::Usage, cx),
             "agents-hub" => _ = self.show_takeover_page(TakeoverPage::AgentsHub, cx),
             "automations" => _ = self.show_takeover_page(TakeoverPage::AllAutomations, cx),
             "storage" => _ = self.show_takeover_page(TakeoverPage::Storage, cx),
             "media" => _ = self.show_takeover_page(TakeoverPage::MediaGen, cx),
+            "achievements" => self.show_achievements_page(None, cx),
             "notifications" => {
                 if !self.titlebar_notification_bell_visible() {
                     return Err("Notifications are turned off in this view.".into());
@@ -45,7 +49,13 @@ impl GhostexGpuiApp {
             ),
             "theme" => self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx),
             "commands" => self.run_sidebar_rail_item("commands", None, window, cx),
-            "ask-ghostex" => self.run_sidebar_rail_item("mainHub", None, window, cx),
+            "ask-ghostex" => self.handle_native_sidebar_action(
+                &crate::app::native_sidebar::actions::NativeSidebarAction {
+                    command: json!({ "type": "chief", "op": "open" }),
+                },
+                window,
+                cx,
+            ),
             "gbots" => self.dispatch_native_sidebar_ui(
                 json!({ "type": "setSidebarMode", "mode": "gbots" }),
                 cx,

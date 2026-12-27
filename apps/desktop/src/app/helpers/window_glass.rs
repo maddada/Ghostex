@@ -942,7 +942,7 @@ pub(crate) const FROSTED_MENU_KEEP_SATURATION: bool = true;
 /// (CDXC:AppModal 2026-10-29 on `frosted_dialog_fill`); tooltips take `apply_frosted_tooltip_blur`.
 pub(crate) fn apply_frosted_menu_blur(window: &gpui::Window) {
     window.set_background_blur_style(
-        gpui::px(frosted_menu_blur_value() * FROSTED_SURFACE_BLUR_SCALE),
+        gpui::px(frosted_surface_blur()),
         FROSTED_MENU_KEEP_SATURATION,
     );
 }
@@ -972,6 +972,11 @@ pub(crate) fn apply_frosted_tooltip_blur(window: &gpui::Window) {
 /// The Menu blur slider's value (`windowGlassMenuBlurRadius`), in points.
 fn frosted_menu_blur_value() -> f32 {
     f32::from(WINDOW_GLASS_MENU_BLUR_RADIUS.load(Ordering::Relaxed))
+}
+
+/// The blur of a frosted surface other than a tooltip (`apply_frosted_menu_blur`), in points.
+pub(crate) fn frosted_surface_blur() -> f32 {
+    frosted_menu_blur_value() * FROSTED_SURFACE_BLUR_SCALE
 }
 
 /// How much more than the Menu blur value a frosted surface other than a tooltip blurs: 25% more,
@@ -1030,18 +1035,10 @@ pub(crate) fn popup_window_panel_surface(color: Hsla) -> Hsla {
 
 /// CDXC:AppModal 2026-10-29 DECISION:
 /// User, of the Send Bug / Feedback dialog drawn as a near-black box over the glass window, next to the Accounts & limits popover: "please make these kinds of pop ups not so black when transparency is enabled it looks weird, make them transparent but with frosted bg like this one". Under window glass the form dialogs (Send Bug / Feedback, Add Project, Rename Session and Rename Worktree, Add and Delete Worktree, New and Make Coordinator, Agent Hooks, Session note, Delayed send and the other small dialogs opened through `gpui_native_dialog_palette`) take the popover's fill exactly: `frosted_menu_fill` over the frosted menus' blur in their own window, so the content behind them reads blurred through a thin tint (32% dark at first, 45% now, see below; 60% light on macOS; the menus' coverage on Windows; opaque on Linux, where a compositor may not blur). Their fields and section panels get a stronger ink wash (`ModalPalette::frosted_dialog`, `frosted_dialog_washes`) so they stay clear on the thinner glass. Asked whether the large panels should follow, the user answered "Frost them too": Settings and its pages, Search by Prompt, the Agents Hub, Quick Access (and Browser History, which shares its palette) and the New Thread picker take the same fill and the same stronger washes (`frosted_dialog_washes`) for their lists, fields and rows. Supersedes the 2026-09-30 "less transparent (darker bg)" fill (`frosted_modal_fill`) for all of these; the Mermaid diagram, Markdown table and Visual page viewers keep it. Then, of those large panels: "please make the glass in the settings and other similar windows that we made transparent+frosted show darker bg pls". The large panels stay frosted but take a darker tint (`frosted_panel_fill`): the theme colour, not lifted toward white, covering `FROSTED_PANEL_ALPHA_DARK` (60%) of the blur in dark mode and `FROSTED_PANEL_ALPHA_LIGHT` (75%) in light mode on macOS; Windows keeps the menus' 86%, already darker, and Linux stays opaque. Their washes are unchanged. The form dialogs keep the popover's fill. Then, of the bell's Notifications dropdown: "please for dropdowns like this one we need to do same as what we did for settings bg ... this dropdown is too black now": the titlebar's dropdown panels (Notifications, Tips, Resources, Dev servers) take the large panels' fill (`popup_window_panel_surface`) and the dialogs' washes on their cards and hairlines, instead of the 2026-09-30 near-solid fill. And: "we need to make all of those frosted backgrounds we did in settings and other backgrounds have 25% more blur (same for the dropdowns too)": every frosted surface but a tooltip (the dialogs, the large panels, the popovers, the dropdowns and menus) blurs `FROSTED_SURFACE_BLUR_SCALE` (1.25) times the Menu blur value, 25 points at the default 20, so the user's own Menu blur choice still scales it; tooltips keep the Menu blur value. Asked whether tooltips should blur more too, the user answered "No, keep tooltips as they are", and Settings and Help say that menus, panels and dialogs blur a quarter more than the Menu blur number while tooltips use it as is. Asked whether the terminal bar's account and skills flyouts should become frosted windows too, the user answered "Yes, as a separate task": they draw in a frosted host of their own with the popover's fill and this blur, and, approved next, so does the ⋯ menu itself, so the menu and its flyouts match (CDXC:AppModal 2026-10-29 in render/terminal_agent_action_bar/flyout_host.rs). Then, shown the browser panel's ⋯ menu, Browser History and Settings washing out over a white page and offered darker tints, macOS vibrancy or solid fills, the user answered "let's try 45% tint": in dark mode on macOS the popover fill the menus, dropdowns, popovers and form dialogs share covers 45% of the blur (`WINDOW_GLASS_MENU_ALPHA`) instead of 32%; the large panels stay at 60% for now, and light mode (60%), Windows (86%) and Linux (opaque) are unchanged. Glass off, nothing changes. Superseded on 2026-10-29 for the fill's numbers: the popover fill is now the large panels' (no lift, 60% dark / 75% light on macOS), so the 45% above and the "large panels stay at 60% for now" are no longer a difference (CDXC:Theming 2026-10-29 on `frosted_menu_fill`).
+#[allow(dead_code)] // The dialogs draw `card_glass` in this same coverage (CDXC:AppModal 2026-12-26 in helpers/frozen_glass.rs).
 pub(crate) fn frosted_dialog_fill(color: Hsla) -> Hsla {
     frosted_menu_fill(color)
 }
-
-/// How much of the blur a frosted surface's tint covers on macOS in dark mode: 68%, clearly
-/// translucent over blurred dark/art backdrops while keeping body text legible even over bright
-/// wallpapers, well short of the near-solid 86% fill.
-pub(crate) const FROSTED_PANEL_ALPHA_DARK: f32 = 0.68;
-
-/// `FROSTED_PANEL_ALPHA_DARK` in light mode: translucent enough to let light/art backdrops softly
-/// tint the surface while keeping dark ink crisp.
-pub(crate) const FROSTED_PANEL_ALPHA_LIGHT: f32 = 0.78;
 
 /// How much of the blur a frosted surface's tint covers, the one source for the large panels, the
 /// dropdowns, the menus, the popovers, the form dialogs and the tooltips: `FROSTED_PANEL_ALPHA_DARK`

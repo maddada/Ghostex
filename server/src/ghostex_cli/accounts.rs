@@ -29,11 +29,18 @@ limit resets and when each expires (local time; a reset that only covers one mod
 Fable, names it), and whether an agent may switch a thread to it.
 With --json, each account includes structured `windows` (with `resetsAt`) and `limitResets`
 (`count` and `resets` with `id`, `expiresAt`, `clears` and, for a reset that only covers one
-model, `scope` such as Fable; a reset without `scope` covers all usage).
+model, `scope` such as Fable; a reset without `scope` covers all usage). A `scope`-labeled
+Claude reset like `Fable` (`clears: [\"seven_day_overage_included\"]`) only clears Fable's weekly
+bucket — it does NOT reset regular weekly (`7d`) usage for Opus or Sonnet.
 
 `accounts use-reset` spends one available limit reset (the soonest expiring by default, or
 `--reset <n>` in `accounts status` order) and prints the outcome and updated usage reading.
 Never spend a limit reset on your own; agents may run `use-reset` only when the user asks for it.
+Before running `use-reset` on a `scope`-labeled reset (even when the user asks to use a reset),
+check that bucket's current usage first (`ghostex accounts status` or `--json`). If that bucket
+is at 0% (for example, Fable is at 0% while only regular weekly `7d` is full), do NOT spend it
+silently — tell the user plainly that it only clears Fable (currently 0%) and won't give Opus
+or Sonnet any room, so using it would waste the reset.
 
 Then the accounts Ghostex reads only for their usage (Settings > Accounts): Antigravity (the
 Antigravity CLI signed in on this computer, read from its own status line), Grok Build (the Grok
@@ -53,7 +60,13 @@ Spends one available limit reset on a saved Claude or Codex account and prints t
 (used, nothing to reset, no reset left, or failed) along with the account's updated usage reading.
 
 Never spend a limit reset on your own: agents may run this command only when the user explicitly
-asks to use a limit reset.
+asks to use a limit reset. A `scope`-labeled Claude reset like `Fable` (`clears:
+[\"seven_day_overage_included\"]`) only clears Fable's weekly bucket — it does NOT reset regular
+weekly (`7d`) usage for Opus or Sonnet. Before running `use-reset` on a scoped reset (even when
+the user asks), check that bucket's current usage first (`ghostex accounts status` or `--json`):
+if Fable is at 0% (or only regular weekly `7d` is full), do NOT spend it silently — tell the user
+plainly that it only clears Fable (currently 0%) and won't give Opus or Sonnet any room, so using
+it would waste the reset.
 
 Arguments:
   <number|email>           Account number (with or without #), email, or account id
@@ -248,6 +261,17 @@ fn usage_text(row: &Value) -> String {
         .join(" · ")
 }
 
+/// "Sign-in ends Jan 21 09:00", with what to do in its last week.
+fn sign_in_ends_line(row: &Value) -> Option<String> {
+    let ends = chrono::DateTime::parse_from_rfc3339(row["signInEndsAt"].as_str()?).ok()?;
+    let day = ends.with_timezone(&chrono::Local).format("%b %-d %H:%M");
+    Some(if row["signInEndsSoon"] == true {
+        format!("Sign-in ends {day}: sign in again in Settings > Accounts before then")
+    } else {
+        format!("Sign-in ends {day}")
+    })
+}
+
 fn print_account(row: &Value, all_sessions: bool) {
     let text = |key: &str| row[key].as_str().unwrap_or_default();
     let label = if text("email").is_empty() {
@@ -291,6 +315,9 @@ fn print_account(row: &Value, all_sessions: bool) {
     }
     if let Some(reason) = row["disabledReason"].as_str() {
         println!("        {reason}");
+    }
+    if let Some(line) = sign_in_ends_line(row) {
+        println!("        {line}");
     }
     if let Some(line) = resets_line(row) {
         println!("        {line}");

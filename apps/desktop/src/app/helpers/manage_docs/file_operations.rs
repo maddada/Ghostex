@@ -5,8 +5,10 @@ use std::{
 
 use anyhow::Result;
 
-use super::*;
-use crate::app::helpers::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::manage_docs::git_baseline::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
 
 /*
 CDXC:Docs 2026-08-09:

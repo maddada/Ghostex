@@ -100,6 +100,7 @@ pub(crate) async fn serve(
         })
         .await;
     let settings_paths = paths.clone();
+    let asked_id = id.clone();
     let page = serve_lane::run(move || {
         let pages_dir = visual_pages_dir(&gxserver_state_dir);
         // Broadcast mode (`screenshotMode`, synced everywhere): the page is served masked.
@@ -161,7 +162,11 @@ pub(crate) async fn serve(
     .await
     .flatten();
     let Some(page) = page else {
-        return gone();
+        let policy = served_policy(&asked_id, host, false);
+        return crate::server::blocking_section(|| {
+            super::gone::respond(&paths, &server_id, &asked_id, &policy)
+        })
+        .await;
     };
     // No token reaches this route, so no client; counted once an hour (capture.rs).
     crate::telemetry::feature_used("live_page", "opened", None);
@@ -273,35 +278,6 @@ pub(super) fn in_head(html: String, script: &str) -> String {
     let mut out = html;
     out.insert_str(at, script);
     out
-}
-
-/// What a page's address answers once the page is gone, in words the reader's page window, browser
-/// or phone shows, instead of an empty 404.
-fn gone() -> RoutedResponse {
-    const GONE_PAGE: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-        <title>This page is gone</title><style>:root{color-scheme:light dark}\
-        body{display:grid;place-content:center;min-height:90vh;margin:0;padding:0 24px;\
-        font:16px/1.5 system-ui,sans-serif;text-align:center}h1{font-size:20px;margin:0 0 8px}\
-        p{margin:0;opacity:.7}</style></head><body><h1>This page is gone</h1>\
-        <p>It was deleted, so there is nothing left to answer here.</p></body></html>";
-    let mut response = (StatusCode::NOT_FOUND, GONE_PAGE).into_response();
-    for (name, value) in [
-        (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-        (
-            header::CONTENT_SECURITY_POLICY,
-            "sandbox; default-src 'none'; style-src 'unsafe-inline'",
-        ),
-        (header::CACHE_CONTROL, "no-store"),
-    ] {
-        response
-            .headers_mut()
-            .insert(name, HeaderValue::from_static(value));
-    }
-    RoutedResponse {
-        endpoint_path: None,
-        response,
-    }
 }
 
 fn status(code: StatusCode) -> RoutedResponse {
@@ -552,6 +528,10 @@ fn push_state_script(
         }),
     };
     if let Some(record) = &record {
+        if let Some(taken) = super::take_back::page_state(record).filter(|_| answered_at.is_none())
+        {
+            state["takenBack"] = taken;
+        }
         // Its Replaced banner and its Undo bar for answers brought over (draft_carry.rs).
         for (key, value) in super::draft_carry::page_notices(record) {
             if key == "carried" && answered_at.is_some() {

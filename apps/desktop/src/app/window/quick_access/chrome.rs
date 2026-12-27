@@ -110,7 +110,9 @@ pub(crate) fn quick_access_icon(icon: &QuickAccessIcon, size: f32, color: Rgba) 
                 None => div().size(px(size)).flex_shrink_0().into_any_element(),
             }
         }
-        QuickAccessIcon::None => div().size(px(size)).flex_shrink_0().into_any_element(),
+        QuickAccessIcon::Tile { .. } | QuickAccessIcon::None => {
+            div().size(px(size)).flex_shrink_0().into_any_element()
+        }
     }
 }
 
@@ -965,8 +967,7 @@ pub(crate) fn visible_options<'a>(
         .collect()
 }
 
-/// The shared app tooltip: up to 30 lines of the row's full text, matching the
-/// React `AppTooltip` the project path and prompt preview rows use.
+/// The row's full text (a project's path, a prompt's preview), up to the lines any tooltip runs.
 pub(crate) fn quick_access_tooltip(
     text: String,
     window: &mut Window,
@@ -974,11 +975,12 @@ pub(crate) fn quick_access_tooltip(
 ) -> gpui::AnyView {
     let text = crate::app::screenshot_mode::masked_string(text);
     gpui_component::tooltip::Tooltip::element(move |_, _| {
-        v_flex().max_w(px(420.0)).gap(px(2.0)).children(
-            text.lines()
-                .take(30)
-                .map(|line| div().text_size(px(12.0)).child(line.to_owned())),
-        )
+        div()
+            .max_w(px(420.0))
+            .text_size(px(12.0))
+            .line_clamp(gpui_component::tooltip::TOOLTIP_MAX_LINES)
+            .text_ellipsis()
+            .child(text.clone())
     })
     .py(px(6.0))
     .px(px(8.0))

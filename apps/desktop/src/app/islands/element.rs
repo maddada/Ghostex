@@ -18,8 +18,9 @@ use gpui::{
 
 use super::card::stand_in;
 use super::doorstep::{doorstep, undrawn_keyboard};
+use super::from_sidebar;
 use super::overview::floating;
-use super::picture::{Coming, Look};
+use super::picture::{Coming, Look, PICTURED};
 use super::pointer::{self, Held};
 use super::stage::IslandsStage;
 use crate::app::element::{
@@ -90,15 +91,12 @@ impl Element for StageElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        #[cfg(all(
-            target_os = "macos",
-            any(debug_assertions, feature = "freeze-detector")
-        ))]
+        #[cfg(all(unix, any(debug_assertions, feature = "freeze-detector")))]
         super::control::count_frame();
         let cursor = window.last_cursor_style();
         crate::app::window::toast::begin_toast_frame(self.stage.entity_id());
         let mut strip = self.stage.update(cx, |stage, cx| {
-            stage.settle_into(bounds, cx);
+            stage.settle_into(bounds, window, cx);
             stage.strip(window, cx)
         });
         self.stage.read(cx).ground_cards.borrow_mut().clear();
@@ -123,16 +121,24 @@ impl Element for StageElement {
         self.stage
             .update(cx, |stage, _| stage.lid = Some(lid.clone()));
         strip.paint(window, cx);
+        // After them, so a row let go of here reaches none of them.
+        from_sidebar::listen(&self.stage, lid.clone(), window);
         let stage = self.stage.read(cx);
+        let closed_hand = stage.closed_hand.take();
         match stage.held.as_ref().map(|hold| hold.what) {
             Some(Held::Gap(edge)) => window.set_window_cursor_style(gap_cursor(edge)),
             Some(Held::Island | Held::Zoomed(_)) if stage.scene.dragging() => {
+                stage.closed_hand.set(true);
                 window.set_window_cursor_style(CursorStyle::ClosedHand);
             }
             // Gaps and text pass under a pointer that rests, and the system can take longer than a
-            // frame has to change the cursor, so it stays what it was until the strip rests.
+            // frame has to change the cursor, so it stays what it was until the strip rests. Only
+            // the hand opens at once when it lets go of an island.
             _ if stage.scene.sliding() && !stage.scene.in_overview() => {
-                window.set_window_cursor_style(*cursor);
+                window.set_window_cursor_style(match closed_hand {
+                    true => CursorStyle::Arrow,
+                    false => *cursor,
+                });
             }
             _ => {}
         }
@@ -175,12 +181,14 @@ impl IslandsStage {
     fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let frame = self.scene.frame();
         let mut strip = div().relative().size_full().overflow_hidden();
-        if self.scene.lanes.list().is_empty() && frame.islands.is_empty() {
+        if self.takes_whole_strip() {
+            strip = strip.child(self.slot(self.scene.view(), 1.0));
+        } else if self.scene.lanes.list().is_empty() && frame.islands.is_empty() {
             let there = 1.0 - frame.overview;
             strip = strip.child(
                 at(self.scene.view())
                     .opacity(there)
-                    .child(self.nothing_open()),
+                    .child(self.nothing_open(cx)),
             );
         }
         if let Some((slot, shown)) = frame.slot {
@@ -253,7 +261,7 @@ impl IslandsStage {
     /// The empty window gets a message box by itself, so for a moment this says nothing.
     ///
     /// CDXC:Islands 2026-12-24 WHY: it said "Pick a chat or a terminal in the sidebar" while an agent's first chat was still being made, which takes seconds, so a new person read that before the message box they should see alone (Q17).
-    fn nothing_open(&self) -> impl IntoElement {
+    fn nothing_open(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (id, says) = match self.chat_comes {
             true => ("islands-chat-comes", "Starting a chat…"),
             false => ("islands-no-chat", "Click New chat to start"),
@@ -261,11 +269,14 @@ impl IslandsStage {
         div()
             .size_full()
             .flex()
+            .flex_col()
+            .gap(px(12.0))
             .items_center()
             .justify_center()
             .text_size(px(14.0))
             .text_color(titlebar_text_color().opacity(0.6))
             .child(ghostex_i18n::tr(says).to_string())
+            .children((!self.chat_comes).then(|| self.first_pane_button(cx)))
             .with_animation(id, Animation::new(SAYS_SO_AFTER), |words, t| {
                 words.opacity(smoothstep(0.75, 1.0, t))
             })
@@ -307,7 +318,7 @@ impl IslandsStage {
         let bar_picture = (scale != 1.0 && turned < 1.0)
             .then(|| {
                 let whole = size(px(content.w), px(HEADER_H));
-                let look = self.bar_look(tile);
+                let look = self.bar_look(tile, cx);
                 let bar = || {
                     let bar = div().w(whole.width).h(whole.height);
                     self.bar(bar, content.w, tile, window, cx)
@@ -367,7 +378,8 @@ impl IslandsStage {
             .overflow_hidden()
             .child(at(place).child(view))
         });
-        let stand_in = self.face(id).filter(|_| scale != 1.0).and_then(|face| {
+        let small = self.face(id).filter(|_| PICTURED && scale != 1.0);
+        let stand_in = small.and_then(|face| {
             let drawn = self.pictures.borrow().has(id);
             let mut stands = stand_in(face, drawn, rect.w, window, cx)?;
             let place = Rect::new(slid, bar_height, rect.w, rect.h - bar_height);
@@ -414,8 +426,30 @@ impl IslandsStage {
                 if scale == 1.0 {
                     // Past the window's lights.
                     let past = step.map_or(0.0, |step| (step.width - slid - 1.0).max(0.0));
-                    let bar = bar.left(px(slid + past)).w(px(rect.w - past));
-                    body.child(self.bar(bar, rect.w - past, tile, window, cx))
+                    // Before the window's own buttons, for a pane that reaches under them.
+                    let caption = self.size.width.as_f32() - self.place.margin - self.place.caption;
+                    let under = self.place.caption > 0.0 && rect.y < HEADER_H;
+                    let under = if under { rect.right() - caption } else { 0.0 };
+                    let room = (rect.w - past - under.max(0.0)).max(0.0);
+                    // Its padding keeps a bar wider than a sliver of room, so there the room cuts it.
+                    let cut = under > 0.0;
+                    let (x, y) = if cut { (0.0, 0.0) } else { (slid + past, -1.0) };
+                    let bar = bar.left(px(x)).top(px(y)).w(px(room));
+                    let bar = self.bar(bar, room, tile, window, cx);
+                    let place = Rect::new(slid + past, -1.0, room, bar_height);
+                    body.child(match cut {
+                        true => at(place).overflow_hidden().child(bar).into_any_element(),
+                        false => bar.into_any_element(),
+                    })
+                } else if !PICTURED {
+                    // The bar goes as the card comes, which has all it says.
+                    let out = smoothstep(0.0, 0.5, frame.overview);
+                    let place = at(Rect::new(slid, -1.0, rect.w, rect.h));
+                    let card = self.whole_card(tile, (rect.w, rect.h), cx);
+                    let card = card.map(|card| place.opacity(out).child(card));
+                    let bar = (out < 1.0).then(|| self.small_bar(bar, rect.w, tile, window));
+                    body.children(bar.map(|bar| bar.opacity(1.0 - out)))
+                        .children(card)
                 } else {
                     let w = content.w * scale;
                     let place = Rect::new(slid + (rect.w - w) * 0.5, -1.0, w, shrunk);

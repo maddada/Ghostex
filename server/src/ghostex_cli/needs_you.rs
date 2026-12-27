@@ -69,7 +69,8 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
                 params.insert("answerDetails".into(), json!(details));
             }
         }
-        "status" | "answer" | "suggest" => {
+        "suggest" => suggestion_params(&parsed, &mut params)?,
+        "status" | "answer" => {
             let title = parsed
                 .rest
                 .first()
@@ -78,20 +79,15 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
                 .ok_or_else(|| usage_error(&format!("{subcommand} needs a short title.")))?;
             params.insert("op".into(), json!("status"));
             params.insert("title".into(), json!(title));
-            if subcommand == "suggest" {
-                params.insert("kind".into(), json!("suggestion"));
-            }
             for key in ["detail", "details", "link", "availability"] {
                 if let Some(value) = flag(&parsed, key) {
                     params.insert(key.into(), json!(value));
                 }
             }
-            if subcommand != "suggest" {
-                if let Some(what) = review_flag(rest)? {
-                    params.insert("review".into(), json!(what));
-                }
+            if let Some(what) = review_flag(rest)? {
+                params.insert("review".into(), json!(what));
             }
-            if matches!(subcommand, "status" | "answer") && parsed.flags.truthy("checkpoint") {
+            if parsed.flags.truthy("checkpoint") {
                 params.insert("checkpoint".into(), json!(true));
             }
         }
@@ -146,7 +142,132 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
         print_json(&answer);
         return Ok(());
     }
+    if subcommand == "suggest" {
+        return print_suggestion(&answer);
+    }
     print_answer(subcommand, &answer);
+    Ok(())
+}
+
+/// What `suggest` sends, from a chat or a coordinator (session_needs_you/suggestions.rs): a new
+/// suggestion, or (`suggest S715 --same S12`) what one saved before is.
+pub(super) fn suggestion_params(
+    parsed: &ParsedArgs,
+    params: &mut Map<String, Value>,
+) -> CliResult<()> {
+    // `--new "…"` takes the words after it: what is different for a saved one, the title otherwise.
+    let (is_new, after_new) = match parsed.flags.0.get("new") {
+        Some(crate::ghostex_cli::args::FlagValue::Text(value)) => (true, Some(value.clone())),
+        _ => (parsed.flags.truthy("new"), None),
+    };
+    let words = Some(parsed.rest.join(" "))
+        .map(|words| words.trim().to_string())
+        .filter(|words| !words.is_empty());
+    let (card, words) = match words {
+        Some(words) if is_saved_suggestion(&words) => (Some(words), None),
+        words => (None, words),
+    };
+    let title = words.or_else(|| flag(parsed, "title"));
+    let (title, different) = match (&card, title) {
+        (None, None) => (after_new, None),
+        (_, title) => (title, after_new),
+    };
+    let (same, belongs) = (flag(parsed, "same"), flag(parsed, "belongs"));
+    if card.is_none() && title.is_none() && same.is_none() {
+        return Err(usage_error("suggest needs one line about what is wrong."));
+    }
+    params.insert("op".into(), json!("status"));
+    params.insert("kind".into(), json!("suggestion"));
+    params.insert("isNew".into(), json!(is_new));
+    for (key, value) in [
+        ("card", card),
+        ("title", title),
+        ("same", same),
+        ("belongs", belongs),
+        ("different", different),
+        ("suggestionType", flag(parsed, "type")),
+        ("detail", flag(parsed, "detail")),
+        ("see", flag(parsed, "see")),
+        ("cost", flag(parsed, "cost")),
+    ] {
+        if let Some(value) = value {
+            params.insert(key.into(), json!(value));
+        }
+    }
+    Ok(())
+}
+
+fn is_saved_suggestion(words: &str) -> bool {
+    words
+        .strip_prefix(['S', 's'])
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Says what became of a suggestion, or asks what a saved one is.
+pub(super) fn print_suggestion(answer: &Value) -> CliResult<()> {
+    let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_string();
+    let (id, title) = (text(answer, "id"), text(answer, "title"));
+    let minutes = answer["minutes"].as_u64().unwrap_or(3);
+    let because = Some(text(answer, "reason"))
+        .filter(|reason| !reason.is_empty())
+        .map(|reason| format!(" (\"{reason}\")"))
+        .unwrap_or_default();
+    match text(answer, "outcome").as_str() {
+        "near" => {
+            println!("Saved as {id}. These earlier ones are close. Is yours one of them?\n");
+            for one in answer["near"].as_array().into_iter().flatten() {
+                let about = Some(text(one, "about"))
+                    .filter(|about| !about.is_empty())
+                    .map(|about| format!("\n    {}", about.replace('\n', " ")))
+                    .unwrap_or_default();
+                println!(
+                    "  {} ({}): {}{about}",
+                    text(one, "id"),
+                    text(one, "where"),
+                    text(one, "title")
+                );
+            }
+            println!(
+                "\nAnswer now with one of these:\n  ghostex needs-you suggest {id} --same <ref>     the same problem or wish, also when yours is another example of it\n  ghostex needs-you suggest {id} --belongs <ref>  not the same, but one fix or one decision covers both\n  ghostex needs-you suggest {id} --new            none of them; sharing a screen or a word is new\nJoining loses nothing: the card keeps your words, and the user can take them out again. Without an answer it is shown as new in {minutes} minutes."
+            );
+        }
+        "different" => println!(
+            "Saved as {id}, but the user dismissed {} \"{title}\" on {}{because}, and yours is close to it. Answer now with one of these:\n  ghostex needs-you suggest {id} --same {}   it is that one: nothing is sent\n  ghostex needs-you suggest {id} --new \"<what is different now>\"   the user sees those words on the card",
+            text(answer, "dismissed"),
+            text(answer, "on"),
+            text(answer, "dismissed"),
+        ),
+        "handled" if answer["answered"] == true => println!(
+            "Nothing sent: the user answered {id} \"{title}\" on {}{because}, so it is being dealt with. Is it back after a fix? Send it again with --new \"<what you saw>\".",
+            text(answer, "on"),
+        ),
+        "handled" => println!(
+            "Nothing sent: the user dismissed {id} \"{title}\" on {}{because}. Leave it.",
+            text(answer, "on"),
+        ),
+        "working" => println!(
+            "{id} \"{title}\" is being worked on. Yours is a step of it now, and the thread on it was told if it is running."
+        ),
+        "repeated" => match answer["times"].as_u64().unwrap_or(1) {
+            // The same agent sent its own one again.
+            0 | 1 => println!("{id} \"{title}\" is in the Inbox already, from you."),
+            times => println!(
+                "Joined {id} \"{title}\": it came up {times} times now, and the card keeps your words."
+            ),
+        },
+        "related" => println!("Joined {id} \"{title}\": yours is inside that card, under \"Belongs with it\"."),
+        _ => {
+            println!(
+                "{id} is in the Inbox under Suggestions: \"{title}\". Silent; nothing starts until the user presses Queue it."
+            );
+            if text(answer, "suggestionType").is_empty() {
+                println!(
+                    "Next time say what it is about: --type \"{}\".",
+                    ghostex_gx_protocol::suggestion_types::names()
+                );
+            }
+        }
+    }
     Ok(())
 }
 
@@ -191,16 +312,6 @@ fn print_answer(subcommand: &str, answer: &Value) {
                 text("tag"),
             );
         }
-        "suggest" if answer["coordinator"] == true => println!(
-            "{} added under Suggestions in your coordinator's Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches your coordinator as a message.",
-            text("id"),
-            text("title"),
-        ),
-        "suggest" => println!(
-            "{} added under Suggestions in the Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
-            text("id"),
-            text("title"),
-        ),
         "status" | "answer" if answer["heldMidstep"] == true => println!(
             "Updated In progress silently (\"{}\"): held out of Inbox > Finished while {}. Pass --checkpoint only if the user explicitly asked for a mid-task check-in.",
             text("title"),

@@ -122,6 +122,33 @@ pub fn area_value_at_scale(key: &str, percent: f64) -> f64 {
     }
 }
 
+/// The patch that turns Scale areas separately on: each area starts at the size it has now.
+pub fn separate_areas_patch(settings: &Map<String, Value>) -> Map<String, Value> {
+    let mut patch = Map::new();
+    if !scale_areas_separately(settings) {
+        let scale = interface_scale_percent(settings);
+        for key in SCALED_AREA_SETTINGS {
+            patch.insert(key.into(), Value::from(area_value_at_scale(key, scale)));
+        }
+    }
+    patch.insert(SCALE_AREAS_SEPARATELY_SETTING.into(), Value::Bool(true));
+    patch
+}
+
+/// The patch that sets only the terminal's font size, from the Terminal page.
+///
+/// CDXC:Settings 2026-12-27 DECISION:
+/// The terminal's size is always usable on Settings > Terminal (the font, its size and the cursor are the rows in front there). While one Scale drives every area, changing it turns Scale areas separately on and gives the sidebar, chat and Files the size they have, so nothing else changes.
+pub fn terminal_font_size_patch(settings: &Map<String, Value>, size: f64) -> Map<String, Value> {
+    let mut patch = separate_areas_patch(settings);
+    let (min, max) = TERMINAL_FONT_SIZE_RANGE;
+    patch.insert(
+        TERMINAL_FONT_SIZE_SETTING.into(),
+        Value::from(size.clamp(min, max)),
+    );
+    patch
+}
+
 /// The value an area draws with: its own saved value when areas scale separately (`None` when it
 /// is not saved, so the reader keeps its own default), else the one taken from Scale. Each reader
 /// still applies its own range.

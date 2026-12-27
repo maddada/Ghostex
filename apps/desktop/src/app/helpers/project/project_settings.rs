@@ -4,13 +4,20 @@
 // recent-project mutations, and project settings/presentation conversions.
 // See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
-};
+use std::{collections::HashSet, time::Duration};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::board_gxserver::automation::*;
+use crate::app::helpers::board_gxserver::git_actions_and_project_paths::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::remote::previous_sessions::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::sidebar::command_id_helpers::*;
+use crate::app::helpers::sidebar::sidebar_defaults_types::*;
+use crate::app::model::json_helpers::*;
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
 
 #[derive(Clone, Debug)]
 pub(crate) enum GpuiProjectSettingsMetadataUpdate {
@@ -213,17 +220,14 @@ pub(crate) fn gpui_open_projects_from_presentation_snapshot(
     else {
         return Vec::new();
     };
-    let mut session_counts = HashMap::<&str, u64>::new();
-    for session in snapshot
+    let listed: Vec<_> = snapshot
         .get("sessions")
         .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten()
-    {
-        if let Some(project_id) = session.get("projectId").and_then(serde_json::Value::as_str) {
-            *session_counts.entry(project_id).or_default() += 1;
-        }
-    }
+        .filter_map(ghostex_gx_core::ListedSession::from_wire)
+        .collect();
+    let session_counts = ghostex_gx_core::own_rows_by_project(&listed);
 
     projects
         .iter()
@@ -252,7 +256,7 @@ pub(crate) fn gpui_open_projects_from_presentation_snapshot(
                 serde_json::json!(
                     session_counts
                         .get(raw_project_id)
-                        .copied()
+                        .map(|count| *count as u64)
                         .or_else(|| project
                             .get("sessionCount")
                             .and_then(serde_json::Value::as_u64))

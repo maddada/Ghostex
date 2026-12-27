@@ -8,6 +8,7 @@
 //!
 //! CDXC:HeyGhostex 2026-12-24 WHY: a model of our own, trained on synthetic voices saying "Hey Ghostex" (`training/`), because a general keyword spotter (sherpa-onnx, tried first) missed the name in 22 of 150 voices and would have added an ONNX runtime to every download.
 
+pub mod guess;
 mod listener;
 mod net;
 mod resample;

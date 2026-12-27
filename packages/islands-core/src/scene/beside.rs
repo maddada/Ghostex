@@ -48,6 +48,28 @@ impl Scene {
         self.relayout(true);
     }
 
+    /// Puts `content` in a tab right behind the one of `by`, or beside it when that is in no island.
+    /// `go` as in `open_beside`.
+    pub fn open_tab_behind(&mut self, content: Content, by: ContentId, go: bool) {
+        self.recall(|l| l.place(content.id).is_some() || l.place(by).is_some());
+        let open = self.lanes.place(content.id).is_some();
+        let Some(place) = self.lanes.place(by).filter(|_| !open) else {
+            self.open_beside(content, Some(by), go);
+            return;
+        };
+        self.drag_cancel();
+        self.finish_swipe();
+        if let Some(tile) = self.lanes.tile_mut(place.tile) {
+            tile.push_behind(place.tab, content, go);
+        }
+        if go {
+            self.unblur();
+            self.leave_overview();
+            self.focus_tile(place.tile);
+        }
+        self.relayout(true);
+    }
+
     /// Adds `content` as a new active tab inside `tile`, leaving the island in place.
     pub fn open_tab_in(&mut self, tile: TileId, content: Content) {
         self.recall(|l| l.tile(tile).is_some() || l.place(content.id).is_some());
@@ -66,6 +88,36 @@ impl Scene {
         self.unblur();
         self.leave_overview();
         self.focus_tile(tile);
+        self.relayout(true);
+    }
+
+    /// Puts `all` next to each other in their order, around the one of them that is `by` and is open
+    /// already: as tabs of its island, or as islands left and right of it. Those open elsewhere move
+    /// there. The focus stays on `by`.
+    pub fn gather(&mut self, all: &[Content], by: ContentId, tabs: bool) {
+        if self.lanes.place(by).is_none() {
+            return;
+        }
+        for content in all.iter().filter(|content| content.id != by) {
+            self.remove_content(content.id);
+        }
+        let Some(place) = self.lanes.place(by) else {
+            return;
+        };
+        let others = all.iter().enumerate().filter(|(_, c)| c.id != by);
+        if tabs {
+            if let Some(tile) = self.lanes.tile_mut(place.tile) {
+                others.for_each(|(i, content)| tile.insert(place.tab + i, *content));
+            }
+        } else if let Some(lane) = self.lanes.get_mut(place.lane)
+            && let Some(at) = lane.find(place.tile)
+        {
+            for (i, content) in others {
+                let column = Column::new(vec![Tile::new(&[*content], 0, 1.0)], Width::Auto);
+                lane.columns.insert(at.col + i, column);
+            }
+            lane.focus = lane.find(place.tile).unwrap_or(at);
+        }
         self.relayout(true);
     }
 }

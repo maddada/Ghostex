@@ -7,7 +7,14 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use crate::app::helpers::*;
+use crate::app::helpers::remote::ssh_connection_share::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::tunnel_registry::*;
+use crate::app::helpers::remote::types::*;
+#[cfg(windows)]
+use crate::app::helpers::remote::windows_client::*;
+use crate::prelude::*;
 
 /// How long ssh gets to log in and report the port the remote side picked.
 const REVERSE_TUNNEL_PORT_WAIT: Duration = Duration::from_secs(20);

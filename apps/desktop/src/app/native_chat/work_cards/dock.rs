@@ -260,16 +260,24 @@ impl NativeChatView {
             // Beside the docked Work panel these leave out the rows it lists (inbox_hold.rs).
             let (rows, waiting_rows) = self.inbox_rows_shown();
             let (statuses, waiting_statuses) = self.inbox_statuses_shown(&statuses);
-            let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
+            let limit = dock_limit(dock);
             let hidden = rows.len().saturating_sub(limit);
             let all = hidden > 0 && self.expanded.contains(DOCK_ALL_ROWS);
+            let most = (DOCK_MAX_HEIGHT * s).min(window_height * DOCK_WINDOW_SHARE);
+            let queued = self.inbox_queue_growth();
+            let kept = self.kept_inbox_height();
+            // Another row fills the place of the one that was queued, so the list would stay as
+            // tall and the taller queue would push it up: then what is kept is also the most.
+            let list_height = match kept {
+                Some(height) if queued > 0.0 => height.min(most - queued),
+                _ => most - queued,
+            };
             let mut list = div()
                 .id("work-dock-rows")
                 .w_full()
                 .min_w_0()
-                .max_h(px(
-                    (DOCK_MAX_HEIGHT * s).min(window_height * DOCK_WINDOW_SHARE)
-                ))
+                .when_some(kept, |list, height| list.min_h(px(height.min(list_height))))
+                .max_h(px(list_height))
                 .overflow_y_scroll()
                 .track_scroll(&self.board.dock_scroll)
                 .flex()
@@ -282,9 +290,11 @@ impl NativeChatView {
             } else {
                 dock["pings"].clone()
             };
-            // Its bulk actions reach only the pings drawn here; Snooze all, which names none, goes.
+            // Its bulk actions reach only the pings drawn here; Snooze all
+            // and Dismiss all, which name none, go.
             if beside_panel && pings.is_object() {
                 pings["snoozeAll"] = Value::Null;
+                pings["dismissAll"] = Value::Null;
                 let unread: Vec<Value> = rows
                     .iter()
                     .filter(|row| row["unread"] == true)
@@ -309,7 +319,7 @@ impl NativeChatView {
             let mut pings_body = div().w_full().min_w_0().flex().flex_col();
             // Folded and still, the rows are not built at all.
             let drawn = if pings_shown { limit } else { 0 };
-            for (idx, row) in rows.iter().take(drawn).enumerate() {
+            for (idx, row) in rows.iter().enumerate().take(drawn) {
                 let focused = self.board.inbox_focus == Some(idx);
                 pings_body = pings_body.child(self.dock_row_at(row, focused, p, cx));
             }
@@ -361,6 +371,7 @@ impl NativeChatView {
                                     )
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.free_inbox_height();
                                     if !this.expanded.remove(DOCK_ALL_ROWS) {
                                         this.expanded.insert(DOCK_ALL_ROWS.to_string());
                                     }
@@ -409,8 +420,7 @@ impl NativeChatView {
                     parts.extend(body);
                     list = list.child(self.dock_sticky(parts, p));
                 }
-                (None, Some(body)) => list = list.child(body),
-                (None, None) => {}
+                (None, body) => list = list.children(body),
             }
             // Nothing left to answer or read: one All caught up line where the pings were
             // (gx-chat-core `inbox_fold::caught_up`, Q1941 A).
@@ -450,6 +460,7 @@ impl NativeChatView {
                 let parts = self.work_dock_recent(&recent, above, &mut open_above, p, cx);
                 list = list.child(self.dock_sticky(parts, p));
             }
+            let list_height = self.board.inbox_list_height.clone();
             let held = div()
                 .id("work-dock-list-hold")
                 .relative()
@@ -459,12 +470,21 @@ impl NativeChatView {
                     this.hold_inbox(*hovered, cx);
                 }))
                 .child(list)
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| list_height.set(bounds.size.height.as_f32()),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
                 .children(self.inbox_new_pill(waiting_rows + waiting_statuses, p, cx));
+            let body = div().w_full().min_w_0().flex().flex_col().child(held);
             surface = surface.child(self.disclosure_body_motion(
                 DOCK_MOTION_KEY,
                 motion,
                 0.0,
-                held.into_any_element(),
+                body.into_any_element(),
             ));
         }
         // Catch up's card or its ask strip, over the chat above the card, open or folded
@@ -476,6 +496,7 @@ impl NativeChatView {
         // Its rows' width, which decides what fits beside a question (`dock_row`); a change draws
         // the rows again at the new width.
         let width = self.board.dock_width.clone();
+        let painted = self.board.dock_bounds.clone();
         let chat = cx.weak_entity();
         Some(
             surface
@@ -483,6 +504,7 @@ impl NativeChatView {
                     gpui::canvas(
                         move |bounds, _, cx| {
                             top.set(Some(bounds.top()));
+                            painted.set(bounds);
                             let inner = (bounds.size.width.as_f32() - 2.0) / s;
                             if (width.get() - inner).abs() > 0.5 {
                                 width.set(inner);
@@ -586,6 +608,7 @@ impl NativeChatView {
             .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
             .on_click(cx.listener(|this, _, _, cx| {
+                this.free_inbox_height();
                 if !this.expanded.remove(DOCK_SNOOZED_ROWS) {
                     this.expanded.insert(DOCK_SNOOZED_ROWS.to_string());
                 }
@@ -606,4 +629,9 @@ impl NativeChatView {
         }
         out
     }
+}
+
+/// How many pings show before "N more": the core's `limit`.
+pub(in crate::app::native_chat) fn dock_limit(dock: &Value) -> usize {
+    dock["limit"].as_u64().unwrap_or(4) as usize
 }

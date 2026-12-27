@@ -40,6 +40,7 @@ pub(crate) mod merged_order;
 mod model;
 pub(crate) mod narrow_column;
 pub(crate) mod ordering;
+mod own_rows;
 mod placed_chats;
 mod program_status;
 mod project_drop_landing;
@@ -84,7 +85,6 @@ pub use armed_actions::{
     ARMED_ACTION_DELAYED_SEND,
 };
 pub use assemble::{collection_groups, owner_project_group_id, toggle_all_project_ids};
-pub(crate) use chief::CHIEF_TITLE;
 pub use chief::{ChiefRowView, HomeHeaderView};
 pub use close_successor::{
     close_project_group_is_active, close_project_successor_candidates,
@@ -114,7 +114,7 @@ pub use inputs::{
     MAX_RECENT_SPACE_SESSION_IDS, PINNED_SESSION_ORDER_SETTING_KEY,
     PROJECT_SESSION_ORDER_SETTING_KEY, UNIFIED_SESSION_ORDER_SETTING_KEY,
 };
-pub use lanes::{LaneGroup, LaneGroups, LanePlan};
+pub use lanes::LanePlan;
 pub use links::{
     link_chips_that_fit, SessionLink, SessionLinkGlyph, SessionLinkKind, SessionLinkTone,
     SessionLinks, SessionLinksBadge, SessionLinksChatPill, SessionLinksDisplay, SessionLinksRow,
@@ -137,11 +137,12 @@ pub use narrow_column::{
     inputs_in_space, ColumnEntry,
 };
 pub use ordering::session_is_snoozed;
+pub use own_rows::{own_row_count, own_rows_by_project, ListedSession};
 pub use project_drop_landing::{ProjectDropLanding, ProjectDropRow};
 pub use project_tooltip::{
     ProjectTooltip, ProjectTooltipPart, ProjectTooltipRow, ProjectTooltipTone,
 };
-pub use projects::project_sidebar_icon_data_url;
+pub use projects::{project_sidebar_icon_data_url, project_sidebar_icon_tile};
 pub use reveal::{
     reveal_plan, sidebar_mode_of_row, space_for_focused_row, FocusedRowSpace, SidebarRevealPlan,
 };
@@ -163,11 +164,11 @@ pub use tags::{
 pub use view::{
     rename_shake_key, CollectionView, CoordinatorBadge, CoordinatorBadgeTone, DelayedSendView,
     EmptyState, FoldedStatus, FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary,
-    GroupView, LabelDeadline, LanePage, LaneView, MachineChip, MachineFold, MachineNotice,
-    MachineSummary, MachineTabView, NeedsYou, OrderItem, OrderKind, ProjectContextView,
-    ProjectCopy, RemoteMachineView, RowNesting, RowWorktree, SectionView, SessionMenuFacts,
-    SessionRow, SessionTiming, SessionView, ShowAllProjectsRow, SidebarView, SpaceFirstProject,
-    SpaceSavedIcon, SpaceView, ThreadTally, WorktreeView, RENAME_SHAKE_FRESH_MS,
+    GroupView, LabelDeadline, LaneView, MachineChip, MachineFold, MachineNotice, MachineSummary,
+    MachineTabView, NeedsYou, OrderItem, OrderKind, ProjectContextView, ProjectCopy,
+    RemoteMachineView, RowNesting, RowWorktree, SectionView, SessionMenuFacts, SessionRow,
+    SessionTiming, SessionView, ShowAllProjectsRow, SidebarView, SpaceFirstProject, SpaceSavedIcon,
+    SpaceView, ThreadTally, WorktreeView, RENAME_SHAKE_FRESH_MS,
 };
 pub use work::{
     CleanupKept, CoordinatorMergedWorktree, CoordinatorMergedWorktrees, SessionWork,

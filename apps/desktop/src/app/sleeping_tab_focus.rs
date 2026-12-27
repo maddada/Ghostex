@@ -1,5 +1,7 @@
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     /// CDXC:SessionSleep 2026-09-29 DECISION:

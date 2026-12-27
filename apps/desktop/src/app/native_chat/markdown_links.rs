@@ -323,7 +323,10 @@ pub(super) fn session_pill_icon(
     };
     if coordinator {
         // The sidebar's coordinator crown (native_sidebar/threads.rs `coordinator_icon`).
-        return ("titlebar/coordinator-crown-points.svg", plain);
+        return (
+            ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
+            plain,
+        );
     }
     match crate::app::helpers::workspace_tab_agent_icon_path(agent_icon) {
         Some(path) => (

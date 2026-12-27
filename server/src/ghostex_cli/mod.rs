@@ -76,6 +76,7 @@ mod port_web_metadata;
 pub mod ports;
 mod previous_sessions;
 mod project_folders;
+mod project_icon;
 mod project_status;
 mod projects;
 mod question;
@@ -220,7 +221,11 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
     let command_name = argv[0].as_str();
     let args: Vec<String> = argv[1..].to_vec();
     if command_name == "-h" || command_name == "--help" {
-        println!("{}", usage::usage());
+        if args.iter().any(|arg| arg == "--all" || arg == "-a") {
+            println!("{}", usage::usage_all());
+        } else {
+            println!("{}", usage::usage());
+        }
         return Ok(0);
     }
     if matches!(command_name, "version" | "--version" | "-v" | "-V") {
@@ -501,6 +506,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
             run_bridge_action("relocateProject", Parser::Project, fail_on_not_ok, args)
         }
         "rename-project" => actions::run_rename_project(args),
+        "project-icon" => project_icon::run(args),
         "project-folder" => project_folders::run(args),
         "move-project-folder" => move_project_folder::run(args),
         "restore-recent-project" => run_bridge_action(

@@ -6,11 +6,10 @@
 //!
 //! The rows, their words and the user's decisions: packages/gx-protocol/src/mac_permissions.rs.
 use super::super::super::native_modal_kit::*;
-use super::super::catalog::SettingOption;
 use super::super::fields::{
-    ButtonVariant, FieldStates, FoldFrame, FoldRow, ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y,
-    SettingsPage, icon, settings_button, settings_fold_row, settings_icon, settings_note_row,
-    settings_section, settings_select_with_footer,
+    ButtonVariant, ComputerDropdownLook, ComputerOption, FieldStates, FoldFrame, FoldRow,
+    ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, SettingsPage, computer_dropdown, icon,
+    settings_button, settings_fold_row, settings_icon, settings_note_row, settings_section,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, page_header, settings_page};
@@ -380,27 +379,32 @@ impl MacPermissionsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let value = |mac: &Mac| {
-            mac.machine_id
-                .clone()
-                .unwrap_or_else(|| THIS_COMPUTER.to_string())
-        };
-        let options: Vec<SettingOption> = macs
+        let options = macs
             .iter()
-            .map(|mac| SettingOption {
-                label: mac.name.clone(),
-                value: value(mac),
+            .map(|mac| ComputerOption {
+                id: mac
+                    .machine_id
+                    .clone()
+                    .unwrap_or_else(|| THIS_COMPUTER.to_string()),
+                name: mac.name.clone(),
+                icon: Some(crate::app::gx_chat::session_directory::machine_icon(
+                    mac.machine_id
+                        .as_deref()
+                        .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID),
+                )),
+                this_computer: mac.machine_id.is_none(),
+                unavailable: None,
             })
             .collect();
-        let chosen = value(mac);
-        settings_select_with_footer(
-            self,
+        computer_dropdown(
             p,
             PICKER_ID,
-            &options,
-            "Only connected Macs shown".into(),
-            &chosen,
-            Some(PICKER_WIDTH),
+            options,
+            mac.machine_id.as_deref().unwrap_or(THIS_COMPUTER),
+            ComputerDropdownLook {
+                footer: Some("Only connected Macs shown".into()),
+                ..ComputerDropdownLook::fixed(PICKER_WIDTH)
+            },
             |page: &mut Self, value: String, _window, cx| {
                 let machine = (value != THIS_COMPUTER).then_some(value);
                 page.store
@@ -580,6 +584,7 @@ impl MacPermissionsTab {
         let end = h_flex()
             .flex_shrink_0()
             .items_center()
+            .py(px(8.0))
             .gap(px(14.0))
             .when(walking.is_some(), |end| {
                 end.child(spinner(p, &format!("mac-permission-{}", id.id()), 15.0))
@@ -593,6 +598,7 @@ impl MacPermissionsTab {
             .aria_label(id.title())
             .aria_expanded(open)
             .flex_1()
+            .flex_basis(px(210.0))
             .min_w_0()
             .min_h(px(ROW_MIN_HEIGHT))
             .pl(px(ROW_PADDING_X))
@@ -647,7 +653,9 @@ impl MacPermissionsTab {
                 h_flex()
                     .w_full()
                     .items_center()
-                    .gap(px(16.0))
+                    .justify_end()
+                    .flex_wrap()
+                    .gap_x(px(16.0))
                     .pr(px(ROW_PADDING_X))
                     .child(what)
                     .child(end),
@@ -729,7 +737,7 @@ impl MacPermissionsTab {
                     .into_iter()
                     .map(|list| pair(p, list, id.listed_as(), false)),
             )
-            .children(show.map(|show| div().pt(px(3.0)).flex().child(show)))
+            .children(show.map(|show| div().max_w_full().pt(px(3.0)).flex().child(show)))
             .into_any_element()
     }
 
@@ -772,8 +780,8 @@ impl MacPermissionsTab {
         let fold = settings_fold_row(
             p,
             FoldRow {
-                id: "mac-permissions-later",
-                label: "macOS asks for these when they come up",
+                id: "mac-permissions-later".into(),
+                label: "macOS asks for these when they come up".into(),
                 open,
                 frame: FoldFrame::SectionRow,
                 trailing: None,
@@ -927,6 +935,7 @@ fn pair(p: &SettingsPalette, left: &str, right: &str, left_names_it: bool) -> An
         .gap_y(px(2.0))
         .child(
             div()
+                .min_w_0()
                 .text_color(ink(left_names_it))
                 .child(ghostex_i18n::tr(left).to_string()),
         )

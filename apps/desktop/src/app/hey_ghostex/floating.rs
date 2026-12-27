@@ -2,11 +2,12 @@
 //!
 //! CDXC:HeyGhostex 2026-12-24 WHY: these are windows of their own although Ghostex draws what floats
 //! inside its window: they belong over the app the user is in, like the capture tool's. They never
-//! take the keyboard, so typing and shortcuts keep going to that app.
+//! take the keyboard by themselves, so typing and shortcuts keep going to that app; the card does after
+//! a click on its list, and when the shortcut opened it to type in (`typing.rs`).
 
 use gpui::{
-    App, Bounds, Context, Entity, Pixels, Render, Subscription, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    App, Bounds, Context, Entity, Pixels, Render, Subscription, TitlebarOptions, WeakEntity,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 
 use crate::GhostexGpuiApp;
@@ -23,6 +24,15 @@ impl GhostexGpuiApp {
             redraw.update(cx, |_, cx| cx.notify());
         }
     }
+
+    /// What was drawn on the pictures of the screens changed. They are as big as the screens, so
+    /// they don't draw themselves again with every word and every sound.
+    pub(super) fn redraw_hey_ghostex_ink(&self, cx: &mut App) {
+        if let Some(ink) = &self.hey_ghostex.ink {
+            ink.update(cx, |_, cx| cx.notify());
+        }
+        self.redraw_hey_ghostex(cx);
+    }
 }
 
 pub(super) fn watch<V: 'static>(
@@ -32,11 +42,24 @@ pub(super) fn watch<V: 'static>(
     let redraw = app
         .upgrade()
         .and_then(|app| app.read(cx).hey_ghostex.redraw.clone());
+    watch_only(redraw, cx)
+}
+
+pub(super) fn watch_only<V: 'static>(
+    redraw: Option<Entity<Redraw>>,
+    cx: &mut Context<V>,
+) -> Subscription {
     match redraw {
         Some(redraw) => cx.observe(&redraw, |_, _, cx| cx.notify()),
         None => Subscription::new(|| {}),
     }
 }
+
+/// The name of these windows on Linux, where the desktop lists them among the user's own
+/// (`app_windows.rs`) and has rules by name (`linux_hyprland.rs`).
+pub(crate) const TITLE: &str = "Hey Ghostex";
+/// The card's own, which gets the keyboard by it.
+pub(crate) const CARD_TITLE: &str = "Hey Ghostex card";
 
 pub(super) struct Floating<V> {
     pub(super) handle: WindowHandle<V>,
@@ -47,6 +70,7 @@ pub(super) struct Floating<V> {
 
 impl<V: Render + 'static> Floating<V> {
     pub(super) fn open(
+        title: &'static str,
         frame: Bounds<Pixels>,
         background: WindowBackgroundAppearance,
         cx: &mut App,
@@ -58,7 +82,10 @@ impl<V: Render + 'static> Floating<V> {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     display_id,
-                    titlebar: None,
+                    titlebar: cfg!(target_os = "linux").then(|| TitlebarOptions {
+                        title: Some(title.into()),
+                        ..Default::default()
+                    }),
                     focus: false,
                     show: true,
                     kind: WindowKind::PopUp,

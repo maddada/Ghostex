@@ -62,6 +62,7 @@ pub(crate) fn side_chat_needs(
         let Some(parent) = session.side_chat_parent_session_id.as_ref() else {
             continue;
         };
+        let session = session.quieted();
         if !session.has_question() && !session.awaiting_approval {
             continue;
         }
@@ -190,6 +191,8 @@ pub(crate) fn session_row(
     local_delayed_send: Option<&DelayedSendInput>,
     context: &RowContext<'_>,
 ) -> SessionRow {
+    // Its dots: what is snoozed in the Inbox draws none (`wait_snoozed` keeps the fact).
+    let session = &*session.quieted();
     let side_chats = context
         .side_chat_needs
         .get(&(key.project_id.clone(), key.session_id.clone()))
@@ -198,13 +201,13 @@ pub(crate) fn session_row(
     let lifecycle_state = sidebar_lifecycle_state(&session.lifecycle_state);
     let provider = provider_session_state(session);
     let is_live = provider == "exists";
-    let agent_icon = resolve_agent_icon(
+    let agent_icon = resolve_agent_icon(session.agent_icon.as_deref().or_else(|| {
         session
-            .agent_icon
+            .agent_name
             .as_deref()
-            .or(session.agent_name.as_deref())
-            .or(session.agent_id.as_deref()),
-    );
+            .or(session.agent_id.as_deref())
+            .and_then(ghostex_gx_protocol::agent_presets::name_as_agent_icon)
+    }));
     // `createGpuiRemotePresentationSessionRoutingId` puts the machine in front for a remote row;
     // a local row is `<project>:<session>` as it always was.
     let routing_id = match key.machine.remote_id() {
@@ -377,6 +380,7 @@ pub(crate) fn session_row(
         pending_question_count: session.pending_question_count + side_chats.questions,
         awaiting_answer: session.awaiting_answer || side_chats.awaiting_answer,
         awaiting_approval: session.awaiting_approval || side_chats.approval,
+        wait_snoozed: session.wait_snoozed,
         stuck,
         needs_user_only: needs_user_only(session, side_chats.approval),
         quota_resets_at: session.quota_resets_at.clone(),
@@ -428,6 +432,7 @@ pub(crate) fn session_row(
             quota_resets_at_ms: session.quota_resets_at.as_deref().and_then(parse_iso_ms),
         },
         last_interaction_at,
+        last_user_message_at: session.last_user_message_at.clone(),
         session_note,
         favicon_data_url: None,
         has_composer_draft: session.has_composer_draft,
@@ -474,6 +479,11 @@ pub(crate) fn session_row(
         is_coordinator,
         is_main_coordinator: session.is_main_coordinator
             && session.coordinator_role.as_deref() == Some("coordinator"),
+        last_message: session
+            .last_message
+            .as_ref()
+            .filter(|last| !last.text.is_empty())
+            .map(|last| (last.text.clone(), last.at)),
         started_by_coordinator: session.started_by_coordinator,
         coordinator_parent: match (
             session.coordinator_project_id.as_deref(),
@@ -499,9 +509,6 @@ pub(crate) fn session_row(
             },
         },
         is_lead: session.is_lead,
-        lead_link_count: session
-            .lead_link_count
-            .map_or(0, |count| u16::try_from(count).unwrap_or(u16::MAX)),
         lead_linked: session.coordinator_session_id.is_none()
             && session.lead_project_id.is_some()
             && session.lead_session_id.is_some()
@@ -549,5 +556,50 @@ pub(crate) fn session_row(
             .filter(|id| !id.is_empty())
             .map(str::to_string),
         key: Some(key),
+    }
+}
+
+#[cfg(test)]
+mod agent_icon_tests {
+    use super::*;
+    use crate::sidebar_view::tags::TagCatalog;
+
+    fn icon(agent: serde_json::Value) -> Option<String> {
+        let mut session = serde_json::json!({
+            "sessionId": "S1", "projectId": "P1", "groupId": "P1:active", "kind": "agent",
+            "surface": "workspace", "zmxName": "S90-P1-S1", "title": "Migration",
+            "activity": "idle", "lifecycleState": "running"
+        });
+        for (key, value) in agent.as_object().unwrap() {
+            session[key] = value.clone();
+        }
+        let session: PresentationSession = serde_json::from_value(session).unwrap();
+        let catalog = TagCatalog::default();
+        let context = RowContext {
+            catalog: &catalog,
+            debugging_mode: false,
+            always_show_state_tooltip: false,
+            session_notes: false,
+            session_tags: true,
+            show_coordinator_links: false,
+            side_chat_needs: &Default::default(),
+            store: &Default::default(),
+        };
+        let key = SessionKey::local("P1", "S1");
+        session_row(key, &session, None, None, &context).agent_icon
+    }
+
+    #[test]
+    fn an_agent_only_named_neon_is_not_neon_hub() {
+        for named in ["Neon", "neon"] {
+            assert_eq!(icon(serde_json::json!({ "agentName": named })), None);
+        }
+        for agent in [
+            serde_json::json!({ "agentIcon": "neon" }),
+            serde_json::json!({ "agentName": "Neon Hub" }),
+            serde_json::json!({ "agentId": "neon-hub" }),
+        ] {
+            assert_eq!(icon(agent.clone()).as_deref(), Some("neon"), "{agent}");
+        }
     }
 }

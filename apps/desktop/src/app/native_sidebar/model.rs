@@ -73,8 +73,8 @@ pub(crate) struct NativeSidebarSnapshot {
 }
 
 impl NativeSidebarGroup {
-    /// Whether the computer `session` runs on is out of reach. The chats of a lane can be on more
-    /// than one (flow_lanes in gx-core), and so can those of a project the user put a chat with.
+    /// Whether the computer `session` runs on is out of reach. The chats of a project the user put
+    /// a chat with can be on more than one (flow_lanes in gx-core).
     pub(crate) fn is_out_of_reach(&self, session: &NativeSidebarSession) -> bool {
         let own = session.details.get("stale").and_then(Value::as_bool);
         own.unwrap_or(self.is_stale)
@@ -84,8 +84,8 @@ impl NativeSidebarGroup {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativeSidebarGroup {
-    /// A lane of Ghostex Flow, or its chats without one, instead of a project: what its header
-    /// draws in place of a project's icon and folder facts.
+    /// A chat's own line instead of a project: what its header draws in place of a project's icon
+    /// and folder facts.
     #[serde(skip)]
     pub(crate) lane: Option<Arc<ghostex_gx_core::LaneView>>,
     #[serde(skip)]
@@ -107,8 +107,8 @@ pub(crate) struct NativeSidebarGroup {
     /// The home project (Main Hub).
     #[serde(default)]
     pub(crate) is_home: bool,
-    /// No project (gxserver `isNoProject`): its "Sessions" section reads "Chats" and it always
-    /// shows.
+    /// No project (gxserver `isNoProject`): its "Sessions" section reads "Chats", and it
+    /// shows only while it holds a session.
     #[serde(default)]
     pub(crate) is_no_project: bool,
     #[serde(default)]
@@ -304,6 +304,9 @@ pub(crate) struct NativeSidebarSpace {
     /// The uploaded logo the tile draws in place of `icon` (gx-core `SpaceView::logo`).
     #[serde(default)]
     pub(crate) logo: Option<String>,
+    /// That logo is the icon of the Space's first project (gx-core `SpaceView::first_project`).
+    #[serde(default)]
+    pub(crate) logo_is_project: bool,
 }
 
 impl NativeSidebarSpace {
@@ -409,7 +412,7 @@ pub(crate) struct NativeSidebarHome {
     /// `local`, or the remote machine's id.
     pub(crate) machine_id: String,
     pub(crate) machine_label: String,
-    /// Its short name (gx-core computer_short_names.rs), which the "Start here" row reads.
+    /// Its short name (gx-core computer_short_names.rs), which the "Ask anything" row reads.
     pub(crate) machine_short_label: String,
     /// That computer's Chief; `None` before its first open.
     pub(crate) chief: Option<NativeSidebarChief>,

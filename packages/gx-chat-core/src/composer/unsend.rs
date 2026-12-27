@@ -57,6 +57,7 @@ use crate::composer::submission::SubmissionMode;
 use crate::effect::Effect;
 use crate::event::{Event, StorageKey};
 use crate::session::constants::PENDING_ID_PREFIX;
+use crate::session::persistence::{KeptSend, KEPT_SEND_MAX_AGE_MS};
 use crate::session::sends;
 use crate::state::{ChatContext, ChatState};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
@@ -174,6 +175,10 @@ struct Kept {
     /// It failed for good: it comes back as its row, not into the chat box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unsent: Option<KeptUnsent>,
+    /// It came with its chat from another session ([`hand_over`]): it is delivered, and this is its
+    /// bubble.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    moved: Option<KeptSend>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -305,8 +310,19 @@ pub fn intercept(
     }
     let wait = wait_ms(action).filter(|_| !flag(action, "sendNow"));
     // A message sent without a wait still goes after the ones typed before it.
-    if wait.is_none() && state.composer.unsend.waiting.is_empty() {
+    // So does one whose pictures are still on their way when it moves the chat into a worktree: the
+    // move takes the whole message with it.
+    let moves_whole = attaching
+        && action.kind == ActionKind::Send
+        && crate::menus::draft_worktree::moves_on_send(state);
+    // And a new chat's first one until it is known where the chat runs.
+    let asks_where =
+        action.kind == ActionKind::Send && crate::menus::draft_worktree_ask::waits(state);
+    if wait.is_none() && state.composer.unsend.waiting.is_empty() && !moves_whole && !asks_where {
         return None;
+    }
+    if asks_where {
+        crate::menus::draft_worktree_ask::begin_wait(state, context);
     }
     let id = match named {
         Some(named) => named.to_string(),
@@ -433,11 +449,18 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
     }
     let images = images_of(&action);
     let typed = text_of(&action).to_string();
+    // A copy now would start the agent in the project's folder.
+    if crate::menus::draft_worktree_ask::waits(state) {
+        state.composer.unsend.waiting[at].copy = Copy::Owed;
+        return Vec::new();
+    }
     // Asked of a copy of the chat, which only a new chat with a tray pays for.
     if state.session.available_agents.is_some() {
         let mut probe = state.clone();
         probe.composer.unsend.leaving = Some(Leaving::default());
-        if crate::menus::draft_worktree::intercept_send(&mut probe, &typed, &images).is_some() {
+        if crate::menus::draft_worktree::intercept_send(&mut probe, context, &typed, &images)
+            .is_some()
+        {
             return Vec::new();
         }
     }
@@ -611,6 +634,18 @@ fn take_back(state: &mut ChatState, at: Vec<usize>) -> Vec<Effect> {
     effects
 }
 
+/// Takes every waiting message out of the wait: their words, in order, for whoever gives them back.
+pub fn take_all_back(state: &mut ChatState) -> (Vec<String>, Vec<Effect>) {
+    let mut texts = Vec::new();
+    let mut effects = Vec::new();
+    for waiting in std::mem::take(&mut state.composer.unsend.waiting) {
+        effects.extend(drop_waiting(state, &waiting, true));
+        texts.push(text_of(&waiting.action).to_string());
+    }
+    texts.retain(|text| !text.trim().is_empty());
+    (texts, effects)
+}
+
 /// The bubble, the pictures still on their way and gxserver's copy of a message that goes nowhere.
 fn drop_waiting(state: &mut ChatState, waiting: &WaitingMessage, unsend: bool) -> Vec<Effect> {
     if let Some(pending_id) = &waiting.pending_id {
@@ -667,6 +702,14 @@ pub fn send_now(
         return Vec::new();
     };
     let now = context.now_millis();
+    // Its time is over and it only waits to know where the chat runs: that wait ends too.
+    if state.composer.unsend.waiting[..=at]
+        .iter()
+        .all(|waiting| waiting.due_ms <= now)
+        && crate::menus::draft_worktree_ask::waits(state)
+    {
+        crate::menus::draft_worktree_ask::end_wait(state);
+    }
     for waiting in &mut state.composer.unsend.waiting[..=at] {
         waiting.due_ms = waiting.due_ms.min(now);
     }
@@ -786,6 +829,7 @@ fn release(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         .waiting
         .first()
         .is_some_and(|head| head.due_ms <= now && head.attaching.is_none())
+        && !crate::menus::draft_worktree_ask::waits(state)
     {
         let waiting = state.composer.unsend.waiting.remove(0);
         effects.extend(leave(state, context, waiting));
@@ -1171,6 +1215,7 @@ fn kept(state: &ChatState) -> Vec<Kept> {
                 echo: submission.pending_id.clone(),
                 until_ms: 0,
                 unsent: None,
+                moved: None,
             })
         });
     let not_sent = composer.unsent.iter().map(|unsent| {
@@ -1188,6 +1233,7 @@ fn kept(state: &ChatState) -> Vec<Kept> {
             echo: None,
             until_ms: 0,
             unsent: whole.then(|| KeptUnsent::of(unsent)),
+            moved: None,
         }
     });
     let waiting = composer.unsend.waiting.iter().map(|waiting| Kept {
@@ -1197,6 +1243,7 @@ fn kept(state: &ChatState) -> Vec<Kept> {
         echo: waiting.pending_id.clone(),
         until_ms: waiting.due_ms + COPY_GRACE_MS,
         unsent: None,
+        moved: None,
     });
     composer
         .unsend
@@ -1241,6 +1288,77 @@ fn sync_record(state: &mut ChatState) -> Vec<Effect> {
     }]
 }
 
+/// Puts the bubble `pending_id` on the record of the session this chat's message moved to, which
+/// draws it on its first frame.
+///
+/// CDXC:Worktrees 2026-12-26 WHY: the new chat has the message in its queue, but only learns so from
+/// gxserver's first answer; until then it was blank, then faded in, so the message blinked at the
+/// switch, for longer the farther the computer is. `prompt_id` is that queue row, so the two are
+/// one bubble from the start. Words the record would mask are left to the queue.
+pub fn hand_over(
+    state: &ChatState,
+    project_id: &str,
+    session_id: &str,
+    pending_id: &str,
+    prompt_id: Option<String>,
+) -> Option<Effect> {
+    let identity = &state.identity;
+    let computer = identity
+        .session_key
+        .strip_suffix(&format!("{}:{}", identity.project_id, identity.session_id))?;
+    let echo = state
+        .pending
+        .sends
+        .iter()
+        .find(|entry| entry.id == pending_id)
+        .filter(|entry| masked(&entry.text) == entry.text)?;
+    let kept = Kept {
+        id: echo.id.clone(),
+        text: echo.text.clone(),
+        version: None,
+        echo: None,
+        until_ms: 0,
+        unsent: None,
+        moved: Some(KeptSend {
+            queued_prompt_id: prompt_id,
+            ..KeptSend::of(echo)
+        }),
+    };
+    Some(Effect::WriteStorage {
+        key: StorageKey {
+            store: UNSEND_STORE.to_string(),
+            suffix: format!("{computer}{project_id}:{session_id}"),
+        },
+        value: Some(serde_json::to_string(&[kept]).ok()?),
+        durable: true,
+    })
+}
+
+/// Draws the bubble a move brought here, unless the queue already did. A gxserver from before
+/// `firstPromptId` doesn't say which row of the queue it is, so there the words and the number of
+/// pictures tell, as in `session/startup_sends.rs`.
+fn take_over(state: &mut ChatState, moved: KeptSend) {
+    use crate::session::text::normalize_pending_text;
+    let drawn = state.pending.sends.iter().any(|entry| {
+        entry.id == moved.id
+            || match &moved.queued_prompt_id {
+                Some(prompt_id) => entry.queued_prompt_id.as_ref() == Some(prompt_id),
+                None => {
+                    entry.id.starts_with("startup:")
+                        && entry.image_paths.len() == moved.image_paths.len()
+                        && normalize_pending_text(&entry.text)
+                            == normalize_pending_text(&moved.text)
+                }
+            }
+    });
+    if drawn {
+        return;
+    }
+    state.pending.sends.insert(0, moved.echo());
+    state.messages.new_composition_identity();
+    state.core.request_publish();
+}
+
 /// Takes in what an earlier run of this chat left waiting. gxserver is asked only once its copy
 /// had time to go out, so a chat opened again at once does not take a message back that goes.
 fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str>) {
@@ -1258,6 +1376,18 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
                 .left_over
                 .iter()
                 .any(|left| left.kept.id == kept.id);
+        if let Some(moved) = kept.moved {
+            state
+                .composer
+                .unsend
+                .recorded
+                .push((kept.id, kept.text, false));
+            // A chat first opened here much later has its message in the transcript.
+            if ((now - moved.sent_at_ms) as f64) < KEPT_SEND_MAX_AGE_MS {
+                take_over(state, moved);
+            }
+            continue;
+        }
         if known || kept.text.trim().is_empty() {
             continue;
         }

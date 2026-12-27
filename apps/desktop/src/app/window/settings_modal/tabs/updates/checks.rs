@@ -111,8 +111,8 @@ impl UpdatesTab {
         let header = settings_fold_row(
             p,
             FoldRow {
-                id: "settings-updates-checks-fold",
-                label: "Checking for updates",
+                id: "settings-updates-checks-fold".into(),
+                label: "Checking for updates".into(),
                 open,
                 frame: FoldFrame::PanelHeader,
                 trailing: (!open).then(|| {

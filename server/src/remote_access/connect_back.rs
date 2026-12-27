@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use anyhow::{anyhow, bail, Result};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -172,8 +173,14 @@ fn pair_and_add(
     code: ComputerPairingCode,
     user: String,
     ssh_port: u16,
+    asking_key: Option<String>,
 ) -> Result<Value> {
-    let mut answer = start_computer_pairing(paths, code, Some(AddMachine { user, ssh_port }))?;
+    let add = AddMachine {
+        user,
+        ssh_port,
+        asking_key,
+    };
+    let mut answer = start_computer_pairing(paths, code, Some(add))?;
     answer["addsMachine"] = json!(true);
     Ok(answer)
 }
@@ -194,7 +201,7 @@ pub fn owner_connect_back(
         bail!("Only Ghostex on a computer that manages this one, or a phone paired with it, can ask it to connect to another computer.");
     }
     let (code, user, ssh_port) = asked_code(params)?;
-    pair_and_add(paths, code, user, ssh_port)
+    pair_and_add(paths, code, user, ssh_port, None)
 }
 
 /// `/api/connectBackToComputer`: a computer paired with this one asks it to pair back with that
@@ -221,7 +228,7 @@ pub fn connect_back(
     let (code, user, ssh_port) = asked_code(params)?;
     // A paired phone has proven itself with its device token (CDXC:RemotePairing 2026-11-14 above).
     if matches!(caller, Principal::Device { .. }) {
-        return pair_and_add(paths, code, user, ssh_port);
+        return pair_and_add(paths, code, user, ssh_port, None);
     }
     // Otherwise only a computer paired with this one may ask, proven by its pairing device key.
     let asker = RemotePairingRepository::new(db)
@@ -294,5 +301,9 @@ pub fn connect_back(
         }
         last.insert(public_key.clone(), timestamp_ms);
     }
-    pair_and_add(paths, code, user, ssh_port)
+    let asking_key = STANDARD
+        .decode(&public_key)
+        .ok()
+        .map(|bytes| crate::security::approver_key_id(&bytes));
+    pair_and_add(paths, code, user, ssh_port, asking_key)
 }

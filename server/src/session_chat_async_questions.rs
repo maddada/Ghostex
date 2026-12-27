@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 
 use crate::domain::DomainRepository;
@@ -298,18 +297,6 @@ fn record_process_run_start(
     Some(started)
 }
 
-pub(crate) fn read_async_questions_since(
-    db: &rusqlite::Connection,
-    project_id: &str,
-    session_id: &str,
-) -> Option<i64> {
-    let value = db.query_row(
-        "SELECT json_extract(runtimeSettingsJson, '$.sessionChatCodexStartedAt') FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-        rusqlite::params![project_id, session_id], |row| row.get::<_, Option<String>>(0),
-    ).optional().ok().flatten().flatten();
-    parse_started_at(value)
-}
-
 fn parse_started_at(value: Option<String>) -> Option<i64> {
     value
         .and_then(|value| chrono::DateTime::parse_from_rfc3339(&value).ok())
@@ -366,20 +353,6 @@ pub(crate) fn retired_question_ids(session: &Value) -> Vec<String> {
                 .map(str::to_string)
                 .collect()
         })
-        .unwrap_or_default()
-}
-
-pub(crate) fn read_retired_question_ids(
-    db: &rusqlite::Connection,
-    project_id: &str,
-    session_id: &str,
-) -> Vec<String> {
-    let value = db.query_row(
-        "SELECT json_extract(runtimeSettingsJson, '$.sessionChatAsyncQuestionsDismissed') FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-        rusqlite::params![project_id, session_id], |row| row.get::<_, Option<String>>(0),
-    ).optional().ok().flatten().flatten();
-    value
-        .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
 }
 

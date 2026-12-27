@@ -13,8 +13,9 @@ use gpui::px;
 use gpui_component::ElementExt as _;
 use gpui_component::h_flex;
 
+use crate::app::consts::*;
+use crate::app::core::*;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
-use crate::*;
 
 /// A control of the work area header, for whether it stays while Claude is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -163,6 +163,7 @@ impl GhostexGpuiApp {
             .take()
             .or(request.initial_section.take());
         request.drawn_by_app = true;
+        request.air = checks.air;
         checks.controls = Controls {
             request: Some(request),
             page,
@@ -223,6 +224,9 @@ impl GhostexGpuiApp {
         }
         let c = &self.native_sidebar.checks.controls;
         let view = c.view.clone()?;
+        if self.native_sidebar.checks.air && c.page == Some(SettingsTabId::DevicesPairing) {
+            return Some(view.into_any_element());
+        }
         // CDXC:RemoteMachines 2026-12-15 DECISION:
         // The user found "Matching controls" unclear and picked option A (Q1573): a search whose matches are all on one page shows that page selected with no extra words, and the matches flash once so the eye finds them; matches on several pages read "Search results", each block under its page's name (tabs/remote/mod.rs). Supersedes the "Matching controls" crumb.
         let searched = c

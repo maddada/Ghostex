@@ -21,8 +21,13 @@ use ghostex_gx_core::protocol::AttentionKind;
 use ghostex_gx_core::{AttentionAlerts, Effect, Event, Intent, SessionKey};
 
 use super::report::{acknowledge_coordinator_threads, report_agent_activity};
+use super::sound::{
+    AlertSoundKind, attention_sound_choice, log_alert_sound_skipped, not_moving_sound_choice,
+    play_alert_sound,
+};
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::host::now_ms;
+use crate::app::helpers::SoundVolume;
 
 impl GhostexGpuiApp {
     /// The user saw the session: acknowledge its attention now, or once it has been on screen for
@@ -127,28 +132,52 @@ impl GhostexGpuiApp {
                     .detach();
             }
             Effect::SessionAttentionRaised { session, needs_you } => {
+                let kind = if needs_you {
+                    AlertSoundKind::NeedsYou
+                } else {
+                    AlertSoundKind::Finished
+                };
                 // Every window's store raises it; one sound plays, from the lead window
                 // (app/workspace_windows/).
-                if !self.is_lead_window() || !self.gx_store_attention_alerts(&session, cx) {
+                if !self.is_lead_window() {
+                    log_alert_sound_skipped(
+                        kind,
+                        &session.machine,
+                        "notLeadWindow",
+                        None,
+                        SoundVolume::from_settings().percent(),
+                    );
                     return;
                 }
-                let Some(sound) = attention_sound(needs_you) else {
+                if let Some(reason) = self.gx_store_attention_alert_skip_reason(&session, cx) {
+                    log_alert_sound_skipped(
+                        kind,
+                        &session.machine,
+                        reason,
+                        None,
+                        SoundVolume::from_settings().percent(),
+                    );
                     return;
-                };
-                self.play_session_completion(sound, Some(session.to_sidebar_session_id()), cx);
+                }
+                let choice = attention_sound_choice(needs_you);
+                if choice.is_ok() {
+                    self.flash_session_completion(session.to_sidebar_session_id(), cx);
+                }
+                play_alert_sound(kind, &session.machine, choice);
             }
             // A session that became stuck with nobody healing it: the not-moving sound and one
             // banner, from the lead window (server/src/coordinators/stall.rs; gx-core decides
             // whether it alerts, alert_rule.rs).
             Effect::SessionStuckRaised { session } => self.gx_store_red_dot_alert(
                 &session,
+                AlertSoundKind::Stuck,
                 "Not moving: no progress for a while. It may be stuck.".to_string(),
                 cx,
             ),
             // A session that became blocked (out of usage, an error recovery could not get past):
             // the same sound and a banner saying why.
             Effect::SessionBlockedRaised { session, reason } => {
-                self.gx_store_red_dot_alert(&session, reason, cx)
+                self.gx_store_red_dot_alert(&session, AlertSoundKind::Blocked, reason, cx)
             }
             _ => {}
         }
@@ -158,13 +187,21 @@ impl GhostexGpuiApp {
     fn gx_store_red_dot_alert(
         &mut self,
         session: &SessionKey,
+        kind: AlertSoundKind,
         body: String,
         cx: &mut gpui::Context<Self>,
     ) {
         if !self.is_lead_window() {
+            log_alert_sound_skipped(
+                kind,
+                &session.machine,
+                "notLeadWindow",
+                None,
+                SoundVolume::from_settings().percent(),
+            );
             return;
         }
-        crate::app::helpers::gpui_play_not_moving_sound();
+        play_alert_sound(kind, &session.machine, not_moving_sound_choice());
         let title = self
             .gx_store
             .core
@@ -241,6 +278,16 @@ impl GhostexGpuiApp {
     /// under Alert me for (`attentionAlertsFor`, gx-core `AttentionAlerts`). A session the store no
     /// longer holds alerts as before.
     pub(crate) fn gx_store_attention_alerts(&self, session: &SessionKey, cx: &gpui::App) -> bool {
+        self.gx_store_attention_alert_skip_reason(session, cx)
+            .is_none()
+    }
+
+    /// Why `session`'s attention does not alert right now, or `None` when it should alert.
+    fn gx_store_attention_alert_skip_reason(
+        &self,
+        session: &SessionKey,
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let alerts = AttentionAlerts::from_setting(
             settings
@@ -248,60 +295,27 @@ impl GhostexGpuiApp {
                 .get("attentionAlertsFor")
                 .and_then(serde_json::Value::as_str),
         );
-        self.gx_store
-            .core
-            .presentation()
-            .session(session)
-            .is_none_or(|row| {
-                if !alerts.alerts(&row) {
-                    return false;
-                }
-                // CDXC:Notifications 2026-12-07 (GitHub #1312): gxserver already stamps
-                // `attention.alerts = false` when a finished reply lands in a chat visible in a
-                // focused local window; checking the live focused window here too covers remote
-                // sessions and any sub-millisecond race right after switching into a chat.
-                let is_plain_finished = row
-                    .attention
-                    .as_ref()
-                    .is_some_and(|attention| attention.kind == Some(AttentionKind::Finished))
-                    && !row.awaiting_approval
-                    && !row.has_question();
-                !(is_plain_finished
-                    && crate::app::gx_store::client_presence::is_session_viewed_in_focused_window(
-                        session, cx,
-                    ))
-            })
-    }
-}
-
-/// The sound the settings ask for when an attention alerts, or `None` when muted:
-/// `completionBellEnabled` false, or the chosen sound set to `off`
-/// (`normalizeCompletionSoundPreference` in
-/// packages/shared/ghostex-settings/normalize-fields.ts (deleted 2026-10-01)).
-/// When `needs_you` is true, `needsYouSound` picks the sound; `same` (the default) or an absent
-/// key follows `completionSound` so nothing changes for existing users.
-pub(crate) fn attention_sound(needs_you: bool) -> Option<&'static str> {
-    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-    let settings = settings.object();
-    if settings.get("completionBellEnabled") == Some(&serde_json::Value::Bool(false)) {
-        return None;
-    }
-    let finished = settings
-        .get("completionSound")
-        .and_then(serde_json::Value::as_str);
-    let chosen = if needs_you {
-        match settings
-            .get("needsYouSound")
-            .and_then(serde_json::Value::as_str)
-        {
-            None | Some("same") => finished,
-            Some(other) => Some(other),
+        let row = self.gx_store.core.presentation().session(session)?;
+        if !alerts.alerts(&row) {
+            return Some("alertMeFor");
         }
-    } else {
-        finished
-    };
-    if chosen == Some("off") {
-        return None;
+        // CDXC:Notifications 2026-12-07 (GitHub #1312): gxserver already stamps
+        // `attention.alerts = false` when a finished reply lands in a chat visible in a
+        // focused local window; checking the live focused window here too covers remote
+        // sessions and any sub-millisecond race right after switching into a chat.
+        let is_plain_finished = row
+            .attention
+            .as_ref()
+            .is_some_and(|attention| attention.kind == Some(AttentionKind::Finished))
+            && !row.awaiting_approval
+            && !row.has_question();
+        if is_plain_finished
+            && crate::app::gx_store::client_presence::is_session_viewed_in_focused_window(
+                session, cx,
+            )
+        {
+            return Some("viewedInFocusedWindow");
+        }
+        None
     }
-    Some(crate::app::helpers::gpui_normalize_completion_sound(chosen))
 }

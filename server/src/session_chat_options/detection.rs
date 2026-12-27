@@ -307,12 +307,10 @@ fn acp_terminal_notice(
                 "Approval change failed",
             )
             .with_detail(
-                "Could not reload the agent with the new approval level. Start a new chat or switch to Terminal.",
+                "The agent couldn't restart with the new approval level. Try again, or start a new chat.",
             )
             .with_details(Some(err.to_string()))
-            .with_actions(vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Switch to Terminal",
-            )])
+            .with_actions(vec![SessionChatTerminalNoticeAction::try_again()])
             .with_input_blocking(false),
         );
     }
@@ -337,9 +335,7 @@ fn acp_terminal_notice(
             )
             .with_detail(crate::acp::startup_error::signed_out_detail(agent_label))
             .with_details(Some(err.to_string()))
-            .with_actions(vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Terminal view",
-            )])
+            .with_actions(vec![SessionChatTerminalNoticeAction::try_again()])
             .with_input_blocking(false),
         );
     }
@@ -438,30 +434,17 @@ fn acp_terminal_notice(
         }
     }
 
-    if let Some(ext_url) = acp_state
-        .and_then(|s| s.get("externalFormUrl"))
-        .and_then(Value::as_str)
-    {
-        let detail = if ext_url.trim().is_empty() {
-            "This form includes an external sign-in step. Switch to Terminal to finish it."
-                .to_string()
-        } else {
-            format!(
-                "It includes a sign-in step: open {}, then switch to Terminal to finish the form.",
-                ext_url.trim()
-            )
-        };
+    if session.is_some_and(crate::accounts::long_token::night_cover::still_signed_out) {
+        let agent_label = crate::acp::startup_error::agent_label("claude");
         return Some(
             SessionChatTerminalNotice::new(
-                crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR,
-                SessionChatTerminalNoticeSeverity::Warning,
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+                SessionChatTerminalNoticeSeverity::Error,
                 SessionChatTerminalNoticeSource::Watchdog,
-                "Complete this OpenCode form",
+                crate::acp::startup_error::signed_out_title(agent_label),
             )
-            .with_detail(detail)
-            .with_actions(vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Switch to Terminal",
-            )])
+            .with_detail(crate::acp::startup_error::signed_out_detail(agent_label))
+            .with_actions(vec![SessionChatTerminalNoticeAction::try_again()])
             .with_input_blocking(false),
         );
     }
@@ -534,28 +517,22 @@ fn acp_terminal_notice(
     // Antigravity bills a conversation run by a custom agent (`--agent <name>`) at about 4 times
     // the usual quota (google-antigravity/antigravity-cli#1890, closed as intended). When Native
     // skipped `--agent` from an Antigravity command, the card does not offer Terminal, which would
-    // run it at that cost, and points to AGENTS.md, GEMINI.md or a skill instead. Other flags and
-    // agents keep the Switch to Terminal card. SEE-ALSO: the Command field's warning dot in
+    // run it at that cost, and points to AGENTS.md, GEMINI.md or a skill instead. SEE-ALSO: the
+    // Command field's warning dot in
     // apps/desktop/src/app/window/settings_modal/tabs/agents/panel.rs.
+    // CDXC:AgentProviders 2026-12-27 WHY: the card for other flags and agents offered Switch to
+    // Terminal, which no Native chat's card does any more (agents in the terminal are hidden for
+    // most people). It says where the flags are instead.
     let antigravity_agent_flag = crate::acp::canonical_native_family(&family)
         == Some("antigravity")
         && ignored
             .split_whitespace()
             .any(|token| token == "--agent" || token.starts_with("--agent="));
-    let (detail, mut actions) = if antigravity_agent_flag {
-        (
-            "Antigravity bills custom agents (--agent) at about 4x the usual quota, so Native mode left it out. Put your instructions in AGENTS.md, GEMINI.md or a skill instead.",
-            Vec::new(),
-        )
+    let detail = if antigravity_agent_flag {
+        "Antigravity bills custom agents (--agent) at about 4x the usual quota, so Native mode left it out. Put your instructions in AGENTS.md, GEMINI.md or a skill instead."
     } else {
-        (
-            "Native mode skipped extra flags or environment settings from this agent's command. Switch to Terminal if you need them.",
-            vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Switch to Terminal",
-            )],
-        )
+        "This chat runs without the extra flags or environment settings in this agent's command. You can change the command in Settings > Agents."
     };
-    actions.push(crate::acp::ignored_flags::never_show_action());
     let mut notice = SessionChatTerminalNotice::new(
         "nonCliIgnoredCommand",
         SessionChatTerminalNoticeSeverity::Info,
@@ -564,7 +541,7 @@ fn acp_terminal_notice(
     )
     .with_detail(detail)
     .with_details(Some(ignored))
-    .with_actions(actions)
+    .with_actions(vec![crate::acp::ignored_flags::never_show_action()])
     .with_input_blocking(false);
     if let Some(created_at) = session
         .and_then(|s| s.get("createdAt"))
@@ -682,6 +659,9 @@ pub(super) fn acp_family_for_session(agent_id: Option<&str>, session: Option<&Va
         .filter(|s| !s.trim().is_empty())
         .or_else(|| agent_id.filter(|s| !s.trim().is_empty()))
         .unwrap_or("antigravity");
+    if let Some(family) = ghostex_gx_protocol::agent_presets::preset_agent_family(raw) {
+        return family.to_string();
+    }
     let lower = raw.trim().to_ascii_lowercase();
     if lower.contains("claude") {
         return "claude".to_string();
@@ -1011,6 +991,17 @@ pub fn detect_session_chat_terminal_state(
             let status = pi_sel.as_ref().and_then(|s| s.pi_status.clone());
             let ctx = pi_sel.and_then(|s| s.context_usage);
             (catalog, status, ctx)
+        } else if family == "grok" {
+            (
+                acp_state
+                    .get("availableModels")
+                    .and_then(Value::as_array)
+                    .and_then(|models| {
+                        crate::acp::driver_grok::grok_catalog_with_context_windows(models)
+                    }),
+                None,
+                None,
+            )
         } else {
             (
                 acp_state
@@ -2034,4 +2025,16 @@ fn with_checkout_status(
     });
     options.selection.checkout_status = Some(status);
     Some(options)
+}
+
+#[cfg(test)]
+mod neon_hub_tests {
+    use super::*;
+
+    #[test]
+    fn a_native_neon_hub_that_is_still_starting_reads_as_opencode() {
+        // Its host has not written `acpFamily` yet.
+        let session = json!({ "agentId": "neon-hub" });
+        assert_eq!(acp_family_for_session(None, Some(&session)), "opencode");
+    }
 }

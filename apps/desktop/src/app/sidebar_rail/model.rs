@@ -83,8 +83,9 @@ pub(crate) fn sidebar_rail_pins() -> Vec<String> {
 pub(crate) fn rail_item_icon(key: &str) -> &'static str {
     match key {
         "search" => "titlebar/search.svg",
-        "mainHub" => crate::app::native_sidebar::chief_row_view::FLOWER_ICON,
         "agentsHub" => "titlebar/users-group.svg",
+        "classic" => "titlebar/app-window.svg",
+        "flow" => "titlebar/islands.svg",
         "allAutomations" => "titlebar/clock.svg",
         "commands" => "titlebar/bolt.svg",
         "remote" => "titlebar/devices.svg",
@@ -98,11 +99,13 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "codexWeb" => "agent-icons/codex.svg",
         "voiceCall" => "titlebar/headset.svg",
         "freefall" => "titlebar/parachute.svg",
+        "heyGhostex" => "titlebar/microphone.svg",
         "settings" => "titlebar/settings.svg",
         "theme" => "titlebar/palette.svg",
         "usage" => "titlebar/chart-line.svg",
         "storage" => "titlebar/database.svg",
         "mediaGen" => "titlebar/photo.svg",
+        "achievements" => "titlebar/trophy.svg",
         "docs" => "titlebar/book.svg",
         _ => "titlebar/dots.svg",
     }
@@ -237,6 +240,8 @@ pub(super) struct RailEntry {
     pub(super) height: f32,
     pub(super) place: RailPlace,
     pub(super) separator: bool,
+    /// Classic or Flow, which a line sets apart from the icons under them.
+    pub(super) window_kind: bool,
     /// Something it shows needs the user.
     pub(super) dot: bool,
 }
@@ -293,10 +298,28 @@ pub(crate) struct SidebarRailState {
     pub(crate) tooltip: super::tooltip::RailTooltipState,
     /// Cached GPUI view hosting the rail column so chat frames replay it instead of rebuilding.
     pub(super) host: Option<gpui::Entity<super::render::SidebarRailHost>>,
+    /// Extensions turned on or off from ⋯ that gxserver has not answered for yet (off.rs).
+    #[cfg(not(ghostex_web))]
+    pub(super) extensions_switching: HashMap<String, bool>,
     pub(super) host_key: Cell<Option<super::render::SidebarRailKey>>,
 }
 
 impl SidebarRailState {
+    /// The rail of a window whose saved layout had its other icons pinned open, or not.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn restored(pinned_open: bool) -> Self {
+        Self {
+            fold: super::fold::RailFold::restored(pinned_open),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the icons behind the arrow are pinned open.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn pinned_open(&self) -> bool {
+        self.fold.pinned
+    }
+
     /// Where item `key`'s button was last painted.
     pub(crate) fn item_bounds(&self, key: &str) -> RailBounds {
         self.items

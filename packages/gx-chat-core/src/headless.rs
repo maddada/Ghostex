@@ -75,12 +75,18 @@ impl HeadlessChat {
             }),
         });
         chat.refusal = None;
+        chat.core.state_mut().questions.press_guard.card_was_read();
         Some(chat)
     }
 
     /// `{pings, finished, snoozed}` (`extras/inbox_catch_up/items.rs`), or `None` with nothing open.
     pub fn items(&self) -> Option<Value> {
         items::items(self.core.state(), &self.context)
+    }
+
+    /// What marks the seen item `id` unread again, while Recent still has it.
+    pub fn restores(&self, id: &str) -> Option<Value> {
+        items::restores(self.core.state(), &self.context, id)
     }
 
     /// Runs a row's command and gives the calls it makes. An empty list means it did nothing: what
@@ -100,7 +106,17 @@ impl HeadlessChat {
             command
         };
         match serde_json::from_value::<UserAction>(command.clone()) {
-            Ok(action) => self.drive(Event::Action(Box::new(action))),
+            Ok(action) => {
+                self.refusal = crate::extras::relayed_approvals::only_in_the_chat(
+                    self.core.state(),
+                    &action,
+                    &self.context,
+                );
+                if self.refusal.is_some() {
+                    return Vec::new();
+                }
+                self.drive(Event::Action(Box::new(action)))
+            }
             Err(_) => Vec::new(),
         }
     }

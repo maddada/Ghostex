@@ -2,8 +2,25 @@
 // move, no logic changes; items made pub(crate) so main.rs and sibling
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
+use crate::app::consts::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::os_cli::cli_install::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::ssh_connection_share::*;
+use crate::app::helpers::remote::tunnel_registry::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::source_server::*;
 use crate::app::helpers::web_bridge_types::SidebarRuntimeSettingsSnapshot;
-use crate::*;
+use crate::app::model::code_windows::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::titlebar_mode::*;
+use crate::component_store;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiKeepAwakeRuntimeSource {

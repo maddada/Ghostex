@@ -434,7 +434,14 @@ impl GhostexGpuiApp {
                 window.activate_window();
                 let view = build(window, cx);
                 *view_out.borrow_mut() = Some(view.clone().into_any());
-                let frame = cx.new(|_| crate::app::window::ModalWindowFrame::new(view, palette));
+                let frame = cx.new(|_| {
+                    let frame = crate::app::window::ModalWindowFrame::new(view, palette);
+                    if kind.on_card() {
+                        frame.on_card(None)
+                    } else {
+                        frame
+                    }
+                });
                 cx.new(|cx| Root::new(frame, window, cx).bg(gpui::transparent_black()))
             })
             .ok();

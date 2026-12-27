@@ -5,13 +5,14 @@
 //! CDXC:Coordinators 2026-12-24 DECISION:
 //! User: "I have to go through a lot of ones that I just click Seen for, and I miss the one ... that
 //! need my actual review". On the options pages they picked: Review as its own section (Q2480);
-//! Finished's button clears only Finished and says "Mark seen", no number (Q2481); an item leaves
+//! Finished's button clears only Finished and says "Mark seen", no number (Q2481; "Clear all" since 2026-12-26); an item leaves
 //! Review "when you press its button", so an opened one stays, dimmed, and its button turns from
 //! Open into Approve (Q2482, supersedes for Review the 2026-12-06 Q647 rule that opening counts as
 //! reading); the closed Inbox bar says how many are left to review (Q2483, supersedes for Review
 //! the 2026-12-16 removal of the bar's status count); questions stay in Pings, unchanged (Q2484).
 //! Then: "We really need one button to approve all ... It's just two checks", and approving means
-//! go ahead (Q2485): the agents are told and merge what was waiting, once the Undo ran out.
+//! go ahead (Q2485; since 2026-12-26 in the header's ⋯, CDXC:Inbox on `clear_button` in
+//! apps/desktop/src/app/native_inbox/parts.rs): the agents are told and merge what was waiting, once the Undo ran out.
 //!
 //! CDXC:Coordinators 2026-12-25 DECISION:
 //! User, of the label on every Review row: "can we please not say "pictures" on each of the ones that have pictures in review? also what other labels we have there? i wanna see if we need to keep any because feels like no need". So Pictures, Page and To check are gone, and only "Not merged" is left, because an Approve means something else there: the work isn't in the app yet. The icon still says which it is.

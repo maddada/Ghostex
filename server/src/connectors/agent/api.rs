@@ -13,6 +13,7 @@ use crate::server::AppState;
 
 use super::super::api::{failed, workspace_param};
 use super::rules::{self, Rule};
+use super::rules_by_app;
 
 /// How long a workspace's tool list is reused while nothing about its connectors changed.
 const TOOLS_FRESH_FOR: Duration = Duration::from_secs(60);
@@ -105,14 +106,16 @@ pub(crate) fn cancel_connector_agent_tool_call(
 
 /// The workspace's rules as `/api/readConnectors` shows them.
 pub(crate) fn connector_rules(state: &AppState, workspace: &str) -> Value {
-    rules_view(workspace, &rules::load(&state.paths, workspace))
+    rules_view(state, workspace, &rules::load(&state.paths, workspace))
 }
 
-fn rules_view(workspace: &str, rules: &rules::WorkspaceRules) -> Value {
+fn rules_view(state: &AppState, workspace: &str, rules: &rules::WorkspaceRules) -> Value {
     json!({
         "workspaceId": workspace,
         "default": rules.default.unwrap_or(Rule::Ask),
         "tools": rules.tools,
+        // The same rules by app, as Settings lists them.
+        "apps": rules_by_app::list(&state.paths, workspace, rules),
     })
 }
 
@@ -123,6 +126,7 @@ pub(crate) fn read_connector_rules(
 ) -> Result<Value, DomainStateError> {
     let workspace = workspace_param(state, params)?;
     Ok(rules_view(
+        state,
         &workspace,
         &rules::load(&state.paths, &workspace),
     ))
@@ -152,5 +156,43 @@ pub(crate) fn set_connector_rule(
         ),
     };
     let rules = rules::set(&state.paths, &workspace, tool, rule).map_err(failed)?;
-    Ok(rules_view(&workspace, &rules))
+    Ok(rules_view(state, &workspace, &rules))
+}
+
+/// `/api/setConnectorAppRule`: `rule` `allow` lets everything in `app` (its key in the rules'
+/// `apps`) run, except what keeps asking (whole_app.rs); `default` takes that back, and with
+/// `tools: true` also the app's tools set to Allow.
+pub(crate) fn set_connector_app_rule(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let workspace = workspace_param(state, params)?;
+    let text = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+    };
+    let now = rules::load(&state.paths, &workspace);
+    let app = rules_by_app::list(&state.paths, &workspace, &now)
+        .into_iter()
+        .map(|entry| entry.app)
+        .find(|app| app.key == text("app"))
+        .ok_or_else(|| failed("That app isn't in this workspace's rules anymore.".to_string()))?;
+    let rules = match text("rule") {
+        "allow" => rules::allow_app(&state.paths, &workspace, app),
+        "default" => {
+            let with_tools = params.get("tools").and_then(Value::as_bool) == Some(true);
+            rules::take_back_app(
+                &state.paths,
+                &workspace,
+                &app.key,
+                with_tools.then_some(app.prefix.as_str()),
+            )
+        }
+        _ => Err("Pick a rule: allow or default.".to_string()),
+    }
+    .map_err(failed)?;
+    Ok(rules_view(state, &workspace, &rules))
 }

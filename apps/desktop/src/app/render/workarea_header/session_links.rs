@@ -5,7 +5,10 @@
 
 use gpui::{Bounds, Context, Pixels};
 
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
 use ghostex_gx_core::SessionKey;
 
 impl GhostexGpuiApp {

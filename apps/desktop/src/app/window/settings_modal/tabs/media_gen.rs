@@ -6,7 +6,8 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, SettingsPage, settings_button,
+    ButtonVariant, ComputerDropdownLook, ComputerOption, FieldStates, ListItemStatus, RowSpec,
+    SettingsPage, computer_dropdown, setting_row, settings_button,
     settings_list_item_wrapped_with_status, settings_section, settings_select, settings_text_input,
     switch_control,
 };
@@ -14,6 +15,7 @@ use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
+use super::extensions::place::{extension_place, open_button};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
@@ -423,28 +425,37 @@ impl MediaGenTab {
             .map(|s| text_field(s, "name"))
             .unwrap_or_else(|| "this computer".to_string());
 
-        let mut options = vec![
-            SettingOption {
-                label: format!("Auto ({sync_main})"),
-                value: "auto".to_string(),
-            },
-            SettingOption {
-                label: "This computer".to_string(),
-                value: "this".to_string(),
-            },
-        ];
-        for choice in &choices {
-            if flag_field(choice, "thisComputer") {
-                continue;
-            }
+        let mut options = vec![ComputerOption::choice(
+            "auto",
+            format!("Auto ({sync_main})"),
+        )];
+        // This computer first, whatever the answer's order is.
+        options.push(ComputerOption {
+            id: "this".to_string(),
+            name: crate::host_name::local_computer_name(),
+            icon: Some(crate::app::gx_chat::session_directory::machine_icon(
+                ghostex_gx_core::LOCAL_MACHINE_ID,
+            )),
+            this_computer: true,
+            unavailable: None,
+        });
+        for choice in choices
+            .iter()
+            .filter(|choice| !flag_field(choice, "thisComputer"))
+        {
+            let id = text_field(choice, "serverId");
+            // One that is away can still be picked, as before, so it is named, not greyed.
             let name = text_field(choice, "name");
-            options.push(SettingOption {
-                label: if flag_field(choice, "connected") {
+            options.push(ComputerOption {
+                name: if flag_field(choice, "connected") {
                     name
                 } else {
                     format!("{name} (offline)")
                 },
-                value: text_field(choice, "serverId"),
+                icon: Some(crate::app::gx_chat::session_directory::computer_icon(&id)),
+                this_computer: false,
+                unavailable: None,
+                id,
             });
         }
         let value = match text_field(&main, "pick").as_str() {
@@ -457,15 +468,12 @@ impl MediaGenTab {
             _ => ListItemStatus::Success,
         };
         let control = if choices.len() > 1 || !flag_field(&main, "thisComputer") {
-            Some(settings_select(
-                self,
+            Some(computer_dropdown(
                 p,
                 "media-gen-main-computer",
-                &options,
+                options,
                 &value,
-                Some(220.0),
-                false,
-                None,
+                ComputerDropdownLook::fixed(220.0),
                 |page: &mut Self, pick, _w, cx| page.set_main_computer(pick, cx),
                 window,
                 cx,
@@ -557,6 +565,9 @@ impl MediaGenTab {
                 cx,
             );
             let mut controls = h_flex()
+                .max_w_full()
+                .flex_wrap()
+                .justify_end()
                 .gap(px(8.0))
                 .items_center()
                 .child(input_el)
@@ -828,6 +839,7 @@ impl MediaGenTab {
                     .child(
                         h_flex()
                             .gap(px(8.0))
+                            .flex_wrap()
                             .items_center()
                             .child(custom_el)
                             .child(set_custom_btn),
@@ -1092,6 +1104,18 @@ impl Render for MediaGenTab {
                     .text_color(hsla(p.modal.destructive))
                     .child(err.clone()),
             ));
+        }
+
+        if let Some((message, line)) = extension_place(self, "mediaGen", cx) {
+            let open = open_button(&p, "media-gen-open", message, cx);
+            let spec = RowSpec::new("Media Gen")
+                .description("Your gallery, and where you make a picture or video.")
+                .hint(line);
+            let row = setting_row(&p, "mediaGenOpen", spec, None, open, cx);
+            blocks.extend(
+                settings_section(&p, "", None, None, vec![row])
+                    .map(|section| PageBlock::section("mediaGenOpen", section)),
+            );
         }
 
         if let Some(sec) = self.main_computer_section(&p, window, cx) {

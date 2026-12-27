@@ -45,6 +45,8 @@ struct OpenTarget {
     security: bool,
     /// Set on Storage rows (a computer low on space, what a cleanup freed): open Storage.
     storage: bool,
+    /// Set on a share link that can't come back: open Settings > Share Links.
+    share_links: bool,
     /// Needs-input / question notification: also open the question's details panel on desktop.
     needs_input: bool,
     /// Set on a computer's low memory or disk row (`sessionId` "computer:load"): start the fix
@@ -74,6 +76,7 @@ impl OpenTarget {
             account_id: item["accountId"].as_str().map(str::to_string),
             security: item["securityEntry"].is_u64(),
             storage: item["openView"].as_str() == Some("storage"),
+            share_links: item["openView"].as_str() == Some("shareLinks"),
             needs_input: item["kind"].as_str() == Some("needsInput"),
             computer_load: item["kind"].as_str() == Some("computerLoad"),
         })
@@ -89,6 +92,7 @@ impl OpenTarget {
             account_id: item.account_id.clone(),
             security: item.security_entry.is_some(),
             storage: item.open_view.as_deref() == Some("storage"),
+            share_links: item.open_view.as_deref() == Some("shareLinks"),
             needs_input: item.kind
                 == crate::notification_feed::GpuiNotificationFeedKind::NeedsInput,
             computer_load: item.kind
@@ -594,6 +598,12 @@ impl GhostexGpuiApp {
                 self.show_takeover_page(crate::app::claude_web::TakeoverPage::Storage, cx);
                 return;
             }
+            if target.share_links {
+                if target.machine.is_local() {
+                    self.open_gpui_settings_tab_from_new_thread_picker("sharing", cx);
+                }
+                return;
+            }
             if target.computer_load {
                 self.open_computer_load_notification(
                     &computer_load_machine_id(&target.machine),
@@ -643,6 +653,23 @@ impl GhostexGpuiApp {
                         this.gx_store_store_notification_feed(machine.clone(), message, cx);
                     }
                     this.show_takeover_page(crate::app::claude_web::TakeoverPage::Storage, cx);
+                });
+            })
+            .detach();
+            return;
+        }
+        // A remote computer's links are in the Settings on that computer.
+        if target.share_links {
+            let machine = target.machine;
+            cx.spawn(async move |this, cx| {
+                let marked = update_notification_feed(route, mark_read).await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(message) = marked {
+                        this.gx_store_store_notification_feed(machine.clone(), message, cx);
+                    }
+                    if machine.is_local() {
+                        this.open_gpui_settings_tab_from_new_thread_picker("sharing", cx);
+                    }
                 });
             })
             .detach();

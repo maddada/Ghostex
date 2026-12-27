@@ -12,10 +12,22 @@ use std::time::Duration;
 use ghostex_gx_core::SessionKey;
 use gpui::ClipboardItem;
 
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::manage_docs::tree_entries::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::sidebar::sidebar_defaults_types::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::islands::words::IslandWords;
-use crate::app::model::*;
-use crate::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::toast::*;
+use crate::prelude::*;
 
 const DOCS_ANNOTATION_FEEDBACK_COPIED_TOAST_ID: &str = "gpui-docs-annotation-feedback-copied";
 const DOCS_ANNOTATION_FEEDBACK_READINESS_TIMEOUT: Duration = Duration::from_secs(4);

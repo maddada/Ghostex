@@ -307,6 +307,53 @@ pub(super) fn computers_remote_accounts(params: &Value) -> Value {
     data
 }
 
+/// `accounts-token` (made, with one computer of each kind), `accounts-token-none`,
+/// `accounts-token-paste` (its form open), `accounts-token-paste-refused`, `accounts-token-no-day`
+/// (pasted without its day), `accounts-token-waiting`, `accounts-token-ending`, `accounts-token-cover` (the token took over)
+/// and `accounts-token-cover-list` (the same in the account list): gxserver's `longTokens` answer.
+fn long_tokens(state: &str) -> Value {
+    let computer = |id: &str, name: &str, allowed: bool, state: &str, detail: &str| {
+        json!({
+            "serverId": id, "name": name, "allowed": allowed, "connected": state != "waiting",
+            "state": state, "detail": (!detail.is_empty()).then_some(detail),
+        })
+    };
+    let token = match state {
+        "accounts-token-none" | "accounts-token-paste" | "accounts-token-paste-refused" => json!({
+            "state": "none",
+            "computers": [computer("S2a", "home-server", false, "off", "")],
+        }),
+        "accounts-token-waiting" => json!({
+            "state": "waiting",
+            "authUrl": "https://claude.ai/oauth/authorize",
+            "computers": [computer("S2a", "home-server", false, "off", "")],
+        }),
+        "accounts-token-no-day" => json!({
+            "state": "ready",
+            "addedAt": "2026-12-27T09:00:00Z",
+            "computers": [computer("S2a", "home-server", false, "off", "")],
+        }),
+        _ => json!({
+            "state": "ready",
+            "madeAt": "2026-12-27T09:00:00Z",
+            "endsAt": "2027-12-27T09:00:00Z",
+            "boxes": true,
+            "computers": [
+                computer("S2a", "home-server", true, "ready",
+                    "Chats there run on this account without a sign-in."),
+                computer("S2b", "laptop", true, "signedInThere", "Signed in there, no token needed."),
+                computer("S2c", "office-server", true, "waiting", "Sent when office-server connects."),
+                computer("S2d", "studio", false, "off", ""),
+            ],
+        }),
+    };
+    let mut token = token;
+    token["nightCover"] = json!(state == "accounts-token-cover");
+    token["accountId"] = json!("claude-1");
+    token["name"] = json!("Work");
+    json!({ "longTokens": [token] })
+}
+
 fn accounts_rpc(state: &str, params: &Value) -> Answer {
     if state == "accounts-loading" {
         return Answer::Never;
@@ -314,9 +361,50 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
     if state == "accounts-error" && params["operation"] != "helperStatus" {
         return Answer::Reply(Err("cswap list failed: permission denied".to_string()));
     }
+    if state.starts_with("accounts-token")
+        && params["operation"]
+            .as_str()
+            .is_some_and(|operation| operation.starts_with("longToken"))
+    {
+        return Answer::Reply(Ok(long_tokens(state)));
+    }
     let mut data = accounts();
+    if state == "accounts-token-held"
+        && let Some(accounts) = data["accounts"].as_array_mut()
+    {
+        for account in accounts.iter_mut().filter(|a| a["id"] == "claude-1") {
+            account["longToken"] =
+                json!({ "endsAt": "2027-12-27T09:00:00Z", "endsSoon": false, "from": "Desk" });
+        }
+    }
+    // The sign-in ended at night and the token took over (gxserver's `longToken.nightCover`).
+    if state.starts_with("accounts-token-cover")
+        && let Some(accounts) = data["accounts"].as_array_mut()
+    {
+        for account in accounts.iter_mut().filter(|a| a["id"] == "claude-1") {
+            account["longToken"] = json!({
+                "endsAt": "2027-12-27T09:00:00Z", "endsSoon": false, "from": null,
+                "nightCover": { "since": "2026-12-27T01:12:00Z", "signInEndedAt": "2026-12-27T01:10:00Z" },
+            });
+        }
+    }
     if state == "accounts-empty" || state == "theme-no-codex" {
         data["accounts"] = json!([]);
+    }
+    // Sign-ins with an end day: Work's in four weeks, the next Claude account's in three days
+    // (gxserver's `signInEndsAt` and `signInEndsSoon`).
+    if state == "accounts-sign-in-ends"
+        && let Some(accounts) = data["accounts"].as_array_mut()
+    {
+        let at =
+            |days: i64| (chrono::Utc::now() + chrono::Duration::hours(days * 24 + 2)).to_rfc3339();
+        let claude = accounts
+            .iter_mut()
+            .filter(|a| a["provider"] == "claude" && a["status"] == "ready");
+        for (account, days) in claude.zip([27, 3]) {
+            account["signInEndsAt"] = json!(at(days));
+            account["signInEndsSoon"] = json!(days <= 7);
+        }
     }
     // GitHub #1656: Work has a reset that only covers Fable (gxserver's `scope`) and, expiring
     // later, one that covers all usage.

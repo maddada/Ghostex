@@ -471,6 +471,22 @@ impl<'a> DomainRepository<'a> {
         Ok(super::ListProjectsResult::Read(projects))
     }
 
+    /// Opt-in slim `/api/listProjects` result that also swaps `identityIcon.iconDataUrl` for
+    /// `identityIcon.iconRef`, cached per `projectsRevision`.
+    pub(crate) fn list_projects_slim_chosen_icon_refs_result(
+        &self,
+    ) -> DomainResult<super::ListProjectsResult> {
+        if let Some(set) = super::project_cache::cached_metadata(self.db) {
+            return Ok(super::ListProjectsResult::CachedSlimChosenIconRefs(set));
+        }
+        let projects = self
+            .list_projects_without_session_history()?
+            .into_iter()
+            .map(|project| super::project_cache::slim_project_with_chosen_icon_ref(&project))
+            .collect();
+        Ok(super::ListProjectsResult::Read(projects))
+    }
+
     /// `list_projects` without each project's `previousSessionHistory`, for readers that never
     /// look at it (the key is absent from every returned project).
     ///
@@ -543,7 +559,7 @@ impl<'a> DomainRepository<'a> {
     }
 
     /// `list_recent_projects` from the cached project set: the same rows, order and fields as its
-    /// query, with every session count from one grouped read.
+    /// query, with every session count from the chats' marks in memory (a coordinator and its workers count as one).
     ///
     /// CDXC:Projects 2026-11-10 WHY: the query read every parked project whole (357 here, 0.86 MB
     /// of JSON columns parsed) and counted each one's sessions separately, to keep five small
@@ -569,25 +585,16 @@ impl<'a> DomainRepository<'a> {
                 .then_with(|| text(right, "updatedAt").cmp(&text(left, "updatedAt")))
                 .then_with(|| text(left, "projectId").cmp(&text(right, "projectId")))
         });
-        let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        {
-            let mut statement = self
-                .db
-                .prepare_cached("SELECT projectId, COUNT(*) FROM sessions GROUP BY projectId")
-                .map_err(sql_error)?;
-            let rows = statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?.max(0) as usize,
-                    ))
-                })
-                .map_err(sql_error)?;
-            for row in rows {
-                let (project_id, count) = row.map_err(sql_error)?;
-                counts.insert(project_id, count);
-            }
-        }
+        let counts = if recent.is_empty() {
+            Default::default()
+        } else {
+            let chats = super::session_marks::session_marks(self.db).map_err(sql_error)?;
+            let sessions: Vec<(String, String)> = chats
+                .iter()
+                .map(|chat| (chat.project_id.to_string(), chat.session_id.to_string()))
+                .collect();
+            crate::coordinators::own_session_counts(self.db, &sessions)?
+        };
         recent
             .into_iter()
             .map(|project| {

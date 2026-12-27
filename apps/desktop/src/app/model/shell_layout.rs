@@ -11,11 +11,15 @@ pub(crate) struct GpuiShellLayoutState {
     pub(crate) view_panel_maximized: bool,
     pub(crate) view_panel_picker_open: bool,
     pub(crate) claude_takeover: Option<crate::app::claude_web::ClaudeTakeover>,
+    /// Read and written by app/gx_air/switch.rs.
+    pub(crate) gx_air: Option<serde_json::Value>,
     /// Read and written by app/islands/saved.rs.
     pub(crate) islands: Option<serde_json::Value>,
     pub(crate) shell_focus: ShellFocusTarget,
     pub(crate) previous_non_command_focus: Option<ShellFocusTarget>,
     pub(crate) sidebar_usage_visible: bool,
+    /// The rail's other icons are pinned open (app/sidebar_rail/fold.rs).
+    pub(crate) sidebar_rail_pinned_open: bool,
     pub(crate) agents_workspace: WorkspaceModel,
     pub(crate) agents_workspace_project_id: Option<String>,
     pub(crate) parked_agents_workspaces_by_project:
@@ -78,10 +82,12 @@ impl GpuiShellLayoutState {
             view_panel_maximized: false,
             view_panel_picker_open: false,
             claude_takeover: None,
+            gx_air: None,
             islands: None,
             shell_focus,
             previous_non_command_focus: Some(shell_focus),
             sidebar_usage_visible: true,
+            sidebar_rail_pinned_open: false,
             agents_workspace,
             agents_workspace_project_id: None,
             parked_agents_workspaces_by_project: HashMap::new(),
@@ -198,6 +204,7 @@ impl GpuiShellLayoutState {
         let claude_takeover = object
             .get("claudeTakeover")
             .and_then(crate::app::claude_web::ClaudeTakeover::from_shell_state_json);
+        let gx_air = object.get("gxAir").cloned();
         let islands = object.get("islands").cloned();
         let agents_workspace = object
             .get("agentsWorkspace")
@@ -422,6 +429,10 @@ impl GpuiShellLayoutState {
             })
             .or(Some(default_non_command_focus));
         let sidebar_usage_visible = sidebar_usage_pinned_from_shell_state(object);
+        let sidebar_rail_pinned_open = object
+            .get("sidebarRailPinnedOpen")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
         /*
         CDXC:Navigation 2026-08-07:
         Same key gate as the parked workspaces: accept a plain local project id
@@ -474,10 +485,12 @@ impl GpuiShellLayoutState {
             view_panel_maximized,
             view_panel_picker_open,
             claude_takeover,
+            gx_air,
             islands,
             shell_focus,
             previous_non_command_focus,
             sidebar_usage_visible,
+            sidebar_rail_pinned_open,
             agents_workspace,
             agents_workspace_project_id,
             parked_agents_workspaces_by_project,

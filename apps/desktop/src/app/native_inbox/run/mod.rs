@@ -2,11 +2,12 @@
 //! start that says how much there is to an end that says what was done. gx-core `inbox_run.rs` has
 //! the rules and the decision, gx_store/inbox/run.rs keeps the run; this folder draws it: the list
 //! (list.rs), the start and the end (ends.rs), an item (item.rs) with its bar (bar.rs), and the
-//! Live page in it (live_page.rs, live_page_web.rs).
+//! Live page in it (live_page.rs, live_page_web.rs) with the ones opened ahead (pages_ahead.rs).
 
 mod bar;
 mod deck;
 mod ends;
+mod floating;
 mod item;
 mod list;
 #[cfg(not(ghostex_web))]
@@ -15,13 +16,19 @@ mod live_page;
 #[cfg(ghostex_web)]
 #[path = "live_page_web.rs"]
 mod live_page;
+#[cfg(not(ghostex_web))]
+mod pages_ahead;
 mod parts;
+mod secret;
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use ghostex_gx_core::{InboxMark, InboxPart, InboxRun, InboxRunPhase, InboxStepId};
+use ghostex_gx_chat_core::extras::inbox_hints;
+use ghostex_gx_core::{
+    InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunKind, InboxRunPhase, InboxStepId,
+};
 use ghostex_islands_core::spring::Spring;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -34,13 +41,16 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
+pub(super) use bar::run_dismiss;
+
 use super::motion::{Side, SplitFrame, finished_name, row_name};
 use super::page::InboxPage;
-use super::parts::at;
+use super::parts::{LOOK_AT_FINISHED, at};
 use super::rows::text;
 use crate::app::gx_store::InboxWrite;
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::keyboard::matches_configured_inbox_hotkey as bound;
+use crate::app::native_chat::low_room::{AROUND_PAGE, is_low};
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::panel_motion::{panel_motion_duration, panel_spring};
@@ -76,13 +86,20 @@ pub(in crate::app::native_inbox) struct RunView {
     shown: Option<(InboxRunPhase, Option<InboxStepId>)>,
     came: Option<Instant>,
     reply: Option<ReplyBox>,
+    /// The private field of the secret request on screen.
+    secret: Option<secret::SecretBox>,
+    /// The fields of the requests that were closed without an answer, with what was typed in them.
+    secrets_aside: Vec<secret::SecretBox>,
     /// The words of a reply that was put aside, by its item.
     drafts: HashMap<String, String>,
     /// The answers ticked where several can be.
     ticks: BTreeSet<usize>,
     snooze_button: MenuOwner,
     more_button: MenuOwner,
+    /// The done row under the pointer, which shows its Restore.
+    hovered: Option<String>,
     list_scroll: ScrollHandle,
+    steady: crate::app::native_chat::steady_list::SteadyList,
     /// The list still has to be scrolled to the row that is open.
     reveal: Rc<Cell<bool>>,
     /// Where it scrolls to for that, and the glide it is on with when that last moved.
@@ -100,6 +117,18 @@ impl InboxPage {
     pub(super) fn page_width(&self) -> f32 {
         self.page_bounds.get().map_or(f32::MAX, |bounds| {
             f32::from(bounds.size.width) / chat_scale()
+        })
+    }
+
+    /// The page has no room to spare around an item (native_chat/inbox_catch_up/low_room.rs).
+    pub(super) fn run_is_low(&self) -> bool {
+        is_low(self.page_width(), self.page_height() + AROUND_PAGE)
+    }
+
+    /// The page's height, in the same lengths as `page_width`.
+    fn page_height(&self) -> f32 {
+        self.page_bounds.get().map_or(f32::MAX, |bounds| {
+            f32::from(bounds.size.height) / chat_scale()
         })
     }
 
@@ -140,15 +169,13 @@ impl InboxPage {
             let drawn = run.or(self.split.leaving());
             let rows = drawn.and_then(|run| run.current().cloned().zip(run.step()));
             let rows = rows.map_or(Vec::new(), |(on, step)| {
-                let row = match on {
-                    InboxStepId::One(key) => row_name(&key),
-                    InboxStepId::Finished(project) => finished_name(&project),
-                };
-                // Several finished rows of a project are one line in one of the lists.
-                let folded = (step.entries.iter())
-                    .find(|entry| entry.part == InboxPart::Finished)
-                    .map(|entry| finished_name(&entry.project));
-                [Some(row), folded].into_iter().flatten().collect()
+                // The finished rows of a project can be one line in the list alone.
+                let folded = (step.entry.part == InboxPart::Finished)
+                    .then(|| finished_name(&step.entry.project));
+                [Some(row_name(&on.0)), folded]
+                    .into_iter()
+                    .flatten()
+                    .collect()
             });
             self.split.hold(rows);
         }
@@ -177,25 +204,23 @@ impl InboxPage {
         }
         let scrolls = self.scroll_run_list(cx);
         let shows_page = run.phase == InboxRunPhase::Item
-            && run.step().is_some_and(|step| {
-                step.entries.len() == 1 && step.entries[0].row["page"].is_object()
-            });
+            && (run.step()).is_some_and(|step| step.entry.row["page"].is_object());
         if !shows_page {
             self.hide_live_page(cx);
         }
         let card = match (run.phase, run.current()) {
             (InboxRunPhase::Start, _) => "start".to_string(),
             (InboxRunPhase::End, _) => "end".to_string(),
-            (_, Some(InboxStepId::One(key))) => format!("item:{key}"),
-            (_, Some(InboxStepId::Finished(project))) => format!("finished:{project}"),
+            (_, Some(InboxStepId(key))) => format!("item:{key}"),
             (_, None) => "none".to_string(),
         };
         let has_list = self.has_run_list();
-        self.note_catch_up_card(card, shows_page && has_list, cx);
+        self.note_catch_up_card(card, shows_page, has_list, cx);
+        self.look_mut().low = self.run_is_low();
         let pane = match run.phase {
             InboxRunPhase::Start => self.render_run_start(run, p, cx),
             InboxRunPhase::Item => self.render_run_item(run, p, window, cx),
-            InboxRunPhase::End => self.render_run_end(run, p, cx),
+            InboxRunPhase::End => self.render_run_end(run, p, window, cx),
         };
         // A page that has the list's room slides it away; every other card shows it.
         let share = self.look().list_share();
@@ -333,8 +358,12 @@ impl InboxPage {
         self.run_view.came = Some(Instant::now());
         self.run_view.ticks.clear();
         self.run_view.reveal.set(true);
+        self.put_secret_aside(cx);
         self.take_keyboard_after_draw(window, cx);
-        cx.defer_in(window, |this, window, cx| this.start_writing(window, cx));
+        cx.defer_in(window, |this, window, cx| {
+            this.open_run_secret(window, cx);
+            this.start_writing(window, cx)
+        });
     }
 
     /// Reply or Ask for changes from a row's menu: the item is on screen now, so its box opens.
@@ -347,7 +376,7 @@ impl InboxPage {
         let (Some((key, write)), Some((on, row))) = (write, item) else {
             return;
         };
-        if on != InboxStepId::One(key) {
+        if on != InboxStepId(key) {
             return;
         }
         match write {
@@ -359,13 +388,27 @@ impl InboxPage {
     /// The run is over or was stopped: the keys are the list's again at once, and what was beside
     /// it is put away when it is `gone` from the screen.
     pub(super) fn note_no_run(&mut self, gone: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.run_view.shown.take().is_some() {
+        if self.run_view.shown.is_some() {
             self.close_run_reply(cx);
+            self.run_view.shown = None;
+            self.put_secret_aside(cx);
             self.take_keyboard_after_draw(window, cx);
         }
         if gone && self.run_view.came.is_some() {
             self.hide_live_page(cx);
-            self.run_view = RunView::default();
+            // What was written and not sent is there when its item is opened again, and the next
+            // Catch up starts with the pages that are open and tries again to make a browser.
+            #[cfg(not(ghostex_web))]
+            {
+                self.run_view.live.failed = false;
+            }
+            self.run_view = RunView {
+                drafts: std::mem::take(&mut self.run_view.drafts),
+                secrets_aside: std::mem::take(&mut self.run_view.secrets_aside),
+                #[cfg(not(ghostex_web))]
+                live: std::mem::take(&mut self.run_view.live),
+                ..RunView::default()
+            };
         }
     }
 
@@ -379,6 +422,7 @@ impl InboxPage {
     #[cfg(not(ghostex_web))]
     pub(crate) fn off_screen(&mut self, cx: &mut Context<Self>) {
         self.hide_live_page(cx);
+        self.run_view.live.ahead.close(cx);
     }
 
     /// Windows tells the window of a focus change at once, which a window being drawn can't hear.
@@ -391,13 +435,9 @@ impl InboxPage {
         window.focus(&self.focus, cx);
     }
 
-    /// What is on screen, when it is one item.
+    /// The item on screen.
     fn run_item(&self, run: &InboxRun) -> Option<(InboxStepId, Value)> {
-        let step = run.step()?;
-        match step.entries.as_slice() {
-            [only] => Some((InboxStepId::One(only.key.clone()), only.row.clone())),
-            _ => None,
-        }
+        run.step().map(|step| (step.id, step.entry.row.clone()))
     }
 
     /// A press on a button gives it the keyboard; the keys stay the run's, so Enter starts it
@@ -408,7 +448,10 @@ impl InboxPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.reply_has_keyboard(window, cx) && !self.live_page_types(window, cx) {
+        if !self.reply_has_keyboard(window, cx)
+            && !self.secret_has_keyboard(window, cx)
+            && !self.live_page_types(window, cx)
+        {
             window.focus(&self.focus, cx);
         }
     }
@@ -422,12 +465,92 @@ impl InboxPage {
             .into_any_element()
     }
 
+    /// Clear all, over the Catch up through what finished.
+    pub(super) fn run_clear(
+        &self,
+        run: &InboxRun,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if run.phase != InboxRunPhase::Item || run.clearable().is_empty() {
+            return None;
+        }
+        let clear = super::parts::clear_button("inbox-run-clear", p).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.with_app(cx, |app, cx| app.inbox_run_clear(cx));
+            },
+        ));
+        Some(clear.into_any_element())
+    }
+
     pub(super) fn stop_run(&mut self, cx: &mut Context<Self>) {
         self.with_app(cx, |app, cx| app.stop_inbox_run(cx));
     }
 
     fn run_step(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut InboxRun) + 'static) {
         self.with_app(cx, move |app, cx| app.with_inbox_run(change, cx));
+    }
+
+    /// A row of the list, or of a card's own list, was clicked.
+    fn pick_run_step(&mut self, id: InboxStepId, cx: &mut Context<Self>) {
+        let InboxStepId(item) = &id;
+        self.catch_up_picked(item);
+        self.run_step(cx, move |run| {
+            if run.is_done(&id) {
+                run.look(id);
+            } else {
+                run.open(id);
+            }
+        });
+    }
+
+    /// Restore on the done item `key`.
+    fn restore_run_item(&mut self, key: String, cx: &mut Context<Self>) {
+        self.with_app(cx, move |app, cx| app.inbox_run_restore(&key, cx));
+    }
+
+    /// What puts the done `entry` back: its label, what it does, and both as an icon's tip.
+    fn run_restore_words(entry: &InboxRunEntry) -> (&'static str, &'static str, &'static str) {
+        let command = match entry.mark {
+            Some(InboxMark::Answered) => json!({ "type": "takeBackAnswer" }),
+            _ => Value::Null,
+        };
+        (
+            inbox_hints::restore_label(&command),
+            inbox_hints::restore_hint(&command),
+            inbox_hints::restore_tip(&command),
+        )
+    }
+
+    /// Whether the done `entry` can be open again, or in words why not.
+    fn run_restores(
+        &self,
+        run: &InboxRun,
+        entry: &InboxRunEntry,
+        cx: &gpui::App,
+    ) -> Result<(), &'static str> {
+        let can =
+            (self.app.upgrade()).is_some_and(|app| app.read(cx).inbox_run_can_restore(run, entry));
+        match entry.mark {
+            _ if can => Ok(()),
+            Some(InboxMark::Approved) => Err(inbox_hints::STAYS_APPROVED),
+            Some(InboxMark::Answered) => Err(inbox_hints::STAYS_ANSWERED),
+            _ => Err(inbox_hints::STAYS_CLOSED),
+        }
+    }
+
+    /// What a press in the list brought on screen opens as a clicked item does.
+    /// The press itself runs after this ([`Self::with_app`]).
+    fn note_picked_step(&mut self, cx: &mut Context<Self>) {
+        let page = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = page.update(cx, |page, cx| {
+                let on = page.run(cx).and_then(|run| run.current().cloned());
+                if let Some(InboxStepId(item)) = on {
+                    page.catch_up_picked(&item);
+                }
+            });
+        });
     }
 
     fn undo_run(&mut self, cx: &mut Context<Self>) {
@@ -455,37 +578,28 @@ impl InboxPage {
         }
     }
 
-    /// Approve, Seen or Mark all seen: the item's own next step.
+    /// The bar's last seat: Seen, or on to the next with this one left waiting. It never approves or
+    /// answers, so it takes every press, however fast they come.
     fn run_next(&mut self, run: &InboxRun, cx: &mut Context<Self>) {
-        if self.too_soon() {
-            return;
-        }
         if run.answered_elsewhere() {
             self.run_step(cx, InboxRun::advance);
             return;
         }
-        if let Some((on, row)) = self.run_item(run) {
-            let approve = &row["review"]["approve"]["command"];
-            if approve.is_object() {
-                self.run_answer(
-                    on,
-                    InboxMark::Approved,
-                    "Approved".into(),
-                    approve.clone(),
-                    cx,
-                );
-                return;
-            }
-        }
-        let Some(on) = run.current().cloned() else {
+        let Some((on, row)) = self.run_item(run) else {
             return;
         };
-        if run.step().is_some_and(|step| {
-            step.entries
-                .iter()
-                .all(|entry| entry.row["finished"] == true)
-        }) {
-            self.with_app(cx, move |app, cx| app.inbox_run_read(&on, "Seen", cx));
+        if row["busy"] == true {
+            return;
+        }
+        match bar::run_seen(&row) {
+            Some(_) if row["finished"] == true => {
+                self.with_app(cx, move |app, cx| app.inbox_run_read(&on, "Read", cx));
+            }
+            Some(seen) => self.with_app(cx, move |app, cx| {
+                app.inbox_run_answer(&on, InboxMark::NotNeeded, "Seen", seen, cx)
+            }),
+            None if self.run_floats(cx) => {}
+            None => self.run_later(on, cx),
         }
     }
 
@@ -506,9 +620,7 @@ impl InboxPage {
             "Replied"
         };
         command[extra.0] = extra.1;
-        if let InboxStepId::One(key) = &on {
-            self.run_view.drafts.remove(key);
-        }
+        self.run_view.drafts.remove(&on.0);
         self.run_view.reply = None;
         self.run_answer(on, InboxMark::Answered, words.into(), command, cx);
     }
@@ -532,6 +644,20 @@ impl InboxPage {
             }
             return false;
         }
+        // Everything typed in the private field is the secret's. Escape gives the keys back, and
+        // closes a card that floats alone.
+        if self.secret_has_keyboard(window, cx) {
+            if keys.key == "escape" && plain {
+                if self.run_floats(cx) {
+                    self.stop_run(cx);
+                    return true;
+                }
+                self.take_keyboard(window, cx);
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
         if let Some(took) = self.live_page_key(event, window, cx) {
             return took;
         }
@@ -543,7 +669,8 @@ impl InboxPage {
         if event.is_held {
             return false;
         }
-        let on_page = self.focus.is_focused(window);
+        let on_page = self.focus.is_focused(window)
+            || (self.row_focus.borrow().values()).any(|row| row.is_focused(window));
         if bound("catchUpUndo", keys) && run.undoable().is_some() {
             self.undo_run(cx);
             return true;
@@ -567,7 +694,8 @@ impl InboxPage {
                 false
             }
             InboxRunPhase::End => {
-                if keys.key == "enter" && plain && on_page {
+                let goes_on = number == Some(1) && self.run_goes_on(run, cx).is_some();
+                if goes_on || (keys.key == "enter" && plain && on_page) {
                     self.leave_run_end(run, cx);
                     return true;
                 }
@@ -587,6 +715,21 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> bool {
         let keys = &event.keystroke;
+        if run.looking() {
+            let plain_enter = keys.key == "enter" && on_page && !keys.modifiers.modified();
+            let entry = run.step().map(|step| step.entry);
+            if bound("catchUpRead", keys)
+                && let Some(entry) = entry
+                && self.run_restores(run, entry, cx).is_ok()
+            {
+                self.restore_run_item(entry.key.clone(), cx);
+            } else if bound("catchUpRead", keys) || bound("catchUpLater", keys) || plain_enter {
+                self.run_step(cx, InboxRun::look_back);
+            } else {
+                return false;
+            }
+            return true;
+        }
         if run.answered_elsewhere() {
             let next = bound("catchUpRead", keys)
                 || bound("catchUpLater", keys)
@@ -608,7 +751,7 @@ impl InboxPage {
             self.run_next(run, cx);
             return true;
         }
-        if bound("catchUpLater", keys) {
+        if bound("catchUpLater", keys) && !self.run_floats(cx) {
             if let Some(on) = run.current().cloned() {
                 self.run_later(on, cx);
             }
@@ -620,8 +763,13 @@ impl InboxPage {
         if row["busy"] == true {
             return false;
         }
-        if bound("catchUpReply", keys) && row["reply"].is_object() {
+        if bound("catchUpReply", keys) && secret::takes_reply(&row) {
             self.open_run_reply(&on, window, cx);
+            return true;
+        }
+        let link = text(&row["link"], "url");
+        if bound("catchUpOpenLink", keys) && !link.is_empty() {
+            cx.open_url(link);
             return true;
         }
         if bound("inboxSnooze", keys) && row["snooze"].is_array() {
@@ -657,10 +805,11 @@ impl InboxPage {
             cx.notify();
             return true;
         }
-        let answer = &row["answers"][place];
-        if !answer["command"].is_object() {
+        let answers = bar::run_item_answers(row);
+        let Some(answer) = (answers.get(place)).filter(|answer| answer["command"].is_object())
+        else {
             return false;
-        }
+        };
         let label = text(answer, "label").to_string();
         let command = answer["command"].clone();
         if answer["opensChat"] == true && !self.too_soon() {
@@ -669,7 +818,14 @@ impl InboxPage {
             });
             return true;
         }
-        self.run_answer(on, InboxMark::Answered, label, command, cx);
+        let (mark, said) = if answer["approves"] == true {
+            (InboxMark::Approved, "Approved".to_string())
+        } else if answer["queues"] == true {
+            (InboxMark::Answered, crate::app::gx_store::queued_in(row))
+        } else {
+            (InboxMark::Answered, format!("Sent: {label}"))
+        };
+        self.run_answer(on, mark, said, command, cx);
         true
     }
 
@@ -685,10 +841,33 @@ impl InboxPage {
         }
     }
 
-    /// The end's own button: on to what is left, or back to the list.
+    /// How much finished work the end of the main Catch up offers, once nothing else is left.
+    fn finished_after(&self, run: &InboxRun, cx: &gpui::App) -> usize {
+        match run.kind == InboxRunKind::Main && run.rest() == 0 {
+            true => self.list(cx).finished(),
+            false => 0,
+        }
+    }
+
+    /// What the end offers over its Done: on to what is left, or to what finished.
+    fn run_goes_on(&self, run: &InboxRun, cx: &gpui::App) -> Option<&'static str> {
+        if run.passed_over() {
+            Some("Start from the top")
+        } else if run.rest() > 0 {
+            Some("Go on")
+        } else {
+            (self.finished_after(run, cx) > 0).then_some(LOOK_AT_FINISHED)
+        }
+    }
+
+    /// The end's own button: on to what is left, to what finished, or back to the list.
     fn leave_run_end(&mut self, run: &InboxRun, cx: &mut Context<Self>) {
         if run.rest() > 0 {
             self.run_step(cx, InboxRun::go_on);
+        } else if self.finished_after(run, cx) > 0 {
+            self.with_app(cx, |app, cx| {
+                app.start_inbox_run(InboxRunKind::Finished, None, cx)
+            });
         } else {
             self.stop_run(cx);
         }
@@ -699,9 +878,11 @@ impl InboxPage {
 fn kind_label(row: &Value) -> &'static str {
     match InboxPart::of(row) {
         InboxPart::Review => "To review",
+        InboxPart::Suggestion => "Suggestion",
         InboxPart::Finished => "Finished",
         InboxPart::Page => "Live page",
         InboxPart::Quick => match text(row, "kind") {
+            "secret" => "Secret request",
             "approval" => "Approval",
             "todo" => "To-do",
             "blocked" => "Blocked",

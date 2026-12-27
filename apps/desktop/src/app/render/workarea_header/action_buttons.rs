@@ -22,9 +22,15 @@ use gpui_component::h_flex;
 use super::header_pins::{HEADER_ICON_BOX, HeaderSlot};
 use crate::app::claude_web::HeaderControl;
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::popup_rows::*;
+use crate::app::helpers::titlebar::progress_indicators::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::titlebar_split_button::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
 
 /// What a press on one half of a split button runs. A plain `fn` pointer so the two halves and the
 /// diagnostics wrapper can share it without boxing.
@@ -222,7 +228,6 @@ impl GhostexGpuiApp {
                     primary(this, trigger_bounds, window, cx);
                 }),
             )
-            // Right-click unpins (header_pins.rs); the arrow still opens the menu.
             // Right-click opens the menu as the arrow does, ending in "Unpin from header"
             // (header_pins.rs `header_menu_unpin_rows`).
             .on_mouse_down(
@@ -303,7 +308,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.header_pins.unpin_row_in.set(None);
+                    this.header_pins.unpin_row_in.set(Some(kind));
                     let state = anchor_caret_right.read(cx);
                     let trigger_bounds = state.trigger_bounds_captured.then_some(state.bounds);
                     menu(this, trigger_bounds, window, cx);
@@ -345,14 +350,30 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// The header's trailing controls, in the order the mockup lists them: the three split buttons,
-    /// then the command terminal and view panel toggles.
-    pub(crate) fn render_workarea_header_actions(
+    /// What Start, Open and Commit say beside their icon, or something as wide.
+    pub(crate) fn project_button_words(&self, slot: HeaderSlot) -> Option<SharedString> {
+        match slot {
+            HeaderSlot::Start => Some(workarea_header_quick_action_label(
+                self.active_gpui_titlebar_action().as_ref(),
+            )),
+            HeaderSlot::Open => Some(ghostex_i18n::tr("Open").into()),
+            HeaderSlot::Commit if self.workarea_header_git_summary().is_empty() => {
+                Some(ghostex_i18n::tr("Commit").into())
+            }
+            HeaderSlot::Commit => Some("\u{2195}  +99.9k  -99.9k".into()),
+            _ => None,
+        }
+    }
+
+    /// Start, Open and Commit, for the header and for a pane's bar in Ghostex Flow
+    /// (islands/bar_buttons.rs). `drawn` leaves out those it is not true for.
+    pub(crate) fn render_project_buttons(
         &self,
         compact: bool,
+        drawn: impl Fn(HeaderSlot) -> bool,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Vec<AnyElement> {
         let active_action = self.active_gpui_titlebar_action();
         let actions_icon_path = titlebar_action_icon_path(active_action.as_ref());
         let actions_label = workarea_header_quick_action_label(active_action.as_ref());
@@ -373,19 +394,6 @@ impl GhostexGpuiApp {
         let (open_target_icon_path, _open_target_icon_size) = self.titlebar_open_target_icon();
         // While Claude is on only the app's own controls stay (app/claude_web/header.rs).
         let shown = |control| self.header_control_shown(control);
-        let pinned_extension_buttons = if shown(HeaderControl::PinnedExtensions) {
-            self.render_titlebar_pinned_extension_buttons(window, cx)
-        } else {
-            Vec::new()
-        };
-        // Pinned or in use (header_pins.rs); each button's own checks still decide if it applies.
-        let drawn_slots = HeaderSlot::ALL.map(|slot| self.header_slot_drawn(slot, cx));
-        let drawn = move |slot: HeaderSlot| {
-            HeaderSlot::ALL
-                .iter()
-                .position(|candidate| *candidate == slot)
-                .is_some_and(|index| drawn_slots[index])
-        };
         let show_start = show_actions_button
             && shown(HeaderControl::Actions)
             && !self.built_in_feature_button_hidden(
@@ -403,6 +411,8 @@ impl GhostexGpuiApp {
                 "gitActions",
             )
             && drawn(HeaderSlot::Commit);
+        // In a pane's bar in Flow an icon alone says its name.
+        let named = |name: SharedString| (compact && self.islands_on()).then_some(name);
         let mut segments: Vec<AnyElement> = Vec::new();
         if show_start {
             segments.push(self.render_workarea_header_split_button(
@@ -415,7 +425,12 @@ impl GhostexGpuiApp {
                     dimmed: self.titlebar_quick_action_button_on_cooldown(),
                     busy: false,
                     rich_label: None,
-                    tooltip: None,
+                    tooltip: named(match &active_action {
+                        Some(action) if !action.name.trim().is_empty() => {
+                            action.name.trim().to_string().into()
+                        }
+                        _ => ghostex_i18n::tr("Start").into(),
+                    }),
                     hide_icon: false,
                 },
                 compact,
@@ -436,7 +451,7 @@ impl GhostexGpuiApp {
                     dimmed: false,
                     busy: false,
                     rich_label: None,
-                    tooltip: None,
+                    tooltip: named(ghostex_i18n::tr("Open").into()),
                     hide_icon: false,
                 },
                 compact,
@@ -461,7 +476,10 @@ impl GhostexGpuiApp {
                             .as_ref()
                             .is_some_and(|state| state.is_busy),
                         rich_label: git_summary.render(),
-                        tooltip: git_summary.tooltip().map(SharedString::from),
+                        tooltip: git_summary
+                            .tooltip()
+                            .map(SharedString::from)
+                            .or_else(|| named(ghostex_i18n::tr("Commit").into())),
                         hide_icon: git_summary.shows_arrows(),
                     },
                     compact,
@@ -472,6 +490,32 @@ impl GhostexGpuiApp {
                 ),
             );
         }
+        segments
+    }
+
+    /// The header's trailing controls, in the order the mockup lists them: the three split buttons,
+    /// then the command terminal and view panel toggles.
+    pub(crate) fn render_workarea_header_actions(
+        &self,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        // While Claude is on only the app's own controls stay (app/claude_web/header.rs).
+        let shown = |control| self.header_control_shown(control);
+        let pinned_extension_buttons = if shown(HeaderControl::PinnedExtensions) {
+            self.render_titlebar_pinned_extension_buttons(window, cx)
+        } else {
+            Vec::new()
+        };
+        // Pinned or in use (header_pins.rs); each button's own checks still decide if it applies.
+        let drawn_slots = HeaderSlot::ALL.map(|slot| self.header_slot_drawn(slot, cx));
+        let drawn = move |slot: HeaderSlot| {
+            HeaderSlot::ALL
+                .iter()
+                .position(|candidate| *candidate == slot)
+                .is_some_and(|index| drawn_slots[index])
+        };
         /*
         CDXC:Titlebar 2026-11-20 DECISION:
         User: "separate these 2 please, I like them separate like they used to be, 2 buttons not one
@@ -479,6 +523,7 @@ impl GhostexGpuiApp {
         divider, arrow) with a gap between them again. Supersedes the shared outline of
         2026-11-19 (Q4196 C); the pins, the ⋯ menu and the one icon size from that change stay.
         */
+        let segments = self.render_project_buttons(compact, drawn, window, cx);
         let buttons = h_flex()
             .flex_shrink_0()
             .h(px(TITLEBAR_CONTROL_HEIGHT))
@@ -522,11 +567,6 @@ impl GhostexGpuiApp {
             .children(self.render_workarea_header_box_chip(compact, cx))
             .when(shown(HeaderControl::ClaudeCloud), |this| {
                 this.children(self.render_workarea_header_claude_cloud_button(compact, cx))
-            })
-            // Work and Session details: one spot beside the chat, one panel at a time
-            // (work_button.rs).
-            .when(drawn(HeaderSlot::Work), |this| {
-                this.children(self.render_workarea_header_work_button(cx))
             })
             .when(
                 shown(HeaderControl::SessionDetails) && drawn(HeaderSlot::SessionDetails),

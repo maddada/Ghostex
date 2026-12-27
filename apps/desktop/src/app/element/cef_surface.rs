@@ -657,6 +657,10 @@ impl CefSurface {
         self.browser.go_forward();
     }
 
+    pub(crate) fn set_waiting(&mut self, waiting: bool) {
+        self.browser.set_waiting(waiting);
+    }
+
     pub(crate) fn set_muted(&mut self, muted: bool) {
         self.browser.set_muted(muted);
     }
@@ -1153,6 +1157,10 @@ impl CefSurface {
         }
     }
 
+    pub(crate) fn typed_in_frame(&self) -> bool {
+        self.browser.typed_in_frame()
+    }
+
     pub(crate) fn page_keep_awake(&self) -> crate::cef::PageKeepAwake {
         self.browser.page_keep_awake()
     }
@@ -1482,12 +1490,15 @@ impl CefElement {
             if view.frames().picture_missing() {
                 CefSurface::check_for_blank_page(&self.parent, cx);
             }
-            let view = view.clone();
-            crate::cef::arm_blank_page_watchdog(
-                cx,
-                move || view.frames().drew_page(),
-                crate::app::windowless_switch_back::web_pages_stayed_blank,
-            );
+            // One that is opened before the reader gets to it may be slow and is closed unseen.
+            if !self.browser.is_waiting() {
+                let view = view.clone();
+                crate::cef::arm_blank_page_watchdog(
+                    cx,
+                    move || view.frames().drew_page(),
+                    crate::app::windowless_switch_back::web_pages_stayed_blank,
+                );
+            }
             crate::cef::shell::watch_for_repeated_losses(
                 cx,
                 crate::app::windowless_switch_back::web_pages_stayed_blank,

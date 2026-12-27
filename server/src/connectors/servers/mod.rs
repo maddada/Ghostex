@@ -21,4 +21,4 @@ pub(crate) use connections::{
 pub(crate) use oauth_route::serve_server_oauth_redirect;
 pub(crate) use signin::OAUTH_REDIRECT_PATH;
 pub(crate) use tools::call as call_tool;
-pub(crate) use tools::{hub_tools, plan_call, search, PlannedCall, CALL_TOOL, SEARCH_TOOL};
+pub(crate) use tools::{apps, hub_tools, plan_call, search, PlannedCall, CALL_TOOL, SEARCH_TOOL};

@@ -7,7 +7,8 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::*;
+use crate::app::core::*;
+use crate::support_logs;
 
 /// When each computer's link came up and, for one that was dropped, when and why.
 #[derive(Default)]

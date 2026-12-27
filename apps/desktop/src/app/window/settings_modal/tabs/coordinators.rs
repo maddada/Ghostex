@@ -557,7 +557,7 @@ impl CoordinatorsTab {
                 p,
                 row_id("coordinatorAwayAfter", "coordinatorAwayAfter-remote"),
                 RowSpec::new("I'm away after")
-                    .description("Without mouse or keyboard input. A locked or sleeping screen counts at once.")
+                    .description("Without mouse or keyboard input. After less than a minute of use, 2 minutes are enough. A locked or sleeping screen counts at once.")
                     .dependent(),
                 None,
                 &options,
@@ -674,19 +674,6 @@ impl CoordinatorsTab {
         let visible = |key: &str| search.row_visible("playbook", key);
         let catalog = settings_catalog();
         let mut rows = Vec::new();
-        // CDXC:Coordinators 2026-12-07 SEE-ALSO: the user's "Use Coordinator v2" decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs; gxserver reads the settings key when a coordinator is created.
-        if visible("coordinatorUseV2") {
-            rows.push(toggle_field(
-                self,
-                p,
-                "coordinatorUseV2",
-                RowSpec::new("Use Coordinator v2")
-                    .description("New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator shows Coordinator v2 is out! above its chat box.")
-                    .keyed(&values, "coordinatorUseV2"),
-                values.bool("coordinatorUseV2"),
-                cx,
-            ));
-        }
         if visible("coordinatorContinueWorkersAfterRestart") {
             rows.push(toggle_field(
                 self,
@@ -763,7 +750,7 @@ impl CoordinatorsTab {
                 p,
                 "coordinatorBoardView",
                 RowSpec::new("Coordinator board opens as")
-                    .description("What the Work button at the top of the window opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.")
+                    .description("What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.")
                     .keyed(&values, "coordinatorBoardView"),
                 Some(reset_key::<Self>("coordinatorBoardView")),
                 &options,
@@ -882,9 +869,17 @@ impl Render for CoordinatorsTab {
             blocks.push(PageBlock::plain(
                 h_flex()
                     .w_full()
+                    .flex_wrap()
+                    .justify_end()
                     .gap(px(12.0))
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(static_note(&p, error, true)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex_basis(px(200.0))
+                            .min_w_0()
+                            .child(static_note(&p, error, true)),
+                    )
                     .child(retry),
             ));
         }

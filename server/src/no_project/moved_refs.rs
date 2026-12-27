@@ -94,6 +94,23 @@ pub(crate) fn followed_ref(session_ref: &str) -> Option<String> {
     Some(format!("{server}:{to_project}:{to_session}"))
 }
 
+/// Whether the chat that had this address goes on at another one.
+pub(crate) fn has_moved(project_id: &str, session_id: &str) -> bool {
+    moves()
+        .read()
+        .is_ok_and(|moves| moves.contains_key(&(project_id.to_string(), session_id.to_string())))
+}
+
+/// Where the session `(project, session)` is now.
+pub(crate) fn followed_pair(project: &str, session: &str) -> (String, String) {
+    let pair = (project.to_string(), session.to_string());
+    let moved = moves()
+        .read()
+        .ok()
+        .and_then(|moves| moves.get(&pair).cloned());
+    moved.unwrap_or(pair)
+}
+
 /// Records sessions moved from project `from` to `to` (`(old session id, new session id)`), and
 /// adds each one's old ref to its `movedFromRefs`. Publish the map with load only after commit.
 pub(crate) fn record(
@@ -130,7 +147,8 @@ pub(crate) fn record(
 }
 
 /// The id `session` had in project `target` before it moved away from there. Its own ref still
-/// leads to it, so it can have it back. Of several, `last` is the one it had most recently.
+/// leads to it, so it can have it back, unless another session in any project got that id meanwhile
+/// (the phone finds a session by its id alone). Of several, `last` is the one it had most recently.
 pub(super) fn earlier_id(
     db: &Connection,
     session: (&str, &str),
@@ -141,8 +159,21 @@ pub(super) fn earlier_id(
         .into_iter()
         .filter(|(from, to)| from.0 == target && (to.0.as_str(), to.1.as_str()) == session)
         .map(|(from, _)| from.1)
-        .filter(|id| !super::upgrade::in_table(db, "sessions", target, id))
+        .filter(|id| !used_by_another(db, session, id))
         .max_by_key(|id| Some(id.as_str()) == last)
+}
+
+/// Whether a session other than `session` has this id, in any project (`idx_sessions_session_id`).
+fn used_by_another(db: &Connection, session: (&str, &str), id: &str) -> bool {
+    db.query_row(
+        "SELECT 1 FROM sessions WHERE sessionId = ?1 AND NOT (projectId = ?2 AND sessionId = ?3)",
+        params![id, session.0, session.1],
+        |_| Ok(()),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some()
 }
 
 /// Records that the chat `refs` named on other computers goes on here as `project_id` +

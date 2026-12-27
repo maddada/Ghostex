@@ -8,6 +8,7 @@ pub mod http;
 pub mod identity;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_administrator;
+pub(crate) mod mesh_phones;
 pub mod pair_device;
 pub mod paired_devices;
 pub mod pairing_code;

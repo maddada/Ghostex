@@ -5,8 +5,11 @@
 //! CDXC:ClaudeCloud 2026-10-23 DECISION:
 //! User: "when i click on sign in i think we should minimize the settings and show a floating button to show it again (go back to settings)". Sign in to claude.ai closes Settings and shows a Back to Settings button in its own small window at the bottom right of the main window, clear of claude.ai's centred login. Clicking it reopens Settings at Accounts on the same account (window/settings_modal/tabs/accounts/claude_ai_wait.rs). The button goes away when Settings is back, however it opens, or when the account's page is seen signed in.
 
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon};
-use crate::*;
+use crate::app::window::toast::*;
+use crate::prelude::*;
 use gpui::{ClickEvent, FontWeight, WindowBackgroundAppearance, WindowHandle, WindowKind};
 
 const BUTTON_WINDOW_WIDTH: f32 = 172.0;

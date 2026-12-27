@@ -1,5 +1,6 @@
-use super::*;
-use crate::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrowserTabState {

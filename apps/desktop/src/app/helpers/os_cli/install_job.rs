@@ -9,7 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::app::helpers::*;
+#[cfg(target_os = "windows")]
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::app::helpers::os_cli::cua_driver_job::*;
+use crate::app::helpers::os_cli::setup_failure::*;
+use crate::app::helpers::os_cli::spaceo_job::*;
+use crate::prelude::*;
 
 const OUTPUT_LIMIT: usize = 16 * 1024;
 const JOB_TIMEOUT: Duration = Duration::from_secs(20 * 60);

@@ -3,7 +3,10 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::prelude::*;
 
 /*
 CDXC:SessionStatus 2026-06-27-05:07:

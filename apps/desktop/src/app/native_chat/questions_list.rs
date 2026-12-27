@@ -3,7 +3,7 @@
 //! chat, under the All / Html / Q&A / Charts filter (a small dropdown on the header's line) and a search field, in
 //! two folding sections (Unanswered, then Earlier for everything else), each row jumping to its card. The sections, their rows and their order are the core's
 //! (`openQuestions.sections`,
-//! packages/gx-chat-core/src/questions/open_questions.rs, where the user's decision lives); this
+//! packages/gx-chat-core/src/questions/open_questions/, where the user's decision lives); this
 //! folds its sections and draws it in the pills' menu window
 //! (`option_menu/pill_menu.rs`), in the Links card's section look (native_sidebar/links_list.rs).
 //!
@@ -67,7 +67,7 @@ fn row_age(row: &Value, now_ms: i64) -> String {
     }
 }
 
-/// The button a row offers: "For later" on a form or page still waiting, "Back to open" on one
+/// The button a row offers: "For later" on a form or page still waiting, "Not for later" on one
 /// put off. It sends the action the question cards' own button sends (`questionForLater`), so
 /// the cards and the list agree. `status` is the row's (gx-chat-core `QuestionListRow::status`);
 /// other rows (answered, withdrawn, pages and charts that ask nothing) offer none.
@@ -81,7 +81,7 @@ fn later_action(status: &str, kind: &str, id: &str) -> Option<(&'static str, Val
             json!({"type": "questionForLater", "id": id, "later": true}),
         )),
         "later" => Some((
-            "Back to open",
+            super::page_card::NOT_FOR_LATER,
             json!({"type": "questionForLater", "id": id, "later": false}),
         )),
         _ => None,
@@ -332,7 +332,7 @@ impl NativeChatView {
     }
 
     /// Where a form or page stands in the list (`unanswered`, `later`, or its group's id): the
-    /// question cards read it to offer For later or Back to unanswered.
+    /// question cards read it to offer For later or Not for later.
     pub(super) fn question_section_of(&self, id: &str) -> Option<String> {
         self.snapshot["openQuestions"]["sections"]
             .as_array()?
@@ -1113,7 +1113,7 @@ mod tests {
         assert_eq!(row_age(&row, 1_000_000 + 30_000), "now");
         assert_eq!(row_age(&row, 1_000_000 + 4 * 60_000), "4m");
         assert_eq!(row_age(&row, 1_000_000 + 2 * 3_600_000), "2h");
-        assert_eq!(row_age(&row, 1_000_000 + 30 * 3_600_000), "yesterday");
+        assert_eq!(row_age(&row, 1_000_000 + 30 * 3_600_000), "30h");
         assert_eq!(row_age(&row, 1_000_000 + 3 * 86_400_000), "3d");
         let unstamped = json!({"age": "5m"});
         assert_eq!(row_age(&unstamped, 9_999_999_999), "5m");
@@ -1129,7 +1129,7 @@ mod tests {
             json!({"type": "questionForLater", "id": "f1", "later": true})
         );
         let (label, action) = later_action("later", "page", "p1").unwrap();
-        assert_eq!(label, "Back to open");
+        assert_eq!(label, "Not for later");
         assert_eq!(
             action,
             json!({"type": "questionForLater", "id": "p1", "later": false})

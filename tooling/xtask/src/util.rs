@@ -63,7 +63,7 @@ pub fn debug_info_level(flag: Option<&str>) -> Res<Option<String>> {
 }
 
 /// CDXC:Build 2026-11-14 WHY: kache, the rustc wrapper every crate here uses, strips `-C incremental` from what it compiles unless the crate is on its incremental list, so the incremental codegen local starts turn on for ghostex-gpui and gxserver never happened: a one-line gxserver edit at opt-level 0 took 71 s through kache and 14 s with the crates listed (measured on Linux, 2026-11-14). Crates already listed in the caller's environment are kept. Without kache the variable is ignored.
-/// CDXC:Build 2026-12-11 WHY: kache v2.0.0 requires `KACHE_PRESERVE_INCREMENTAL=1` to pass `-C incremental` through to rustc (and matches rustc `--crate-name`, which uses underscores: `ghostex_gpui`); without it every 1-line edit in `ghostex-gpui` compiled non-incrementally (~63s instead of ~15s on Apple silicon). Cargo only passes `-C incremental=` to crates with `incremental=true` (`ghostex-gpui` and `gxserver`), so dependencies remain 100% cached by kache.
+/// CDXC:Build 2026-12-11 WHY: kache v2.0.0 requires `KACHE_PRESERVE_INCREMENTAL=1` to pass `-C incremental` through to rustc (and matches rustc `--crate-name`, which uses underscores: `ghostex_gpui`); without it every 1-line edit in `ghostex-gpui` compiled non-incrementally (~63s instead of ~15s on Apple silicon). Cargo only passes `-C incremental=` to crates with `incremental=true` (the ones in the `local-start/incremental.toml` files), so dependencies remain 100% cached by kache.
 /// SEE-ALSO: apps/desktop/scripts/build-macos-rust.sh, build-linux-rust.sh, prepare-macos-runtime.sh and server/package-remote-linux.mjs, which turn incremental on for these crates.
 pub fn kache_incremental_crates_environment() -> Vec<(String, String)> {
     const NAME: &str = "KACHE_INCREMENTAL_CRATES";
@@ -74,9 +74,11 @@ pub fn kache_incremental_crates_environment() -> Vec<(String, String)> {
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
         .collect();
-    for name in ["ghostex-gpui", "ghostex_gpui", "gxserver"] {
-        if !crates.iter().any(|existing| existing == name) {
-            crates.push(name.to_string());
+    for name in local_start_incremental_crates() {
+        for name in [name.to_string(), name.replace('-', "_")] {
+            if !crates.contains(&name) {
+                crates.push(name);
+            }
         }
     }
     let preserve = std::env::var(PRESERVE)
@@ -87,6 +89,21 @@ pub fn kache_incremental_crates_environment() -> Vec<(String, String)> {
         (NAME.to_string(), crates.join(",")),
         (PRESERVE.to_string(), preserve),
     ]
+}
+
+/// The crates local starts compile incrementally: the `[profile.release.package.<crate>]` tables of the files their cargo builds read.
+fn local_start_incremental_crates() -> impl Iterator<Item = &'static str> {
+    [
+        include_str!("../../../apps/desktop/local-start/incremental.toml"),
+        include_str!("../../../server/local-start/incremental.toml"),
+    ]
+    .into_iter()
+    .flat_map(str::lines)
+    .filter_map(|line| {
+        line.trim()
+            .strip_prefix("[profile.release.package.")?
+            .strip_suffix(']')
+    })
 }
 
 /// Environment that turns debug info and symbols back on for every cargo build a command runs.

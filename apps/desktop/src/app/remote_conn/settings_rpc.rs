@@ -9,8 +9,13 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use crate::app::helpers::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::window::settings_modal::model::GxserverRpcReply;
+use crate::prelude::*;
 use crate::{GhostexGpuiApp, shared_settings};
 
 /// The keys each remote Settings path may carry, all text but the switches (`fresh`,
@@ -116,6 +121,11 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
             "codexBrowser",
             "policy",
             "sleepSessions",
+            "token",
+            "madeOn",
+            "boxes",
+            "serverId",
+            "allowed",
         ],
         _ => return None,
     })
@@ -151,6 +161,14 @@ const REMOTE_ACCOUNT_OPERATIONS: &[&str] = &[
     "hubAccountSetEnabled",
     "hubAccountResetCooldown",
     "hubSetSessionAffinity",
+    // A Claude account's long-lasting token. Not `longTokenMake`: Claude's approval page would open
+    // in that computer's browser.
+    "longTokens",
+    "longTokenPaste",
+    "longTokenCancel",
+    "longTokenComputer",
+    "longTokenNightCover",
+    "longTokenEnd",
 ];
 
 /// The Accounts switches that cross as booleans.
@@ -167,6 +185,8 @@ const ACCOUNT_SWITCHES: &[&str] = &[
     "codexBrowser",
     "clearManagementKey",
     "localCallback",
+    "allowed",
+    "boxes",
 ];
 
 /// Settings › Coordinators with another computer picked (tabs/coordinators.rs): that computer's
@@ -324,7 +344,7 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
                 let limit = if accounts
                     && matches!(
                         key.as_str(),
-                        "input" | "url" | "clientKey" | "managementKey" | "state"
+                        "input" | "url" | "clientKey" | "managementKey" | "state" | "token"
                     ) {
                     2048
                 } else if path == "/api/setVoiceAgentKey" && key == "apiKey" {

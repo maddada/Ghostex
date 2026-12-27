@@ -4,9 +4,11 @@
 use gpui::AnyElement;
 use serde_json::Value;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::resource_urls_and_drop_actions::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 
 /// What the window remembers for its Work page between the page's requests.
 #[derive(Default)]

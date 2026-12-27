@@ -653,7 +653,7 @@ pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceE
     if entry.kind != "page" || !is_page_id(&entry.id) {
         return;
     }
-    let Some(record) = read_record_shared(root_dir, &entry.id) else {
+    let Some(record) = super::gone::record_or_note(root_dir, &entry.id) else {
         return;
     };
     if let Some(rep) = record.get("replacedBy").and_then(Value::as_object) {
@@ -693,6 +693,7 @@ pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceE
             }
         }
     }
+    entry.taken_back_at_ms = super::take_back::taken_back_at(&record);
     entry.over_because = record
         .get("overBecause")
         .and_then(Value::as_str)
@@ -707,7 +708,7 @@ pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceE
     }
 }
 
-fn page_id_from_rpc(body: &Value) -> Result<String, DomainStateError> {
+pub(super) fn page_id_from_rpc(body: &Value) -> Result<String, DomainStateError> {
     let params = read_domain_rpc_params(body)?;
     params
         .get("pageId")
@@ -1213,6 +1214,22 @@ pub(crate) async fn submit_request_changes_http(
     };
     // The page's id is what lets this in, so nothing is read for a page that isn't there.
     if !super::store::page_exists(&state.paths.root_dir, &id) {
+        // The one thing a deleted page can still ask for is to be made again (gone.rs).
+        if super::gone::has_note(&state.paths.root_dir, &id) {
+            let wants_it = to_bytes(body, 1024)
+                .await
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .is_some_and(|asked| asked["showAgain"] == true);
+            if wants_it {
+                return match super::gone::ask_again(&state, &id).await {
+                    Ok(()) => json_page_reply(StatusCode::OK, json!({"ok": true})),
+                    Err(error) => {
+                        json_page_reply(StatusCode::CONFLICT, json!({"ok": false, "error": error}))
+                    }
+                };
+            }
+        }
         return json_page_reply(
             StatusCode::NOT_FOUND,
             json!({"ok": false, "error": "No such page."}),
@@ -1454,7 +1471,10 @@ fn prepare_change_request_sync(
     let picked_map = extract_picked_so_far(dir, id, &existing, incoming_picked);
     let picked_count = picked_map.len();
     let written = written_so_far(dir, id, &existing);
-    let message = format_change_request_message(id, &title, note, &picked_map, &written);
+    let mut message = format_change_request_message(id, &title, note, &picked_map, &written);
+    if let Some(named) = named_sections_line(dir, id, note) {
+        message = message.replacen("\nPublish the new version with: ", &named, 1);
+    }
     if existing.get("changeUnsent").is_some() {
         super::change_send::forget_unsent(state, id);
     }
@@ -1492,6 +1512,7 @@ fn prepare_change_request_sync(
             .ok_or_else(|| conflict("Could not record the change request on this page."));
     };
     note_active_change_request(dir, id, req_ms);
+    crate::achievements::note(state, "second-draft");
 
     // Move coordinator work item back to In progress and note an Updating coming page.
     let chats = chats_for_page(&db, id, &updated);
@@ -1620,6 +1641,27 @@ fn escape_attr(value: &str) -> String {
         .replace('"', "&quot;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+/// How many section numbers of one change request are explained to the agent.
+const NAMED_SECTIONS_MAX: usize = 20;
+
+/// What the section numbers in the reader's words stand for on this page ("make 2.4 smaller"), as a
+/// line of the message, ahead of the one that says how to publish the new version.
+fn named_sections_line(dir: &std::path::Path, id: &str, note: &str) -> Option<String> {
+    let html = super::store::read_page(dir, id)?;
+    let numbers = super::section_numbers(&String::from_utf8_lossy(&html));
+    let named: Vec<String> = super::section_numbers::named_in(note, &numbers)
+        .into_iter()
+        .take(NAMED_SECTIONS_MAX)
+        .map(super::SectionNumber::line)
+        .collect();
+    (!named.is_empty()).then(|| {
+        format!(
+            "\nOn this page: {}.\nPublish the new version with: ",
+            named.join("; ").replace('<', "&lt;")
+        )
+    })
 }
 
 fn format_change_request_message(

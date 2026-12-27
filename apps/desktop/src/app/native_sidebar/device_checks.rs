@@ -8,6 +8,8 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
 #[cfg(not(ghostex_web))]
+mod air;
+#[cfg(not(ghostex_web))]
 mod approved_pairs;
 #[cfg(not(ghostex_web))]
 mod computer_use;
@@ -15,15 +17,29 @@ mod controls;
 mod evidence;
 mod link_pair;
 mod look;
+#[cfg(not(ghostex_web))]
+pub(crate) mod main_card;
 mod menu;
 #[cfg(not(ghostex_web))]
 mod mesh;
 #[cfg(not(ghostex_web))]
-mod mesh_asked;
+mod mesh_answer;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_asked;
 #[cfg(not(ghostex_web))]
 mod mesh_card;
 #[cfg(not(ghostex_web))]
 mod mesh_dialog;
+#[cfg(not(ghostex_web))]
+mod mesh_easy;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_join;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_phones;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_saved;
+#[cfg(not(ghostex_web))]
+pub(crate) mod phone_check;
 mod picker;
 mod removal;
 mod selected;
@@ -48,6 +64,8 @@ pub(crate) struct Checks {
     removal: Option<removal::Remove>,
     notice: Option<String>,
     pub(crate) open: bool,
+    /// The pages of Gx Air's simple settings show (settings_modal/air/).
+    pub(crate) air: bool,
     generation: u64,
     displayed_generation: u64,
     busy: bool,
@@ -67,8 +85,6 @@ pub(crate) struct Checks {
     picker_open: bool,
     picker_from: Option<String>,
     picker_to: Option<String>,
-    picker_menu: Option<u8>,
-    picker_slot_focus: [Option<gpui::FocusHandle>; 2],
     /// A link this page started between the computers of a pair (link_pair.rs).
     link: Option<link_pair::LinkJob>,
     scroll: gpui::ScrollHandle,
@@ -397,6 +413,10 @@ impl GhostexGpuiApp {
         if let Some(panel) = self.remote_panel(window, cx) {
             return panel;
         }
+        #[cfg(not(ghostex_web))]
+        if self.native_sidebar.checks.air {
+            return self.air_computers(window, cx);
+        }
         let checks = &mut self.native_sidebar.checks;
         let show_card = !checks.reports.is_empty() && std::mem::take(&mut checks.show_card);
         let checks = &self.native_sidebar.checks;
@@ -454,7 +474,7 @@ impl GhostexGpuiApp {
             body = body.child(note(MESH_KEY))
         }
         if checks.picker_open && computers(checks).len() >= 2 {
-            body = body.child(self.connect_picker_bar(checks, cx));
+            body = body.child(self.connect_picker_bar(checks, window, cx));
         }
         if !locals.is_empty() {
             body = body.child(network(&edges, checks, self, cx));

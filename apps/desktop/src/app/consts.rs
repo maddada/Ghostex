@@ -5,7 +5,7 @@ pub(crate) use workarea::*;
 // move, no logic changes; items made pub(crate) so main.rs and sibling
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::*;
+use crate::prelude::*;
 
 pub(crate) const DEFAULT_BROWSER_URL: &str = "https://www.google.com";
 
@@ -31,6 +31,10 @@ pub(crate) static GPUI_GHOSTTY_WORKSPACE_BACKGROUND_RGB: AtomicU64 = AtomicU64::
 
 pub(crate) static GPUI_WORKSPACE_BACKGROUND_RGB: AtomicU64 = AtomicU64::new(0x050505);
 pub(crate) static GPUI_TERMINAL_PADDING_BACKGROUND_RGB: AtomicU64 = AtomicU64::new(0x000000);
+
+/// The solid colour around a running terminal whose palette keeps its own background
+/// (`palette_kept_background`), or `u64::MAX` when the palette suits the look.
+pub(crate) static GPUI_TERMINAL_KEPT_BACKGROUND_RGB: AtomicU64 = AtomicU64::new(u64::MAX);
 
 pub(crate) static GPUI_TITLEBAR_BACKGROUND_RGB: AtomicU64 = AtomicU64::new(0x0e0e0e);
 
@@ -159,6 +163,10 @@ bottom edge (`workarea_header_bottom_y`) is the only anchor now, and `TITLEBAR_H
 SEE-ALSO: apps/desktop/src/app/render/workarea_header/, apps/desktop/src/app/render/root.rs.
 */
 pub(crate) const WORKAREA_HEADER_HEIGHT: f32 = 36.0;
+
+/// CDXC:GxAir 2026-12-26 DECISION:
+/// User, of the chat's name pill in Gx Air: it "is touching the top border pls fix". Its row is taller than Gx Max's, so the 30pt pill has 10pt of clear room above it and below it.
+pub(crate) const GX_AIR_HEADER_HEIGHT: f32 = 50.0;
 
 /*
 CDXC:Titlebar 2026-09-20 WHY:
@@ -450,10 +458,10 @@ pub(crate) const TITLEBAR_ICON_TERMINAL: &str = "titlebar/terminal-2.svg";
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) const TITLEBAR_ICON_WINDOW_MINIMIZE: &str = "titlebar/window-minimize.svg";
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(not(ghostex_web))]
 pub(crate) const TITLEBAR_ICON_WINDOW_MAXIMIZE: &str = "titlebar/window-maximize.svg";
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(not(ghostex_web))]
 pub(crate) const TITLEBAR_ICON_WINDOW_RESTORE: &str = "titlebar/window-restore.svg";
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -744,6 +752,9 @@ pub(crate) const TITLEBAR_POPUP_NOTIFICATIONS_WIDTH: f32 = 520.0;
 pub(crate) const TITLEBAR_POPUP_NOTIFICATIONS_MAX_HEIGHT: f32 = 520.0;
 
 pub(crate) const TITLEBAR_POPUP_MENU_MAX_HEIGHT: f32 = 420.0;
+
+/// Commit's menu with all its rows and Unpin, which stood half under the edge at the height above.
+pub(crate) const TITLEBAR_POPUP_GIT_MENU_MAX_HEIGHT: f32 = 480.0;
 
 pub(crate) const TITLEBAR_POPUP_READING_MENU_MAX_HEIGHT: f32 = 650.0;
 

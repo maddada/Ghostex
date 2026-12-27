@@ -36,6 +36,8 @@ pub(super) struct ClaudeState {
     pub(super) current_effort: Option<String>,
     pub(super) available_models: Value,
     pub(super) pending_requests: VecDeque<PendingClaudeRequest>,
+    /// The last thing an MCP server asked that the card couldn't show, until it is closed.
+    pub(super) declined_elicitation: Option<elicitation::DeclinedElicitation>,
     /// How often a safety check stopped this chat (model_switch_question.rs).
     pub(super) safety_stops: u32,
     pub(super) live_stream_text: String,
@@ -69,6 +71,8 @@ pub(super) struct ClaudeState {
     pub(super) prompt_suggestion: Option<String>,
     /// The summary prepared beside the chat (driver_claude_background_compaction.rs).
     pub(super) background: background::BackgroundCompaction,
+    /// Messages Claude was given and has not recorded yet (unrecorded.rs).
+    pub(super) unrecorded: unrecorded::UnrecordedMessages,
 }
 
 impl ClaudeState {
@@ -123,6 +127,7 @@ impl ClaudeState {
             current_effort: initial_effort,
             available_models: Value::Array(Vec::new()),
             pending_requests: VecDeque::new(),
+            declined_elicitation: None,
             safety_stops: 0,
             live_stream_text: String::new(),
             live_stream_started_at: None,
@@ -144,6 +149,7 @@ impl ClaudeState {
             fresh_session_id: None,
             prompt_suggestion: None,
             background: background::BackgroundCompaction::default(),
+            unrecorded: Default::default(),
         }
     }
 
@@ -251,6 +257,7 @@ impl ClaudeState {
             "configOptions": [],
             "pendingPermission": self.pending_requests.front().map(|p| p.to_ghostex_prompt()),
             "pendingPermissionCount": self.pending_requests.len(),
+            "notices": elicitation::DeclinedElicitation::to_json(self.declined_elicitation.as_ref()),
             "liveActivity": self.live_activity_json(),
             "contextUsage": self.context_usage_json(),
             "promptSuggestion": self.prompt_suggestion,
@@ -258,6 +265,7 @@ impl ClaudeState {
             "transcriptPath": transcript_path,
             "childPid": self.child_pid,
             "childExited": self.child_exited,
+            "unrecordedMessages": self.unrecorded.count(),
             "authError": self.last_auth_error,
             "lastError": last_error,
         })

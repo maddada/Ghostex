@@ -40,6 +40,10 @@ pub struct RunSize {
 
 impl RunSize {
     pub fn label(&self) -> String {
+        // A box without limits, on the user's own server (`agentbox.rs`).
+        if self.vcpus == 0 {
+            return "no limits".to_string();
+        }
         format!("{} CPU · {} GB", self.vcpus, self.mem_gib)
     }
 }
@@ -248,6 +252,13 @@ pub fn cost_usd(
     now_ms: i64,
 ) -> f64 {
     let end = deleted_ms.unwrap_or(now_ms);
+    let hours = (end - created_ms.max(since_ms)).max(0) as f64 / 3_600_000.0;
+    awake_hours(deleted_ms, uses, since_ms, now_ms) * size.usd_per_hour
+        + hours * size.disk_gb as f64 * DISK_USD_PER_GB_HOUR
+}
+
+/// How long it was awake since `since_ms`, counted the same way.
+pub fn awake_hours(deleted_ms: Option<i64>, uses: &[Span], since_ms: i64, now_ms: i64) -> f64 {
     let tail = (NAP_SECONDS as i64 + 60) * 1000;
     let mut spans: Vec<(i64, i64)> = uses
         .iter()
@@ -265,7 +276,5 @@ pub fn cost_usd(
             covered = until;
         }
     }
-    let hours = |ms: i64| ms.max(0) as f64 / 3_600_000.0;
-    hours(awake) * size.usd_per_hour
-        + hours(end - created_ms.max(since_ms)) * size.disk_gb as f64 * DISK_USD_PER_GB_HOUR
+    awake as f64 / 3_600_000.0
 }

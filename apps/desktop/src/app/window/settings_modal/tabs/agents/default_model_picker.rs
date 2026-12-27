@@ -12,7 +12,9 @@ use super::super::super::fields::model_picker::{
 use super::super::super::fields::row::{RowSpec, setting_row};
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
-use ghostex_gx_chat_core::menus::catalog::{AgentModelCatalog, CatalogModel};
+use ghostex_gx_chat_core::menus::catalog::{
+    AgentModelCatalog, CatalogModel, agent_lineup, preferred_default_effort,
+};
 use gpui::{AnyElement, AppContext as _, Context, Entity, IntoElement as _, SharedString};
 use serde_json::{Value, json};
 
@@ -111,16 +113,12 @@ impl AgentsTab {
             .map(str::trim)
             .filter(|value| offered(value))
             .map(str::to_string);
-        // Without a saved level the model starts on its own (the chat picker's middle level when
-        // the agent names none), as gxserver's launch does.
+        // Without a saved level the row names the one gxserver's launch starts the model on.
         let effort = saved
             .or_else(|| {
-                row.model
-                    .default_effort
-                    .clone()
-                    .filter(|value| offered(value))
+                let agent = agent_lineup(row.catalog, row.family)?;
+                preferred_default_effort(row.family, &agent, row.model)
             })
-            .or_else(|| row.model.efforts.get(row.model.efforts.len() / 2).cloned())
             .unwrap_or_default();
         let label = if effort.is_empty() {
             row.model.label.clone()
@@ -132,7 +130,13 @@ impl AgentsTab {
             )
         };
         let field = self.default_model_picker(row.agent_id, row.family, cx);
-        let params = json!({ "agent": row.icon, "model": row.model.value, "effort": effort });
+        // Neon Hub's tab is OpenCode's with its own models, so it is asked for by id.
+        let menu_agent = if ghostex_gx_protocol::agent_presets::is_neon_hub(row.agent_id) {
+            row.agent_id
+        } else {
+            row.icon
+        };
+        let params = json!({ "agent": menu_agent, "model": row.model.value, "effort": effort });
         field.update(cx, |field, _| {
             field.sync(p, label, Some(row.icon.to_string()), params, false)
         });

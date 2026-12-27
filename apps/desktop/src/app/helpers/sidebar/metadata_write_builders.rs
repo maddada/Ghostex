@@ -11,7 +11,13 @@
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::sidebar::command_id_helpers::*;
+use crate::app::helpers::sidebar::hud_buttons::*;
+use crate::app::helpers::sidebar::icons_and_indicators::*;
+use crate::app::helpers::sidebar::sidebar_defaults_types::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
 
 pub(crate) fn gpui_sidebar_agent_metadata_write_from_command(
     command: &serde_json::Map<String, serde_json::Value>,

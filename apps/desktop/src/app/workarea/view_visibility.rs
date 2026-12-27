@@ -2,9 +2,11 @@
 //! `app/workarea.rs` on 2026-09-20.
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::extensions::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::titlebar_mode::*;
+use crate::shared_settings;
 use anyhow::Result;
 
 impl GhostexGpuiApp {

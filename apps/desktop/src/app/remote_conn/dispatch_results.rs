@@ -1,3 +1,3 @@
-use crate::*;
+use crate::app::core::*;
 
 impl GhostexGpuiApp {}

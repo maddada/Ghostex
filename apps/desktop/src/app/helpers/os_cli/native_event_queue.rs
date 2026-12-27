@@ -5,8 +5,18 @@ use std::{
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::status_indicator_fields::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::os_cli::sound_volume::*;
+use crate::app::helpers::os_cli::spawn_reaped::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs::*;
 
 #[cfg(target_os = "macos")]
 pub(crate) fn gpui_menu_bar_status_action_c_string(ptr: *const std::ffi::c_char) -> Option<String> {

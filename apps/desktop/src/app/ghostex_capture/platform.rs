@@ -50,6 +50,12 @@ unsafe extern "C" {
         width: f64,
         height: f64,
     );
+    fn GhostexGpuiCaptureRaiseWindow(native_view: *mut std::ffi::c_void);
+    fn GhostexGpuiCaptureSetClickAreas(
+        native_view: *mut std::ffi::c_void,
+        areas: *const f64,
+        count: usize,
+    );
     fn GhostexGpuiCaptureFocusWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiSetWindowStaysOnTop(native_view: *mut std::ffi::c_void, on_top: bool);
     fn GhostexGpuiCaptureHideWindow(native_view: *mut std::ffi::c_void) -> bool;
@@ -73,6 +79,8 @@ unsafe extern "C" {
     fn GhostexGpuiDetachChildWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiDetachChildWindowWhileDragged(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiWindowHasParent(native_view: *mut std::ffi::c_void) -> bool;
+    fn GhostexGpuiWindowMinimized(native_view: *mut std::ffi::c_void) -> bool;
+    fn GhostexGpuiRejoinCarryingWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiAttachPageWindowToMainWindow(
         native_view: *mut std::ffi::c_void,
         main_native_view: *mut std::ffi::c_void,
@@ -132,6 +140,90 @@ pub(crate) fn cover_screen(native: NativeWindow, screen: Bounds<Pixels>) {
     let _ = (native, screen);
 }
 
+/// The part of a see-through window that takes clicks: what is drawn there has round corners, and a
+/// shadow `around` it.
+#[derive(Clone, Copy)]
+pub(crate) struct Region {
+    pub(crate) bounds: Bounds<Pixels>,
+    pub(crate) radius: Pixels,
+    pub(crate) around: Pixels,
+    /// Whether what is behind the window shows through it (`own_window::see_through_windows`).
+    pub(crate) see_through: bool,
+}
+
+/// Lets clicks through a see-through window everywhere but in `regions`.
+///
+/// macOS has no such region, so there the window takes the mouse only while it is over one.
+/// Windows cuts the window to them, so there the shadow takes clicks too. So does X11 without
+/// a compositing manager, where the rest of the window would be black, and there is no shadow.
+pub(crate) fn set_window_regions(native: NativeWindow, regions: &[Region], scale: f32) {
+    #[cfg(target_os = "macos")]
+    {
+        let areas: Vec<f64> = regions
+            .iter()
+            .flat_map(|region| {
+                let bounds = region.bounds;
+                [
+                    bounds.origin.x,
+                    bounds.origin.y,
+                    bounds.size.width,
+                    bounds.size.height,
+                ]
+            })
+            .map(|value| f64::from(f32::from(value)))
+            .collect();
+        // The round corners, the shadow and the scale are the others'.
+        let _ = scale;
+        for region in regions {
+            let _ = (region.radius, region.around, region.see_through);
+        }
+        unsafe {
+            GhostexGpuiCaptureSetClickAreas(
+                native as *mut std::ffi::c_void,
+                areas.as_ptr(),
+                regions.len(),
+            )
+        };
+    }
+    #[cfg(target_os = "windows")]
+    windows::set_regions(native, regions, scale);
+    #[cfg(target_os = "linux")]
+    x11::set_regions(native, regions, scale);
+}
+
+/// The keyboard goes back to the app the user is in, and the window stays where it is.
+pub(crate) fn give_keyboard_back(native: NativeWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        // It says whether the window had the keyboard, and hides it either way.
+        hide_window(native);
+        show_window(native, false);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = native;
+        windows::focus(windows::frontmost().id as usize);
+    }
+    #[cfg(target_os = "linux")]
+    if crate::linux_hyprland::running_on_hyprland() {
+        crate::linux_hyprland::keyboard::give_back();
+    } else {
+        x11::give_keyboard_back(native);
+    }
+}
+
+/// Puts a prepared window over the ones `cover_screen` laid on the screens.
+pub(crate) fn raise_window(native: NativeWindow) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        GhostexGpuiCaptureRaiseWindow(native as *mut std::ffi::c_void)
+    };
+    #[cfg(target_os = "windows")]
+    windows::set_stays_on_top(native, true);
+    #[cfg(target_os = "linux")]
+    x11::raise(native);
+}
+
 /// Lets a window be resized from its edges, no smaller than `min`. GPUI gives a window with no
 /// title bar no resize edges on macOS, whatever `is_resizable` says; elsewhere that option does it.
 pub(crate) fn make_resizable(native: NativeWindow, min: gpui::Size<Pixels>) {
@@ -177,12 +269,14 @@ pub(crate) fn window_frame(native: NativeWindow) -> Option<Bounds<Pixels>> {
     }
 }
 
-/// Whether the window is minimised. Only Windows minimises the floating page window on its own
-/// (it is a child window everywhere else), so elsewhere this is false.
+/// Whether the window is minimised, on Windows and macOS; elsewhere this is false. (Only Windows
+/// minimises the floating page window on its own: it is a child window everywhere else.)
 pub(crate) fn window_minimized(native: NativeWindow) -> bool {
+    #[cfg(target_os = "macos")]
+    return unsafe { GhostexGpuiWindowMinimized(native as *mut std::ffi::c_void) };
     #[cfg(target_os = "windows")]
     return unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(native as _) } != 0;
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = native;
         false
@@ -228,6 +322,13 @@ pub(crate) fn detach_from_parent(native: NativeWindow) {
     };
     #[cfg(not(target_os = "macos"))]
     let _ = native;
+}
+
+/// After the app moved a page window to another display: puts one that stood on its own there back
+/// on the main window when it is on the main window's display now. macOS only.
+#[cfg(target_os = "macos")]
+pub(crate) fn rejoin_carrying_window(native: NativeWindow) {
+    unsafe { GhostexGpuiRejoinCarryingWindow(native as *mut std::ffi::c_void) };
 }
 
 /// Takes a child window off its parent for a drag of its own and puts it back once the mouse
@@ -473,6 +574,29 @@ mod windows {
         state as u16 & 0x8000 != 0
     }
 
+    pub(super) fn set_regions(native: usize, regions: &[super::Region], scale: f32) {
+        use windows_sys::Win32::Graphics::Gdi::{
+            CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
+        };
+        let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
+        unsafe {
+            let cut = CreateRectRgn(0, 0, 0, 0);
+            for region in regions {
+                let bounds = region.bounds.dilate(region.around);
+                let one = CreateRectRgn(
+                    device(bounds.left()),
+                    device(bounds.top()),
+                    device(bounds.right()),
+                    device(bounds.bottom()),
+                );
+                CombineRgn(cut, cut, one, RGN_OR);
+                DeleteObject(one);
+            }
+            // The system owns the region from here on.
+            SetWindowRgn(native as HWND, cut, 1);
+        }
+    }
+
     pub(super) fn focus(native: usize) {
         unsafe { SetForegroundWindow(native as HWND) };
     }
@@ -669,6 +793,72 @@ mod x11 {
         let _ = connection.flush();
     }
 
+    pub(super) fn set_regions(native: usize, regions: &[super::Region], scale: f32) {
+        use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
+        use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
+        let mut rows = Vec::new();
+        for region in regions {
+            let (left, top) = (device(region.bounds.left()), device(region.bounds.top()));
+            let (right, bottom) = (
+                device(region.bounds.right()),
+                device(region.bounds.bottom()),
+            );
+            let radius = device(region.radius);
+            let row = |y: i32, high: i32, inset: i32| Rectangle {
+                x: (left + inset) as i16,
+                y: y as i16,
+                width: (right - left - 2 * inset).max(1) as u16,
+                height: high.max(1) as u16,
+            };
+            let insets: Vec<i32> = (0..radius)
+                .map(|line| {
+                    let up = radius as f32 - line as f32 - 0.5;
+                    let across = ((radius * radius) as f32 - up * up).max(0.0).sqrt();
+                    (radius as f32 - across).round() as i32
+                })
+                .collect();
+            rows.extend(
+                (0..)
+                    .zip(&insets)
+                    .map(|(line, inset)| row(top + line, 1, *inset)),
+            );
+            rows.push(row(top + radius, bottom - top - 2 * radius, 0));
+            rows.extend(
+                (bottom - radius..)
+                    .zip(insets.iter().rev())
+                    .map(|(line, inset)| row(line, 1, *inset)),
+            );
+        }
+        let kind = match regions.first() {
+            Some(region) if !region.see_through => SK::BOUNDING,
+            _ => SK::INPUT,
+        };
+        let _ = connection.shape_rectangles(
+            SO::SET,
+            kind,
+            ClipOrdering::UNSORTED,
+            native as u32,
+            0,
+            0,
+            &rows,
+        );
+        let _ = connection.flush();
+    }
+
+    pub(super) fn raise(native: usize) {
+        use x11rb::protocol::xproto::StackMode;
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        let aux = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
+        let _ = connection.configure_window(native as u32, &aux);
+        let _ = connection.flush();
+    }
+
     pub(super) fn hide(native: usize) -> bool {
         let Some((connection, _)) = connection() else {
             return false;
@@ -693,6 +883,23 @@ mod x11 {
                 connection.set_input_focus(InputFocus::PARENT, native as u32, x11rb::CURRENT_TIME);
         }
         let _ = connection.flush();
+    }
+
+    /// Only when `native` has it: the user may be somewhere else by now.
+    pub(super) fn give_keyboard_back(native: usize) {
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        let has_it = connection
+            .get_input_focus()
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|reply| reply.focus == native as u32);
+        let app = frontmost().id as u32;
+        if has_it && app != 0 {
+            let _ = connection.set_input_focus(InputFocus::PARENT, app, x11rb::CURRENT_TIME);
+            let _ = connection.flush();
+        }
     }
 
     pub(super) fn pointer(scale: f32) -> Option<Point<Pixels>> {

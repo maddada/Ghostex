@@ -101,6 +101,7 @@ impl WebStoreClient {
             client_id: Some("ghostex-gpui-web".to_string()),
             last_revision: None,
             renderer_commands: None,
+            icon_refs: Some(true),
         };
         if let Ok(text) = serde_json::to_string(&message) {
             let _ = self.socket.send_with_str(&text);
@@ -323,6 +324,7 @@ impl GhostexGpuiApp {
             client_id: Some("ghostex-gpui-web".to_string()),
             last_revision: if full_snapshot { None } else { held },
             renderer_commands: None,
+            icon_refs: Some(true),
         };
         if let (Some(client), Ok(text)) = (&self.gx_store.client, serde_json::to_string(&message)) {
             let _ = client.socket.send_with_str(&text);
@@ -533,6 +535,8 @@ impl GhostexGpuiApp {
             // Nor does it have the app's panels (Ask Ghostex, Resources, Dev
             // servers, Extensions): they are the desktop's own windows.
             menu_panels: false,
+            // Nor Gx Air, which is the desktop window's.
+            gx_air_offered: false,
             agentbox_locations: store.agentbox_locations.clone(),
             browser_view_tab_hidden: hud["settings"]["browserViewTabHidden"]
                 .as_bool()

@@ -17,8 +17,9 @@ use std::time::Duration;
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
 
 impl GhostexGpuiApp {
     /// Explicit user gxserver Stop/Restart (macOS `stopGxserverFromUserAction`

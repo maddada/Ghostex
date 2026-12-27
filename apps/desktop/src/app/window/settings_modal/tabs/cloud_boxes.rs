@@ -11,9 +11,11 @@
 //! CDXC:AgentBox 2026-10-01 DECISION:
 //! User: Cloud Boxes "has a new page in settings", and "we need explanation in the app on how to configure it (or a prompt to an agent that configures it with computer use would be even better)". The page explains boxes in plain words, shows what is set up, runs each setup step in a terminal, and offers "Set it up for me", which hands the whole setup to an agent.
 //! SEE-ALSO: docs/2026-10-01/agentbox/PLAN.md (wire contract 3), server/src (the `/api/agentbox` endpoint), apps/desktop/src/app/os_integration/agentbox_settings.rs (the terminal commands and the setup chat), packages/core-ui/settings-modal/tabs/cloud-boxes.tsx (deleted 2026-10-01) (the React twin that feeds search, Help and Storybook).
+use super::super::super::native_modal_kit::ui_focus_ring_inset;
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, SettingsPage, advanced_fold_header, card_inset,
-    description_info_button, settings_button, settings_icon, settings_list_item, settings_section,
+    description_info_button, info_button, settings_button, settings_icon, settings_list_item,
+    settings_section, tooltip_text,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -22,7 +24,8 @@ use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, post_store_message, store_gxserver_rpc};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Task, Window, div, px,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Task, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
@@ -30,23 +33,29 @@ use std::collections::HashSet;
 use std::time::Duration;
 use web_time::Instant;
 
+mod air;
 mod boxes;
 mod cloud_box_list;
+mod cloud_limit;
 mod cloud_logins;
+mod cloud_prices;
 mod cloud_providers;
 mod cloud_spend;
 mod cloud_state;
 mod model;
 mod preferences;
 mod providers;
+mod service_groups;
 
-use model::{BoxRow, StatusSummary, status_summary};
+pub(crate) use cloud_logins::CLAUDE_TOKENS_URL;
+use model::{BoxRow, ProviderKind, StatusSummary, provider_rows, status_summary};
 
 const ICON_BOX: &str = "modals/settings/box.svg";
 const ICON_REFRESH: &str = "modals/settings/refresh.svg";
 const ICON_SPARKLES: &str = "modals/settings/sparkles.svg";
 const ICON_DOWNLOAD: &str = "modals/settings/download.svg";
 const ICON_STETHOSCOPE: &str = "modals/settings/microscope.svg";
+const ICON_ARROW_UP_RIGHT: &str = "modals/settings/arrow-up-right.svg";
 const ICON_EXTERNAL: &str = "modals/settings/external-link.svg";
 const ICON_INFO: &str = "modals/settings/info-circle.svg";
 
@@ -59,9 +68,15 @@ const WATCH_INTERVAL: Duration = Duration::from_secs(10);
 const WATCH_WINDOW: Duration = Duration::from_secs(5 * 60);
 
 const AGENTBOX_REPO_URL: &str = "https://github.com/madarco/agentbox";
+const AGENTBOX_HOMEPAGE: &str = "https://agent-box.sh";
 
-pub(crate) fn cloud_boxes_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
-    cx.new(|cx| CloudBoxesTab::new(store.clone(), cx)).into()
+pub(crate) fn cloud_boxes_tab_view(
+    store: &Entity<SettingsStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    cx.new(|cx| CloudBoxesTab::new(store.clone(), window, cx))
+        .into()
 }
 
 pub(crate) struct CloudBoxesTab {
@@ -88,11 +103,20 @@ pub(crate) struct CloudBoxesTab {
     busy_boxes: HashSet<String>,
     /// The Cloud Boxes part (`/api/cloudBoxes`).
     cloud: cloud_state::CloudState,
+    /// Gx Air's page shows the services to pick from (air.rs).
+    air_picking: bool,
 }
 
 impl CloudBoxesTab {
-    fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
+    fn new(store: Entity<SettingsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        // The card that raises the daily limit is answered in another window.
+        cx.observe_window_activation(window, |page: &mut Self, window, cx| {
+            if window.is_window_active() {
+                page.load_cloud_limit(cx);
+            }
+        })
+        .detach();
         // The preview binary's state with the Add Server form open.
         let adding_server =
             store.read(cx).request().preview_state.as_deref() == Some("cloud-boxes-add-server");
@@ -122,6 +146,7 @@ impl CloudBoxesTab {
             confirm_destroy: None,
             busy_boxes: HashSet::new(),
             cloud: cloud_state::CloudState::default(),
+            air_picking: false,
         };
         // The Add Server form the last visit left open (settings_modal/restore.rs).
         if let Some(form) = page.store.update(cx, |store, _| {
@@ -294,9 +319,15 @@ impl CloudBoxesTab {
 }
 
 impl super::HoldsUnsavedInput for CloudBoxesTab {
-    /// The Add Server form, a Connect form, or a Destroy or Delete confirmation is open.
-    fn holds_unsaved_input(&self, _cx: &gpui::App) -> bool {
+    /// The Add Server form, a Connect form, a pasted token, or a Destroy or Delete confirmation is
+    /// open.
+    fn holds_unsaved_input(&self, cx: &gpui::App) -> bool {
         self.adding_server
+            || self
+                .cloud
+                .token_paste
+                .as_ref()
+                .is_some_and(|paste| !paste.is_empty(cx))
             || self.confirm_destroy.is_some()
             || self.cloud.connect.is_some()
             || self.cloud.confirm_delete.is_some()
@@ -339,18 +370,51 @@ pub(super) fn info_row(
     state: Option<String>,
     controls: Vec<AnyElement>,
 ) -> AnyElement {
+    let info = description_info_button(
+        p,
+        ElementId::Name(format!("cloud-boxes-row-{id}-info").into()),
+        format!("cloud-boxes-row-{id}").into(),
+        tooltip,
+    );
+    let title = div().min_w_0().child(title.into()).into_any_element();
+    service_row(p, id, status, icon, title, Some(info), state, controls)
+}
+
+/// The buttons of the rows are at least this wide, so they line up from row to row.
+const SERVICE_BUTTON_WIDTH: f32 = 120.0;
+
+/// A row of a service: its name ([`homepage_link`], or plain text) and the (i) beside it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn service_row(
+    p: &SettingsPalette,
+    id: &str,
+    status: Option<ListItemStatus>,
+    icon: &'static str,
+    title: AnyElement,
+    info: Option<AnyElement>,
+    state: Option<String>,
+    controls: Vec<AnyElement>,
+) -> AnyElement {
     let group: SharedString = format!("cloud-boxes-row-{id}").into();
+    let icon = settings_icon(icon, 17.0, p.muted).into_any_element();
+    let controls = (!controls.is_empty()).then(|| {
+        h_flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap(px(8.0))
+            .children(
+                (controls.into_iter())
+                    .map(|control| v_flex().min_w(px(SERVICE_BUTTON_WIDTH)).child(control)),
+            )
+            .into_any_element()
+    });
     let title_line = h_flex()
         .min_w_0()
         .items_center()
         .gap(px(4.0))
-        .child(div().min_w_0().child(title.into()))
-        .child(description_info_button(
-            p,
-            ElementId::Name(format!("cloud-boxes-row-{id}-info").into()),
-            group.clone(),
-            tooltip,
-        ));
+        .child(title)
+        .children(info);
     div()
         .id(ElementId::Name(group.clone()))
         .group(group)
@@ -358,28 +422,65 @@ pub(super) fn info_row(
         .child(settings_list_item(
             p,
             status,
-            Some(settings_icon(icon, 17.0, p.muted).into_any_element()),
+            Some(icon),
             title_line,
             state
                 .filter(|state| !state.is_empty())
                 .map(|state| div().child(state).into_any_element()),
-            (!controls.is_empty()).then(|| {
-                h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .children(controls)
-                    .into_any_element()
-            }),
+            controls,
         ))
         .into_any_element()
 }
 
+/// A service's name as the link to its homepage, which opens in the user's browser. Its tooltip and
+/// its name for a screen reader say which site.
+///
+/// CDXC:CloudBoxes 2026-12-26 DECISION:
+/// User: "for each option please make it have link to their homepage (in settings)". Then, instead of a link beside the name: "Let's make their name the link, actually, with the arrow next to it. That would be best, but let's just put an underline without changing the color of the name or the arrow."
+pub(super) fn homepage_link(
+    p: &SettingsPalette,
+    id: &str,
+    name: &'static str,
+    url: &'static str,
+    cx: &mut Context<CloudBoxesTab>,
+) -> AnyElement {
+    let address = url
+        .trim_start_matches("https://")
+        .trim_start_matches("www.");
+    let ring = ui_focus_ring_inset(p.ring);
+    h_flex()
+        .id(SharedString::from(format!("cloud-boxes-homepage-{id}")))
+        .role(gpui::Role::Link)
+        .aria_label(format!("{name}, {address}"))
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(move |this| this.rounded(px(4.0)).shadow(ring))
+        .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+            window.prevent_default()
+        })
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(2.0))
+        .border_b_1()
+        .border_color(gpui::Hsla::from(p.foreground))
+        .cursor_pointer()
+        .child(name)
+        .child(settings_icon(ICON_ARROW_UP_RIGHT, 14.0, p.foreground))
+        .tooltip(tooltip_text(address))
+        .on_click(cx.listener(move |page, _, _, cx| page.open_url(url, cx)))
+        .into_any_element()
+}
+
 impl CloudBoxesTab {
-    /// The agentbox row: installed or not, its version, Docker, and the status read's failure.
-    fn status_row(
+    /// The AgentBox row: installed or not, its version, Docker, and the status read's failure.
+    ///
+    /// CDXC:AgentBox 2026-12-25 DECISION:
+    /// User: "add this to supported agent boxes https://agent-box.sh/". So AgentBox is a row of Providers like the paid services; what is behind it (its clouds, servers and sign-ins) stays under Advanced (Q997). User, on a row that also spelled out the install command, the cost and the sign-ins: "bro way too much text under them wtf?". So the row has one short line, and the rest is behind its (i).
+    pub(super) fn status_row(
         &mut self,
         p: &SettingsPalette,
         summary: &StatusSummary,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let connected = self.rpc_available(cx);
@@ -411,53 +512,60 @@ impl CloudBoxesTab {
             )
         } else if summary.installed == Some(false) {
             (
+                ListItemStatus::Neutral,
+                "Five more clouds · Not installed".to_string(),
+                String::new(),
+            )
+        } else if summary.too_old.is_some() {
+            let version = summary.version.as_deref().unwrap_or("here");
+            (
                 ListItemStatus::Warning,
-                "Not installed".to_string(),
-                "Install adds it with npm.".to_string(),
+                format!("Version {version} is too old"),
+                String::new(),
             )
         } else {
-            let mut state = vec![match &summary.version {
-                Some(version) => format!("Version {version}"),
-                None => "Installed".to_string(),
-            }];
-            let mut full = Vec::new();
-            match summary.docker_ready {
-                Some(true) => state.push("Docker running".to_string()),
-                Some(false) => {
-                    state.push("Docker not running".to_string());
-                    full.push(
-                        "Docker isn't running, so boxes on this computer can't start.".to_string(),
-                    );
+            // The clouds the user signed in to. Docker matters only to someone who has none.
+            let mut state: Vec<String> = provider_rows(self.status.as_ref())
+                .into_iter()
+                .filter(|row| row.kind == ProviderKind::Cloud && row.configured == Some(true))
+                .map(|row| row.label)
+                .collect();
+            let clouds = !state.is_empty();
+            if !clouds {
+                match summary.docker_ready {
+                    Some(true) => state.push("Docker running".to_string()),
+                    Some(false) => state.push("Docker not running".to_string()),
+                    None => {}
                 }
-                None => {}
+                state.push("No cloud set up".to_string());
             }
-            if summary.portless_installed == Some(true) {
-                full.push("Box web apps open at https://<box>.localhost.".to_string());
-            }
+            let mut full = String::new();
             if let Some(error) = &summary.error {
                 state.push("Last check failed".to_string());
-                full.push(format!("The last check failed: {error}"));
+                full = format!("The last check failed: {error}");
             }
-            let dot = if summary.error.is_some() || summary.docker_ready == Some(false) {
+            let dot = if summary.error.is_some() || (!clouds && summary.docker_ready == Some(false))
+            {
                 ListItemStatus::Warning
             } else {
                 ListItemStatus::Success
             };
-            (dot, state.join(" · "), full.join(" "))
+            (dot, state.join(" · "), full)
         };
         let installed = summary.installed == Some(true);
         let mut controls: Vec<AnyElement> = Vec::new();
         let unsupported = !summary.supported;
-        if connected && summary.installed == Some(false) && !unsupported {
+        let missing = summary.installed == Some(false) || summary.too_old.is_some();
+        if connected {
             controls.push(settings_button(
                 p,
-                "cloud-boxes-install",
-                "Install agentbox",
-                Some(ICON_DOWNLOAD),
-                ButtonVariant::Outline,
-                false,
-                None,
-                |page: &mut Self, _window, cx| page.run_terminal_command("install", &[], cx),
+                "cloud-boxes-refresh",
+                "Refresh",
+                Some(ICON_REFRESH),
+                ButtonVariant::Ghost,
+                self.status_loading,
+                Some("Checking agentbox…".into()),
+                |page: &mut Self, _window, cx| page.refresh_all(cx),
                 cx,
             ));
         }
@@ -474,32 +582,67 @@ impl CloudBoxesTab {
                 cx,
             ));
         }
-        if connected {
+        if connected && missing && !unsupported {
             controls.push(settings_button(
                 p,
-                "cloud-boxes-refresh",
-                "Refresh",
-                Some(ICON_REFRESH),
-                ButtonVariant::Ghost,
-                self.status_loading,
-                Some("Checking agentbox…".into()),
-                |page: &mut Self, _window, cx| page.refresh_all(cx),
+                "cloud-boxes-install",
+                if installed { "Update" } else { "Install" },
+                Some(ICON_DOWNLOAD),
+                ButtonVariant::Outline,
+                false,
+                None,
+                |page: &mut Self, _window, cx| page.run_terminal_command("install", &[], cx),
                 cx,
             ));
         }
-        let tooltip = format!(
-            "agentbox is the free, open-source command line tool Ghostex uses to run boxes. Run Check shows its own health check. {full}"
-        );
-        info_row(
+        // What went wrong stands in for the last lines.
+        let mut lines = self.about_lines("agentbox");
+        if !full.is_empty() {
+            lines.truncate(2);
+            lines.push(full.into());
+        }
+        let info = self.service_info(p, "agentbox", "AgentBox", lines, window, cx);
+        service_row(
             p,
             "agentbox",
             Some(dot),
             ICON_BOX,
-            "agentbox",
-            tooltip.trim().to_string(),
+            homepage_link(p, "agentbox", "AgentBox", AGENTBOX_HOMEPAGE, cx),
+            info,
             Some(state),
             controls,
         )
+    }
+
+    /// What gxserver says about a service (packages/gx-cloud `services`, which has the user's
+    /// decision and the sources).
+    pub(super) fn about_lines(&self, id: &str) -> Vec<SharedString> {
+        (self.cloud.about.iter())
+            .filter(|about| about.provider.as_str() == id)
+            .flat_map(|about| about.lines.iter().cloned().map(SharedString::from))
+            .collect()
+    }
+
+    /// The (i) beside a service's name.
+    pub(super) fn service_info(
+        &self,
+        p: &SettingsPalette,
+        id: &str,
+        name: &str,
+        lines: Vec<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        (!lines.is_empty()).then(|| {
+            info_button(
+                p,
+                ElementId::Name(format!("cloud-boxes-about-{id}").into()),
+                format!("About {name}"),
+                lines,
+                window,
+                cx,
+            )
+        })
     }
 
     fn set_up_row(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
@@ -558,9 +701,6 @@ impl CloudBoxesTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut rows = Vec::new();
-        if show("agentboxStatus") {
-            rows.push(self.status_row(p, summary, cx));
-        }
         if show("agentboxSetUpForMe") && summary.supported {
             rows.push(self.set_up_row(p, cx));
         }
@@ -622,6 +762,7 @@ impl CloudBoxesTab {
 /// The Cloud Boxes sections, in page order.
 enum CloudSection {
     Providers,
+    Prices,
     Spending,
     Lifetime,
     Boxes,
@@ -630,6 +771,9 @@ enum CloudSection {
 
 impl Render for CloudBoxesTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.store.read(cx).request().air {
+            return self.render_air(window, cx).into_any_element();
+        }
         let (p, search, matching) = {
             let store = self.store.read(cx);
             let matching: Vec<SettingsTabId> = if store.is_searching() {
@@ -659,8 +803,9 @@ impl Render for CloudBoxesTab {
             let search = search.clone();
             move |key: &str| search.row_visible(section, key)
         };
-        let cloud_sections: [(&'static str, CloudSection); 5] = [
+        let cloud_sections: [(&'static str, CloudSection); 6] = [
             ("cloudProviders", CloudSection::Providers),
+            ("cloudPrices", CloudSection::Prices),
             ("cloudSpending", CloudSection::Spending),
             ("cloudLifetime", CloudSection::Lifetime),
             ("cloudBoxList", CloudSection::Boxes),
@@ -673,10 +818,11 @@ impl Render for CloudBoxesTab {
             let show = visible(id);
             let element = match kind {
                 CloudSection::Providers => self.cloud_providers_section(&p, show, window, cx),
+                CloudSection::Prices => self.cloud_prices_section(&p, show, cx),
                 CloudSection::Spending => self.cloud_spending_section(&p, show, window, cx),
                 CloudSection::Lifetime => self.cloud_lifetime_section(&p, show, window, cx),
                 CloudSection::Boxes => self.cloud_box_list_section(&p, show, cx),
-                CloudSection::Logins => self.cloud_logins_section(&p, show, cx),
+                CloudSection::Logins => self.cloud_logins_section(&p, show, window, cx),
             };
             blocks.extend(element.map(|element| PageBlock::section(id, element)));
         }

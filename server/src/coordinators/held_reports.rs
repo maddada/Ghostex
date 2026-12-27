@@ -179,6 +179,93 @@ pub fn should_hold_finished_text(message: &str) -> bool {
         || super::idle_wait::says_it_carries_on(trimmed)
         || has_in_between_waiting_phrase(&lower)
         || has_duplicate_or_noop_phrase(&lower)
+        || is_bare_acknowledgement(&lower)
+}
+
+/// Whether a thread's answer to a reminder of Ghostex's own says only that nothing changed.
+///
+/// CDXC:Coordinators 2026-12-26 DECISION:
+/// User ("Do it"): when a thread that waits for a long-running script "answers a reminder with nothing new, it shouldn't wake the coordinator; the quiet summary with the next message is enough". Such an answer often names what finished long ago ("They passed, and I've already acted on that") or what did not happen ("no crash, no freeze"), which the general rule above reads as a result. A question, a blocker, an error, a pull request or something the thread did since still wakes the coordinator.
+pub fn reminder_answer_has_nothing_new(message: &str) -> bool {
+    /// ✅ 🚀 📣 📦 ⚠️ 🛑 ❓
+    const NEWS_MARKERS: [char; 7] = [
+        '\u{2705}',
+        '\u{1f680}',
+        '\u{1f4e3}',
+        '\u{1f4e6}',
+        '\u{26a0}',
+        '\u{1f6d1}',
+        '\u{2753}',
+    ];
+    const DID: [&str; 11] = [
+        "merged",
+        "pushed",
+        "committed",
+        "shipped",
+        "deployed",
+        "released",
+        "installed",
+        "fixed",
+        "landed",
+        "restarted",
+        "sent",
+    ];
+    const NOTHING_NEW: [&str; 12] = [
+        "nothing new",
+        "nothing has finished",
+        "nothing has changed",
+        "nothing changed",
+        "nothing to do",
+        "nothing to carry on",
+        "no new result",
+        "has a new result",
+        "already acted on",
+        "already handled",
+        "already reported",
+        "still waiting",
+    ];
+    let lower = message.to_lowercase();
+    !message.contains(NEWS_MARKERS)
+        && !has_question_or_needs_you(message, &lower)
+        && !has_blocked_signal(&lower)
+        && !has_pr_reference(&lower)
+        && !lower.contains("needs coordinator")
+        && !lower.contains("wake coordinator")
+        && !contains_any_word(&lower, &DID)
+        && !lower
+            .split(['.', '!', ',', ';', ':', '\n'])
+            .filter(|clause| has_blocker_or_error(clause))
+            .any(|clause| !contains_any_word(clause, &["no", "not", "never", "nothing", "without"]))
+        && (NOTHING_NEW.iter().any(|phrase| lower.contains(phrase))
+            || super::idle_wait::says_it_waits(message))
+}
+
+/// "Noted.", "OK, thanks.": an answer that only says the message arrived.
+///
+/// CDXC:Coordinators 2026-12-26 WHY:
+/// A thread waiting for others (G07ct) answered each message with "Noted.", and each answer cost its coordinator a turn.
+fn is_bare_acknowledgement(lower: &str) -> bool {
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|word| !word.is_empty())
+        .collect();
+    (1..=4).contains(&words.len())
+        && words.iter().all(|word| {
+            matches!(
+                *word,
+                "noted"
+                    | "ok"
+                    | "okay"
+                    | "understood"
+                    | "acknowledged"
+                    | "got"
+                    | "it"
+                    | "thanks"
+                    | "thank"
+                    | "you"
+            )
+        })
+        && !matches!(words[..], ["it"] | ["you"] | ["got"])
 }
 
 /// True when `message` mentions an error, failure, blocker, or question/approval signal that
@@ -724,4 +811,41 @@ fn contains_any_word(lower: &str, targets: &[&str]) -> bool {
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
         .filter(|word| !word.is_empty())
         .any(|word| targets.contains(&word))
+}
+
+#[cfg(test)]
+mod reminder_answer_tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_with_nothing_new_waits_for_the_next_report() {
+        // G0sr9's answers to its three reminders, 2026-12-26.
+        for text in [
+            "The finished job was the wait for 417a326759's GitHub tests. They passed, and I've already acted on that, so there's nothing new to do.\n\n🔄 **In progress:**\n- The watcher on Arch is running: no crash, no freeze, and the setting is still on. The server is healthy.\n- Mac16 is still offline. The script that sends its build order is running and waits for it to wake.",
+            "No job has a new result. Both of my background scripts are still running, as they should:\n\n🔄 **In progress:**\n- The watcher on Arch has seen no crash, no freeze and no change of the setting since 01:01. It runs until about 01:00 on 27 Dec.\n- The Mac16 script is still waiting, because Mac16 is offline. It sends the build order once Mac16 wakes.",
+            "Nothing has finished: the watcher on Arch and the Mac16 script are both still running, and neither has anything new. Arch is quiet with the setting still on, and Mac16 is still offline.\n\n💡 **Suggestions:**\n- This reminder has now come three times, about ten minutes apart, with no finished job behind it. Ghostex may be mistaking my two long-running scripts for finished jobs. They message me on their own when something happens, so the reminder isn't needed for them.",
+        ] {
+            assert!(reminder_answer_has_nothing_new(text), "{text}");
+        }
+        for text in [
+            "The build failed with a linker error. The watcher is still running.",
+            "The build passed, so I merged it. The watcher is still running.",
+            "Nothing new. Should I stop the watcher?",
+            "✅ **Done:**\n- All three pages are checked.",
+            "I'm finished.",
+            "🛑 **Blocked:**\n- Mac16 is still offline.",
+        ] {
+            assert!(!reminder_answer_has_nothing_new(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_bare_acknowledgement_wakes_nobody() {
+        for text in ["Noted.", "OK, noted.", "Understood, thanks."] {
+            assert!(should_hold_finished_text(text), "{text}");
+        }
+        for text in ["Noted: the disk is full.", "It works.", "Got two."] {
+            assert!(!should_hold_finished_text(text), "{text}");
+        }
+    }
 }

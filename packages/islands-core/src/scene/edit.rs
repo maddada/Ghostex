@@ -10,6 +10,7 @@ impl Scene {
         if self.drag.is_some() {
             return false;
         }
+        self.end_coast();
         if !matches!(action, ToggleOverview) {
             self.unblur();
         }
@@ -31,7 +32,13 @@ impl Scene {
                 }
                 self.focus_tile(id)
             }
-            CloseTab(id, i) => self.close(id, Some(i)),
+            CloseTab(id, tab) => {
+                let tile = self.lanes.tile(id);
+                let Some(at) = tile.and_then(|t| t.tabs.iter().position(|t| t.id == tab)) else {
+                    return false;
+                };
+                self.close(id, Some(at))
+            }
             Close => {
                 let Some(t) = self.lanes.current().and_then(|l| l.focused()) else {
                     return false;
@@ -46,11 +53,12 @@ impl Scene {
                 let Some(c) = lane.and_then(|l| l.columns.get_mut(l.focus.col)) else {
                     return false;
                 };
-                c.width = if c.width == Width::Fill {
-                    Width::Auto
+                if c.width == Width::Fill {
+                    c.width = c.unfilled;
                 } else {
-                    Width::Fill
-                };
+                    c.unfilled = c.width;
+                    c.width = Width::Fill;
+                }
                 self.leave_overview();
                 self.relayout(true);
                 true
@@ -97,68 +105,6 @@ impl Scene {
         }
         self.relayout(true);
         changed
-    }
-
-    /// Puts an island, or one of its tabs, in another lane, right of the island that has the focus
-    /// there. It may have nothing open yet. The view stays where it is, or goes along when that was
-    /// all there was in it.
-    pub fn move_to(&mut self, source: DragSource, to: LaneId) -> bool {
-        let (DragSource::Tile(id) | DragSource::Tab(id, _)) = source;
-        let Some(from) = self.lanes.lane_of(id) else {
-            return false;
-        };
-        let possible = from.id != to && self.lanes.get(to).is_none_or(|l| !l.ungrouped);
-        if self.drag.is_some() || !possible {
-            return false;
-        }
-        let from = from.id;
-        let in_view = self.lanes.current().is_some_and(|l| l.id == from);
-        self.recall(|l| l.id == to);
-        // In the overview it flies over; otherwise it goes out of sight and fades where it was.
-        let over = self.in_overview();
-        let frame = self.frame();
-        let seen = frame.islands.iter().find(|i| i.tile == id).map(|i| i.rect);
-        if !over && matches!(source, DragSource::Tile(_)) {
-            self.fade_out(id);
-        }
-        let Some(new) = self.put(source, to, seen.filter(|_| over)) else {
-            return false;
-        };
-        if in_view && self.lanes.get(from).is_none() {
-            self.focus_tile(new);
-        }
-        self.relayout(true);
-        true
-    }
-
-    /// Takes something out of its lane and puts it there. Returns the island it is in now, the
-    /// first one when it is several. `seen` is where on the stage its way starts.
-    fn put(&mut self, source: DragSource, to: LaneId, seen: Option<Rect>) -> Option<TileId> {
-        self.note_left(&self.contents_of(source));
-        let (tile, _) = self.take(source)?;
-        if self.lanes.get(to).is_none() {
-            self.add_lane(Lane::new(to));
-        }
-        let id = tile.id;
-        self.moved.extend(tile.tabs.iter().map(|t| t.content.id));
-        self.tiles.remove(&id);
-        let lane = self.lanes.get_mut(to)?;
-        let at = if lane.columns.is_empty() {
-            0
-        } else {
-            lane.focus.col + 1
-        };
-        let tile = Tile { share: 1.0, ..tile };
-        lane.columns
-            .insert(at, Column::new(vec![tile], Width::Auto));
-        lane.focus = Focus { col: at, tile: 0 };
-        self.tidy();
-        self.relayout(true);
-        if let Some(seen) = seen {
-            self.grow_from(id, to, seen);
-            self.relayout(true);
-        }
-        Some(id)
     }
 
     pub(crate) fn contents_of(&self, source: DragSource) -> Vec<ContentId> {
@@ -224,6 +170,7 @@ impl Scene {
     /// focus there, or in a lane of its own.
     pub fn open(&mut self, content: Content, row: &Row) {
         self.drag_cancel();
+        self.end_coast();
         self.unblur();
         self.leave_overview();
         self.recall(|l| l.id == row.lane || l.place(content.id).is_some());
@@ -247,6 +194,29 @@ impl Scene {
         let at = self.lanes.index(id).unwrap_or_default();
         self.go_lane(at as i32);
         self.relayout(true);
+    }
+
+    /// Goes to it where it is open. Otherwise it takes the place of the first of `over` that is the
+    /// tab in front of an island of `row`'s lane, and with none of them there it opens as in `open`.
+    pub fn open_over(&mut self, content: Content, row: &Row, over: &[ContentId]) {
+        self.recall(|l| l.id == row.lane || l.place(content.id).is_some());
+        let front = |id: &ContentId| {
+            let place = self.lanes.get(row.lane)?.place(*id)?;
+            let tile = self.lanes.tile(place.0)?;
+            (tile.active == place.1).then_some((*id, tile.id))
+        };
+        let open = self.lanes.place(content.id).is_some();
+        let Some((old, tile)) = over.iter().find_map(front).filter(|_| !open) else {
+            self.open(content, row);
+            return;
+        };
+        self.drag_cancel();
+        self.end_coast();
+        self.finish_swipe();
+        self.unblur();
+        self.leave_overview();
+        self.replace_content(old, content);
+        self.focus_tile(tile);
     }
 
     fn step_tab(&mut self, dir: i32) -> bool {
@@ -411,10 +381,7 @@ impl Scene {
             return false;
         };
         if let Some(i) = tab.filter(|_| tile.tabs.len() > 1) {
-            tile.tabs.remove(i.min(tile.tabs.len() - 1));
-            if tile.active > i || tile.active >= tile.tabs.len() {
-                tile.active = tile.active.saturating_sub(1);
-            }
+            tile.remove(i);
             self.relayout(true);
             return true;
         }

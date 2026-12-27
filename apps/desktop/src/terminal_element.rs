@@ -683,6 +683,9 @@ pub struct TerminalView {
     cursor_blink_driving: bool,
     /// Whether the window this terminal was last drawn in was the active one at that prepaint; every activation change refreshes the window, so prepaint keeps it current.
     cursor_blink_window_active: bool,
+    /// CDXC:Terminal 2026-12-26 WHY:
+    /// When the terminal last took a key or paste, gained focus, or its window came to the front. A focused terminal nobody typed in kept repainting the whole window twice a second, which on a computer without a graphics card costs several processor cores; after the theme's caret idle time without any of these the cursor stays drawn steadily, as the text fields' caret does (`cursor_blink` set in main.rs and apps/gpui-web/src/lib.rs).
+    cursor_blink_active_at: web_time::Instant,
     /// Local selection drag in progress (left button held, no reporting).
     drag: Option<SelectionDrag>,
     /// The left press was routed to PTY mouse reporting; drag sends motion
@@ -842,6 +845,7 @@ impl TerminalView {
             cursor_blink_visible: true,
             cursor_blink_driving: false,
             cursor_blink_window_active: false,
+            cursor_blink_active_at: web_time::Instant::now(),
             drag: None,
             reporting_drag: false,
             left_button_down: false,
@@ -938,7 +942,12 @@ impl TerminalView {
     /// Whether the app currently shows this terminal in a slot; hidden terminals stop redrawing the window on output.
     /// Returns whether that changed, so the caller can ask for the prepaint that acts on it.
     pub fn set_displayed(&mut self, displayed: bool) -> bool {
-        std::mem::replace(&mut self.displayed, displayed) != displayed
+        let changed = std::mem::replace(&mut self.displayed, displayed) != displayed;
+        if changed && displayed {
+            // A terminal hidden while focused never saw that focus go, so coming back counts here.
+            self.cursor_blink_active_at = web_time::Instant::now();
+        }
+        changed
     }
 
     /// Resize the cell grid outside a layout pass, keeping the cell pixel
@@ -1585,6 +1594,7 @@ impl TerminalView {
             hide_mouse_cursor_until_mouse_moves();
         }
         self.cursor_blink_visible = true;
+        self.cursor_blink_active_at = web_time::Instant::now();
         if self.settings.selection_clear_on_typing {
             self.selection = None;
         }
@@ -2684,9 +2694,10 @@ impl TerminalView {
     }
 
     /// Whether the cursor is on screen blinking: the blink setting is on, the terminal has focus in
-    /// the active window and was drawn within the last two blink intervals (a terminal that is
-    /// hidden, parked, or in a minimized or covered window is not drawn, see `cursor_blink_driving`).
-    fn cursor_blink_wanted(&self) -> bool {
+    /// the active window, was used lately (see `cursor_blink_active_at`) and was drawn within the
+    /// last two blink intervals (a terminal that is hidden, parked, or in a minimized or covered
+    /// window is not drawn, see `cursor_blink_driving`).
+    fn cursor_blink_wanted(&self, cx: &App) -> bool {
         self.settings.cursor_blink
             && self.focused
             && self.cursor_blink_window_active
@@ -2695,12 +2706,16 @@ impl TerminalView {
             && self
                 .last_prepaint
                 .is_some_and(|at| at.elapsed() < TERMINAL_CURSOR_BLINK_INTERVAL * 2)
+            && !cx
+                .try_global::<gpui_component::Theme>()
+                .and_then(|theme| theme.cursor_blink.idle_timeout())
+                .is_some_and(|timeout| self.cursor_blink_active_at.elapsed() >= timeout)
     }
 
     /// Called by prepaint: starts the blink loop when the cursor should blink, and otherwise shows
     /// the cursor steadily.
     fn sync_cursor_blink(&mut self, cx: &mut Context<Self>) {
-        if !self.cursor_blink_wanted() {
+        if !self.cursor_blink_wanted(cx) {
             self.cursor_blink_visible = true;
             return;
         }
@@ -2714,7 +2729,7 @@ impl TerminalView {
                     .timer(TERMINAL_CURSOR_BLINK_INTERVAL)
                     .await;
                 let Ok(keep_running) = this.update(cx, |view, cx| {
-                    if view.cursor_blink_wanted() {
+                    if view.cursor_blink_wanted(cx) {
                         view.cursor_blink_visible = !view.cursor_blink_visible;
                         cx.notify();
                         return true;
@@ -3008,13 +3023,18 @@ impl TerminalView {
         if focused != self.focused {
             self.focused = focused;
             self.cursor_blink_visible = true;
+            self.cursor_blink_active_at = web_time::Instant::now();
             self.model.send_focus(focused);
             cx.emit(TerminalViewEvent::FocusChanged { focused });
             if focused {
                 self.last_reported_ime_cursor = None;
             }
         }
-        self.cursor_blink_window_active = window.is_window_active();
+        let window_active = window.is_window_active();
+        if window_active && !self.cursor_blink_window_active {
+            self.cursor_blink_active_at = web_time::Instant::now();
+        }
+        self.cursor_blink_window_active = window_active;
         self.sync_cursor_blink(cx);
 
         let metrics = compute_cell_metrics(&self.font, window.text_system());
@@ -3755,6 +3775,9 @@ impl EntityInputHandler for TerminalView {
             window.invalidate_character_coordinates();
             return;
         }
+        // Composing is typing too, before any of it reaches `after_send_input`.
+        self.cursor_blink_visible = true;
+        self.cursor_blink_active_at = web_time::Instant::now();
         if new_text.is_empty() {
             self.marked_text = None;
             self.marked_selection_utf16 = None;

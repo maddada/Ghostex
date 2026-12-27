@@ -31,6 +31,7 @@ use crate::server::AppState;
 use crate::session_chat::{SessionChatBlock, SessionChatMessage, SessionChatRole};
 
 use super::records::{now_iso, read_coordinator, read_thread};
+use super::suggestion_sections::suggestion_cards;
 
 /// Key in `/api/ingestAgentHookEvent`'s result carrying a Stop hook block reason.
 pub(crate) const STOP_BLOCK_RESULT_KEY: &str = "stopBlockReason";
@@ -1180,127 +1181,5 @@ fn extract_and_post_suggestions(
             "suggestion",
             "",
         );
-    }
-}
-
-/// One top-level bullet of a `💡` section: its bold-free lead (before `: `), the rest, and the
-/// bullet as written.
-struct SuggestionBullet {
-    lead: String,
-    rest: String,
-    written: String,
-}
-
-/// The cards a reply's `💡` sections make, as `(title, detail)`: one card per section.
-///
-/// CDXC:Coordinators 2026-12-08 DECISION:
-/// User, of a coordinator's four-step answer under a `💡 Best way to try Coordinator v2 here` heading that became four Inbox cards: "wtf is this why answering like this in 4 suggestion pieces are u serious? why not 1 with 4 steps maybe?". A section with one bullet keeps its own card (`Suggestion: <lead>`, the rest as its detail). A section with several makes one card titled from the heading's own words (`Suggestion: Best way to try Coordinator v2 here`), or, when the heading only says "Suggestion(s)", from the first bullet's lead plus "and N more"; its detail lists every bullet in order, so Do it, Reply and Not now act on the whole card. Supersedes one card per bullet.
-/// SEE-ALSO: the `💡` lines in playbook.md and playbook_v1.md (an answer to the user's own question never goes under `💡`).
-fn suggestion_cards(reply: &str) -> Vec<(String, String)> {
-    let mut sections: Vec<(String, Vec<SuggestionBullet>)> = Vec::new();
-    let mut in_section = false;
-    let mut fenced = false;
-    for raw in reply.lines() {
-        let trimmed = raw.trim();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
-            continue;
-        }
-        let unheaded = trimmed.trim_start_matches('#').trim_start();
-        if let Some(heading) = unheaded.strip_prefix('💡') {
-            in_section = true;
-            sections.push((suggestion_heading(heading), Vec::new()));
-            continue;
-        }
-        if !in_section {
-            continue;
-        }
-        if trimmed.starts_with('#')
-            || trimmed.starts_with(['✅', '🚀', '📣', '🛫', '🔄', '📦', '🧪', '⚠', '🛑', '❓'])
-        {
-            in_section = false;
-            continue;
-        }
-        let bullet = trimmed
-            .strip_prefix("- ")
-            .or_else(|| trimmed.strip_prefix("* "))
-            .map(str::trim);
-        let Some(bullet) =
-            bullet.filter(|b| !b.is_empty() && raw.len() - raw.trim_start().len() < 2)
-        else {
-            continue;
-        };
-        let clean = bullet.replace("**", "");
-        let (lead, rest) = match clean.split_once(": ") {
-            Some((head, rest)) if !head.is_empty() && head.chars().count() <= 96 => {
-                (head.trim(), rest.trim())
-            }
-            _ => (clean.as_str(), ""),
-        };
-        let lead = lead
-            .strip_prefix("Suggestion:")
-            .or_else(|| lead.strip_prefix("suggestion:"))
-            .map(str::trim)
-            .unwrap_or(lead);
-        if let Some((_, bullets)) = sections.last_mut() {
-            bullets.push(SuggestionBullet {
-                lead: lead.to_string(),
-                rest: rest.to_string(),
-                written: bullet.to_string(),
-            });
-        }
-    }
-    sections
-        .into_iter()
-        .filter_map(|(heading, bullets)| match bullets.as_slice() {
-            [] => None,
-            [one] => Some((
-                format!("Suggestion: {}", one.lead),
-                if one.rest.is_empty() {
-                    one.written.clone()
-                } else {
-                    one.rest.clone()
-                },
-            )),
-            [first, others @ ..] => {
-                let title = if heading.is_empty() {
-                    format!("Suggestion: {} and {} more", first.lead, others.len())
-                } else {
-                    format!("Suggestion: {heading}")
-                };
-                let detail = bullets
-                    .iter()
-                    .map(|bullet| {
-                        if bullet.rest.is_empty() {
-                            format!("- {}", bullet.lead)
-                        } else {
-                            format!("- **{}:** {}", bullet.lead, bullet.rest)
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                Some((title, detail))
-            }
-        })
-        .collect()
-}
-
-/// A `💡` heading's own words (`Best way to try Coordinator v2 here`), or empty when it only says
-/// "Suggestion(s)".
-fn suggestion_heading(heading: &str) -> String {
-    let words = heading
-        .replace("**", "")
-        .trim()
-        .trim_start_matches('\u{fe0f}')
-        .trim()
-        .trim_end_matches(':')
-        .trim()
-        .to_string();
-    match words.to_ascii_lowercase().as_str() {
-        "" | "suggestion" | "suggestions" => String::new(),
-        _ => words,
     }
 }

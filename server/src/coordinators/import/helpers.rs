@@ -339,7 +339,10 @@ pub(super) fn expand_suggestion_note(
     source_title: &str,
 ) -> Vec<PlannedLaterItem> {
     let title_lower = note.title.trim().to_ascii_lowercase();
-    let is_grouped = title_lower.contains(" and ") && title_lower.ends_with(" more");
+    // What joined it from other chats comes along whole.
+    let is_grouped = title_lower.contains(" and ")
+        && title_lower.ends_with(" more")
+        && note.reported_by.len() < 2;
     if is_grouped && !note.detail.trim().is_empty() {
         let lines: Vec<&str> = note
             .detail
@@ -367,11 +370,12 @@ pub(super) fn expand_suggestion_note(
                 .collect();
         }
     }
-    let clean_title = strip_suggestion_prefix(&note.title);
-    let detail = if note.detail.trim().is_empty() {
+    let clean_title = note.plain_title();
+    let whole = note.whole_detail();
+    let detail = if whole.is_empty() {
         format!("Imported suggestion from {source_title} ({}).", note.id)
     } else {
-        note.detail.trim().to_string()
+        whole
     };
     vec![PlannedLaterItem {
         title: clip_chars(&capitalize_first(clean_title), LATER_TITLE_MAX_CHARS),
@@ -379,18 +383,6 @@ pub(super) fn expand_suggestion_note(
         source_kind: "suggestion",
         source_label: note.id.clone(),
     }]
-}
-
-pub(super) fn strip_suggestion_prefix(title: &str) -> &str {
-    let trimmed = title.trim();
-    if trimmed
-        .get(..11)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("suggestion:"))
-    {
-        trimmed[11..].trim()
-    } else {
-        trimmed
-    }
 }
 
 pub(super) fn parse_bold_bullet(line: &str) -> Option<(String, String)> {

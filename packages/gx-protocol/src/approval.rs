@@ -66,6 +66,9 @@ open_string_enum! {
         AutopilotAnswerApprovals => "autopilotAnswerApprovals",
         /// Lift or raise Autopilot's hard limits.
         AutopilotLiftLimits => "autopilotLiftLimits",
+        /// Let an agent do one step Autopilot held, once (server/src/autopilot/held.rs). gxserver
+        /// makes the request itself, and lets the step through the moment it is approved.
+        AutopilotHeldStep => "autopilotHeldStep",
         // GBots
         /// Turn GBots on.
         GbotsEnable => "gbotsEnable",
@@ -118,9 +121,11 @@ open_string_enum! {
         /// `allowed: true`, `projectSettings` with `settings`).
         CloudBoxShareLogins => "cloudBoxShareLogins",
         /// Run a project's heavy commands on the user's cloud boxes (`ghostex cloud run`, the
-        /// first time in a project; the target is the repository's folder), or raise the daily
-        /// limit of those boxes (the target is `limit`).
+        /// first time in a project; the target is the repository's folder).
         UseCloudBoxes => "useCloudBoxes",
+        /// Raise the daily limit of the boxes agents' commands run on (`ghostex cloud limit`).
+        /// gxserver makes this change itself the moment it is approved.
+        RaiseCloudLimit => "raiseCloudLimit",
         // What agents change for the user (server/src/agent_controls/)
         /// Change which agent, model and effort new threads use, or what they do when one runs low.
         ChangeThreadModels => "changeThreadModels",
@@ -150,6 +155,11 @@ open_string_enum! {
         Remove => "remove",
         /// Let one of the user's computers in.
         Add => "add",
+        /// "Fall back to Easy Connect" for all of them, on or off. It is about no computer, so
+        /// `server_id` and `name` are the asked computer's own.
+        Easy => "easy",
+        /// Let the asking phone itself use all of the computers. It is about no computer either.
+        Phone => "phone",
     }
 }
 
@@ -170,9 +180,37 @@ pub struct MeshChange {
     /// Agent access after the change; none for a removal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
+    /// What "Fall back to Easy Connect" becomes for all of them with a computer to add, when the
+    /// phone turned it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub easy: Option<bool>,
+    /// The device key of the phone to let in ([`MeshChangeKind::Phone`]): the app reads what it
+    /// signs from the card that phone signed with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_key: Option<String>,
+    /// How far the PIN of that phone's ask is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<PhoneCheck>,
     /// The mesh, and the version of it the phone saw (hex). Any change since ends the request.
     pub mesh: String,
     pub version: String,
+}
+
+/// The values the phone and one app pass each other for the PIN of a [`MeshChangeKind::Phone`]
+/// (CDXC:RemotePairing 2026-12-26 at [`crate::pairing::phone_ask_commit_input`]), in this order.
+/// gxserver only passes them on: neither side takes a PIN from it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneCheck {
+    /// The hash the phone sent with its ask.
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_random: Option<String>,
+    /// The computer of the app that gave it, for the phone to name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_random: Option<String>,
 }
 
 /// Who an action in [`STILL_ASKS`] asks for: anyone, or only an agent (your own click is the
@@ -267,7 +305,7 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
         SensitiveAction::MeshChange,
         AsksWhen::Always,
-        "A phone asking to change your mesh or a computer’s Agent access",
+        "A phone asking to change your computers or a computer’s Agent access",
     ),
     /*
     CDXC:CloudBoxes 2026-12-25 DECISION:
@@ -276,7 +314,16 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
         SensitiveAction::UseCloudBoxes,
         AsksWhen::AgentAsks,
-        "An agent running a project's commands on your cloud boxes (once for each project), or raising their daily limit",
+        "An agent running a project's commands on your cloud boxes (once for each project)",
+    ),
+    /*
+    CDXC:CloudBoxes 2026-12-25 DECISION:
+    User, on the daily limit of those boxes: "Make it 20 by default and allow agent to show me a ping to change it if needed if i accept it raises". A terminal gets the card too: an agent types there as well.
+    */
+    (
+        SensitiveAction::RaiseCloudLimit,
+        AsksWhen::AgentAsks,
+        "An agent or a terminal asking to raise the daily limit of your cloud boxes, or to start one past it or without a known price",
     ),
 ];
 
@@ -354,6 +401,68 @@ pub struct ApprovalRequester {
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
+    /// When one that joined a waiting request asked for it ([`ApprovalRequest::also_asked_by`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at_ms: Option<u64>,
+}
+
+impl ApprovalRequester {
+    /// The chat that asked, as `(project id, session id)`.
+    pub fn chat(&self) -> Option<(&str, &str)> {
+        Some((self.project_id.as_deref()?, self.session_id.as_deref()?))
+    }
+}
+
+/// The target of a [`SensitiveAction::RaiseCloudLimit`] that is about one box without a known price.
+/// Any other is about the limit.
+pub const CLOUD_BOX_WITHOUT_PRICE: &str = "boxWithoutPrice";
+
+/// One more way to say yes on a card, beside plain Approve.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalChoice {
+    /// What [`ApproveApprovalParams::choice`] names.
+    pub id: String,
+    /// Its button.
+    pub label: String,
+}
+
+impl ApprovalRequest {
+    /// The match PIN its card shows, as the device that asks shows it.
+    pub fn shown_pin(&self) -> Option<&str> {
+        self.full_pin.as_deref().or(self.pin.as_deref())
+    }
+
+    /// The words of the yes it got (or is getting), where its card has more than one.
+    pub fn decided_label(&self) -> Option<&str> {
+        match &self.decided_choice {
+            Some(id) => (self.choices.iter())
+                .find(|choice| &choice.id == id)
+                .map(|choice| choice.label.as_str()),
+            None => self.approve_label.as_deref(),
+        }
+    }
+
+    /// Everyone who waits for its answer, the first one first.
+    pub fn askers(&self) -> impl Iterator<Item = &ApprovalRequester> {
+        std::iter::once(&self.requested_by).chain(&self.also_asked_by)
+    }
+
+    /// The names they asked under, as in "Checkout tests, Photo import".
+    pub fn asker_names(&self) -> String {
+        let names: Vec<&str> = self
+            .askers()
+            .map(|asker| asker.label.trim())
+            .filter(|name| !name.is_empty())
+            .collect();
+        names.join(", ")
+    }
+
+    /// Whether the chat `session_id` is one of [`ApprovalRequest::askers`].
+    pub fn is_asked_by(&self, project_id: &str, session_id: &str) -> bool {
+        self.askers()
+            .any(|asker| asker.chat() == Some((project_id, session_id)))
+    }
 }
 
 /// One request for the owner's approval.
@@ -375,6 +484,10 @@ pub struct ApprovalRequest {
     /// 32 random bytes, base64url without padding.
     pub nonce: String,
     pub requested_by: ApprovalRequester,
+    /// Who else asked for the same while it waited: one answer is for all of them. Older apps
+    /// ignore it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_asked_by: Vec<ApprovalRequester>,
     pub created_at_ms: u64,
     /// While pending: when the request lapses. Once approved: when the approval lapses unused.
     pub expires_at_ms: u64,
@@ -397,10 +510,14 @@ pub struct ApprovalRequest {
     /// An app that sent nothing showed gxserver's older wording.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decided_understanding: Vec<String>,
-    /// 4-character match PIN shown on both screens (CDXC:Security 2026-12-17, Q1837). Optional on
-    /// the wire so older phones (11.2.1+) ignore it cleanly and sign the same payload.
+    /// The match PIN's first four characters: all of it for an app from 13.7.0 until the PIN of
+    /// six, which takes no other length. Optional on the wire so older phones (11.2.1+) ignore it
+    /// cleanly and sign the same payload. Read [`ApprovalRequest::shown_pin`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// The whole match PIN, when the device that asks shows six characters. Older apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_pin: Option<String>,
     /// The change a phone asks for in the mesh ([`SensitiveAction::MeshChange`]). Older apps
     /// ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -410,6 +527,25 @@ pub struct ApprovalRequest {
     /// holds its card back until then. It says nothing about who may approve. Older apps ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phone_answers_until_ms: Option<u64>,
+    /// More ways to say yes than plain Approve, which always grants the least. Older apps ignore
+    /// them and show Approve alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<ApprovalChoice>,
+    /// What plain Approve's button says beside `choices`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approve_label: Option<String>,
+    /// The id of the one of `choices` the owner took; `None` for plain Approve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_choice: Option<String>,
+    /// It ended because what it asks for was allowed another way meanwhile: a command that waits
+    /// for it goes on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_needed: bool,
+    /// The id of the pairing key a computer or phone asks with, so the app knows that computer
+    /// again when it connects back, and that phone when it asks for the other computers. Older
+    /// apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking_key: Option<String>,
 }
 
 /// An app that words a server link's ask as one ("Let B link its agents with A?") says so when it
@@ -475,6 +611,9 @@ pub struct ApproveApprovalParams {
     /// gxservers ignore it; older apps don't send it.
     #[serde(default)]
     pub understands: Vec<String>,
+    /// The one of the request's [`ApprovalRequest::choices`] the owner took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<String>,
 }
 
 /// `/api/denyApprovalRequest`.
@@ -553,6 +692,15 @@ impl SensitiveAction {
     pub fn is_executor_setup(&self) -> bool {
         matches!(self, Self::InstallExecutor | Self::UseLocalExecutor)
     }
+
+    /// gxserver makes the change itself at the owner's click, so an approval of it is never handed
+    /// to the asker to spend, and only the app or a paired phone gives it.
+    pub fn is_made_on_approval(&self) -> bool {
+        matches!(
+            self,
+            Self::RaiseCloudLimit | Self::UseCloudBoxes | Self::AutopilotHeldStep
+        )
+    }
 }
 
 /// CDXC:Connectors 2026-12-13 DECISION:
@@ -626,13 +774,13 @@ pub const OWNER_KEY_WORDS_DOMAIN: &str = "ghostex-owner-key-words-v1";
 /// First line of what [`owner_key_pin`] hashes (CDXC:Security 2026-12-17, Q1837).
 pub const OWNER_KEY_PIN_DOMAIN: &str = "ghostex-owner-key-pin-v1";
 
-/// What an "act as you" request's 4-character PIN comes from: the request's own `nonce` and the
+/// What an "act as you" request's PIN comes from: the request's own `nonce` and the
 /// key's `keyId`. Hash with SHA-256 and pass the digest to [`owner_key_pin`].
 pub fn owner_key_pin_input(request_nonce: &str, key_id: &str) -> Vec<u8> {
     format!("{OWNER_KEY_PIN_DOMAIN}\n{request_nonce}\n{key_id}").into_bytes()
 }
 
-/// The 4-character PIN of an "act as you" request, from the SHA-256 digest of
+/// The PIN of an "act as you" request, from the SHA-256 digest of
 /// [`owner_key_pin_input`].
 pub fn owner_key_pin(digest: &[u8]) -> String {
     crate::pairing::pairing_match_pin(digest)

@@ -18,9 +18,19 @@ const SHOWN_ATTRIBUTES: &[&str] = &["title", "alt", "placeholder", "aria-label",
 /// the form sends again, and masking it would send dots (Broadcast mode is display only).
 pub(super) fn masked_record(mut record: serde_json::Value) -> serde_json::Value {
     let known = known_values();
+    let was = record["outsideAnswers"].clone();
     for key in ["answers", "outsideAnswers"] {
         if let Some(value) = record.get_mut(key) {
             mask_json_strings(value, &known);
+        }
+    }
+    // The owner can put someone's answers on their own page and send them, so an entry that lost
+    // something here says so and stays off it (kit/people.js).
+    if let (Some(now), Some(was)) = (record["outsideAnswers"].as_array_mut(), was.as_array()) {
+        for (entry, was) in now.iter_mut().zip(was) {
+            if entry != was {
+                entry["masked"] = serde_json::json!(true);
+            }
         }
     }
     if let Some(cards) = record.get_mut("sentCards") {

@@ -860,7 +860,7 @@ fn valid_tag_word(tag: &str) -> bool {
         })
 }
 
-fn escape_title(title: &str) -> String {
+pub fn escape_title(title: &str) -> String {
     let mut escaped = String::with_capacity(title.len());
     for (at, character) in title.char_indices() {
         match character {

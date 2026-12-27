@@ -481,7 +481,7 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if REPLAYING.with(Cell::get) {
+        if REPLAYING.with(Cell::get) || self.catch_up_keeps_keys(window, cx) {
             return false;
         }
         /*
@@ -580,6 +580,12 @@ impl NativeChatView {
         let Some(secret) = self.open_secret_field() else {
             return false;
         };
+        if self.key_under_card(keystroke, window, cx) {
+            return true;
+        }
+        if self.secret_request_inputs.keyboard.under_card {
+            return false;
+        }
         let composer_focused = self
             .input
             .as_ref()

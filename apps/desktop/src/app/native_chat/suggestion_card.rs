@@ -1,5 +1,6 @@
-//! A coordinator suggestion's floating card foot (dock_ask_modal.rs): Not now as plain text at the
-//! left, Reply and Do it at the right in the card's neutral button look. Reply is every ping's
+//! A suggestion's floating card foot (dock_ask_modal.rs): Dismiss and Later as plain text at the
+//! left, Reply and Queue it (an icon) at the right in the card's neutral button look. Queue it shows the next
+//! suggestion in the same card (suggestion_queue.rs). Reply is every ping's
 //! Reply button (work_actions.rs `reply_answer`): it opens the floating reply box
 //! (reply_popover.rs), which sends the words through the suggestion's own `send`. The buttons and
 //! what they send are the chat core's (gx-chat-core extras/inbox_statuses.rs `suggestion_actions`,
@@ -10,7 +11,8 @@
 //! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
 
 use super::{
-    appearance::ChatAppearance, state::NativeChatView, tone_card::ToneButton, transcript::text,
+    appearance::ChatAppearance, state::NativeChatView, suggestion_queue::QUEUE_ICON,
+    tone_card::ToneButton, transcript::text,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::{
@@ -30,22 +32,32 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Vec<AnyElement>) {
         let s = p.scale;
-        let not_now = actions["notNow"]["command"].clone();
-        let not_now_button = div()
-            .id(gpui::SharedString::from(format!(
-                "suggestion-not-now:{key}"
-            )))
-            .role(gpui::Role::Button)
-            .px(px(4.0 * s))
-            .text_color(p.muted)
-            .chat_cursor_pointer()
-            .hover(|style| style.text_color(p.foreground))
-            .child(text(&actions["notNow"], "label"))
-            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                cx.stop_propagation();
-                this.invoke(not_now.clone(), cx);
-            }))
-            .into_any_element();
+        // Both clear the card without telling the agent: Dismiss for good, Later until tomorrow. A
+        // snoozed suggestion's card has no Later.
+        let mut left = Vec::new();
+        for (name, id) in [
+            ("notNow", "suggestion-not-now"),
+            ("later", "suggestion-later"),
+        ] {
+            let command = actions[name]["command"].clone();
+            if !command.is_object() {
+                continue;
+            }
+            let button = div()
+                .id(gpui::SharedString::from(format!("{id}:{key}")))
+                .role(gpui::Role::Button)
+                .px(px(4.0 * s))
+                .text_color(p.muted)
+                .chat_cursor_pointer()
+                .hover(|style| style.text_color(p.foreground))
+                .child(ghostex_i18n::tr(&text(&actions[name], "label")).to_string())
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.invoke(command.clone(), cx);
+                }))
+                .into_any_element();
+            left.push(self.closes_panel(button, cx));
+        }
         // Reply stays out of `closes_panel`: its box opens over the card, which closes once the
         // reply is sent and the suggestion leaves the Inbox.
         let reply = Self::reply_answer(&actions["reply"], "", busy);
@@ -56,23 +68,33 @@ impl NativeChatView {
             p,
             cx,
         );
-        let do_it = actions["doIt"]["command"].clone();
-        let do_it_button = self
-            .dock_tone_button(
-                gpui::SharedString::from(format!("suggestion-do-it:{key}")),
-                &text(&actions["doIt"], "label"),
-                None,
-                ToneButton::Secondary,
-                None,
-                busy,
-                p,
-            )
-            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+        // An older gxserver has no queue: there it sends the answer at once and the card closes.
+        let queues = actions["doIt"]["queues"] == true;
+        let queue_it = actions["doIt"]["command"].clone();
+        let own_key = key.to_string();
+        let id = gpui::SharedString::from(format!("suggestion-do-it:{key}"));
+        let label = text(&actions["doIt"], "label");
+        let label = ghostex_i18n::tr(&label);
+        // Queue it is always an icon (CDXC:Coordinators 2026-12-26 DECISION, suggestion_queue.rs).
+        let button = if queues {
+            self.tone_square_icon_button(id, label, QUEUE_ICON, busy, p)
+        } else {
+            self.dock_tone_button(id, label, None, ToneButton::Secondary, None, busy, p)
+        };
+        let button = button
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                this.invoke(do_it.clone(), cx);
+                if queues {
+                    this.show_next_suggestion(&own_key, window, cx);
+                }
+                this.invoke(queue_it.clone(), cx);
             }))
             .into_any_element();
-        right.push(self.closes_panel(do_it_button, cx));
-        (vec![self.closes_panel(not_now_button, cx)], right)
+        right.push(if queues {
+            button
+        } else {
+            self.closes_panel(button, cx)
+        });
+        (left, right)
     }
 }

@@ -6,13 +6,25 @@ use gpui::ClipboardItem;
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::manage_docs_chat_files::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::source_server::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::session_chat_context_menu::{
     GpuiResolvedSessionChatFile, GpuiSessionChatFileResolutionError, resolve_session_chat_file,
 };
-use crate::app::window::*;
-use crate::*;
+use crate::app::window::toast::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 use super::runnable_links::{gpui_path_is_launching_bundle, gpui_path_is_runnable_file};
 
@@ -231,7 +243,7 @@ impl GhostexGpuiApp {
         // CDXC:SessionChat 2026-09-23 DECISION:
         // User: local folder links open in the system file explorer; remote folder links are browsed in this computer's Code view. This replaces the earlier explorer-only rule for remote folders. Since 2026-10-25 (runnable_links.rs) a folder macOS would launch, such as an app bundle, is shown in the file explorer instead of opened.
         if resolved.is_directory {
-            if gpui_path_is_launching_bundle(&resolved.file_path) {
+            if gpui_path_is_launching_bundle(&resolved.file_path) || self.gx_air_on() {
                 if let Err(message) = gpui_reveal_path_in_finder(&resolved.file_path) {
                     self.report_session_chat_file_open_failure(&message, cx);
                 }
@@ -303,6 +315,16 @@ impl GhostexGpuiApp {
                 shared_settings::SharedFileOpenTarget::Files
             }
             None => crate::app::native_docs::entry::local_file_open_target(&file_path),
+        };
+        // Gx Air has no Files or Code view, so a file opens in the app the computer has for it.
+        let target = match target {
+            shared_settings::SharedFileOpenTarget::Code
+            | shared_settings::SharedFileOpenTarget::Files
+                if self.gx_air_on() =>
+            {
+                shared_settings::SharedFileOpenTarget::SystemApp
+            }
+            target => target,
         };
         match &target {
             // HTML, SVG and PDF open in a browser by default (CDXC:SessionChat 2026-12-05 in

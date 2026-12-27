@@ -462,7 +462,14 @@ pub async fn run_gxserver_foreground(
     };
     // Restore saved Agent access vetoes before accepting any requests.
     crate::connected_computers::pairs::restore(&state.paths, &state.metadata.server_id);
+    crate::connected_computers::mesh::use_helpers(state.tailcat_runtime.clone());
     crate::connected_computers::mesh::restore(&state.paths, &state.metadata.server_id);
+    crate::connected_computers::mesh::use_phones(crate::remote_access::mesh_phones::Tools {
+        paths: state.paths.clone(),
+        tailcat: state.tailcat_runtime.clone(),
+        tokens: state.device_api_tokens.clone(),
+        security: state.security.clone(),
+    });
     let loopback_v6_listener = match bind_loopback_ipv6_twin(address).await {
         Some(Ok(listener)) => Some(listener),
         Some(Err(error)) => {
@@ -590,6 +597,30 @@ pub async fn run_gxserver_foreground(
             details: None,
         });
     }
+    // Manual session order starts from the order the list showed, before anything reads the rows
+    // (session_order_start.rs).
+    if let Err(error) = open_gxserver_database(&paths)
+        .map_err(|error| error.to_string())
+        .and_then(|db| {
+            crate::session_order_start::number_sessions_at_startup(
+                &paths,
+                &db,
+                metadata.server_id.as_str(),
+            )
+            .map_err(|error| error.message)
+        })
+    {
+        let _ = logger.log(GxserverLogInput {
+            level: crate::logging::LogLevel::Warn,
+            event: "manualSessionOrderStartFailed".to_string(),
+            server_id: Some(metadata.server_id.clone()),
+            request_id: None,
+            client: None,
+            duration_ms: None,
+            error: Some(error),
+            details: None,
+        });
+    }
     // What the first snapshots show of Issues Workflow, so the first pass sends only real changes.
     super::work_mode_sync::record_work_mode_baseline_at_startup(&state);
     startup_gate.step("starting its background runtimes");
@@ -610,6 +641,7 @@ pub async fn run_gxserver_foreground(
     // New coordinators whose first message waits for Start (session_chat_first_message.rs).
     crate::session_chat_first_message::resume_all(&state);
     crate::collab_shim::migrate_at_start(&paths);
+    crate::accounts::long_token::start(state.clone());
     crate::accounts::recovery::start(state.clone());
     crate::accounts::reset_watch::start(state.clone());
     crate::accounts::usage_warning::start(state.clone());
@@ -629,6 +661,7 @@ pub async fn run_gxserver_foreground(
             });
     }
     session_auto_sleep_sweep::start_session_auto_sleep_sweep(state.clone());
+    crate::session_snoozed_waits::start_wakes(state.clone());
     session_native_release_sweep::start_session_native_release_sweep(state.clone());
     session_idle_compaction_sweep::start_session_idle_compaction_sweep(state.clone());
     crate::chief::start_chief_sweep(state.clone());
@@ -652,6 +685,8 @@ pub async fn run_gxserver_foreground(
     close_after_done_runtime::start_close_after_done_runtime(state.clone());
     // Queued Terminal -> Native switches waiting for an active reply to finish (Q4771).
     crate::acp::pending_switch::start_pending_switch_runtime(state.clone());
+    // Chats still in a terminal while agents in the terminal are hidden.
+    crate::acp::leave_terminal::start_leave_terminal_runtime(state.clone());
     // Account switches waiting for a busy chat's task to finish (accounts/queued_switch.rs).
     crate::accounts::queued_switch::resume_waiting(&state);
     // The Mode menu's "Restart in Bypass when idle" switches that were on when gxserver stopped.
@@ -689,6 +724,8 @@ pub async fn run_gxserver_foreground(
     crate::session_needs_you::resume_approvals(state.clone());
     // The branch chip of every open chat follows its folder's branch (session_branch_change.rs).
     crate::session_branch_change::start_branch_watch(state.clone());
+    // Chats on their way to a project when gxserver stopped (no_project/after_turn.rs).
+    crate::no_project::resume_moves(state.clone());
     /*
     CDXC:SessionChat 2026-08-21:
     The queue scheduler is built HERE rather than beside the other runtimes
@@ -717,6 +754,7 @@ pub async fn run_gxserver_foreground(
         state.clone(),
         shutdown_tx.subscribe(),
     );
+    crate::session_chat_native_watch::spawn(state.clone(), shutdown_tx.subscribe());
     /*
     CDXC:ZmxWireGeneration 2026-08-23:
     An app or remote-package update replaces the bundled zmx binary underneath
@@ -820,6 +858,7 @@ pub async fn run_gxserver_foreground(
         crate::session_chat_async_questions::spawn_async_question_status_task(&state);
     crate::session_chat_mention_paths::install(&state.paths, &state.metadata.server_id);
     crate::chat_message_numbers::install(&state);
+    crate::agents::install_draft_switch_recovery(&state);
     crate::chat_compactions::install(&state.paths, &state.metadata.server_id);
     let session_chat_open_questions_task =
         crate::session_chat_open_questions::spawn_open_questions_task(&state);
@@ -843,6 +882,8 @@ pub async fn run_gxserver_foreground(
     — which build no server loop — completely silent.
     */
     let telemetry_tasks = spawn_telemetry_tasks(&state, install_created_at);
+    // The first count of all takes in the past, before anything new is done.
+    crate::achievements::refresh(&state);
 
     let shutdown_for_signal = shutdown_tx.clone();
     let state_for_signal = state.clone();
@@ -896,7 +937,6 @@ pub async fn run_gxserver_foreground(
                 crate::zmx::remove_unused_session_hosts();
             });
             crate::chat_search::start_with_gxserver(&deferred_state);
-            crate::flow_agent::start_with_gxserver(&deferred_state);
             let lanes_state = deferred_state.clone();
             tokio::task::spawn_blocking(move || {
                 crate::flow_lanes::drop_gone_chats(&lanes_state);

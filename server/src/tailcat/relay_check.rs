@@ -45,6 +45,8 @@ const UNREACHED_RECHECK: Duration = Duration::from_secs(60);
 /// …for this many checks in a row, then this far apart while it stays that way.
 const UNREACHED_QUICK_RECHECKS: u32 = 3;
 const UNREACHED_SLOW_RECHECK: Duration = Duration::from_secs(5 * 60);
+/// How long the check after a sleep waits for this computer to be online.
+const ONLINE_AFTER_WAKE: Duration = Duration::from_secs(60);
 /// Checks in a row that could not reach the relay (this computer online) before the helper is
 /// started again.
 const UNREACHED_BEFORE_RESTART: u32 = 2;
@@ -195,6 +197,32 @@ impl RelayCheck {
         }
         let check = self.clone();
         thread::spawn(move || check.run_check());
+    }
+
+    /// The computer woke from sleep. The helper may still hold a connection to its relay from
+    /// before that carries nothing any more, and would only see it after two minutes, so it is
+    /// looked at now, once this computer is online.
+    pub(crate) fn computer_woke(&self) {
+        if self.state().device_hello.is_none() {
+            return;
+        }
+        let check = self.clone();
+        thread::spawn(move || {
+            let woke = Instant::now();
+            while crate::network_status::is_offline() && woke.elapsed() < ONLINE_AFTER_WAKE {
+                thread::sleep(Duration::from_secs(1));
+            }
+            {
+                let mut state = check.state();
+                // A hello since the wake is the same proof.
+                let heard = state.device_hello.is_some_and(|at| at > woke);
+                if heard || state.checking || helper_is_being_replaced() {
+                    return;
+                }
+                state.checking = true;
+            }
+            check.run_check();
+        });
     }
 
     /// Looks again after a check that could not reach the relay, on a timer rather than on a log

@@ -1,5 +1,7 @@
 use super::*;
-use crate::session_chat::{SessionChatBlock, SessionChatInteractivePrompt, SessionChatRole};
+use crate::session_chat::{
+    SessionChatBlock, SessionChatInteractivePrompt, SessionChatQuestionSelection, SessionChatRole,
+};
 use serde_json::{json, Value};
 
 #[test]
@@ -168,11 +170,31 @@ fn questions_offer_boolean_multiselect_and_free_text() {
 
 #[test]
 fn external_and_conditional_forms_are_not_misrepresented() {
-    // An external (browser sign-in) step still sends the whole form to the terminal.
-    assert!(interactive_prompt(&form(
-        json!([{"type":"external","key":"auth","url":"https://example.com"}])
-    ))
-    .is_none());
+    // An external (browser sign-in) step is a question with its link, answered Done or Cancel.
+    let external = form(json!([{"type":"external","key":"auth","url":"https://example.com"}]));
+    let SessionChatInteractivePrompt::Question { questions, .. } =
+        interactive_prompt(&external).unwrap()
+    else {
+        panic!("expected a question")
+    };
+    assert_eq!(
+        questions[0].question,
+        "Open this page and finish there.\nhttps://example.com"
+    );
+    let pick = |index: usize| {
+        form_reply(
+            &external.forms[0],
+            &[SessionChatQuestionSelection {
+                indices: vec![index],
+                other: None,
+            }],
+        )
+    };
+    assert_eq!(
+        pick(0),
+        Ok(FormReply::Answer(json!({"answer":{"auth":true}})))
+    );
+    assert_eq!(pick(1), Ok(FormReply::Cancel));
     // A conditional field is asked in the chat and says when it applies; a hidden one is left out.
     let SessionChatInteractivePrompt::Question { questions, .. } = interactive_prompt(&form(
         json!([{"type":"string","key":"answer","when":{"key":"earlier","op":"eq","value":"yes"}},{"type":"string","key":"secret","hidden":true}]),
@@ -595,4 +617,77 @@ fn lineup_entry_names_the_provider_of_a_model_name_two_providers_share() {
     )
     .unwrap();
     assert_eq!(model.label, "Kimi K3 \u{b7} opencode-go");
+}
+
+/// The shape OpenCode 2.6.7 leaves when a turn cannot start: no assistant message, and the error on
+/// the `idle` row that ends the turn.
+#[test]
+fn a_turn_that_could_not_start_says_why_once() {
+    let idle = |error: Value| json!({"id":"msg_3","type":"idle","outcome":"failed","error":error,"time":{"created":3}});
+    let user = json!({"id":"msg_1","type":"user","text":"hi","time":{"created":1}});
+    let unavailable =
+        json!({"type":"provider.no-route","message":"Model unavailable: neon/kimi-k3"});
+    let rows = decode_messages(&[user.clone(), idle(unavailable.clone())]);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].role, SessionChatRole::System);
+    let shown = serde_json::to_string(&rows[1]).unwrap();
+    assert!(shown.contains("Model unavailable: neon/kimi-k3"));
+    assert!(shown.contains("neon.com/guides/opencode-neon-ai-gateway"));
+    // The assistant's own error is the same failure, so the idle row adds nothing.
+    let assistant = json!({"id":"msg_2","type":"assistant","content":[],"error":{"message":"Rate limited"},"time":{"created":2}});
+    let rows = decode_messages(&[
+        user.clone(),
+        assistant,
+        idle(json!({"message":"Rate limited"})),
+    ]);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.role == SessionChatRole::System)
+            .count(),
+        1
+    );
+    // Two failed ends of one turn say it once, and an interrupted one reads as every agent's does.
+    let rows = decode_messages(&[user.clone(), idle(unavailable.clone()), idle(unavailable)]);
+    assert_eq!(rows.len(), 2);
+    let rows = decode_messages(&[
+        user.clone(),
+        idle(json!({"type":"aborted","message":"Step interrupted"})),
+    ]);
+    assert_eq!(rows.len(), 2);
+    assert!(!serde_json::to_string(&rows[1])
+        .unwrap()
+        .contains("Step interrupted"));
+    // What OpenCode 2.6.7 writes for a turn the user stopped: the idle row has no error.
+    let stopped = json!({"id":"msg_3","type":"idle","outcome":"interrupted","time":{"created":3}});
+    assert_eq!(decode_messages(&[user.clone(), stopped]).len(), 1);
+    // A turn that ended well has no error row.
+    let done = json!({"id":"msg_3","type":"idle","outcome":"completed","time":{"created":3}});
+    assert_eq!(decode_messages(&[user, done]).len(), 1);
+}
+
+#[test]
+fn reads_the_variables_the_user_gave_opencodes_server() {
+    assert_eq!(
+        parse_service_env(
+            r#"{"env":{"NEON_AI_GATEWAY_BASE_URL":"https://gateway.example","N":1}}"#
+        ),
+        [(
+            "NEON_AI_GATEWAY_BASE_URL".to_string(),
+            "https://gateway.example".to_string()
+        )]
+    );
+    assert!(parse_service_env("{}").is_empty());
+    assert!(parse_service_env("not json").is_empty());
+}
+
+#[test]
+fn an_empty_xdg_config_home_counts_as_unset() {
+    let home = std::path::Path::new("/home/someone");
+    let unset = home.join(".config/opencode");
+    assert_eq!(config_dir_in(None, home), unset);
+    assert_eq!(config_dir_in(Some("".into()), home), unset);
+    assert_eq!(
+        config_dir_in(Some("/xdg".into()), home),
+        std::path::Path::new("/xdg/opencode")
+    );
 }

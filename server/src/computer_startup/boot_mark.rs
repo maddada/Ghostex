@@ -28,7 +28,7 @@ pub(crate) struct BootMark {
 
 impl BootMark {
     /// `None` when the two marks cannot be compared, which never counts as a restart.
-    fn restarted_since(&self, earlier: &BootMark) -> Option<bool> {
+    pub(crate) fn restarted_since(&self, earlier: &BootMark) -> Option<bool> {
         if let (Some(now), Some(before)) = (&self.sign_in, &earlier.sign_in) {
             if now != before {
                 return Some(true);
@@ -79,7 +79,7 @@ pub(crate) fn note_this_boot(paths: &GxserverPaths) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn current() -> Option<BootMark> {
+pub(crate) fn current() -> Option<BootMark> {
     let mut boot = libc::timeval {
         tv_sec: 0,
         tv_usec: 0,
@@ -102,7 +102,7 @@ fn current() -> Option<BootMark> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn current() -> Option<BootMark> {
+pub(crate) fn current() -> Option<BootMark> {
     let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .ok()
         .map(|id| id.trim().to_string())
@@ -121,7 +121,7 @@ fn current() -> Option<BootMark> {
 
 /// CDXC:ComputerStartup 2026-11-06 WHY: Windows' default Fast Startup turns Shut down into signing out and hibernating the kernel, so the boot time stays the same while every session daemon ended with the sign-out. The logon session of this process (its token's AuthenticationId, new at every sign-in) catches that case; the boot time catches a power loss.
 #[cfg(windows)]
-fn current() -> Option<BootMark> {
+pub(crate) fn current() -> Option<BootMark> {
     use windows_sys::Win32::{
         Foundation::CloseHandle,
         Security::{GetTokenInformation, TokenStatistics, TOKEN_QUERY, TOKEN_STATISTICS},

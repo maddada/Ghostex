@@ -8,6 +8,7 @@ use crate::{
     domain::{DomainRepository, DomainStateError},
     logging::{GxserverLogInput, LogLevel},
     server::AppState,
+    session_chat_history_facts::{history_facts, Newest, Window},
     storage::open_gxserver_database,
 };
 use chrono::Utc;
@@ -122,33 +123,39 @@ struct RefusalScan {
     replied_at: Option<i64>,
 }
 
-fn scan_refusals(text: &str) -> RefusalScan {
-    let mut scan = RefusalScan::default();
-    for line in text.lines() {
-        let Ok(record) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if record["isSidechain"] == true {
-            continue;
-        }
+/// The same two as the history file's rows give them (session_chat_history_facts.rs).
+#[derive(Clone, Default)]
+pub(crate) struct RefusalFacts {
+    refused: Newest<(i64, Refusal)>,
+    replied_at: Newest<i64>,
+}
+
+impl RefusalFacts {
+    pub(crate) fn row(&mut self, at: u64, record: &Value) {
         let Some(timestamp) = crate::session_chat::parse_timestamp(record.get("timestamp")) else {
-            continue;
+            return;
         };
-        if let Some(refusal) = transcript_refusal(&record) {
-            scan.refused = Some((timestamp, refusal));
+        if let Some(refusal) = transcript_refusal(record) {
+            self.refused.set(at, (timestamp, refusal));
         } else if record["type"] == "assistant"
             && record["isApiErrorMessage"] != true
             && record["message"]["model"]
                 .as_str()
                 .is_some_and(|model| model != "<synthetic>")
         {
-            scan.replied_at = Some(timestamp);
+            self.replied_at.set(at, timestamp);
         }
     }
-    scan
+
+    fn scan(&self, window: Window) -> RefusalScan {
+        RefusalScan {
+            refused: self.refused.get(window).copied(),
+            replied_at: self.replied_at.get(window).copied(),
+        }
+    }
 }
 
-/// BLOCKING (a bounded transcript tail read, kept while the file is unchanged): every recovery pass asks this of each running Claude session.
+/// BLOCKING (`history_facts`): every recovery pass asks this of each running Claude session.
 fn session_refusals(session: &Value) -> Option<RefusalScan> {
     let agent = crate::session_chat::resolve_session_chat_transcript_agent(Some("claude"))?;
     let path = crate::session_chat::resolve_session_chat_transcript_path(
@@ -160,13 +167,7 @@ fn session_refusals(session: &Value) -> Option<RefusalScan> {
             .pointer("/runtimeSettings/agentSessionPath")
             .and_then(Value::as_str),
     )?;
-    static MEMO: std::sync::LazyLock<crate::file_memo::FileMemo<Option<RefusalScan>>> =
-        std::sync::LazyLock::new(crate::file_memo::FileMemo::new);
-    MEMO.get_or_read(&path, || {
-        crate::session_chat_options::transcript_tail_text(&path)
-            .ok()
-            .map(|text| scan_refusals(&text))
-    })
+    history_facts(&path, |facts, window| facts.refusals.scan(window))
 }
 
 /// The refusal in `scan` that still stands: recorded after the session moved to the account (`since`) and after the account last signed in (`signed_in_at`), with no real reply after it.
@@ -689,7 +690,9 @@ mod tests {
 
     #[test]
     fn only_a_refusal_after_the_last_sign_in_stands() {
-        let scan = scan_refusals(&refusal(REFUSED_AT));
+        let (facts, window) =
+            crate::session_chat_history_facts::HistoryFacts::of_text(&refusal(REFUSED_AT));
+        let scan = facts.refusals.scan(window);
         let stands =
             |since, signed_in: Option<&str>| standing_refusal(scan, since, signed_in.map(ms));
         assert_eq!(stands(i64::MIN, None), Some(Refusal::Plan));

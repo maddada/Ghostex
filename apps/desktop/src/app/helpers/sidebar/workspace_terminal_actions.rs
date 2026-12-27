@@ -11,8 +11,13 @@
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::board_gxserver::focus_state::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::sidebar_bridge_messages::*;
 
 pub(crate) fn store_latest_gpui_project_snapshot_from_sidebar_contract_json(
     latest_snapshot: &mut Option<GpuiProjectSnapshot>,

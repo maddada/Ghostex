@@ -13,7 +13,8 @@ use gpui::{
 use super::page_bar::PageWish;
 use super::page_pane::PagePane;
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::model::TitlebarMode;
 use crate::app::render::sleeping_card::{view_card_button, view_card_frame};
 use crate::app::window::toast::{GpuiAppToast, GpuiAppToastLevel};
@@ -153,7 +154,7 @@ impl GhostexGpuiApp {
             level: GpuiAppToastLevel::Warning,
             title: "Opened in Ghostex Classic".to_string(),
             description: Some(
-                "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow (beta) at the top of the rail.".to_string(),
+                "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow on the rail.".to_string(),
             ),
             copy_text: None,
             action: None,

@@ -2,14 +2,18 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use ghostex_gx_core::sidebar_rail::{RAIL_CLASSIC_ITEM, rail_layout};
+use ghostex_gx_core::{ProjectKey, SessionKey};
 use ghostex_islands_core::{ContentId, LaneId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
+use ghostex_settings_catalog::flow;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
-    Styled as _, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Styled as _, Task, Window, div,
 };
 use serde_json::Value;
 
+use super::bar_buttons::AskedSlot;
 use super::chats::{IslandChat, shell_id};
 use super::comeback::Closed;
 use super::flow::LaneBook;
@@ -19,9 +23,10 @@ use super::pages::IslandPage;
 use super::popouts::PoppedOut;
 use super::saved::{self, Contents};
 use super::stage::{
-    AddTabAsked, CameToRest, ChatMenuAsked, CloseAsked, IslandsStage, KeyboardLeft, NewPaneAsked,
-    OtherViewAsked, Place, PopOutAsked, SlideEnded, StageChanged,
+    AddTabAsked, CameToRest, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place,
+    PopOutAsked, SlideEnded, StageChanged,
 };
+use super::start::ChatCommand;
 use super::terminals::IslandTerminal;
 use super::view_menu::ViewAsked;
 use super::view_pages::ViewPages;
@@ -34,8 +39,15 @@ use crate::app::model::{
     TitlebarMode,
 };
 use crate::app::native_inbox::InboxPage;
+use crate::app::native_sidebar::drag::SidebarDrag;
 use crate::app::titlebar::open_targets_and_window_controls::built_in_extension_enabled;
+use crate::app::window::toast::{GpuiAppToast, GpuiAppToastLevel};
 use crate::cef;
+
+/// How long the notice that says where Classic is stays.
+const WAY_BACK_SHOWN_MS: u64 = 12_000;
+/// That notice's id.
+const WAY_BACK_TOAST: &str = "flow-way-back";
 
 pub(crate) struct Islands {
     /// Islands is on in Settings, on a computer that has it.
@@ -58,6 +70,8 @@ pub(crate) struct Islands {
     pub(super) full_page: Option<crate::app::claude_web::TakeoverPage>,
     /// The last run of each terminal of Start.
     pub(super) starts: HashMap<ContentId, String>,
+    /// The commands of chats on their way to a terminal, and those of the last moment (start.rs).
+    pub(super) chat_commands: Vec<ChatCommand>,
     /// The chats and terminals that are in a popup instead of a lane.
     pub(super) popped: HashMap<ContentId, PoppedOut>,
     /// Pages agents opened, which run in no island until the user asks to see them.
@@ -76,29 +90,42 @@ pub(crate) struct Islands {
     pub(super) inbox_ground: crate::app::element::GroundCards,
     /// The focused session, as the rest of the app was last told.
     pub(super) focused: Option<ContentId>,
+    /// A swipe is on its way to this chat, which is read once the strip stands there.
+    pub(super) seen_at_rest: Option<SessionKey>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
     pub(super) last_focused: Option<ContentId>,
-    /// The chat or terminal each lane had the focus on last.
-    pub(super) last_chats: HashMap<LaneId, ContentId>,
+    /// The chats that left the strip and are kept out of sight.
+    pub(super) finishing: super::finishing::FinishingChats,
+    /// The islands in the order they had the focus, the last one last.
+    pub(super) by_use: Vec<ContentId>,
+    /// The chat or terminal each lane had the focus on last, of those that count for its strip
+    /// (`islands_counts_for`), and its project, which is still known once it is closed.
+    pub(super) last_chats: HashMap<LaneId, (ContentId, ProjectKey)>,
+    /// The agent of each project the user was with last, in whichever strip it is.
+    pub(super) last_agents: HashMap<ProjectKey, ContentId>,
     /// Where words from the strip on screen go (words.rs).
     pub(super) chat_in_front: Option<ContentId>,
     /// What the views show (`view_project_snapshot`); `None` while Classic shows.
     pub(super) project: Option<GpuiProjectSnapshot>,
+    pub(super) asked_slot: Option<AskedSlot>,
     /// Classic came back and the keyboard is still with what the strip last drew.
     keyboard_left_behind: bool,
 }
 
+/// Off on every system it isn't ready on (`READY_ON` in packages/settings-catalog/src/flow.rs).
 fn islands_available() -> bool {
-    cfg!(target_os = "macos") && built_in_extension_enabled(ISLANDS)
+    !cfg!(ghostex_web) && built_in_extension_enabled(ISLANDS)
 }
 
 impl Islands {
     /// From the window's saved layout. A window left in Islands comes back in today's window when
-    /// Islands was turned off since; the strip stays saved.
-    pub(crate) fn restored(saved: Option<&Value>) -> Self {
-        let saved = saved.cloned().unwrap_or_default();
+    /// Islands was turned off since; the strip stays saved. One that was saved and never showed
+    /// them (`null`) stays in today's window. A new one opens in them with `opens_windows`
+    /// (packages/settings-catalog/src/flow.rs).
+    pub(crate) fn restored(saved: Option<&Value>, opens_windows: bool) -> Self {
         let available = islands_available();
-        let was_on = available && saved::was_on(&saved);
+        let was_on = available && saved.map_or(opens_windows, saved::was_on);
+        let saved = saved.cloned().unwrap_or_default();
         let kept_out = was_on && cef::flow_pages_gave_up();
         Self {
             available,
@@ -115,6 +142,7 @@ impl Islands {
             view_pages: ViewPages::default(),
             full_page: None,
             starts: HashMap::new(),
+            chat_commands: Vec::new(),
             popped: HashMap::new(),
             unseen: BTreeSet::new(),
             terminal_osc_states: HashMap::new(),
@@ -124,9 +152,14 @@ impl Islands {
             inbox_ground: Default::default(),
             focused: None,
             last_focused: None,
+            seen_at_rest: None,
+            finishing: Default::default(),
+            by_use: Vec::new(),
             last_chats: HashMap::new(),
+            last_agents: HashMap::new(),
             chat_in_front: None,
             project: None,
+            asked_slot: None,
             keyboard_left_behind: false,
         }
     }
@@ -151,9 +184,13 @@ impl GhostexGpuiApp {
         self.islands.available && !self.is_side_panel_instance()
     }
 
-    /// Islands in the window's saved layout; `null` in a window that never used it.
-    pub(crate) fn islands_saved_json(&self) -> &Value {
-        &self.islands.saved
+    /// Islands in the window's saved layout; `null` in a window that never used it. One that opened
+    /// in them and has no strip to save yet still says so.
+    pub(crate) fn islands_saved_json(&self) -> Value {
+        match &self.islands.saved {
+            Value::Null if self.islands.on => serde_json::json!({ "on": true }),
+            saved => saved.clone(),
+        }
     }
 
     pub(crate) fn set_islands_on(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -218,6 +255,96 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The user picked Classic or Flow on the rail: this window shows it, and new windows open in it.
+    pub(crate) fn choose_window_kind(&mut self, flow: bool, cx: &mut Context<Self>) {
+        self.set_islands_on(flow, cx);
+        if self.islands.on != flow {
+            return;
+        }
+        if !flow {
+            self.remove_gpui_app_toast(WAY_BACK_TOAST, cx);
+        }
+        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+        let settings = settings.object();
+        let mut patch = serde_json::Map::new();
+        if flow::opens_windows(settings) != flow {
+            patch.insert(flow::OPENS_WINDOWS_KEY.to_string(), Value::Bool(flow));
+        }
+        // Classic's icon leaves the rail with Classic, so say once where it went.
+        let classic_off = crate::app::sidebar_rail::rail_item_off(RAIL_CLASSIC_ITEM);
+        let classic_out_of_sight =
+            classic_off || !rail_layout(settings).contains(RAIL_CLASSIC_ITEM);
+        let shown = settings.get(flow::WAY_BACK_SHOWN_KEY) == Some(&Value::Bool(true));
+        if flow && classic_out_of_sight && !shown {
+            patch.insert(flow::WAY_BACK_SHOWN_KEY.to_string(), Value::Bool(true));
+            self.say_where_classic_is(classic_off, cx);
+        }
+        self.save_flow_settings(patch, cx);
+    }
+
+    /// Turns Flow on for this install and shows it in every window: for someone who used Ghostex
+    /// before and says yes to Flow. A new install starts that way by itself
+    /// (packages/settings-catalog/src/flow.rs). Nothing happens on a computer without Flow.
+    pub(crate) fn turn_flow_on_for_install(&mut self, cx: &mut Context<Self>) {
+        let platform = ghostex_settings_catalog::Platform::current();
+        if !ghostex_settings_catalog::built_in_extensions::available_on(ISLANDS, platform) {
+            return;
+        }
+        let mut patch = serde_json::Map::new();
+        flow::turn_on_for_install(&mut patch);
+        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+        flow::keep_classic_in_reach(settings.object(), &mut patch);
+        // Said to them even if another computer of theirs heard it already.
+        patch.insert(flow::WAY_BACK_SHOWN_KEY.to_string(), Value::Bool(false));
+        self.save_flow_settings(patch, cx);
+        let show = |app: &mut Self, cx: &mut Context<Self>| {
+            app.islands_settings_changed(cx);
+            // Gx Air is a window of its own kind, with its own sidebar.
+            if !app.gx_air_on() {
+                app.set_islands_on(true, cx);
+            }
+        };
+        show(self, cx);
+        self.update_other_workspace_windows(cx, show);
+    }
+
+    fn save_flow_settings(
+        &mut self,
+        patch: serde_json::Map<String, Value>,
+        cx: &mut Context<Self>,
+    ) {
+        if patch.is_empty() {
+            return;
+        }
+        self.handle_gpui_app_modal_update_settings_patch_message(
+            &serde_json::json!({ "patch": patch, "source": "rail:windowKind" }),
+            cx,
+        );
+    }
+
+    fn say_where_classic_is(&mut self, off_the_rail: bool, cx: &mut Context<Self>) {
+        let way_back = if off_the_rail {
+            "To go back to Classic, turn off Ghostex Flow in Settings > Flow."
+        } else {
+            "To go back, open the three dots on the rail and pick Classic. If you don't see them, click the rail's arrow first."
+        };
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                id: WAY_BACK_TOAST.to_string(),
+                level: GpuiAppToastLevel::Info,
+                title: ghostex_i18n::tr("You are in Flow").to_string(),
+                description: Some(ghostex_i18n::tr(way_back).to_string()),
+                copy_text: None,
+                action: None,
+                loading: false,
+                persistent: false,
+                duration_ms: WAY_BACK_SHOWN_MS,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
     /// The user asked for today's window for this (a page's menu).
     pub(crate) fn leave_islands_for_todays_window(&mut self, cx: &mut Context<Self>) {
         self.set_islands_on(false, cx);
@@ -260,14 +387,30 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The chat or terminal of the strip used last; one in a popup stays there.
+    fn strips_last_session(&self) -> Option<SessionKey> {
+        let last = self.islands.last_focused?;
+        let session = self.islands.contents.key(last)?;
+        let popped = self.session_popups.containing(session).is_some();
+        (!popped).then(|| session.clone())
+    }
+
     /// Today's window comes back with the session it was left on selected, so what follows the
-    /// selection does not move it to the chat that was focused in the strip.
+    /// selection does not move it to the chat that was focused in the strip. With none open, as for
+    /// someone who started in Flow, it opens the chat the strip was used in last.
     fn return_to_todays_window(&mut self, cx: &mut Context<Self>) {
         let shell = self.classics_open_session();
         let session = shell.and_then(|shell| self.workspace_terminal_session_key(shell));
         if let Some(session) = session {
             self.gx_store_space_stays_for(&session);
             self.gx_store_select_opened_session(&session, cx);
+        } else if let Some(session) = self.strips_last_session() {
+            self.gx_store_space_stays_for(&session);
+            self.gx_store_focus_session_row(
+                &session.to_sidebar_session_id(),
+                crate::app::gx_store::RowFocusOptions::default(),
+                cx,
+            );
         } else if let Some(project) = self.agents_workspace_project_id.clone() {
             self.gx_store_focus_project(&project, cx);
         }
@@ -300,7 +443,8 @@ impl GhostexGpuiApp {
             ..
         } = &mut self.islands;
         let lanes = saved::lanes_from(saved, contents, lanes);
-        let stage = cx.new(|_| IslandsStage::new(lanes));
+        let app = cx.weak_entity();
+        let stage = cx.new(|_| IslandsStage::new(app, lanes));
         cx.subscribe(&stage, |this, _, _: &StageChanged, cx| {
             this.islands_reconcile(cx);
         })
@@ -316,6 +460,11 @@ impl GhostexGpuiApp {
         .detach();
         cx.subscribe(&stage, |this, _, _: &CameToRest, cx| {
             this.flush_asked_of_chats_on_screen(cx);
+            this.islands_see_at_rest(cx);
+            if this.islands.asked_slot.is_some() {
+                // Drawing the strip runs it.
+                cx.notify();
+            }
         })
         .detach();
         cx.subscribe(&stage, |this, _, close: &CloseAsked, cx| {
@@ -334,19 +483,8 @@ impl GhostexGpuiApp {
             this.island_view_asked(asked.clone(), cx);
         })
         .detach();
-        cx.subscribe(&stage, |this, _, _: &NewPaneAsked, cx| {
-            this.islands_open_new_pane(cx);
-        })
-        .detach();
         cx.subscribe(&stage, |this, _, asked: &PopOutAsked, cx| {
             this.islands_pop_out(asked.0, cx);
-        })
-        .detach();
-        cx.subscribe(&stage, |this, _, asked: &ChatMenuAsked, cx| {
-            let asked = asked.clone();
-            this.defer_in_main_window(cx, move |app, window, cx| {
-                app.islands_open_chat_menu(&asked, window, cx);
-            });
         })
         .detach();
         cx.subscribe(&stage, |this, _, taken: &TakenAway, cx| {
@@ -399,18 +537,33 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let notch = self.work_area_card_notch();
-        if let Some(inbox) = self.render_islands_inbox(left, notch, window, cx) {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let (caption, window_buttons) = (
+            self.islands_caption_width(window),
+            self.render_islands_caption(window, cx),
+        );
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let (caption, window_buttons) = (0.0, None::<AnyElement>);
+        if let Some(inbox) = self.render_islands_inbox(left, notch, caption, window, cx) {
             let space = self.render_flow_space_panel_over_islands(window, cx);
             let place = div().relative().size_full();
-            return place.child(inbox).children(space).into_any_element();
+            let place = place.child(inbox).children(window_buttons);
+            return place.children(space).into_any_element();
         }
         let first = self.islands.stage.is_none();
         let stage = self.islands_stage(cx);
+        self.sync_session_details_chats(cx);
+        if self.islands.asked_slot.is_some() && stage.read(cx).at_rest() {
+            cx.defer_in(window, |app, window, cx| {
+                app.run_asked_island_slot(window, cx)
+            });
+        }
         let place = Place {
             left,
             margin: crate::app::helpers::WORK_AREA_FRAME_MARGIN,
             to_come: self.work_area_edge_to_come(left),
             lights: notch.map(|notch| (left + notch.width, notch.height)),
+            caption,
         };
         let open_menu_trigger = self
             .native_sidebar
@@ -453,8 +606,10 @@ impl GhostexGpuiApp {
         div()
             .relative()
             .size_full()
+            .on_drag_move::<SidebarDrag>(cx.listener(Self::row_moved))
             .child(stage.cached(gpui::StyleRefinement::default().size_full()))
             .child(drawn)
+            .children(window_buttons)
             .children(menu)
             .children(space)
             .into_any_element()

@@ -793,7 +793,7 @@ fn fail(
         &mut runtime,
         Some(json!({
             "status": "needsAttention", "trigger": "accountSwitch", "attempt": 0,
-            "reason": format!("{error} The account switch was not confirmed. Check the terminal before retrying."),
+            "reason": format!("{error} The account switch was not confirmed. Check the chat before you try again."),
             "updatedAt": chrono::Utc::now().to_rfc3339()
         })),
         source == SwitchSource::Automatic,

@@ -60,7 +60,7 @@ pub(in crate::connected_computers) fn checking(server_id: &str) -> bool {
 }
 
 pub(in crate::connected_computers) const CHECKING: &str =
-    "This computer just started or woke up and is checking the mesh. Try again in a few seconds.";
+    "This computer just started or woke up and is checking your other computers. Try again in a few seconds.";
 
 pub(in crate::connected_computers) fn usable_link(server_id: &str) -> bool {
     mesh()
@@ -74,18 +74,25 @@ pub(in crate::connected_computers) fn send(
     path: &str,
     body: &[u8],
 ) -> Result<pairs::Reply> {
-    let (pair, me, backup) = {
+    let (pair, me, backup, ways) = {
         let guard = mesh();
-        let state = guard.as_ref().context("This computer isn't in a mesh.")?;
+        let state = guard
+            .as_ref()
+            .context("This computer isn't connected to the others.")?;
         let member = match state.usable(server_id) {
             Ok(member) => member,
             Err(closed) => return pairs::access_off_reply(refusal(closed)),
         };
         let (pair, backup) = state
             .pair_with(&member.id)
-            .context("This computer isn't in a mesh.")?;
+            .context("This computer isn't connected to the others.")?;
         let me = state.saved.joined.as_ref().map(|j| j.me.clone());
-        (pair, me.context("This computer isn't in a mesh.")?, backup)
+        (
+            pair,
+            me.context("This computer isn't connected to the others.")?,
+            backup,
+            state.ways(&member.id, false),
+        )
     };
     pairs::exchange_call(
         pair,
@@ -93,14 +100,15 @@ pub(in crate::connected_computers) fn send(
         path,
         body,
         backup,
-        "Agent access is off on the other computer, or it just woke up and is checking the mesh. Try again in a minute, or open Settings › Devices.",
+        "Agent access is off on the other computer, or it just woke up and is checking your other computers. Try again in a minute, or open Settings › Devices.",
         "That computer did not answer. Check that it is on and online in Settings › Devices.",
+        &ways,
     )
 }
 
 fn refusal(closed: Closed) -> &'static str {
     match closed {
-        Closed::NotInMesh => "That computer isn't in your mesh any more.",
+        Closed::NotInMesh => "That computer isn't one of yours any more.",
         Closed::Unset => "Agent access isn't turned on for both computers in Settings › Devices.",
         Closed::OffHere => "Agent access is off for this computer in Settings › Devices.",
         Closed::OffThere => "Agent access is off for that computer in Settings › Devices.",
@@ -108,7 +116,7 @@ fn refusal(closed: Closed) -> &'static str {
             "Agent access is off for that computer on this one. Check Settings › Devices."
         }
         Closed::Unsure => {
-            "Some computers in your mesh don't look right. Open Settings › Devices and remove the ones you don't know."
+            "Some of your computers don't look right. Open Settings › Devices and remove the ones you don't know."
         }
         Closed::Checking => CHECKING,
     }
@@ -130,6 +138,10 @@ pub(in crate::connected_computers) fn accepts_source(source: IpAddr) -> bool {
         .map(|m| &m.member)
         .chain(mesh.removed().map(|(_, gone)| gone));
     known.any(|m| m.end.address.ip() == source)
+        || guard.as_ref().is_some_and(|state| {
+            let mut doors = state.easy.doors().iter();
+            doors.any(|(_, door)| door.tailscale.is_some_and(|at| at.ip() == source))
+        })
 }
 
 pub(in crate::connected_computers) fn is_mesh_link(id: &Id) -> bool {

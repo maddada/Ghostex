@@ -9,8 +9,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::app::helpers::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
+use crate::prelude::*;
 use crate::{GhostexGpuiApp, shared_settings};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);

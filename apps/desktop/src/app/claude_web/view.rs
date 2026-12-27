@@ -4,7 +4,9 @@
 //! CDXC:Extensions 2026-10-25 DECISION:
 //! User: claude.ai in Ghostex "has to be built in extension", not an external Ghostex extension. The view is listed beside Storybook and the project websites as a built-in view (helpers/titlebar/mode_switcher.rs) and exists only while the Claude switch on Settings > Extensions is on (`claudeWebHidden`, packages/settings-catalog/src/data/official_extensions.rs).
 
-use crate::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::titlebar_mode::*;
+use crate::shared_settings;
 use serde_json::json;
 
 const CLAUDE_WEB_URL: &str = "https://claude.ai/";

@@ -2,7 +2,14 @@
 // move, no logic changes; items made pub(crate) so main.rs and sibling
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::agents_terminal_startup::startup_types::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_surface_lifecycle::*;
+use crate::app::model::workspace::defaults::*;
+use crate::prelude::*;
 
 /// Launch strings reach the terminal process as C strings, where an interior NUL would truncate them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

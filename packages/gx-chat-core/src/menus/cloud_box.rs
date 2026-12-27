@@ -294,6 +294,8 @@ pub fn resolved(state: &ChatState, facts: &Value) -> Value {
 fn money(usd: f64) -> String {
     if usd <= 0.0 {
         "$0".to_string()
+    } else if usd < 0.01 {
+        format!("${usd:.4}")
     } else if usd < 0.1 {
         format!("${usd:.3}")
     } else {
@@ -307,6 +309,66 @@ fn size_detail(size: &Value) -> String {
         Some(rate) => format!("{label} · ≈ {}/h", money(rate)),
         None => label,
     }
+}
+
+/// A service's row in gxserver's price list (`gx-cloud` `prices::price_list`).
+fn price_list(facts: &Value, provider: &str) -> Option<Value> {
+    list(facts, "prices")
+        .into_iter()
+        .find(|prices| text(prices, "provider").as_deref() == Some(provider))
+}
+
+/// The box for builds and tests at `provider`: "8 CPU · 16 GB $0.068/h, or 4 CPU · 8 GB $0.034/h".
+fn heavy_work_prices(facts: &Value, provider: &str) -> Option<String> {
+    let mut sizes: Vec<(u64, String)> = list(&price_list(facts, provider)?, "sizes")
+        .iter()
+        .filter_map(|size| {
+            let rate = size.get("usdPerHour").and_then(Value::as_f64)?;
+            let words = format!("{} {}/h", text(size, "label")?, money(rate));
+            Some((size.get("heavyWork").and_then(Value::as_u64)?, words))
+        })
+        .collect();
+    sizes.sort();
+    let words: Vec<String> = sizes.into_iter().map(|(_, words)| words).collect();
+    (!words.is_empty()).then(|| words.join(", or "))
+}
+
+/// Connecting Agent 37, with its free test, while it isn't.
+fn agent37_rows(facts: &Value) -> Vec<Value> {
+    let connected = connected_providers(facts)
+        .iter()
+        .any(|row| text(row, "id").as_deref() == Some("agent37"));
+    price_list(facts, "agent37")
+        .filter(|_| !connected)
+        .and_then(|prices| text(&prices, "free"))
+        .map(|free| {
+            json!({
+                "label": "Connect Agent 37…",
+                // One line fits here; the rest is in Settings.
+                "description": free.split(": ").next(),
+                "command": settings_command(SETTINGS_PAGE),
+            })
+        })
+        .into_iter()
+        .collect()
+}
+
+/// The day the prices in the menu are from.
+fn prices_day(facts: &Value, provider: &str) -> Option<Value> {
+    let day = plain_day(&text(&price_list(facts, provider)?, "asOf")?)?;
+    Some(json!({ "label": format!("Prices on {day}"), "disabled": true }))
+}
+
+/// "25 Dec 2026" of "2026-12-25".
+fn plain_day(iso: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut parts = iso.split('-');
+    let year = parts.next()?;
+    let month = MONTHS.get(parts.next()?.parse::<usize>().ok()?.checked_sub(1)?)?;
+    let day = parts.next()?.parse::<u8>().ok()?;
+    Some(format!("{day} {month} {year}"))
 }
 
 fn spend_state(facts: &Value) -> (String, Option<String>) {
@@ -390,10 +452,14 @@ fn menu_here(facts: &Value, picked: &Value, on_agentbox: bool) -> Vec<Value> {
         Some(json!({
             "label": text(&row, "label").unwrap_or_else(|| id.clone()),
             "detail": text(&row, "plan").unwrap_or_default(),
+            "description": heavy_work_prices(facts, &id).unwrap_or_default(),
             "checked": id == provider && !on_agentbox,
             "command": { "type": "setDraftCloudBox", "provider": id },
         }))
     }));
+    rows.extend(agent37_rows(facts));
+    rows.extend(prices_day(facts, &provider));
+    rows.push(separator());
     rows.push(json!({
         "label": "The agent stays on this computer",
         "description": "It edits here. Builds and tests run on the box, on a copy of the project without ignored files, .env files or keys.",
@@ -418,7 +484,12 @@ pub fn menu(state: &ChatState, facts: &Value, picked: &Value) -> Vec<Value> {
         rows.push(heading("Cloud Box"));
         rows.push(json!({
             "label": "Connect a provider…",
-            "description": "Boxes run on your own Instabox, Boat or Agent 37 account. Connect one in Settings.",
+            "description": match price_list(facts, "agent37").and_then(|prices| text(&prices, "free")) {
+                Some(free) => format!(
+                    "Boxes run on your own Instabox, Boat or Agent 37 account. Connect one in Settings. Agent 37: {free}"
+                ),
+                None => "Boxes run on your own Instabox, Boat or Agent 37 account. Connect one in Settings.".to_string(),
+            },
             "iconPath": "titlebar/cloud.svg",
             "command": settings_command(SETTINGS_PAGE),
         }));

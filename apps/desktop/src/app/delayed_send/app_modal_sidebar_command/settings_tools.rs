@@ -2,8 +2,14 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::resource_urls_and_drop_actions::*;
+use crate::app::helpers::board_gxserver::os_integration::*;
+use crate::app::helpers::os_cli::cli_settings_actions::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::remote::previous_sessions::*;
 
 impl GhostexGpuiApp {
     pub(super) fn handle_gpui_app_modal_settings_tools_command(

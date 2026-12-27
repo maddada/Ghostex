@@ -5,6 +5,7 @@
 mod allowed_folders;
 pub mod card;
 mod config;
+pub(crate) mod held;
 mod log;
 mod notes;
 mod supervisor;
@@ -19,6 +20,7 @@ pub use config::{
     allowed_folders_now, apply_patch, read_config, update_config, AutopilotConfig, FlaggedRemovals,
     GhCommands, HardLimits, Membership, Scope, SupervisorPick, Tier, ANSWER_WAITS, CHECKUP_MINUTES,
 };
+pub(crate) use log::used_before;
 pub use log::{append as append_log, read_recent as read_log, summary, LogEntry, Outcome};
 pub use notes::{ensure_notes, next_wake_number, notes_dir, write_wake};
 pub use supervisor::{
@@ -129,7 +131,7 @@ pub fn insert_chat_autopilot(frame: &mut Map<String, Value>, project_id: &str, s
 }
 
 /// The line of a thread's waiting card for its card relayed to the coordinator's chat
-/// (coordinators/relay.rs), `{ state, reason?, at?, leave }` as on the thread's own frame, while
+/// (coordinators/relay.rs), `{ state, reason?, at?, goesOnAt?, leave }` as on the thread's own frame, while
 /// Autopilot is on, covers the thread and this computer is online.
 pub fn relayed_card_line(project_id: &str, session_id: &str) -> Option<Value> {
     let config = current();

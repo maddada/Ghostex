@@ -40,7 +40,6 @@
 
 use serde_json::json;
 
-use crate::composer::compact_hint::CODEX_IDLE_CACHE_MS;
 use crate::document::CompactBeforeSendOffer;
 use crate::effect::Effect;
 use crate::event::StorageKey;
@@ -80,7 +79,7 @@ const PI_RESERVE: u64 = 16_384;
 const CLAUDE_FALLBACK_CACHE_MS: i64 = 60 * 60 * 1000;
 
 /// Default idle cache lifetime for other compact-capable agents (30 minutes).
-const OTHER_AGENT_IDLE_CACHE_MS: i64 = CODEX_IDLE_CACHE_MS;
+const OTHER_AGENT_IDLE_CACHE_MS: i64 = 30 * 60 * 1000;
 
 /// The timer that redraws an open chat when its prompt cache expires.
 pub const COMPACT_PROMPT_TIMER: &str = "composer.compactPrompt";

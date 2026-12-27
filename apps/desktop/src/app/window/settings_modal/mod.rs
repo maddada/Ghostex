@@ -9,10 +9,13 @@
 //! serde_json and the shared modal kit, so the `native-modal-demo` binary can include it.
 // The field library and the store API also serve the pages still being ported on this shell.
 #![allow(dead_code)]
+pub(crate) mod air;
 pub(crate) mod catalog;
 pub(crate) mod fields;
 pub(crate) mod model;
+pub(crate) mod off_page;
 pub(crate) mod page;
+pub(crate) mod page_listing;
 pub(crate) mod palette;
 pub(crate) mod rail;
 pub(crate) mod restore;

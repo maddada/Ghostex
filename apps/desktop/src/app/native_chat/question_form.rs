@@ -896,6 +896,7 @@ impl NativeChatView {
                         enabled,
                         answered,
                         stepped: stepped_answer == Some(number),
+                        permission: false,
                         action: json!({"type":"formChoice","form":id,"question":index,"choice":number}),
                     },
                     p,
@@ -1057,7 +1058,7 @@ impl NativeChatView {
         )
     }
 
-    /// "For later" while the form waits, "Back to unanswered" once it is put off
+    /// "For later" while the form waits, "Not for later" once it is put off
     /// (gx-chat-core questions/later.rs, where the user's decision lives).
     fn later_button(
         &self,
@@ -1073,7 +1074,7 @@ impl NativeChatView {
         self.ask_soft_button(
             SharedString::from(format!("question-form-later:{id}")),
             if later {
-                "Back to unanswered"
+                super::page_card::NOT_FOR_LATER
             } else {
                 "For later"
             }

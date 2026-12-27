@@ -39,6 +39,10 @@ pub(crate) enum TailcatLane {
     Public,
     Relay,
     Door,
+    /// The door of the user's own computers (`group.rs`), whether or not phones use Easy Connect.
+    Group,
+    /// The same door on Tailscale's public relays, only while the picked relay doesn't answer.
+    GroupBackup,
 }
 
 impl TailcatLane {
@@ -47,19 +51,21 @@ impl TailcatLane {
             Self::Public => "public",
             Self::Relay => "relay",
             Self::Door => "door",
+            Self::Group => "group",
+            Self::GroupBackup => "groupBackup",
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TailcatServeSpec {
-    lane: TailcatLane,
-    addr_file: PathBuf,
+    pub(super) lane: TailcatLane,
+    pub(super) addr_file: PathBuf,
     /// Sorted. Empty admits any client, which only the door does while a pairing code is shown.
     pub(super) allowed_client_keys: Vec<String>,
-    binary_path: PathBuf,
-    key_file: PathBuf,
-    ports: Vec<u16>,
+    pub(super) binary_path: PathBuf,
+    pub(super) key_file: PathBuf,
+    pub(super) ports: Vec<u16>,
 }
 
 #[derive(Clone, Default)]
@@ -92,6 +98,8 @@ pub(super) struct TailcatRuntimeInner {
     public: TailcatLaneState,
     relay: TailcatLaneState,
     door: TailcatLaneState,
+    group: TailcatLaneState,
+    group_backup: TailcatLaneState,
     binary_version: Option<(PathBuf, Option<String>)>,
     /// While set and in the future, a pairing code is shown or a device waits as Pending: the door
     /// runs open and a key turned away at a helper is let in (`door.rs`).
@@ -118,6 +126,8 @@ impl TailcatRuntimeInner {
             TailcatLane::Public => &mut self.public,
             TailcatLane::Relay => &mut self.relay,
             TailcatLane::Door => &mut self.door,
+            TailcatLane::Group => &mut self.group,
+            TailcatLane::GroupBackup => &mut self.group_backup,
         }
     }
 }
@@ -142,6 +152,12 @@ impl TailcatRuntime {
             inner.logger = Some(logger);
         }
         runtime
+    }
+
+    pub(super) fn one_at_a_time(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.reconciling
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub(crate) fn snapshot(&self) -> TailcatRuntimeSnapshot {
@@ -191,6 +207,16 @@ impl TailcatRuntime {
     /// keys, the allow-list, the ports and the devices let in on a knock stay as they are.
     /// SEE-ALSO: server/src/tailcat/install.rs (`update`).
     pub(crate) fn restart_helpers(&self, paths: &GxserverPaths, reason: &'static str) {
+        {
+            let _one_at_a_time = self.one_at_a_time();
+            for lane in [TailcatLane::Group, TailcatLane::GroupBackup] {
+                let group = self.inner.lock().ok();
+                if let Some(spec) = group.and_then(|mut i| i.lane(lane).spec.clone()) {
+                    self.stop_lane(lane, reason);
+                    self.start(spec, reason);
+                }
+            }
+        }
         let Ok(db) = crate::storage::open_gxserver_database(paths) else {
             return;
         };
@@ -203,10 +229,7 @@ impl TailcatRuntime {
             return;
         }
         {
-            let _one_at_a_time = self
-                .reconciling
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _one_at_a_time = self.one_at_a_time();
             for lane in [TailcatLane::Public, TailcatLane::Relay, TailcatLane::Door] {
                 let running = self
                     .inner
@@ -232,10 +255,7 @@ impl TailcatRuntime {
         if RECONCILE_AFTER_ANSWER.with(|held| held.replace(held.get().map(|_| true)).is_some()) {
             return;
         }
-        let _one_at_a_time = self
-            .reconciling
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _one_at_a_time = self.one_at_a_time();
         if let Ok(mut inner) = self.inner.lock() {
             inner.paths.get_or_insert_with(|| paths.clone());
         }
@@ -446,7 +466,7 @@ impl TailcatRuntime {
         }
     }
 
-    fn reconcile_lane(&self, spec: TailcatServeSpec) {
+    pub(super) fn reconcile_lane(&self, spec: TailcatServeSpec) {
         if self.is_current_spec(&spec) {
             return;
         }
@@ -556,6 +576,8 @@ impl TailcatRuntime {
         if let Ok(mut inner) = self.inner.lock() {
             inner.stopped = true;
         }
+        self.stop_lane(TailcatLane::Group, "gxserverStopping");
+        self.stop_lane(TailcatLane::GroupBackup, "gxserverStopping");
         self.stop_because("gxserverStopping");
     }
 
@@ -600,7 +622,7 @@ impl TailcatRuntime {
         stop_tx.send(reply_tx).ok().map(|()| reply_rx)
     }
 
-    fn stop_lane(&self, lane: TailcatLane, reason: &'static str) {
+    pub(super) fn stop_lane(&self, lane: TailcatLane, reason: &'static str) {
         if let Some(reply_rx) = self.begin_stop_lane(lane, reason) {
             let _ = reply_rx.recv_timeout(STOP_WAIT_TIMEOUT);
         }
@@ -807,7 +829,11 @@ fn supervise(
         let runtime = runtime.clone();
         let last_restart = runtime.relay_restart_clock(lane);
         super::relay_check::RelayCheck::new(
-            spec.key_file.with_file_name("relay-check.private.json"),
+            // Beside the door's own helper, so with a key of its own.
+            spec.key_file.with_file_name(match lane {
+                TailcatLane::GroupBackup => "relay-check-backup.private.json",
+                _ => "relay-check.private.json",
+            }),
             Box::new(move || runtime.lane_token(lane, generation)),
             last_restart,
             link_context.clone(),
@@ -851,7 +877,13 @@ fn supervise(
         super::link_log::record_helper_event(&link_context, "started", start_reason, None);
         runtime.mark_running(lane, generation, true);
         let started_at = Instant::now();
+        let mut sleep = ghostex_paths::sleep_watch::SleepWatch::default();
         let exit_reason = loop {
+            if sleep.slept() {
+                if let Some(check) = &relay_check {
+                    check.computer_woke();
+                }
+            }
             if let Ok(reply) = stop_rx.try_recv() {
                 terminate_process_group(&mut child);
                 let reason = runtime.take_stop_reason(lane);

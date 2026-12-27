@@ -2,8 +2,10 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::catalog_builder::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::agents_hub::sync::*;
 
 impl GhostexGpuiApp {
     pub(super) fn handle_gpui_app_modal_agents_hub_command(

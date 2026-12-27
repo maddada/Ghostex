@@ -14,8 +14,13 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::agents_hub::catalog_skills::*;
+use crate::app::helpers::manage_docs_chat_files::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::prelude::*;
 
 #[derive(Clone)]
 pub(crate) struct GpuiAgentsHubProfileItem {

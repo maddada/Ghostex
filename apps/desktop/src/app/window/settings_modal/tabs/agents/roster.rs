@@ -113,6 +113,7 @@ impl AgentsTab {
     pub(super) fn toggle_expanded(&mut self, agent_id: &str, cx: &mut Context<Self>) {
         if let Some(position) = self.expanded.iter().position(|id| id == agent_id) {
             self.expanded.remove(position);
+            self.more_open.retain(|open| open != agent_id);
             self.cli_unmount(super::cli::CliSlot::Panel, agent_id);
         } else {
             self.expanded.push(agent_id.to_string());
@@ -280,6 +281,7 @@ impl AgentsTab {
             .child(div().flex_1())
             .child(
                 div()
+                    .min_w_0()
                     .text_size(px(12.5))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr(
@@ -390,6 +392,7 @@ impl AgentsTab {
             .aria_label(SharedString::from(format!("{name} options")))
             .aria_expanded(expanded)
             .flex_1()
+            .flex_basis(px(164.0))
             .min_w_0()
             .p(px(8.0))
             .gap(px(12.0))
@@ -480,21 +483,46 @@ impl AgentsTab {
             .px(px(16.0))
             .py(px(6.0))
             .min_h(px(56.0))
-            .gap(px(10.0))
+            .flex_wrap()
+            .gap_x(px(10.0))
             .items_center()
             .hover(move |this| this.bg(hsla(hover)))
             .child(grip)
             .child(main)
+            // Together, so they take a line of their own when the agent's name has no room.
             .child(
                 h_flex()
                     .flex_shrink_0()
+                    .max_w_full()
+                    .ml_auto()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(8.0))
-                    .children(row_status),
-            )
-            .child(switch)
-            .child(chevron);
-        let mut row = v_flex().w_full().child(header);
+                    .justify_end()
+                    .gap(px(10.0))
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .max_w_full()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .children(row_status),
+                    )
+                    .child(switch)
+                    .child(chevron),
+            );
+        // CDXC:Agents 2026-12-27 DECISION:
+        // User, of an open agent's rows (Permission mode, Default model) under its header: "we need to please show somehow that those settings are related to codex". The open agent is one filled block from its name to its last row, and its rows start under its name (`PANEL_INDENT` in panel.rs), so none reads as a setting of the page.
+        let mut row = v_flex()
+            .w_full()
+            .when(expanded, |this| {
+                this.mx(px(-16.0))
+                    .px(px(16.0))
+                    .w_auto()
+                    .bg(hsla(css_fade(p.raised_hover, 0.6)))
+            })
+            .child(header);
         if let Some(step) = self.render_turn_on_step(p, agent, expanded, window, cx) {
             row = row.child(step);
         }

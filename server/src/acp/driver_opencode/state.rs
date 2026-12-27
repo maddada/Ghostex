@@ -200,6 +200,8 @@ pub(super) struct OpenCodeState {
     pub(super) session_info: Value,
     pub(super) messages: Vec<Value>,
     pub(super) live_parts: LiveParts,
+    /// Prompts OpenCode took that its conversation does not show yet (accepted.rs).
+    pub(super) accepted: super::accepted::AcceptedPrompts,
     pub(super) last_mirror_write: Instant,
     pub(super) working: bool,
     pub(super) compacting: bool,
@@ -209,7 +211,6 @@ pub(super) struct OpenCodeState {
     pub(super) last_auth_error: Option<String>,
     pub(super) last_error: Option<(Option<String>, String)>,
     pub(super) fatal_error: Option<String>,
-    pub(super) external_form_url: Option<String>,
     pub(super) approval_level: AcpApprovalLevel,
     /// Keep default with no Mode-menu pick yet: OpenCode's own `permission` config decides what
     /// asks, so Ghostex adds no rules of its own (CDXC:NativeApprovals 2026-11-25 in
@@ -274,6 +275,7 @@ impl OpenCodeState {
             session_info: Value::Null,
             messages: Vec::new(),
             live_parts: LiveParts::default(),
+            accepted: Default::default(),
             last_mirror_write: Instant::now() - Duration::from_secs(10),
             working: false,
             compacting: false,
@@ -283,7 +285,6 @@ impl OpenCodeState {
             last_auth_error: None,
             last_error: None,
             fatal_error: None,
-            external_form_url: None,
             approval_level,
             cli_default: false,
             read_only,
@@ -516,10 +517,10 @@ impl OpenCodeState {
             "transcriptPath": self.transcript_path_string(),
             "childPid": self.child_pid,
             "childExited": self.child_exited,
+            "unrecordedMessages": self.accepted.count(),
             "authError": self.last_auth_error,
             "fatalError": self.fatal_error,
             "lastError": last_error,
-            "externalFormUrl": self.external_form_url,
         })
     }
 }

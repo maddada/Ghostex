@@ -1,12 +1,13 @@
 //! Family f's part of the document: the panels, the working strip, the terminal tail, the subagent
 //! viewer, transcript search, the Save to Markdown sheet, the empty state and the loading stage.
 
+use ghostex_gx_protocol::agent_presets::NEON_HUB_ICON;
 use ghostex_gx_protocol::Tri;
 use serde_json::Value;
 
 use crate::document::{Document, NewSessionWelcome};
 use crate::extras::welcome::{
-    chat_agent_name, empty_state_copy, loading_notice, new_session_welcome_title,
+    chat_agent_name, empty_state_copy, is_neon_hub_chat, loading_notice, new_session_welcome_title,
     shows_new_session_welcome, welcome_agent_icon,
 };
 use crate::extras::{
@@ -41,10 +42,15 @@ pub fn document_with_board(
     into.native_switch = crate::extras::native_switch::project(state);
 
     let (fleet_strip, tasks_panel, _) = panels::project(state, context);
+    let threads = state.session.coordinator_threads.as_deref();
+    let all_threads = extras.panels.threads_all.as_ref().map(|(_, rows)| rows);
+    let now_ms = context.now_millis();
+    let quiet = |threads| crate::extras::row_snooze::quiet_threads(state, threads, now_ms);
+    let (quiet_threads, quiet_all) = (threads.and_then(quiet), all_threads.and_then(quiet));
     let threads_panel = coordinator_threads::project(
-        state.session.coordinator_threads.as_deref(),
+        quiet_threads.as_ref().or(threads),
         extras.panels.threads_step,
-        extras.panels.threads_all.as_ref().map(|(_, rows)| rows),
+        quiet_all.as_ref().or(all_threads),
         &state.transcript_view.session_directory,
     );
 
@@ -113,7 +119,7 @@ pub fn document_with_board(
     }
     // The Needs you pill leads the panel pills while a thread's relayed card waits on the user.
     let approvals = relayed_approvals::project(state, context);
-    if let Some(pill) = relayed_approvals::pill(&approvals) {
+    if let Some(pill) = relayed_approvals::pill(state, &approvals, now_ms) {
         into.chat_pills.insert(0, pill);
     }
     // The Low effort warning comes first of all, right after the renderers' History pill
@@ -235,7 +241,10 @@ pub fn document_with_board(
             } else {
                 new_session_welcome_title(agent_name.as_deref())
             },
-            icon: welcome_agent_icon(state.session.agent.as_deref(), None),
+            icon: welcome_agent_icon(
+                state.session.agent.as_deref(),
+                is_neon_hub_chat(state).then_some(NEON_HUB_ICON),
+            ),
             // The welcome drops its headline once a notice or question card takes the space below
             // it; both cards are family c's, so the flag reads their published state. Ask Ghostex
             // AI's card replaces the headline and the tips, which follow this flag.

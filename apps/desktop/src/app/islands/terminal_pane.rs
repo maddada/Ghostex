@@ -15,8 +15,13 @@ use gpui::{
 use gpui_component::input::InputState;
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_session_state::*;
 use crate::app::render::sleeping_card::{sleeping_card, sleeping_card_layer};
 use crate::app::render::terminal_content_layout::terminal_content_frame;
 use crate::app::render::terminal_placeholders_and_editor_shell::{
@@ -292,9 +297,10 @@ impl Render for TerminalPane {
             .pl(px(ROOM_LEFT))
             .pr(px(ROOM_AROUND))
             .pb(px(ROOM_AROUND))
-            .bg(workspace_terminal_body_color(Some(
-                TerminalSessionPresentationState::Running,
-            )));
+            .bg(workspace_terminal_body_color(Some(match &shows {
+                Shows::Live(_) => TerminalSessionPresentationState::Running,
+                _ => TerminalSessionPresentationState::Mounting,
+            })));
         let body = match shows {
             Shows::Nothing => body.child(frame(inside)),
             Shows::Starting => body

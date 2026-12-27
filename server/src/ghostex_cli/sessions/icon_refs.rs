@@ -1,6 +1,8 @@
 //! Project icons by content ref: `ghostex sessions --json --mobile-summary --icon-refs` and
 //! `iconRefs=1` on the `sessionsList` stream send `discoveredIconRef` in place of
 //! `discoveredIconDataUrl`; `ghostex sessions --json --project-icons <ref,…>` answers the data URLs.
+//! `--chosen-icon-refs` and `chosenIconRefs=1` do the same for the icon a user chose: `iconRef` in
+//! place of `iconDataUrl`.
 
 use serde_json::{json, Map, Value};
 
@@ -35,6 +37,22 @@ pub(crate) fn swap_icons_for_refs(summary: &mut Map<String, Value>) {
     }
 }
 
+/// CDXC:StateSync 2026-12-25 WHY: the icon chosen in Edit Project travelled inline, so a phone got every chosen icon again with the whole list and with each change to any project (28 KB with six chosen icons, 13 to 15 KB of it per photo), and every 5 s when it polls. It is a flag of its own because phones that already send `--icon-refs` read the chosen icon only from `iconDataUrl` and would lose it; they, and older gxservers that ignore this flag, go on as before.
+/// SEE-ALSO: `chosenIconRef` in apps/mobile/app/src/contract/mobileSummary/model.ts.
+pub(crate) fn swap_chosen_icons_for_refs(summary: &mut Map<String, Value>) {
+    let Some(Value::Array(projects)) = summary.get_mut("projects") else {
+        return;
+    };
+    for project in projects.iter_mut().filter_map(Value::as_object_mut) {
+        let Some(icon) = project.remove("iconDataUrl") else {
+            continue;
+        };
+        if let Some(data_url) = icon.as_str().filter(|text| !text.is_empty()) {
+            project.insert("iconRef".to_string(), json!(icon_ref(data_url)));
+        }
+    }
+}
+
 /// Each Space's uploaded logo travels the same way as a project icon: `logoRef` in place of `logo`,
 /// answered by `--project-icons` (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs).
 fn swap_space_logos_for_refs(summary: &mut Map<String, Value>) {
@@ -59,8 +77,9 @@ fn swap_space_logos_for_refs(summary: &mut Map<String, Value>) {
 }
 
 /// `ghostex sessions --json --project-icons <ref,ref,…>`: `{"ok":true,"icons":{ref: dataUrl}}` for
-/// the asked refs that match a project's discovered icon in gxserver's presentation snapshot (where
-/// the summary takes them from); unknown refs are left out.
+/// the asked refs that match a project's discovered icon in gxserver's presentation snapshot or the
+/// icon chosen for it in the project list (where the summary takes them from); unknown refs are left
+/// out.
 pub(super) fn project_icons_command(flags: &Flags) -> CliResult<()> {
     let mut wanted: Vec<String> = Vec::new();
     if let Some(FlagValue::Text(list)) = flags.0.get("projectIcons") {
@@ -109,6 +128,29 @@ pub(super) fn project_icons_command(flags: &Flags) -> CliResult<()> {
             let reference = icon_ref(data_url);
             if wanted.contains(&reference) {
                 icons.insert(reference, json!(data_url));
+            }
+        }
+        if wanted
+            .iter()
+            .any(|reference| !icons.contains_key(reference))
+        {
+            let response = call_gxserver_rpc("/api/listProjects", &json!({ "slim": true }), flags)?;
+            for project in response
+                .get("projects")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let Some(data_url) = project["identityIcon"]["iconDataUrl"]
+                    .as_str()
+                    .filter(|text| !text.is_empty())
+                else {
+                    continue;
+                };
+                let reference = icon_ref(data_url);
+                if wanted.contains(&reference) {
+                    icons.insert(reference, json!(data_url));
+                }
             }
         }
     }

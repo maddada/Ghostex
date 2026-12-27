@@ -666,6 +666,12 @@ pub(crate) fn handle_coordinator_http_with_caller(
         };
         super::coordinator_held_cards::post_released_done_cards(state, db, repository, &coord_key);
     }
+    if matches!(
+        params.get("op").and_then(Value::as_str),
+        Some("snooze" | "unsnooze")
+    ) {
+        crate::notification_feed::broadcast_notification_feed_changed(state);
+    }
     if owner_caller
         && matches!(
             endpoint_path,
@@ -1054,6 +1060,7 @@ fn note_item_answer(
         super::after_approval::Subject {
             reference: reference.trim(),
             title: &title,
+            again: "",
         },
         coordinators::approval_in(&title, said),
     );

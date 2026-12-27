@@ -298,6 +298,7 @@ impl NativeChatView {
                 match result {
                     Ok(handle) => {
                         chat.image_viewer.handle = Some(handle);
+                        cx.notify();
                         let weak = cx.weak_entity();
                         chat.image_viewer.subscription =
                             Some(cx.on_window_closed(move |cx, id| {

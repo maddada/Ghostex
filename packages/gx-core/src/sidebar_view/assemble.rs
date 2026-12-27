@@ -532,15 +532,13 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         {
             continue;
         }
-        // The home group is Main Hub's row: it stays with no loose sessions. So does No project,
-        // which always shows (server/src/no_project/project.rs).
+        if is_empty_no_project(plan, &input) {
+            continue;
+        }
+        // The home group is Main Hub's row: it stays with no loose sessions.
         if hiding_on
             && plan.project.is_some()
             && !home_groups.contains(plan.group_id.as_str())
-            && !plan
-                .project
-                .as_ref()
-                .is_some_and(|project| project.is_no_project)
             && !build.core.is_active
             && !projects_with_sessions.contains(&plan.group_id)
         {
@@ -888,6 +886,29 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
 }
 
 /// `createNativeEmptyState`.
+/// Whether `plan` is the No project section with nothing in it, its session groups' included.
+///
+/// CDXC:Projects 2026-12-27 DECISION:
+/// User: "let's please not show "No Project" session if there's no sessions inside it". The section comes with its first session and goes with its last one, whatever Hide projects without sessions says, and the Show all projects row doesn't count it. New Chat in the sidebar's menu and a new chat's No project pill start one. The phone's list does the same (src/components/sessions/drawerModel.ts). Supersedes Q5283 A (2026-11-27), under which it always showed.
+fn is_empty_no_project(plan: &GroupPlan, input: &AssembleInput<'_>) -> bool {
+    let is_no_project = |plan: &GroupPlan| {
+        plan.project
+            .as_ref()
+            .is_some_and(|project| project.is_no_project)
+    };
+    if plan.kind != GroupKind::Project || !is_no_project(plan) {
+        return false;
+    }
+    !input.plans.iter().any(|other| {
+        (other.group_id == plan.group_id
+            || owner_project_group_id(&other.group_id).as_deref() == Some(plan.group_id.as_str()))
+            && input
+                .builds
+                .get(&other.group_id)
+                .is_some_and(|build| !build.store_rows.is_empty())
+    })
+}
+
 fn empty_state(
     input: &AssembleInput<'_>,
     selection: Option<&SpaceSelection>,

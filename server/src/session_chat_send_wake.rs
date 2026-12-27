@@ -163,7 +163,7 @@ pub(crate) async fn wake_missing_acp_session(
                 .await;
             });
             return Some(starting(
-                "The Native host is restarting; Ghostex delivers the message once it is ready.",
+                "The agent is restarting; Ghostex delivers the message once it is ready.",
             ));
         }
     }
@@ -563,6 +563,26 @@ fn retire_stale_startup_sends(state: &AppState, project_id: &str, session_id: &s
     );
 }
 
+/// What waits in a chat being closed for its next stop is paused, so opening the chat again does
+/// not send it (`pause_waiting_messages`). The messages it holds are marked Not sent instead.
+fn pause_other_waiting(state: &AppState, project_id: &str, session_id: &str) {
+    let paused = open_gxserver_database(&state.paths).is_ok_and(|db| {
+        crate::session_chat_queue_stranded::pause_waiting_messages(&db, project_id, session_id)
+            .unwrap_or_else(|error| {
+                eprintln!(
+                    "Could not pause a closed chat's messages: {}",
+                    error.message
+                );
+                false
+            })
+    });
+    if paused {
+        crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+            state, project_id, session_id,
+        );
+    }
+}
+
 /// Reason stamped on held startup sends retired because the session itself was closed.
 pub(crate) const CLOSED_SESSION_RETIRE_REASON: &str = "The session was closed before its agent took this message, so Ghostex stopped waking it. Send it again if it is still needed.";
 
@@ -600,6 +620,7 @@ pub(crate) fn retire_held_messages_of_closed_session_with_actor(
         .map(|prompt| (prompt.id, prompt.text))
         .collect();
     drop(db);
+    pause_other_waiting(state, project_id, session_id);
     let held: Vec<String> = held_prompts.iter().map(|(id, _)| id.clone()).collect();
     // When a coordinator resolves/closes a finished thread, drop retired held rows and any old
     // `failed` ("Not delivered") rows from its queue table instead of leaving zombie failed rows
@@ -983,11 +1004,14 @@ pub(crate) fn queue_failed_composer_send(
 }
 
 /// The same failed row for a message that has no send call left to answer: it was typed into an
-/// agent that then died and could not be restarted.
+/// agent that then died and could not be restarted, or a Native agent never recorded it.
+/// `sent_at_ms` is when it was sent, which Retry's transcript check starts from.
 pub(crate) fn queue_failed_send(
     state: &AppState,
     target: &SessionChatSendTarget,
     text: &str,
+    image_paths: &[String],
+    sent_at_ms: Option<i64>,
     reason: &str,
 ) -> Result<(), DomainStateError> {
     let mut params = Map::new();
@@ -995,6 +1019,9 @@ pub(crate) fn queue_failed_send(
     params.insert("sessionId".to_string(), json!(target.session_id));
     params.insert("text".to_string(), json!(text));
     params.insert("startupSend".to_string(), json!(true));
+    if !image_paths.is_empty() {
+        params.insert("imagePaths".to_string(), json!(image_paths));
+    }
     let queued = crate::session_chat_queue::handle_session_chat_queue_endpoint(
         &state.paths,
         state.metadata.server_id.as_str(),
@@ -1006,6 +1033,13 @@ pub(crate) fn queue_failed_send(
         .pointer("/prompt/id")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    if let Some(sent_at_ms) = sent_at_ms {
+        crate::session_chat_queue::date_session_chat_queued_prompt(
+            &state.paths,
+            prompt_id,
+            sent_at_ms,
+        )?;
+    }
     crate::session_chat_queue::fail_session_chat_queued_prompt(
         &state.paths,
         &target.project_id,

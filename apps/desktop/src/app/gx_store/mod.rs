@@ -60,6 +60,7 @@ mod attention;
 mod autopilot;
 mod burst;
 mod capture_targets;
+mod chat_follow;
 pub(crate) mod chat_move;
 pub(crate) mod chat_places;
 mod client_document;
@@ -82,6 +83,7 @@ mod diagnostics_project_docs;
 mod diagnostics_remote_last_seen;
 mod diagnostics_runtime_facts;
 mod draft_arrivals;
+mod draft_send_move;
 mod effects;
 mod flow_keys;
 pub(crate) mod flow_lanes;
@@ -120,6 +122,7 @@ mod quick_access_files;
 mod quick_access_search;
 mod records_storage;
 mod remote_clients;
+mod remote_last_contact;
 mod remote_last_seen;
 mod remote_last_seen_prune;
 mod remote_project_docs;
@@ -206,7 +209,7 @@ pub(crate) use added_project::{NewProjectChoice, NewProjectStart, read_new_proje
 pub(crate) use agentbox::{
     AGENTBOX_STATUS_ON_OPEN, cached_agentbox_locations, invalidate_agentbox_status,
 };
-pub(crate) use attention::attention_sound;
+pub(crate) use attention::{AlertSoundKind, attention_sound_choice, play_alert_sound};
 pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
@@ -216,13 +219,16 @@ pub(crate) use computer_icons::{
 };
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
-pub(crate) use inbox::{InboxItemRef, InboxWrite, PageAsk};
+pub(crate) use inbox::{
+    InboxItemRef, InboxSweep, InboxWrite, PageAsk, SnoozeSection, can_read_pings, can_sweep,
+    offered, queued_in,
+};
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };
 pub(crate) use quick_access_search::QUICK_ACCESS_SEARCH_TYPES;
 pub(crate) use remote_clients::enabled_remote_machines;
-#[allow(unused_imports)] // the first callers arrive with the runtime port's family commits
+pub(crate) use remote_last_contact::remote_last_contact_ms;
 pub(crate) use remote_last_seen::remote_last_connected_ms;
 pub(crate) use rpc::{gx_rpc, gx_rpc_with_timeout};
 #[allow(unused_imports)]

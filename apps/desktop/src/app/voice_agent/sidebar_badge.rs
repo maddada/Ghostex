@@ -4,9 +4,9 @@
 
 use gpui::{AnyElement, IntoElement, ParentElement as _, Styled as _, div, rgba};
 
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
-use crate::*;
 
 const ICON_HEADSET: &str = "titlebar/headset.svg";
 /// A little under the coordinator badge's glyph (13.55), as the user asked for a small headset.

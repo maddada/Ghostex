@@ -57,14 +57,15 @@ pub(crate) fn official(platform: Platform) -> Section {
         row("devServers", "Dev servers", "A panel listing development servers running on this computer, opened from the rail's ⋯ menu."),
         row("resources", "Resources", "A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from the rail's ⋯ menu."),
         row("gitActions", "Git actions", "A work area header button for commit, branch, and worktree helpers on the active project."),
+        row("work", "Work", "Work in the ⋯ menu at the top of a chat, which opens the chat's work items beside it."),
         row("quickActions", "Actions", "Saved terminal commands and web pages you start in one click from the Start button, a hotkey, Quick Access or a project row."),
         row("openIn", "Open In", "Open the active project or a session's folder in your editor, terminal or file manager from the Open button and the Open In menus."),
         row("cloudBoxes", "Cloud Boxes", "Give a chat's heavy work, like builds and tests, to a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account. The agent stays on your computer. More providers through agentbox."),
-        row("workspaces", "Workspaces", "Keep each company's projects, Spaces, browser sign-ins, Linear key and Claude account in its own workspace, pick each one's primary tracker, and share a team backend for your team's Slack flow."),
+        row("workspaces", "Workspaces", "Keep each company's projects, Spaces, browser sign-ins, Linear key and Claude and Codex accounts in its own workspace, pick each one's primary tracker, and share a team backend for your team's Slack flow."),
         row("connectors", "Connectors", "Connect Gmail, Slack, Linear and more apps to a workspace so its agents can use them, from the Connectors page and the ghostex connectors commands."),
         row("osIntegration", "Default Apps", "Make Ghostex your default editor, terminal-link handler and script runner, and check how this computer opens its files and links."),
         row("debugging", "Debugging", "The Debugging page in Settings: debug UI controls and the diagnostic logs you turn on while reproducing an issue."),
-        row("extensionsButton", "Extensions", "An entry in the rail's ⋯ menu that lists your installed extensions."),
+        row("extensionsButton", "Installed extensions", "An entry in the rail's ⋯ menu that lists your installed extensions."),
     ];
     // WHY: the hand-written rows above fell behind the descriptor list, so built-in extensions
     // added later (every Experimental switch, Windowless web views among them) were missing from
@@ -81,7 +82,10 @@ pub(crate) fn official(platform: Platform) -> Section {
             let description = crate::help::supplemental_subtitle(key)
                 .or_else(|| entry.get("description").and_then(J::as_str))
                 .unwrap_or("");
-            (!rows.iter().any(|row| row.key == id)).then(|| row(id, title, description))
+            // A switch with a page of its own is a row there.
+            let elsewhere = crate::built_in_extensions::switch_page(id).is_some();
+            (!elsewhere && !rows.iter().any(|row| row.key == id))
+                .then(|| row(id, title, description))
         })
         .collect();
     rows.extend(extra);

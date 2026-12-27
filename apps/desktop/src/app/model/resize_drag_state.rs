@@ -3,7 +3,12 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::sidebar_chrome::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 /*
 CDXC:CommandPane 2026-08-16:

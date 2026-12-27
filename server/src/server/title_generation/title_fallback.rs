@@ -59,6 +59,9 @@ pub(crate) fn schedule_agent_title_fallback(
     let state = state.clone();
     tokio::spawn(async move {
         tokio::time::sleep(delay).await;
+        // An "Ask an agent" chat may be in its project by now.
+        let (project_id, session_id) =
+            crate::no_project::moved_refs::followed_pair(&project_id, &session_id);
         let retry = run_agent_title_fallback(&state, &project_id, &session_id).await;
         if retry {
             // Nothing to name it from yet: the next prompt schedules it again.
@@ -297,13 +300,9 @@ async fn run_agent_title_fallback(state: &AppState, project_id: &str, session_id
     let apply_project_id = project_id.to_string();
     let apply_session_id = session_id.to_string();
     let _ = tokio::task::spawn_blocking(move || {
-        apply_agent_title_fallback_blocking(
-            &apply_state,
-            &apply_project_id,
-            &apply_session_id,
-            is_acp,
-            &title,
-        );
+        let (project_id, session_id) =
+            crate::no_project::moved_refs::followed_pair(&apply_project_id, &apply_session_id);
+        apply_agent_title_fallback_blocking(&apply_state, &project_id, &session_id, is_acp, &title);
     })
     .await;
     false

@@ -1,4 +1,5 @@
 //! The browser's answers to the app-level services the desktop's shared executor files call: toasts, app modals, and the workspace a created or focused session opens in. The desktop performs these with native child windows, CEF pages and its pane workspace; here they are the page's own canvas. Per-concern files; this barrel stays thin.
+mod achievements;
 mod agent_pages;
 mod app_modal_commands;
 mod beads;
@@ -15,6 +16,7 @@ mod git_menu;
 mod header;
 pub(crate) mod header_menu;
 mod host_messages;
+pub(crate) mod hotkeys;
 mod inbox;
 pub(crate) mod kanban;
 mod main_hub_card;
@@ -56,7 +58,7 @@ pub(crate) struct WebHostState {
     /// The links card opened from the chat's links pill: where its bottom left goes, and when a
     /// press outside last closed it (`session_links.rs`).
     pub(crate) links_card_anchor: Option<gpui::Point<gpui::Pixels>>,
-    pub(crate) links_card_closed_at: Option<web_time::Instant>,
+    pub(crate) links_card_closed_at: Option<crate::app::window::menu_press::MenuClosed>,
     /// The sessions being woken for their terminal, so opening one asks once (`web_wake_shown_terminal`).
     pub(crate) waking_terminals: std::collections::HashSet<ghostex_gx_core::SessionKey>,
 }

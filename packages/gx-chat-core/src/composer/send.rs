@@ -953,6 +953,23 @@ fn draw_agent_send(
     }
 }
 
+/// Draws the first message of a new chat that moves into a worktree, in the chat it leaves: the
+/// bubble it waited out its Unsend as, or a new one, in the words the agent will record. Taken back
+/// with [`undo_agent_send`].
+pub(crate) fn draw_moving_message(
+    state: &mut ChatState,
+    context: &ChatContext,
+    text: &str,
+    image_paths: &[String],
+) -> AgentSend {
+    let body = crate::composer::quote_pills::expand_quote_pills(
+        &crate::composer::review_comments::expand_held_pills(text),
+    );
+    let drawn = draw_agent_send(state, context, &body, image_paths);
+    state.core.request_publish();
+    drawn
+}
+
 /// `chat.send`'s gxserver call.
 fn agent_send_rpc(
     request_id: u64,

@@ -214,9 +214,10 @@ impl SharedSidebarSettingsService {
             )
             .into());
         }
-        let value = Value::Object(object.clone());
-        let bytes = serde_json::to_vec_pretty(&value)?;
         let existing = fs::read(&self.path).ok();
+        let mut stored = object.clone();
+        ghostty_themes::leave_out_configured_light_palette(&mut stored, existing.as_deref());
+        let bytes = serde_json::to_vec_pretty(&Value::Object(stored))?;
 
         if existing.as_deref() == Some(bytes.as_slice()) {
             let snapshot = self.apply_observed_settings(object, hash_bytes(&bytes));

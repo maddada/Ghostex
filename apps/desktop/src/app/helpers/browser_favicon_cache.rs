@@ -7,8 +7,9 @@ use std::{
 use gpui::{Image, ImageFormat};
 use sha2::{Digest as _, Sha256};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::browser::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::data_url_image::*;
 
 /// CDXC:Browser 2026-09-21 DECISION:
 /// User: "cache the favicon across app restarts for the browser in the gpui app". One file per page origin under the cache directory, named by a hash of the origin (plus the remote computer for forwarded localhost pages) so no address reaches the disk; shell state still carries no favicon data. Supersedes the 2026-06-22 runtime-only favicon rule. A restored or freshly navigated tab shows the cached icon until the page reports its own.

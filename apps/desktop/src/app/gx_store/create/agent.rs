@@ -192,7 +192,9 @@ impl GhostexGpuiApp {
         };
         let agent_id = agent_id.to_string();
         let group_id = message.get("groupId").and_then(Value::as_str);
-        self.gx_store_remember_agent_pick(&agent_id, group_id, cx);
+        if message.get("standsIn").and_then(Value::as_bool) != Some(true) {
+            self.gx_store_remember_agent_pick(&agent_id, group_id, cx);
+        }
         let account_id = message.get("accountId").and_then(Value::as_str);
         let run_location = message
             .get("runLocation")
@@ -287,13 +289,10 @@ impl GhostexGpuiApp {
         // already verified hooks as installed/notRequired on this computer.
         let local_native_mode = remote.is_none() && {
             let settings = shared_settings::shared_sidebar_settings_snapshot();
-            settings
-                .object()
-                .get("agentSessionMode")
-                .and_then(Value::as_object)
-                .and_then(|modes| modes.get(hook_agent_id))
-                .and_then(Value::as_str)
-                .is_some_and(|mode| mode.eq_ignore_ascii_case("non-cli"))
+            ghostex_settings_catalog::agents_in_terminal::runs_native(
+                settings.object(),
+                hook_agent_id,
+            ) == Some(true)
         };
         if agent_hooks_declined(hook_agent_id)
             || local_native_mode
@@ -684,7 +683,7 @@ impl GhostexGpuiApp {
             return gpui::Task::ready(Ok(()));
         }
         let normalized = agent_id.trim().to_string();
-        if cfg!(target_os = "windows") {
+        if self.gx_store_creates_the_windows_way() {
             self.gx_store_cancel_pending_session(pending.as_ref(), cx);
             let Some(project_id) = project_id.filter(|_| !normalized.is_empty()) else {
                 self.gx_store_create_toast("warning", "Agent unavailable", None, cx);

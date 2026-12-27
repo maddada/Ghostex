@@ -5,8 +5,8 @@
 //! shown until the wire agrees.
 //!
 //! CDXC:SessionStatus 2026-10-27 DECISION:
-//! User: "i wish i could just mark an inline html as "For later" so it isn't bothering me with pink dot or saying "unanswered" but then i can go back to it any time to answer it". A page card and a question form offer "For later" while they wait, and "Back to unanswered" once put off. A For-later question leaves the session's question count (the sidebar's pink dot, `answer requested (n)`), the ? pill's count, ping and the turn-end notification, and is listed under For later in the ? pill's list. Answering it moves it to Answered; gxserver then forgets the mark.
-//! SEE-ALSO: server/src/session_chat_open_questions.rs (the stored list and the count), server/src/session_chat_send/answer_http.rs (`questionForLater`), questions/open_questions.rs (the pill and its list), apps/desktop/src/app/native_chat/page_card.rs and question_form.rs, apps/mobile/app/src/chat/native/transcript/PageCard.tsx and QuestionForm.tsx.
+//! User: "i wish i could just mark an inline html as "For later" so it isn't bothering me with pink dot or saying "unanswered" but then i can go back to it any time to answer it". A page card and a question form offer "For later" while they wait, and "Not for later" once put off (2026-12-27, for "Back to unanswered": a page that asks nothing was never unanswered; on the page card the For later mark itself is that button). A For-later question leaves the session's question count (the sidebar's pink dot, `answer requested (n)`), the ? pill's count, ping and the turn-end notification, and is listed under For later in the ? pill's list. Answering it moves it to Answered; gxserver then forgets the mark.
+//! SEE-ALSO: server/src/session_chat_open_questions.rs (the stored list and the count), server/src/session_chat_send/answer_http.rs (`questionForLater`), questions/open_questions/ (the pill and its list), apps/desktop/src/app/native_chat/page_card.rs and question_form.rs, apps/mobile/app/src/chat/native/transcript/PageCard.tsx and QuestionForm.tsx.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -172,7 +172,7 @@ fn known_pages(state: &ChatState) -> Vec<(String, Option<String>, Option<i64>)> 
 /// cannot read; and when a newer version of the same file replaces a starred page, the star
 /// follows it.
 /// SEE-ALSO: server/src/session_chat_open_questions.rs (`set_starred`, the stored list),
-/// questions/open_questions.rs (the Starred filter), apps/desktop/src/app/native_chat/page_card.rs,
+/// questions/open_questions/ (the Starred filter), apps/desktop/src/app/native_chat/page_card.rs,
 /// apps/desktop/src/app/window/visual_page_modal/more_menu.rs,
 /// apps/mobile/app/src/chat/native/cards/CardMoreMenu.tsx.
 pub fn starred_page_ids(state: &ChatState) -> BTreeSet<String> {
@@ -363,7 +363,7 @@ fn remove_naming(state: &mut ChatState, id: &str, dismissed: Option<String>) -> 
     }]
 }
 
-/// `questionForLater {id, later}`: puts a form or page off For later, or back to unanswered.
+/// `questionForLater {id, later}`: puts a form or page off For later, or takes that back.
 pub fn set(state: &mut ChatState, id: &str, later: bool) -> Vec<Effect> {
     let id = id.trim();
     if id.is_empty() || later_ids(state).contains(id) == later {
@@ -1106,7 +1106,7 @@ mod tests {
         settle(&mut state);
         assert!(state.questions.later.pending.is_empty());
         assert!(later_ids(&state).contains("page-a"));
-        // Back to unanswered.
+        // Not for later.
         set(&mut state, "page-a", false);
         assert!(!later_ids(&state).contains("page-a"));
         assert!(

@@ -15,7 +15,9 @@ use tokio::task::JoinHandle;
 
 use crate::events::EventClientSender;
 use crate::ghostex_cli::args::parse_args;
-use crate::ghostex_cli::sessions::{database_stamp, mobile_summary_value, swap_icons_for_refs};
+use crate::ghostex_cli::sessions::{
+    database_stamp, mobile_summary_value, swap_chosen_icons_for_refs, swap_icons_for_refs,
+};
 use crate::server::AppState;
 use std::sync::Arc;
 
@@ -39,6 +41,8 @@ pub(crate) const READ_MESSAGE: &str = "readSessionsList";
 pub(crate) struct SummaryShape {
     /// `iconRefs=1`: projects carry `discoveredIconRef`.
     pub(crate) icon_refs: bool,
+    /// `chosenIconRefs=1`: and `iconRef` for the icon chosen for them.
+    pub(crate) chosen_icon_refs: bool,
     /// `recentPreview=1`.
     pub(crate) recent_preview: bool,
     /// `flowLanes=1`: the phone's list is set to Ghostex Flow (ghostex_cli/sessions/flow_lanes.rs).
@@ -87,9 +91,10 @@ struct BuiltSummary {
 async fn shared_summary(stamp: &str, shape: SummaryShape) -> Option<(Summary, u64)> {
     // Each wire shape has its own build slot. Patches, sequence numbers and
     // request acknowledgements remain per socket. Rebuild for clock changes too.
-    static SLOTS: std::sync::OnceLock<[tokio::sync::Mutex<Option<BuiltSummary>>; 8]> =
+    static SLOTS: std::sync::OnceLock<[tokio::sync::Mutex<Option<BuiltSummary>>; 16]> =
         std::sync::OnceLock::new();
-    let slot = &SLOTS.get_or_init(Default::default)[4 * usize::from(shape.flow_lanes)
+    let slot = &SLOTS.get_or_init(Default::default)[8 * usize::from(shape.chosen_icon_refs)
+        + 4 * usize::from(shape.flow_lanes)
         + 2 * usize::from(shape.icon_refs)
         + usize::from(shape.recent_preview)];
     let mut held = slot.lock().await;
@@ -119,6 +124,9 @@ async fn build(shape: SummaryShape) -> Option<Map<String, Value>> {
         if shape.icon_refs {
             flags.insert_bool("iconRefs", true);
         }
+        if shape.chosen_icon_refs {
+            flags.insert_bool("chosenIconRefs", true);
+        }
         flags.insert_bool("recentPreview", shape.recent_preview);
         flags.insert_bool("flowLanes", shape.flow_lanes);
         match mobile_summary_value(&flags, false) {
@@ -126,6 +134,9 @@ async fn build(shape: SummaryShape) -> Option<Map<String, Value>> {
                 keep_read_git_fields(&mut map);
                 if shape.icon_refs {
                     swap_icons_for_refs(&mut map);
+                }
+                if shape.chosen_icon_refs {
+                    swap_chosen_icons_for_refs(&mut map);
                 }
                 Some(map)
             }
@@ -162,9 +173,13 @@ fn now_ms() -> u64 {
 async fn cloud_boxes(state: &Arc<AppState>) -> Option<Value> {
     let mut params = Map::new();
     params.insert("action".into(), json!("list"));
-    crate::cloud_boxes::endpoint::dispatch(state.clone(), &params)
-        .await
-        .ok()
+    crate::cloud_boxes::endpoint::dispatch(
+        state.clone(),
+        &params,
+        crate::cloud_boxes::Starter::Agent,
+    )
+    .await
+    .ok()
 }
 
 async fn run(
@@ -201,39 +216,49 @@ async fn run(
             sent.is_none() || stamp != built_stamp || now.saturating_sub(built_at) >= REBUILD_MS;
         let may_push = request_id.is_some() || now.saturating_sub(pushed_at) >= MIN_PUSH_GAP_MS;
         let mut frame: Option<Value> = None;
-        if (due && may_push) || request_id.is_some() {
-            if let Some(boxes) = cloud_boxes(&state).await {
-                if sent_boxes.as_ref() != Some(&boxes) {
-                    let frame = json!({ "type": CLOUD_BOXES_FRAME, "result": boxes.clone() });
-                    if outbound.try_send(frame).is_err() {
-                        return;
-                    }
-                    sent_boxes = Some(boxes);
+        // Side by side, or a phone that just opened the app waits for the boxes before its list is even begun. The
+        // boxes still go first: a phone that gets a list without them asks for them.
+        let (boxes, built) = tokio::join!(
+            async {
+                match (due && may_push) || request_id.is_some() {
+                    true => cloud_boxes(&state).await,
+                    false => None,
                 }
+            },
+            async {
+                match due && may_push {
+                    true => shared_summary(&stamp, shape).await,
+                    false => None,
+                }
+            },
+        );
+        if let Some(boxes) = boxes.filter(|boxes| sent_boxes.as_ref() != Some(boxes)) {
+            let frame = json!({ "type": CLOUD_BOXES_FRAME, "result": boxes.clone() });
+            if outbound.try_send(frame).is_err() {
+                return;
             }
+            sent_boxes = Some(boxes);
         }
-        if due && may_push {
-            if let Some((next, at)) = shared_summary(&stamp, shape).await {
-                built_stamp = stamp;
-                built_at = at;
-                frame = match &sent {
-                    None => Some(summary_frame(seq + 1, &next)),
-                    Some(previous) if Arc::ptr_eq(previous, &next) => None,
-                    Some(previous) => match list_patch(previous, &next) {
-                        PatchOutcome::Unchanged => None,
-                        PatchOutcome::Patch(mut patch) => {
-                            patch.insert("type".into(), json!(PATCH_FRAME));
-                            patch.insert("seq".into(), json!(seq + 1));
-                            Some(Value::Object(patch))
-                        }
-                        PatchOutcome::Whole => Some(summary_frame(seq + 1, &next)),
-                    },
-                };
-                if frame.is_some() {
-                    seq += 1;
-                    pushed_at = now_ms();
-                    sent = Some(next);
-                }
+        if let Some((next, at)) = built {
+            built_stamp = stamp;
+            built_at = at;
+            frame = match &sent {
+                None => Some(summary_frame(seq + 1, &next)),
+                Some(previous) if Arc::ptr_eq(previous, &next) => None,
+                Some(previous) => match list_patch(previous, &next) {
+                    PatchOutcome::Unchanged => None,
+                    PatchOutcome::Patch(mut patch) => {
+                        patch.insert("type".into(), json!(PATCH_FRAME));
+                        patch.insert("seq".into(), json!(seq + 1));
+                        Some(Value::Object(patch))
+                    }
+                    PatchOutcome::Whole => Some(summary_frame(seq + 1, &next)),
+                },
+            };
+            if frame.is_some() {
+                seq += 1;
+                pushed_at = now_ms();
+                sent = Some(next);
             }
         }
         if sent.is_none() {

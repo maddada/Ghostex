@@ -1,6 +1,10 @@
-use super::*;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::sidebar_bridge::project_and_git_payloads::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::remote::sidebar_bridge::request_params::*;
+use crate::app::helpers::remote::sidebar_bridge_writes::*;
+use crate::app::helpers::remote::sidebar_hud::*;
+use crate::app::model::json_helpers::*;
 
 pub(crate) fn gpui_remote_sidebar_response_payload(
     path: &str,

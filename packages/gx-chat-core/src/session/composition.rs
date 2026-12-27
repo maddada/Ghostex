@@ -359,20 +359,24 @@ pub struct TranscriptPartKey {
     pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
 }
 
-/// What Autopilot did in the chat (`transcript/autopilot_runs.rs`), and whether its cards offer
-/// "Turn off for this chat".
+/// What Autopilot did in the chat (`transcript/autopilot_runs.rs`), and the switch on its rows
+/// (`extras/autopilot_switch.rs`).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct AutopilotRunsKey {
     pub actions: Vec<crate::extras::autopilot_card::AutopilotAction>,
-    pub turn_off: bool,
+    pub switch: crate::extras::autopilot_switch::Switch,
 }
 
 impl AutopilotRunsKey {
     fn of(state: &ChatState) -> Self {
         let actions = crate::extras::autopilot_card::actions(state);
         Self {
-            turn_off: !actions.is_empty()
-                && crate::extras::autopilot_card::can_turn_off_here(state),
+            // Only a chat with rows needs building again when the switch flips.
+            switch: if actions.is_empty() {
+                Default::default()
+            } else {
+                crate::extras::autopilot_switch::Switch::of(state)
+            },
             actions,
         }
     }
@@ -505,8 +509,11 @@ fn compose_after(
             && part.key.published_pages == key.published_pages
             && part.key.forked_from == key.forked_from
             && part.key.worktree_ready == key.worktree_ready
-            // The ready line also waits for the first rows.
-            && (key.worktree_ready.is_none() || part.len > 0)
+            // The ready line waits for the user's first message.
+            && (key.worktree_ready.is_none()
+                || previous[..part.len]
+                    .iter()
+                    .any(|row| crate::transcript::turns::opens_turn(row)))
             // An empty head drew no line, which the first rows must bring.
             && (key.forked_from.is_none() || part.len > 0)
             // The line sits by time too, so a new row older than the fork is placed by a full build.
@@ -600,7 +607,7 @@ fn compose_after(
                                 &key.secret_lines,
                             ),
                             &key.autopilot.actions,
-                            key.autopilot.turn_off,
+                            key.autopilot.switch,
                         ),
                         &key.published_pages,
                     ),

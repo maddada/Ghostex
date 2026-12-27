@@ -16,6 +16,7 @@ pub(crate) const CONNECTED_COMPUTER_ENDPOINTS: &[&str] = &[
     super::pairs::ENDPOINT,
     super::mesh::ENDPOINT,
     super::mesh::REQUESTS_ENDPOINT,
+    super::mesh::PHONES_ENDPOINT,
     "/api/registerConnectedComputer",
     "/api/unregisterConnectedComputer",
     "/api/listConnectedComputers",
@@ -41,14 +42,15 @@ pub(crate) fn handle_connected_computers_http(
         }
     };
     // A paired phone's own page, and nobody else's: the handler refuses every other caller.
-    if endpoint_path == super::mesh::REQUESTS_ENDPOINT {
-        let answer = super::mesh::requests(
-            &state.paths,
-            &state.security,
-            &state.metadata.server_id,
-            caller,
-            &params,
-        );
+    if endpoint_path == super::mesh::REQUESTS_ENDPOINT
+        || endpoint_path == super::mesh::PHONES_ENDPOINT
+    {
+        let server_id = &state.metadata.server_id;
+        let answer = if endpoint_path == super::mesh::PHONES_ENDPOINT {
+            super::mesh::phone_page(&state.paths, server_id, caller, &params)
+        } else {
+            super::mesh::requests(&state.paths, &state.security, server_id, caller, &params)
+        };
         return match answer {
             Ok(value) => routed_json(
                 Some(endpoint_path),

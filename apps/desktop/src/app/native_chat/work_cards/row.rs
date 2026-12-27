@@ -44,62 +44,12 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if text(row, "kind") == "collab" {
-            self.board
-                .approval_seen
-                .borrow_mut()
-                .entry(text(row, "key"))
-                .or_insert_with(web_time::Instant::now);
+        if text(row, "kind") == "computer" {
+            return self.computer_row(row, focused, p, cx);
         }
-        if text(row, "kind") == "approval" {
-            self.board
-                .approval_seen
-                .borrow_mut()
-                .entry(text(row, "key"))
-                .or_insert_with(web_time::Instant::now);
-            return self.dock_row_look(
-                row,
-                DockRowLook {
-                    wrap: true,
-                    focused,
-                    quiet,
-                    ..DockRowLook::default()
-                },
-                p,
-                cx,
-            );
-        }
-        // CDXC:Coordinators 2026-12-05 DECISION:
-        // User (Q479): the Needs you row of a thread that waits on an approval or anything else
-        // its card relays answers in the coordinator's chat instead of opening the thread: the
-        // relayed card's own buttons take "Open approval"'s place, as on the Work panel's Needs
-        // you card (coordinator_board/card.rs `board_dock_card`).
-        if text(row, "kind") == "threadWait" {
-            let relayed = Some(text(&row["open"], "sessionId"))
-                .filter(|session| !session.is_empty())
-                .and_then(|session| self.relayed_card_for_thread(&session));
-            if let Some(relayed) = relayed {
-                let buttons = self.board_relay_buttons(
-                    &relayed,
-                    super::coordinator_board::CHIP_SIZE,
-                    true,
-                    p,
-                    cx,
-                );
-                return self.dock_row_look(
-                    row,
-                    DockRowLook {
-                        wrap: true,
-                        focused,
-                        quiet,
-                        buttons: Some(buttons),
-                        ..DockRowLook::default()
-                    },
-                    p,
-                    cx,
-                );
-            }
-        }
+        // Every notice is one plain line that opens its card over the app (`plain_notice`).
+        let plain = Self::plain_notice(row);
+        let row = plain.as_ref().unwrap_or(row);
         self.dock_row_look(
             row,
             DockRowLook {
@@ -110,6 +60,37 @@ impl NativeChatView {
             p,
             cx,
         )
+    }
+
+    /// A notice's row (a secret request, an approval, a pairing, a held message) as the Inbox draws
+    /// it: what is asked, and nothing to answer it with. `None` for every other row.
+    ///
+    /// CDXC:Inbox 2026-12-26 DECISION:
+    /// User: "this kind of notice and ALL kinds of notices should NEVER appear INSIDE the inbox / they should appear as a item in the inbox top of pings / and if i click u show me this floating basically". A click, Enter, the blocked chip and the bell's notice open the floating card (gx-chat-core extras/inbox_catch_up/solo.rs), which has every answer. Supersedes an approval's command and buttons on its row (2026-11-20), a waiting thread's (2026-12-05, Q479) and the secret request's card on top of the pings (2026-12-25).
+    /// SEE-ALSO: packages/gx-chat-core/src/extras/notice_rows.rs.
+    pub(in crate::app::native_chat) fn plain_notice(row: &Value) -> Option<Value> {
+        let title = row["notice"]["title"].as_str()?;
+        let mut plain = row.clone();
+        plain["title"] = json!(title);
+        plain["details"] = json!(true);
+        plain["needs"] = json!(true);
+        for field in [
+            "titleDisplay",
+            "titleRuns",
+            "open",
+            "note",
+            "path",
+            "command",
+            "commandLines",
+            "autopilot",
+            "reply",
+            "error",
+            "preview",
+        ] {
+            plain[field] = Value::Null;
+        }
+        plain["buttons"] = json!([]);
+        Some(plain)
     }
 
     /// A dock row drawn as `look` says: in the dock (one line), or as a Work panel Needs you card
@@ -158,8 +139,7 @@ impl NativeChatView {
         // it asks for in their place (Open or Reply).
         let answers: Vec<Value> = row["buttons"].as_array().cloned().unwrap_or_default();
         // CDXC:Coordinators 2026-11-24 DECISION (ask-details-page, Layout C + "Details"):
-        // Keep the answer buttons visible on the folded row and show a quiet neutral "Details"
-        // button beside them to open the full floating panel. Live pages and forms (`row["open"]`)
+        // Show a quiet neutral "Details" button beside the answer buttons to open the full floating panel. Live pages and forms (`row["open"]`)
         // still use their direct icon action when they have no inline answers.
         //
         // CDXC:Coordinators 2026-11-25 DECISION:
@@ -269,6 +249,16 @@ impl NativeChatView {
             && !answers.is_empty()
             && buttons_width(&widths) > choose_width
             && all_width > beside_room;
+        // Its buttons show while the pointer or the keyboard is on it, or its menu is open; at rest
+        // one word stands in their place (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
+        let in_dock = look.age.is_none();
+        let rest_name = format!("dock:{}{key}", look.scope);
+        let at_rest = in_dock
+            && !look.focused
+            && !busy
+            && !settled
+            && !self.row_pointed_at(&rest_name)
+            && !self.row_menu_open(&key);
         let mut buttons: Vec<AnyElement> = Vec::new();
         buttons.extend(match &action {
             _ if look.buttons.is_some() => look.buttons.into_iter().collect::<Vec<_>>(),
@@ -298,8 +288,11 @@ impl NativeChatView {
         // CDXC:Coordinators 2026-11-20 DECISION:
         // User, of "Title 0/1" in a dock row: the count goes on the right side of the row, not
         // after the title. Supersedes the 2026-11-11 placement after the page's name.
+        if at_rest {
+            buttons.clear();
+        }
         let count = text(row, "count");
-        let mut count = (opens_directly && !count.is_empty()).then(|| {
+        let mut count = (opens_directly && !at_rest && !count.is_empty()).then(|| {
             div()
                 .flex_shrink_0()
                 .whitespace_nowrap()
@@ -308,7 +301,6 @@ impl NativeChatView {
                 .text_color(p.card_muted)
                 .child(count.to_string())
         });
-        let in_dock = look.age.is_none();
         let unread = in_dock && row["unread"] == true;
         let duplicates: Vec<Value> = if in_dock {
             row["duplicates"].as_array().cloned().unwrap_or_default()
@@ -514,6 +506,8 @@ impl NativeChatView {
             trail_buttons = Some(
                 div()
                     .flex_shrink_0()
+                    // No taller than the title's line, so the row keeps its height.
+                    .when(in_dock, |line| line.h(px(PROSE_LINE_HEIGHT * s)))
                     .flex()
                     .items_center()
                     .gap(px(6.0 * s))
@@ -536,6 +530,22 @@ impl NativeChatView {
         // A Work panel card keeps its own age, ⋯ and right-click menu (`look.age`).
         let age_menu = match look.age {
             Some(age) => age,
+            None if at_rest => {
+                let word = if look.quiet {
+                    age.clone()
+                } else {
+                    crate::app::native_chat::rest_word(row, age.clone())
+                };
+                div()
+                    .flex_shrink_0()
+                    .h(px(PROSE_LINE_HEIGHT * s))
+                    .flex()
+                    .items_center()
+                    .whitespace_nowrap()
+                    .text_color(p.muted)
+                    .child(word)
+                    .into_any_element()
+            }
             None => self.row_age_menu(&key, &age, &hover, row, p, cx),
         };
         let right_row = row.clone();
@@ -630,16 +640,20 @@ impl NativeChatView {
                     .bg(pink_dot.opacity(if p.light { 0.10 } else { 0.14 }))
                     .border_l_2()
                     .border_color(pink_dot)
+                    // The line is part of the row, so its text stays where it is.
+                    .pl(px(DOCK_ROW_PAD_X * s) - px(2.0))
             })
             .when(in_dock, |press| {
-                press.on_mouse_down(
-                    gpui::MouseButton::Right,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        let rows = Self::row_menu(&right_row);
-                        this.show_dock_row_menu(rows, event.position, window, cx);
-                    }),
-                )
+                press
+                    .on_hover(Self::point_at_row(rest_name, cx))
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let rows = Self::row_menu(&right_row);
+                            this.show_dock_row_menu(rows, event.position, window, cx);
+                        }),
+                    )
             });
         let dupe_subrows =
             ((dupes_open || dupes_frame.is_some()) && !duplicates.is_empty()).then(|| {
@@ -791,7 +805,11 @@ impl NativeChatView {
     }
 
     /// A dock row's clickable surface: its one line.
-    fn dock_row_press(key: &str, line: gpui::Div, p: &ChatAppearance) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn dock_row_press(
+        key: &str,
+        line: gpui::Div,
+        p: &ChatAppearance,
+    ) -> gpui::Stateful<gpui::Div> {
         let s = p.scale;
         div()
             .id(gpui::SharedString::from(format!("dock-row-head:{key}")))

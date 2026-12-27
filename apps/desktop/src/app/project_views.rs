@@ -501,17 +501,22 @@ impl GhostexGpuiApp {
                             if entry.fingerprint != fingerprint {
                                 return false;
                             }
-                            entry.status = match result {
+                            let status = match result {
                                 Ok(value) => value["status"].clone(),
                                 Err(error) => {
                                     json!({"state":"failed","available":id.as_str() != "storybook" || entry.status["available"].as_bool().unwrap_or(false),"error":error})
                                 }
                             };
+                            // CDXC:Extensions 2026-12-26 WHY: This asks every 2 to 15 seconds for as long as the project is open, and the answer is nearly always the one already shown. Redrawing for each one kept a still window drawing, which takes several processor cores for seconds where there is no graphics card.
+                            let changed = entry.status != status;
+                            entry.status = status;
                             app.ensure_project_workarea_runtime_cef_surfaces_for_current_context(
                                 cx,
                             );
                             app.update_project_workarea_runtime_cef_surface_visibility(cx);
-                            cx.notify();
+                            if changed {
+                                cx.notify();
+                            }
                             true
                         })
                         .unwrap_or(false);

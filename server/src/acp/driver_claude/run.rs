@@ -40,7 +40,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             .filter(|s| !s.is_empty())
         {
             let resumed_size = transcript_path_for_session("claude", resume_id)
-                .and_then(|transcript| super::claude_last_size::last_size(&transcript));
+                .and_then(|transcript| super::claude_last_size::last_size_once(&transcript));
             let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
             state.native_session_id = Some(resume_id.to_string());
             state.resumed_size = resumed_size;
@@ -153,7 +153,8 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "mode",
         "state",
         "switch_to_cli",
-        "rewind"
+        "rewind",
+        "dismiss_notice"
     ]);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -168,6 +169,13 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             s.pending_auth_retry.take()
         };
         if let Some(mut retry_user_msg) = retry_msg {
+            // Claude recorded this message with the failed turn; a second row can't have its name.
+            if let Some(uuid) = retry_user_msg["uuid"].as_str() {
+                let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                s.unrecorded.forget(uuid);
+                drop(s);
+                retry_user_msg["uuid"] = json!(uuid::Uuid::new_v4().to_string());
+            }
             let new_gen = process_gen.fetch_add(1, Ordering::AcqRel) + 1;
             *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
             stop_claude_gracefully(
@@ -237,6 +245,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     } else {
                         println!("[Claude Native] Replayed turn after credential refresh restart.");
                         let _ = std::io::stdout().flush();
+                        unrecorded::resend(&proc.transport, &state, false);
                     }
                 }
                 Err(err) => {
@@ -323,6 +332,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         "\r\n[Claude Native] Agent process restarted and conversation resumed."
                     );
                     let _ = std::io::stdout().flush();
+                    unrecorded::resend(&proc.transport, &state, true);
                     activity.sync();
                     continue;
                 }
@@ -336,6 +346,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             thread::sleep(Duration::from_millis(500));
             continue;
         };
+        let waits_for_record = unrecorded::settle(&state);
         let is_working_now = state.lock().unwrap_or_else(|p| p.into_inner()).working;
         let mut poll_params = json!({
             "action": "poll",
@@ -346,7 +357,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             "version": 1,
             "capabilities": capabilities,
         });
-        if is_working_now {
+        if is_working_now || waits_for_record {
             poll_params["holdMs"] = json!(1500);
         }
         if let Some(secret) = ep.channel_secret.as_deref() {
@@ -453,6 +464,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             state.lock().unwrap_or_else(|p| p.into_inner()).child_exited = true;
                             activity.sync();
                         } else {
+                            unrecorded::resend(&proc.transport, &state, true);
                             activity.sync();
                         }
                         break;
@@ -502,10 +514,16 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             | "no"
                     );
                     let leaving_plan = !is_deny && req.tool_name == "ExitPlanMode";
+                    // Who declined it, by Autopilot's name for why (server/autopilot_answers.rs).
+                    let denied = match params.get("declinedBy").and_then(Value::as_str) {
+                        Some("autopilot") => "Autopilot held this step for the user, who hasn't said no. Go on without it.",
+                        Some("autopilotCouldNotRead") => "Autopilot couldn't read this for certain, so it didn't run. Its message says how to write it instead.",
+                        _ => "User denied permission.",
+                    };
                     let res = if is_deny {
                         proc.transport.control_respond_deny(
                             &req.request_id,
-                            "User denied permission.",
+                            denied,
                             false,
                             req.tool_use_id.as_deref(),
                         )
@@ -537,6 +555,16 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         }
                         Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
                     }
+                }
+                // The note about a tool's declined question is the one Claude's host keeps.
+                "dismiss_notice" => {
+                    let snap = {
+                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        s.declined_elicitation = None;
+                        s.snapshot_json()
+                    };
+                    activity.sync();
+                    ep.ack(id, true, snap, None);
                 }
                 "answer_question" => {
                     let selections = params
@@ -575,31 +603,49 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         ep.ack(id, false, Value::Null, Some("NO_PENDING_QUESTION"));
                         continue;
                     };
-                    let res =
-                        if model_switch_question::is_model_switch_id(req.tool_use_id.as_deref()) {
-                            let picked = model_switch_question::picked(&req.raw_input, &selections);
-                            if picked == model_switch_question::cancelled() {
-                                let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                                s.safety_stop_taken_back = s.working;
-                            }
-                            proc.transport
-                                .control_respond_dialog(&req.request_id, picked)
-                        } else if let Some(updated_input) =
-                            build_ask_user_answers(&req.raw_input, &selections)
-                        {
-                            proc.transport.control_respond_allow(
-                                &req.request_id,
-                                updated_input,
-                                req.tool_use_id.as_deref(),
-                            )
-                        } else {
-                            proc.transport.control_respond_deny(
-                                &req.request_id,
-                                "User dismissed the question.",
-                                false,
-                                req.tool_use_id.as_deref(),
-                            )
-                        };
+                    let asked = req.elicitation.as_ref();
+                    let asked = match asked.map(|asked| asked.answer(&selections)).transpose() {
+                        Ok(answer) => answer,
+                        // The card comes back with what is still needed.
+                        Err(needed) => {
+                            state
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .pending_requests
+                                .push_front(req);
+                            activity.sync();
+                            ep.ack(id, false, Value::Null, Some(&needed));
+                            continue;
+                        }
+                    };
+                    let res = if let Some(answer) = asked {
+                        proc.transport
+                            .control_respond_dialog(&req.request_id, answer)
+                    } else if model_switch_question::is_model_switch_id(req.tool_use_id.as_deref())
+                    {
+                        let picked = model_switch_question::picked(&req.raw_input, &selections);
+                        if picked == model_switch_question::cancelled() {
+                            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                            s.safety_stop_taken_back = s.working;
+                        }
+                        proc.transport
+                            .control_respond_dialog(&req.request_id, picked)
+                    } else if let Some(updated_input) =
+                        build_ask_user_answers(&req.raw_input, &selections)
+                    {
+                        proc.transport.control_respond_allow(
+                            &req.request_id,
+                            updated_input,
+                            req.tool_use_id.as_deref(),
+                        )
+                    } else {
+                        proc.transport.control_respond_deny(
+                            &req.request_id,
+                            "User dismissed the question.",
+                            false,
+                            req.tool_use_id.as_deref(),
+                        )
+                    };
                     match res {
                         Ok(()) => {
                             activity.sync();
@@ -813,6 +859,11 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         if let Some(sid_str) = sid.as_deref() {
                             user_msg["session_id"] = json!(sid_str);
                         }
+                        let uuid = state
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .unrecorded
+                            .sending(&mut user_msg, &text, sid.as_deref());
                         println!("\r\n[Claude Native] Queued mid-turn message...");
                         let _ = std::io::stdout().flush();
                         match proc.transport.write_json(&user_msg) {
@@ -829,11 +880,18 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                                 );
                             }
                             Err(err) => {
+                                state
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .unrecorded
+                                    .forget(&uuid);
                                 ep.ack(id, false, Value::Null, Some(&err));
                             }
                         }
                         continue;
                     }
+                    let mut sent_again = 0;
+                    let mut restarted = false;
                     if is_working && interrupt {
                         let outcome = stop_claude_turn_or_kill(
                             &mut proc,
@@ -866,6 +924,8 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                                 ep.ack(id, false, Value::Null, Some(&err));
                                 continue;
                             }
+                            restarted = true;
+                            sent_again = unrecorded::resend(&proc.transport, &state, false);
                         }
                     }
                     cancel_all_pending_claude(&proc.transport, &state);
@@ -898,10 +958,12 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     if let Some(sid_str) = sid.as_deref() {
                         user_msg["session_id"] = json!(sid_str);
                     }
-                    {
+                    let uuid = {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        let uuid = s.unrecorded.sending(&mut user_msg, &text, sid.as_deref());
                         s.active_turn_user_msg = Some(user_msg.clone());
-                    }
+                        uuid
+                    };
                     // The user's rules can change between turns (a settings file edited).
                     refresh_claude_ask_rules(&proc.transport, &state);
                     activity.sync();
@@ -913,7 +975,13 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             ep.ack(
                                 id,
                                 true,
-                                json!({ "accepted": true, "sessionId": sid }),
+                                json!({
+                                    "accepted": true,
+                                    "sessionId": sid,
+                                    "interruptedTurn": is_working && interrupt,
+                                    "restartedAgent": restarted,
+                                    "sentAgain": sent_again,
+                                }),
                                 None,
                             );
                         }
@@ -921,6 +989,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             {
                                 let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                                 s.working = false;
+                                s.unrecorded.forget(&uuid);
                                 s.last_turn_interrupted = true;
                                 s.turn_interrupt_requested = false;
                             }
@@ -936,6 +1005,11 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .map(str::trim)
                         .filter(|leaf| !leaf.is_empty())
                         .map(str::to_string);
+                    state
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .unrecorded
+                        .clear();
                     match rewind::rewind_claude(
                         &mut proc,
                         spec,

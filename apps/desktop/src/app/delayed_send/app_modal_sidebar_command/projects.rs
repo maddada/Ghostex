@@ -1,7 +1,10 @@
 //! Projects modal and Quick Access rows: recent projects, focusing a session, and running a sidebar Action.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
 
 impl GhostexGpuiApp {
     pub(super) fn handle_gpui_app_modal_projects_command(

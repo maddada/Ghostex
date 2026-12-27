@@ -1,5 +1,5 @@
 //! The line a finished secret request leaves in the chat ("Secret saved: SSH password"): what the
-//! chat keeps once the card above the chat box is gone.
+//! chat keeps once the card is gone.
 //!
 //! CDXC:Secrets 2026-12-22 DECISION:
 //! User: "after i answer or reject call for secret please don't show it as card above the chat box instead show it as line in the chat transcript itself like the one we show for when we change model for example but fitting design/icon". The moment a request ends (saved, declined, withdrawn by its agent, expired, or answered with an earlier save) gxserver records one line for each chat that showed its card, and for a reused answer, which showed none, in the chat that asked. Sent as `secretLines` with every chat frame and read result; the chat core places and words them. A table, not memory, so the line is there after a gxserver restart, a sleep and on every client.
@@ -82,36 +82,27 @@ pub(crate) fn write(db: &Connection, lines: &[ChatSecretLine]) -> rusqlite::Resu
 }
 
 /// The session's lines, oldest first.
-pub(crate) fn read(db: &Connection, project_id: &str, session_id: &str) -> Vec<SecretLine> {
-    let Ok(mut statement) = db.prepare_cached(
+pub(crate) fn read_stored(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> rusqlite::Result<Vec<SecretLine>> {
+    let mut statement = db.prepare_cached(
         "SELECT lineId, label, outcome, atMs FROM session_secret_lines \
          WHERE projectId = ?1 AND sessionId = ?2 ORDER BY atMs DESC, lineId DESC LIMIT ?3",
-    ) else {
-        return Vec::new();
-    };
-    let mut lines: Vec<SecretLine> = statement
+    )?;
+    let mut lines = statement
         .query_map(params![project_id, session_id, KEPT_LINES], |row| {
-            Ok((
-                row.get::<_, String>(2)?,
-                SecretLine {
-                    id: row.get(0)?,
-                    label: row.get(1)?,
-                    outcome: SecretLineOutcome::Unknown,
-                    at_ms: row.get(3)?,
-                },
-            ))
-        })
-        .map(|rows| {
-            rows.filter_map(Result::ok)
-                .map(|(outcome, line)| SecretLine {
-                    outcome: SecretLineOutcome::parse(&outcome),
-                    ..line
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+            Ok(SecretLine {
+                id: row.get(0)?,
+                label: row.get(1)?,
+                outcome: SecretLineOutcome::parse(&row.get::<_, String>(2)?),
+                at_ms: row.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     lines.reverse();
-    lines
+    Ok(lines)
 }
 
 /// Moves a closed session's lines onto the session that restored it.

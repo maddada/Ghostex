@@ -90,6 +90,11 @@ pub(crate) enum QuickAccessIcon {
     Image {
         url: String,
     },
+    /// A project's chosen letter or icon (gx_store/quick_access_data.rs `gx_store_draw_chosen_tiles`).
+    #[serde(skip)]
+    Tile {
+        tile: ghostex_gx_protocol::ProjectIconTile,
+    },
     #[default]
     None,
 }

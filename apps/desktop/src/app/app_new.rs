@@ -26,10 +26,12 @@ use crate::*;
 impl GhostexGpuiApp {
     /// The app for one workspace window: a window reopened from its saved slot, the first of which
     /// runs the app-wide work, or a New Window on a fresh slot, which starts on the project it was
-    /// opened from with no tabs open (app/workspace_windows/).
+    /// opened from with no tabs open (app/workspace_windows/). `side_panel`: it holds one project's
+    /// side panel (app/side_panel_window/), which is never Flow.
     pub(crate) fn new_workspace_window(
         window: &mut Window,
         start: &crate::app::workspace_windows::WorkspaceWindowStart,
+        side_panel: bool,
         cx: &mut App,
     ) -> Result<Entity<Self>> {
         use crate::app::workspace_windows::{WorkspaceWindowStart, workspace_window_state_path};
@@ -92,7 +94,12 @@ impl GhostexGpuiApp {
         };
         let sidebar_visibility_memory =
             GpuiSidebarVisibilityMemory::from_shared_settings(&shared_settings_snapshot);
-        let islands = crate::app::islands::Islands::restored(shell_layout_state.islands.as_ref());
+        let gx_air = crate::app::gx_air::GxAir::restored(&mut shell_layout_state);
+        let islands = crate::app::islands::Islands::restored(
+            shell_layout_state.islands.as_ref(),
+            !side_panel
+                && ghostex_settings_catalog::flow::opens_windows(shared_settings_snapshot.object()),
+        );
         let restored_panes = shell_layout_state
             .view_pane_layouts
             .get(islands.view_pane_layout_kind(shell_layout_state.active_mode));
@@ -141,7 +148,10 @@ impl GhostexGpuiApp {
         let pending_command_gxserver_cleanup =
             shell_layout_state.pending_command_gxserver_cleanup.clone();
         let browser_url = shell_layout_state.browser_tabs.active_address_value();
-        let pending_project_view_restore = shell_layout_state.unsettled_project_view_restore();
+        // Gx Air opens no view of Gx Max's (app/gx_air/).
+        let pending_project_view_restore = shell_layout_state
+            .unsettled_project_view_restore()
+            .filter(|_| !gx_air.on());
         let project_editor_auto_sleep_policy = ProjectEditorAutoSleepPolicySnapshot::read_current();
         let gpui_reduce_motion_enabled = gpui_macos_reduce_motion_enabled();
         // GPUI's own flag is what `cx.reduce_motion()` answers (the panel slides, the composer), and
@@ -300,14 +310,19 @@ impl GhostexGpuiApp {
                 view_panel_maximized: shell_layout_state.view_panel_maximized,
                 view_panel_picker_open: shell_layout_state.view_panel_picker_open,
                 claude_takeover: shell_layout_state.claude_takeover,
+                gx_air,
                 islands,
                 agents_hub_takeover: None,
                 usage_takeover: None,
                 inbox_takeover: None,
                 storage_takeover: None,
                 media_gen_takeover: None,
-                sidebar_rail: Default::default(),
+                achievements_takeover: None,
+                sidebar_rail: crate::app::sidebar_rail::SidebarRailState::restored(
+                    shell_layout_state.sidebar_rail_pinned_open,
+                ),
                 view_picker_scroll: ScrollHandle::new(),
+                view_picker_more_open: false,
                 view_strip_drop_index: None,
                 browser_page_row_drop_index: None,
                 view_strip_layout: shell_layout_state.view_strip_layout,
@@ -385,7 +400,7 @@ impl GhostexGpuiApp {
                 session_chat_composer_empty_reports: HashMap::new(),
                 pending_session_chat_composer_insert: HashMap::new(),
                 pending_session_chat_typed_keys: HashMap::new(),
-                storybook_annotation_bridge: None,
+                storybook_annotation_bridges: Vec::new(),
                 pending_session_terminal_composer_insert: HashMap::new(),
                 pending_session_chat_draft_handoffs: HashSet::new(),
                 session_chat_draft_capture_in_flight: HashSet::new(),
@@ -469,6 +484,7 @@ impl GhostexGpuiApp {
                 workspace_tab_scroll_handles: HashMap::new(),
                 browser_tab_scroll_handles: HashMap::new(),
                 view_tab_scroll_handle: ScrollHandle::new(),
+                tab_strips: Default::default(),
                 code_window_tab_scroll_handle: ScrollHandle::new(),
                 browser_page_tab_scroll_handle: ScrollHandle::new(),
                 browser_page_tab_revealed: None,
@@ -529,6 +545,7 @@ impl GhostexGpuiApp {
                 app_notices: Default::default(),
                 security_upgrade_notice_checked: false,
                 easy_connect_helper_notice: Default::default(),
+                main_card: Default::default(),
                 security_notice_code_shown: false,
                 security_notice_computer_pairing: Vec::new(),
                 agents_terminal_runtime_osc_states: HashMap::new(),
@@ -578,6 +595,7 @@ impl GhostexGpuiApp {
                 native_docs: Default::default(),
                 canvas: Default::default(),
                 native_kanban: Default::default(),
+                row_open: None,
                 session_popups: Default::default(),
                 side_panel_windows: crate::app::side_panel_window::SidePanelWindows::load(),
                 side_panel_instance: None,
@@ -704,10 +722,7 @@ impl GhostexGpuiApp {
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
-                #[cfg(all(
-                    target_os = "macos",
-                    any(debug_assertions, feature = "freeze-detector")
-                ))]
+                #[cfg(all(unix, any(debug_assertions, feature = "freeze-detector")))]
                 crate::app::islands::control::listen(window, cx);
             }
         });

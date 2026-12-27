@@ -1,9 +1,9 @@
 # Asking the user for a secret
 
-Ghostex shows the user a private card above the chat box; what they type goes
-to an owner-only file that your commands can read. In a coordinator worker
-thread, the card also forwards directly onto the coordinator's main chat so the
-user can answer it there without switching threads. The value never appears in
+Ghostex shows the user a private card at the top of the Pings in the chat's
+Inbox; what they type goes to an owner-only file that your commands can read. In
+a coordinator worker thread, the card also shows in the coordinator's Pings, so
+the user can answer it there without switching threads. The value never appears in
 the chat, the transcript or your context, as long as you never print it.
 
 ## Ask
@@ -25,6 +25,12 @@ The command waits for the answer and prints JSON:
 - `{"status":"saved","file":"<path>","keep":"…","next":"…"}`: the value is in
   that file (owner-only). The user picks how long it is kept on the card: no
   expiry (the default), 1 week or 1 month; `keep` and `next` say which.
+- `{"status":"replied","reply":"…","id":"…"}` with exit code 1: the user wrote
+  back instead ("where do I find this?", "use the old one"). Nothing is saved or
+  declined and the card is still open. Act on the reply. If you still need the
+  secret, run the same request again with the same `--label` to go on waiting on
+  that card, and answer their question in `--reason`: the card then shows the new
+  text. If you no longer need it, run `ghostex secret withdraw <id>`.
 - `{"status":"declined"|"timedOut"|"cancelled",…}` with exit code 1: the user
   chose not to, did not answer in time, or the request ended. After
   `declined`, do not ask again unless the user says so.

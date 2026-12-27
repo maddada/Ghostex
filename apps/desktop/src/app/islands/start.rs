@@ -13,11 +13,33 @@ use serde_json::json;
 use super::chats::shell_id;
 use crate::COMMAND_ACTION_STATUS_POLL_INTERVAL;
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::gx_rpc_with_timeout;
+use crate::app::gx_store::{gx_rpc, gx_rpc_with_timeout};
 use crate::app::helpers::*;
 use crate::app::model::*;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A second press of Run in terminal this soon after the first is not meant.
+const PRESSED_TWICE: Duration = Duration::from_secs(2);
+
+/// Answers of a server that turned the request down before it typed anything. `terminalBusy` is
+/// another one, after which the next terminal is tried.
+const TURNED_DOWN: [&str; 6] = [
+    "approvalRequired",
+    "approvalDenied",
+    "ownerApprovalNeeded",
+    "forbidden",
+    "unauthorized",
+    "notFound",
+];
+
+/// A chat's command for a terminal. `submit` presses Enter after it.
+#[derive(Clone, PartialEq)]
+pub(super) struct ChatCommand {
+    chat: SessionKey,
+    command: String,
+    submit: bool,
+}
 
 /// What a terminal runs.
 pub(crate) struct Run {
@@ -284,6 +306,107 @@ impl GhostexGpuiApp {
         if let Some(project) = ProjectKey::parse_workspace_project_id(project_id) {
             self.run_in_strip(project, run, None, None, cx);
         }
+    }
+
+    /// A chat's Run in terminal and Paste in terminal: types the command into a terminal of the
+    /// strip that waits at its prompt, or into a new one in the chat's folder.
+    ///
+    /// CDXC:Islands 2026-12-25 DECISION:
+    /// User (Q148): in Flow, Run in terminal reuses a free terminal of the strip and opens a new one only when there is none, as Classic does with its Commands pane (the 2026-10-24 decision in session_chat/run_in_terminal.rs). Free means that its server sees the shell itself waiting at its prompt (server/src/zmx/shell_prompt.rs), so nothing is typed into a running program. A computer whose server can't tell gets a new terminal.
+    pub(crate) fn islands_run_chat_command(
+        &mut self,
+        chat: SessionKey,
+        cwd: Option<String>,
+        command: String,
+        submit: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let project = chat.project_key();
+        // The second press would find the first one's terminal busy and run it again in another.
+        let pressed = ChatCommand {
+            chat,
+            command: command.clone(),
+            submit,
+        };
+        if self.islands.chat_commands.contains(&pressed) {
+            return;
+        }
+        self.islands.chat_commands.push(pressed.clone());
+        let remote = project.machine.remote_id();
+        let target = remote.map(|machine| self.gpui_remote_gxserver_request_target(machine));
+        // One that is not connected is told so where the terminal would be made.
+        let reachable = !matches!(target, Some(None));
+        let target = target.flatten();
+        let contents = self.strip_terminals(cx);
+        let contents = contents.into_iter().filter(|_| reachable);
+        let contents = contents.filter(|id| !self.islands.contents.is_of_start(*id));
+        let terminals = contents
+            .filter_map(|id| Some((id, self.islands.contents.key(id)?.clone())))
+            .filter(|(_, session)| session.project_key() == project)
+            .collect::<Vec<_>>();
+        cx.spawn(async move |app, cx| {
+            let moment = cx.background_executor().timer(PRESSED_TWICE);
+            let mut taken = false;
+            for (id, session) in terminals {
+                let ids = json!({
+                    "projectId": session.project_id,
+                    "sessionId": session.session_id,
+                });
+                let mut asked = ids.clone();
+                asked["withPrompt"] = json!(true);
+                let read = gx_rpc(target.clone(), "/api/readSessionText", asked).await;
+                if !read.is_ok_and(|read| read["atPrompt"] == json!(true)) {
+                    continue;
+                }
+                // In one step with a last look on the server: it may have become busy since. The
+                // server also drops what stands at the prompt.
+                let mut typed = ids;
+                let enter = if submit { "\r" } else { "" };
+                typed["text"] = json!(format!("{command}{enter}"));
+                typed["atPromptOnly"] = json!(true);
+                let sent = gx_rpc(target.clone(), "/api/sendSessionText", typed).await;
+                let code = sent.as_ref().err().and_then(|error| error.code.as_deref());
+                // Any other error may come after the command was typed, as when the link to another
+                // computer drops, and it must not run a second time.
+                if code == Some("terminalBusy") {
+                    continue;
+                }
+                let turned_down = code.is_some_and(|code| TURNED_DOWN.contains(&code));
+                let _ = app.update(cx, |app, cx| match sent {
+                    Ok(_) => app.islands_go_to(id, cx),
+                    Err(error) if turned_down => app.dispatch_gpui_workspace_action_toast(
+                        "warning",
+                        "Command not sent",
+                        &error.message,
+                        cx,
+                    ),
+                    Err(_) => {
+                        app.islands_go_to(id, cx);
+                        app.dispatch_gpui_workspace_action_toast(
+                            "warning",
+                            "Command may not have arrived",
+                            "Check this terminal before you run it again.",
+                            cx,
+                        );
+                    }
+                });
+                taken = true;
+                break;
+            }
+            if !taken {
+                let made = app.update(cx, |app, cx| {
+                    app.gx_store_create_command_terminal(project, cwd, command, submit, cx)
+                });
+                if let Ok(made) = made {
+                    made.await;
+                }
+            }
+            moment.await;
+            let _ = app.update(cx, |app, _| {
+                app.islands.chat_commands.retain(|sent| *sent != pressed);
+            });
+        })
+        .detach();
     }
 
     fn terminal_did_not_start(&mut self, why: &str, cx: &mut Context<Self>) {

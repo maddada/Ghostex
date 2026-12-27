@@ -46,7 +46,9 @@ pub(super) fn owner_refusal(transport: &Transport) -> Option<String> {
     let check_phrase = if is_pin {
         format!("PIN {words}")
     } else {
-        format!("the words {words}")
+        format!(
+            "{words} (words, because one of the two has an older Ghostex: update it to get a PIN)"
+        )
     };
     let me = this_computer_name();
     let names = approver_places(transport);

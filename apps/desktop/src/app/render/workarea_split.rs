@@ -20,11 +20,15 @@ use gpui_component::h_flex;
 use gpui_component::v_flex;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::element::window_corner_pane::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::project_editor_shell::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::render::agents_workspace_layout::AgentsWorkspaceLayout;
 use crate::app::render::resize_rail::*;
-use crate::*;
 
 impl GhostexGpuiApp {
     /// CDXC:Workarea 2026-09-20 DECISION:

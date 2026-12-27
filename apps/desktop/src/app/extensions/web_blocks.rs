@@ -23,8 +23,13 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::extensions::types::*;
+use crate::app::helpers::chrome_palette::*;
 use crate::app::helpers::web_runtime;
-use crate::*;
+use crate::cef;
+use crate::prelude::*;
 
 /// Which page a block shows: one per block of each extension's surface (and session).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

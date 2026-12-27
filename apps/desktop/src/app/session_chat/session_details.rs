@@ -7,27 +7,28 @@
 //! CDXC:SessionDetails 2026-10-25 DECISION:
 //! User (Q3): the button lives "only in the app header": one button for the window, which in a split opens the panel of the chat last clicked (the focused session's). Whether the panel is open is each chat's own and remembered across restarts (`SessionDetailsChoices`, which supersedes Q6's app-wide switch).
 
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
 use crate::app::native_chat::session_details::{DISMISS_SETTLE, SessionDetailsChoices};
-use crate::*;
+use crate::app::window::menu_press::MenuClosed;
 use serde_json::Value;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-/// A press on the button this soon after a click on the chat closed the floating card is that same
-/// click reaching the button: the card stays closed.
-const REOPEN_GUARD: Duration = Duration::from_millis(350);
-
 /// Each chat's choice and where the header's button was painted.
 pub(crate) struct SessionDetailsSwitch {
     choices: SessionDetailsChoices,
+    /// The same for the Work panel's list, which shares the spot beside the chat.
+    work: SessionDetailsChoices,
     /// The button's bounds in the window's content, which the floating card opens under.
     pub(crate) button_bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
-    /// The header's Work button's bounds, which the Work panel's floating card opens under
-    /// (render/workarea_header/work_button.rs).
+    /// The bounds of the header's ⋯, which has Work in it and which the Work panel's floating card opens under
+    /// (render/workarea_header/header_pins.rs).
     pub(crate) work_button_bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
-    dismissed_at: Option<Instant>,
+    dismissed_at: Option<MenuClosed>,
     /// The chat session that last had focus, which the button keeps following while focus is
     /// somewhere that is not a chat (the sidebar, Files, a terminal, another window).
     last_chat: Cell<Option<TerminalSessionId>>,
@@ -39,13 +40,13 @@ fn switch_path() -> PathBuf {
 
 impl Default for SessionDetailsSwitch {
     fn default() -> Self {
-        let choices = std::fs::read_to_string(switch_path())
+        let saved = std::fs::read_to_string(switch_path())
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .map(|value| SessionDetailsChoices::from_json(&value))
             .unwrap_or_default();
         Self {
-            choices,
+            choices: SessionDetailsChoices::from_json(&saved),
+            work: SessionDetailsChoices::from_json(&saved["work"]),
             button_bounds: Rc::default(),
             work_button_bounds: Rc::default(),
             dismissed_at: None,
@@ -56,7 +57,9 @@ impl Default for SessionDetailsSwitch {
 
 impl SessionDetailsSwitch {
     fn save(&self) {
-        let _ = std::fs::write(switch_path(), self.choices.to_json().to_string());
+        let mut saved = self.choices.to_json();
+        saved["work"] = self.work.to_json();
+        let _ = std::fs::write(switch_path(), saved.to_string());
     }
 }
 
@@ -66,7 +69,12 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:SessionDetails 2026-10-25 DECISION:
     /// User: "when i click away from the chat session it hides the Show session details button. this shouldn't happen please, should keep it for the last focused chat session". Focus moving to the sidebar, Files, a terminal or another window keeps the button on the last focused chat; only another chat taking focus moves it, and it hides only while no chat has had focus (or that chat is gone).
+    /// In Ghostex Flow each pane has a bar of its own, so there it is the focused pane's chat or none.
     pub(crate) fn session_details_target_session(&self) -> Option<TerminalSessionId> {
+        if self.islands_on() {
+            let focused = self.islands_focused_shell_session();
+            return focused.filter(|id| self.island_chat_view_for_shell_session(*id).is_some());
+        }
         let shows_chat = |session_id: &TerminalSessionId| {
             self.agents_chat_mode_sessions.contains(session_id)
                 && self.native_chat_views.contains_key(session_id)
@@ -84,8 +92,7 @@ impl GhostexGpuiApp {
     pub(crate) fn session_details_target_chat(
         &self,
     ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
-        let session_id = self.session_details_target_session()?;
-        self.native_chat_views.get(&session_id).cloned()
+        self.native_chat_view_for_shell_session(self.session_details_target_session()?)
     }
 
     /// The saved name of a chat's choice: its gxserver session, which outlives the app's tab ids.
@@ -97,7 +104,12 @@ impl GhostexGpuiApp {
     /// The button's chat has its panel open.
     pub(crate) fn session_details_target_open(&self) -> bool {
         self.session_details_target_session()
-            .and_then(|session_id| self.session_details_chat_key(session_id))
+            .is_some_and(|session_id| self.session_details_open(session_id))
+    }
+
+    /// `session_id`'s chat has its panel open.
+    pub(crate) fn session_details_open(&self, session_id: TerminalSessionId) -> bool {
+        self.session_details_chat_key(session_id)
             .is_some_and(|key| self.session_details.choices.is_open(&key))
     }
 
@@ -114,7 +126,7 @@ impl GhostexGpuiApp {
             && self
                 .session_details
                 .dismissed_at
-                .is_some_and(|at| at.elapsed() < REOPEN_GUARD)
+                .is_some_and(MenuClosed::by_this_press)
         {
             return;
         }
@@ -130,7 +142,7 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// The header's Work button: the focused chat's Work panel opens or closes, and Session
+    /// The header's Work row: the focused chat's Work panel opens or closes, and Session
     /// details makes way while it opens (one panel at a time beside the chat).
     pub(crate) fn toggle_work_panel(
         &mut self,
@@ -200,7 +212,7 @@ impl GhostexGpuiApp {
             self.session_details.save();
         }
         // One panel at a time beside the chat: the Work panel makes way.
-        if let Some(chat) = self.native_chat_views.get(&session_id).cloned() {
+        if let Some(chat) = self.native_chat_view_for_shell_session(session_id) {
             chat.update(cx, |chat, cx| chat.close_work_panel(cx));
         }
         cx.notify();
@@ -216,7 +228,7 @@ impl GhostexGpuiApp {
         let Some(key) = self.session_details_chat_key(session_id) else {
             return;
         };
-        self.session_details.dismissed_at = Some(Instant::now());
+        self.session_details.dismissed_at = Some(MenuClosed::now());
         self.session_details.choices.dismissed(&key, Instant::now());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -224,7 +236,10 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |this, cx| {
                 let shown = this
                     .session_details_target_session()
-                    .filter(|session_id| this.native_chat_visible_sessions.contains(session_id))
+                    .filter(|session_id| {
+                        this.native_chat_visible_sessions.contains(session_id)
+                            || this.island_chat_on_screen(*session_id)
+                    })
                     .and_then(|session_id| this.session_details_chat_key(session_id));
                 if this
                     .session_details
@@ -239,25 +254,52 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Tells every chat whether its panel is wanted this frame: only the button's chat, and only
-    /// while that chat's panel is open.
+    /// The user may have opened or closed `session_id`'s Work panel: it is left so for the next
+    /// time that chat is made.
+    pub(crate) fn note_work_panel_choice(
+        &mut self,
+        session_id: TerminalSessionId,
+        chat: &gpui::Entity<crate::app::native_chat::state::NativeChatView>,
+        cx: &gpui::App,
+    ) {
+        let chat = chat.read(cx);
+        let open = chat.work_panel_open();
+        if !chat.work_panel_restored() {
+            return;
+        }
+        if let Some(key) = self.session_details_chat_key(session_id)
+            && self.session_details.work.is_open(&key) != open
+        {
+            self.session_details.work.set(&key, open);
+            self.session_details.save();
+        }
+    }
+
+    /// Tells every chat whether its panel is open, and which one the button serves. A chat in a
+    /// popup has no panel but while the button serves it.
     pub(crate) fn sync_session_details_chats(&self, cx: &mut gpui::Context<Self>) {
-        let target = self
-            .session_details_target_open()
-            .then(|| self.session_details_target_chat())
-            .flatten()
-            .map(|chat| chat.entity_id());
         let anchor = self.session_details.button_bounds.clone();
-        // The header's Work button serves the chat its Session details button does.
+        // The header's Work row serves the chat its Session details button does.
         let work_target = self
             .session_details_target_chat()
             .map(|chat| chat.entity_id());
         let work_anchor = self.session_details.work_button_bounds.clone();
-        for chat in self.native_chat_views.values() {
-            let wanted = target == Some(chat.entity_id());
+        let classic = self.native_chat_views.iter().map(|(id, chat)| (*id, chat));
+        for (session_id, chat) in classic.chain(self.island_chat_views_by_shell()) {
             let served = work_target == Some(chat.entity_id());
+            let key = self.session_details_chat_key(session_id);
+            let open = key
+                .as_ref()
+                .is_some_and(|key| self.session_details.choices.is_open(key));
+            let wanted = open && (served || !self.session_popup_shows(session_id));
             chat.update(cx, |chat, cx| {
-                chat.set_session_details_wanted(wanted, Some(anchor.clone()), cx);
+                if let Some(key) = &key
+                    && !chat.work_panel_restored()
+                {
+                    // One panel at a time beside the chat.
+                    chat.restore_work_panel(!open && self.session_details.work.is_open(key));
+                }
+                chat.set_session_details_wanted(wanted, served, Some(anchor.clone()), cx);
                 chat.set_work_header_anchor(served.then(|| work_anchor.clone()));
             });
         }

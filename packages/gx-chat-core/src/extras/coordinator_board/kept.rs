@@ -13,6 +13,9 @@ pub struct BoardInputs {
     /// An ordinary session's own work (`work_source::own_work`), by its stamp.
     pub(super) own_work: Stamped<Option<Value>>,
     pub(super) needs_you: Option<Value>,
+    /// What only the user may allow, and which of it is being answered: the pill's Blocked count.
+    owner_asks: Option<Value>,
+    owner_asks_answering: std::collections::BTreeSet<String>,
     read_ping_keys: Vec<String>,
     /// Panels stamp + only the fields `coordinator_board` reads, so unrelated panel state
     /// (`page_count_requests`, `work_dock_hidden`, `inbox_statuses`, `being_built`, etc.) never
@@ -35,6 +38,7 @@ pub struct BoardInputs {
         std::collections::BTreeSet<String>,
         std::collections::BTreeSet<String>,
     ),
+    inbox_dismiss_all: Option<crate::extras::inbox_dismiss_all::DismissAll>,
     command_runs: std::collections::BTreeMap<String, Value>,
     pub(super) askers: Stamped<Vec<crate::transcript::open_questions::Asker>>,
     pub(super) questions: crate::questions::forms::QuestionsInputs,
@@ -87,6 +91,8 @@ impl BoardInputs {
             threads: state.session.coordinator_threads.clone(),
             own_work: state.session.session_work.clone(),
             needs_you: state.session.needs_you.clone(),
+            owner_asks: state.session.owner_asks.clone(),
+            owner_asks_answering: p.owner_asks_answering.clone(),
             read_ping_keys: state.session.read_ping_keys.clone(),
             panels_stamp: p.stamp(),
             board_card_toggled,
@@ -103,6 +109,7 @@ impl BoardInputs {
             board_focus: p.board_focus.clone(),
             board_focus_group: p.board_focus_group.clone(),
             inbox_pings_read: (p.inbox_pings.read.clone(), p.inbox_pings.unread.clone()),
+            inbox_dismiss_all: p.inbox_dismiss_all.clone(),
             command_runs: p.command_runs.clone(),
             askers: state.transcript_view.askers.clone(),
             questions: crate::questions::forms::QuestionsInputs::of(&state.questions),
@@ -130,6 +137,8 @@ impl BoardInputs {
             threads,
             own_work,
             needs_you,
+            owner_asks,
+            owner_asks_answering,
             read_ping_keys,
             panels_stamp,
             board_card_toggled,
@@ -146,6 +155,7 @@ impl BoardInputs {
             board_focus,
             board_focus_group,
             inbox_pings_read,
+            inbox_dismiss_all,
             command_runs,
             askers,
             questions,
@@ -164,6 +174,7 @@ impl BoardInputs {
             && threads.same_as(&state.session.coordinator_threads)
             && own_work.same_as(&state.session.session_work)
             && *needs_you == state.session.needs_you
+            && *owner_asks == state.session.owner_asks
             && *read_ping_keys == state.session.read_ping_keys
             && askers.same_as(&state.transcript_view.askers)
             && questions.matches(&state.questions)
@@ -184,6 +195,7 @@ impl BoardInputs {
         }
         if *work_snoozed != p.work_snoozed
             || *work_topic_pending != p.work_topic_pending
+            || *owner_asks_answering != p.owner_asks_answering
             || *board_answers != p.board_answers
             || *board_answer_versions != p.board_answer_versions
             || *board_answer_unsent != p.board_answer_unsent
@@ -194,6 +206,7 @@ impl BoardInputs {
             || *board_focus_group != p.board_focus_group
             || inbox_pings_read.0 != p.inbox_pings.read
             || inbox_pings_read.1 != p.inbox_pings.unread
+            || *inbox_dismiss_all != p.inbox_dismiss_all
             || *command_runs != p.command_runs
         {
             return BoardMatch::Changed;

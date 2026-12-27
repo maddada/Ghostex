@@ -3,9 +3,19 @@
 //! component. Moved verbatim out of `app/workarea.rs` on 2026-09-20.
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::source_code_server_port_holder::*;
+use crate::app::helpers::os_cli::source_code_server_spawn::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::source_code_server::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::source_server::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
 use anyhow::Result;
 use futures::StreamExt as _;
 use futures::channel::mpsc;

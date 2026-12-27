@@ -39,16 +39,16 @@ impl GhostexGpuiApp {
             return message;
         };
         for project in projects {
-            let Some(icon) = project
-                .get("projectId")
-                .and_then(serde_json::Value::as_str)
-                .and_then(|project_id| {
-                    ghostex_gx_core::project_sidebar_icon_data_url(machine, project_id)
-                })
-            else {
+            let Some(project_id) = project["projectId"].as_str().map(str::to_string) else {
                 continue;
             };
-            project["iconDataUrl"] = serde_json::Value::String(icon);
+            if let Some(tile) = ghostex_gx_core::project_sidebar_icon_tile(machine, &project_id) {
+                project["iconTile"] = tile.to_icon();
+            }
+            if let Some(icon) = ghostex_gx_core::project_sidebar_icon_data_url(machine, &project_id)
+            {
+                project["iconDataUrl"] = serde_json::Value::String(icon);
+            }
         }
         message
     }

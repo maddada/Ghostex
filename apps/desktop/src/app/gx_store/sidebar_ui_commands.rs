@@ -55,8 +55,10 @@ impl GhostexGpuiApp {
             }),
             "toggleSection" => {
                 let section = command.get("section").and_then(Value::as_str)?;
-                let list = self.gx_store.sidebar_list.model();
-                Some(list.section_toggle(&text("groupId")?, SectionId::from_id(section)?))
+                Some(SidebarUiIntent::ToggleSection {
+                    storage_id: text("groupId")?,
+                    section: SectionId::from_id(section)?,
+                })
             }
             "toggleCoordinator" => Some(SidebarUiIntent::ToggleCoordinatorCollapsed {
                 sidebar_session_id: text("sessionId")?,
@@ -302,6 +304,14 @@ impl GhostexGpuiApp {
                     .flat_map(|section| section.session_ids.iter().cloned())
             })
             .collect()
+    }
+
+    /// The selected rows the list draws, in its order.
+    pub(crate) fn gx_store_selected_sidebar_rows(&self) -> Vec<String> {
+        let selected = &self.gx_store.sidebar_ui.state().selected_session_ids;
+        let mut rows = self.sidebar_rendered_session_ids();
+        rows.retain(|row| selected.iter().any(|id| id == row));
+        rows
     }
 
     fn sidebar_focused_row_id(&self) -> Option<String> {

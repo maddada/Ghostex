@@ -5,7 +5,8 @@
 //! CDXC:Extensions 2026-10-25 DECISION:
 //! User (2026-10-25): clicking a session in the sidebar while Claude is on turns Claude off and shows the session. Grok Bot works the same way (claude_web/place.rs).
 
-use crate::*;
+use crate::app::core::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// A session click: turns Claude or Grok Bot off so the session shows. Returns whether one was on.

@@ -46,6 +46,9 @@ pub(super) struct Delivery {
     /// The id its sender gave the request, free again once it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change_id: Option<String>,
+    /// Ends the id of its request, so the chat takes a page's second answer too (take_back.rs).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub request: String,
     #[serde(skip)]
     pub delivered: bool,
 }
@@ -71,9 +74,24 @@ impl Delivery {
             held: false,
             change_note: None,
             change_id: None,
+            request: String::new(),
             delivered: false,
         }
     }
+}
+
+/// Whether answers of this page are on their way to the agent, a card's own included.
+pub(super) fn is_sending(record: &Value) -> bool {
+    record["answerDeliveries"].as_object().is_some_and(|jobs| {
+        jobs.iter().any(|(key, job)| {
+            (key == OWNER || super::cards::is_card_job(key)) && job["failure"].is_null()
+        })
+    })
+}
+
+/// Whether the chat may have got the answers of a send that failed with `reason`.
+pub(super) fn may_have_arrived(reason: &str) -> bool {
+    reason.contains("could not confirm")
 }
 
 pub(super) fn log_timing(state: &AppState, event: &str, duration: Duration, details: Value) {
@@ -323,7 +341,7 @@ async fn attempt(
     else {
         return Err("The original chat could not be found.".to_string());
     };
-    let request_id = format!("{REQUEST_PREFIX}{id}-{key}");
+    let request_id = format!("{REQUEST_PREFIX}{id}-{key}{}", job.request);
     // Its chat moved to another computer without the page, as every move did in 14.2.0.
     let moved = {
         let (worker, project, session) = (state.clone(), project.clone(), session.clone());
@@ -478,7 +496,7 @@ async fn send_to_thread(
     job: Delivery,
     target: ThreadTarget,
 ) -> Result<(), String> {
-    let request_id = format!("{REQUEST_PREFIX}{id}-{key}");
+    let request_id = format!("{REQUEST_PREFIX}{id}-{key}{}", job.request);
     let started = Instant::now();
     let plan = if target.is_lead {
         None
@@ -518,6 +536,7 @@ async fn send_to_thread(
     } else {
         summarize_answer_picks(&job.message)
     };
+    let changed = super::take_back::replaced_answers(record).is_some();
     // A page with cards left still waits on the reader.
     let page_open = one_card && !super::questions::answered_in(record);
     let reopened = match plan {
@@ -549,6 +568,8 @@ async fn send_to_thread(
             }
             let answered = if one_card {
                 "sent one part of Live page"
+            } else if changed {
+                "changed their answer on Live page"
             } else {
                 "answered Live page"
             };

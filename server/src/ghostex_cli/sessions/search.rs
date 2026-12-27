@@ -26,6 +26,10 @@ pub fn sessions_search_command(args: &[String]) -> CliResult<()> {
     }
     let mut params = Map::new();
     params.insert("query".to_string(), Value::String(text));
+    params.insert(
+        crate::chat_search::WITH_WORKERS_PARAM.to_string(),
+        Value::Bool(true),
+    );
     if let Some(project_id) = flags.string_value("projectId").map(str::trim) {
         if !project_id.is_empty() {
             params.insert(

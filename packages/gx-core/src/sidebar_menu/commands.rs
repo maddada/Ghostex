@@ -155,15 +155,10 @@ impl MenuCommand {
         Self(json!({ "type": "renameGroup", "groupId": group_id }))
     }
 
-    /// `{ type: 'renameProject', groupId }`: opens the name field on the project's header, which
-    /// saves through gxserver's `/api/renameProject`.
+    /// `{ type: 'renameProject', groupId }`: opens the Edit Project window (its name and icon),
+    /// which saves through gxserver's `/api/renameProject` and `/api/setProjectIcon`.
     pub(crate) fn rename_project(group_id: &str) -> Self {
         Self(json!({ "type": "renameProject", "groupId": group_id }))
-    }
-
-    /// Whether this is the project header's Rename (`rename_project`).
-    pub fn is_rename_project(&self) -> bool {
-        self.0.get("type").and_then(Value::as_str) == Some("renameProject")
     }
 
     pub(crate) fn rename_collection(collection_id: &str) -> Self {
@@ -257,6 +252,26 @@ impl MenuCommand {
             object.insert("agentId".to_string(), Value::String(agent_id.to_string()));
         }
         Self(Value::Object(object))
+    }
+
+    /// The agent a project starts by itself. `standsIn` is on the command when that agent only
+    /// stands in for another (`AgentChoices::stands_in`), so the launch isn't remembered as a pick.
+    pub(crate) fn agent_run_primary(
+        group_id: &str,
+        place: &super::AgentChoicePlace,
+        host: &super::MenuHost,
+    ) -> Self {
+        let agent_id = host
+            .primary_agent_at(place)
+            .map(|agent| agent.agent_id.as_str());
+        let mut command = Self::project_action(group_id, "agent", agent_id);
+        if let (true, Value::Object(object)) = (
+            agent_id.is_some_and(|agent_id| host.agent_choices.stands_in(agent_id, place)),
+            &mut command.0,
+        ) {
+            object.insert("standsIn".to_string(), Value::Bool(true));
+        }
+        command
     }
 
     /// `{ type: 'agentAccounts', groupId, action, agentId? }`.
@@ -638,9 +653,8 @@ pub(crate) mod message {
         json!({ "type": "openExternalUrl", "url": url })
     }
 
-    /// `panel` is one of the `MENU_PANEL_*` ids (navigation.rs).
-    pub(crate) fn open_menu_panel(panel: &str) -> Value {
-        json!({ "type": super::super::navigation::MENU_PANEL_MESSAGE_TYPE, "panel": panel })
+    pub(crate) fn switch_gx_air(on: bool) -> Value {
+        json!({ "type": super::super::navigation::GX_AIR_MESSAGE_TYPE, "on": on })
     }
 
     /// `action` is one of [`crate::APP_LIFECYCLE_ACTIONS`]'s ids.

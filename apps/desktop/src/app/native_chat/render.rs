@@ -144,16 +144,11 @@ impl NativeChatView {
     /// CDXC:Theming 2026-11-25 DECISION:
     /// User, of the ASCII artwork showing through behind the chat's text and tables: "it is looking quite good actually ... do something to improve the visibility of this chat window". The chat keeps the artwork around it and draws its reading column on a panel of the theme's work area colour that fades out at its sides: 70% over a 160-point fade, after "the fede in the middle make it a little reansparent" (82%, then 60%) and "a litttle more fade for the chat".
     pub(super) fn art_reading_panel(&self, p: &ChatAppearance) -> Option<gpui::AnyElement> {
-        const MARGIN: f32 = 40.0;
         const FADE: f32 = 160.0;
-        const STRENGTH: f32 = 0.7;
-        if !crate::app::helpers::window_art_stylised() {
-            return None;
-        }
+        let panel = self.art_reading_column(p);
+        self.art_panel.set(panel);
+        let (column, solid) = panel?;
         let s = p.scale;
-        let pane = self.bounds.get().size.width.as_f32();
-        let column = self.transcript_column_cap(p).min(pane) + 2.0 * MARGIN * s;
-        let solid = crate::app::helpers::workspace_background_color().opacity(STRENGTH);
         let clear = solid.opacity(0.0);
         let fade = |angle: f32| {
             div()
@@ -179,6 +174,15 @@ impl NativeChatView {
                 .child(fade(270.0))
                 .into_any_element(),
         )
+    }
+
+    /// How wide that panel is without its faded sides, and its colour.
+    fn art_reading_column(&self, p: &ChatAppearance) -> Option<(f32, gpui::Hsla)> {
+        const MARGIN: f32 = 40.0;
+        let solid = crate::app::helpers::art_reading_wash()?;
+        let pane = self.bounds.get().size.width.as_f32();
+        let column = self.transcript_column_cap(p).min(pane) + 2.0 * MARGIN * p.scale;
+        Some((column, solid))
     }
 
     /// Decides this frame's `held_text_width`: while a window panel slides
@@ -249,6 +253,26 @@ impl NativeChatView {
             || self.snapshot["forkBranches"]["count"].as_u64().is_some()
     }
 
+    /// CDXC:GxAir 2026-12-26 DECISION:
+    /// User: "main thing is the pills bar above the chat box we'll need to move the stuff there to be in the sidebar instead". The chat and its box are otherwise Gx Max's own.
+    pub(crate) fn set_in_gx_air(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.in_gx_air = on;
+        // The header over the first row is taller in one than in the other.
+        if self.under_workarea_header {
+            self.remeasure_first_row();
+        }
+        cx.notify();
+    }
+
+    /// The header the chat passes under, which is window chrome and does not zoom with it.
+    pub(super) fn header_over_chat(&self) -> f32 {
+        match (self.under_workarea_header, self.in_gx_air) {
+            (false, _) => 0.0,
+            (true, false) => crate::app::consts::WORKAREA_HEADER_HEIGHT,
+            (true, true) => crate::app::consts::GX_AIR_HEADER_HEIGHT,
+        }
+    }
+
     /// True while the transcript shows its first row from its very top, so nothing sits above the
     /// header to fade out.
     /// Set by the app each frame from `agents_column_flows_under_workarea_header`; the first row is
@@ -258,11 +282,15 @@ impl NativeChatView {
             return;
         }
         self.under_workarea_header = under;
+        self.remeasure_first_row();
+        cx.notify();
+    }
+
+    fn remeasure_first_row(&mut self) {
         if self.list.item_count() > 0 {
             self.spliced_height
                 .splice(&self.list, || self.list.splice(0..1, 1));
         }
-        cx.notify();
     }
 
     /// Set by the app each frame from the pane's rails (`render_workspace_leaf`).
@@ -327,6 +355,8 @@ impl Render for NativeChatView {
             self.refresh_minimized_pages(cx);
         }
         self.note_drawn_in(window, cx);
+        self.settle_catch_up_keys(window, cx);
+        self.note_relayed_answers(window, cx);
         if self.maximized_window.is_none() {
             self.ensure_input_in_render(window, cx);
         }
@@ -389,8 +419,14 @@ impl Render for NativeChatView {
         // and window glass, with or without artwork, via paint-time clipping in
         // `TranscriptGlassClip`). That keeps `TranscriptHost`'s bounds, content mask and list
         // position stable while only the box changes.
-        let can_overlay =
-            !covered && !maximized && rows > 0 && self.composer_outer_height.get() > 0.0;
+        //
+        // CDXC:SessionChat 2026-12-27 WHY: overlaid, the rows end where the box began in the frame before. The first rows come together with the box's row of pills and its cards, so they were drawn that much too low, behind the box, and moved up a frame later. In their first frame the box therefore takes its own place under them, laid out with them.
+        let can_overlay = !covered
+            && !maximized
+            && rows > 0
+            && self.rows_drawn
+            && self.composer_outer_height.get() > 0.0;
+        self.rows_drawn = rows > 0 && !covered;
         self.composer_overlay_active = can_overlay;
         crate::app::helpers::indicator_animation::render_indicator_frames_animation_only(
             cx.entity_id(),
@@ -552,6 +588,7 @@ impl Render for NativeChatView {
             .id("native-session-chat")
             .role(gpui::Role::Group)
             .aria_label("Session chat")
+            .child(crate::app::window::menu_press::watch_presses())
             /*
             CDXC:SessionChat 2026-09-28 WHY:
             User: clicking the chat transcript and then typing must send the keys to the chat box (the 2026-09-22 background typing decision in edit_shortcuts.rs). A press on empty transcript space hit nothing focusable, so focus stayed wherever it was and the keys never passed this view's capture listener, which is what hands them to the composer. The view takes focus itself; GPUI gives a press to the innermost focusable element, so the composer, the answer fields and the transcript text keep their own clicks.

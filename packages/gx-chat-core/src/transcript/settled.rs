@@ -44,6 +44,7 @@ use crate::document::TranscriptItem;
 use crate::extras::minimap::minimap_rows;
 use crate::extras::minimap_rail::MinimapMarkerRow;
 use crate::state::{ChatContext, ChatState, TranscriptViewState, EAGER_TAIL_ITEMS};
+use crate::transcript::api_errors::open_failure;
 use crate::transcript::foreign::{is_working, order_cmp, order_key};
 use crate::transcript::line_breaks::AgentLineBreaks;
 use crate::transcript::open_questions::{
@@ -52,8 +53,8 @@ use crate::transcript::open_questions::{
 };
 use crate::transcript::page_answers::{page_answers_in, PageAnswers};
 use crate::transcript::presentation::{
-    build_items, drop_hidden_rows, hide_running_work, item_index, line_breaks, Builder, Projection,
-    ProjectionCache, ProjectionScope,
+    build_items, draw_scope_tries, drop_hidden_rows, hide_running_work, item_index, line_breaks,
+    Builder, Projection, ProjectionCache, ProjectionScope,
 };
 use crate::transcript::question_forms::{form_entries, mark_resent, redone_forms, QuestionForm};
 use crate::transcript::sent_message::{
@@ -70,6 +71,8 @@ use crate::transcript::transcript::{
 #[derive(Clone, Debug, PartialEq)]
 struct SettledKey {
     summary: bool,
+    /// Named in the line of a failed call's tries (`api_error_tries.rs`).
+    agent: String,
     line_breaks: AgentLineBreaks,
     agent_path: String,
     working_directory: Option<String>,
@@ -316,8 +319,10 @@ fn opens_active_stretch(message: &ChatMessage) -> bool {
 }
 
 /// Whether some row of `projection` after its first moves where the running response starts
-/// (`active_response_start_index`): an accepted prompt, or a row that wakes the agent.
-fn restarts_response(projection: &TranscriptProjection) -> bool {
+/// (`active_response_start_index`): an accepted prompt, or a row that wakes the agent. With
+/// `but_retries` the message Ghostex types after a failed call does not count: it stays in the
+/// stretch of the call it follows ([`seams`]).
+fn restarts_response(projection: &TranscriptProjection, but_retries: bool) -> bool {
     use crate::transcript::noise::suppressed_turn_label;
     let rendered = &projection.rendered;
     let mid_response = &projection.mid_response;
@@ -326,7 +331,8 @@ fn restarts_response(projection: &TranscriptProjection) -> bool {
         (row.role == ChatRole::User
             && !row.queued
             && suppressed_turn_label(row).is_none()
-            && !mid_response.contains(&row.id))
+            && !mid_response.contains(&row.id)
+            && !(but_retries && crate::transcript::internal_wake::is_error_retry(row)))
             || crate::transcript::turns::wakes_settled_agent(rendered, at)
     })
 }
@@ -355,6 +361,8 @@ fn seams(rows: &[ChatRow], summary: bool, grouped: bool) -> Vec<usize> {
     // (`turns::mid_response_rows`), so a chunk never ends there.
     let mid_response = crate::transcript::turns::mid_response_rows(rows);
     seams.retain(|at| !mid_response.contains(&rows[*at].id));
+    // Every try of one failure is on one line (`api_error_tries.rs`), so its turns are one chunk.
+    seams.retain(|at| !crate::transcript::internal_wake::is_error_retry(&rows[*at]));
     seams
 }
 
@@ -515,6 +523,7 @@ impl SettledPrefix {
         let view = &state.transcript_view;
         SettledKey {
             summary: view.summary_mode,
+            agent: crate::announcements::agent_display_name(state),
             line_breaks: line_breaks(state),
             agent_path: view.agent_path.clone(),
             working_directory: view.working_directory.clone(),
@@ -648,6 +657,7 @@ impl SettledPrefix {
         let (last_queued, off_cache) = (builder.last_queued, builder.off_cache);
         drop(builder);
         drop_hidden_rows(&mut items, projection);
+        draw_scope_tries(&mut items, projection, scope, context);
         // Before the hide, as the rows after the prefix are read (`build_after`).
         let learned = learn_names(&items);
         hide_running_work(&mut items, scope, projection);
@@ -937,6 +947,7 @@ impl SettledPrefix {
             chunk.active,
             &self.redone,
             self.key.grouped_work && !self.key.summary,
+            open_failure(scope.messages).map(|row| row.id.as_str()),
         );
         if own_redone
             .iter()
@@ -1130,13 +1141,20 @@ impl SettledPrefix {
         }
         // The stretch after the prefix starts at the newest seam; with none (no turn closed yet) the
         // prefix starts empty, and the running turn's rows can still join it.
+        let open = open_failure(composed).map(|row| row.id.as_str());
         let mut cuts = seams(&sorted, summary, grouped);
         let seam = cuts.pop().unwrap_or(0);
         let normalized = normalize_chat_transcript(&sorted[..seam]);
         let redone = redone_forms(&normalized);
         let question = scope.live_side_question.as_deref();
-        let (rest, rest_redone, rest_hides) =
-            project_chat_segment_with(&sorted[seam..], scope.working, &redone, question, grouped);
+        let (rest, rest_redone, rest_hides) = project_chat_segment_with(
+            &sorted[seam..],
+            scope.working,
+            &redone,
+            question,
+            grouped,
+            open,
+        );
         // A stretch that redoes a form, or a side-question card whose row is in the prefix, makes
         // every pass on the prefix fall back (`build_after`), so it is not settled at all.
         let prefix_asks = question.is_some_and(|question| {
@@ -1186,7 +1204,7 @@ impl SettledPrefix {
                 break;
             }
             let (projection, own_redone) =
-                project_chat_segment(&sorted[start..end], false, &settled.redone, grouped);
+                project_chat_segment(&sorted[start..end], false, &settled.redone, grouped, open);
             if own_redone
                 .iter()
                 .any(|redone| !settled.redone.contains(redone))
@@ -1306,6 +1324,7 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
         expanded_quotes: &view.expanded_quotes,
         working: is_working(state),
         summary: view.summary_mode,
+        agent_name: crate::announcements::agent_display_name(state),
         deferred: &view.deferred,
         agent_path: &view.agent_path,
         working_directory: view.working_directory.as_deref(),

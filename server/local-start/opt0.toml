@@ -1,0 +1,8 @@
+# Added to incremental.toml unless the start runs with `--optimized`. Dependencies keep release optimization.
+[profile.release.package.gxserver]
+opt-level = 0
+
+[profile.release.package.gxserver-core]
+opt-level = 0
+# Many small units, so a new function rewrites only its own neighbours: a one-line edit took 59 to 67 s instead of 103 to 116 s on a cloud box.
+codegen-units = 8000

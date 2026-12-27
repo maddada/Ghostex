@@ -3,6 +3,7 @@
 //! browser page. `prepare` readies the page on the CLI side (local images, theme, CSP, the question
 //! kit), `publish` is the authenticated route that stores it, `serve` answers the page itself.
 
+mod answer_changes;
 mod answers;
 mod assets;
 mod autofix;
@@ -22,6 +23,7 @@ mod exported;
 mod file_page;
 mod fit;
 mod forward;
+mod gone;
 mod guards;
 mod guest;
 mod images;
@@ -34,21 +36,27 @@ mod mentions;
 pub(crate) mod moved;
 mod names;
 mod notice;
+mod outside_carry;
 mod over;
 mod pick_markdown;
+mod picture_maker;
 mod prepare;
 mod publish;
 mod question_numbers;
 mod questions;
 mod retire;
 mod scroll;
+mod section_numbers;
 mod serve;
 mod serve_lane;
 mod shared;
 mod size_report;
 mod source;
+pub(crate) mod space;
 mod status_page;
 mod store;
+mod take_back;
+mod taken;
 mod theme;
 mod thread_answers;
 mod thumbnail;
@@ -56,6 +64,7 @@ mod user_actions;
 mod version;
 mod videos;
 
+pub(crate) use answers::has_real_answers;
 pub(crate) use answers::{
     deliver_message as deliver_chat_message, is_answers_route, mark_flow_page_seen,
     submit_from as submit_answers_from, submit_http as submit_answers_http, submit_outside_answers,
@@ -90,6 +99,9 @@ pub(crate) use forward::{
     read_forwarded_thread_pages, stored_page, with_forward_slashes_if_windows_path, ForwardPage,
     READ_VISUAL_PAGE_ENDPOINT,
 };
+pub(crate) use gone::{
+    has_note as has_gone_note, lines as gone_lines, note_earlier as note_earlier_gone_pages,
+};
 pub(crate) use guards::{
     generic_title_refusal, internal_id_title_refusal, page_look_refusal, question_placement_refusal,
 };
@@ -112,8 +124,8 @@ pub(crate) use over::{
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
-    handle_publish_visual_page_http, note_pictures_of_unread_pages, publish_page,
-    publish_system_page, published_page_metadata, published_page_summary,
+    another_sessions_page_waits, handle_publish_visual_page_http, note_pictures_of_unread_pages,
+    publish_page, publish_system_page, published_page_metadata, published_page_summary,
     read_published_page_summary, rewrite_stored_page_tags, visual_block_for_published_page,
     PublishedPageSummary, PublishedPageSummaryRead, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES,
     PUBLISH_VISUAL_PAGE_ENDPOINT,
@@ -123,12 +135,15 @@ pub(crate) use questions::{
     page_answered, page_overview, page_question_counts, page_questions, page_title,
     stored_page_tags, written_questions, PageQuestion,
 };
+#[cfg(test)]
+pub(crate) use retire::forget_retired;
 pub use retire::RETIRE_VISUAL_PAGES_ENDPOINT;
 pub(crate) use retire::{
     handle_retire_visual_pages_http, is_page_retired, page_id_of, read_retired_page_ids,
-    retire_pages, take_back_retired_pages,
+    retire_pages, retired_page_ids, take_back_retired_pages,
 };
 pub(crate) use scroll::{handle as page_scroll, is_scroll_route};
+pub(crate) use section_numbers::{section_numbers, SectionNumber};
 pub(crate) use serve::{serve, PAGE_SCRIPT_QUERY, VISUAL_PAGE_ROUTE_PREFIX};
 pub(crate) use shared::{shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY};
 pub(crate) use size_report::size_report;
@@ -138,12 +153,17 @@ pub(crate) use source::{
     REFRESH_VISUAL_PAGE_ENDPOINT,
 };
 pub use status_page::{inline_markdown, render_status_page, StatusPage};
+pub(crate) use store::each_page_record;
 pub(crate) use store::{
     is_page_gone, note_page_owners_moved, note_page_purpose, page_answered_at_ms,
     page_exists as page_is_stored, page_from_thread, page_purpose, page_records_generation,
     page_session_ref, page_source_path, prune_old_pages, read_import_page_record,
     repoint_page_session, same_page_content, source_key_of, ImportPageRecord,
     VISUAL_PAGE_MAX_BYTES,
+};
+pub(crate) use take_back::{
+    handle_http as handle_take_back_visual_page_answers_http, taken_back_pages,
+    TAKE_BACK_ENDPOINT as TAKE_BACK_VISUAL_PAGE_ANSWERS_ENDPOINT,
 };
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,

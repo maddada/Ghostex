@@ -22,9 +22,16 @@ use serde_json::Value;
 use crate::app::claude_cloud_page::{
     claude_account_browser_profile, claude_cloud_page_notice, note_claude_account_signin,
 };
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::browser_profiles::*;
+use crate::prelude::*;
+use crate::support_logs;
 
 /// How often the embedded pages are asked whether they are signed in, and as whom.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(2);
@@ -274,18 +281,11 @@ impl GhostexGpuiApp {
         if SWEEP_STARTED.with(|started| started.replace(true)) {
             return;
         }
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(SWEEP_INTERVAL).await;
-                if this
-                    .update(cx, |this, cx| this.sweep_claude_cloud_chat_pages(cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+        crate::app::web_page_sleep::start_sweep_timer(
+            cx,
+            SWEEP_INTERVAL,
+            Self::sweep_claude_cloud_chat_pages,
+        );
     }
 
     /// Asks each embedded page whether it is signed in and as whom, and puts the account's notice

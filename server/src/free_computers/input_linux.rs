@@ -450,8 +450,78 @@ fn sound() -> Sound {
         playing: !running("sinks").is_empty(),
         microphone: running("sources")
             .iter()
-            .any(|line| !line.contains(".monitor")),
+            .any(|line| !line.contains(".monitor"))
+            && !ghostex_listens(),
     }
+}
+
+/// Whether Ghostex is the only program with a microphone open, and plays nothing: Hey Ghostex
+/// waiting for its name (see `only_ghostex_listens` in input_macos.rs).
+fn ghostex_listens() -> bool {
+    let list = |kind: &str| -> Option<Vec<serde_json::Value>> {
+        let output = std::process::Command::new("pactl")
+            .args(["--format=json", "list", kind])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        serde_json::from_slice(&output.stdout).ok()
+    };
+    let (Some(sources), Some(clients), Some(listening), Some(playing)) = (
+        list("sources"),
+        list("clients"),
+        list("source-outputs"),
+        list("sink-inputs"),
+    ) else {
+        return false;
+    };
+    only_ghostex(&sources, &clients, &listening, &playing, |pid| {
+        std::fs::read_link(format!("/proc/{pid}/exe"))
+            .is_ok_and(|path| super::presence::is_ghostex_program(&path.to_string_lossy()))
+    })
+}
+
+fn only_ghostex(
+    sources: &[serde_json::Value],
+    clients: &[serde_json::Value],
+    listening: &[serde_json::Value],
+    playing: &[serde_json::Value],
+    is_ghostex: impl Fn(&str) -> bool,
+) -> bool {
+    let monitor = |stream: &serde_json::Value| {
+        sources.iter().any(|source| {
+            source["index"] == stream["source"]
+                && source["name"]
+                    .as_str()
+                    .is_some_and(|name| name.ends_with(".monitor"))
+        })
+    };
+    // Whether an open stream is Ghostex's. A stream without a client is the sound server's own,
+    // such as a filter in between. An ALSA program's process is only told by its client.
+    let program = |stream: &serde_json::Value| {
+        let client = stream["client"]
+            .as_str()
+            .filter(|_| stream["corked"] != true)?;
+        let client = clients.iter().find(|known| {
+            known["index"]
+                .as_u64()
+                .map(|index| index.to_string())
+                .as_deref()
+                == Some(client)
+        });
+        let pid = ["application.process.id", "pipewire.sec.pid"]
+            .into_iter()
+            .find_map(|key| client?["properties"][key].as_str());
+        Some(pid.is_some_and(&is_ghostex))
+    };
+    let mut listeners = listening
+        .iter()
+        .filter(|stream| !monitor(stream))
+        .filter_map(program)
+        .peekable();
+    listeners.peek().is_some()
+        && listeners.all(|ghostex| ghostex)
+        && !playing.iter().filter_map(program).any(|ghostex| ghostex)
 }
 
 /// Whether Hyprland's active window is full screen (not merely maximised).

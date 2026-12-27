@@ -221,6 +221,7 @@ impl AgentsTab {
             };
             let mut text = v_flex()
                 .flex_1()
+                .flex_basis(px(200.0))
                 .min_w_0()
                 .gap(px(2.0))
                 .child(

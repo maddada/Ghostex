@@ -14,10 +14,12 @@
 //! User, of the details opening as a dropdown while Work opened pinned beside the chat: make both "behave the same way, using the Work panel's logic: shown on the right of the session, with the same width rules". The panel is the Work panel's width (380) and docks by its rule (`side_panel_fits`: the chat keeps 620 beside it), so at any width both dock or both float; opening one while the other is docked swaps them in place without a slide. Supersedes docking from the chat's 1,070px breakpoint at 292 wide. The Overview and Limits areas scroll together (the 2026-11-22 decision at `TABS` in gx-chat-core `session_details/document.rs` replaced the tabs).
 //! SEE-ALSO: apps/desktop/src/app/render/workarea_header/session_details_button.rs (the button), apps/gpui-web/src/app/web_host/header.rs (the web header's button).
 
+mod air;
 mod cards;
 mod choices;
 mod ring;
 
+pub(crate) use air::AirHead;
 pub(crate) use choices::{DISMISS_SETTLE, SessionDetailsChoices};
 pub(crate) use ring::{session_details_ring, session_details_ring_label};
 
@@ -70,9 +72,14 @@ impl Render for SessionDetailsDockHost {
 /// What the view keeps about its panel between frames.
 #[derive(Default)]
 pub(crate) struct SessionDetailsView {
-    /// The app wants this chat's panel on screen (the header button is on and this is the chat it
-    /// belongs to).
+    /// This chat's panel is open: its own choice, whichever chat the user is in.
     pub(super) wanted: bool,
+    /// The app has said so at least once; what it says first is how the chat was left.
+    told: bool,
+    /// The header button (or in Flow this pane's own) serves this chat, so its panel may float.
+    served: bool,
+    /// `wanted` as last drawn: the column slides only when it is `wanted` that changed.
+    drawn_wanted: Option<bool>,
     /// Where the header's button was last painted, in the window's content, which the floating
     /// card opens under.
     anchor: Option<Rc<Cell<Bounds<Pixels>>>>,
@@ -112,24 +119,37 @@ pub(crate) struct SessionDetailsView {
     pub(super) menu_scroll: ScrollHandle,
     /// How wide the docked column was last drawn, sliding included; 0 while it is not docked.
     pub(super) dock_width: f32,
+    /// Whose chat this is, while Gx Air shows it: the panel is then Gx Air's (`air.rs`).
+    pub(super) air: Option<AirHead>,
 }
 
 impl NativeChatView {
-    /// The app's say: whether this chat's panel is wanted, and where the header button is.
+    /// The app's say: whether this chat's panel is open, whether the header button serves this chat,
+    /// and where that button is.
+    ///
+    /// CDXC:SessionDetails 2026-12-26 DECISION:
+    /// User: "in flow mode when i go back to a session that has this overview open then it's closed always then reopens by itself. it should just stay open not keep closing when i swipe away from it". The panel followed the focused chat, so it shut when the user went to the chat beside it and slid open on the way back. A docked panel is now its chat's own and stands beside it in every pane, in Classic's splits too; the button still acts on the focused chat. Only the floating card, a window over the chat, belongs to the focused chat alone.
     pub(crate) fn set_session_details_wanted(
         &mut self,
         wanted: bool,
+        served: bool,
         anchor: Option<Rc<Cell<Bounds<Pixels>>>>,
         cx: &mut Context<Self>,
     ) {
+        let told = std::mem::replace(&mut self.session_details.told, true);
+        if std::mem::replace(&mut self.session_details.served, served) != served {
+            cx.notify();
+        }
         if self.session_details.wanted == wanted {
             return;
         }
         self.session_details.wanted = wanted;
         // Both rings open it at the Context card (the decision at `TABS` in gx-chat-core
-        // `session_details/document.rs`).
+        // `session_details/document.rs`). A chat made with its panel open was not asked anything.
         if wanted {
-            self.session_details.to_card.get_or_insert("context");
+            if told {
+                self.session_details.to_card.get_or_insert("context");
+            }
         } else {
             self.stop_session_details_jump();
             self.session_details.flash.set(None);
@@ -140,7 +160,7 @@ impl NativeChatView {
         cx.notify();
     }
 
-    /// The app wants this chat's panel on screen now (its header button serves this chat).
+    /// This chat's panel is open.
     pub(crate) fn session_details_wanted(&self) -> bool {
         self.session_details.wanted
     }
@@ -148,6 +168,11 @@ impl NativeChatView {
     /// The panel applies to this chat (the extension is on and the chat knows its agent).
     pub(crate) fn session_details_available(&self) -> bool {
         self.snapshot["sessionDetails"]["enabled"] == true
+    }
+
+    /// The chat is made and the core has not said anything about it yet.
+    pub(super) fn awaits_first_document(&self) -> bool {
+        self.snapshot.get("sessionDetails").is_none()
     }
 
     /// This chat's context use as "250k / 1m" (used tokens and window, from the same
@@ -191,7 +216,7 @@ impl NativeChatView {
     /// 2026-10-25 in gx-chat-core's extras/chat_pills.rs). False leaves the click to the pill's own
     /// menu.
     pub(super) fn show_session_details_for_tasks(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.session_details_placeable() {
+        if !self.session_details_placeable() || self.in_gx_air {
             return false;
         }
         self.host("showSessionDetails", json!({}), cx);
@@ -203,7 +228,7 @@ impl NativeChatView {
     /// 2026-11-22 in gx-chat-core's extras/chat_pills.rs). False leaves the click to the pill's
     /// own menu.
     pub(super) fn show_session_details_for_background(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.session_details_placeable() {
+        if !self.session_details_placeable() || self.in_gx_air {
             return false;
         }
         let details = &self.snapshot["sessionDetails"];
@@ -320,9 +345,16 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let wanted = self.session_details.wanted && self.session_details_placeable();
+        // A docked column does not ask whether the pane is hidden: the frame that brings a chat back
+        // can be drawn before the chat is told so, and it has to have the column already. Before
+        // the core's first document its room is kept, so the transcript arrives at its width.
+        let applies = self.session_details_available() || self.awaits_first_document();
+        let wanted = self.session_details.wanted && applies && self.maximized_window.is_none();
         let pane = self.session_details.pane_bounds.get().size.width.as_f32();
-        let fits = super::coordinator_board::side_panel_fits(pane, p.scale);
+        let fits = match self.session_details.air {
+            Some(_) => pane >= (air::WIDTH + air::CHAT_MIN_WIDTH) * p.scale,
+            None => super::coordinator_board::side_panel_fits(pane, p.scale),
+        };
         let docked = wanted && fits;
         if self.session_details.docked != docked {
             self.session_details.docked = docked;
@@ -330,7 +362,12 @@ impl NativeChatView {
             self.session_details.to_card_done.set(false);
             // The transcript re-wraps at its new width.
             self.list.remeasure();
+            // It comes or goes, and not because the user opened or closed it: no slide.
+            if self.session_details.drawn_wanted == Some(self.session_details.wanted) {
+                self.session_details.motion.reset();
+            }
         }
+        self.session_details.drawn_wanted = Some(self.session_details.wanted);
         // CDXC:SessionDetails 2026-10-25 DECISION:
         // User: "please when showing the session details and hiding them let them slide in and out like we do for the sidepanel itself (this is only when the session details panel isn't floating)", and of the side panel: "doesn't resize chat until it settles". The docked column slides on the window panels' tween (panel_motion/tween.rs): its cards keep their width inside a clipping frame, fade in over the end of an opening and out over the start of a closing, and the transcript holds its text width until the slide settles (`hold_text_width_while_sliding`). A dock that comes or goes because the pane got wider or narrower, or a chat coming on screen, snaps; the floating card is unchanged.
         if self.pane_hidden || fits != self.session_details.fits {
@@ -339,7 +376,7 @@ impl NativeChatView {
         }
         let frame = self.session_details.motion.sample(
             docked,
-            PANEL_WIDTH * p.scale,
+            self.session_details_width() * p.scale,
             0.0,
             cx.reduce_motion(),
             web_time::Instant::now(),
@@ -347,7 +384,11 @@ impl NativeChatView {
         if frame.animating {
             window.request_animation_frame();
         }
-        let floating = wanted && !docked && pane > 0.0;
+        let floating = wanted
+            && !docked
+            && pane > 0.0
+            && self.session_details.served
+            && self.session_details_placeable();
         let menu_open = self.session_details_menu_open(cx);
         if floating && !menu_open && !self.session_details.opening {
             self.session_details.opening = true;
@@ -360,6 +401,8 @@ impl NativeChatView {
             self.close_pill_menu(cx);
         }
         let visible = docked || (floating && (menu_open || self.session_details.opening));
+        // Gx Air's panel has none of the core's cards.
+        let visible = visible && self.session_details.air.is_none();
         // CDXC:SessionDetails 2026-10-29 DECISION:
         // User: "please make expand/collapse here animate nicely like we did for other expand/collapse". Each card and the inner folds (Messages, all skills, finished tasks) ease like the chat's disclosures (`disclosure_motion.rs`), docked or floating. The panel opens still in the state it opens in, so the states the folds were last drawn in are forgotten once the panel is off screen and its slide has finished.
         if !visible && !frame.animating && std::mem::take(&mut self.session_details.drew) {
@@ -376,17 +419,17 @@ impl NativeChatView {
         }
     }
 
-    /// The floating card, under the header's button and as wide as the docked column.
-    fn open_session_details_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.session_details.wanted || self.session_details.docked {
-            return;
+    fn session_details_width(&self) -> f32 {
+        match self.session_details.air {
+            Some(_) => air::WIDTH,
+            None => PANEL_WIDTH,
         }
-        let Some(height) = self.session_details_menu_height() else {
-            return;
-        };
+    }
+
+    /// The header's button, which the floating card opens under.
+    fn session_details_anchor(&self) -> Bounds<Pixels> {
         let pane = self.bounds.get();
-        let anchor = self
-            .session_details
+        self.session_details
             .anchor
             .as_ref()
             .map(|anchor| anchor.get())
@@ -397,12 +440,23 @@ impl NativeChatView {
                     gpui::point(pane.origin.x + pane.size.width - px(8.0), pane.origin.y),
                     gpui::size(px(0.0), px(0.0)),
                 )
-            });
+            })
+    }
+
+    /// The floating card, under the header's button and as wide as the docked column.
+    fn open_session_details_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.session_details.wanted || self.session_details.docked {
+            return;
+        }
+        let Some(height) = self.session_details_menu_height() else {
+            return;
+        };
+        let anchor = self.session_details_anchor();
         self.menu_side = Some(super::option_menu::MenuSide::Right);
         self.show_chat_menu(
             vec![json!({"pillMenu": {"id": SESSION_DETAILS_MENU, "height": height}})],
             anchor,
-            PANEL_WIDTH,
+            self.session_details_width(),
             window,
             cx,
         );
@@ -414,7 +468,7 @@ impl NativeChatView {
     /// The × on the panel's Overview header: the panel goes, docked or floating, and stays off
     /// until the header's button opens it again (the app's `closeSessionDetails`).
     pub(super) fn close_session_details_from_x(&mut self, cx: &mut Context<Self>) {
-        self.set_session_details_wanted(false, None, cx);
+        self.set_session_details_wanted(false, self.session_details.served, None, cx);
         self.host("closeSessionDetails", json!({}), cx);
     }
 
@@ -447,9 +501,14 @@ impl NativeChatView {
         }
         let scale = ChatAppearance::current(&self.snapshot).scale;
         let pane = f32::from(self.bounds.get().size.height) / scale;
-        let mut motions = self.disclosure_motion.borrow_mut();
-        let details = &self.snapshot["sessionDetails"];
-        let content = cards::panel_height(details, &mut |key, open| motions.open_factor(key, open));
+        let content = match &self.session_details.air {
+            Some(head) => self.air_details_height(head),
+            None => {
+                let mut motions = self.disclosure_motion.borrow_mut();
+                let details = &self.snapshot["sessionDetails"];
+                cards::panel_height(details, &mut |key, open| motions.open_factor(key, open))
+            }
+        };
         Some(content.min((pane - 56.0).max(200.0)))
     }
 
@@ -466,8 +525,7 @@ impl NativeChatView {
         // The cards sit on the popup's menu tone, not on the chat: they take the light washes they
         // take over window glass, since the chat's own solid fill draws them as black slabs.
         let p = p.clone().on_window_glass(true);
-        self.scroll_session_details_to_card(p.scale, cx);
-        let body = self.session_details_cards(&p, window, cx);
+        let body = self.session_details_body(&p, window, cx);
         Some(
             div()
                 .id("chat-session-details-menu")
@@ -496,6 +554,19 @@ impl NativeChatView {
         )
     }
 
+    fn session_details_body(
+        &mut self,
+        p: &ChatAppearance,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some(head) = self.session_details.air.clone() {
+            return self.render_air_details(&head, p, cx);
+        }
+        self.scroll_session_details_to_card(p.scale, cx);
+        self.session_details_cards(p, window, cx)
+    }
+
     /// The docked column, or `None` while the panel is not docked.
     pub(super) fn render_session_details_dock(
         &mut self,
@@ -513,11 +584,11 @@ impl NativeChatView {
         self.session_details.dock_width = if frame.animating {
             frame.extent.max(0.0)
         } else {
-            PANEL_WIDTH * s
+            self.session_details_width() * s
         };
         let column = div()
             .flex_shrink_0()
-            .w(px(PANEL_WIDTH * s))
+            .w(px(self.session_details_width() * s))
             .h_full()
             .min_h_0()
             .child(gpui::AnyView::from(self.session_details_dock_host.clone()))
@@ -543,8 +614,7 @@ impl NativeChatView {
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
         let s = p.scale;
-        self.scroll_session_details_to_card(s, cx);
-        let body = self.session_details_cards(&p, window, cx);
+        let body = self.session_details_body(&p, window, cx);
         div()
             .id("chat-session-details-dock")
             .role(gpui::Role::Group)
@@ -555,9 +625,12 @@ impl NativeChatView {
             .flex_col()
             .border_l_1()
             .border_color(p.border)
+            .when_some(crate::app::helpers::art_reading_wash(), |column, wash| {
+                column.bg(wash)
+            })
             .when(self.under_workarea_header, |column| {
                 // The header floats over the pane's top: the column starts below it.
-                column.pt(px(crate::app::consts::WORKAREA_HEADER_HEIGHT))
+                column.pt(px(self.header_over_chat()))
             })
             .child(
                 div()

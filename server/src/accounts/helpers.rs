@@ -308,6 +308,20 @@ fn claude_usage_notice(
         _ => "Usage could not be read. Ghostex keeps trying.".into(),
     })
 }
+/// What an account on a long-lasting token says without a current usage reading: `from` is the
+/// computer that sends its readings, `age` how old the last one is.
+fn token_usage_notice(from: Option<&str>, age: Option<f64>) -> String {
+    match (from, age.map(age_text)) {
+        (Some(from), Some(age)) => {
+            format!("Usage is from {age} ago. {from} sends it, and hasn't sent a newer one.")
+        }
+        (Some(from), None) => format!("Usage comes from {from}, which hasn't sent any yet."),
+        (None, Some(age)) => {
+            format!("Usage is from {age} ago. A long-lasting token can't read its own usage.")
+        }
+        (None, None) => "A long-lasting token can't read its own usage.".into(),
+    }
+}
 fn age_text(seconds: f64) -> String {
     let unit = |count: i64, name: &str| {
         if count == 1 {
@@ -481,6 +495,8 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
             Provider::Claude => crate::telemetry::settings_snapshot::claude_plan(&row["plan"]),
             Provider::Codex => crate::telemetry::settings_snapshot::codex_plan(&row["plan"]),
         },
+        login_ends_at: None,
+        long_token: false,
     };
     if provider == Provider::Claude {
         account.identity = format!("{}:{}", email.to_lowercase(), text(row, "organizationUuid"));
@@ -493,6 +509,14 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
             account.status = "loginRequired".into();
         }
         let status = text(row, "usageStatus");
+        // Claude Swap names a token only while it holds no reading for it.
+        let id = super::endpoint::id_of(provider, &account.identity);
+        let sent_here = super::long_token::held::find(&id);
+        let covered = super::long_token::night_cover::on(&id).is_some();
+        let says_token = text(row, "usageError") == "setup-token";
+        account.long_token = sent_here.is_some()
+            || covered
+            || super::long_token::night_cover::still_token(&id, says_token);
         if matches!(status.as_str(), "relogin_required" | "no_credentials") {
             account.status = "loginRequired".into();
         }
@@ -513,8 +537,21 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         let renewing_reading = status == "token_expired"
             && usage.is_object()
             && last_good_age.is_some_and(|age| age <= TOKEN_RENEWING_READING_SECONDS);
-        account.usage_error = if renewing_reading {
+        // Claude Swap can go on showing what the ended sign-in read as current for an hour.
+        let covered_age =
+            last_good_age.or_else(|| row.get("usageAgeSeconds").and_then(Value::as_f64));
+        account.usage_error = if covered {
+            Some(token_usage_notice(
+                None,
+                covered_age.filter(|_| usage.is_object()),
+            ))
+        } else if renewing_reading {
             None
+        } else if account.long_token && status == "unavailable" {
+            Some(token_usage_notice(
+                sent_here.as_ref().map(|held| held.from_name.as_str()),
+                last_good_age.filter(|_| usage.is_object()),
+            ))
         } else {
             claude_usage_notice(&status, usage.is_object(), last_good_age)
         };
@@ -524,16 +561,27 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         // A session reported this login expired, and no reading of the saved login since says it works.
         if account.status == "ready"
             && super::store::login_expired(provider, &account.selector).is_some_and(|marked| {
-                !super::login_expired::read_after(
-                    &status,
-                    row["usage"].is_object(),
-                    row["usageFetchedAt"].as_str(),
-                    &marked,
-                )
+                // A token's reading came from another computer, so it says nothing about the token.
+                account.long_token
+                    || !super::login_expired::read_after(
+                        &status,
+                        row["usage"].is_object(),
+                        row["usageFetchedAt"].as_str(),
+                        &marked,
+                    )
             })
         {
             account.status = "loginRequired".into();
-            account.usage_error = Some(super::login_expired::NOTICE.into());
+            account.usage_error = Some(match &sent_here {
+                Some(held) => format!(
+                    "A session on this account reported that its long-lasting token no longer works. Make a new one on {}.",
+                    held.from_name
+                ),
+                None if super::long_token::night_cover::token_failed_for(&id) => {
+                    "This account's sign-in ended, and its long-lasting token no longer works. Sign in again.".into()
+                }
+                None => super::login_expired::NOTICE.into(),
+            });
         }
         // Whether this computer held a copy of the login to restore (restore.rs).
         if account.status == "loginRequired" {
@@ -546,7 +594,8 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
                 });
             }
         }
-        account.usage_stale = !row["usage"].is_object() && usage.is_object() && !renewing_reading;
+        account.usage_stale =
+            usage.is_object() && (covered || !row["usage"].is_object() && !renewing_reading);
         if let Some(w) = window("fiveHour", "5h", &usage["fiveHour"], "pct", None) {
             account.usage.push(w);
         }
@@ -572,6 +621,10 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         }
         account.usage_updated_at = fetched_at.as_str().map(str::to_string);
         if account.status == "ready" {
+            account.login_ends_at = row["loginExpiresAt"].as_str().map(str::to_string);
+        }
+        // A token may not read resets.
+        if account.status == "ready" && !account.long_token {
             match super::claude_resets::cached(home, &account.selector) {
                 Ok(Some(credits)) => {
                     account.reset_credits = Some(credits.len() as u64);

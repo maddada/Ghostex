@@ -5,9 +5,11 @@
 //! pairs again reads Reconnected, and once every one has it closes by itself. Reconnect opens
 //! Connect a device on that device's tab in its place; when that closes, the notice comes back while
 //! a device still waits.
+use crate::app::core::*;
 use crate::app::gx_store::gx_rpc;
-use crate::app::window::*;
-use crate::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::easy_connect_helper_notice_modal::*;
+use crate::prelude::*;
 use serde_json::{Value, json};
 use std::time::Duration;
 

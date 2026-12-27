@@ -26,7 +26,9 @@ use gpui_component::input::{Input, InputEvent, InputState};
 
 use crate::app::consts::{FIND_BAR_CLOSE_BUTTON_WIDTH, FIND_BAR_HEIGHT, FIND_BAR_NAV_BUTTON_WIDTH};
 use crate::app::element::CefSurface;
-use crate::app::helpers::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::model::GpuiBrowserFindState;
 
 /// What a press in the find bar asks of the view that owns it.

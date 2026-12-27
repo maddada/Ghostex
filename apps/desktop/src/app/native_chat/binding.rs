@@ -163,7 +163,10 @@ impl GhostexGpuiApp {
                         }
                     }
                     // The main header's or a popup's Work button (the popup redraws from the app).
-                    NativeChatEvent::WorkButton => cx.notify(),
+                    NativeChatEvent::WorkButton => {
+                        this.note_work_panel_choice(session_id, &view, cx);
+                        cx.notify()
+                    }
                     // The header leaves the project out while the pill names it.
                     NativeChatEvent::WherePillProject => cx.notify(),
                     NativeChatEvent::PageBox(_) => {}
@@ -316,7 +319,6 @@ impl GhostexGpuiApp {
                 crate::app::workspace_windows::ProjectWindowRoute::Here => false,
                 crate::app::workspace_windows::ProjectWindowRoute::Switched => true,
                 crate::app::workspace_windows::ProjectWindowRoute::Other(other_app) => {
-                    let worktree_action = send.pending_worktree_action.clone();
                     let submission = send.submission.clone();
                     let send_request_id = send.send_request_id.clone();
                     let target_project = target_project_id.clone();
@@ -348,9 +350,6 @@ impl GhostexGpuiApp {
                                         submission.clone(),
                                         cx,
                                     );
-                                    if let Some(worktree) = worktree_action.clone() {
-                                        chat.invoke(worktree, cx);
-                                    }
                                     chat.invoke(submission.clone(), cx);
                                 });
                             }
@@ -415,15 +414,12 @@ impl GhostexGpuiApp {
                     page_box: None,
                 };
                 view.update(cx, |chat, cx| {
-                    chat.rebind_moved_session(
-                        config,
-                        send.pending_worktree_action,
-                        Some(send.submission),
-                        cx,
-                    );
+                    chat.rebind_moved_session(config, Some(send.submission), cx);
                 });
                 self.register_native_chat_view(new_shell_id, view, Some(workspace_key), cx);
                 if let Some(pane_id) = self.agents_workspace.pane_id_for_session(new_shell_id) {
+                    // After a late answer the project already has the chat's tab, behind another.
+                    self.agents_workspace.select_tab(pane_id, new_shell_id);
                     self.focus_shell_target(ShellFocusTarget::AgentsPane(pane_id), cx);
                     self.scroll_workspace_pane_active_tab(pane_id);
                 }
@@ -516,12 +512,7 @@ impl GhostexGpuiApp {
                 page_box: None,
             };
             view.update(cx, |chat, cx| {
-                chat.rebind_moved_session(
-                    config,
-                    send.pending_worktree_action,
-                    Some(send.submission),
-                    cx,
-                );
+                chat.rebind_moved_session(config, Some(send.submission), cx);
             });
             #[cfg(not(ghostex_web))]
             if linked && let GpuiWorkspaceTerminalSessionKey::Remote(key) = &remote_key {

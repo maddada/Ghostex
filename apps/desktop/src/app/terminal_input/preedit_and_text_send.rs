@@ -8,9 +8,18 @@ use gpui::Pixels;
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::command_action::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::terminal_input_handling::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::ghostty_vt;
+#[cfg(target_os = "macos")]
+use crate::support_logs;
+#[cfg(target_os = "windows")]
+use crate::windows_terminal_backend;
 
 impl GhostexGpuiApp {
     pub(crate) fn set_preedit_on_focused_terminal_surface(&mut self, bytes: &[u8]) -> bool {

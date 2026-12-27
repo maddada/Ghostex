@@ -236,6 +236,11 @@ pub struct StartConfig {
     /// place (`menus/chat_switch.rs` `hands_off`): the phone. Absent from the desktop.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub handoff_sheet: bool,
+    /// The host can give the owner's own answer to what only the user may allow
+    /// (`extras/owner_asks.rs`): the desktop app and the phone. Absent from a page in a browser and
+    /// older phones, whose row says where to answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answers_owner_asks: bool,
     /// This chat box asks for changes to the Live page with this id (`composer/page_box.rs`).
     /// Absent for a chat's own box.
     #[serde(default, skip_serializing_if = "Option::is_none")]

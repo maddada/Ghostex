@@ -13,45 +13,11 @@ and this module renders them. The sizes below come from the React welcome's
 
 use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::helpers::*;
-use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::window::native_modal_kit::css_mix;
 use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
-};
+use gpui::{AnyElement, Context, Hsla, IntoElement, ParentElement as _, Styled as _, Window};
 use gpui::{div, img, px, rgb, svg};
 use serde_json::{Value, json};
-
-/// Starter tasks under a regular new chat's headline: a click puts the task in the composer
-/// (focused, ready to send or edit), so a first prompt takes one click.
-///
-/// CDXC:SessionChat 2026-12-06 DECISION:
-/// User (approved `finish_in_live_chat`): setup ends in a live chat, so its empty screen offers
-/// clean starter tasks again. Only the chips come back; the queue hint and the inline settings
-/// pills removed on 2026-11-24 stay gone. The tasks work in any folder (Main Hub is the home
-/// folder, often not a code project), and the chips hide once the composer has text.
-/// SEE-ALSO: apps/desktop/src/app/window/onboarding/finish_step.rs (Start chatting opens this chat).
-const STARTER_TASKS: [(&str, &str, &str); 3] = [
-    (
-        "starter-explore",
-        "Explore this folder",
-        "Look around this folder and give me a short overview of what's here and what I could do with it.",
-    ),
-    (
-        "starter-plan",
-        "Plan something new",
-        "Help me plan something new. Ask me a few short questions first, then suggest the first steps.",
-    ),
-    (
-        "starter-bug",
-        "Fix a bug",
-        "Help me find and fix a bug. Ask me what goes wrong and where, then investigate.",
-    ),
-];
-
-/// Below this pane height (unscaled) the chips are left out, as the tips card is.
-const MIN_STARTER_PANE_HEIGHT: f32 = 360.0;
 
 /// `.ghostex-chat-new-session-agent`: the 3rem rounded card the mark sits in.
 const AGENT_CARD_SIZE: f32 = 48.0;
@@ -178,12 +144,15 @@ impl NativeChatView {
                             .child(title),
                     )
                 })
-                // The starter tasks and the tips card (new_chat_tips.rs): under a regular new
-                // chat's headline only; a coordinator's welcome hides the headline and has its own
-                // intro.
+                // CDXC:SessionChat 2026-12-27 DECISION: User, of the starter tasks here (Explore
+                // this folder, Plan something new, Fix a bug): "remove the 3 pills there suggested
+                // actions". Nothing suggests a first task under the headline; the phone dropped its
+                // three on 2026-12-26. Supersedes the 2026-12-06 decision that brought them back.
+                //
+                // The tip (new_chat_tips.rs): under a regular new chat's headline only; a
+                // coordinator's welcome hides the headline and has its own intro.
                 .when(show_title, |this| {
-                    this.children(self.render_starter_tasks(p, cx))
-                        .children(self.render_new_chat_tips(p, cx))
+                    this.children(self.render_new_chat_tips(p, cx))
                 })
                 .into_any_element();
         }
@@ -243,59 +212,6 @@ impl NativeChatView {
                 .gx_store_is_flow_chat(&self.links_session_key());
         }
         false
-    }
-
-    /// The starter task chips (`STARTER_TASKS`), or `None` in a short pane or once the composer
-    /// has text.
-    fn render_starter_tasks(
-        &mut self,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let s = p.scale;
-        let height = f32::from(self.bounds.get().size.height);
-        if (height > 0.0 && height < MIN_STARTER_PANE_HEIGHT * s) || !self.draft.trim().is_empty() {
-            return None;
-        }
-        let wash = p.foreground.opacity(if p.light { 0.04 } else { 0.05 });
-        let hover_wash = p.foreground.opacity(if p.light { 0.08 } else { 0.1 });
-        let border = p.foreground.opacity(if p.light { 0.09 } else { 0.1 });
-        Some(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_center()
-                .gap(px(6.0 * s))
-                .max_w(px(520.0 * s))
-                .children(
-                    STARTER_TASKS
-                        .into_iter()
-                        .filter(|(id, ..)| *id != "starter-explore" || !self.config.in_flow)
-                        .map(|(id, label, prompt)| {
-                            div()
-                                .id(id)
-                                .role(gpui::Role::Button)
-                                .aria_label(label)
-                                .px(px(11.0 * s))
-                                .py(px(6.0 * s))
-                                .rounded(px(999.0 * s))
-                                .bg(wash)
-                                .border_1()
-                                .border_color(border)
-                                .chat_cursor_pointer()
-                                .hover(move |style| style.bg(hover_wash))
-                                .text_size(px(12.0 * s))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.foreground.opacity(0.88))
-                                .child(label)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.replace_draft(prompt, false, false, cx);
-                                }))
-                        }),
-                )
-                .into_any_element(),
-        )
     }
 }
 

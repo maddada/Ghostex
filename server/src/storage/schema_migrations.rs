@@ -1500,4 +1500,32 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0112_cloud_runs",
         sql: include_str!("migrations/0112_cloud_runs.sql"),
     },
+    Migration {
+        id: "0113_session_identity_index",
+        sql: include_str!("migrations/0113_session_identity_index.sql"),
+    },
+    Migration {
+        id: "0114_suggestion_lines",
+        sql: include_str!("migrations/0114_suggestion_lines.sql"),
+    },
+    Migration {
+        id: "0115_session_chat_queued_suggestions",
+        sql: include_str!("migrations/0115_session_chat_queued_suggestions.sql"),
+    },
+    Migration {
+        id: "0116_session_link_scans",
+        sql: include_str!("migrations/0116_session_link_scans.sql"),
+    },
+    Migration {
+        id: "0117_session_chat_model_selection_failing_since",
+        sql: include_str!("migrations/0117_session_chat_model_selection_failing_since.sql"),
+    },
+    Migration {
+        id: "0118_achievements",
+        sql: include_str!("migrations/0118_achievements.sql"),
+    },
+    Migration {
+        id: "0119_achievement_notices",
+        sql: include_str!("migrations/0119_achievement_notices.sql"),
+    },
 ];

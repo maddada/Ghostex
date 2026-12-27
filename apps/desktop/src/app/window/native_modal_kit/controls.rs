@@ -407,7 +407,31 @@ pub(crate) fn modal_action_button<V: 'static>(
         disabled,
         bind_press(cx, on_click),
         None,
+        ButtonFit::Share,
+    )
+}
+
+/// [`modal_action_button`] on a row of its own, for a label with a name in it that can be long: it
+/// takes the dialog's width, and the words go on under themselves while the button grows. The
+/// dialog has to measure its footer.
+pub(crate) fn modal_wide_action_button<V: 'static>(
+    p: &ModalPalette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    tone: ModalButtonTone,
+    on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    modal_action_button_bound(
+        p,
+        id,
+        tr_text(label),
+        None,
+        tone,
         false,
+        bind_press(cx, on_click),
+        None,
+        ButtonFit::Row,
     )
 }
 
@@ -441,13 +465,28 @@ pub(crate) fn modal_focusable_action_button<V: 'static>(
         false,
         bind_press(cx, on_click),
         Some((focus.clone(), keys_press)),
-        natural_width,
+        if natural_width {
+            ButtonFit::Natural
+        } else {
+            ButtonFit::Share
+        },
     )
 }
 
 /// The narrowest a natural-width footer button gets ([`modal_focusable_action_button`] with
 /// `natural_width`), so Deny and Approve still read as a pair of real buttons.
 pub(crate) const MODAL_FOOTER_NATURAL_BUTTON_MIN_WIDTH: f32 = 112.0;
+
+/// How wide a footer button is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ButtonFit {
+    /// An equal share of its row; a label that needs more is cut with "…".
+    Share,
+    /// Its label's width.
+    Natural,
+    /// The whole row, and as many lines as its label needs.
+    Row,
+}
 
 #[allow(clippy::too_many_arguments)]
 fn modal_action_button_bound(
@@ -459,7 +498,7 @@ fn modal_action_button_bound(
     disabled: bool,
     on_click: BoundPress,
     focus: Option<(gpui::FocusHandle, bool)>,
-    natural_width: bool,
+    fit: ButtonFit,
 ) -> AnyElement {
     let p = *p;
     let (fills, text) = match tone {
@@ -472,15 +511,21 @@ fn modal_action_button_bound(
         .role(gpui::Role::Button)
         .aria_label(label.clone())
         .accessibility_id(id)
-        .map(|this| {
-            if natural_width {
-                this.flex_none()
-                    .min_w(px(MODAL_FOOTER_NATURAL_BUTTON_MIN_WIDTH))
-            } else {
-                this.flex_1().flex_basis(px(0.0)).min_w_0()
-            }
+        .map(|this| match fit {
+            ButtonFit::Natural => this
+                .flex_none()
+                .min_w(px(MODAL_FOOTER_NATURAL_BUTTON_MIN_WIDTH))
+                .h(px(MODAL_FOOTER_BUTTON_HEIGHT)),
+            ButtonFit::Share => this
+                .flex_1()
+                .flex_basis(px(0.0))
+                .min_w_0()
+                .h(px(MODAL_FOOTER_BUTTON_HEIGHT)),
+            ButtonFit::Row => this
+                .w_full()
+                .min_h(px(MODAL_FOOTER_BUTTON_HEIGHT))
+                .py(px(5.0)),
         })
-        .h(px(MODAL_FOOTER_BUTTON_HEIGHT))
         .px(px(12.0))
         .gap(px(6.0))
         .items_center()
@@ -492,7 +537,7 @@ fn modal_action_button_bound(
         .text_size(px(14.0))
         .line_height(px(20.0))
         .text_color(hsla(text))
-        .whitespace_nowrap()
+        .when(fit != ButtonFit::Row, |this| this.whitespace_nowrap())
         .when(disabled, |this| this.opacity(0.5).cursor_default())
         .when(!disabled, |this| {
             let this = this
@@ -528,7 +573,11 @@ fn modal_action_button_bound(
             })
         })
         .children(leading)
-        .child(label)
+        .child(div().min_w_0().map(|text| match fit {
+            ButtonFit::Row => text.text_center().child(label),
+            ButtonFit::Natural => text.child(label),
+            ButtonFit::Share => text.truncate().child(label),
+        }))
         .into_any_element()
 }
 
@@ -831,139 +880,6 @@ pub(crate) fn modal_text_area_with_paste(
                 ),
         )
         .into_any_element()
-}
-
-/// A pairing's 4-character PIN, drawn as four crisp monospace tiles side by side (W593,
-/// user choice 2026-12-17: 4-character uppercase alphanumeric PIN instead of word codes).
-/// Broadcast mode masks each tile with a dot, matching [`pairing_words`].
-pub(crate) fn pairing_pin(p: &ModalPalette, pin: &str, compact: bool) -> AnyElement {
-    let hidden = crate::app::screenshot_mode::screenshot_mode_on();
-    let (width, height, size, line, gap) = if compact {
-        (44.0, 42.0, 20.0, 24.0, 8.0)
-    } else {
-        (64.0, 64.0, 28.0, 34.0, 10.0)
-    };
-    let chars: Vec<String> = pin
-        .trim()
-        .chars()
-        .map(|ch| {
-            if hidden {
-                "•".to_string()
-            } else {
-                ch.to_string()
-            }
-        })
-        .collect();
-    h_flex()
-        .w_full()
-        .justify_center()
-        .gap(px(gap))
-        .children(chars.into_iter().map(|ch| {
-            div()
-                .w(px(width))
-                .h(px(height))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(MODAL_RADIUS_CONTROL))
-                .border_1()
-                .border_color(hsla(p.hairline))
-                .bg(hsla(p.raised))
-                .font_family(MODAL_MONO_FONT)
-                .text_size(px(size))
-                .line_height(px(line))
-                .font_weight(FontWeight::BOLD)
-                .text_color(hsla(p.foreground))
-                .child(ch)
-        }))
-        .into_any_element()
-}
-
-/// Draws the pairing verification code: 4-character PIN tiles when present, falling back to the
-/// legacy three-word boxes only for older gxservers or un-updated 11.2.1 phones.
-pub(crate) fn pairing_code_boxes(
-    p: &ModalPalette,
-    pin: Option<&str>,
-    words: &[String],
-    compact: bool,
-) -> AnyElement {
-    if let Some(pin) = pin.map(str::trim).filter(|pin| !pin.is_empty()) {
-        return pairing_pin(p, pin, compact);
-    }
-    pairing_words(p, words, compact)
-}
-
-/// A pairing's three words, side by side in raised boxes, kept as fallback for older gxservers and
-/// un-updated 11.2.1 phones. `compact` is the Settings row's smaller size.
-///
-/// CDXC:ScreenshotMode 2026-12-16 WHY: the plan's inventory lists the three pairing words among
-/// what leaks on a stream, and OrcDev's answer for seeing a hidden value is "Turn Broadcast mode
-/// off. No hover or click reveal.", so while it is on each box shows dots; to compare the words,
-/// the user turns Broadcast mode off.
-pub(crate) fn pairing_words(p: &ModalPalette, words: &[String], compact: bool) -> AnyElement {
-    let hidden = crate::app::screenshot_mode::screenshot_mode_on();
-    let (height, size, line) = if compact {
-        (40.0, 17.0, 22.0)
-    } else {
-        (64.0, 24.0, 30.0)
-    };
-    h_flex()
-        .w_full()
-        .gap(px(8.0))
-        .children(words.iter().map(|word| {
-            div()
-                .flex_1()
-                .flex_basis(px(0.0))
-                .min_w_0()
-                .h(px(height))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(MODAL_RADIUS_CONTROL))
-                .border_1()
-                .border_color(hsla(p.hairline))
-                .bg(hsla(p.raised))
-                .text_size(px(size))
-                .line_height(px(line))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(hsla(p.foreground))
-                .overflow_hidden()
-                .child(if hidden {
-                    "•••••".to_string()
-                } else {
-                    word.clone()
-                })
-        }))
-        .into_any_element()
-}
-
-/// The one line under the PIN (or legacy words) wherever it shows.
-pub(crate) fn pairing_check_sentence(phone: bool, has_pin: bool) -> String {
-    if has_pin {
-        if phone {
-            "Approve only if your phone shows the same PIN.".to_string()
-        } else {
-            "Approve only if that computer shows the same PIN.".to_string()
-        }
-    } else {
-        pairing_words_sentence(phone)
-    }
-}
-
-/// The one line under the words wherever they show (CDXC:Security 2026-11-17 DECISION in
-/// packages/gx-protocol/src/plain_ask.rs: "Approve only if m7-arch shows the same words.").
-pub(crate) fn pairing_words_sentence(phone: bool) -> String {
-    if phone {
-        "Approve only if your phone shows the same words.".to_string()
-    } else {
-        "Approve only if that computer shows the same words.".to_string()
-    }
-}
-
-/// The answer beside Approve wherever the words show: Deny, as on every other approval (the
-/// approval cards page: "Approve and Deny, nothing else").
-pub(crate) fn pairing_deny_label(_phone: bool) -> &'static str {
-    "Deny"
 }
 
 /// What this computer is called in a question asked on it: "this Mac", "this PC", "this computer".

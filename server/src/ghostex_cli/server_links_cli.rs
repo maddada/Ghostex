@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::args::parse_args;
+use super::code_boxes::code_lines;
 use super::rpc::{call_gxserver_rpc, CliError, CliResult};
 
 const ENDPOINT: &str = "/api/serverLinks";
@@ -44,6 +45,12 @@ fn flag(row: &Value, key: &str) -> bool {
     row.get(key).and_then(Value::as_bool) == Some(true)
 }
 
+/// What to compare, on lines of its own.
+fn verification_lines(row: &Value) -> String {
+    code_lines(Some(text(row, "pin")), &words(row.get("words")))
+}
+
+/// What to compare, inside a sentence.
 fn verification_label(row: &Value) -> String {
     let pin = text(row, "pin");
     if !pin.is_empty() {
@@ -93,9 +100,9 @@ pub fn add(args: &[String]) -> CliResult<()> {
     println!(
         "Asked {other} to link with {here}. Approve it in Ghostex or on your phone, where it asks \"Let {here} link its agents with {other}?\"."
     );
-    let check = verification_label(&started);
+    let check = verification_lines(&started);
     if !check.is_empty() {
-        println!("Approve only if it shows the same {check}");
+        println!("Approve only if it shows the same:\n{check}");
     }
     // This computer has no owner yet, so the link back can't be approved here (gxserver words
     // it, CDXC:ServerLinks 2026-12-03 at `no_owner_refusal`): said now, not after the approval.
@@ -196,7 +203,8 @@ pub fn add(args: &[String]) -> CliResult<()> {
                     said_reverse = said;
                     if error.is_empty() {
                         println!(
-                            "Now {other} asks to link back. Approve it {link_back_place}, where it asks \"Let {other} link its agents with {here}?\", only if it shows the same {reverse_check}"
+                            "Now {other} asks to link back. Approve it {link_back_place}, where it asks \"Let {other} link its agents with {here}?\", only if it shows the same:\n{}",
+                            verification_lines(reverse)
                         );
                     } else {
                         println!("{other} couldn't be asked to link back yet ({error}). It is asked again in five minutes; then approve it {link_back_place}.");

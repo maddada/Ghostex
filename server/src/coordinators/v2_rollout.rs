@@ -15,7 +15,7 @@
 //!
 //! All rollout state lives in SQLite `metadata` under `coordinatorV2Rollout` so existing v1
 //! coordinators stay on v1 without schema downgrade hazards. A new or promoted coordinator is
-//! stamped with the generation "Use Coordinator v2" picks (versions.rs), a converted one `"v2"`,
+//! stamped with the generation new ones start on (versions.rs), a converted one `"v2"`,
 //! and each with its `major.minor` release (`releases`, read by gxserver from 2026-12-07 on; an
 //! older gxserver ignores it and a coordinator without one is on its generation's first release).
 
@@ -34,7 +34,7 @@ use super::records::{
     list_coordinators, list_threads_for, now_iso, read_coordinator, sql_error, SessionKey,
 };
 use super::remote_threads::{list_remote_threads_for, MovedRemoteThread};
-use super::state::{classify_thread_session, ThreadProgress, ThreadState};
+use super::state::{ThreadProgress, ThreadState};
 use super::versions::{first_release, latest_release, Release};
 use crate::agents::launch_plan::create_agent_session_params_for_project;
 use crate::domain::{DomainRepository, DomainStateError};
@@ -430,16 +430,8 @@ pub(crate) fn is_regular_open_coordinator(
         && session.pointer("/runtimeSettings/gbot").is_none()
 }
 
-/// Whether v1 coordinators are offered the move to v2 (the startup notice and the Upgrade button).
-///
-/// CDXC:Coordinators 2026-12-07 WHY:
-/// "Use Coordinator v2" is off by default so customers stay on v1 until the user has tested v2 (versions.rs). Offering every v1 coordinator an Upgrade to v2 while new ones still start on v1 would undo that, so the offer follows the switch; a conversion already queued still runs.
-pub fn upgrade_to_v2_offered() -> bool {
-    super::versions::new_coordinator_generation() == CoordinatorVersion::V2
-}
-
-/// `/api/readCoordinatorsV2Notice`: shown once on startup ONLY to users who already have at least
-/// one regular open coordinator.
+/// `/api/readCoordinatorsV2Notice`: shown once on startup ONLY to users who still have a regular
+/// open v1 coordinator. Every new coordinator is v2, so there is no news for anyone else.
 pub fn read_v2_notice_state(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -461,9 +453,8 @@ pub fn read_v2_notice_state(
         }
     }
     let has_coordinators = (v1_count + v2_count) > 0;
-    let offered = upgrade_to_v2_offered();
     Ok(json!({
-        "show": !store.notice_seen && has_coordinators && offered,
+        "show": !store.notice_seen && v1_count > 0,
         "seen": store.notice_seen,
         "hasCoordinators": has_coordinators,
         "v1Count": v1_count,
@@ -496,6 +487,29 @@ pub(crate) fn coordinator_session_is_working(session: &Value, now: &str) -> bool
     presentation_activity(session, now) == "working" && !working_only_in_background(session, now)
 }
 
+/// Shared local-thread busy check for `coordinator_idle_state` and `v2_upgrade_panel_value_cached`:
+/// classifies through `classify_thread_live` (same as `thread_view` / Auto Sleep) and counts
+/// active `Working`, non-crashed `Waiting`, and running `backgroundOnly` workers as busy
+/// (CDXC:Coordinators 2026-12-27 Q1135 RT-4).
+fn local_thread_is_busy(thread: &super::records::ThreadRecord, session: &Value, now: &str) -> bool {
+    let state = super::live::classify_thread_live(
+        Some(session),
+        ThreadProgress {
+            resolved: thread.is_resolved(),
+            has_run: thread.observed_working || thread.reported_at.is_some(),
+        },
+        now,
+    );
+    let crashed =
+        crate::session_self_heal::attention_detail(&thread.project_id, &thread.session_id)
+            .is_some();
+    let running_background = crate::presentation::effective_lifecycle_state(session) == "running"
+        && !crashed
+        && presentation_activity(session, now) == "working";
+    let active_waiting = matches!(state, ThreadState::Waiting) && !crashed;
+    matches!(state, ThreadState::Working) || active_waiting || running_background
+}
+
 /// Checks whether a coordinator and every active (non-resolved, non-sleeping, non-stopped)
 /// attached local or remote helper thread are idle. Sleeping, unreachable, and finished threads
 /// do not block conversion.
@@ -521,16 +535,7 @@ pub fn coordinator_idle_state(
             else {
                 continue;
             };
-            let state = classify_thread_session(
-                Some(&session),
-                ThreadProgress {
-                    resolved: thread.is_resolved(),
-                    has_run: thread.observed_working || thread.reported_at.is_some(),
-                },
-                &now,
-                false,
-            );
-            if matches!(state, ThreadState::Working) {
+            if local_thread_is_busy(&thread, &session, &now) {
                 busy_threads.push((
                     thread.project_id,
                     thread.session_id,
@@ -547,7 +552,7 @@ pub fn coordinator_idle_state(
             if thread
                 .last_state
                 .as_deref()
-                .is_some_and(|state| state.trim().eq_ignore_ascii_case("working"))
+                .is_some_and(super::auto_sleep::thread_state_keeps_coordinator_awake)
             {
                 let title = if thread.title.trim().is_empty() {
                     thread.global_ref()
@@ -632,7 +637,6 @@ fn build_v2_upgrade_panel_json(
 pub(super) fn v2_upgrade_panel_value_cached(
     store: &RolloutStore,
     chief: Option<&SessionKey>,
-    offered: bool,
     key: &SessionKey,
     coordinator_session: Option<&Value>,
     local_threads: &[&Arc<super::records::ThreadRecord>],
@@ -647,10 +651,8 @@ pub(super) fn v2_upgrade_panel_value_cached(
             effective_lifecycle_state(session) != "stopped"
                 && session.pointer("/runtimeSettings/gbot").is_none()
         });
-    let eligible = regular
-        && version == CoordinatorVersion::V1
-        && !store.converted_to.contains_key(&key_str)
-        && offered;
+    let eligible =
+        regular && version == CoordinatorVersion::V1 && !store.converted_to.contains_key(&key_str);
 
     let idle_info = if eligible {
         let busy_coordinator =
@@ -663,16 +665,7 @@ pub(super) fn v2_upgrade_panel_value_cached(
             let Some(session) = sessions.get(&thread.key()) else {
                 continue;
             };
-            let state = classify_thread_session(
-                Some(&session),
-                ThreadProgress {
-                    resolved: false,
-                    has_run: thread.observed_working || thread.reported_at.is_some(),
-                },
-                now,
-                false,
-            );
-            if matches!(state, ThreadState::Working) {
+            if local_thread_is_busy(thread, &session, now) {
                 busy_threads.push((
                     thread.project_id.clone(),
                     thread.session_id.clone(),
@@ -687,7 +680,7 @@ pub(super) fn v2_upgrade_panel_value_cached(
             if thread
                 .last_state
                 .as_deref()
-                .is_some_and(|state| state.trim().eq_ignore_ascii_case("working"))
+                .is_some_and(super::auto_sleep::thread_state_keeps_coordinator_awake)
             {
                 let title = if thread.title.trim().is_empty() {
                     thread.global_ref()
@@ -728,10 +721,8 @@ pub fn v2_upgrade_panel_value(
     let version = version_in(&store, key);
     let chief = crate::chief::read_record(db).map(|record| record.key());
     let regular = is_regular_open_coordinator(db, repository, key, chief.as_ref());
-    let eligible = regular
-        && version == CoordinatorVersion::V1
-        && !store.converted_to.contains_key(&key_str)
-        && upgrade_to_v2_offered();
+    let eligible =
+        regular && version == CoordinatorVersion::V1 && !store.converted_to.contains_key(&key_str);
 
     let idle_info = if eligible {
         coordinator_idle_state(db, repository, key)

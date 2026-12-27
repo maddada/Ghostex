@@ -174,6 +174,7 @@ impl AgentsTab {
             .aria_label(SharedString::from(format!("{} CLI", agent.name)))
             .aria_expanded(expanded)
             .flex_1()
+            .flex_basis(px(164.0))
             .min_w_0()
             .p(px(8.0))
             .gap(px(12.0))
@@ -235,13 +236,22 @@ impl AgentsTab {
             .px(px(16.0))
             .py(px(6.0))
             .min_h(px(56.0))
-            .gap(px(10.0))
+            .flex_wrap()
+            .gap_x(px(10.0))
             .items_center()
             .hover(move |this| this.bg(hsla(hover)))
             .child(main)
-            .children(memory_label)
-            .children(action)
-            .child(chevron);
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .max_w_full()
+                    .ml_auto()
+                    .items_center()
+                    .gap(px(10.0))
+                    .children(memory_label)
+                    .children(action)
+                    .child(chevron),
+            );
         let mut row = v_flex().w_full().child(header);
         // Claude Code's and Codex's memory on that machine (memory.rs).
         let memory_agent = super::memory::memory_agent(&agent_id).filter(|_| installed);

@@ -191,20 +191,19 @@ impl Render for GhostexGpuiApp {
                     .session(session)
                     .is_some_and(|session| session.activity.as_str() == "attention")
             });
-        // The Session details panel belongs to the chat the page shows, while its button is on.
+        // Each chat keeps its Session details panel as it was left; the button serves the one shown.
         let anchor = self.session_details_button_bounds.clone();
         for (key, (_, view)) in &self.native_chats {
             let focused =
                 !shows_terminal && open.as_ref() == Some(key) && window.is_window_active();
-            let wanted = !shows_terminal
-                && open.as_ref() == Some(key)
-                && self
-                    .session_details_choices
-                    .is_open(&key.to_sidebar_session_id());
+            let served = !shows_terminal && open.as_ref() == Some(key);
+            let wanted = self
+                .session_details_choices
+                .is_open(&key.to_sidebar_session_id());
             let work_anchor = self.work_button_bounds.clone();
             view.update(cx, |view, cx| {
                 view.set_pane_focused(focused);
-                view.set_session_details_wanted(wanted, Some(anchor.clone()), cx);
+                view.set_session_details_wanted(wanted, served, Some(anchor.clone()), cx);
                 view.set_work_header_anchor(Some(work_anchor));
             });
         }
@@ -213,6 +212,7 @@ impl Render for GhostexGpuiApp {
         let inbox = self.render_web_inbox_page(window, cx);
         let storage = self.render_web_storage_page(window, cx);
         let media_gen = self.render_web_media_gen_page(window, cx);
+        let achievements = self.render_web_achievements_page(window, cx);
         let terminal_bar = (shows_terminal
             && surface.is_some()
             && open.as_ref().is_some_and(|session| {
@@ -247,6 +247,8 @@ impl Render for GhostexGpuiApp {
             column.child(inbox)
         } else if let Some(media_gen) = media_gen {
             column.child(media_gen)
+        } else if let Some(achievements) = achievements {
+            column.child(achievements)
         } else if let Some(storage) = storage {
             column.child(storage)
         } else {
@@ -319,7 +321,7 @@ impl Render for GhostexGpuiApp {
             )
             .on_action(cx.listener(
                 |app, action: &crate::app::hotkeys::RunConfiguredGhostexHotkey, window, cx| {
-                    if !app.run_configured_ghostex_hotkey(&action.action_id, window, cx) {
+                    if !app.web_run_pressed_hotkey(&action.action_id, window, cx) {
                         cx.propagate();
                     }
                 },
@@ -332,12 +334,17 @@ impl Render for GhostexGpuiApp {
                     cx.stop_propagation();
                 }
             }))
+            .child(crate::app::window::menu_press::watch_presses())
             .capture_any_mouse_down(cx.listener(|_, _: &gpui::MouseDownEvent, _, cx| {
                 if crate::app::collab_guest::guest().is_none() {
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
                 }
             }))
-            .capture_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, window, cx| {
+                if app.cancel_native_sidebar_drag(event, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if crate::app::collab_guest::guest().is_none() {
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
                 }

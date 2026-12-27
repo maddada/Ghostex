@@ -85,7 +85,7 @@ pub(super) fn open_instance_window(
     let instance_project = project.clone();
     let opened = cx.open_window(options, move |window, cx| {
         window.set_window_title(&title);
-        let app = GhostexGpuiApp::new_workspace_window(window, &start, cx)
+        let app = GhostexGpuiApp::new_workspace_window(window, &start, true, cx)
             .expect("failed to create the side panel's app");
         app.update(cx, |app, cx| {
             app.side_panel_instance = Some(SidePanelInstance {

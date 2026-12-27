@@ -11,8 +11,20 @@
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::board_gxserver::git_actions_and_project_paths::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::project::editor_launch::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::sidebar::icons_and_indicators::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::model::sidebar_bridge_messages::*;
 
 pub(crate) fn gpui_sidebar_native_project_path_action_from_json(
     text: &str,

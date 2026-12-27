@@ -299,13 +299,12 @@ pub(crate) fn gpui_chat_match_fields(found: &serde_json::Value) -> Option<serde_
 pub(crate) fn gpui_gxserver_search_result_to_previous_session_item(
     result: &serde_json::Value,
 ) -> Option<serde_json::Value> {
-    gpui_gxserver_search_result_to_previous_session_item_with_options(result, "gxserver", None)
+    gpui_gxserver_search_result_to_previous_session_item_with_options(result, "gxserver")
 }
 
 pub(crate) fn gpui_gxserver_search_result_to_previous_session_item_with_options(
     result: &serde_json::Value,
     history_id_prefix: &str,
-    project_name_prefix: Option<&str>,
 ) -> Option<serde_json::Value> {
     /*
     CDXC:Sessions 2026-06-24-11:53:
@@ -324,7 +323,8 @@ pub(crate) fn gpui_gxserver_search_result_to_previous_session_item_with_options(
     let project_title = json_string_field(result, "projectTitle")?;
     let agent_name =
         json_string_field(result, "agentName").or_else(|| json_string_field(result, "agentId"));
-    let agent_icon = json_string_field(result, "agentIcon").or(agent_name);
+    let agent_icon = json_string_field(result, "agentIcon")
+        .or_else(|| agent_name.and_then(ghostex_gx_protocol::agent_presets::name_as_agent_icon));
     let session_persistence_provider =
         json_string_field(result, "sessionPersistenceProvider").unwrap_or("zmx");
     let session_persistence_name = json_string_field(result, "sessionPersistenceName")
@@ -474,13 +474,7 @@ pub(crate) fn gpui_gxserver_search_result_to_previous_session_item_with_options(
     );
     item.insert(
         "projectName".to_string(),
-        serde_json::Value::String(
-            project_name_prefix
-                .map(str::trim)
-                .filter(|prefix| !prefix.is_empty())
-                .map(|prefix| format!("{prefix} / {project_title}"))
-                .unwrap_or_else(|| project_title.to_string()),
-        ),
+        serde_json::Value::String(project_title.to_string()),
     );
     item.insert("row".to_string(), serde_json::Value::Number(0.into()));
     item.insert(

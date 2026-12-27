@@ -1,7 +1,12 @@
 //! Which of the command pane's two trees a command group lives in, and what that means for
 //! whether its terminals are on screen.
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tree::*;
+use crate::app::model::command_terminal_session::*;
 
 /// CDXC:CommandPane 2026-09-22 DECISION:
 /// User: "add the ability to open a Terminal as a view", one that "should work just like command

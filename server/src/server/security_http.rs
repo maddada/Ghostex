@@ -477,6 +477,35 @@ enum EnrollRefusal {
 /// this computer has an owner device (CDXC:Security 2026-11-16 in security/policy.rs).
 const DOOR_REFUSAL: &str = "Approve this in the Ghostex app on this computer or on your phone. A terminal or an agent can't approve a new device here.";
 
+/// The same for a change gxserver makes at the owner's click (`is_made_on_approval`).
+const CLICK_REFUSAL: &str = "Answer this in the Ghostex app on this computer or on your phone. A terminal or an agent can't answer it.";
+
+/// Request `id` when gxserver makes its change itself, which `caller` may then answer only as the
+/// owner's own click.
+fn owners_to_answer(
+    security: &security::SecurityState,
+    id: &str,
+    caller: &Principal,
+    now: u64,
+) -> Result<Option<security::ApprovalRequest>, (&'static str, String)> {
+    let asked = security
+        .approvals
+        .read(id, caller, now)
+        .filter(|asked| asked.action.is_made_on_approval());
+    if let Some(asked) = &asked {
+        if !security.makes_owner_clicks(caller) {
+            crate::audit::record(
+                crate::audit::Action::from_approval(asked),
+                crate::audit::Actor::from(caller),
+                crate::audit::Outcome::Refused(CLICK_REFUSAL.to_string()),
+                Some(crate::audit::ApprovalRef::from(asked)),
+            );
+            return Err(("forbidden", CLICK_REFUSAL.to_string()));
+        }
+    }
+    Ok(asked)
+}
+
 /// `/api/enrollOwnerKey` and `/api/enrollApproverKey`. The first key of each kind is taken on
 /// the owner's word (first owner key: the token file only; first approver key: the desktop's owner
 /// session); every later key needs an approved `addApproverKey` signed by a key already there.
@@ -711,14 +740,19 @@ fn enroll_key(
                 "Too many apps asked to manage this computer recently, so this one is paused for 15 minutes. Deny any asks you don't know (in Ghostex or on your phone) and try again shortly.".to_string(),
             ));
         }
-        let supports_pin = params.get("supportsPin").and_then(Value::as_bool) == Some(true);
+        let supports = |key: &str| params.get(key).and_then(Value::as_bool) == Some(true);
+        let supports_full_pin = supports("supportsFullPin");
+        let supports_pin = supports_full_pin || supports("supportsPin");
         let nonce = security::random_b64(32);
         let (pin, check_tag, check_phrase) = {
             use sha2::{Digest, Sha256};
             if supports_pin {
-                let pin = ghostex_gx_protocol::approval::owner_key_pin(&Sha256::digest(
+                let mut pin = ghostex_gx_protocol::approval::owner_key_pin(&Sha256::digest(
                     ghostex_gx_protocol::approval::owner_key_pin_input(&nonce, &key_id),
                 ));
+                if !supports_full_pin {
+                    pin = ghostex_gx_protocol::pairing::short_pairing_pin(&pin).to_string();
+                }
                 (
                     Some(pin.clone()),
                     format!("(PIN: {pin})"),
@@ -930,6 +964,7 @@ fn handle(
                 log_read_when_changed(state, caller, &id, "notFound");
                 return Err(("notFound", security::GONE_MESSAGE.to_string()));
             };
+            crate::owner_asks::note_read(caller, &request);
             let mut answer = json!({ "request": request });
             let current = security.approvals.replacement(&request, caller, now);
             log_read_when_changed(
@@ -956,6 +991,7 @@ fn handle(
                 key_id,
                 understands,
                 signature,
+                choice,
             } = parse(params)?;
             // A new device, a terminal's pairing code or another owner: only the door's keepers
             // (CDXC:Security 2026-11-16 in security/policy.rs).
@@ -980,6 +1016,8 @@ fn handle(
                     return Err(("forbidden", DOOR_REFUSAL.to_string()));
                 }
             }
+            // The token file is also what an agent's shell can read, so a terminal can't give these.
+            let made_here = owners_to_answer(security, &id, caller, now)?;
             // The proven ask to manage this computer reached gxserver with the token file the
             // terminal approves with, so it is the one request its own asker may approve.
             let own_ok = by_terminal
@@ -1006,6 +1044,7 @@ fn handle(
                     now,
                     own_ok,
                     &understands,
+                    choice.as_deref(),
                 )
             }
             .map_err(|error| approval_error(&error))?;
@@ -1024,6 +1063,9 @@ fn handle(
             // The request's outcome against its id, by the device that approved it.
             let mut logged = crate::audit::Action::from_approval(&request);
             logged.kind = "approval.approved".to_string();
+            if let Some(answer) = request.decided_label() {
+                logged.summary.push_str(&format!(" ({answer})"));
+            }
             crate::audit::record(
                 logged,
                 crate::audit::Actor::from(caller),
@@ -1034,6 +1076,16 @@ fn handle(
                 request: request.clone(),
                 key_id,
             });
+            if made_here.is_some() {
+                if request.action == security::SensitiveAction::AutopilotHeldStep {
+                    crate::autopilot::held::approved(security, &request)
+                        .map_err(|error| ("internalError", error))?;
+                } else {
+                    crate::cloud_boxes::ask_approved(&state.paths, security, &request)
+                        .map_err(|error| ("internalError", error))?;
+                    crate::cloud_boxes::spend_changed(state);
+                }
+            }
             Ok(json!({ "request": request }))
         }
         security::APPROVALS_DENY_ENDPOINT => {
@@ -1050,6 +1102,9 @@ fn handle(
                     "Answer this in Ghostex on a computer.".to_string(),
                 ));
             }
+            // A no is the owner's too: it takes the question out of their Inbox, for every thread.
+            let _one_ask = owners_to_answer(security, &id, caller, now)?
+                .map(|_| crate::cloud_boxes::hold_raises());
             let request = security
                 .approvals
                 .deny(&id, caller, now)
@@ -1060,6 +1115,10 @@ fn handle(
                 }
                 ghostex_gx_protocol::approval::SensitiveAction::AddApproverKey => {
                     security.note_owner_key_denial(now);
+                }
+                ghostex_gx_protocol::approval::SensitiveAction::RaiseCloudLimit
+                | ghostex_gx_protocol::approval::SensitiveAction::UseCloudBoxes => {
+                    crate::cloud_boxes::ask_denied(&state.paths, &request);
                 }
                 _ => {}
             }
@@ -1584,6 +1643,7 @@ pub(crate) fn start_security_events(state: std::sync::Arc<AppState>) {
                         .await;
                     }
                     ticks += 1;
+                    let _ = tokio::task::spawn_blocking(move || crate::owner_asks::sync(&state)).await;
                 }
                 event = events.recv() => {
                     let event = match event {
@@ -1593,8 +1653,14 @@ pub(crate) fn start_security_events(state: std::sync::Arc<AppState>) {
                     };
                     let Some(state) = weak.upgrade() else { return };
                     note_request_event(&state, &event);
+                    let answer = match &event {
+                        security::SecurityEvent::ApprovalApproved { .. } => Some(true),
+                        security::SecurityEvent::ApprovalDenied { .. } => Some(false),
+                        _ => None,
+                    };
                     let (change, request) = match &event {
-                        security::SecurityEvent::ApprovalRequested { request } => ("requested", request),
+                        security::SecurityEvent::ApprovalRequested { request }
+                        | security::SecurityEvent::ApprovalAskersChanged { request } => ("requested", request),
                         security::SecurityEvent::ApprovalApproved { request, .. } => ("approved", request),
                         security::SecurityEvent::ApprovalDenied { request, .. } => ("denied", request),
                         security::SecurityEvent::ApprovalExpired { request }
@@ -1608,6 +1674,21 @@ pub(crate) fn start_security_events(state: std::sync::Arc<AppState>) {
                         "change": change,
                         "request": request,
                     }));
+                    if request.action.is_made_on_approval() {
+                        let request = request.clone();
+                        tokio::spawn(async move {
+                            let owned = state.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                if request.status
+                                    != ghostex_gx_protocol::approval::ApprovalStatus::Pending {
+                                    crate::owner_asks::ended(&owned, &request, answer);
+                                }
+                                crate::owner_asks::sync(&owned);
+                            })
+                            .await;
+                            let _ = crate::inbox_list::refresh(&state).await;
+                        });
+                    }
                 }
             }
         }

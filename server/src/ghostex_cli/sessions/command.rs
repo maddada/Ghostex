@@ -29,12 +29,14 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
      */
     if flags.truthy("json") && flags.truthy("mobileSummary") {
         let icon_refs = flags.truthy("iconRefs");
+        let chosen_icon_refs = flags.truthy("chosenIconRefs");
         // A repeat while gxserver's state is unchanged is answered from the last run's printed text
         // (summary_memo.rs).
         let run = begin_summary_run(
             args,
             should_use_local_gxserver_state_fallback(flags),
             icon_refs,
+            chosen_icon_refs,
         );
         if let Some(printed) = run.as_ref().and_then(read_summary_memo) {
             print!("{printed}");
@@ -43,6 +45,9 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
         let mut merged = mobile_summary_value(flags, true)?;
         if let (true, Value::Object(map)) = (icon_refs, &mut merged) {
             swap_icons_for_refs(map);
+        }
+        if let (true, Value::Object(map)) = (chosen_icon_refs, &mut merged) {
+            swap_chosen_icons_for_refs(map);
         }
         let printed = format!("{}\n", render_json(&merged));
         if let Some(run) = &run {

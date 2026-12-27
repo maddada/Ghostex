@@ -16,10 +16,16 @@ use serde_json::{Value, json};
 
 use super::place::WebPlace;
 use super::view::{CODEX_WEB_PROFILE, CODEX_WEB_URL};
+use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::runtime_state::*;
 use crate::app::titlebar::account_usage::account_display_text;
-use crate::*;
+use crate::prelude::*;
 
 const SELECTION_FILE: &str = "codex-web-account.json";
 /// The sites whose cookies hold a ChatGPT sign-in.

@@ -99,6 +99,37 @@ pub(super) fn apply_grok_session_metadata(state: &mut GrokState, result: &Value)
     }
 }
 
+/// The Grok lineup with how many tokens each model can hold, which only a running Native Grok
+/// reports (`_meta/totalContextTokens`), so the chat's model picker can say it. `None` when it
+/// reported none, and the chat keeps the shared catalog's lineup.
+pub(crate) fn grok_catalog_with_context_windows(available_models: &[Value]) -> Option<Value> {
+    let mut agent = crate::agent_model_catalog::catalog_agent("grok")?;
+    let mut reported = false;
+    for row in agent.get_mut("models")?.as_array_mut()? {
+        let window = available_models
+            .iter()
+            .find(|entry| {
+                let id = entry.get("modelId").or_else(|| entry.get("id"));
+                id.is_some() && id == row.get("value")
+            })
+            .and_then(|entry| entry.pointer("/_meta/totalContextTokens"))
+            .and_then(Value::as_u64)
+            .filter(|tokens| *tokens > 0);
+        if let Some(window) = window {
+            row["contextWindow"] = json!(window);
+            reported = true;
+        }
+    }
+    reported.then(|| {
+        json!({
+            "schemaVersion": 1,
+            "updatedAt": "2026-12-27",
+            "effortLabels": {},
+            "agents": { "grok": agent },
+        })
+    })
+}
+
 pub(super) fn grok_model_offered_efforts(available_models: &Value, model_id: &str) -> Vec<String> {
     let Some(entry) = available_models.as_array().and_then(|arr| {
         arr.iter().find(|e| {
@@ -250,7 +281,7 @@ pub(super) fn apply_grok_model_and_effort(
             find_thought_level_config_option_id(&s.config_options)
         };
         if let Some(cfg_id) = cfg_id {
-            let _ = transport.call(
+            transport.call(
                 "session/set_config_option",
                 json!({
                     "sessionId": sid,
@@ -258,7 +289,7 @@ pub(super) fn apply_grok_model_and_effort(
                     "value": eff,
                 }),
                 GROK_RPC_TIMEOUT,
-            );
+            )?;
         }
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         s.current_effort = Some(eff);

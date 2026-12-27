@@ -14,10 +14,15 @@ use gpui_component::{
     v_flex,
 };
 
-use super::*;
+use crate::app::actions::*;
+use crate::app::consts::*;
 use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::titlebar_panels::*;
+use crate::app::native_sidebar::project_status::commit_lines;
 use crate::app::screenshot_mode::masked_string;
-use crate::*;
 
 pub(crate) fn titlebar_popup_standard_menu_row(
     icon_path: &'static str,
@@ -203,20 +208,12 @@ pub(crate) fn titlebar_popup_git_changes_menu_row(
     titlebar_popup_git_status_menu_row(
         TITLEBAR_ICON_CODE,
         "Changes".to_string(),
-        h_flex()
-            .gap(px(6.0))
-            .flex_shrink_0()
-            .text_size(px(12.0))
-            .child(
-                div()
-                    .text_color(titlebar_popup_git_additions_color())
-                    .child(format!("+{additions}")),
-            )
-            .child(
-                div()
-                    .text_color(titlebar_popup_git_deletions_color())
-                    .child(format!("\u{2212}{deletions}")),
-            ),
+        commit_lines(additions, deletions, 12.0, |lines| lines.to_string()).unwrap_or_else(|| {
+            div()
+                .text_size(px(12.0))
+                .text_color(titlebar_popup_git_section_label_color())
+                .child(ghostex_i18n::tr("None"))
+        }),
         false,
     )
 }

@@ -1,8 +1,10 @@
 //! The paths the Agents Hub's Open folder and Open in built-in editor buttons hand the app.
 use std::path::{Path, PathBuf};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::manage_docs_chat_files::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::prelude::*;
 
 /// CDXC:AgentLauncher 2026-12-21 WHY:
 /// The library's paths come from gxserver's answer about this computer's agent files (server/src/agents_hub/), drawn by the native Hub; no web page can name one. The old catalog check (proving a path against the desktop's own catalog builder, CDXC:AgentLauncher 2026-06-24) guarded paths a React page sent and would now disagree with gxserver's list, so the opener checks only that the path is absolute and exists, and opens a file's folder rather than the file, so nothing is ever run.

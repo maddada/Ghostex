@@ -426,6 +426,10 @@ pub(super) fn snapshot_from_view(
                     hidden: space.hidden,
                     joined_workspace: space.joined_workspace.clone(),
                     logo: space.logo.clone(),
+                    logo_is_project: space
+                        .first_project
+                        .as_ref()
+                        .is_some_and(|project| project.icon_data_url.is_some()),
                 },
             )
             .collect(),
@@ -694,6 +698,9 @@ fn project_context(group: &GroupView) -> Option<Value> {
         "discoveredIconDataUrl",
         context.discovered_icon_data_url.clone(),
     );
+    if let Some(tile) = &context.icon_tile {
+        object.insert("iconTile".to_string(), tile.to_icon());
+    }
     if !context.repos.is_empty() {
         object.insert("repos".to_string(), json!(context.repos));
     }

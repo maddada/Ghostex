@@ -11,10 +11,10 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, full_value_tooltip, icon, is_long_value, settings_button_sized,
-    settings_dialog_surface, settings_icon, settings_icon_button, short_version, tooltip_text,
+    settings_dialog_surface, settings_icon, settings_icon_button, settings_section_heading,
+    short_version, tooltip_text,
 };
 use super::RemoteTab;
-use super::easy_connect::path_card;
 use super::model::*;
 use super::ssh_form::{
     DraftField, SshFormInputs, apply_field, put_back_clipped, save_check, words,
@@ -498,7 +498,11 @@ impl RemoteTab {
                 keep_independent_settings(&mut machine, &machines[index]);
                 machines[index] = machine;
             }
-            None => machines.push(machine),
+            None => {
+                #[cfg(not(ghostex_web))]
+                crate::app::native_sidebar::device_checks::mesh_saved::connected_here(&id, cx);
+                machines.push(machine)
+            }
         }
         self.save_remote_machines(normalize_remote_machines(&Value::Array(machines)), cx);
         if !password.trim().is_empty() {
@@ -689,26 +693,20 @@ pub(super) fn machines_section(
     } else {
         format!("{connected} of {saved} connected")
     };
-    let head = super::reach::section_head(
-        t,
-        "remote-machines-head",
-        ICON_DEVICE_DESKTOP,
-        "Computers this machine connects to",
-        line,
-    );
-    let body = v_flex()
+    // The cards are the user's pick (CDXC:RemotePairing 2026-09-03 above); no frame around them.
+    v_flex()
+        .id("remote-machines")
         .w_full()
         .min_w_0()
-        .gap(px(8.0))
-        .children(rows)
-        .into_any_element();
-    path_card(
-        t,
-        "remote-machines-card",
-        head,
-        div().into_any_element(),
-        Some(body),
-    )
+        .gap(px(12.0))
+        .child(settings_section_heading(
+            &t.p,
+            "Computers this machine connects to",
+            Some(line.into()),
+            None,
+        ))
+        .child(v_flex().w_full().min_w_0().gap(px(8.0)).children(rows))
+        .into_any_element()
 }
 
 /// The 32px tile a machine tile's icon sits in.
@@ -1136,7 +1134,7 @@ fn dialog_machine_id(tab: &RemoteTab) -> Option<String> {
         .and_then(|dialog| dialog.machine_id.clone())
 }
 
-/// The dialog's pairing line: the three words to compare, or why pairing stopped.
+/// The dialog's pairing line: the code to compare, or why pairing stopped.
 fn computer_pairing_panel(t: &RemoteTokens, pairing: &ComputerPairing) -> AnyElement {
     let frame = v_flex()
         .w_full()
@@ -1169,18 +1167,27 @@ fn computer_pairing_panel(t: &RemoteTokens, pairing: &ComputerPairing) -> AnyEle
                         format!("Approve this computer on {computer}. Check it shows the same PIN:")
                     } else {
                         format!(
-                            "Approve this computer on {computer}. Check it shows the same three words:"
+                            "Approve this computer on {computer}. Check it shows the same words:"
                         )
                     },
                     true,
                 ))
-                .child(pairing_code_boxes(&t.p.modal, pin.as_deref(), words, true))
+                .child(pairing_code_boxes(
+                    &t.p.modal,
+                    pin.as_deref(),
+                    words,
+                    CodeSize::Row,
+                ))
                 .child(detail(
                     t,
                     if has_pin {
-                        "Click Approve there only if it shows this PIN."
+                        "Click Approve there only if it shows this PIN.".to_string()
                     } else {
-                        "Click Approve there only if it shows these words."
+                        format!(
+                            "{} {}",
+                            ghostex_i18n::tr("Click Approve there only if it shows these words."),
+                            older_there(computer)
+                        )
                     },
                     true,
                 ))

@@ -509,6 +509,13 @@ impl ControlPanel {
         })
         .detach();
     }
+    /// CDXC:Coordinators 2026-12-26 WHY:
+    /// Call it only inside a spawned task, never while asking. It reads `GhostexGpuiApp`, and the panel's first read starts in `new`, while the app is being updated to open the window: reading it there panics and ends Ghostex.
+    fn read_details_gen(&self) -> Option<Rc<dyn Fn(&App) -> u64>> {
+        self.cache_hooks
+            .as_ref()
+            .map(|hooks| hooks.read_details_gen.clone())
+    }
     fn missing_revision(&self) -> bool {
         !self.fresh()
             && self.data["revision"]
@@ -524,11 +531,9 @@ impl ControlPanel {
         let mut ask = self.ids.clone();
         ask["op"] = json!("read");
         let seen = self.data["stamp"].clone();
-        let started_details_gen = self
-            .cache_hooks
-            .as_ref()
-            .map(|hooks| (hooks.read_details_gen)(cx));
+        let read_details_gen = self.read_details_gen();
         cx.spawn(async move |view, cx| {
+            let started_details_gen = read_details_gen.map(|read| cx.update(|cx| read(cx)));
             let answer = gx_rpc(remote, "/api/coordinatorControlPanel", ask).await;
             let _ = view.update(cx, |this, cx| {
                 // If another user request (e.g. Preview) is in flight, defer a fresh read until
@@ -619,11 +624,9 @@ impl ControlPanel {
             self.schedule_loading_indicator(cx);
         }
         let remote = self.remote.clone();
-        let started_details_gen = self
-            .cache_hooks
-            .as_ref()
-            .map(|hooks| (hooks.read_details_gen)(cx));
+        let read_details_gen = self.read_details_gen();
         cx.spawn(async move |view, cx| {
+            let started_details_gen = read_details_gen.map(|read| cx.update(|cx| read(cx)));
             let res = gx_rpc(remote, "/api/coordinatorControlPanel", q).await;
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
@@ -917,6 +920,65 @@ impl ControlPanel {
         )
     }
 
+    /// The Computer row of a rule: the app's computer dropdown, with the choices that are no single
+    /// computer first.
+    fn computer_row(
+        &mut self,
+        inherit: bool,
+        value: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.p;
+        let mut options: Vec<_> = self
+            .machines(inherit)
+            .into_iter()
+            .map(|(id, name)| {
+                let mut option = fields::ComputerOption::choice(id, name);
+                let known = pick(&self.data["computers"]["rows"], "id", &json!(option.id));
+                option.icon = (!known.is_null())
+                    .then(|| crate::app::gx_chat::session_directory::place_icon(&option.id));
+                option
+            })
+            .collect();
+        if !options.iter().any(|option| option.id == value) {
+            options.push(fields::ComputerOption::choice(
+                value.clone(),
+                format!("{value} · unavailable"),
+            ));
+        }
+        let trigger = fields::computer_dropdown(
+            &p,
+            "coordinator-rule-computer",
+            options,
+            &value,
+            fields::ComputerDropdownLook {
+                disabled: self.busy,
+                ..fields::ComputerDropdownLook::fill()
+            },
+            |this: &mut Self, value, _, cx| {
+                if let Some(rule) = this.draft.pointer_mut(&this.edit) {
+                    rule["computer"] = json!(value);
+                }
+                this.reset();
+                cx.notify()
+            },
+            w,
+            cx,
+        );
+        let control = div()
+            .w_full()
+            .min_w_0()
+            .when(!self.stacked, |d| d.w(px(fields::CONTROL_LANE_WIDTH)))
+            .child(trigger);
+        fields::editor_row(
+            &p,
+            "computer",
+            RowSpec::new("Computer").stacked(self.stacked),
+            control.into_any_element(),
+        )
+    }
+
     fn machines(&self, inherit: bool) -> Choices {
         let m = &self.data["computers"];
         let name = |v: &Value| {
@@ -1092,14 +1154,7 @@ impl ControlPanel {
             if fallback && machine.is_empty() {
                 machine = "default".into()
             }
-            picks.push(self.option_row(
-                "computer",
-                "Computer",
-                self.machines(!fallback),
-                machine,
-                w,
-                cx,
-            ));
+            picks.push(self.computer_row(!fallback, machine, w, cx));
             body=body.children(fields::settings_section(&p,"",None,None,picks)).child(self.note("Default follows this coordinator. Main follows Ghostex. A pinned computer stays fixed."));
             let mut actions = h_flex().flex_wrap().gap_2();
             if !fallback {
@@ -1712,7 +1767,11 @@ impl ModalCornerClose for ControlPanel {
 }
 
 const GROUPS: [(&str, &str, std::ops::Range<usize>); 3] = [
-    ("Coordinator", "titlebar/coordinator-crown.svg", 0..3),
+    (
+        "Coordinator",
+        ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
+        0..3,
+    ),
     ("Instructions", "modals/settings/book.svg", 3..6),
     ("Advanced", "modals/settings/settings.svg", 6..8),
 ];
@@ -1782,6 +1841,7 @@ impl ControlPanel {
     fn navigation(&self, cx: &Context<Self>) -> AnyElement {
         let mut groups = Vec::new();
         let mut pages = Vec::new();
+        let mut open = None;
         for (i, (title, icon, range)) in GROUPS.into_iter().enumerate() {
             let selected = range.contains(&self.tab);
             groups.push(rail::rail_group(
@@ -1798,7 +1858,7 @@ impl ControlPanel {
                 }),
             ));
             if selected {
-                pages.push(rail::rail_heading(&self.p, title));
+                open = Some(ghostex_i18n::tr(title).into());
                 for index in range {
                     pages.push(
                         rail::rail_page(
@@ -1815,7 +1875,7 @@ impl ControlPanel {
                 }
             }
         }
-        rail::rail_columns(&self.p, groups, pages, true, &self.groups, &self.pages)
+        rail::rail_columns(&self.p, groups, pages, open, &self.groups, &self.pages)
     }
 }
 
@@ -2140,5 +2200,68 @@ impl Render for ControlPanel {
                 }
             }))
             .child(shell::settings_layout(nav, fixed.child(body).child(bottom)))
+    }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+    use std::cell::Cell;
+
+    /// Stands in for `GhostexGpuiApp`, which owns the counter the panel reads.
+    struct Owner {
+        details_gen: u64,
+    }
+
+    /// Opens the panel the way the app does, inside its own update, and returns what the panel's
+    /// first read saw. Without a snapshot it reads through `request`, with one through `refresh`.
+    fn open_from_inside_an_update(cached: Option<Value>, cx: &mut TestAppContext) -> Option<u64> {
+        cx.update(gpui_component::init);
+        let owner = cx.new(|_| Owner { details_gen: 7 });
+        let seen: Rc<Cell<Option<u64>>> = Rc::default();
+        let hooks = ControlPanelCacheHooks {
+            read_details_gen: {
+                let (owner, seen) = (owner.clone(), seen.clone());
+                Rc::new(move |cx| {
+                    let details_gen = owner.read(cx).details_gen;
+                    seen.set(Some(details_gen));
+                    details_gen
+                })
+            },
+            on_cache: Rc::new(|_, _, _, _| {}),
+        };
+        owner.update(cx, |_, cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| {
+                    ControlPanel::new(
+                        ModalPalette::resolve(false, None),
+                        Rc::new(|_, _| {}),
+                        None,
+                        json!({ "projectId": "Ptest", "sessionId": "Gtest" }),
+                        None,
+                        cached,
+                        Some(hooks),
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .expect("the panel's window");
+        });
+        // One step at a time: the read itself needs a gxserver, which a test does not have.
+        while seen.get().is_none() && cx.executor().tick() {}
+        seen.get()
+    }
+
+    #[gpui::test]
+    fn the_first_open_reads_the_app_only_after_its_update(cx: &mut TestAppContext) {
+        assert_eq!(open_from_inside_an_update(None, cx), Some(7));
+    }
+
+    #[gpui::test]
+    fn a_second_open_reads_the_app_only_after_its_update(cx: &mut TestAppContext) {
+        let snapshot = json!({ "draft": {}, "revision": "1", "stamp": "1" });
+        assert_eq!(open_from_inside_an_update(Some(snapshot), cx), Some(7));
     }
 }

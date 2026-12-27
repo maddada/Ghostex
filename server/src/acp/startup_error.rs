@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use crate::session_chat_notice::{
     SessionChatTerminalNotice, SessionChatTerminalNoticeAction,
     SessionChatTerminalNoticeActionKind, SessionChatTerminalNoticeSeverity,
-    SessionChatTerminalNoticeSource, SESSION_CHAT_NOTICE_ACTION_RETRY_START,
-    SESSION_CHAT_NOTICE_AGENT_EXITED, SESSION_CHAT_NOTICE_LOGIN_EXPIRED, START_FAILURE_DETAIL,
+    SessionChatTerminalNoticeSource, SESSION_CHAT_NOTICE_AGENT_EXITED,
+    SESSION_CHAT_NOTICE_LOGIN_EXPIRED, START_FAILURE_DETAIL,
 };
 
 #[derive(Clone, Debug)]
@@ -116,7 +116,7 @@ const NEVER_STARTED_AFTER: Duration = Duration::from_secs(60);
 
 /// What the card for a host that never ran ends with (`startup_error_notice` keys its title on it).
 const NEVER_STARTED_TAIL: &str =
-    "Your shell's startup files may have restarted the shell; check in Terminal view, then try again.";
+    "Something in your shell's startup files may have stopped it. Check them, then try again.";
 
 /// Native starts waiting for their host: when the terminal was told to run it, and the agent family.
 static HOST_LAUNCHES: LazyLock<Mutex<HashMap<(String, String), (Instant, String)>>> =
@@ -131,7 +131,7 @@ const HOST_LAUNCH_STALE: Duration = Duration::from_secs(30 * 60);
 /// Notes that a Native session's terminal was just started with its `acp-host` command.
 ///
 /// CDXC:AgentProviders 2026-12-04 WHY:
-/// GitHub #1145: a shell that restarts itself while its startup files load (Atuin's pty-proxy did, zmx/zsh_startup.rs) drops the step that runs `acp-host`, so the host neither opens its channel nor posts a startup error, and the chat said "starting" for good with messages queued behind it. The screen reading of a failed start (session_chat_start_failure.rs) needs a prompt it recognizes (fish's `>` is not one), and self-heal only acts on a host it saw once. So the start is timed here: no host process and no channel `NEVER_STARTED_AFTER` after the launch is recorded as a failed start, and the chat shows its card with Try again and Terminal view. It is checked after the screen reading (session_chat_options/detection.rs), so a start that card already explains keeps that card.
+/// GitHub #1145: a shell that restarts itself while its startup files load (Atuin's pty-proxy did, zmx/zsh_startup.rs) drops the step that runs `acp-host`, so the host neither opens its channel nor posts a startup error, and the chat said "starting" for good with messages queued behind it. The screen reading of a failed start (session_chat_start_failure.rs) needs a prompt it recognizes (fish's `>` is not one), and self-heal only acts on a host it saw once. So the start is timed here: no host process and no channel `NEVER_STARTED_AFTER` after the launch is recorded as a failed start, and the chat shows its card with Try again. It is checked after the screen reading (session_chat_options/detection.rs), so a start that card already explains keeps that card.
 pub(crate) fn note_host_launch(project_id: &str, session_id: &str, family: &str) {
     if let Ok(mut map) = HOST_LAUNCHES.lock() {
         if map.len() >= HOST_LAUNCHES_MAX {
@@ -190,7 +190,7 @@ pub(crate) fn never_started(project_id: &str, session_id: &str) -> Option<AcpSta
         project_id,
         session_id,
         &family,
-        &format!("{label} never ran in its terminal. {NEVER_STARTED_TAIL}"),
+        &format!("{label} never started. {NEVER_STARTED_TAIL}"),
         false,
     );
     get(project_id, session_id)
@@ -308,6 +308,8 @@ pub(crate) fn looks_like_auth_error(message: &str) -> bool {
         || lower.contains("missing api key")
         || lower.contains("no api key")
         || lower.contains("has no stored credentials")
+        // Claude Swap's words for a saved login that is signed out.
+        || lower.contains("failed validation. log in with that account")
         // Pi and OMP with no provider signed in ("No API key found for the selected model. Use
         // /login to log into a provider", "No model selected. Use /login, set an API key…").
         || lower.contains("use /login")
@@ -315,9 +317,9 @@ pub(crate) fn looks_like_auth_error(message: &str) -> bool {
 
 /// The first agy release that offers every model to every ACP client (`agy acp`).
 const ANTIGRAVITY_OPEN_MODELS: [u64; 3] = [1, 5, 1];
-/// What the refusal of an older agy in a Native chat ends with; `startup_error_notice` shows it as
-/// the card's text, with Terminal view and Try again.
-const ANTIGRAVITY_TOO_OLD_TAIL: &str = "Or switch this chat to Terminal.";
+/// What the refusal of an older agy in a Native chat ends with ([`antigravity_update_needed`]);
+/// `startup_error_notice` shows it as the card's text, with Try again.
+const ANTIGRAVITY_TOO_OLD_TAIL: &str = "(Settings > Updates), then try again.";
 
 /// Why a Native Antigravity chat won't run on the agy that answered `initialize`, or `None`.
 ///
@@ -338,7 +340,6 @@ pub(crate) fn antigravity_too_old(initialize: &serde_json::Value) -> Option<Stri
         .pointer("/agentInfo/version")
         .and_then(serde_json::Value::as_str);
     antigravity_update_needed(version)
-        .map(|message| format!("{message} {ANTIGRAVITY_TOO_OLD_TAIL}"))
 }
 
 /// The update instruction for an agy older than 1.5.1 or whose version can't be read, or `None`
@@ -520,14 +521,14 @@ pub(crate) fn signed_out_detail(label: &str) -> String {
     format!("Sign in to {label} again, or switch this chat to another account.")
 }
 
+/// The card of a Native agent that did not start.
+///
+/// CDXC:AgentProviders 2026-12-27 WHY: none of these offer Terminal view. On a Native chat it
+/// reopened the agent Terminal-based, which most people have hidden and which fails the same way
+/// (signed out, a broken install), so Try again is the way on and Details has the agent's words.
 pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminalNotice {
     let label = agent_label(&err.family);
-    let retry_action = SessionChatTerminalNoticeAction {
-        id: SESSION_CHAT_NOTICE_ACTION_RETRY_START.to_string(),
-        label: "Try again".to_string(),
-        kind: SessionChatTerminalNoticeActionKind::RestartAgent,
-        send: None,
-    };
+    let retry_action = SessionChatTerminalNoticeAction::try_again();
     if err.message.ends_with(NEVER_STARTED_TAIL) {
         return SessionChatTerminalNotice::new(
             SESSION_CHAT_NOTICE_AGENT_EXITED,
@@ -536,10 +537,7 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
             format!("{label} didn't start"),
         )
         .with_detail(err.message.clone())
-        .with_actions(vec![
-            retry_action,
-            SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
-        ])
+        .with_actions(vec![retry_action])
         .with_input_blocking(true);
     }
     if super::agent_updating::timed_out(&err.message) {
@@ -551,10 +549,7 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
         )
         .with_detail(super::agent_updating::timed_out_detail(label))
         .with_details(Some(err.message.clone()))
-        .with_actions(vec![
-            retry_action,
-            SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
-        ])
+        .with_actions(vec![retry_action])
         .with_input_blocking(true);
     }
     if err.family == "antigravity" && err.message.ends_with(ANTIGRAVITY_TOO_OLD_TAIL) {
@@ -565,14 +560,11 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
             "Antigravity needs an update".to_string(),
         )
         .with_detail(err.message.clone())
-        .with_actions(vec![
-            SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
-            retry_action,
-        ])
+        .with_actions(vec![retry_action])
         .with_input_blocking(true);
     }
     // A chat in Antigravity's private profile while Antigravity is signed out on this computer:
-    // the profile's row in Settings signs it in, and Terminal view cannot open a profile chat.
+    // the profile's row in Settings signs it in.
     if err.family == "antigravity"
         && err
             .message
@@ -641,10 +633,7 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
         )
         .with_detail(signed_out_detail(label))
         .with_details(Some(err.message.clone()))
-        .with_actions(vec![
-            retry_action,
-            SessionChatTerminalNoticeAction::switch_to_terminal("Terminal view"),
-        ])
+        .with_actions(vec![retry_action])
         .with_input_blocking(true)
     } else {
         SessionChatTerminalNotice::new(
@@ -655,10 +644,7 @@ pub(crate) fn startup_error_notice(err: &AcpStartupError) -> SessionChatTerminal
         )
         .with_detail(START_FAILURE_DETAIL)
         .with_details(Some(err.message.clone()))
-        .with_actions(vec![
-            retry_action,
-            SessionChatTerminalNoticeAction::switch_to_terminal("Open Terminal"),
-        ])
+        .with_actions(vec![retry_action])
         .with_input_blocking(true)
     }
 }

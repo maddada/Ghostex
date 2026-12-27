@@ -4,7 +4,7 @@
 use super::view::NativeBotFeedView;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::window_glass_active_in;
-use crate::app::model::*;
+use crate::app::model::titlebar_mode::*;
 use gpui::{
     AnyElement, AnyView, AppContext as _, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, StyleRefinement, Styled as _, Window, div,

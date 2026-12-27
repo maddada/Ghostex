@@ -52,6 +52,8 @@ pub struct Content {
 pub struct Tab {
     pub id: TabId,
     pub content: Content,
+    /// The tab it was opened from, which closing it goes back to.
+    pub(crate) from: Option<TabId>,
 }
 
 /// One island. More than one tab when islands were merged into it.
@@ -72,6 +74,7 @@ impl Tile {
             .map(|content| Tab {
                 id: TabId(fresh()),
                 content: *content,
+                from: None,
             })
             .collect();
         Self::of(tabs, active.min(contents.len().saturating_sub(1)), share)
@@ -86,8 +89,13 @@ impl Tile {
         }
     }
 
+    /// The tab in front.
+    pub fn tab(&self) -> &Tab {
+        &self.tabs[self.active.min(self.tabs.len() - 1)]
+    }
+
     pub fn content(&self) -> Content {
-        self.tabs[self.active.min(self.tabs.len() - 1)].content
+        self.tab().content
     }
 
     /// Adds a tab at the end of this island and makes it active.
@@ -95,10 +103,58 @@ impl Tile {
         self.tabs.push(Tab {
             id: TabId(fresh()),
             content,
+            from: None,
         });
         let index = self.tabs.len() - 1;
         self.active = index;
         index
+    }
+
+    /// Adds a tab right behind the one at `by`, in front or not. One that is not goes behind those
+    /// `by` has opened there already, so several keep the order they were opened in.
+    pub(crate) fn push_behind(&mut self, by: usize, content: Content, front: bool) {
+        let from = self.tabs[by].id;
+        let mut at = by + 1;
+        while !front && self.tabs.get(at).is_some_and(|tab| tab.from == Some(from)) {
+            at += 1;
+        }
+        let tab = Tab {
+            id: TabId(fresh()),
+            content,
+            from: Some(from),
+        };
+        self.tabs.insert(at, tab);
+        if front {
+            self.active = at;
+        } else if at <= self.active {
+            self.active += 1;
+        }
+    }
+
+    /// Adds a tab before the one at `at`. The one in front stays in front.
+    pub(crate) fn insert(&mut self, at: usize, content: Content) {
+        let tab = Tab {
+            id: TabId(fresh()),
+            content,
+            from: None,
+        };
+        self.tabs.insert(at, tab);
+        if at <= self.active {
+            self.active += 1;
+        }
+    }
+
+    /// Takes a tab out. The one in front goes back to the tab it was opened from, if that is here.
+    pub(crate) fn remove(&mut self, index: usize) -> Tab {
+        let tab = self.tabs.remove(index);
+        let from = tab.from.filter(|_| self.active == index);
+        let from = from.and_then(|from| self.tabs.iter().position(|tab| tab.id == from));
+        if let Some(from) = from {
+            self.active = from;
+        } else if self.active > index || self.active >= self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        tab
     }
 }
 
@@ -131,6 +187,8 @@ pub struct Column {
     pub id: ColumnId,
     pub tiles: Vec<Tile>,
     pub width: Width,
+    /// The width it goes back to when it no longer fills the view.
+    pub unfilled: Width,
 }
 
 impl Column {
@@ -139,6 +197,7 @@ impl Column {
             id: ColumnId(fresh()),
             tiles,
             width,
+            unfilled: Width::Auto,
         }
     }
 }
@@ -174,14 +233,6 @@ impl Lane {
             columns: Vec::new(),
             focus: Focus::default(),
             scroll: 0.0,
-        }
-    }
-
-    pub fn ungrouped(id: LaneId, chat: Content) -> Self {
-        Self {
-            ungrouped: true,
-            columns: vec![Column::new(vec![Tile::new(&[chat], 0, 1.0)], Width::Auto)],
-            ..Self::new(id)
         }
     }
 
@@ -446,6 +497,12 @@ impl Lanes {
     /// Everything open in any lane.
     pub fn contents(&self) -> impl Iterator<Item = Content> {
         self.all().flat_map(|l| l.contents())
+    }
+
+    /// What each lane's focused island shows.
+    pub fn contents_in_front(&self) -> Vec<ContentId> {
+        let focused = self.all().filter_map(|l| l.focused());
+        focused.map(|tile| tile.content().id).collect()
     }
 
     /// Where something is in the strip.

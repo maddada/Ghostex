@@ -9,8 +9,10 @@ use gpui::{
 
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{read_preference_value, write_client_document_value};
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::native_changes::{
     ChangesHostFn, ChangesHostInfo, ChangesPreset, ChangesRequest, ChangesView,
 };

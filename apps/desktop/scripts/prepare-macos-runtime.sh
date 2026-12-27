@@ -427,18 +427,18 @@ EOF
 	# CDXC:Build 2026-06-24-20:22: Local start must fail before packaging when server no longer compiles. This function is called outside command substitution so `set -e` can abort on Cargo errors instead of stamping the current source digest and copying a stale daemon binary.
 	# CDXC:Build 2026-09-02: cargo discovers `.cargo/config.toml` from its working directory, not from `--manifest-path`, and `cargo xtask start` runs this script from the repo root. Build from inside the server crate so `server/.cargo/config.toml` (kache rustc-wrapper) applies; the target dir is still `$GXSERVER_RS_ROOT/target`, so the output paths above are unchanged.
 	# CDXC:Build 2026-09-04 WHY:
-	# gxserver is one 168k-line leaf crate, so every local start that touched
+	# The server's own code is one large crate, so every local start that touched
 	# server/ paid a full non-incremental release compile (~27s). The per-package
-	# override enables incremental codegen for the gxserver package only;
+	# overrides in server/local-start/ enable incremental codegen for the server's crates only;
 	# dependencies keep their profile hash and stay served by kache, and
 	# release builds (no GHOSTEX_LOCAL_START) keep the plain release profile.
 	# SEE-ALSO: apps/desktop/scripts/build-macos-rust.sh does the same for the desktop crate.
 	local -a cargo_profile_args=()
 	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
-		cargo_profile_args+=(--config 'profile.release.package.gxserver.incremental=true')
+		cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/local-start/incremental.toml")
 		# CDXC:Build 2026-09-23 DECISION: local starts build the gxserver crate at opt-level 0 unless `cargo xtask start --optimized`; dependencies keep release optimization. SEE-ALSO: build-macos-rust.sh.
 		if [[ "${GHOSTEX_START_OPTIMIZED:-0}" != "1" ]]; then
-			cargo_profile_args+=(--config 'profile.release.package.gxserver.opt-level=0')
+			cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/local-start/opt0.toml")
 		fi
 	fi
 	(

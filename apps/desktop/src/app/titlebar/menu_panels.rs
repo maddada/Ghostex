@@ -10,10 +10,12 @@ use gpui::Window;
 use gpui::px;
 
 use crate::app::consts::*;
+use crate::app::core::*;
 use crate::app::native_sidebar::navigation::{
     SIDEBAR_TOP_EDGE_INSET, SIDEBAR_TOP_ROW_BUTTON_HEIGHT, SIDEBAR_TOP_ROW_BUTTON_WIDTH,
 };
-use crate::*;
+use crate::app::window::titlebar_panels::*;
+use crate::shared_settings;
 
 /// CDXC:Titlebar 2026-11-11 DECISION:
 /// User (main menu page, Q2500 B): "we have this one but i think should be merged and remove the 3 dots from above chat". The header's trailing ⋯ button and its menu are gone; Ask Ghostex AI is a row of the sidebar menu (it sat in a Help submenu until 2026-11-12), and Extensions, Dev servers and Resources were rows of its Tools submenu until 2026-12-19, when they moved to the rail's ⋯ menu (packages/gx-core/src/sidebar_rail.rs `RAIL_MENU_PANELS`). Each row opens the same panel as before, hung from the button of the menu it is in. This supersedes the 2026-09-20 ruling that gave them one trailing ⋯ menu in the header and the 2026-09-21 Customize row (Q2501 C: no row of its own; Settings, the sidebar menu's last row, and the Extensions panel's "Browse extensions…" open that page).

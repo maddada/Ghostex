@@ -5,9 +5,17 @@ use std::time::Instant;
 use std::time::SystemTime;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::command_pane_delayed_send::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_session_state::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn enrich_gpui_agents_delayed_send_open_message(

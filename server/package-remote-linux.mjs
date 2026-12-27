@@ -320,16 +320,16 @@ async function resolveMarketingVersion() {
 }
 
 /*
- * CDXC:Build 2026-11-14 WHY: a Linux `cargo xtask start` compiled gxserver as a full opt-level 3 release (about 160 s for a one-line edit on a Ryzen 9 5900XT), while macOS local starts already used opt-level 0 with incremental codegen (prepare-macos-runtime.sh, CDXC:Build 2026-09-23). With these flags the same edit takes about 15 s. They come from an explicit --local-start, not GHOSTEX_LOCAL_START, because the macOS start also runs this script (the Cloud Box package, build-macos-app.sh) with that variable set. Only the gxserver crate changes; dependencies keep release optimization.
+ * CDXC:Build 2026-11-14 WHY: a Linux `cargo xtask start` compiled gxserver as a full opt-level 3 release (about 160 s for a one-line edit on a Ryzen 9 5900XT), while macOS local starts already used opt-level 0 with incremental codegen (prepare-macos-runtime.sh, CDXC:Build 2026-09-23). With these flags the same edit takes about 15 s. They come from an explicit --local-start, not GHOSTEX_LOCAL_START, because the macOS start also runs this script (the Cloud Box package, build-macos-app.sh) with that variable set. Only the server's own crates change (server/local-start/); dependencies keep release optimization.
  * SEE-ALSO: apps/desktop/scripts/build-linux-rust.sh (the desktop crate), tooling/xtask/src/start/mod.rs (KACHE_INCREMENTAL_CRATES, without which kache strips the incremental flag).
  */
 function localStartCargoArgs(config) {
   if (!config.localStart) {
     return [];
   }
-  const args = ['--config', 'profile.release.package.gxserver.incremental=true'];
+  const args = ['--config', path.join(gxserverRoot, 'local-start', 'incremental.toml')];
   if (process.env.GHOSTEX_START_OPTIMIZED !== '1') {
-    args.push('--config', 'profile.release.package.gxserver.opt-level=0');
+    args.push('--config', path.join(gxserverRoot, 'local-start', 'opt0.toml'));
   }
   return args;
 }

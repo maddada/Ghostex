@@ -53,6 +53,9 @@ fn row_opens_key_window(command: &Value) -> bool {
     command["type"] == "replyToSelection"
 }
 
+/// How far (unscaled) a small button reaches above and below a press on it.
+const PRESSED_BUTTON_REACH: f32 = 14.0;
+
 /// The least room above its trigger (unscaled) a composer menu opens into; with less it opens
 /// below.
 const MIN_ROOM_ABOVE: f32 = 160.0;
@@ -70,6 +73,33 @@ pub(in crate::app::native_chat) enum MenuSide {
     /// anchor's sides) and shifted to stay inside the box, these bounds
     /// (`PillsStripCells::menu_anchor` in pills_strip.rs has the user's words).
     Pill(Bounds<Pixels>),
+    /// Under the button it opens from (above it when there is no room below), never over that
+    /// button's row, and between the left and right edges of these bounds (an ask's Choices,
+    /// answers_menu.rs).
+    Under(Bounds<Pixels>),
+    /// A row of the details panel docked right of the chat (session_details/air.rs): in the chat
+    /// beside the row, their tops level, as tall as it needs.
+    Row,
+}
+
+/// The least room between a `MenuSide::Under` menu and the edges it stays inside (unscaled).
+const UNDER_INSET: f32 = 8.0;
+
+/// The left edge of a `MenuSide::Under` menu: its button's, else its right edge on the button's
+/// right edge, and inside `within` either way.
+fn under_left(
+    anchor: Bounds<Pixels>,
+    within: Bounds<Pixels>,
+    width: Pixels,
+    inset: Pixels,
+) -> Pixels {
+    let left = if anchor.left() + width <= within.right() - inset {
+        anchor.left()
+    } else {
+        anchor.right() - width
+    };
+    left.min(within.right() - inset - width)
+        .max(within.left() + inset)
 }
 
 /// How the message was going when a menu opened.
@@ -124,6 +154,9 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     reopening: bool,
     /// A side panel is opening (`open_side_panel`): it goes left of the menu when there is room.
     side_left: bool,
+    /// The panel being opened goes under, above or over the whole menu (`open_row_hint`,
+    /// `open_accounts_panel`).
+    side_stacked: bool,
     /// The panel opening is one of the model picker's side lists (`open_side_list`).
     side_list: bool,
     /// Where the open side list (or a plain model menu's mode list) went from the picker, or where
@@ -132,8 +165,8 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     /// Where each depth's panel was anchored, so a panel can reopen in place.
     /// Each open panel's anchor, width, whether it drops below its trigger, and whether a dropped
     /// list lines its right edge up with the trigger's instead of its left, then whether it is a
-    /// side list (`side_list`).
-    anchors: Vec<(Bounds<Pixels>, f32, bool, bool, bool)>,
+    /// side list (`side_list`) and whether it is stacked on the menu (`side_stacked`).
+    anchors: Vec<(Bounds<Pixels>, f32, bool, bool, bool, bool)>,
     /// The id of the row a reopened mode list or plain model menu keeps highlighted.
     reselect: Option<Value>,
     parent: *mut std::ffi::c_void,
@@ -169,6 +202,8 @@ pub(super) struct ChatOptionMenuPanel {
     pub(super) keyed: bool,
     /// The tile the arrow keys are on while the selected row is a quick row.
     pub(super) selected_tile: usize,
+    /// The row under the pointer, if its hotkey shows only then.
+    pub(super) hovered: Option<usize>,
     pub(super) scroll: ScrollHandle,
     pub(super) child: Option<usize>,
     /// The Switch Account panel's Customize state (`SessionAccountsPanel`'s local `customize`).
@@ -266,6 +301,31 @@ impl ChatOptionMenu {
             .is_some_and(|&(anchor, ..)| panel.bottom() <= anchor.top())
     }
 
+    /// The tallest (unscaled) the content of the panel at `depth` can be where it opened.
+    pub(super) fn content_room(&self, depth: usize) -> f32 {
+        let scale = self.appearance.scale;
+        let room = self.anchors.get(depth).map_or(
+            self.source_bounds.size.height - px(24.0 * scale),
+            |&(anchor, ..)| self.panel_room(depth, anchor),
+        );
+        (f32::from(room) / scale - self.metrics().chrome()).max(0.0)
+    }
+
+    /// The tallest a composer menu's panel anchored at `anchor` can be.
+    fn panel_room(&self, depth: usize, anchor: Bounds<Pixels>) -> Pixels {
+        let scale = self.appearance.scale;
+        let available = self.source_bounds;
+        let room = available.size.height - px(24.0 * scale);
+        // A menu above its trigger stays above it, as `open_panel_at` placed it.
+        let room_above = anchor.top() - px(4.0 * scale) - (available.top() + px(12.0 * scale));
+        let above = depth == 0
+            && self
+                .side
+                .is_some_and(|side| !matches!(side, MenuSide::Row | MenuSide::Under(_)))
+            && room_above >= px(MIN_ROOM_ABOVE * scale);
+        if above { room.min(room_above) } else { room }
+    }
+
     /// Gives the panel at `depth` a new content height, keeping the edge that faces its anchor (a
     /// pill's menu opens above the pill, so its bottom stays put while its rows come and go).
     /// Where a window cannot be moved in place (the web build), the panel reopens instead.
@@ -283,15 +343,7 @@ impl ChatOptionMenu {
         };
         let scale = self.appearance.scale;
         let available = self.source_bounds;
-        let height = height.min(available.size.height - px(24.0 * scale));
-        // A menu above its trigger stays above it, as `open_panel_at` placed it.
-        let room_above = anchor.top() - px(4.0 * scale) - (available.top() + px(12.0 * scale));
-        let above = depth == 0 && self.side.is_some() && room_above >= px(MIN_ROOM_ABOVE * scale);
-        let height = if above {
-            height.min(room_above)
-        } else {
-            height
-        };
+        let height = height.min(self.panel_room(depth, anchor));
         let (source, parent) = (self.source, self.parent);
         let menu = cx.entity();
         cx.defer(move |cx| {
@@ -616,6 +668,54 @@ impl ChatOptionMenu {
         self.side_left = false;
     }
 
+    /// A row's hint card (row_hints.rs) beside the menu's `panel`, level with its row at `anchor`.
+    /// In a chat too narrow for it on either side it opens under the whole menu, or above it, since
+    /// clamped beside it the card covered the rows it explains.
+    pub(super) fn open_row_hint(
+        &mut self,
+        rows: Vec<Value>,
+        anchor: Bounds<Pixels>,
+        panel: Bounds<Pixels>,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let scale = self.appearance.scale;
+        let needed = px((width + 4.0 + 12.0) * scale);
+        let available = self.source_bounds;
+        self.side_stacked =
+            panel.left() - available.left() < needed && available.right() - panel.right() <= needed;
+        let anchor = if self.side_stacked { panel } else { anchor };
+        self.open_side_panel(rows, anchor, width, cx);
+        self.side_stacked = false;
+    }
+
+    /// Accounts & limits beside the menu's `panel`, level with its row at `anchor`. With too little
+    /// room on both sides it keeps its width and opens under the whole menu, above it, or in its
+    /// place, since clamped beside the menu it covered part of it.
+    pub(super) fn open_accounts_panel(
+        &mut self,
+        rows: Vec<Value>,
+        anchor: Bounds<Pixels>,
+        panel: Bounds<Pixels>,
+        depth: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let scale = self.appearance.scale;
+        let width = super::accounts::ACCOUNT_PANEL_WIDTH;
+        let needed = px((width + 4.0 + 12.0) * scale);
+        let available = self.source_bounds;
+        self.side_stacked =
+            panel.left() - available.left() < needed && available.right() - panel.right() <= needed;
+        // In the menu's place it hides all of it.
+        let (anchor, width) = if self.side_stacked {
+            (panel, width.max(f32::from(panel.size.width) / scale))
+        } else {
+            (anchor, width)
+        };
+        self.open_panel(rows, anchor, width, depth, cx);
+        self.side_stacked = false;
+    }
+
     /// One of the model picker's side lists, at `depth`: placed by `side_list_place`, and it takes
     /// the keyboard, unlike `open_side_panel`.
     pub(super) fn open_side_list(
@@ -670,11 +770,13 @@ impl ChatOptionMenu {
     /// Reopens the panel at `depth` with new rows, re-placed against its original anchor.
     /// The Switch Account panel uses this when it grows past the room below its top edge.
     pub(super) fn reopen(&mut self, depth: usize, rows: Vec<Value>, cx: &mut Context<Self>) {
-        if let Some(&(anchor, width, below, right, side_list)) = self.anchors.get(depth) {
+        if let Some(&(anchor, width, below, right, side_list, stacked)) = self.anchors.get(depth) {
             self.reopening = true;
             self.side_list = side_list;
+            self.side_stacked = stacked;
             self.open_panel_at(rows, anchor, width, depth, below, right, cx);
             self.side_list = false;
+            self.side_stacked = false;
             self.reopening = false;
         }
     }
@@ -693,8 +795,14 @@ impl ChatOptionMenu {
             return;
         }
         self.anchors.truncate(depth);
-        self.anchors
-            .push((anchor, width, below, right_aligned, self.side_list));
+        self.anchors.push((
+            anchor,
+            width,
+            below,
+            right_aligned,
+            self.side_list,
+            self.side_stacked,
+        ));
         let reselect = self.reselect.take();
         for row in &mut rows {
             if let Some(action) = row["hotkeyAction"].as_str() {
@@ -719,6 +827,8 @@ impl ChatOptionMenu {
         // A composer menu keeps its edge on its trigger's: when the room on that side is too narrow
         // it narrows instead of sliding past the trigger (the clamp below would otherwise push it).
         let side = self.side.filter(|_| depth == 0 && !below);
+        let beside_row = side == Some(MenuSide::Row);
+        let side = side.filter(|_| !beside_row);
         let width = match side {
             Some(MenuSide::Right) => {
                 width.min(anchor.right() - available.left() - px(12.0 * scale))
@@ -729,6 +839,16 @@ impl ChatOptionMenu {
             }
             Some(MenuSide::Left) => width.min(available.right() - px(12.0 * scale) - anchor.left()),
             Some(MenuSide::Pill(within)) => width.min(within.size.width),
+            Some(MenuSide::Row | MenuSide::Under(_)) | None => width,
+        };
+        let under = match self.side {
+            Some(MenuSide::Under(within)) if depth == 0 && below => Some(within),
+            _ => None,
+        };
+        let width = match under {
+            Some(within) => width
+                .max(anchor.size.width)
+                .min(within.size.width - px(2.0 * UNDER_INSET * scale)),
             None => width,
         };
         // CDXC:ContextMenus 2026-11-29 SEE-ALSO: a quick row's tiles that don't fit this width at
@@ -810,7 +930,16 @@ impl ChatOptionMenu {
         } else {
             height
         };
-        let x = if let Some(place) = side_list {
+        // Whichever side of the button has more room when neither holds it all: it scrolls there.
+        let height = if under.is_some() {
+            let room_below = available.bottom() - margin - (anchor.bottom() + px(4.0 * scale));
+            height.min(room_above.max(room_below) - px(1.0))
+        } else {
+            height
+        };
+        let x = if let Some(within) = under {
+            under_left(anchor, within, width, px(UNDER_INSET * scale))
+        } else if let Some(place) = side_list {
             match place {
                 SideListPlace::Left => anchor.left() - width - px(4.0 * scale),
                 SideListPlace::Right => anchor.right() + px(4.0 * scale),
@@ -824,6 +953,8 @@ impl ChatOptionMenu {
             anchor.left()
         } else if depth == 0 {
             anchor.right() - width
+        } else if self.side_stacked {
+            anchor.left()
         } else if self.side_left
             && anchor.left() - px(4.0 * scale) - width >= available.left() + margin
         {
@@ -850,13 +981,21 @@ impl ChatOptionMenu {
             } else {
                 anchor.bottom() + px(4.0 * scale)
             }
+        } else if beside_row {
+            anchor.top()
         } else if side.is_some()
             && anchor.top() - px(4.0 * scale) - height >= available.top() + margin
         {
             anchor.top() - height - px(4.0 * scale)
-        } else if depth == 0 || below {
+        } else if depth == 0 || below || self.side_stacked {
             if anchor.bottom() + px(4.0 * scale) + height < available.bottom() - margin {
                 anchor.bottom() + px(4.0 * scale)
+            } else if self.side_stacked
+                && rows.first().is_some_and(|row| row["accounts"].is_object())
+                && anchor.top() - px(4.0 * scale) - height < available.top() + margin
+            {
+                // No room above the menu either: in its place, kept inside the chat below.
+                anchor.top()
             } else {
                 anchor.top() - height - px(4.0 * scale)
             }
@@ -1167,6 +1306,7 @@ impl ChatOptionMenu {
                                 selected,
                                 keyed,
                                 selected_tile: 0,
+                                hovered: None,
                                 scroll: Default::default(),
                                 child: None,
                                 accounts_customize,
@@ -1365,6 +1505,23 @@ impl NativeChatView {
         );
     }
 
+    /// A menu that opens from `trigger` and stays between the sides of `within`
+    /// (`MenuSide::Under`), both in the content of `window`, which is one of the chat's own child
+    /// windows with `within_window`.
+    pub(in crate::app::native_chat) fn show_chat_menu_under(
+        &mut self,
+        rows: Vec<Value>,
+        trigger: Bounds<Pixels>,
+        within: Bounds<Pixels>,
+        width: f32,
+        within_window: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu_side = Some(MenuSide::Under(within));
+        self.open_chat_menu(rows, trigger, width, true, within_window, window, cx);
+    }
+
     pub(in crate::app::native_chat) fn show_chat_menu(
         &mut self,
         rows: Vec<Value>,
@@ -1374,6 +1531,16 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) {
         self.open_chat_menu(rows, trigger, width, false, false, window, cx);
+    }
+
+    /// Another menu of the app opens over this chat: what floats here makes way for it, leaving
+    /// focus to that menu.
+    pub(crate) fn close_floating_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = self.option_menu.take() {
+            self.menu_toggle.note_closed();
+            menu.update(cx, |menu, cx| menu.close_with_focus(None, false, cx));
+            cx.notify();
+        }
     }
 
     fn open_chat_menu(
@@ -1387,11 +1554,33 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) {
         // Taken first, so a side set for a menu that does not open never reaches the next one.
-        let side = self.menu_side.take();
+        let mut side = self.menu_side.take();
+        if self.air_row_menu(trigger) {
+            side = Some(MenuSide::Row);
+        }
         if rows.is_empty() {
             self.menu_from_pill = false;
             return;
         }
+        if self.menu_toggle.reopens_by_same_click(&rows) {
+            self.menu_from_pill = false;
+            self.menu_outside_pane = false;
+            return;
+        }
+        // A button that opens its menu at the pointer: the menu leaves the button free, or its
+        // second click would land on the menu and not close it (window/menu_press.rs).
+        let trigger = if trigger.size.height == px(0.0)
+            && crate::app::window::menu_press::left_press()
+        {
+            let clear = px(PRESSED_BUTTON_REACH * ChatAppearance::current(&self.snapshot).scale);
+            Bounds::new(
+                trigger.origin - gpui::point(px(0.0), clear),
+                size(px(0.0), clear * 2.0),
+            )
+        } else {
+            trigger
+        };
+        let toggle_rows = super::super::menu_toggle::ChatMenuToggle::rows_of(&rows);
         watch_pointer_presses();
         if let Some(menu) = self.option_menu.take() {
             menu.update(cx, |menu, cx| menu.close_with_focus(None, false, cx));
@@ -1437,6 +1626,7 @@ impl NativeChatView {
             closed: false,
             reopening: false,
             side_left: false,
+            side_stacked: false,
             side_list: false,
             side_list_place: SideListPlace::Right,
             anchors: vec![],
@@ -1459,7 +1649,7 @@ impl NativeChatView {
             }
         });
         self.option_menu = Some(menu);
-        self.menu_toggle.note_opened();
+        self.menu_toggle.note_opened(toggle_rows);
         cx.notify();
     }
 }
@@ -1475,6 +1665,7 @@ fn on_screen(
     let moved = |bounds: Bounds<Pixels>| Bounds::new(origin + bounds.origin, bounds.size);
     let side = side.map(|side| match side {
         MenuSide::Pill(within) => MenuSide::Pill(moved(within)),
+        MenuSide::Under(within) => MenuSide::Under(moved(within)),
         side => side,
     });
     (moved(trigger), side)

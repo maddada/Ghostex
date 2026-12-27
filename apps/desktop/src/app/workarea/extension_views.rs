@@ -2,9 +2,15 @@
 //! placeholder it shows while that server starts, and the bridge events its page sends.
 //! Moved verbatim out of `app/workarea.rs` on 2026-09-20.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::extensions::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::cef;
+use crate::prelude::*;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 

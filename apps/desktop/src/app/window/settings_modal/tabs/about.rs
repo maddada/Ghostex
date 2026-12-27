@@ -516,7 +516,7 @@ impl AboutTab {
                 .width(400.0)
                 .spacing(20.0, 16.0)
                 .description(
-                    "Every setting and the app icon go back to their defaults. Your saved remote machines and your analytics choice are kept. This can't be undone."
+                    "Every setting and the app icon go back to their defaults. Your saved remote machines, your analytics choice and Ghostex Flow are kept. This can't be undone."
                         .into_any_element(),
                 ),
             Vec::new(),
@@ -545,6 +545,19 @@ fn reset_all(page: &mut AboutTab, cx: &mut Context<AboutTab>) {
             "analyticsEnabled".to_string(),
             store.value("analyticsEnabled"),
         );
+        // Classic or Flow is the window the user works in, not a preference to clear away: the
+        // default says off for every install from before Flow was one (settings-catalog flow.rs).
+        for key in [
+            ghostex_settings_catalog::flow::SWITCH_KEY,
+            ghostex_settings_catalog::flow::OPENS_WINDOWS_KEY,
+            ghostex_settings_catalog::flow::WAY_BACK_SHOWN_KEY,
+        ] {
+            defaults.insert(key.to_string(), store.value(key));
+        }
+        // Whoever started with the new user's rail gets that one back, not the one from before it.
+        if store.value(ghostex_settings_catalog::new_rail::NEW_RAIL_KEY) == json!(true) {
+            ghostex_settings_catalog::new_rail::apply(&mut defaults);
+        }
         // What Ghostex reads is a choice about privacy, synced to every computer: a reset keeps it,
         // or `{}` would sync out and undo Don't allow everywhere (CDXC:AgentDataAccess 2026-11-29
         // in server/src/agent_data_access.rs).

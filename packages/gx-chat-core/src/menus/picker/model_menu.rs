@@ -185,6 +185,9 @@ pub struct ModelChoice {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// How many tokens the model can hold, where its agent reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
     /// The catalog put the model in its Legacy models group.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy: bool,
@@ -230,6 +233,10 @@ pub struct ModelMenuEntry {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// How many tokens the model can hold, where its agent reports it. Renderers read it in the
+    /// row's description ([`about_model`]).
+    #[serde(skip)]
+    pub context_window: Option<u64>,
     pub variants: Vec<ModelMenuVariant>,
     /// Listed under the tab's Legacy models, below the current models.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -353,6 +360,7 @@ fn entries_for(provider: ModelPickerProvider, catalog: &ModelMenuCatalog) -> Vec
             value: choice.value.clone(),
             label: choice.label.clone(),
             description: choice.description.clone(),
+            context_window: choice.context_window,
             variants,
             legacy: choice.legacy,
             side_list: choice.side_list.clone(),
@@ -576,6 +584,31 @@ fn acp_row_labels(entries: &ModelMenuEntries) -> impl Fn(&ModelMenuEntry) -> Str
     }
 }
 
+/// What a row's info says: the model's description, then how much it can hold.
+///
+/// CDXC:SessionChat 2026-12-27 DECISION: User (Q3075): "Show it in the info on hover". Only where the agent reports it or the model has the 200K or 1M choice: no label beside the name, no "Unknown". Codex lists no size before a chat runs, so its models say nothing.
+fn about_model(entry: &ModelMenuEntry) -> Option<String> {
+    let holds = if entry.variants.is_empty() {
+        entry
+            .context_window
+            .filter(|tokens| *tokens >= 1_000)
+            .map(|tokens| {
+                format!(
+                    "Holds {} tokens",
+                    crate::composer::compact_prompt::format_tokens(tokens)
+                )
+            })
+    } else {
+        Some(format!(
+            "Holds {CONTEXT_LABEL_STANDARD} or {CONTEXT_LABEL_LONG} tokens"
+        ))
+    };
+    match (&entry.description, holds) {
+        (Some(description), Some(holds)) => Some(format!("{description}\n{holds}")),
+        (description, holds) => holds.or_else(|| description.clone()),
+    }
+}
+
 /// [`model_menu_rows`] with the backend whose models are listed under its row.
 pub fn model_menu_rows_with_side_list(
     entries: &ModelMenuEntries,
@@ -686,6 +719,7 @@ pub fn model_menu_rows_with_side_list(
         side_list: None,
         entry: ModelMenuEntry {
             label: row_label(entry),
+            description: about_model(entry),
             // Only the rows inside the Legacy models list say so, so a client can find where
             // that list starts (the phone puts its toggle before the first of them).
             legacy: folded,

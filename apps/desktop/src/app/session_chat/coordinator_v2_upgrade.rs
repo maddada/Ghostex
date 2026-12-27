@@ -6,14 +6,16 @@ use std::rc::Rc;
 
 use gpui::AppContext as _;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
 use crate::app::window::{
     COORDINATORS_V2_INTRO_MODAL_INITIAL_HEIGHT, COORDINATORS_V2_INTRO_MODAL_WIDTH,
     CoordinatorsV2IntroCommand, CoordinatorsV2IntroHost, CoordinatorsV2IntroModalConfig,
     CoordinatorsV2UpgradeOffer, GpuiCoordinatorsV2IntroModalWindow,
 };
-use crate::*;
 
 impl GhostexGpuiApp {
     /// Opens "Meet Coordinators v2" with the migrate button for this chat's coordinator.

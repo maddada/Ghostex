@@ -97,6 +97,13 @@ pub(super) struct GroupKey {
 pub(super) struct CachedGroup {
     pub(super) key: GroupKey,
     pub(super) build: GroupBuild,
+    /// Keeps the `Arc<ProjectContextInput>` sources alive so `Arc::ptr_eq` reuse of
+    /// `build.core.folded_worktrees` across session-only group rebuilds is ABA-proof.
+    pub(super) folded_sources: Vec<(
+        String,
+        Arc<ProjectContextInput>,
+        Option<super::view::RemoteMachineView>,
+    )>,
 }
 
 /// What one update actually did.
@@ -167,8 +174,6 @@ pub struct SidebarViewModel {
     state: Option<CacheState>,
     /// Builds the groups and stops there: no machine tabs and no list (see [`Self::groups_only`]).
     groups_only: bool,
-    /// Ghostex Flow's lanes, while the window lists them (`lanes.rs`).
-    pub(super) lanes: Option<super::lanes::LaneList>,
 }
 
 impl SidebarViewModel {
@@ -326,10 +331,8 @@ impl SidebarViewModel {
     /// (drop_landing.rs).
     pub(super) fn cached_group(&self, group_id: &str) -> Option<(&GroupBuild, &SidebarInputs)> {
         let state = self.state.as_ref()?;
-        match state.groups.get(group_id) {
-            Some(cached) => Some((&cached.build, &state.inputs)),
-            None => self.cached_lane(group_id),
-        }
+        let cached = state.groups.get(group_id)?;
+        Some((&cached.build, &state.inputs))
     }
 
     /// Every built group, for finding the row a cross-group drop carries.
@@ -337,7 +340,6 @@ impl SidebarViewModel {
         self.state
             .iter()
             .flat_map(|state| state.groups.values().map(|cached| &cached.build))
-            .chain(self.cached_lanes())
     }
 
     /// The next host time at which a row moves on its own (a new session stops leading the list, a
@@ -950,39 +952,89 @@ impl SidebarViewModel {
                 &thread_tallies,
                 &coordinator_titles,
             );
-            let reuse = previous
+            let prev_cached = previous
                 .as_mut()
-                .and_then(|previous| previous.groups.remove(&plan.group_id))
+                .and_then(|previous| previous.groups.remove(&plan.group_id));
+            let full_hit = prev_cached
+                .as_ref()
                 .filter(|cached| cached.key == key)
-                .filter(|cached| {
+                .is_some_and(|cached| {
                     cached
                         .build
                         .deadline_ms
                         .is_none_or(|deadline| now_ms < deadline)
                 });
-            let build = match reuse {
-                Some(cached) => cached.build,
-                None => {
-                    state.work.groups_built += 1;
-                    build_group(
-                        plan,
-                        &drawn_focus,
-                        &effective.ui,
-                        &effective.settings,
-                        &thread_tallies,
-                        &coordinator_titles,
-                        effective.host.home_folder.as_deref(),
-                        now_ms,
-                    )
-                }
+            let (build, folded_sources) = if full_hit {
+                let cached = prev_cached.expect("checked full_hit");
+                (cached.build, cached.folded_sources)
+            } else {
+                // CDXC:Sidebar 2026-12-26 WHY:
+                // A session-only delta on a project with hundreds of folded worktrees rebuilt the
+                // group and cloned every `FoldedWorktree`'s `ProjectContextView` (~5.6 MB of icon
+                // strings) on the UI main thread (twice: once for the sidebar and once for
+                // `groups_only` status indicators, which never read `folded_worktrees`). Reuse the
+                // previous `Arc<Vec<FoldedWorktree>>` whenever the folded worktree inputs match by
+                // ABA-safe `Arc::ptr_eq`, and skip building them altogether for `groups_only`.
+                let reusable_folded = if self.groups_only {
+                    None
+                } else {
+                    prev_cached
+                        .as_ref()
+                        .filter(|cached| {
+                            cached.folded_sources.len() == plan.folded_worktrees.len()
+                                && cached
+                                    .folded_sources
+                                    .iter()
+                                    .zip(&plan.folded_worktrees)
+                                    .all(|((gid, proj, remote), folded)| {
+                                        gid == &folded.group_id
+                                            && Arc::ptr_eq(proj, &folded.project)
+                                            && remote == &folded.remote_machine
+                                    })
+                        })
+                        .map(|cached| Arc::clone(&cached.build.core.folded_worktrees))
+                };
+                let folded_sources = if self.groups_only {
+                    Vec::new()
+                } else {
+                    plan.folded_worktrees
+                        .iter()
+                        .map(|folded| {
+                            (
+                                folded.group_id.clone(),
+                                Arc::clone(&folded.project),
+                                folded.remote_machine.clone(),
+                            )
+                        })
+                        .collect()
+                };
+                state.work.groups_built += 1;
+                let build = build_group(
+                    plan,
+                    &drawn_focus,
+                    &effective.ui,
+                    &effective.settings,
+                    &thread_tallies,
+                    &coordinator_titles,
+                    effective.host.home_folder.as_deref(),
+                    now_ms,
+                    reusable_folded,
+                    self.groups_only,
+                );
+                (build, folded_sources)
             };
             state.next_deadline_ms = min_deadline(state.next_deadline_ms, build.deadline_ms);
             if !self.groups_only {
                 builds.insert(plan.group_id.clone(), build.clone());
             }
-            state
-                .groups
-                .insert(plan.group_id.clone(), CachedGroup { key, build });
+            state.groups.insert(
+                plan.group_id.clone(),
+                CachedGroup {
+                    key,
+                    build,
+                    folded_sources,
+                },
+            );
         }
         if self.groups_only {
             self.state = Some(state);
@@ -1476,6 +1528,8 @@ pub(super) fn project_context(
         title: project.title.clone(),
         path: project.path.clone().unwrap_or_default(),
         icon_data_url: overlay.and_then(|overlay| overlay.icon_data_url.clone()),
+        icon_tile: overlay.and_then(|overlay| overlay.icon_tile.clone()),
+        ghost_color: overlay.and_then(|overlay| overlay.ghost_color.clone()),
         discovered_icon_data_url: project.discovered_icon_data_url.clone(),
         worktree,
         repos: project.repos.iter().map(|repo| repo.name.clone()).collect(),

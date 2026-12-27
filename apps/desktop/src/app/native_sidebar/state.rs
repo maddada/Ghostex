@@ -50,8 +50,8 @@ pub(crate) struct NativeSidebarState {
     /// rename opens once the group is in the snapshot, and its header is scrolled into view once
     /// it has been drawn (render.rs, `begin_pending_group_rename`).
     pub(crate) pending_group_rename: Option<(String, web_time::Instant)>,
-    /// A project's group and the name its rename could not save, which its next Rename opens with.
-    pub(crate) refused_project_name: Option<(String, String)>,
+    /// A project's group and what Edit Project could not save for it, which it opens with next time.
+    pub(crate) refused_project_edit: Option<(String, crate::app::window::ProjectEdit)>,
     pub(crate) pending_group_reveal: Option<String>,
     /// The next draw of the docked list leaves its fill out (narrow_column.rs).
     pub(crate) bare: bool,
@@ -59,6 +59,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) scroll_animation: Option<super::scroll::SidebarScrollAnimation>,
     pub(crate) reveal_flash: Option<(String, web_time::Instant)>,
     pub(crate) dragging: Option<(&'static str, String)>,
+    /// The selected rows that go along with it.
+    pub(crate) drag_selection: std::rc::Rc<[String]>,
     pub(crate) drop_command: Option<serde_json::Value>,
     /// The Space's tile a dragged chat is held over (space_hold.rs).
     pub(crate) space_hold: Option<super::space_hold::SpaceHold>,
@@ -125,14 +127,14 @@ pub(crate) struct NativeSidebarState {
     /// on the desktop, web_host/merged_pr_popup.rs on the web), and the last one a press outside
     /// closed, with when.
     pub(crate) merged_popup: Option<super::work_chips::MergedPopupOpen>,
-    pub(crate) merged_popup_closed: Option<(String, web_time::Instant)>,
+    pub(crate) merged_popup_closed: Option<(String, crate::app::window::menu_press::MenuClosed)>,
     /// The popup's window on the desktop.
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) merged_popup_window: Option<gpui::AnyWindowHandle>,
     /// The project whose missing-folder popover is open under its header (folder_mark.rs), and
     /// the last one a click outside closed, with when.
     pub(crate) folder_popover: Option<super::folder_mark::FolderPopover>,
-    pub(crate) folder_popover_closed: Option<(String, web_time::Instant)>,
+    pub(crate) folder_popover_closed: Option<(String, crate::app::window::menu_press::MenuClosed)>,
     /// The session whose links list is open in the header dropdown (native_sidebar/links_list.rs).
     pub(crate) links_list_session: Option<ghostex_gx_core::SessionKey>,
     /// The pointer is on the peeking usage strip itself, so leaving the pin for a card keeps it up.
@@ -160,6 +162,7 @@ impl NativeSidebarState {
         self.dragging
             .as_ref()
             .is_some_and(|(drag_kind, drag_id)| *drag_kind == kind && drag_id == id)
+            || kind == "session" && self.drag_selection.iter().any(|selected| selected == id)
     }
 }
 
@@ -191,7 +194,7 @@ impl GhostexGpuiApp {
         });
         self.gx_store_note_sidebar_snapshot_browser_focus(browser_focus);
         let work_view_was_available = self.work_view_available();
-        self.list_native_projects(snapshot);
+        self.list_native_projects(snapshot, cx);
         self.finish_project_view_restore(cx);
         self.leave_work_view_if_unavailable(work_view_was_available, cx);
         self.work_view_sync_current_session(cx);

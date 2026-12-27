@@ -290,6 +290,13 @@ impl CefBrowser {
         None
     }
 
+    pub fn print_page_to_pdf(
+        &self,
+        _path: &std::path::Path,
+    ) -> Option<futures::channel::oneshot::Receiver<bool>> {
+        None
+    }
+
     pub fn capture_page_top(
         &self,
         _width: f64,
@@ -378,6 +385,10 @@ impl CefBrowser {
 
     pub fn blur(&self) {}
 
+    pub fn typed_in_frame(&self) -> bool {
+        false
+    }
+
     pub fn page_keep_awake(&self) -> PageKeepAwake {
         PageKeepAwake::Release
     }
@@ -413,6 +424,12 @@ impl CefBrowser {
     }
 
     pub fn go_forward(&self) {}
+
+    pub fn set_waiting(&self, _waiting: bool) {}
+
+    pub fn is_waiting(&self) -> bool {
+        false
+    }
 
     pub fn set_muted(&self, _muted: bool) {}
 

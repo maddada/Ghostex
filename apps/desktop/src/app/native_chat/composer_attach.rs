@@ -439,6 +439,38 @@ impl NativeChatView {
             || self.carry.in_flight()
     }
 
+    /// Import answers on a Live page card's menu (page_card.rs): picks the `.json` file an exported
+    /// page gave.
+    #[cfg(not(ghostex_web))]
+    pub(super) fn pick_exported_answers(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import answers".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let paths = paths
+                .into_iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect();
+            let _ = this.update(cx, |this, cx| {
+                if !this.import_exported_answers(paths, cx).is_empty() {
+                    cx.emit(super::state::NativeChatEvent::Host(json!({
+                        "type": "toast",
+                        "level": "warning",
+                        "title": "Answers not imported",
+                        "description": "Choose the .json file that an exported page gave.",
+                    })));
+                }
+            });
+        })
+        .detach();
+    }
+
     /// The answers an exported page gave, as a `.json` file dropped, pasted or picked into the chat
     /// box: each goes to the chat core's import (packages/gx-chat-core/src/questions/page_import.rs)
     /// instead of being attached; the other paths are handed back. Files are read where the app
@@ -1047,12 +1079,14 @@ impl NativeChatView {
     }
 
     /// Sends the held message once the clipboard read is over (called from the paint, which runs
-    /// after every reference and count change).
-    pub(super) fn release_held_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// after every reference and count change, and for a chat that left Flow's strip by
+    /// islands/finishing.rs).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn release_held_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         super::paste_watch::watch();
         #[cfg(ghostex_web)]
         crate::app::web_host::browser_files::note_chat(cx.weak_entity(), window, cx);
-        if self.held_send.is_none() || !self.composer_ready {
+        if self.held_send.is_none() || !self.composer_ready || self.pending_target_move_in_flight {
             return;
         }
         // A reference's file still being copied to the session's computer

@@ -9,6 +9,8 @@ mod gxserver;
 mod help;
 mod http;
 mod isolated;
+#[cfg(unix)]
+mod library_hooks;
 mod linux_desktop;
 mod min_text_size;
 mod mobile_chat_wasm;
@@ -103,6 +105,8 @@ fn main() {
         std::process::exit(if args.is_empty() { 2 } else { 0 });
     }
     let name = args.remove(0);
+    #[cfg(unix)]
+    library_hooks::ensure();
     let result = match name.as_str() {
         "start" => start::run(&args),
         "start-server" => start_server::run(&args),

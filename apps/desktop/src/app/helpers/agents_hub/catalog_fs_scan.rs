@@ -9,8 +9,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::catalog_builder::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::manage_docs_chat_files::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::prelude::*;
 
 pub(crate) fn gpui_agents_hub_file_content_message(
     file_path: String,

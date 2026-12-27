@@ -14,8 +14,14 @@
 
 use std::time::Duration;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::remote::sidebar_bridge::request_params::*;
+use crate::prelude::*;
 
 /// The sentence a refused or unanswered remote request answers with. A request the machine
 /// rejected answers with its gxserver's own `message` instead (`gpui_gxserver_rejection_message`);

@@ -9,8 +9,10 @@
 
 use serde_json::{Value, json};
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::prelude::*;
 
 /// One Browser page of a project, as `listBrowserPages` answers it.
 #[derive(Clone, Debug, PartialEq)]

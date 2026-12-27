@@ -31,8 +31,24 @@ const STATUSES_MOTION: &str = "work-dock:statuses";
 pub(super) const STATUS_ICON: &str = "titlebar/file.svg";
 /// A to-do style status's mark: the to-do's checkbox, gray.
 pub(super) const NOTE_ICON: &str = "titlebar/checkbox.svg";
-/// A coordinator suggestion status's mark, gray.
-const SUGGESTION_ICON: &str = "titlebar/bulb.svg";
+/// A suggestion's mark by its type (gx-protocol suggestion_types.rs `icon`), gray; one without a
+/// type has the bulb.
+pub(crate) fn suggestion_icon(row: &Value) -> &'static str {
+    match row["suggestionType"]["icon"].as_str() {
+        Some("clock") => "titlebar/clock.svg",
+        Some("bug") => "titlebar/bug.svg",
+        Some("alert-triangle") => "titlebar/alert-triangle.svg",
+        Some("bolt") => "titlebar/bolt.svg",
+        Some("eraser") => "titlebar/eraser.svg",
+        _ => "titlebar/bulb.svg",
+    }
+}
+
+/// The word in front of a suggestion's title ("Save time"), in the app's language.
+pub(crate) fn suggestion_word(row: &Value) -> String {
+    let word = row["suggestionType"]["word"].as_str().unwrap_or_default();
+    ghostex_i18n::tr(word).to_string()
+}
 
 /// One kind's section of Statuses (gx-chat-core `inbox_statuses::KINDS`): its fold's motion key,
 /// its optimistic fold's name, its element id and its header's mark. `None` is the one Statuses
@@ -99,7 +115,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
 }
 
 /// A status row's mark and colour, shared by its Inbox row and its opened card so the two always
-/// match: a to-do style status the to-do's checkbox (a suggestion the bulb), a page the file, in
+/// match: a to-do style status the to-do's checkbox (a suggestion its type's icon), a page the file, in
 /// Finished's green when the row sits under Finished, else gray.
 ///
 /// CDXC:Coordinators 2026-12-15 DECISION:
@@ -115,7 +131,7 @@ pub(super) fn status_row_mark(
     }
     let icon = if row["note"] == true {
         if text(row, "noteKind") == "suggestion" {
-            SUGGESTION_ICON
+            suggestion_icon(row)
         } else {
             NOTE_ICON
         }
@@ -213,6 +229,7 @@ impl NativeChatView {
                     .cloned()
                     .collect(),
             );
+            ghostex_gx_chat_core::extras::inbox_hold::only_drawn(&mut section);
             out.push(self.work_dock_statuses(&section, &id, above, open_above, p, cx));
             above = true;
         }
@@ -237,7 +254,7 @@ impl NativeChatView {
         let (motion, turn) = self.dock_fold(kind.motion, open, cx);
         let line_above = above && (open || motion.is_some() || *open_above);
         *open_above = open || motion.is_some();
-        let mark_all = value["markAllRead"]["command"].clone();
+        let mark_all = &value["markAllRead"]["command"];
         let header = div()
             .id(kind.element)
             .group(kind.element)
@@ -285,29 +302,39 @@ impl NativeChatView {
                         s,
                     )),
             )
-            // Mark all as read is the header's own double-check button, folded or not; the
-            // section has no other action, so no ⋯ (CDXC:Coordinators 2026-12-12 in
-            // gx-chat-core extras/inbox_pings.rs).
+            // What clears or approves the section, folded or not (`dock_header_all`).
             .child(super::work_cards::dock_header_end(
-                if mark_all.is_object() {
-                    let button = super::inbox_pings::dock_header_mark_read_button(
+                if mark_all.is_object() || value["snoozeAll"].is_object() {
+                    let button = super::inbox_pings::dock_header_all(
                         kind.mark,
-                        &text(&value["markAllRead"], "label"),
-                        mark_all,
+                        match kind.ink {
+                            StatusesInk::Finished => None,
+                            StatusesInk::Review => Some("titlebar/checks.svg"),
+                            StatusesInk::Quiet => Some("titlebar/x.svg"),
+                        },
+                        &value["snoozeAll"],
+                        &value["queueAll"],
+                        &value["markAllRead"],
                         p,
                         cx,
                     );
-                    // CDXC:Coordinators 2026-12-14 DECISION: User: Finished's Mark all as read shows only while the pointer is over the Finished header; the chevron stays. The phone, with no hover, keeps it shown.
-                    // CDXC:Coordinators 2026-12-24 DECISION: User, of the button that approves all of Review: "It's just two checks". Review's Approve all is the same button in the same place, and also waits for the pointer.
-                    if kind.ink != StatusesInk::Quiet {
-                        vec![div()
-                            .opacity(0.0)
-                            .group_hover(kind.element, |style| style.opacity(1.0))
-                            .child(button)
-                            .into_any_element()]
-                    } else {
-                        vec![button]
-                    }
+                    // CDXC:Coordinators 2026-12-26 DECISION: User (W1063), "Buttons, order and the second Catch up" are "the same everywhere": what finished also has its own Catch up here.
+                    let finished = &self.snapshot["workDock"]["catchUpParts"]["finished"];
+                    let catch_up = (kind.ink == StatusesInk::Finished && finished.is_object())
+                        .then(|| self.finished_catch_up_button(finished, p, cx));
+                    let snooze = super::inbox_pings::dock_header_snooze_button(
+                        format!("{}-snooze", kind.element),
+                        &value["snoozeAll"],
+                        p,
+                        cx,
+                    );
+                    let buttons = catch_up.into_iter().chain(snooze).chain([button]).collect();
+                    super::row_rest::header_buttons(
+                        buttons,
+                        kind.element.into(),
+                        self.header_menu_open(kind.element),
+                        p,
+                    )
                 } else {
                     Vec::new()
                 },
@@ -363,6 +390,7 @@ impl NativeChatView {
                                 .aria_expanded(value["more"]["expanded"] == true)
                                 .child(text(&value["more"], "label"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.free_inbox_height();
                                     this.invoke(more.clone(), cx);
                                 })),
                         ),
@@ -378,9 +406,9 @@ impl NativeChatView {
         out
     }
 
-    /// One status: the gray mark, its title, the thread that sent it and when. A click opens the
+    /// One status: the gray mark, its title and when. A click opens the
     /// page (which moves it to Recent), or a to-do style status's floating card; under the pointer
-    /// the time gives way to the Seen check.
+    /// the time gives way to the Seen check. A suggestion has Queue it and Dismiss instead.
     fn dock_status_row(
         &self,
         row: &Value,
@@ -397,28 +425,46 @@ impl NativeChatView {
         let seen_label = Some(text(row, "seenLabel"))
             .filter(|label| !label.is_empty())
             .unwrap_or_else(|| "Seen".to_string());
-        let thread = text(row, "thread");
+        // A suggestion's word takes the thread's room; its card names the thread.
+        let suggestion = text(row, "noteKind") == "suggestion";
+        let thread = if suggestion {
+            String::new()
+        } else {
+            text(row, "thread")
+        };
+        let word = suggestion_word(row);
         let sent = text(row, "age");
         let sent_title = text(row, "sentTitle");
         // One line; a cut title shows its whole text on hover (CDXC:Coordinators 2026-12-09 in
         // work_cards/sizes.rs `dock_text_cut`).
         //
         // CDXC:Coordinators 2026-12-24 DECISION:
-        // User, of a Finished row whose long title sat alone under its icon and age: "wtf is this wrapping here please fix this so it's like all the others in the inbox it's very bad". Every status and Review row keeps to one line at any width: the thread's name (Review's pill) gives way first, then the title is cut; the age and buttons stay at the right. Supersedes the 2026-12-21 row that put a title too long for its line on a second one, and Review's in a narrow chat.
+        // User, of a Finished row whose long title sat alone under its icon and age: "wtf is this wrapping here please fix this so it's like all the others in the inbox it's very bad". Every status and Review row keeps to one line at any width: the title is cut, and the age or the buttons stay at the right. The thread's name is in the title's tooltip and on the card (CDXC:Inbox 2026-12-27). Supersedes the 2026-12-21 row that put a title too long for its line on a second one, and Review's in a narrow chat.
         let title = text(row, "title");
         let end_room = DOCK_GAP + dock_trail_button().max(dock_text_width(&sent, 14.0, p, cx));
-        let whole = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room;
-        let thread_room = thread_room(
-            whole,
-            dock_text_width(&title, 14.0, p, cx),
-            dock_text_width(&thread, 14.0, p, cx),
-        );
-        let title_room = match thread_room {
-            Some(room) => whole - DOCK_GAP - room,
-            None => whole,
+        let word_room = if word.is_empty() {
+            0.0
+        } else {
+            dock_text_width(&word, 14.0, p, cx) + DOCK_GAP
         };
-        // The whole title on hover when it is cut, and the thread's name when it has no room.
-        let title_tip = if thread_room.is_none() && !thread.is_empty() {
+        let whole =
+            dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room - word_room;
+        // A suggestion's Queue it and Dismiss stand in its time's place, which then has no Seen check to
+        // give way to (suggestion_queue.rs).
+        // They show under the pointer (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
+        let rest_name = format!("status:{key}");
+        let at_rest = !self.row_pointed_at(&rest_name);
+        let own = (!at_rest)
+            .then(|| self.row_suggestion_buttons(row, &seen, whole, p, cx))
+            .flatten();
+        let (buttons_room, buttons) = match own {
+            Some((room, buttons)) => (room + DOCK_GAP - end_room, Some(buttons)),
+            None => (0.0, None),
+        };
+        let seen = if buttons.is_some() { Value::Null } else { seen };
+        let title_room = whole - buttons_room;
+        // The whole title when it is cut, and always the thread that sent it.
+        let title_tip = if !thread.is_empty() {
             Some(format!("{title} \u{b7} {thread}"))
         } else {
             dock_text_cut(&title, 14.0, gpui::FontWeight::NORMAL, title_room, p, cx)
@@ -477,7 +523,11 @@ impl NativeChatView {
                         })
                         .child(
                             svg()
-                                .path("titlebar/check.svg")
+                                .path(if suggestion {
+                                    super::suggestion_queue::DISMISS_ICON
+                                } else {
+                                    "titlebar/check.svg"
+                                })
                                 .size(px(14.0 * s))
                                 .text_color(p.card_muted),
                         )
@@ -508,22 +558,19 @@ impl NativeChatView {
                     crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                 })
             });
-        let thread = thread_room.map(|room| {
-            div()
-                .flex_shrink_0()
-                .max_w(px(room * s))
-                .truncate()
-                .text_color(p.muted)
-                .child(thread)
-        });
         let context_rows = Self::row_menu(row);
         div()
             .id(gpui::SharedString::from(format!(
                 "dock-status:{key}:{index}"
             )))
-            .group(hover)
+            .group(hover.clone())
+            .on_hover(Self::point_at_row(rest_name, cx))
             .role(gpui::Role::Button)
-            .aria_label(text(row, "title"))
+            .aria_label(if word.is_empty() {
+                text(row, "title")
+            } else {
+                format!("{word}: {}", text(row, "title"))
+            })
             .w_full()
             .min_w_0()
             .flex()
@@ -544,9 +591,13 @@ impl NativeChatView {
                 )
             })
             .child(mark)
+            .when(!word.is_empty(), |line| {
+                line.child(div().flex_shrink_0().text_color(p.muted).child(word))
+            })
             .child(label)
-            .children(thread)
-            .child(end)
+            // They take the time's place, as the Seen check does.
+            .when(buttons.is_none(), |line| line.child(end))
+            .children(buttons)
             .on_click(cx.listener(move |this, _, window, cx| {
                 if note {
                     this.open_dock_ask_modal(&modal_key, window, cx);
@@ -598,14 +649,22 @@ impl NativeChatView {
         let sent = text(row, "age");
         let opened = review["opened"] == true;
         let medium = gpui::FontWeight::NORMAL;
-        let end_room = dock_text_width(&button, 14.0, p, cx)
-            + BUTTON_PAD
-            + dock_text_width(&sent, 14.0, p, cx).max(dock_trail_button())
-            + 2.0 * DOCK_GAP;
+        // At rest only what it asks (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
+        let menu_key = format!("review:{key}");
+        let at_rest = !self.row_pointed_at(&menu_key) && !self.dock_row_menu_open(&menu_key);
+        let word = super::row_rest::rest_word(row, sent.clone());
+        let end_room = if at_rest {
+            dock_text_width(&word, 14.0, p, cx) + DOCK_GAP
+        } else {
+            dock_text_width(&button, 14.0, p, cx)
+                + BUTTON_PAD
+                + dock_text_width(&sent, 14.0, p, cx).max(dock_trail_button())
+                + 2.0 * DOCK_GAP
+        };
         let whole = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room;
         let pill_room = dock_text_width(&pill, 12.0, p, cx) + 2.0 * PILL_PAD + DOCK_GAP;
         // In a narrow chat the pill gives its room to the title; the item's card says the rest.
-        let pill_shown = !pill.is_empty() && whole - pill_room >= LEAST_TITLE;
+        let pill_shown = !at_rest && !pill.is_empty() && whole - pill_room >= LEAST_TITLE;
         let title_room = if pill_shown { whole - pill_room } else { whole };
         let title_cut = dock_text_cut(&title, 14.0, medium, title_room, p, cx);
         let label = div()
@@ -664,13 +723,14 @@ impl NativeChatView {
         };
         // When it came, and over it on hover the ⋯ with the row's actions, as on a ping.
         let hover = gpui::SharedString::from(format!("dock-review-hover:{key}"));
-        let stamp = self.row_age_menu(&format!("review:{key}"), &sent, &hover, row, p, cx);
+        let stamp = self.row_age_menu(&menu_key, &sent, &hover, row, p, cx);
         let menu = Self::row_menu(row);
         let line = div()
             .id(gpui::SharedString::from(format!(
                 "dock-review:{key}:{index}"
             )))
             .group(hover)
+            .on_hover(Self::point_at_row(menu_key, cx))
             .role(gpui::Role::Button)
             .aria_label(title)
             .w_full()
@@ -696,8 +756,19 @@ impl NativeChatView {
             .child(mark)
             .child(label)
             .children(why)
-            .child(act)
-            .child(stamp);
+            .when(!at_rest, |line| line.child(act).child(stamp))
+            .when(at_rest, |line| {
+                line.child(
+                    div()
+                        .flex_shrink_0()
+                        // As tall as with its button, so the row keeps its height.
+                        .h(px(dock_trail_button() * s))
+                        .flex()
+                        .items_center()
+                        .text_color(p.muted)
+                        .child(word),
+                )
+            });
         let row = row.clone();
         line.on_click(cx.listener(move |this, _, window, cx| {
             // A page opens as a page; the rest shows its card, which says what to check.
@@ -709,42 +780,6 @@ impl NativeChatView {
             this.open_review_row(&row, command, window, cx);
         }))
         .into_any_element()
-    }
-}
-
-/// The most a status row's thread name takes, and the least it is worth showing in (unscaled).
-const THREAD_MOST: f32 = 180.0;
-const THREAD_LEAST: f32 = 48.0;
-
-/// The width a status row's thread name gets beside its title, both on a line `whole` wide (all
-/// unscaled): what the title leaves, or `None` when that is too little to read (or there is no
-/// name). So the name is cut, then goes, before the title loses a letter.
-fn thread_room(whole: f32, title: f32, thread: f32) -> Option<f32> {
-    let full = thread.min(THREAD_MOST);
-    // A point spare, so rounding never cuts a title that fits.
-    let left = whole - DOCK_GAP - title - 1.0;
-    if thread <= 0.0 {
-        None
-    } else if left >= full {
-        Some(full)
-    } else {
-        (left >= THREAD_LEAST).then_some(left)
-    }
-}
-
-#[cfg(test)]
-mod room_tests {
-    use super::*;
-
-    #[test]
-    fn the_thread_name_gives_way_before_the_title() {
-        // Room for both, then a cut name, then none; a title past the whole line takes it all.
-        assert_eq!(thread_room(500.0, 200.0, 90.0), Some(90.0));
-        assert_eq!(thread_room(500.0, 200.0, 400.0), Some(THREAD_MOST));
-        assert_eq!(thread_room(300.0, 200.0, 400.0), Some(89.0));
-        assert_eq!(thread_room(250.0, 200.0, 400.0), None);
-        assert_eq!(thread_room(500.0, 2000.0, 90.0), None);
-        assert_eq!(thread_room(500.0, 200.0, 0.0), None);
     }
 }
 

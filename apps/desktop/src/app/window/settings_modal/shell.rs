@@ -4,6 +4,7 @@
 use super::super::native_modal_kit::*;
 use super::fields::{icon, settings_icon};
 use super::model::{SettingsModalCommand, SettingsModalHost, SettingsOpenRequest, SettingsTabId};
+use super::off_page::{OffPage, page_is_off};
 use super::page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH};
 use super::palette::{SETTINGS_FONT, SettingsPalette};
 use super::rail::{RailState, rail_pages, render_rail};
@@ -61,6 +62,8 @@ pub(crate) struct GpuiSettingsModalWindow {
     pub(crate) icon_rail_scroll: ScrollHandle,
     pub(crate) rail_scroll: ScrollHandle,
     tabs: HashMap<SettingsTabId, AnyView>,
+    /// What a page whose extension is off shows instead of itself.
+    off_page: Option<Entity<OffPage>>,
     search_input: Entity<InputState>,
     /// The language (and the version of its downloaded file) the search box's hint is in, so a new
     /// Language, or its file arriving after the switch, redraws it (CDXC:Languages).
@@ -78,6 +81,7 @@ pub(crate) struct GpuiSettingsModalWindow {
     /// Set once the window's first frame is drawn: GPUI draws that frame inside `open_window`,
     /// while the app that owns the Devices page is still being updated, so the page waits a frame.
     devices_ready: bool,
+    pub(super) air: super::air::AirFrame,
     /// The search words Devices' page last heard (`next_devices_search`).
     devices_query: String,
     _subscriptions: Vec<Subscription>,
@@ -119,17 +123,9 @@ impl GpuiSettingsModalWindow {
         );
         let store_subscription =
             cx.observe_in(&store, window, |shell: &mut Self, store, window, cx| {
-                let active = store.read(cx).active_tab();
-                // OS Integration and Connectors hide with their own switches, and a page
-                // of a built-in extension that was just turned off (Actions, Open In) hides with it.
-                if (active == SettingsTabId::OsIntegration
-                    && !store.read(cx).os_integration_visible())
-                    || (active == SettingsTabId::Connectors && !store.read(cx).connectors_visible())
-                    || !store.read(cx).built_in_extension_allows_page(active)
-                {
-                    store.update(cx, |store, cx| {
-                        store.set_active_tab(SettingsTabId::Chat, cx)
-                    });
+                // Something may have been set up on the page just left (page_listing.rs).
+                if store.update(cx, |store, _| store.take_optional_page_read()) {
+                    super::page_listing::refresh_pages_in_use(&store, cx);
                 }
                 // A page that searches for the user (Theme's Related settings links) shows its query.
                 let query = store.read(cx).search_query().to_string();
@@ -148,27 +144,34 @@ impl GpuiSettingsModalWindow {
                 shell.ensure_tab_view(store.read(cx).active_tab(), window, cx);
                 cx.notify();
             });
-        // Settings opens with the caret in the search field, the query (a deep link's) selected.
-        search_input.update(cx, |input, cx| {
-            input.focus(window, cx);
-            let end = input.value().len();
-            input.set_selected_range(0..end, cx);
-        });
+        let focus_handle = cx.focus_handle();
+        if store.read(cx).request().air {
+            focus_handle.focus(window, cx);
+        } else {
+            // Settings opens with the caret in the search field, the query (a deep link's) selected.
+            search_input.update(cx, |input, cx| {
+                input.focus(window, cx);
+                let end = input.value().len();
+                input.set_selected_range(0..end, cx);
+            });
+        }
         let mut shell = Self {
             store,
             rail: RailState::new(),
             icon_rail_scroll: ScrollHandle::new(),
             rail_scroll: ScrollHandle::new(),
             tabs: HashMap::new(),
+            off_page: None,
             search_input,
             search_hint_language: search_hint_language(),
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             open_forms_save: None,
             frame_save: None,
             extension_results: Default::default(),
             collab_install: Default::default(),
             devices_page: config.devices_page,
             devices_ready: false,
+            air: Default::default(),
             devices_query: initial_query.clone(),
             _subscriptions: vec![search_subscription, store_subscription],
         };
@@ -225,10 +228,22 @@ impl GpuiSettingsModalWindow {
     }
 
     fn ensure_tab_view(&mut self, tab: SettingsTabId, window: &mut Window, cx: &mut Context<Self>) {
+        if page_is_off(self.store.read(cx), tab) {
+            if self.off_page.is_none() {
+                let store = self.store.clone();
+                self.off_page = Some(cx.new(|cx| OffPage::new(store, cx)));
+            }
+            return;
+        }
         if self.tabs.contains_key(&tab) || self.draws_devices_page(tab, cx) {
             return;
         }
-        let view = settings_tab_view(tab, &self.store, window, cx);
+        let view = if tab == super::air::GENERAL && self.store.read(cx).request().air {
+            let store = self.store.clone();
+            cx.new(|cx| super::air::AirGeneral::new(store, cx)).into()
+        } else {
+            settings_tab_view(tab, &self.store, window, cx)
+        };
         if let Some(subscription) = observe_open_form(&view, cx, Self::schedule_open_forms_save) {
             self._subscriptions.push(subscription);
         }
@@ -272,7 +287,12 @@ impl GpuiSettingsModalWindow {
         let prev_tier = self.store.read(cx).active_tab().tier();
         self.ensure_tab_view(tab, window, cx);
         let store = self.store.clone();
-        store.update(cx, |store, cx| store.set_active_tab(tab, cx));
+        store.update(cx, |store, cx| {
+            if tab == SettingsTabId::Hotkeys {
+                store.show_hotkey_category(super::rail::MOST_USED_HOTKEYS, cx);
+            }
+            store.set_active_tab(tab, cx)
+        });
         if self.store.read(cx).active_tab().tier() != prev_tier {
             self.rail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         }
@@ -306,6 +326,28 @@ impl GpuiSettingsModalWindow {
         tab.is_devices_page()
             && self.devices_page.is_some()
             && self.store.read(cx).request().preview_state.is_none()
+    }
+
+    fn page_element(
+        &self,
+        tab: SettingsTabId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        if page_is_off(self.store.read(cx), tab) {
+            return self.off_page.clone().map(|page| page.into_any_element());
+        }
+        match self.devices_page.clone() {
+            Some(devices) if self.draws_devices_page(tab, cx) => self
+                .devices_ready
+                .then(|| devices(tab, window, cx))
+                .flatten(),
+            _ => self
+                .tabs
+                .get(&tab)
+                .cloned()
+                .map(|view| view.into_any_element()),
+        }
     }
 
     /// The app shows Devices on `page`, or on what the search words match (`route_remote`): open
@@ -437,6 +479,9 @@ impl GpuiSettingsModalWindow {
         }
         // Enter and Space press the focused row or button.
         if matches!(keystroke.key.as_str(), "enter" | "space") {
+            return;
+        }
+        if self.store.read(cx).request().air {
             return;
         }
         // A printable key typed outside every text field goes into the search field.
@@ -583,11 +628,18 @@ impl Render for GpuiSettingsModalWindow {
             (store.palette(), rail_pages(store), store.active_tab())
         };
         self.ensure_tab_view(active_tab, window, cx);
+        let page = self.page_element(active_tab, window, cx);
+        if self.store.read(cx).request().air {
+            return self
+                .render_air(&p, active_tab, page, cx)
+                .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(Self::on_key_down));
+        }
         let rail = render_rail(self, &p, pages, active_tab, window, cx);
         let search = self.render_search(&p, window, cx);
         // Extensions that are off whose page or rows the search matches (search_hits.rs), laid out
         // at the foot of the result pane, aligned with the search field.
-        let hidden_hits = self.render_hidden_search_hits(&p, cx).map(|hits| {
+        let hidden_hits = self.render_hidden_search_hits(&p, window, cx).map(|hits| {
             h_flex()
                 .w_full()
                 .flex_shrink_0()
@@ -602,17 +654,6 @@ impl Render for GpuiSettingsModalWindow {
                         .child(hits),
                 )
         });
-        let page = match self.devices_page.clone() {
-            Some(devices) if self.draws_devices_page(active_tab, cx) => self
-                .devices_ready
-                .then(|| devices(active_tab, window, cx))
-                .flatten(),
-            _ => self
-                .tabs
-                .get(&active_tab)
-                .cloned()
-                .map(|view| view.into_any_element()),
-        };
         settings_surface("settings-modal", &p)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -648,6 +689,7 @@ pub(crate) fn settings_surface(id: &'static str, p: &SettingsPalette) -> gpui::S
         .size_full()
         .overflow_hidden()
         .bg(hsla(p.surface))
+        .child(crate::app::window::menu_press::watch_presses())
         .children(frost)
         .font_family(SETTINGS_FONT)
         .text_size(px(14.0))
@@ -686,6 +728,11 @@ pub(crate) fn settings_layout(rail: AnyElement, content: impl IntoElement) -> gp
 impl ModalCornerClose for GpuiSettingsModalWindow {
     fn close_from_corner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close(window, cx);
+    }
+
+    /// The simple settings have their own X beside the title.
+    fn shows_corner_close(&self, cx: &App) -> bool {
+        !self.store.read(cx).request().air
     }
 
     /// A page opened during this visit that holds a form, edit or confirmation not finished yet.

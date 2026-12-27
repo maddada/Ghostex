@@ -123,6 +123,10 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // The main computer for connectors serving this computer's agents' connector calls
     // (connectors/main_computer/). Only gxserver itself sends it: the relay never forwards it.
     "/api/connectorsRemote",
+    // The computer that made a Claude account's one-year token giving it to this one, taking it back
+    // and sending that account's usage (accounts/long_token/). Only gxserver itself sends it: the
+    // relay never forwards it.
+    crate::accounts::long_token::ENDPOINT,
     // The main computer for Media Gen serving keys, defaults, generations, and the unified gallery
     // (media/main_computer/). Only gxserver itself sends it: the relay never forwards it.
     "/api/mediaRemote",
@@ -138,11 +142,18 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // the project (id, folder or current name) and the new name, nothing that reaches a command
     // line; the folder and everything kept under the project id stay (route_http/projects.rs).
     "/api/renameProject",
+    // `ghostex project-icon --computer <name>`: that project's icon, and a look in its folder for a
+    // logo. The caller names a project and one of the known icons, or sends a small picture.
+    "/api/setProjectIcon",
+    "/api/findProjectIcon",
     // CDXC:Coordinators 2026-11-29: a coordinator here shows its thread's Live page there in its
     // own chat (the report checker reads the page by id) and `ghostex show --computer <name>
     // <path>` publishes a page file there (visual_pages/forward.rs). Reads only: a stored page, or
     // an absolute `.html` file prepared as `ghostex show` does.
     "/api/readVisualPage",
+    // The picture on that page's card, for a chat shown over the link (visual_pages/thumbnail.rs).
+    // A read by the page's unguessable id; storing one stays with that computer's own app.
+    "/api/readVisualPageThumbnail",
     // CDXC:Extensions 2026-12-04 DECISION:
     // User decision Q453 ("Keep --computer, add the owner check"): a linked computer may switch CLIProxyAPI and GBots here through --computer, only when relayed from its owner. `ghostex extensions builtin <id> [on|off] --computer <name>`: anyone the relay lets through reads the switches; a `set` changes one only when the relay vouches it came from the user there and the owner's app connected that computer here (`app_connected` in registry.rs, `may_switch_with` in machine_extensions.rs). A server link from `ghostex computers add` is refused: its card only asked to link the two computers' agents.
     crate::machine_extensions::MACHINE_EXTENSIONS_ENDPOINT,

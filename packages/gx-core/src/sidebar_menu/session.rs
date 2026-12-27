@@ -7,6 +7,7 @@
 //! User, 2026-11-08: "this pin is fugly please fix. we should use the other look for the pin we have in the app already (filled / unfilled)". Every pin in the app is now the one Tabler pin pair: Pin shows the outline (`pin-outline`) and Unpin the filled pin (`pin-filled`), in this menu, its hover button and the bulk menus. This supersedes the 2026-09-19 upright pushpin and crossed-out pushpin. Every sidebar menu label is Title Case ("Close Inactive",
 //! "Pin Selected"), except disabled status sentences.
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
 use ghostex_gx_protocol::snooze::{SnoozeFor, CUSTOM_LABEL, SNOOZE_CHOICES};
 
 use crate::sidebar_view::ordering::session_is_snoozed;
@@ -619,8 +620,7 @@ fn move_to_group_item(
     Some(MenuItem::submenu("Move to Group", "layout-sidebar-right-expand", children).with_page())
 }
 
-/// A coordinator's rows (Make main coordinator and the Coordinator submenu), a lead link's Unlink
-/// and a lead's Stop leading: the menu's `coordinator` place. A thread's Mark Thread Done or Reopen
+/// A coordinator's Coordinator submenu, or a lead link's Unlink: the menu's `coordinator` place. A thread's Mark Thread Done or Reopen
 /// Thread is `thread_rows`.
 ///
 /// CDXC:Coordinators 2026-10-13 DECISION:
@@ -647,25 +647,17 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
         return rows;
     }
     if row.is_coordinator {
-        // CDXC:Coordinators 2026-11-10 SEE-ALSO: the user's decision in
-        // server/src/coordinators/main_coordinator.rs ("i should be able to give it to another
-        // coordinator on that machine by right clicking on it"). Hidden on the main one and on Chief
-        // of Staff, which never carries the label (gxserver refuses a GBot's chat too); the phone's long-press menu
-        // (use-sessions-screen-menus.tsx) offers the same.
-        if !row.is_main_coordinator && !row.is_chief {
-            rows.push(MenuItem::row(
-                "Make Main Coordinator",
-                "coordinator-crown-points",
-                MenuCommand::coordinator_session(id, "makeMain"),
-            ));
-        }
         // CDXC:Coordinators 2026-11-16 DECISION:
         // User (Android screenshot of the long-press menu of a coordinator): "the context menu for
         // coordinator is too long. Also view playbook didn't have icon. Pls put all these under 1
-        // menu", then confirmed the desktop gets the same. Goal & Instructions, Memory, View
-        // Playbook, Playbook Overrides and Sleep Inactive Threads are one "Coordinator" submenu
-        // (the coordinator's crown icon) where the loose rows were; Make Main Coordinator stays a
-        // row of its own above it. View Playbook's icon (`book`) is drawn on the phone too.
+        // menu", then confirmed the desktop gets the same. Every coordinator row is in one
+        // "Coordinator" submenu (the coordinator's crown icon) where the loose rows were. View
+        // Playbook's icon (`book`) is drawn on the phone too.
+        //
+        // CDXC:Coordinators 2026-12-27 DECISION:
+        // User: "please move "make main coordinator" to under coordinator sub menu in context menu
+        // of sidebar", and "also for chat box menu". It was a row of its own above the submenu. The
+        // chat box ⋯ draws these same rows (native_chat/actions.rs); the phone's menus list the same.
         let mut children = vec![
             MenuItem::row(
                 "Goal & Instructions…",
@@ -687,13 +679,24 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
                 MenuCommand::coordinator_session(id, "viewPlaybook"),
             ),
             // CDXC:Coordinators 2026-11-07: the user's playbook overrides (for every coordinator on
-            // this one's computer) open from here too; see server/src/coordinators/playbook.rs.
+            // this one's computer) open from here too; see server/src/coordinators/playbook/.
             MenuItem::row(
                 "Playbook Overrides…",
                 "pencil",
                 MenuCommand::coordinator_session(id, "playbookOverrides"),
             ),
         ];
+        // CDXC:Coordinators 2026-11-10 SEE-ALSO: the user's decision in
+        // server/src/coordinators/main_coordinator.rs ("i should be able to give it to another
+        // coordinator on that machine by right clicking on it"). Hidden on the main one and on Chief
+        // of Staff, which never carries the label (gxserver refuses a GBot's chat too).
+        if !row.is_main_coordinator && !row.is_chief {
+            children.push(MenuItem::row(
+                "Make Main Coordinator",
+                COORDINATOR_ICON,
+                MenuCommand::coordinator_session(id, "makeMain"),
+            ));
+        }
         // CDXC:Coordinators 2026-10-13 SEE-ALSO: the user's decision on `coordinator_thread_keys` in sidebar_actions/bulk.rs ("right click on orchestrator and sleep", "Should just be sleep inactive not park"). Disabled, like the project menu's Sleep Inactive, when no thread can be slept.
         children.push(
             MenuItem::row(
@@ -719,22 +722,14 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
         // CDXC:LeadLinks 2026-11-20 SEE-ALSO: server/src/agents/lead_links/mod.rs (the user: "Unlink
         // is fine to add but I don't want linking sessions to be a context menu item at all"). A
         // linked session is an ordinary session: Unlink only, never Mark Thread Done.
+        //
+        // CDXC:LeadLinks 2026-12-27 DECISION: User, of the lead's "Stop Leading 2 Sessions" row: "i
+        // don't like it.. i think no need for this action please remove it from ui we can just tell
+        // agent to do it if needed". No menu offers it; `ghostex lead stop` does it.
         rows.push(MenuItem::row(
             "Unlink from Lead",
             "unlink",
             MenuCommand::coordinator_session(id, "unlinkLead"),
-        ));
-    }
-    if row.is_lead && !row.is_coordinator && row.lead_link_count > 0 {
-        let count = row.lead_link_count;
-        rows.push(MenuItem::row(
-            &if count == 1 {
-                "Stop Leading 1 Session".to_string()
-            } else {
-                format!("Stop Leading {count} Sessions")
-            },
-            "unlink",
-            MenuCommand::coordinator_session(id, "stopLeading"),
         ));
     }
     rows
@@ -995,6 +990,7 @@ fn below_rows(id_rows: &[&SessionRow], which: &str) -> Vec<MenuItem> {
                     && !row.has_background_work
                     && !row.has_question()
                     && !row.awaiting_approval
+                    && !row.wait_snoozed
             })
             .map(|row| row.sidebar_session_id.clone())
             .collect();

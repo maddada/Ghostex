@@ -300,14 +300,14 @@ pub(crate) fn gpui_session_chat_background_rgb(
 /// With a view open the workarea has to hold the Agents column, the split divider and the view panel,
 /// so the sidebar may only grow into what is left after all three (and the rail, which always sits
 /// left of it).
-pub(crate) fn current_sidebar_max_width(window: &Window, mode: TitlebarMode) -> f32 {
+pub(crate) fn current_sidebar_max_width(window: &Window, mode: TitlebarMode, rail: f32) -> f32 {
     let workspace_min_width = if mode.is_project_editor_mode() {
         workarea_min_width_beside_open_view()
     } else {
         WORKSPACE_MIN_WIDTH
     };
     let max_for_window = window.bounds().size.width.as_f32()
-        - crate::app::sidebar_rail::RAIL_WIDTH
+        - rail
         - SIDEBAR_DIVIDER_WIDTH
         - workspace_min_width
         - WORK_AREA_FRAME_GUTTER_WIDTH;

@@ -14,6 +14,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::appearance::ChatAppearance;
+use super::cursor::ChatCursor as _;
 use super::keyboard::ComposerInputActions as _;
 use super::state::{NativeChatEvent, NativeChatView};
 
@@ -35,7 +36,7 @@ pub(crate) enum PageBoxEvent {
     },
     /// A file could not be attached after Send: the words are back in the box's own draft.
     Failed,
-    /// Escape or Cancel.
+    /// Escape or the x.
     Cancelled,
 }
 
@@ -301,7 +302,49 @@ impl NativeChatView {
         false
     }
 
-    /// The row under the text: attach and Dictate, then Send.
+    /// The empty field's words: a page box adds which chat it goes to.
+    pub(super) fn page_box_placeholder<'a>(&self, words: &'a str) -> std::borrow::Cow<'a, str> {
+        let mut hint = self.page_box_hint.chars();
+        let Some(first) = hint.next().filter(|_| !words.is_empty()) else {
+            return words.into();
+        };
+        let hint = crate::app::screenshot_mode::masked_string(format!(
+            "{}{}",
+            first.to_uppercase(),
+            hint.as_str()
+        ));
+        format!("{words} {hint}").into()
+    }
+
+    /// Closes the box, as Escape does; the words stay in its draft.
+    fn page_box_close_button(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+        let hover = p.border;
+        div()
+            .id("page-change-close")
+            .role(gpui::Role::Button)
+            .aria_label("Close")
+            .chat_cursor_pointer()
+            .size(px(super::composer_rows::BUTTON_SIZE * p.scale))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .hover(move |style| style.bg(hover))
+            .child(
+                gpui::svg()
+                    .path("titlebar/x.svg")
+                    .size(px(16.0 * p.scale))
+                    .text_color(p.muted),
+            )
+            .on_click(cx.listener(|chat, _, _, cx| {
+                chat.cancel_dictation(cx);
+                chat.page_box_event(PageBoxEvent::Cancelled, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// The row under the text: close at the start, then attach, Dictate and Send.
     pub(super) fn page_box_toolbar(
         &self,
         p: &ChatAppearance,
@@ -314,8 +357,9 @@ impl NativeChatView {
             .flex_1()
             .min_w_0()
             .items_center()
-            .justify_end()
             .gap(px(super::composer_rows::ROW_GAP * p.scale))
+            .child(self.page_box_close_button(p, cx))
+            .child(div().flex_1())
             .when(self.composer_control_available("attach"), |row| {
                 row.child(
                     div()

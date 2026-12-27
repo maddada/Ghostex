@@ -4,8 +4,20 @@
 // owner bridging, power-events callback registration, and queued native
 // callbacks. See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::app::helpers::*;
-use crate::*;
+#[cfg(target_os = "macos")]
+use crate::app::core::*;
+use crate::app::ffi::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::native_event_queue::*;
+use crate::app::helpers::os_cli::notifications::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::project::status_indicator::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::sidebar::env_and_bridge::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::sidebar::native_action_types::*;
 
 #[cfg(target_os = "macos")]
 pub(crate) fn gpui_menu_bar_status_native_project_owner(

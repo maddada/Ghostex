@@ -5,9 +5,18 @@
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::sidebar_state::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::sidebar::metadata_apply::*;
+use crate::app::helpers::sidebar::metadata_write_builders::*;
+use crate::app::helpers::sidebar::sidebar_defaults_types::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_terminal_session::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
 
 struct GpuiDeletedActionSession {
     session_id: CommandSessionId,

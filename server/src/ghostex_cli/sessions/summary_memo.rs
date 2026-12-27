@@ -40,6 +40,8 @@ const MEMO_FILE: &str = "cli-mobile-summary-memo.txt";
 /// The `--icon-refs` answer's own memo, so a phone asking for refs and one asking for data URLs do
 /// not evict each other's.
 const ICON_REFS_MEMO_FILE: &str = "cli-mobile-summary-memo-icon-refs.txt";
+/// The same for `--chosen-icon-refs`, which a phone from before it does not send.
+const CHOSEN_ICON_REFS_MEMO_FILE: &str = "cli-mobile-summary-memo-chosen-icon-refs.txt";
 const CHANGE_MARK_FILE: &str = "cli-mobile-summary-memo.changed";
 
 /// The summary's own reads, and the session lookup that changes nothing; every other gxserver
@@ -76,6 +78,7 @@ pub(crate) fn begin_summary_run(
     args: &[String],
     local_gxserver: bool,
     icon_refs: bool,
+    chosen_icon_refs: bool,
 ) -> Option<SummaryRun> {
     if !local_gxserver {
         return None;
@@ -88,7 +91,9 @@ pub(crate) fn begin_summary_run(
     }
     Some(SummaryRun {
         key: key.replace('\n', " "),
-        file: if icon_refs {
+        file: if chosen_icon_refs {
+            CHOSEN_ICON_REFS_MEMO_FILE
+        } else if icon_refs {
             ICON_REFS_MEMO_FILE
         } else {
             MEMO_FILE

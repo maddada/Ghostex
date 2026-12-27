@@ -364,7 +364,7 @@ fn project_places(
 }
 
 /// A project whose chats are outside every lane: Main Hub's, No project's and the bots'.
-fn is_homeless(project: &Value) -> bool {
+pub(crate) fn is_homeless(project: &Value) -> bool {
     is_at_home(project)
         || crate::bot_projects::bot_profile(project).is_some()
         || crate::gbots::gbots_project_bot_id(project).is_some()

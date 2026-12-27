@@ -125,6 +125,7 @@ impl NativeChatView {
                 match result {
                     Ok(handle) => {
                         chat.save_markdown_window.handle = Some(handle);
+                        cx.notify();
                         let weak = cx.weak_entity();
                         chat.save_markdown_window.subscription = Some(cx.on_window_closed(move |cx, id| {
                             let _ = weak.update(cx, |chat, cx| {

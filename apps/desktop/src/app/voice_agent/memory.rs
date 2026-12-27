@@ -7,7 +7,7 @@
 
 use serde_json::{Value, json};
 
-use crate::*;
+use crate::app::core::*;
 
 /// The remembered conversation, as gxserver sent it.
 #[derive(Clone, Debug)]

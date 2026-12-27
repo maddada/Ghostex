@@ -17,10 +17,14 @@ use std::collections::HashSet;
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
 
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::os_cli::cli_settings_actions::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::remote::types::*;
 use crate::app::model::GpuiAppModalKind;
-use crate::app::window::*;
-use crate::*;
+use crate::app::window::toast::*;
 
 /// The widest a notice beside a sidebar row gets while the window shows Ghostex Flow.
 const LANES_TOAST_WIDTH: f32 = 520.0;
@@ -258,6 +262,7 @@ impl GhostexGpuiApp {
         self.remote_reconnect_on_status(remote_machine_id, state, cx);
         if state == GpuiRemoteGxserverConnectState::Connected.wire_status_state() {
             self.note_gpui_remote_link_connected(remote_machine_id);
+            self.note_remote_contact(remote_machine_id, cx);
             self.attach_surfaced_remote_workspace_terminals(remote_machine_id, cx);
         }
         self.refresh_session_chat_runtime_endpoints(false, cx);

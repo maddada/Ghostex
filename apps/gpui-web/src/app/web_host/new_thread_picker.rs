@@ -92,7 +92,14 @@ impl GhostexGpuiApp {
             });
             return;
         }
+        let stands_in = self
+            .gx_store_menu_host()
+            .agent_choices
+            .stands_in(&agent_id, &place);
         let mut message = json!({ "type": "runSidebarAgent", "agentId": agent_id });
+        if stands_in {
+            message["standsIn"] = json!(true);
+        }
         if let Some(group_id) = target_group_id {
             message["groupId"] = json!(group_id);
         }

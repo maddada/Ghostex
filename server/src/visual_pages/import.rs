@@ -28,11 +28,12 @@ use super::{
         answers_message, deliver, is_seen_only_answers, mark_seen_locally, note_flow_page_seen,
         too_long_for_agent, ANSWERS_BODY_MAX_BYTES,
     },
-    questions::page_questions,
+    questions::{page_questions, stored_page_questions},
     store::{
-        clip_chars, is_page_id, note_delivery, read_record, store_answers, StoreAnswersError,
-        VISUAL_PAGE_TITLE_MAX_CHARS,
+        clip_chars, is_page_id, note_delivery, read_record, store_composed_answers,
+        StoreAnswersError, VISUAL_PAGE_TITLE_MAX_CHARS,
     },
+    take_back::Again,
 };
 
 pub(crate) const IMPORT_VISUAL_PAGE_ANSWERS_ENDPOINT: &str = "/api/importVisualPageAnswers";
@@ -51,6 +52,34 @@ pub(crate) const IMPORT_VISUAL_PAGE_ANSWERS_BODY_LIMIT_BYTES: usize =
 /// What someone importing answers is told when the message they make is longer than a send can
 /// type into the agent: unlike on the page, they have no notes to shorten here.
 const ANSWERS_TOO_LONG_TO_IMPORT: &str = "These answers are too long to send to the agent at once.";
+
+/// Stores `answers` on the page and answers its record with the message for the agent: `message`,
+/// which says what changed when the page's answer had been taken back, or `None` when nothing did.
+fn store_imported(
+    state_dir: &std::path::Path,
+    id: &str,
+    answers: &Value,
+    message: Option<String>,
+) -> Result<(Value, Option<String>), StoreAnswersError> {
+    let questions = stored_page_questions(state_dir, id).unwrap_or_default();
+    let mut told = message;
+    let record = store_composed_answers(state_dir, id, |record| {
+        match super::take_back::send_again(record, answers, &questions) {
+            Again::First => {}
+            Again::Unchanged => {
+                told = None;
+                return Some((record["answers"].clone(), None));
+            }
+            Again::Changed(change) => {
+                told = told.take().map(|message| change.finish(message));
+                change.keep_cards(record);
+            }
+        }
+        Some((answers.clone(), None))
+    })?
+    .ok_or(StoreAnswersError::NotFound)?;
+    Ok((record, told))
+}
 
 /// What an exported page's JSON says.
 struct Imported {
@@ -177,7 +206,7 @@ pub(crate) async fn handle_import_http(
         && is_seen_only_answers(&imported.answers)
         && !page_questions(&state_dir, &page_id)
             .is_some_and(|(_, questions)| !questions.is_empty());
-    let message = (!seen_only).then(|| answers_message(&page_id, &title, &imported.answers));
+    let mut message = (!seen_only).then(|| answers_message(&page_id, &title, &imported.answers));
     if let Some(message) = &message {
         if too_long_for_agent(message) {
             return domain_error_response(
@@ -188,19 +217,53 @@ pub(crate) async fn handle_import_http(
         }
     }
     let mut already_answered = false;
+    let mut unchanged = false;
     let mut stored_record = None;
     if known {
         let stored = {
             let state_dir = state_dir.clone();
             let id = page_id.clone();
             let answers = imported.answers.clone();
-            tokio::task::spawn_blocking(move || store_answers(&state_dir, &id, &answers)).await
+            let message = message.clone();
+            tokio::task::spawn_blocking(move || store_imported(&state_dir, &id, &answers, message))
+                .await
         };
         match stored {
-            Ok(Ok(record)) => stored_record = Some(record),
+            Ok(Ok((record, told))) => {
+                stored_record = Some(record);
+                // Nothing to tell the agent: these are the answers it has.
+                unchanged = message.is_some() && told.is_none();
+                message = told;
+            }
             Ok(Err(StoreAnswersError::AlreadyAnswered(_))) => already_answered = true,
             _ => {}
         }
+    }
+    if unchanged {
+        if let Some(record) = stored_record {
+            let (state, id) = (state.clone(), page_id.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                super::take_back::settled_again(&state, &id, &record);
+            })
+            .await;
+        }
+        return routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(
+                request_id,
+                json!({
+                    "pageId": page_id,
+                    "title": title,
+                    "known": true,
+                    "projectId": project_id,
+                    "sessionId": session_id,
+                    "delivered": true,
+                    "queued": false,
+                    "alreadyAnswered": true,
+                }),
+            ),
+        );
     }
     if seen_only {
         if let Some(record) = stored_record.or(record) {

@@ -4,12 +4,13 @@
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::flow_lanes::{FlowLane, flow_lane_projects, flow_worktree_parent};
-use ghostex_gx_core::{ProjectKey, SessionKey, is_pending_session_id};
+use ghostex_gx_core::{LOCAL_MACHINE_ID, MachineId, ProjectKey, SessionKey, is_pending_session_id};
 use serde_json::json;
 
 use super::draft_arrivals::presentation_draft_is_untouched;
 use super::flow_lanes::{FlowPlace, GHOSTEX_AI_STRIP, NO_PROJECT_STRIP};
 use super::host::now_ms;
+use super::unified_new_session::no_project_row;
 use crate::GhostexGpuiApp;
 
 /// A chat that takes longer than this to be made is not coming.
@@ -57,6 +58,14 @@ impl GhostexGpuiApp {
         row.is_some_and(|row| !row.is_help_home && !row.is_home && !row.is_no_project)
     }
 
+    /// The strip's own projects, each on every computer that has it.
+    pub(crate) fn gx_store_flow_projects_of(&self, strip: &str) -> Vec<ProjectKey> {
+        let list = self.gx_store_flow_list();
+        let lane = list.as_ref().and_then(|list| list.lane(strip));
+        let presentation = self.gx_store.core.presentation();
+        lane.map_or_else(Vec::new, |lane| flow_lane_projects(presentation, lane))
+    }
+
     /// The project a strip works in.
     pub(crate) fn gx_store_flow_lane_project(&self, lane: &FlowLane) -> Option<ProjectKey> {
         let projects = flow_lane_projects(self.gx_store.core.presentation(), lane);
@@ -92,12 +101,47 @@ impl GhostexGpuiApp {
                     .is_some_and(|row| presentation_draft_is_untouched(row.as_ref()))
                 && self.gx_store_draft_chat_view_untouched(session, cx)
         });
-        if let Some(empty) = empty.map(SessionKey::to_sidebar_session_id) {
-            self.open_flow_chat(&empty, cx);
+        if let Some(empty) = empty.cloned() {
+            self.gx_store_hand_over_coordinator_mode(&empty, cx);
+            self.open_flow_chat(&empty.to_sidebar_session_id(), cx);
             return;
         }
         self.gx_store.flow_lanes.asked = Some(Instant::now());
         self.start_new_agent_session_in_group(project.to_sidebar_group_id(), cx);
+    }
+
+    /// New coordinator asked for a chat and this empty one is it. One that is not drawn yet takes
+    /// the wish itself once it is (`ensure_island_chat`).
+    fn gx_store_hand_over_coordinator_mode(
+        &mut self,
+        session: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let machine_id = match &session.machine {
+            MachineId::Local => LOCAL_MACHINE_ID,
+            MachineId::Remote(id) => id.as_str(),
+        };
+        let its_view = self.island_chat_views().find(|view| {
+            let config = &view.read(cx).config;
+            config.machine_id == machine_id
+                && config.project_id == session.project_id
+                && config.session_id == session.session_id
+        });
+        let Some(view) = its_view.cloned() else {
+            return;
+        };
+        if self
+            .gx_store
+            .unified_sidebar
+            .carry_coordinator_draft
+            .replace(false)
+        {
+            view.update(cx, |view, cx| {
+                view.draft_coordinator_mode = true;
+                view.draft_setup_changed = true;
+                cx.notify();
+            });
+        }
     }
 
     fn gx_store_flow_project_to_start_in(&self) -> Option<ProjectKey> {
@@ -121,8 +165,14 @@ impl GhostexGpuiApp {
             let lane = lanes.max_by_key(|lane| lane.last_used_ms)?;
             self.gx_store_flow_lane_project(lane)
         };
+        // Any other project would take the window out of Home.
+        let no_project = || {
+            let local = self.gx_store.core.presentation().loaded(&MachineId::Local);
+            let row = no_project_row(local?.projects()).filter(|_| scope.has_home())?;
+            Some(ProjectKey::local(row.project_id.clone()))
+        };
         let shown = classics.clone().filter(shows);
-        shown.or_else(last).or(classics)
+        shown.or_else(last).or_else(no_project).or(classics)
     }
 
     /// Whether New session has what it needs: the strips, the agents and a project to start in,

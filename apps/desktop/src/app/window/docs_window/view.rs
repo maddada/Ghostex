@@ -5,7 +5,7 @@
 use super::super::native_modal_kit::*;
 use super::super::settings_modal::fields::{icon, settings_icon};
 use super::super::settings_modal::palette::SettingsPalette;
-use super::super::settings_modal::rail::{rail_columns, rail_group, rail_heading, rail_page};
+use super::super::settings_modal::rail::{rail_columns, rail_group, rail_page};
 use super::super::settings_modal::shell::{BODY_PADDING, settings_layout, settings_surface};
 use super::model::{DocsGroup, DocsHit, group_look, groups_from, hits_from};
 
@@ -318,13 +318,15 @@ impl GpuiDocsWindow {
             })
             .collect();
         let mut rows: Vec<AnyElement> = Vec::new();
+        // The list column stays while the docs load.
+        let mut list_name = SharedString::default();
         if let Some(group) = self
             .groups
             .iter()
             .find(|group| Some(group.id.as_str()) == self.group.as_deref())
         {
             let (label, _) = group_look(&group.id, &group.title);
-            rows.push(rail_heading(p, label));
+            list_name = ghostex_i18n::tr(label).into();
             for page in &group.pages {
                 let active = page.route == self.route;
                 let route = page.route.clone();
@@ -354,7 +356,7 @@ impl GpuiDocsWindow {
             p,
             icon_buttons,
             rows,
-            true,
+            Some(list_name),
             &self.icon_scroll,
             &self.list_scroll,
         )

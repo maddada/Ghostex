@@ -5,9 +5,15 @@ use std::sync::atomic::Ordering;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::remote::browser_tunnel::*;
+use crate::app::helpers::remote::easy_connect_forward::*;
+use crate::app::helpers::remote::link_log::*;
+use crate::app::helpers::remote::tunnel_liveness::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::model::runtime_state::*;
 
 impl GhostexGpuiApp {
     /// Asks the store's client for that machine for a full snapshot, after a remote add, clone,
@@ -77,8 +83,6 @@ impl GhostexGpuiApp {
     pub(crate) fn restart_gpui_remote_gxserver_presentation_stream(
         &mut self,
         remote_machine_id: String,
-        client_id: String,
-        last_revision: Option<u64>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         if !self
@@ -109,8 +113,6 @@ impl GhostexGpuiApp {
             target,
             generation,
             cancel,
-            client_id,
-            last_revision,
             cx,
         );
         true
@@ -122,25 +124,17 @@ impl GhostexGpuiApp {
         target: GpuiRemoteGxserverRequestTarget,
         generation: u64,
         cancel: Arc<AtomicBool>,
-        client_id: String,
-        last_revision: Option<u64>,
         cx: &mut gpui::Context<Self>,
     ) {
         /*
         CDXC:RemoteMachines 2026-06-24-19:54:
-        A connected remote machine needs the same live gxserver presentation contract as local GPUI, but CEF must not receive remote base URLs or bearer tokens. Rust opens `/api/events` through the localhost SSH tunnel, subscribes with the shared sidebar client id, and forwards only sanitized snapshot/delta payloads. A terminal stream failure enters the shared broken-status funnel, which tears down the stale tunnel before the sidebar schedules a full reconnect.
+        A connected remote machine keeps one quiet event stream open through its localhost SSH tunnel as a sign of life (websocket_presentation.rs). A terminal stream failure enters the shared broken-status funnel, which tears down the stale tunnel before the sidebar schedules a full reconnect.
         */
         let (tx, mut rx) = mpsc::unbounded::<GpuiRemoteGxserverPresentationStreamMessage>();
         let background = cx.background_executor().clone();
         background
             .spawn(async move {
-                gpui_remote_gxserver_presentation_stream_loop(
-                    target,
-                    cancel,
-                    tx,
-                    client_id,
-                    last_revision,
-                );
+                gpui_remote_gxserver_presentation_stream_loop(target, cancel, tx);
             })
             .detach();
         cx.spawn(async move |this, cx| {
@@ -395,7 +389,13 @@ impl GhostexGpuiApp {
                     connection.liveness.record(&probe, answered_meanwhile)
                 };
                 match verdict {
-                    GpuiRemoteTunnelVerdict::Live => {}
+                    // Only this probe's own answer: right after a wake "answered meanwhile" can be
+                    // an answer from before the sleep.
+                    GpuiRemoteTunnelVerdict::Live => {
+                        if matches!(probe, GpuiRemoteHealthProbe::Healthy(_)) {
+                            this.note_remote_contact(&machine_id, cx);
+                        }
+                    }
                     GpuiRemoteTunnelVerdict::Slow if wake_validation => {
                         let recheck_machine = machine_id.clone();
                         cx.spawn(async move |this, cx| {

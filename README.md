@@ -88,11 +88,11 @@ The recommended choice is marked, and every question opens with the details behi
 
 Projects, coordinators and their threads in one list. Boosts ask the agent to answer with a page, a chart, a form or a browser run.
 
-![Theme settings with a live preview and artwork, and Experience settings with Chill, Regular and Advanced](media/readme/gx-readme-phones-5.png)
+![Theme settings with a live preview and artwork on one phone, and the chat settings on another](media/readme/gx-readme-phones-5.png)
 
 **Make it yours.**
 
-Themes, artwork, and how much each screen shows: Chill, Regular or Advanced.
+Themes and artwork.
 
 **Also in the box:** an on-demand VS Code editor · remote computers over Easy Connect or SSH · Claude and Codex usage with account switching · worktrees, splits and spaces · automations (scheduled prompts) with menu bar and sound notifications · optional extensions such as the Beads board.
 
@@ -179,7 +179,10 @@ Turning off the analytics switch on the last setup screen or in **Settings > Abo
 
 ## Ghostex builds on open source work from these projects and communities:
 
-- [Ghostty](https://github.com/ghostty-org/ghostty) and [Zed / GPUI](https://github.com/zed-industries/zed) for the terminal and native shell
+- [Zed / GPUI](https://github.com/zed-industries/zed)
+- [GPUI Kit](https://github.com/longbridge/gpui-kit)
+- [T3code](https://github.com/pingdotgg/t3code)
+- [Ghostty](https://github.com/ghostty-org/ghostty)
 - [CEF](https://github.com/chromiumembedded/cef) for embedded Chromium panes
 - [Trycua](https://github.com/trycua/cua) for built-in Computer Use
 - [VS Code](https://github.com/microsoft/vscode) and [code-server](https://github.com/coder/code-server) for the embedded IDE
@@ -189,7 +192,6 @@ Turning off the analytics switch on the last setup screen or in **Settings > Abo
 - [cmux](https://github.com/manaflow-ai/cmux) for agent hook and notification patterns
 - [zehn](https://github.com/al3rez/zehn) by [al3rez](https://github.com/al3rez) for prompt-history search
 - [vvterm](https://github.com/vivy-company/vvterm) and [Termux](https://github.com/termux/termux-app) for mobile terminal components
-- [Pierre](https://github.com/pierrecomputer/pierre) for diff and file rendering components
 
 ## More screenshots:
 

@@ -1,6 +1,12 @@
 //! What a row is made of: its menu, pills, question and age.
 
+use super::super::page_card::{PAGE_CARD_HOST_COMMAND, exported_page_url};
 use super::*;
+use ghostex_gx_chat_core::extras::page_menu::PageAction;
+
+/// The menu command that shows or hides a card's text for agents (dock_row_card.rs
+/// `toggle_for_agents`, from `invoke`).
+pub(in crate::app::native_chat) const FOR_AGENTS: &str = "showForAgents";
 
 /// What each action of a row's menu (gx-chat-core `extras/inbox_menu.rs`) looks like and runs here:
 /// its icon, the words of its hover card, and the menu row's command. `None` when the row has
@@ -52,6 +58,11 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
             dismiss_tooltip(label, row, &row[action]),
             row[action].clone(),
         ),
+        "dismissWhy" => (
+            "titlebar/x.svg",
+            "Dismiss this and write why. The next agent that comes across the same thing reads it.",
+            write(&row["dismissWhy"]),
+        ),
         "copyCommand" => (
             "titlebar/copy.svg",
             "Copy the command this to-do asks you to run, ready to paste in a terminal.",
@@ -80,6 +91,12 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
                     .unwrap_or_else(|| text(row, "mention")),
             ),
         ),
+        // Shows or hides the item's links and numbers on its card (dock_row_card.rs).
+        "forAgents" => (
+            "titlebar/robot.svg",
+            "Show the links and numbers agents use, such as pull requests and work numbers.",
+            json!({ "type": FOR_AGENTS, "key": row["key"] }),
+        ),
         _ => return None,
     };
     Some(json!({
@@ -88,6 +105,55 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
         "tooltip": tooltip,
         "command": command,
     }))
+}
+
+/// A row of the page's own menu (gx-chat-core `extras/page_menu.rs`) as the menu draws it, or
+/// `Some(None)` for one this client can't do. `None` when `entry` is one of the row's others.
+#[allow(clippy::option_option)]
+fn page_action(entry: &Value, page: &Value) -> Option<Option<Value>> {
+    let action = PageAction::named(&text(entry, "action"), page)?;
+    if !crate::app::native_inbox::on_this_client(action) {
+        return Some(None);
+    }
+    let mut item = json!({
+        "label": action.label(),
+        "iconPath": action.icon(),
+        "tooltip": action.hint(),
+    });
+    if let Some(rows) = entry["rows"].as_array() {
+        let rows: Vec<Value> = (rows.iter())
+            .filter_map(|row| page_action(row, page).flatten())
+            .collect();
+        item["children"] = json!(rows);
+        return Some(Some(item));
+    }
+    let url = text(page, "url");
+    let host = |event: Value| json!({ "type": PAGE_CARD_HOST_COMMAND, "event": event });
+    item["command"] = match action {
+        PageAction::TakeBack | PageAction::PutBack => page["answer"].clone(),
+        PageAction::Star | PageAction::Unstar => page["star"].clone(),
+        PageAction::CopyReference => json!({ "type": "copyText", "text": page["reference"] }),
+        PageAction::ShareLink => host(json!({
+            "type": "shareVisualPage",
+            "pageId": page["id"],
+            "title": page["title"],
+        })),
+        PageAction::Import => host(json!({ "type": "importPageAnswers" })),
+        PageAction::OpenInBrowser if cfg!(ghostex_web) => {
+            json!({ "type": "openMarkdownLink", "href": url, "external": true })
+        }
+        PageAction::OpenInBrowser => host(json!({
+            "type": "openVisualPageInOtherBrowser",
+            "url": url,
+            "external": true,
+        })),
+        PageAction::Export if cfg!(ghostex_web) => {
+            json!({ "type": "openMarkdownLink", "href": exported_page_url(&url), "external": true })
+        }
+        PageAction::Export => host(json!({ "type": "exportVisualPage", "url": url })),
+        _ => return Some(None),
+    };
+    Some(Some(item))
 }
 
 /// The hover text of a row's Dismiss or Seen, by what its command really does: neither messages the
@@ -106,6 +172,9 @@ fn dismiss_tooltip(label: &str, row: &Value, command: &Value) -> &'static str {
         }
         _ if row["review"].is_object() => {
             "Take this off the list without checking it. Nothing is approved. Find it under Recent to bring it back."
+        }
+        _ if row["noteKind"] == "suggestion" => {
+            "Take this suggestion off the list. Agents won't send it again. Find it under Recent to bring it back."
         }
         _ if command["type"] == "markAllInboxRead" => {
             "Take this to-do off the list without doing it. The agent hears of it with the next message it gets. Find it under Recent to bring it back."
@@ -126,8 +195,13 @@ impl NativeChatView {
             .into_iter()
             .flatten()
             .filter_map(|entry| {
-                if entry["heading"] == true {
+                if entry["heading"] == true || entry["separator"] == true {
                     return Some(entry.clone());
+                }
+                if row["pageMenu"].is_object()
+                    && let Some(action) = page_action(entry, &row["pageMenu"])
+                {
+                    return action;
                 }
                 menu_action(&text(entry, "action"), &text(entry, "label"), row)
             })
@@ -554,17 +628,9 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let pinned = self
-            .board
-            .dock_menu_row
-            .as_ref()
-            .is_some_and(|(row, menu)| {
-                row == key
-                    && self
-                        .option_menu
-                        .as_ref()
-                        .is_some_and(|open| open.entity_id() == *menu)
-            });
+        let pinned = self.dock_row_menu_open(key);
+        // It keeps its place beside the buttons while the row's Choices are open too.
+        let shown = pinned || self.row_menu_open(key);
         let row = row.clone();
         let menu_key = key.to_owned();
         let (button_id, label, icon) = (
@@ -583,7 +649,7 @@ impl NativeChatView {
             .child(
                 div()
                     .text_color(p.muted)
-                    .when(pinned, |age| age.opacity(0.0))
+                    .when(shown, |age| age.opacity(0.0))
                     .group_hover(hover.clone(), |style| style.opacity(0.0))
                     .child(age.to_string()),
             )
@@ -600,7 +666,7 @@ impl NativeChatView {
                     .items_center()
                     .justify_center()
                     .rounded(px(6.0 * s))
-                    .when(!pinned, |dots| dots.opacity(0.0))
+                    .when(!shown, |dots| dots.opacity(0.0))
                     .when(pinned, |dots| dots.bg(p.foreground.opacity(0.08)))
                     .group_hover(hover.clone(), |style| style.opacity(1.0))
                     .chat_cursor_pointer()
@@ -623,6 +689,13 @@ impl NativeChatView {
                     ),
             )
             .into_any_element()
+    }
+
+    /// Whether the ⋯ menu of the row `key` is open.
+    pub(in crate::app::native_chat) fn dock_row_menu_open(&self, key: &str) -> bool {
+        (self.board.dock_menu_row.as_ref()).is_some_and(|(row, menu)| {
+            row == key && (self.option_menu.as_ref()).is_some_and(|open| open.entity_id() == *menu)
+        })
     }
 
     /// Opens a dock row's menu at `at` with the app's dropdown, inside the window it was pressed

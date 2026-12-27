@@ -9,6 +9,7 @@ mod boot_steps;
 pub mod box_link;
 pub mod box_mode;
 mod connect;
+mod costs;
 mod create;
 pub(crate) mod device_removal;
 mod docker;
@@ -20,8 +21,10 @@ mod http;
 mod kit;
 mod lifecycle;
 mod local_provider;
+pub(crate) mod long_token;
 mod ops;
 mod params;
+pub(crate) mod pasted_token;
 pub(crate) mod presentation;
 mod project;
 mod providers;
@@ -37,6 +40,18 @@ mod time;
 
 pub(crate) use project::without_credentials;
 pub(crate) use runs::{
-    agent_note, approval_for as run_approval_for, begin_early as begin_early_run, can_run,
+    agent_note, approval_for as run_approval_for, ask_approved, ask_denied, ask_is_moot, ask_words,
+    begin_early as begin_early_run, can_run, hold_raises, may_raise, one_line, own_raise,
+    raise_asked, raise_refusal, raise_request, starter, Asked, Starter, Told,
 };
 pub(crate) use scheduler::start_cloud_boxes_scheduler;
+
+/// A Claude account's token, or who may use it, changed; clients read the logins again.
+pub(crate) fn logins_changed(state: &crate::server::AppState) {
+    events::broadcast_scope(state, &["agentLogins"]);
+}
+
+/// The daily limit changed; clients read it again.
+pub(crate) fn spend_changed(state: &crate::server::AppState) {
+    events::broadcast_scope(state, &["spend"]);
+}

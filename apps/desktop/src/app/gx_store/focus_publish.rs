@@ -218,6 +218,13 @@ impl GhostexGpuiApp {
             self.gx_store.focus_publish.publish_again = true;
             return;
         }
+        let published = self.gx_store.focus_publish.published_focus.as_mut();
+        if self.gx_store.core.focus().focused_session.is_none()
+            && let Some(left) = published.and_then(|published| published.focused.take())
+            && self.gx_store_follow_moved_chat(&left, cx)
+        {
+            return;
+        }
         self.gx_store.focus_publish.publishing = true;
         // A publish can select a tab (a reconcile, an attach), which moves the store's focus
         // again; that focus is published right after this one, never inside it. Bounded: a

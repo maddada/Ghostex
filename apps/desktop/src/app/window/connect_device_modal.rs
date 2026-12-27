@@ -1,6 +1,6 @@
 //! The "Connect a device" window (sidebar menu > Connect a Device, Settings > Devices's Connect a
 //! Device and Connect a Computer): it turns Easy Connect on by itself, shows the code, turns into
-//! the three words and Approve the moment a phone scans, and ends on "<phone> is connected".
+//! the code to compare and Approve the moment a phone scans, and ends on "<phone> is connected".
 //!
 //! CDXC:RemotePairing 2026-11-11 DECISION:
 //! User, on the Connect a device page (Q2490 "C. Three ways down the side", and "do what's shown in the option I picked above" for the Phone and Computer choice, Tailscale, Copy the code and the Settings button): the window is one title, "Connect a device" whichever way is picked, over a list of three ways at the left (Phone "Scan a code", Computer "Paste a code", Tailscale "Your own network") with the picked way at the right, and a footer with a button to Settings > Devices at the left, called "Remote" ("Devices" since the 2026-12-14 rename, CDXC:RemoteMachines in settings_modal/shell.rs), and "Need the app? Android · iPhone" at the right. A phone's code sits at the top of its way with Copy the code right under it, then the computer's name, the waiting line and the steps. His note on the code: "keep in mind the qr needs to not actually show there cuz too small, i need to click on it to show larger so can be scanned", so the code in the list is small and a click on it (it says "Click to enlarge") fills the window with it at 432px; a click on the large code or Escape goes back, and a phone that scans still turns the window into "Is this your phone?". Tailscale is a way of its own here (ways.rs, tailscale_pane.rs): what it is for, the checklist Settings > Devices's Tailscale row shows, and a button to that row for the code. Supersedes, for the layout only, the 2026-11-10 decision below (the code at 432px in the window, Copy the code beside "Need the app?", and the quiet line that named Tailscale and another computer); what the window does is unchanged.
@@ -8,6 +8,7 @@
 //! CDXC:RemotePairing 2026-11-10 DECISION:
 //! User, on the pairing design page (Q2178 to Q2186, the suggested screen for steps 1, 2, 3, 7 and 8): one "Connect a phone" window that opens on the code replaces the Remote Setup dialog, the stop at Settings > Devices and the separate Show QR popup. The menu item opens it straight away and it turns Easy Connect on by itself (installing the helper and turning on SSH access first when they are missing, as Remote Setup's Connect did). Two plain steps that match the phone's button word for word, a line that shows it is waiting, the code at 432px (CDXC:RemotePairing 2026-10-27 in settings_modal/fields/qr.rs), "Need the app?" as one line and Copy the code. His note on step 1: "we need bit more there tho, tell the user we can use tailscale and we can connect a laptop to another laptop", so one quiet line under it says both, each leading to its place (Tailscale opens Settings > Devices's Tailscale, "another computer" turns this window into Connect a computer with its own two lines). When a phone scans, the same window becomes "Is this your phone?" with the three words as its biggest thing and Not my phone beside Approve; after Approve it says "<phone> is connected" with Connect another phone and Done. Approve follows the approvals rule (one plain click; Settings > Security's switch adds Touch ID or the password first, `owner_security::plain`).
 //! SEE-ALSO: apps/desktop/src/app/connect_device_modal_lifecycle.rs (the gxserver calls, the approval, the approval card kept away while this window shows the request), apps/desktop/src/app/owner_security/ui.rs (the "Is this your phone?" notice for a request that arrives while this window is closed), apps/desktop/src/app/window/settings_modal/tabs/remote/paired_devices.rs (the same request's row in Settings > Devices), apps/desktop/src/bin/native_modal_demo/connect_device.rs (preview).
+use super::easy_fallback::{EasyPick, easy_fallback_row};
 use super::native_modal_kit::*;
 use super::settings_modal::fields::{QrGrid, qr_code};
 use super::settings_modal::tabs::remote::SshComputerForm;
@@ -107,7 +108,7 @@ pub(crate) struct ConnectCode {
     pub(crate) text: String,
 }
 
-/// A phone or computer that used the code and waits for Approve, with its 4-char PIN (or legacy words).
+/// A phone or computer that used the code and waits for Approve, with its PIN (or legacy words).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WaitingDevice {
     pub(crate) pending_id: String,
@@ -208,12 +209,14 @@ pub(crate) enum ConnectDeviceCommand {
     Reconnect {
         remote_machine_id: String,
     },
-    /// Ask once to manage the computer just joined (its terminal let this one in while only its
-    /// own app owned it); the host answers `join_manage_answer`.
-    /// The new computer signed in and "Add it to your mesh" was on.
-    AddToMesh {
+    /// "Fall back to Easy Connect" was turned here: it goes for what is connected from now on.
+    EasyFallback(EasyPick),
+    /// The new computer signed in: it comes in with the others; the host answers `joined_others`.
+    BringIn {
         remote_machine_id: String,
     },
+    /// Ask once to manage the computer just joined (its terminal let this one in while only its
+    /// own app owned it); the host answers `join_manage_answer`.
     AskToManage {
         remote_machine_id: String,
         /// The one-time secret that computer gave this one with the join, proven through this
@@ -376,13 +379,14 @@ pub(crate) struct GpuiConnectDeviceWindow {
     join: Option<JoinFlow>,
     // Local to this pairing window. Never migrate a saved computer when opening Settings.
     both_ways: bool,
+    easy: EasyPick,
     pub(crate) pairing_more: bool,
     pub(crate) pairing_info: bool,
     start_return: bool,
-    /// "Add it to your mesh" for a computer paired by its code here, and whether the pairing that
-    /// is running still has to do it.
-    add_to_mesh: bool,
-    start_mesh: bool,
+    /// The pairing that is running still has to bring the computer in with the others, and what
+    /// came of it.
+    brings_in: bool,
+    brought_in: Option<Result<bool, String>>,
     join_polling: Option<Task<()>>,
     join_poll_in_flight: bool,
     /// Asks left in which a failure is the attempt before the new one (computer_way.rs).
@@ -434,11 +438,12 @@ impl GpuiConnectDeviceWindow {
             code_error: None,
             join: None,
             both_ways: true,
+            easy: EasyPick::default(),
             pairing_more: false,
             pairing_info: false,
             start_return: false,
-            add_to_mesh: true,
-            start_mesh: false,
+            brings_in: false,
+            brought_in: None,
             join_polling: None,
             join_poll_in_flight: false,
             stale_failure_polls: 0,
@@ -1369,7 +1374,7 @@ impl GpuiConnectDeviceWindow {
         self.qr.as_ref().and_then(|(_, grid)| grid.clone())
     }
 
-    /// "Is this your phone?": the device, its three words as the biggest thing, and the two answers.
+    /// "Is this your phone?": the device, its code as the biggest thing, and the two answers.
     fn ask_body(&self, device: &WaitingDevice, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let deciding = self.deciding;
@@ -1396,12 +1401,16 @@ impl GpuiConnectDeviceWindow {
                 &p,
                 device.pin.as_deref(),
                 &device.words,
-                false,
+                CodeSize::Big,
             ))
             .child(self.muted(pairing_check_sentence(
                 device.phone,
                 device.pin.as_deref().is_some_and(|pin| !pin.trim().is_empty()),
             )))
+            .children(
+                crate::app::owner_security::pairing_also_lets(&device.approval_id)
+                    .map(|also| self.muted(also)),
+            )
             .when(device.sets_up_ssh, |this| {
                 this.child(self.muted(
                     "SSH is off here, so Approve also installs and starts OpenSSH Server, allows it in the firewall and adds the phone's key, after one Windows admin prompt. The first install can take a few minutes.",
@@ -1452,7 +1461,7 @@ impl GpuiConnectDeviceWindow {
                 &self.palette,
                 device.pin.as_deref(),
                 &device.words,
-                false,
+                CodeSize::Big,
             ))
             .child(self.spinner_line(format!(
                 "Approved. Waiting for {} to finish connecting…",

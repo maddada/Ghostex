@@ -15,9 +15,20 @@
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::native_event_queue::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::sound_volume::*;
+use crate::app::helpers::project::project_settings::*;
+#[cfg(target_os = "linux")]
+use crate::app::helpers::remote::linux_credentials::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+#[cfg(windows)]
+use crate::app::helpers::remote::windows_client::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::app::model::json_helpers::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn request_gpui_macos_notification_permission(

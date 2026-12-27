@@ -38,10 +38,6 @@ use crate::zmx::{dispatch_zmx_lifecycle_endpoint, ZmxServerContext};
 
 pub(crate) const DRAFT_STATUS_KEY: &str = "draftStatus";
 pub(crate) const DRAFT_STATUS_DRAFT: &str = "draft";
-/// The first words of the message that starts a draft, as its row shows them. Read only while the
-/// session's own title is still the placeholder (`first_prompt_display_title`).
-const FIRST_PROMPT_TITLE_KEY: &str = "firstPromptTitle";
-
 /// Sidebar rows are one line; anything past this is noise the tooltip already
 /// carries. Measured in CHARACTERS, not bytes, so a prompt written in any
 /// script clamps to the same visual length.
@@ -259,17 +255,19 @@ The sidebar row's title while a draft waits: the first non-blank line of the
 text the user has typed, so a draft reads as what it is about instead of as
 "Claude Session". Projection-level only — the durable `title` stays the agent
 default, and a promoted draft keeps these words until its made title arrives
-(`first_prompt_display_title`).
+(`first_prompt_display_title` in provisional_title.rs).
 */
 pub(crate) fn draft_display_title(content: &str) -> Option<String> {
+    let content = clip(content);
     // A Boost pill is how the message is answered, not what it is about (server/src/boosts.rs).
     let content = ghostex_gx_chat_core::extras::boosts::without_boost_links(content);
     // A quote pill is what the message answers; its link would show as raw text.
     let content = ghostex_gx_chat_core::composer::quote_pills::without_quote_pills(&content);
+    let content = without_secrets(&content);
     let line = content
         .lines()
         .map(str::trim)
-        .find(|line| !line.is_empty())?;
+        .find(|line| line.chars().any(char::is_alphanumeric) && !line.starts_with("-----"))?;
     let normalized = line.split_whitespace().collect::<Vec<_>>().join(" ");
     if normalized.is_empty() {
         return None;
@@ -285,61 +283,6 @@ pub(crate) fn draft_display_title(content: &str) -> Option<String> {
         .to_string();
     clamped.push('\u{2026}');
     Some(clamped)
-}
-
-/// Keeps the words of the message that starts a draft, for its row to go on showing once they have
-/// left the chat box (session_chat_queue.rs, session_chat_queue_runtime/send.rs). A short slash
-/// command (`/clear`) is not what a chat is about and never names one, as in the first-prompt
-/// title rules. Returns whether the row changed.
-pub(crate) fn note_first_message_words(
-    repository: &DomainRepository<'_>,
-    project_id: &str,
-    session_id: &str,
-    message: &str,
-) -> Result<bool, DomainStateError> {
-    let Some(session) = repository
-        .get_session(project_id, session_id)?
-        .filter(session_is_draft)
-    else {
-        return Ok(false);
-    };
-    let mut runtime_settings = object_field(&session, "runtimeSettings");
-    let words = Some(message)
-        .filter(|message| {
-            !crate::server::is_first_prompt_slash_command(Some(message), message.trim())
-        })
-        .map(crate::coordinators::strip_agent_message_header)
-        .and_then(draft_display_title);
-    if words == read_text_from_map(&runtime_settings, FIRST_PROMPT_TITLE_KEY) {
-        return Ok(false);
-    }
-    match words {
-        Some(words) => runtime_settings.insert(FIRST_PROMPT_TITLE_KEY.to_string(), json!(words)),
-        None => runtime_settings.remove(FIRST_PROMPT_TITLE_KEY),
-    };
-    let mut update = Map::new();
-    update.insert("projectId".to_string(), json!(project_id));
-    update.insert("sessionId".to_string(), json!(session_id));
-    update.insert(
-        "runtimeSettings".to_string(),
-        Value::Object(runtime_settings),
-    );
-    repository.update_session(&update)?;
-    Ok(true)
-}
-
-/// The words a sent draft goes on showing while its title is still the placeholder.
-///
-/// CDXC:SessionTitles 2026-12-25 DECISION:
-/// User: "Keep your words until the title comes. The name goes from your words straight to the made title." Before this the row fell back to "∗ Claude Session" for the minute the agent takes to name the chat. gxserver projects it, so the desktop, the browser, the phone and the CLI all show it; the durable `title` and `titleSource` stay the placeholder, so every rule that waits for the made title is unchanged.
-pub(crate) fn first_prompt_display_title(session: &Value) -> Option<String> {
-    if provisional_fork_title(session).is_some() {
-        return None;
-    }
-    read_text_from_map(
-        &object_field(session, "runtimeSettings"),
-        FIRST_PROMPT_TITLE_KEY,
-    )
 }
 
 /*
@@ -409,7 +352,8 @@ pub(crate) fn available_draft_agents(project: &Value) -> Value {
             let agent_id = read_text_from_map(agent, "agentId")?;
             let icon = read_text_from_map(agent, "icon")?;
             let base_agent_id = chat_supported_base_agent_id(Some(&agent_id))
-                .or_else(|| chat_supported_base_agent_id(Some(&icon)))?;
+                .or_else(|| chat_supported_base_agent_id(Some(&icon)))
+                .or_else(|| ghostex_gx_protocol::session_chat_icon_family(&icon))?;
             Some(AvailableDraftAgent {
                 agent_id,
                 base_agent_id: base_agent_id.to_string(),
@@ -441,6 +385,16 @@ pub(crate) fn enabled_agent_icons(project: &Value) -> Vec<String> {
         };
         let icon =
             read_text_from_map(agent, "icon").or_else(|| read_text_from_map(agent, "agentId"));
+        // A custom agent with Neon Hub's logo runs plain OpenCode: `neon` here is Neon Hub alone.
+        let plain_opencode = icon.as_deref()
+            == Some(ghostex_gx_protocol::agent_presets::NEON_HUB_ICON)
+            && !read_text_from_map(agent, "agentId")
+                .is_some_and(|id| ghostex_gx_protocol::agent_presets::is_neon_hub(&id));
+        let icon = if plain_opencode {
+            Some(ghostex_gx_protocol::agent_presets::NEON_HUB_FAMILY.to_string())
+        } else {
+            icon
+        };
         if let Some(icon) = icon.filter(|icon| !icons.contains(icon)) {
             icons.push(icon);
         }
@@ -759,7 +713,7 @@ pub(crate) fn switch_draft_agent(
             &lifecycle.project_id,
             &lifecycle.session_id,
         );
-        let (typed_command, mut cleanup_paths) =
+        let (typed_command, cleanup_paths) =
             if crate::acp::session_is_acp(&updated) || command.trim().contains(" acp-host ") {
                 let paths = crate::paths::get_gxserver_paths(None);
                 let auth_token = std::fs::read_to_string(&context.auth_token_file)
@@ -781,16 +735,16 @@ pub(crate) fn switch_draft_agent(
                     crate::accounts::restart::TempFilesGuard(Vec::new()),
                 )
             };
+        let (launch, on_step) = DraftLaunchWatch::new();
         let completion = crate::session_chat_send::enqueue_session_write_sequence_with_completion(
             &updated,
             &lifecycle.project_id,
             &lifecycle.session_id,
             DRAFT_AGENT_SWITCH_SEND_SOURCE,
             build_draft_agent_switch_steps(&typed_command),
-            None,
+            Some(on_step),
         )?;
-        cleanup_paths.disarm();
-        switch_guard.finish_after(completion);
+        switch_guard.finish_or_restart(&updated, completion, launch, cleanup_paths);
         return Ok(AgentEndpointOutput {
             presentation_session: Some((
                 lifecycle.project_id.clone(),
@@ -1106,10 +1060,10 @@ pub(crate) fn move_draft_session(
         // Preserve independent queued options and the selection's scope. An applying pick on
         // the old host is still pending on the new one.
         transaction.execute(
-            "INSERT INTO session_chat_model_selections (projectId, sessionId, selectionId, model, effort)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO session_chat_model_selections (projectId, sessionId, selectionId, model, effort, failingSince)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0)
              ON CONFLICT(projectId,sessionId) DO UPDATE SET
-               model = excluded.model, effort = excluded.effort, state = 'queued', errorMessage = NULL, retryAt = 0",
+               model = excluded.model, effort = excluded.effort, state = 'queued', errorMessage = NULL, retryAt = 0, failingSince = 0",
             rusqlite::params![&target_project_id, &lifecycle.session_id, uuid::Uuid::new_v4().to_string(), model, effort],
         ).map_err(crate::domain::sql_error)?;
         crate::session_chat_queue::bump_queue_version(

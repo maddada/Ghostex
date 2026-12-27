@@ -19,7 +19,7 @@ const ICON_CHART: &str = "modals/settings/chart-bar.svg";
 const ICON_REFRESH: &str = "modals/settings/refresh.svg";
 
 const CAP_KEY: &str = setting_keys::MONTHLY_CAP_USD;
-const IDLE_KEY: &str = setting_keys::IDLE_STOP_MINUTES;
+pub(super) const IDLE_KEY: &str = setting_keys::IDLE_STOP_MINUTES;
 const DELETE_KEY: &str = setting_keys::DELETE_STOPPED_AFTER_DAYS;
 const PHONE_KEY: &str = setting_keys::PHONE_START_ENABLED;
 
@@ -29,7 +29,7 @@ pub(super) fn usd(amount: f64) -> String {
 
 /// The options of a catalog row (the Stop and Delete menus), plus the saved value when it is not
 /// one of them (set with `ghostex settings set`).
-fn row_options(key: &str, saved: &str, unit: &str) -> Vec<SettingOption> {
+pub(super) fn row_options(key: &str, saved: &str, unit: &str) -> Vec<SettingOption> {
     let mut options: Vec<SettingOption> =
         ghostex_settings_catalog::extra_pages(ghostex_settings_catalog::Platform::current())
             .into_iter()
@@ -70,6 +70,9 @@ impl CloudBoxesTab {
         let mut rows = Vec::new();
         if show("cloudBoxesSpend") {
             rows.push(self.spend_row(p, cx));
+        }
+        if show("cloudBoxesDailyLimit") {
+            rows.push(self.limit_row(p, window, cx));
         }
         if show(CAP_KEY) {
             rows.push(self.cap_row(p, window, cx));

@@ -128,11 +128,12 @@ impl GhostexGpuiApp {
             let icon = super::space_drag::space_tile_mark(
                 "home",
                 None,
+                None,
                 appearance.chrome_icon,
                 1.0,
                 scale,
             );
-            let look = (home.picked, status, None);
+            let look = (home.picked, status);
             let label = "Home".to_string();
             tiles.push(self.column_tile(Entry::Home, label, icon, look, y, scale, appearance, cx));
             y += (TILE_PITCH + HOME_GAP) * scale;
@@ -148,14 +149,11 @@ impl GhostexGpuiApp {
             let mark = div()
                 .text_size(px(12.0 * scale))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(match entry.color {
-                    Some(_) => gpui::rgb(0xffffff).into(),
-                    None => appearance.foreground,
-                })
+                .text_color(appearance.foreground)
                 .child(entry.letters.clone())
                 .into_any_element();
             let on = entry.holds_focus && host.home.is_none_or(|home| !home.picked);
-            let look = (on, status_color(entry.status), entry.color);
+            let look = (on, status_color(entry.status));
             let of = Entry::Group(entry.group_id.clone());
             let label = entry.title.clone();
             tiles.push(self.column_tile(of, label, mark, look, at, scale, appearance, cx));
@@ -193,8 +191,7 @@ impl GhostexGpuiApp {
         entry: Entry,
         label: String,
         mark: AnyElement,
-        // `lane`: the colour of a lane of Ghostex Flow, as in the list (own_line.rs).
-        (on, dot, lane): (bool, Option<gpui::Hsla>, Option<u32>),
+        (on, dot): (bool, Option<gpui::Hsla>),
         top: f32,
         scale: f32,
         appearance: &SidebarAppearance,
@@ -223,21 +220,12 @@ impl GhostexGpuiApp {
             .rounded(px(TILE_RADIUS * scale))
             .cursor_pointer()
             .border_1()
-            .border_color(match (on, lane) {
-                (true, Some(_)) => appearance.foreground,
-                (true, None) => outline,
-                (false, _) => gpui::transparent_black(),
+            .border_color(match on {
+                true => outline,
+                false => gpui::transparent_black(),
             })
-            .map(|tile| match lane {
-                Some(color) => {
-                    let color = gpui::Hsla::from(gpui::rgb(color));
-                    tile.bg(color)
-                        .hover(move |tile| tile.bg(color.opacity(0.8)))
-                }
-                None => tile
-                    .bg(if on { picked } else { fills.rest })
-                    .hover(|tile| tile.bg(fills.hover)),
-            })
+            .bg(if on { picked } else { fills.rest })
+            .hover(|tile| tile.bg(fills.hover))
             .child(mark)
             .when_some(dot, |tile, color| {
                 tile.child(
@@ -291,20 +279,26 @@ impl GhostexGpuiApp {
         let own_line = self.gx_store.sidebar_list.model().view().group(&group);
         let own_line = own_line.and_then(|group| {
             let lane = group.core.lane.as_ref()?;
-            let lead = lane.lead.as_ref().filter(|_| lane.plan.among_projects)?;
+            let lead = lane.lead.as_ref()?;
             Some(lead.row.sidebar_session_id.clone())
         });
         if let Some(chat) = own_line {
             self.open_column_chat(&chat, window, cx);
             return;
         }
-        let project = ProjectKey::parse_sidebar_group_id(&group);
-        if project.is_some_and(|project| self.gx_store_project_has_a_session(&project)) {
-            self.close_sidebar_extension_view(window, cx);
+        let project = ProjectKey::parse_sidebar_group_id(&group)
+            .filter(|project| self.gx_store_project_has_a_session(project));
+        let Some(project) = project else {
+            self.float_sidebar_list_at(Some(group), cx);
+            return;
+        };
+        self.close_sidebar_extension_view(window, cx);
+        if !self.islands_on() {
             let focus = json!({ "type": "focusGroup", "groupId": group });
             self.dispatch_native_sidebar_command(focus, cx);
-        } else {
-            self.float_sidebar_list_at(Some(group), cx);
+        } else if !self.islands_focus_project(&project, cx) {
+            // Nothing of it is open.
+            self.gx_store_activate_project(&project.to_workspace_project_id(), cx);
         }
     }
 

@@ -12,13 +12,28 @@ use gpui::{
     ParentElement as _, RenderImage, Styled as _, StyledImage as _, Window, div, img, px, svg,
 };
 
-use crate::app::helpers::*;
+use crate::app::consts::*;
+use crate::app::helpers::board_gxserver::git_actions_and_project_paths::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::browser_favicon_cache::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::browser_profiles::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::browser_tabs::tab_and_history::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_toolbar_and_media::*;
+use crate::app::model::json_helpers::*;
 // The data URL decoders live with the image cache that every native image path shares.
 pub(crate) use crate::data_url_image::{
     browser_favicon_data_url_metadata, browser_favicon_decode_base64,
     browser_favicon_image_format_for_mime, browser_favicon_percent_decode,
 };
-use crate::*;
 
 /// CDXC:Theming 2026-11-20 (helpers/chrome_palette.rs): the browser's toolbar, its permission and
 /// site-question bars and the browser workspace's base sit on the window, not over content, so
@@ -1114,22 +1129,7 @@ pub(crate) fn sanitize_browser_tab_cached_title(title: &str) -> Option<String> {
 }
 
 pub(crate) fn browser_remote_web_url(remote_url: &str) -> Option<String> {
-    let remote = remote_url
-        .trim()
-        .trim_end_matches('/')
-        .trim_end_matches(".git");
-    let web_url = if let Some(path) = remote.strip_prefix("git@") {
-        let (host, repository) = path.split_once(':')?;
-        format!("https://{host}/{repository}")
-    } else if let Some(path) = remote.strip_prefix("ssh://git@") {
-        let (host, repository) = path.split_once('/')?;
-        format!("https://{host}/{repository}")
-    } else if remote.starts_with("https://") || remote.starts_with("http://") {
-        remote.to_string()
-    } else {
-        return None;
-    };
-
+    let web_url = ghostex_gx_core::repository_web_url(remote_url)?;
     sanitize_browser_tab_url_for_state(&web_url)
 }
 

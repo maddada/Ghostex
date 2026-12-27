@@ -54,8 +54,8 @@ background image <path>
          into Ghostex's folder and shows it behind the window as Your image
          (dark mode, or light mode with --light), as one change Undo puts back.
 read     The themes, then every look setting on the Settings > Interface
-         pages, grouped, with its current value and what it does, and
-         anything the current look makes hard to read.
+         pages and Settings > Terminal, grouped, with its current value and
+         what it does, and anything the current look makes hard to read.
 set      Changes one or more look settings or theme colours as one change, saved
          at once in the running app. Values are read as `ghostex settings set`
          reads them.

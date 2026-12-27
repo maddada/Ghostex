@@ -61,8 +61,15 @@ pub(crate) fn agents_drop_split_feedback_color() -> Hsla {
     chrome_color(0xffffff, 0x000000).opacity(0.12).into()
 }
 
+/// What the two functions below take for a coordinator in place of its agent's key, so a list of
+/// sessions marks it with the coordinator icon, as the sidebar does.
+pub(crate) const COORDINATOR_AGENT_ICON: &str = "coordinator";
+
 pub(crate) fn workspace_tab_agent_icon_path(agent_icon: &str) -> Option<&'static str> {
     match agent_icon {
+        // `COORDINATOR_AGENT_ICON`, spelled out: the web build copies this function without the
+        // constant, and the bare name would then match every agent.
+        "coordinator" => Some(ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH),
         "amp-cli" => Some("agent-icons/amp-cli.svg"),
         "antigravity-cli" => Some("agent-icons/antigravity-cli.svg"),
         "browser" => Some("agent-icons/browser.svg"),
@@ -75,6 +82,7 @@ pub(crate) fn workspace_tab_agent_icon_path(agent_icon: &str) -> Option<&'static
         "codex" => Some("agent-icons/codex.svg"),
         "copilot" => Some("agent-icons/copilot.svg"),
         "mastra" => Some("agent-icons/mastra.svg"),
+        "neon" => Some("agent-icons/neon.svg"),
         "zcode" => Some("agent-icons/zcode.svg"),
         "devin" => Some("agent-icons/devin.svg"),
         "dsh" => Some("agent-icons/dsh.svg"),
@@ -122,6 +130,7 @@ pub(crate) fn workspace_tab_agent_icon_accent_color(agent_icon: &str) -> u32 {
         "codex" => 0xffffff,
         "copilot" => 0xffffff,
         "mastra" => 0xffffff,
+        "neon" => 0x37c38f,
         "zcode" => {
             if crate::app::helpers::titlebar::CHROME_LIGHT_APPEARANCE
                 .load(std::sync::atomic::Ordering::Relaxed)

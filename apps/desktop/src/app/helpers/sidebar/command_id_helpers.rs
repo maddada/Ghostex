@@ -9,7 +9,7 @@
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
 
-use crate::app::helpers::*;
+use crate::app::helpers::sidebar::sidebar_defaults_types::*;
 
 pub(crate) fn gpui_sidebar_command_short_title(value: String) -> String {
     value.chars().take(20).collect()

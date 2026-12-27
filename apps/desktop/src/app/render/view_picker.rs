@@ -132,7 +132,10 @@ impl GhostexGpuiApp {
         scroll: Option<&gpui::ScrollHandle>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let modes = self.view_picker_entries();
+        let (modes, more): (Vec<_>, Vec<_>) = self
+            .view_picker_entries()
+            .into_iter()
+            .partition(|item| self.view_picker_more_open || view_shown_at_once(item.mode));
         // CDXC:Workarea 2026-09-22 WHY:
         // The list is sorted by the user's view order, and a built-in that order has never seen
         // (a Terminal view added after the order was saved) sorts to the end, behind the
@@ -210,6 +213,9 @@ impl GhostexGpuiApp {
                 }
                 body = body.child(row);
             }
+        }
+        if !more.is_empty() || self.view_picker_more_open {
+            body = body.child(self.render_view_picker_more(more.len(), island_content, cx));
         }
         let cards_id = match island_content {
             Some(id) => format!("ghostex-gpui-island-view-picker-cards-{id}"),
@@ -405,9 +411,54 @@ impl GhostexGpuiApp {
                         .text_size(px(11.0))
                         .font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
                         .text_color(titlebar_disabled_text_color())
-                        .child(shortcut.to_string()),
+                        .child(crate::hotkey_label::key_cap_label(&shortcut.to_string())),
                 )
             })
+    }
+
+    /// "More views", under the cards: shows the ones left out (`view_shown_at_once`), and folds
+    /// them again.
+    fn render_view_picker_more(
+        &self,
+        count: usize,
+        island_content: Option<u64>,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        let label = if self.view_picker_more_open {
+            "Fewer views".to_string()
+        } else {
+            format!("More views ({count})")
+        };
+        let icon = if self.view_picker_more_open {
+            "titlebar/chevron-up.svg"
+        } else {
+            "titlebar/chevron-down.svg"
+        };
+        h_flex()
+            .id(format!(
+                "ghostex-gpui-view-picker-more-{}",
+                island_content.unwrap_or_default()
+            ))
+            .mt(px(6.0))
+            .h(px(28.0))
+            .px(px(10.0))
+            .gap(px(6.0))
+            .rounded(px(7.0))
+            .text_size(px(12.5))
+            .text_color(titlebar_inactive_text_color())
+            .cursor_pointer()
+            .hover(|this| this.text_color(titlebar_active_text_color()))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.view_picker_more_open = !this.view_picker_more_open;
+                    cx.notify();
+                }),
+            )
+            .child(label)
+            .child(titlebar_svg_icon(icon, 12.0, titlebar_icon_color()))
     }
 
     fn render_view_picker_manage_link(&self, cx: &mut gpui::Context<Self>) -> impl IntoElement {

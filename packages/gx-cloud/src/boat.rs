@@ -412,6 +412,21 @@ pub fn parse_usage_dollars(response: &HttpResponse) -> Result<f64, ProviderError
         .unwrap_or(0.0))
 }
 
+/// The same from `since` (ISO 8601) on. A deleted box still answers for 30 days.
+pub fn usage_since_request(key: &str, sandbox_id: &str, since: &str) -> HttpRequest {
+    let mut request = usage_request(key, sandbox_id);
+    request.url.push_str("?since=");
+    request.url.push_str(&encode_query(since));
+    request
+}
+
+/// Its dollars and hours in that time.
+pub fn parse_usage_since(response: &HttpResponse) -> Result<(f64, f64), ProviderError> {
+    let answer = read(response)?;
+    let number = |key: &str| answer.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    Ok((number("dollars"), number("seconds") / 3600.0))
+}
+
 // ---- Saved snapshots -----------------------------------------------------------------------
 
 /// Boat snapshot names are 1-63 of `a-z0-9-`, starting with a letter: `ghostex-<snapshot id body>`.

@@ -9,10 +9,11 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 
 use super::deck::deck_colors;
-use super::parts::{Look, RunButton, key_cap};
-use crate::app::native_chat::card_deck::CardDeck as _;
+use super::item::answer_key;
+use super::parts::key_cap;
+use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _};
 use crate::app::native_inbox::page::InboxPage;
-use crate::app::native_inbox::parts::{ROW_TEXT, at, icon_at};
+use crate::app::native_inbox::parts::{ROW_TEXT, at, finished_to_see, icon_at};
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
     ModalPalette, hsla, neutral_button_fills, primary_button_fills_for, ui_focus_ring_inset,
@@ -167,10 +168,12 @@ impl InboxPage {
         &mut self,
         run: &InboxRun,
         p: &ModalPalette,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (title, done, kept) = run.end_words();
-        let more = run.rest() > 0;
+        let finished = self.finished_after(run, cx);
+        let offers = finished > 0;
         let line = |words: String| {
             div()
                 .text_size(at(14.0))
@@ -206,33 +209,44 @@ impl InboxPage {
             )
             .when(!done.is_empty(), |column| column.child(line(done)))
             .when(!kept.is_empty(), |column| column.child(line(kept)))
-            .child(
-                h_flex()
-                    .pt(at(12.0))
-                    .gap(at(8.0))
-                    .when(more, |buttons| {
-                        buttons.child(
-                            RunButton::new("Back to the Inbox")
-                                .draw("inbox-run-back", p)
-                                .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx))),
-                        )
-                    })
-                    .child(
-                        RunButton::new(if more { "Go on" } else { "Back to the Inbox" })
-                            .key("\u{21b5}")
-                            .look(Look::Primary)
-                            .draw("inbox-run-end", p)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(run) = this.run(cx) {
-                                    this.leave_run_end(&run, cx);
-                                }
-                            })),
-                    ),
+            .when(offers, |column| {
+                let words = finished_to_see(finished);
+                column.child(line(words).text_color(hsla(p.foreground)))
+            });
+        let goes_on = self.run_goes_on(run, cx).map(|label| {
+            let line = self.run_answer_line(
+                0,
+                answer_key(0),
+                None,
+                label.to_string(),
+                String::new(),
+                false,
+                false,
+                p,
             );
+            div()
+                .w_full()
+                .max_w(at(CARD_WIDTH + 48.0))
+                .mx_auto()
+                .px(at(24.0))
+                .pt(at(6.0))
+                .child(line.on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(run) = this.run(cx).filter(|_| !this.too_soon()) {
+                        this.leave_run_end(&run, cx);
+                    }
+                })))
+        });
+        // Enter goes on, where there is something to go on to.
+        let done_key = if goes_on.is_some() { "" } else { "\u{21b5}" };
         v_flex()
             .size_full()
             .child(self.catch_up_deck_card(card.into_any_element(), &deck_colors(p), cx))
-            .children(self.render_run_undo(run, p, cx))
+            .child(
+                self.run_under()
+                    .children(goes_on)
+                    .child(self.render_run_done(run, p, window, cx))
+                    .child(self.render_run_end_bar(done_key, p, cx)),
+            )
             .into_any_element()
     }
 }

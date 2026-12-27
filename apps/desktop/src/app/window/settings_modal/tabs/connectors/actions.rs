@@ -475,6 +475,27 @@ impl ConnectorsTab {
         );
     }
 
+    /// Allows everything in an app (`allow`) or takes that back, with `tools` its allowed tools too.
+    pub(super) fn set_app_rule(
+        &mut self,
+        workspace: &str,
+        app: &str,
+        allow: bool,
+        tools: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(
+            workspace,
+            &format!("app-rule-{app}"),
+            "/api/setConnectorAppRule",
+            json!({ "app": app, "rule": if allow { "allow" } else { "default" }, "tools": tools }),
+            READ_TIMEOUT,
+            "Couldn't change the rule",
+            |_, _, _, _| {},
+            cx,
+        );
+    }
+
     // ---- Command-line sign-ins -----------------------------------------------------------------
 
     /// Opens what a started gh or gws sign-in answered, or notes why there is nothing to open.

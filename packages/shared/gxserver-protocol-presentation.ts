@@ -223,7 +223,7 @@ export interface GxserverPresentationProject {
   This is NOT the icon a user attached to the project by hand — that one is
   host-owned and reaches the sidebar through the project overlay's `icon` /
   `iconDataUrl`. They stay SEPARATE wire fields so the client can rank them: a
-  user-uploaded image outranks this, and this outranks a typed Tabler glyph.
+  picture, glyph or letter the user chose outranks this.
   Merging them into one field would make that ordering impossible to express.
   */
   discoveredIconDataUrl?: string;
@@ -309,6 +309,8 @@ its cards exactly as it does for a session with no `gitStatus` at all.
 export interface GxserverPresentationCapabilities {
   /** The daemon publishes `awaitingAnswer` on its sessions; absent means it cannot say whether a question card waits. */
   awaitingAnswer?: boolean;
+  /** The daemon numbered its rows for Manual, so a Session order nobody saved is Manual on it. */
+  manualSessionOrder?: boolean;
   sessionGitStatus?: boolean;
   sessionSettlement: boolean;
   sessionSnooze: boolean;
@@ -509,6 +511,8 @@ export interface GxserverPresentationSession {
   pendingQuestionCount?: number;
   /** Stuck on a permission prompt or approval card only the user can grant (the red dot); absent when not. */
   awaitingApproval?: boolean;
+  /** Everything it waits for the user on is snoozed in the Inbox: clients draw no needs-you dot for it. */
+  waitSnoozed?: boolean;
   /** Since when a session has shown no progress (the not-moving red dot); absent when not stuck. */
   stuckSince?: string;
   /** `autopilot` while Autopilot heals the stuck session, or `coordinator` for a coordinator's thread its coordinator heals, so its red dot does not alert yet. */
@@ -810,6 +814,7 @@ export interface GxserverSidebarSpacesState {
 export interface GxserverSidebarWorkspace {
   claudeAccountId?: string;
   claudeAccountIds?: readonly string[];
+  codexAccountIds?: readonly string[];
   color: string;
   homeMachineId?: string;
   homeMachineName?: string;

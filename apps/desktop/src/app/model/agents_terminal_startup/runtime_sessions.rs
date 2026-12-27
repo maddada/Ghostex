@@ -1,5 +1,12 @@
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::terminal_sync::GpuiTerminalViewerRecipe;
-use crate::*;
+use crate::prelude::*;
+use crate::terminal_gpui_engine;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TerminalSessionId(pub(crate) u64);

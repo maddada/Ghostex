@@ -5,7 +5,8 @@
 //!
 //! A whole-feature entry has `placement: "feature"` and lists what it owns:
 //! `settingsPages` (Settings page ids), `settingKeys` (rows on other pages) and `hotkeys` (hotkey
-//! ids). Adding another feature is one entry in `data/official_extensions.rs`; the readers below and
+//! ids). `switchPage` names a Settings page of its own that has its switch too, beside its card on
+//! Settings > Extensions. Adding another feature is one entry in `data/official_extensions.rs`; the readers below and
 //! the Settings window pick it up without new code.
 //!
 //! CDXC:Extensions 2026-10-01 DECISION:
@@ -111,9 +112,12 @@ pub const CLI_PROXY_API: &str = "cliProxyApi";
 /// Floating Capture (the floating button over every app, its capture hotkeys, the Floating Capture
 /// section of Settings > Integrations). Experimental; its switch is `ghostexCaptureEnabled`.
 pub const FLOATING_CAPTURE: &str = "floatingCapture";
-/// Ghostex Flow (the rail's two window buttons and the strips of chats, terminals and web pages the second one shows); its
-/// switch is `islandsEnabled`. Beta, macOS only, off by default.
+/// Ghostex Flow (the rail's Flow and Classic, and the strips of chats, terminals and web pages Flow
+/// shows); its switch is `islandsEnabled`. It exists on the systems listed in flow.rs, on for new installs there.
 pub const ISLANDS: &str = "islands";
+/// Gx Air (the simple window over the same chats: apps/desktop/src/app/gx_air/); its switch is
+/// `gxAirEnabled`. Beta, off by default.
+pub const GX_AIR: &str = "gxAir";
 
 fn entry(id: &str) -> Option<&'static J> {
     GHOSTEX_OFFICIAL_EXTENSIONS
@@ -171,7 +175,7 @@ pub fn availability_note(id: &str) -> Option<String> {
         .filter(|platform| available_on(id, *platform))
         .map(crate::availability::platform_name)
         .collect();
-    Some(format!("Only on {}.", names.join(" and ")))
+    (names.len() < 3).then(|| format!("Only on {}.", names.join(" and ")))
 }
 
 /// The built-in extension whose switch is setting `key`, if any.
@@ -195,9 +199,28 @@ pub fn key_unavailable_on(platform: Platform, key: &str) -> bool {
     })
 }
 
-/// Whether Settings page `page_id` exists on `platform`: no feature owns it, or its feature does.
+/// Whether Settings page `page_id` exists on `platform`: no feature owns it or has its switch
+/// there, or that feature does.
 pub fn page_available_on(page_id: &str, platform: Platform) -> bool {
-    feature_owning_page(page_id).is_none_or(|id| available_on(id, platform))
+    feature_owning_page(page_id)
+        .or_else(|| feature_switched_on_page(page_id))
+        .is_none_or(|id| available_on(id, platform))
+}
+
+/// The Settings page of its own that has built-in extension `id`'s switch too (`switchPage`). It
+/// shows while the extension is off, so it can be turned on there. The card on Settings > Extensions
+/// is the same setting, and the one that can also turn it on for another computer.
+pub fn switch_page(id: &str) -> Option<&'static str> {
+    entry(id)?.get("switchPage").and_then(J::as_str)
+}
+
+/// The built-in extension whose switch is on Settings page `page_id`, if any.
+pub fn feature_switched_on_page(page_id: &str) -> Option<&'static str> {
+    GHOSTEX_OFFICIAL_EXTENSIONS
+        .as_array()
+        .iter()
+        .find(|entry| entry.get("switchPage").and_then(J::as_str) == Some(page_id))
+        .and_then(|entry| entry.get("id").and_then(J::as_str))
 }
 
 /// Whether built-in extension `id` is on, reading saved values through `read` and falling back to
@@ -345,8 +368,10 @@ pub fn hidden_setting_keys_with(read: impl Fn(&str) -> Option<bool>) -> Vec<&'st
 }
 
 /// Settings page `page_id` shows: no feature owns it, or its feature is on.
+/// A page with a feature's switch on it shows wherever that feature exists, on or off.
 pub fn page_shown_with(page_id: &str, read: impl Fn(&str) -> Option<bool>) -> bool {
-    feature_owning_page(page_id).is_none_or(|id| enabled_with(id, read))
+    page_available_on(page_id, Platform::current())
+        && feature_owning_page(page_id).is_none_or(|id| enabled_with(id, read))
 }
 
 /// Hotkey `hotkey_id` is listed and fires: no feature owns it, or its feature is on and its gate

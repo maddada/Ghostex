@@ -3,7 +3,14 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::json_helpers::*;
+use crate::app::model::project_editor_shell::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_tree::*;
 
 pub(crate) fn shell_focus_to_shell_state_json(focus: ShellFocusTarget) -> serde_json::Value {
     match focus {

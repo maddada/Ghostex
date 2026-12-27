@@ -11,8 +11,18 @@
 
 use gpui::SharedString;
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::browser_sites::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::code_windows::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::cef;
+use crate::prelude::*;
+use crate::shared_settings;
 
 /// Every Code page while the setting is on: a window VS Code opens on its own origin gets a stand-in
 /// window object, because CEF cancels the popup once it became a tab, `window.open` returns null,

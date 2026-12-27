@@ -10,10 +10,12 @@
 //! CDXC:SessionChat 2026-11-12 DECISION:
 //! User, of the hidden page's tab squeezed and cut off in the chat's header between the back and forward buttons and the agent's buttons: "when we minimize the page there's no space for the minimized page here at the top. please move them to the pills bar above the composer instead, make the pill have preset width not too wide and make sure it makes sense in terms turning to icon with qs answered only on narrow screen". The button is a pill in the pills bar above the chat box, no longer a tab in the header: a preset width with the page's icon, its title cut short and its answered count ("3/16"), dropping the title on a narrow chat and the count on the narrowest, where a dot says questions are unanswered (native_chat/minimized_pages.rs). Supersedes the header tab (option C) and its count-less dot (option C) of 2026-11-11.
 
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
 use crate::app::native_app_modal_lifecycle::NativeAppModal;
 use crate::app::native_chat::minimized_pages::{MinimizedPage, PageOwnerChat};
+use crate::app::open_outside::{Closed, Leaving};
 use crate::app::window::visual_page_modal::GpuiVisualPageModalWindow;
-use crate::*;
 use gpui::{Entity, WindowHandle};
 use gpui_component::Root;
 
@@ -61,6 +63,39 @@ impl GhostexGpuiApp {
             .downcast::<GpuiVisualPageModalWindow>()
             .ok()?;
         Some(view.read(cx).key())
+    }
+
+    /// Opens the Live page on screen in the browser, then closes it in its window or beside the
+    /// chat (CDXC:Browser 2026-12-27 DECISION in open_outside.rs). A question on it stays in the
+    /// Inbox.
+    pub(crate) fn open_visual_page_outside(
+        &mut self,
+        url: String,
+        key: u64,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let view = match self.gx_air_page_key() == Some(key) {
+            true => self.gx_air_page_view(),
+            false => self.native_app_modal.as_ref().and_then(|modal| {
+                let view = modal.view.clone();
+                view.downcast::<GpuiVisualPageModalWindow>().ok()
+            }),
+        };
+        let page = view.and_then(|view| view.read(cx).page_surface().cloned());
+        self.open_outside(
+            Leaving::web(url, page.as_ref(), move |this, _, cx| {
+                if this.gx_air_page_key() == Some(key) {
+                    this.gx_air_close_page(cx);
+                } else if this.shown_visual_page_key(cx) == Some(key) {
+                    this.close_native_app_modal_from_bridge(cx);
+                } else {
+                    // Put aside meanwhile: it goes with its pill.
+                    this.close_hidden_visual_page(key, cx);
+                }
+                Closed::Done
+            }),
+            cx,
+        );
     }
 
     /// The shown page window's address.

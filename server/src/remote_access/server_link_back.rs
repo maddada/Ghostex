@@ -237,6 +237,7 @@ pub(crate) fn approve_if_owner_approved(
         now_ms,
         false,
         &[ghostex_gx_protocol::approval::UNDERSTANDS_SERVER_LINK.to_string()],
+        None,
     ) else {
         return false;
     };

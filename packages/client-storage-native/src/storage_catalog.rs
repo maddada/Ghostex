@@ -113,6 +113,12 @@ pub const CATALOG: &[CatalogStore] = &[
         false,
         Local,
     ),
+    store(
+        "remoteLastContact",
+        "ghostex.remoteLastContact.v1",
+        false,
+        Local,
+    ),
     store("accountOwner", "ghostex.accountSetupOwner", false, Local),
     store(
         "machineTab",

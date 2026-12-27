@@ -257,6 +257,17 @@ impl SharedSidebarSettingsSnapshot {
         strict_bool_field(&self.object, "heyGhostexEnabled").unwrap_or(false)
     }
 
+    /// The shortcut that opens Hey Ghostex to type in, while it is on (app/hey_ghostex/typing.rs).
+    pub fn hey_ghostex_shortcut(&self) -> Option<String> {
+        if !strict_bool_field(&self.object, "heyGhostexShortcutOn").unwrap_or(false) {
+            return None;
+        }
+        let saved = self.object.get("heyGhostexShortcut");
+        let saved = saved.and_then(serde_json::Value::as_str);
+        let shortcut = saved.unwrap_or(ghostex_settings_catalog::help::HEY_GHOSTEX_SHORTCUT);
+        Some(shortcut.trim().to_string()).filter(|shortcut| !shortcut.is_empty())
+    }
+
     /// Whether a prompt sent from Ghostex Capture also shows its session in the Ghostex window.
     pub fn ghostex_capture_switch_to_session(&self) -> bool {
         strict_bool_field(&self.object, "ghostexCaptureSwitchToSession")
@@ -410,7 +421,7 @@ impl SharedSidebarSettingsSnapshot {
             light_theme: read_string_field(
                 &self.object,
                 "terminalGhosttyLightTheme",
-                "Ghostex Everforest Light",
+                DEFAULT_TERMINAL_GHOSTTY_LIGHT_THEME,
             )
             .to_string(),
             terminal_background: terminal_background(&self.object, false),
@@ -635,6 +646,10 @@ impl SharedSidebarSettingsSnapshot {
 
     pub fn close_side_panel_with_last_tab(&self) -> bool {
         strict_bool_field(&self.object, "closeSidePanelWithLastTab").unwrap_or(true)
+    }
+
+    pub fn keep_page_open_when_opened_outside(&self) -> bool {
+        strict_bool_field(&self.object, "keepPageOpenWhenOpenedOutside").unwrap_or(false)
     }
 
     pub fn auto_sleep_duration(&self, target: SharedSettingsAutoSleepTarget) -> Option<Duration> {

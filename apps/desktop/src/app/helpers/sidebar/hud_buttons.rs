@@ -13,7 +13,9 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::sidebar::command_id_helpers::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
 
 #[derive(Clone, Debug)]
 pub(crate) struct GpuiSidebarHudButtons {

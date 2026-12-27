@@ -12,10 +12,20 @@ use gpui::WindowOptions;
 use gpui_component::WindowExt;
 use gpui_component::notification::Notification;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::extensions::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::app_state_persistence::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::telemetry::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::command_pane_focus_return::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::modal_host::*;
+use crate::cef;
+use crate::gpui_platform_window_app_id;
+use crate::gpui_platform_window_icon;
+use crate::support_logs;
 
 thread_local! {
     /// App modals asked for directly (updates ready, sign-in complete, remote install approval,
@@ -676,6 +686,10 @@ impl GhostexGpuiApp {
         // `another_modal_open` (on macOS, `activate_window` runs asynchronously and would otherwise
         // pull key focus away from the newly opened modal).
         crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
+        if self.session_popup_back_after_dialog(cx) {
+            self.app_modal_command_return_focus_target = None;
+            return;
+        }
         self.activate_main_window_after_app_modal(cx);
         if let Some(target) = self.app_modal_command_return_focus_target.take()
             && restore_command_pane_app_modal_return_focus(&mut self.command_pane, target)

@@ -79,6 +79,7 @@ fn user_only_gate(operation: &str) -> Option<(&'static str, &'static str)> {
     }
     if operation.starts_with("setup")
         || operation.starts_with("usageSignIn")
+        || operation.starts_with(crate::accounts::long_token::OPERATION_PREFIX)
         || matches!(
             operation,
             "helperAction"

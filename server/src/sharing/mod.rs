@@ -3,9 +3,14 @@
 mod blocklist;
 pub(crate) mod config;
 pub(crate) mod http;
+pub(crate) mod links;
 pub(crate) mod manager;
+mod notice;
+mod port_program;
 mod provider;
 mod proxy;
+mod restore;
 
 pub(crate) use http::{handle_sharing_http, SHARING_ENDPOINTS};
+pub(crate) use links::shared_pages;
 pub(crate) use manager::ShareManager;

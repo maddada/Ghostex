@@ -2,9 +2,24 @@ use std::time::Duration;
 
 use gpui::ClipboardItem;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::cloud_box_attach::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::ports::*;
+use crate::app::helpers::remote::previous_sessions::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn connected_gpui_remote_previous_session_sources(
@@ -24,11 +39,7 @@ impl GhostexGpuiApp {
                 let remote_machine_id = gpui_remote_machine_id_from_value(machine)?;
                 let target =
                     self.gpui_remote_gxserver_request_target(remote_machine_id.as_str())?;
-                let machine_name = machine
-                    .as_object()
-                    .and_then(|machine| gpui_remote_machine_string_field(machine, "name"));
                 Some(GpuiRemotePreviousSessionSource {
-                    machine_name,
                     remote_machine_id,
                     target,
                 })
@@ -93,15 +104,22 @@ impl GhostexGpuiApp {
         };
 
         if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal {
-            self.arm_remote_session_open(&reference, &message, cx);
+            let key = self.arm_remote_session_open(&reference, &message, cx);
+            let beside = self.remote_opens_beside(&key);
+            let chat = message.preferred_interface == GpuiPreferredAgentInterface::Chat
+                && self.remote_chat_metadata(&key).is_some();
+            // A terminal gets its pane once it is attached, a chat has it right away.
+            let placement = if beside.is_some() && !chat {
+                AgentsWorkspaceNewTerminalPlacement::SplitRight
+            } else {
+                AgentsWorkspaceNewTerminalPlacement::Tab
+            };
             self.begin_gpui_remote_attach_terminal_open(
-                reference,
-                config,
-                target,
-                None,
-                AgentsWorkspaceNewTerminalPlacement::Tab,
-                cx,
+                reference, config, target, None, placement, cx,
             );
+            if let Some(front) = beside {
+                self.split_remote_beside(&key, front, cx);
+            }
         }
     }
 

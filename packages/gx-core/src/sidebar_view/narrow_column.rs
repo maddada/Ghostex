@@ -12,7 +12,6 @@ use std::collections::BTreeSet;
 use super::home_space::HOME_SPACE_ID;
 use super::spaces::OTHER_SPACE_ID;
 use super::{owner_project_group_id, FoldedStatus, OrderKind, SidebarInputs, SidebarView};
-use crate::flow_lanes::{FLOW_GHOSTEX_AI_GROUP, FLOW_UNGROUPED_GROUP};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColumnEntry {
@@ -20,8 +19,6 @@ pub struct ColumnEntry {
     pub title: String,
     /// Two letters of the title.
     pub letters: String,
-    /// A lane's own colour (`flow_lanes/lane_tile.rs`), as in the list.
-    pub color: Option<u32>,
     /// One dot at most: the most urgent of all its chats.
     pub status: FoldedStatus,
     /// The user is in one of its chats.
@@ -40,10 +37,6 @@ pub fn column_entries(view: &SidebarView) -> Vec<ColumnEntry> {
             .map_or(&[][..], |collection| &collection.group_ids),
     });
     for id in ids {
-        // Home's own rows are behind its entry.
-        if [FLOW_GHOSTEX_AI_GROUP, FLOW_UNGROUPED_GROUP].contains(&id.as_str()) {
-            continue;
-        }
         let Some(group) = view.group(id) else {
             continue;
         };
@@ -60,33 +53,27 @@ pub fn column_entries(view: &SidebarView) -> Vec<ColumnEntry> {
             owner.holds_focus |= holds_focus;
             continue;
         }
-        let tile = core.lane.as_ref().and_then(|lane| lane.plan.tile.as_ref());
         entries.push(ColumnEntry {
             group_id: id.clone(),
             title: core.title.clone(),
-            letters: tile.map_or_else(String::new, |tile| tile.letters.clone()),
-            color: tile.map(|tile| tile.color),
+            letters: String::new(),
             status: core.all,
             holds_focus,
         });
     }
     let mut taken = BTreeSet::new();
-    for entry in entries.iter_mut().filter(|entry| entry.color.is_none()) {
+    for entry in &mut entries {
         entry.letters = two_letters(&entry.title, &taken);
         taken.insert(entry.letters.clone());
     }
     entries
 }
 
-/// The one dot of what `view` lists of Home: Ghostex Flow's two rows of it, and in Classic, where
-/// this is only asked with Home picked, the whole list.
+/// The one dot of what `view` lists of Home. It is only asked with Home picked, so that is the whole
+/// list.
 pub fn column_status_of_home(view: &SidebarView) -> FoldedStatus {
-    let own = |id: &str| [FLOW_GHOSTEX_AI_GROUP, FLOW_UNGROUPED_GROUP].contains(&id);
-    let in_flow = view.groups.iter().any(|group| own(&group.core.group_id));
     let groups = view.groups.iter().map(|group| &group.core);
-    groups
-        .filter(|core| !in_flow || own(&core.group_id))
-        .fold(FoldedStatus::default(), |all, core| all.and(core.all))
+    groups.fold(FoldedStatus::default(), |all, core| all.and(core.all))
 }
 
 /// The chat of `view`, which is Home's list, that the user was in last: the first of `recent` (the
@@ -108,7 +95,7 @@ pub fn column_last_chat_at_home(view: &SidebarView, recent: &[String]) -> Option
 }
 
 /// The first two letters, or the first with a later one while another entry has those.
-pub(crate) fn two_letters(title: &str, taken: &BTreeSet<String>) -> String {
+fn two_letters(title: &str, taken: &BTreeSet<String>) -> String {
     let words: Vec<&str> = title
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())

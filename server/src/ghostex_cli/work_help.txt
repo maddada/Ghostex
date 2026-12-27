@@ -30,7 +30,7 @@ Usage:
   ghostex work next-tag [--json] [--session <ref>]
 
 Work items: one item per line of work, named the way the user would name it,
-as W<number>. The Work panel (the Work button in the window's header) lists
+as W<number>. The Work panel (Work in the ⋯ menu at the top of a chat) lists
 them by who has the ball: Needs you, Blocked, In progress, Waiting, Later and
 Finished today, under the session's Topic. What an item asks of the user (item
 ask) sits as a row above their chat box with its answers, Reply and Dismiss;

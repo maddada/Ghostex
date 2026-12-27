@@ -28,6 +28,7 @@ use crate::security::Principal;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 use crate::workspaces::{workspaces_feature_enabled, DEFAULT_WORKSPACE_ID};
 
+use super::super::agent::ToolFacts;
 use super::super::api;
 use super::super::composio;
 use super::super::executor::agent::{self as executor, PlannedCall, PlannedProgram, Step};
@@ -132,9 +133,21 @@ pub(super) fn calls_json(calls: Vec<PlannedCall>) -> Value {
     Value::Array(
         calls
             .into_iter()
-            .map(|call| json!({ "key": call.key, "label": call.label, "input": call.input }))
+            .map(|call| json!({
+                "key": call.facts.key, "facts": call.facts, "label": call.label, "input": call.input,
+            }))
             .collect(),
     )
+}
+
+/// What the other computer said of the tool `key`. An older Ghostex sends no facts, so nothing is
+/// known of it.
+fn facts_from(facts: &Value, key: &Value) -> ToolFacts {
+    let key = key.as_str().unwrap_or_default();
+    serde_json::from_value::<ToolFacts>(facts.clone())
+        .ok()
+        .filter(|facts| facts.key == key)
+        .unwrap_or_else(|| ToolFacts::unknown(key.to_string()))
 }
 
 pub(super) fn calls_from(value: &Value) -> Vec<PlannedCall> {
@@ -143,7 +156,7 @@ pub(super) fn calls_from(value: &Value) -> Vec<PlannedCall> {
         .into_iter()
         .flatten()
         .map(|call| PlannedCall {
-            key: call["key"].as_str().unwrap_or_default().to_string(),
+            facts: facts_from(&call["facts"], &call["key"]),
             label: call["label"].as_str().unwrap_or_default().to_string(),
             input: call.get("input").cloned().unwrap_or(Value::Null),
         })
@@ -153,7 +166,8 @@ pub(super) fn calls_from(value: &Value) -> Vec<PlannedCall> {
 pub(super) fn program_json(program: PlannedProgram) -> Value {
     json!({
         "code": program.code,
-        "keys": program.keys,
+        "keys": program.tools.iter().map(|tool| &tool.key).collect::<Vec<_>>(),
+        "facts": program.tools,
         "wholeApps": program.whole_apps,
         "labels": program.labels,
     })
@@ -171,7 +185,13 @@ pub(super) fn program_from(value: &Value) -> PlannedProgram {
     };
     PlannedProgram {
         code: value["code"].as_str().unwrap_or_default().to_string(),
-        keys: list("keys"),
+        tools: value["keys"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, key)| facts_from(&value["facts"][index], key))
+            .collect(),
         whole_apps: list("wholeApps"),
         labels: list("labels"),
     }

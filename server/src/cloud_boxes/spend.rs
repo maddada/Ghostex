@@ -30,7 +30,8 @@ pub(super) fn monthly_cap_usd(state: &AppState) -> Option<f64> {
 pub(super) fn read_spend(state: &AppState) -> CloudSpend {
     let month = super::time::this_month();
     let providers = store::read_spend(&state.paths, &month).unwrap_or_default();
-    let total_usd = providers.iter().map(|line| line.usd).sum();
+    // The sum of nothing is -0.0, which reads as "$-0.00".
+    let total_usd = providers.iter().map(|line| line.usd).sum::<f64>() + 0.0;
     let cap_usd = monthly_cap_usd(state);
     CloudSpend {
         month,

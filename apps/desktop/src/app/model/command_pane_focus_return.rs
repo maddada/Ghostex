@@ -3,7 +3,14 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_delayed_send::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_terminal_session::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CommandPaneAppModalReturnFocusTarget {

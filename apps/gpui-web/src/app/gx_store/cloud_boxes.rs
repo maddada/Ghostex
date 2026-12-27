@@ -248,6 +248,7 @@ pub(crate) fn cloud_box_resubscribe(machine_id: &str) {
         client_id: Some("ghostex-gpui-web".to_string()),
         last_revision: None,
         renderer_commands: None,
+        icon_refs: Some(true),
     };
     let Ok(text) = serde_json::to_string(&message) else {
         return;
@@ -448,6 +449,7 @@ impl GhostexGpuiApp {
                     client_id: Some("ghostex-gpui-web".to_string()),
                     last_revision: None,
                     renderer_commands: None,
+                    icon_refs: Some(true),
                 };
                 links(|links| {
                     if let (Some(socket), Ok(text)) = (

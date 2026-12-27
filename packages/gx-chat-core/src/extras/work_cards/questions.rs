@@ -208,7 +208,7 @@ pub(super) fn question_rows(
 }
 
 /// The forms and pages snoozed until a set time (not those put off For later with no end), as
-/// the dock's Snoozed rows: each with when it comes back and its Unsnooze ("Back to unanswered").
+/// the dock's Snoozed rows: each with when it comes back and its Unsnooze ("Not for later" on its card).
 pub(super) fn snoozed_question_rows(state: &ChatState, now_ms: i64) -> Vec<(i64, Value)> {
     if !crate::questions::later::has_any_later_until(state) {
         return Vec::new();
@@ -379,11 +379,9 @@ fn question_rows_of(
                 // A page that asks nothing waits to be marked seen (`Asker::seen_only`), unlabelled.
                 let detail = if unpasted {
                     if asker.seen_only {
-                        "Live page \u{b7} added automatically because the card was not pasted in chat".to_string()
+                        "Live page".to_string()
                     } else {
-                        format!(
-                            "Live page \u{b7} {open} {noun} \u{b7} added automatically because the card was not pasted in chat"
-                        )
+                        format!("Live page \u{b7} {open} {noun}")
                     }
                 } else if asker.seen_only {
                     "Page".to_string()

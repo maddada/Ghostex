@@ -3,7 +3,29 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_delayed_send::*;
+use crate::app::model::command_pane_docks::*;
+use crate::app::model::command_pane_focus_return::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tab_chrome::*;
+use crate::app::model::command_pane_tree::*;
+use crate::app::model::command_terminal_session::*;
+use crate::app::model::json_helpers::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::resize_drag_state::*;
+use crate::app::model::tab_groups::*;
+use crate::app::model::terminal_surface_lifecycle::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 pub(crate) fn command_pane_model_to_shell_state_json_with_delayed_send_timers(
     model: &CommandPaneModel,

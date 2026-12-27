@@ -1,9 +1,11 @@
 //! When the crash window opens and what its buttons do: once per launch, from the lead window, a
 //! moment after it shows, when the last run crashed (crash_report/, CDXC:CrashReports
 //! 2026-11-17 DECISION there). Send report posts through gxserver (`crash_report::send_report`).
-use crate::app::window::*;
-use crate::crash_report::{CrashReport, PendingCrash, SystemFacts};
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::crash_report_modal::*;
+use crate::crash_report::{CrashReport, CrashReportSendResult, PendingCrash, SystemFacts};
+use crate::prelude::*;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -84,6 +86,7 @@ impl GhostexGpuiApp {
             palette: self.gpui_native_dialog_palette(),
             summary,
             report_for_note: report_for_note.clone(),
+            test_copy: crate::crash_report::test_copy_blocks_send(),
         };
         let host = self.native_app_modal_host(cx, move |app, command, cx| match command {
             CrashReportModalCommand::Send { note } => {
@@ -135,7 +138,12 @@ impl GhostexGpuiApp {
                     GpuiAppModalKind::CrashReport,
                     cx,
                     |modal: &mut GpuiCrashReportModalWindow, window, cx| match result {
-                        Ok(sent) => modal.set_sent(sent.issue_number, sent.issue_url, window, cx),
+                        Ok(CrashReportSendResult::Sent(sent)) => {
+                            modal.set_sent(sent.issue_number, sent.issue_url, window, cx)
+                        }
+                        Ok(CrashReportSendResult::SavedLocally { message }) => {
+                            modal.set_saved_locally(message, cx)
+                        }
                         Err(reason) => modal.set_failed(reason, cx),
                     },
                 );

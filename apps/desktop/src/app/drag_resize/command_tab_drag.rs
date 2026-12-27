@@ -2,8 +2,13 @@
 
 use gpui::Window;
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane_docks::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tab_chrome::*;
+use crate::app::model::drag_transfer::*;
+use crate::app::model::workspace_tree::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn set_command_drop_feedback(

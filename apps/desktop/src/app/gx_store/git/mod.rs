@@ -27,7 +27,7 @@ mod modal_commands;
 mod poll;
 mod prompt_agent;
 pub(crate) mod review;
-mod scope;
+pub(crate) mod scope;
 mod toasts;
 mod worktree_create;
 mod worktree_delete;

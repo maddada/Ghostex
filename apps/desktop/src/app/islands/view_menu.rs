@@ -8,7 +8,7 @@ use super::stage::IslandsStage;
 use super::view_pages::ViewScope;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::gpui_custom_view;
-use crate::app::model::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::project_views::ProjectViewCommand;
 
 #[derive(Clone)]
@@ -34,6 +34,10 @@ impl GhostexGpuiApp {
         let mut rows = Vec::new();
         if mode.is_canvas() {
             rows.push(row("drawings", "Drawings…", "list"));
+        }
+        if mode.is_storybook() {
+            // As Classic's button calls it (`render_storybook_controls`).
+            rows.push(row("annotate", "Annotate with Agentation", "pencil"));
         }
         if scope.is_page() {
             let label = if mode.is_storybook() {
@@ -73,6 +77,7 @@ impl GhostexGpuiApp {
                         let at = Bounds::new(window.mouse_position(), Default::default());
                         app.show_canvas_switcher_at(at, window, cx);
                     }
+                    ("annotate", _) => app.annotate_storybook(window, cx),
                     ("reload", mode) => app.reload_titlebar_view(mode, window, cx),
                     (operation, TitlebarMode::Extension(id)) => {
                         let command = ProjectViewCommand {

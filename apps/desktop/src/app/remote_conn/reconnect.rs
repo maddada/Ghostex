@@ -1,9 +1,15 @@
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::connect::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::runtime_state::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_reconnect_remote_machine_message(
@@ -280,8 +286,6 @@ impl GhostexGpuiApp {
                         });
                     self.restart_gpui_remote_gxserver_presentation_stream(
                         remote_machine_id.clone(),
-                        gpui_remote_gxserver_presentation_client_id(remote_machine_id.as_str()),
-                        None,
                         cx,
                     );
                     // Its Ghostex version and update, for the machine tab and Settings > Devices (app_update.rs).

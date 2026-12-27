@@ -63,7 +63,7 @@ const MAX_OFFERED: usize = 8192;
 const MAX_ADD_BODY: usize = 8 * 1024;
 const MAX_REMOVE_BODY: usize = 12 * 1024;
 const MAX_BODY: usize = 4 * 1024;
-const FULL: &str = "This mesh was changed too often. Start again in Settings › Devices.";
+const FULL: &str = "Your computers were changed too often. Start again in Settings › Devices.";
 const DOMAIN: &str = "ghostex-mesh-record-v1\n";
 const LINK_DOMAIN: &[u8] = b"GXMESH1-LINK\0";
 const MEMBER_DOMAIN: &[u8] = b"GXMESH1-MEMBER\0";
@@ -136,7 +136,7 @@ impl Member {
         );
         ensure!(
             tailnet(end.address.ip()) && end.address.port() > 1024,
-            "A computer has to be on Tailscale to be in the mesh."
+            "A computer has to be on Tailscale to connect to the others."
         );
         crate::roots(end).context("Invalid computer details.")?;
         Ok(())
@@ -144,7 +144,7 @@ impl Member {
 }
 
 /// Tailscale's own address ranges.
-fn tailnet(ip: IpAddr) -> bool {
+pub(crate) fn tailnet(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]),
         IpAddr::V6(ip) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
@@ -236,7 +236,7 @@ impl Record {
 }
 
 /// What an owner key signed, byte for byte, so nothing is re-encoded before it is checked.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signed {
     pub body: String,
     pub signature: String,
@@ -249,15 +249,20 @@ impl Signed {
     }
 
     fn check(&self, key: Option<&str>) -> Result<()> {
+        self.verify(key, &Record::signing_payload(&self.body))
+    }
+
+    /// Whether `key` signed `payload`, which holds this body under the words for its use.
+    pub(crate) fn verify(&self, key: Option<&str>, payload: &[u8]) -> Result<()> {
         let point = STANDARD
-            .decode(key.context("That computer can't change the mesh.")?)
+            .decode(key.context("That computer can't change your computers.")?)
             .context("Invalid signer.")?;
         let signature = STANDARD
             .decode(&self.signature)
             .context("Invalid signature.")?;
         UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
-            .verify(&Record::signing_payload(&self.body), &signature)
-            .map_err(|_| anyhow::anyhow!("The mesh record isn't signed by its owner."))
+            .verify(payload, &signature)
+            .map_err(|_| anyhow::anyhow!("The change isn't signed by its owner."))
     }
 }
 
@@ -345,7 +350,7 @@ impl TryFrom<Bundle> for Mesh {
         let mesh = Self::open(&bundle)?;
         ensure!(
             mesh.held.len() + 1 == bundle.records.len(),
-            "The saved mesh is damaged."
+            "The saved computers are damaged."
         );
         Ok(mesh)
     }
@@ -360,10 +365,13 @@ impl From<Mesh> for Bundle {
 impl Mesh {
     /// Checks every record. Which mesh this is, is for the caller to check ([`Mesh::id`]).
     pub fn open(bundle: &Bundle) -> Result<Self> {
-        let first = bundle.records.first().context("The mesh is missing.")?;
-        let start = Held::parse(first).context("Unreadable mesh.")?;
+        let first = bundle
+            .records
+            .first()
+            .context("The computers are missing.")?;
+        let start = Held::parse(first).context("Unreadable computers.")?;
         let Record::Start { member, .. } = &start.record else {
-            anyhow::bail!("Unreadable mesh.");
+            anyhow::bail!("Unreadable computers.");
         };
         member.check()?;
         start.signed.check(member.owner_key.as_deref())?;
@@ -423,11 +431,30 @@ impl Mesh {
         &self.hub
     }
 
+    /// Whether someone picked the hub, rather than it being whoever is there.
+    pub fn hub_chosen(&self) -> bool {
+        self.held
+            .values()
+            .any(|held| matches!(&held.record, Record::Hub { who, .. } if *who == self.hub))
+    }
+
     /// Everyone who was removed.
     pub fn removed(&self) -> impl Iterator<Item = (&str, &Member)> {
         self.removed
             .iter()
             .filter_map(|id| Some((id.as_str(), self.everyone.get(id)?)))
+    }
+
+    /// A computer that was ever let in, also when it is out now.
+    pub fn known(&self, id: &str) -> Option<&Member> {
+        self.everyone.get(id)
+    }
+
+    /// Whether `id` took itself out, so nobody has to tell it.
+    pub fn left_by_itself(&self, id: &str) -> bool {
+        self.held.values().any(|held| {
+            matches!(&held.record, Record::Remove { by, gone, .. } if by == gone && gone == id)
+        })
     }
 
     /// Whether a computer called `server_id` was ever removed.
@@ -798,7 +825,7 @@ impl Mesh {
         ensure!(
             self.member(by)
                 .is_some_and(|m| m.member.end.server_id != server),
-            "This computer is already in the mesh."
+            "This computer is already connected to the others."
         );
         let now: Vec<_> = self
             .members
@@ -817,12 +844,12 @@ impl Mesh {
         }
         ensure!(
             self.members.len() < MAX_MEMBERS || !records.is_empty(),
-            "A mesh holds up to {MAX_MEMBERS} computers."
+            "Up to {MAX_MEMBERS} computers can be connected."
         );
         let additions = |h: &&Held| matches!(h.record, Record::Add { .. });
         ensure!(
             self.held.values().filter(additions).count() < MAX_ADDS,
-            "This mesh has had {MAX_ADDS} computers added over time and takes no more. To add another, leave it on every computer and start a new one."
+            "{MAX_ADDS} computers were connected over time and there is no room for more. To connect another, take each one out and connect them again."
         );
         let place = member.id();
         records.push(Record::Add {
@@ -857,7 +884,7 @@ impl Mesh {
         ensure!(!self.full, FULL);
         ensure!(
             self.member(by).is_some(),
-            "This computer isn't in the mesh."
+            "This computer isn't connected to the others."
         );
         let mut after = self.clone();
         let matter = self.still_matter();
@@ -881,7 +908,10 @@ impl Mesh {
                 keep,
             });
         }
-        ensure!(!records.is_empty(), "That computer isn't in the mesh.");
+        ensure!(
+            !records.is_empty(),
+            "That computer isn't connected to the others."
+        );
         after.preview(&records)?;
         if after.member(by).is_some() && !after.full {
             for member in &after.members.clone() {
@@ -911,11 +941,11 @@ impl Mesh {
         ensure!(!self.full, FULL);
         ensure!(
             self.member(by).is_some(),
-            "This computer isn't in the mesh."
+            "This computer isn't connected to the others."
         );
         let member = self
             .member(who)
-            .context("That computer isn't in the mesh.")?;
+            .context("That computer isn't connected to the others.")?;
         ensure!(
             !on || !member.off_by_itself || by == who,
             "{} turned its own Agent access off. Turn it on there.",
@@ -944,7 +974,7 @@ impl Mesh {
         }
         ensure!(
             !on || after.len() <= MAX_SWITCHERS,
-            "Remove this computer from the mesh and add it again to turn its access on."
+            "Take this computer out and connect it again to turn its access on."
         );
         if on {
             let removals = self.removals_before(who, &member.added_by);
@@ -967,11 +997,11 @@ impl Mesh {
         ensure!(!self.full, FULL);
         ensure!(
             self.member(by).is_some(),
-            "This computer isn't in the mesh."
+            "This computer isn't connected to the others."
         );
         ensure!(
             self.member(who).is_some(),
-            "That computer isn't in the mesh."
+            "That computer isn't connected to the others."
         );
         let last = self
             .held
@@ -1057,7 +1087,7 @@ fn newest<'a, K: Ord>(
 /// No hub: the transport never treats this as an address it may hear from.
 const NO_HUB: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
 
-fn hash(parts: &[&[u8]]) -> [u8; 32] {
+pub(crate) fn hash(parts: &[&[u8]]) -> [u8; 32] {
     let mut context = digest::Context::new(&digest::SHA256);
     for part in parts {
         context.update(&(part.len() as u64).to_be_bytes());
@@ -1070,9 +1100,9 @@ fn hash(parts: &[&[u8]]) -> [u8; 32] {
         .expect("SHA-256 is 32 bytes")
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

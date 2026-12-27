@@ -1,4 +1,5 @@
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 
 const SESSION_CHAT_IMAGE_SAVE_CHUNK_MAX_CHARS: usize = 256 * 1024;
 const SESSION_CHAT_IMAGE_SAVE_BASE64_MAX_CHARS: usize = 64 * 1024 * 1024;

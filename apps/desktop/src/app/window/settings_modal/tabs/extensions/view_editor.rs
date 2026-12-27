@@ -602,12 +602,20 @@ impl ExtensionsTab {
                     h_flex()
                         .w_full()
                         .py(px(12.0))
+                        .flex_wrap()
                         .gap(px(8.0))
                         .child(save_template)
                         .children(delete)
-                        .child(div().flex_1())
-                        .child(cancel)
-                        .child(save),
+                        .child(
+                            h_flex()
+                                .max_w_full()
+                                .flex_wrap()
+                                .justify_end()
+                                .ml_auto()
+                                .gap(px(8.0))
+                                .child(cancel)
+                                .child(save),
+                        ),
                 )
                 .into_any_element(),
         );

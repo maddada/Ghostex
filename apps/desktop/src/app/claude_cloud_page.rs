@@ -13,9 +13,13 @@
 //! SEE-ALSO: cef/shell/claude_cloud_page.rs (the page reader and the notice script),
 //! server/src/claude_cloud/page_status.rs (what a reading changes), packages/gx-core/src/claude_cloud.rs.
 
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
 use crate::app::gx_store::gx_rpc_with_timeout;
-use crate::app::model::*;
-use crate::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::prelude::*;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -416,18 +420,11 @@ impl GhostexGpuiApp {
         if SWEEP_STARTED.with(|started| started.replace(true)) {
             return;
         }
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(SWEEP_INTERVAL).await;
-                if this
-                    .update(cx, |this, cx| this.sweep_claude_cloud_pages(cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+        crate::app::web_page_sleep::start_sweep_timer(
+            cx,
+            SWEEP_INTERVAL,
+            Self::sweep_claude_cloud_pages,
+        );
     }
 
     fn expected_claude_account(&self, tab_id: BrowserTabId, url: &str) -> Option<ExpectedAccount> {

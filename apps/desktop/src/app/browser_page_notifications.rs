@@ -5,7 +5,12 @@
 //! Alloy-style CEF has no notification display, so a site the user allowed to notify (claude.ai, after its "Enable notifications") still showed nothing. Each Browser tab's pages get a small script that keeps the page's own Notification API and also hands every notification shown while permission is granted to the app over the page bridge (cef/shell/page_bridge.rs), which posts it with Ghostex's own notification path; clicking it brings the page back.
 //! SEE-ALSO: cef/shell/site_permissions.rs (the Allow or Block that grants the permission).
 
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::prelude::*;
+use crate::support_logs;
 use serde_json::Value;
 
 /// What a notification click carries: this prefix, then its tab's `notification_target`
@@ -82,7 +87,10 @@ impl GhostexGpuiApp {
                 };
                 // Annotate's Send shares this page's bridge (app/page_annotations.rs).
                 if message["type"] == "annotate" {
-                    let _ = this.update(cx, |this, cx| this.receive_page_annotation(&message, cx));
+                    let _ = this.update(cx, |this, cx| {
+                        let page = this.noted_website(target, cx);
+                        this.receive_page_annotation(&message, page, cx)
+                    });
                     continue;
                 }
                 if message["type"] != "notification" {

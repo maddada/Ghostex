@@ -18,9 +18,6 @@ use std::{
 use anyhow::Result;
 use futures::channel::mpsc;
 
-use crate::app::helpers::*;
-use crate::*;
-
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn gpui_shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))

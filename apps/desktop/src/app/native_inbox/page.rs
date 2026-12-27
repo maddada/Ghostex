@@ -5,20 +5,19 @@ use std::rc::Rc;
 
 use ghostex_gx_core::{
     InboxList, InboxProject, MachineId, SessionKey, project_sidebar_icon_data_url,
+    project_sidebar_icon_tile,
 };
-use gpui::{
-    AnyElement, Context, FocusHandle, IntoElement as _, KeyDownEvent, ScrollHandle, Styled as _,
-    WeakEntity, Window, img,
-};
+use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, ScrollHandle, WeakEntity, Window};
 use serde_json::Value;
 use web_time::{Duration, Instant};
 
 use super::motion::SplitMotion;
-use super::parts::{at, letter_tile};
+use super::parts::at;
 use super::run::RunView;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::InboxItemRef;
 use crate::app::native_sidebar::images::sidebar_image;
+use crate::app::native_sidebar::project_tile::{ProjectMark, project_icon_element};
 use crate::app::window::native_modal_kit::ModalPalette;
 
 /// How long answers stay still after the rows moved, so a click meant for one row never lands on
@@ -37,11 +36,18 @@ pub(crate) struct InboxPage {
     pub(super) finished: HashSet<String>,
     /// The rows whose whole command or details show, by [`row_key`].
     pub(super) whole: HashSet<String>,
+    /// The row the pointer is on, by [`row_key`], and the one the keyboard is in.
+    pub(super) pointed: Option<String>,
+    pub(super) focused_row: Option<String>,
+    /// Each drawn row's focus, which its buttons are inside of.
+    pub(super) row_focus: std::cell::RefCell<std::collections::HashMap<String, FocusHandle>>,
     pub(super) snoozed_open: bool,
     pub(super) muted_open: bool,
     /// The rows as last drawn, and when they last moved.
     drawn: Vec<String>,
     moved: Instant,
+    /// Queue it or Dismiss was pressed on a row, so the next move of the rows is the reader's own.
+    own_move: bool,
     /// Where the Projects button and each project's ⋯ were last painted.
     pub(super) projects_button: crate::app::native_sidebar::menus::MenuOwner,
     pub(super) page_bounds: crate::app::native_sidebar::menus::MenuOwner,
@@ -60,6 +66,8 @@ pub(crate) struct InFlow {
     pub(crate) height: f32,
     /// How far it starts past the window's lights.
     pub(crate) past_lights: f32,
+    /// How far the window's own buttons reach in from its end.
+    pub(crate) caption: f32,
 }
 
 /// A row's name in the page's own state.
@@ -98,10 +106,14 @@ impl InboxPage {
             folded: HashSet::new(),
             finished: HashSet::new(),
             whole: HashSet::new(),
+            pointed: None,
+            focused_row: None,
+            row_focus: Default::default(),
             snoozed_open: false,
             muted_open: false,
             drawn: Vec::new(),
             moved: Instant::now(),
+            own_move: false,
             projects_button: Default::default(),
             page_bounds: Default::default(),
             run_view: Default::default(),
@@ -109,6 +121,63 @@ impl InboxPage {
             deck: Default::default(),
             in_flow: None,
         }
+    }
+
+    /// Whether the row `key` is at rest, so it shows one word in place of its buttons: neither the
+    /// pointer nor the keyboard is on it, and none of its menus is open
+    /// (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
+    pub(super) fn at_rest(&self, key: &str, cx: &gpui::App) -> bool {
+        let on = |name: &Option<String>| name.as_deref() == Some(key);
+        !on(&self.pointed)
+            && !on(&self.focused_row)
+            && !self
+                .open_menu(cx)
+                .is_some_and(|menu| menu.starts_with("inbox-") && menu.ends_with(key))
+    }
+
+    /// The name of the button or row whose menu is open.
+    pub(super) fn open_menu(&self, cx: &gpui::App) -> Option<String> {
+        let app = self.app.upgrade()?;
+        app.read(cx).native_sidebar.menu.as_ref()?.trigger.clone()
+    }
+
+    /// Makes `line` the row `key`: it knows when the pointer or the keyboard is on it.
+    pub(super) fn rests(
+        &self,
+        line: gpui::Stateful<gpui::Div>,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        use gpui::{InteractiveElement as _, StatefulInteractiveElement as _};
+        let focus = (self.row_focus.borrow_mut().entry(key.to_string()))
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
+        let key = key.to_string();
+        line.track_focus(&focus)
+            .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                if *on {
+                    this.pointed = Some(key.clone());
+                } else if this.pointed.as_ref() == Some(&key) {
+                    this.pointed = None;
+                } else {
+                    return;
+                }
+                cx.notify();
+            }))
+    }
+
+    /// Notes the row the keyboard is in, before the rows are drawn.
+    pub(super) fn note_focused_row(&mut self, window: &gpui::Window, cx: &gpui::App) {
+        let rows = self.row_focus.get_mut();
+        self.focused_row = (window.last_input_was_keyboard())
+            .then(|| {
+                rows.iter()
+                    .find(|(_, row)| row.contains_focused(window, cx))
+            })
+            .flatten()
+            .map(|(key, _)| key.clone());
+        // A row that left the list is let go.
+        rows.retain(|key, _| self.drawn.contains(key) || self.focused_row.as_ref() == Some(key));
     }
 
     pub(super) fn list(&self, cx: &gpui::App) -> Rc<InboxList> {
@@ -136,18 +205,29 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &gpui::App,
     ) -> AnyElement {
-        let icon = self.app.upgrade().and_then(|app| {
+        let mark = self.app.upgrade().and_then(|app| {
             let presentation = app.read(cx).gx_store.core.presentation();
-            project_sidebar_icon_data_url(presentation.machine(machine)?, project_id)
+            let machine = presentation.machine(machine)?;
+            match project_sidebar_icon_tile(machine, project_id) {
+                Some(tile) => Some(ProjectMark::Tile(tile)),
+                None => project_sidebar_icon_data_url(machine, project_id)
+                    .and_then(|url| sidebar_image(&url))
+                    .map(ProjectMark::Picture),
+            }
         });
-        match icon.as_deref().and_then(sidebar_image) {
-            Some(image) => img(image).size(at(16.0)).flex_shrink_0().into_any_element(),
-            None => letter_tile(name, p).into_any_element(),
-        }
+        project_icon_element(mark.as_ref(), name, p.light, at(1.0).as_f32())
     }
 
     /// Notes the rows this draw shows; whether they moved since the last one.
     pub(super) fn note_rows(&mut self, list: &InboxList) {
+        let print = |project: &InboxProject, row: &Value| {
+            format!(
+                "{}:{}",
+                row_key(project, row),
+                row["offer"].as_str().unwrap_or_default()
+            )
+        };
+        let suggestions = list.suggestions();
         let rows: Vec<String> = list
             .shown()
             .flat_map(|project| {
@@ -157,18 +237,15 @@ impl InboxPage {
                     .iter()
                     .chain(&project.review)
                     .chain(project.finished.iter().filter(move |_| finished))
-                    .map(move |row| {
-                        format!(
-                            "{}:{}",
-                            row_key(project, row),
-                            row["offer"].as_str().unwrap_or_default()
-                        )
-                    })
+                    .map(move |row| print(project, row))
             })
+            .chain((suggestions.iter()).map(|(project, row)| print(project, row)))
             .collect();
         if rows != self.drawn {
             self.drawn = rows;
-            self.moved = Instant::now();
+            if !std::mem::take(&mut self.own_move) {
+                self.moved = Instant::now();
+            }
         }
     }
 
@@ -191,6 +268,23 @@ impl InboxPage {
         self.with_app(cx, move |app, cx| {
             app.gx_store_answer_inbox_item(item, &offer, command, words, cx);
         });
+    }
+
+    /// Queue it or Dismiss on a suggestion's row: the next one takes its place under the pointer
+    /// and answers at once, so many can be pressed in a row.
+    pub(super) fn answer_on(
+        &mut self,
+        session: SessionKey,
+        row: &Value,
+        command: Value,
+        words: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.moved.elapsed() < SETTLE {
+            return;
+        }
+        self.own_move = true;
+        self.answer(session, row, command, words, cx);
     }
 
     pub(super) fn with_app(

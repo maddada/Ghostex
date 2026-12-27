@@ -17,9 +17,14 @@ use gpui_component::h_flex;
 use gpui_component::input::Input;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// The GPUI search bar is a normal-layout chrome row above the terminal

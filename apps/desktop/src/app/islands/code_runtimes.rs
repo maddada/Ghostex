@@ -6,7 +6,8 @@
 use gpui::Context;
 
 use crate::GhostexGpuiApp;
-use crate::app::model::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 
 impl GhostexGpuiApp {
     /// This window's VS Code servers, for another window that needs one of them.

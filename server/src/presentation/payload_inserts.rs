@@ -88,6 +88,24 @@ pub(crate) fn insert_sidebar_spaces_enabled_presentation_payload(
     }
 }
 
+/// `capabilities.manualSessionOrder`: this computer's rows are numbered for Manual, so a Session
+/// order nobody saved is Manual here (session_order_start.rs). Left out until they are.
+pub(crate) fn insert_manual_session_order_presentation_payload(
+    snapshot: &mut Value,
+    db: &Connection,
+) -> Result<(), DomainStateError> {
+    if !crate::session_order_start::manual_order_ready(db)? {
+        return Ok(());
+    }
+    if let Some(capabilities) = snapshot
+        .get_mut("capabilities")
+        .and_then(Value::as_object_mut)
+    {
+        capabilities.insert("manualSessionOrder".to_string(), Value::Bool(true));
+    }
+    Ok(())
+}
+
 pub(crate) fn insert_custom_session_tags_presentation_payload(
     snapshot: &mut Value,
     db: &Connection,
@@ -422,14 +440,14 @@ a session delta so every client's title follows the typing live.
 
 The durable `title` is deliberately left alone: it is still the agent default.
 Once the draft is sent, `project_session_title` shows the same words until the
-made title arrives (`first_prompt_display_title` in agents/drafts.rs).
+made title arrives (`first_prompt_display_title` in agents/provisional_title.rs).
 Only the DISPLAY title and its tooltip are rewritten, and `titleSource` is set
 to `draft` so a client can tell this string apart from a real session title.
 */
 fn apply_draft_display_title(session: &mut Value, content: &str) {
-    let Some(display_title) = crate::agents::draft_display_title(content) else {
-        return;
-    };
+    // Only a picture, or a pill, says nothing to call it by.
+    let display_title = crate::agents::draft_display_title(content)
+        .unwrap_or_else(|| crate::agents::NEW_CHAT_TITLE.to_string());
     let Some(object) = session.as_object_mut() else {
         return;
     };

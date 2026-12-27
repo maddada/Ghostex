@@ -9,6 +9,8 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use ghostex_gx_protocol::agent_presets::{NEON_HUB_AGENT_ID, NEON_HUB_ICON};
+
 use crate::menus::accounts_data::AccountsState;
 use crate::menus::option_catalog::{
     session_option_catalog, OptionDescriptor, OptionDispatch, SessionOptionCatalog,
@@ -93,6 +95,7 @@ pub struct SessionOptionsDocument {
     pub session_key: Option<String>,
     pub catalog: Option<PublishedCatalog>,
     pub option_descriptors: Vec<OptionDescriptor>,
+    /// Without the detection times ([`without_detection_times`]).
     pub state: OptionState,
 }
 
@@ -213,18 +216,19 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         unavailable_modes: state.session.unavailable_modes.clone(),
         non_cli_mode: state.session.is_native(),
         claude_chrome: state.session.claude_chrome.clone(),
-        switch_to_terminal_hidden: crate::extras::native_switch::switch_to_terminal_based_hidden(
-            state,
-        ),
+        switch_to_terminal_hidden: state.session.is_native(),
     };
     let option_menus =
         native_option_menus(catalog.as_ref(), &values, &option_descriptors, &menu_params);
-    let pill_values = option_pill_values(
+    let mut pill_values = option_pill_values(
         &menus.model_catalog,
         catalog.as_ref(),
         &option_descriptors,
         &values,
     );
+    if crate::extras::welcome::is_neon_hub_chat(state) {
+        pill_values.agent_icon = Some(NEON_HUB_ICON.to_string());
+    }
     let sections = option_menu_sections(
         &visible_options(
             &option_descriptors,
@@ -328,7 +332,12 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
     // Never show "Default", "Default (recommended)", "Auto", "Model", or blank when the agent has
     // a concrete model list: resolve to the agent's concrete default model from the catalog.
     let concrete_default = catalog.as_ref().and_then(|cat| {
-        crate::menus::catalog::resolved_default_model(&menus.model_catalog, &cat.model_icon)
+        let agent = if crate::extras::welcome::is_neon_hub_chat(state) {
+            NEON_HUB_AGENT_ID
+        } else {
+            &cat.model_icon
+        };
+        crate::menus::catalog::resolved_default_model(&menus.model_catalog, agent)
     });
     let model_is_placeholder = option_labels
         .model
@@ -400,7 +409,7 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
             model_icon: catalog.model_icon.clone(),
         }),
         option_descriptors: option_descriptors.clone(),
-        state: values.clone(),
+        state: without_detection_times(&values),
     };
     NativeChatOptions {
         catalog,
@@ -415,6 +424,18 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         option_labels,
         session_options,
     }
+}
+
+/// The option values as the document publishes them.
+///
+/// CDXC:SessionChat 2026-12-26 WHY:
+/// gxserver reads the agent's model line again every few seconds and stamps each read with a new `detectedAt`, so a still new chat published a document that differed only in that stamp and the whole window was drawn again for it. Nothing that draws reads the stamp, so it stays in the core's state, where the rules that weigh an old read against a new pick use it, and out of every published copy (`selectedOptions` in document.rs too).
+fn without_detection_times(values: &OptionState) -> OptionState {
+    let mut values = values.clone();
+    for value in values.values_mut() {
+        value.detected_at = None;
+    }
+    values
 }
 
 /// The storage key the option values are kept under, latching a draft's agent suffix.

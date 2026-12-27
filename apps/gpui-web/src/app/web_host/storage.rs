@@ -4,7 +4,7 @@
 //! the work area column in place of the header and the chat until pressed again. A page reads only
 //! the gxserver it was opened from, so it lists that computer alone.
 
-use gpui::{AnyElement, Context, IntoElement, Window};
+use gpui::{AnyElement, Context, Window};
 
 use crate::GhostexGpuiApp;
 
@@ -18,7 +18,7 @@ impl GhostexGpuiApp {
         if !self.storage_open {
             return None;
         }
-        Some(self.storage_takeover_view(window, cx).into_any_element())
+        Some(self.render_storage_page(window, cx))
     }
 
     pub(crate) fn web_toggle_storage(&mut self, cx: &mut Context<Self>) {
@@ -28,6 +28,8 @@ impl GhostexGpuiApp {
             self.inbox_takeover = None;
             self.media_gen_open = false;
             self.media_gen_takeover = None;
+            self.achievements_open = false;
+            self.achievements_takeover = None;
         } else {
             self.storage_takeover = None;
         }

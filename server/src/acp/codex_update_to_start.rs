@@ -138,7 +138,7 @@ async fn answer_press(
 /// (`session_chat_codex_update::plan`) is for a Terminal-based session's update prompt.
 fn why_not_updated(agent: &Value) -> String {
     let Some(executable) = agent["executablePath"].as_str() else {
-        return "Ghostex can't find the codex command new terminals run. Install Codex from Settings > Agents, then try again.".to_string();
+        return "Ghostex can't find the codex command on this computer. Install Codex from Settings > Agents, then try again.".to_string();
     };
     let Some(method_id) = agent["detectedMethodId"]
         .as_str()

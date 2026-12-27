@@ -4,9 +4,11 @@ use std::time::Duration;
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::terminal_mount_slots::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn focus_agents_terminal_mount_slot(

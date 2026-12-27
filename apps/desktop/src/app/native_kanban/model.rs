@@ -665,7 +665,7 @@ impl KanbanStartTarget {
     pub(crate) fn icon(self) -> &'static str {
         match self {
             Self::NewSession => "titlebar/player-play.svg",
-            Self::Coordinator => "titlebar/coordinator-crown-points.svg",
+            Self::Coordinator => ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
         }
     }
 }

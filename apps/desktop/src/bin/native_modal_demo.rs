@@ -124,8 +124,14 @@ mod delayed_send_modal;
 mod delete_worktree_demo;
 #[path = "../app/window/delete_worktree_modal.rs"]
 mod delete_worktree_modal;
+#[path = "../app/window/easy_fallback.rs"]
+mod easy_fallback;
 #[path = "native_modal_demo/extension_menu.rs"]
 mod extension_menu_demo;
+#[path = "native_modal_demo/flow_hello.rs"]
+mod flow_hello_demo;
+#[path = "../app/window/flow_hello_modal/mod.rs"]
+mod flow_hello_modal;
 #[path = "native_modal_demo/gbot_settings.rs"]
 mod gbot_settings_demo;
 #[path = "../app/window/gbot_settings_modal/mod.rs"]
@@ -148,6 +154,13 @@ mod hex_setup_modal;
 mod hey_ghostex_setup_demo;
 #[path = "../app/window/hey_ghostex_setup_modal.rs"]
 mod hey_ghostex_setup_modal;
+/// The project icons of Settings > Projects; project_tile.rs reads `super::images`.
+#[allow(dead_code)]
+#[path = "../app/native_sidebar/images.rs"]
+mod images;
+#[allow(dead_code)]
+#[path = "../app/window/menu_press.rs"]
+mod menu_press;
 #[path = "native_modal_demo/missing_project_folder.rs"]
 mod missing_project_folder_demo;
 #[path = "../app/window/missing_project_folder_modal.rs"]
@@ -194,10 +207,15 @@ mod permission_guide_demo;
 mod permission_guide_tag;
 #[path = "../app/window/popup_dismissal.rs"]
 mod popup_dismissal;
+#[allow(dead_code)]
+#[path = "../app/native_sidebar/project_tile.rs"]
+mod project_tile;
 #[path = "native_modal_demo/remote_gxserver_install.rs"]
 mod remote_gxserver_install_demo;
 #[path = "../app/window/remote_gxserver_install_modal.rs"]
 mod remote_gxserver_install_modal;
+#[path = "native_modal_demo/remote_screen.rs"]
+mod remote_screen;
 #[path = "native_modal_demo/remote_screen_bar.rs"]
 mod remote_screen_bar_demo;
 #[path = "../app/window/remote_screen/shared_bar.rs"]
@@ -908,6 +926,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "gbot-team" => gbot_team_demo::open(&demo, cx),
         "new-gbot" => new_gbot_demo::open(&demo, cx),
         "new-bot" => new_bot_demo::open(&demo, cx),
+        "flow-hello" => flow_hello_demo::open(&demo, cx),
         "native-mode-intro" => native_mode_intro_demo::open(&demo, cx),
         "hex-setup" => hex_setup_demo::open(&demo, cx),
         "hey-ghostex-setup" => hey_ghostex_setup_demo::open(&demo, cx),

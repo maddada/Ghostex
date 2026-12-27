@@ -11,10 +11,13 @@ use super::updates_menu_rows::{
     UPDATES_MENU_HEADER_HEIGHT, updates_menu_header, updates_menu_item_row,
     updates_menu_update_all_row,
 };
+use crate::app::actions::*;
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::popup_rows::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::titlebar_panels::*;
 
 /// The list shows this many items; Open Updates… shows the rest.
 const MAX_ROWS: usize = 8;

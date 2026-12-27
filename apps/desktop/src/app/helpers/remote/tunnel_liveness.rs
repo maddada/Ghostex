@@ -25,8 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::model::runtime_state::*;
 
 /// Refusals in a row that drop a tunnel. A refusal is an answer, so it is never slowness.
 pub(crate) const TUNNEL_REFUSED_PROBES_TO_DROP: u8 = 2;

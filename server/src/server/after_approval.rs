@@ -42,6 +42,9 @@ pub(crate) struct Subject<'a> {
     /// A page's id, a to-do's tag or a work item's question ("W7 Q12").
     pub(crate) reference: &'a str,
     pub(crate) title: &'a str,
+    /// Ends the id of what it starts when the user answered the same thing again (a Live page's
+    /// answer taken back and changed), "" for a first answer.
+    pub(crate) again: &'a str,
 }
 
 /// What an answer did to the rules that wait for the user's approval.
@@ -162,7 +165,7 @@ pub(crate) fn note_answer(
     let _lock = cards_lock();
     if approval == Approval::Yes {
         forget(state, db, &chat, &one.key);
-        return if start(db, &coordinator, &chat, &one, None) {
+        return if start(db, &coordinator, &chat, &one, None, subject.again) {
             AfterApproval::Started
         } else {
             AfterApproval::None
@@ -187,6 +190,7 @@ fn start(
     chat: &SessionKey,
     one: &Waiting,
     card: Option<&str>,
+    again: &str,
 ) -> bool {
     let (reference, title) = (one.reference.as_str(), one.title.as_str());
     let Some(mut message) = coordinators::standing_rules::matching_wakeup_block(
@@ -215,7 +219,7 @@ fn start(
             target: chat.clone(),
             remote_server_id: None,
             message,
-            request_id: format!("rule-after-approval:{}{how}", one.key),
+            request_id: format!("rule-after-approval:{}{how}{again}", one.key),
             scope_sync: None,
         },
     );
@@ -420,7 +424,7 @@ pub(crate) fn answer_card(
     };
     let mut card = cards.cards.remove(at);
     card.waiting.retain(|known| known.key != one.key);
-    let started = start(db, &card.coordinator, &chat, &one, Some(&card.tag));
+    let started = start(db, &card.coordinator, &chat, &one, Some(&card.tag), "");
     if !card.waiting.is_empty() {
         card.tag = String::new();
         if show(state, db, &chat, &mut card) {

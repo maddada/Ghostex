@@ -8,8 +8,18 @@ use std::cell::{Cell, RefCell};
 use gpui::{AnyWindowHandle, App, Context, Entity, WeakEntity, Window, WindowId};
 
 use super::slots::{forget_workspace_window_slot, persist_workspace_window_frame_now};
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::app_state_persistence::*;
+use crate::app::helpers::os_cli::main_menus::*;
+use crate::app::helpers::os_cli::notifications::*;
+#[cfg(target_os = "windows")]
+use crate::app::helpers::os_cli::windows_notifications::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::project::menu_bar_status::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::model::runtime_state::*;
 
 pub(super) struct WorkspaceWindow {
     /// The window's number for the Window menu's rows, unique for the run.

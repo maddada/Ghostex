@@ -510,7 +510,7 @@ async fn record_failed_row(state: &AppState, row: FailedRow) {
         &crate::resume_lookup::home_dir(),
     )
     .await;
-    let next = if running {
+    let next = if offers_retry(running, &row.reason) {
         SendFailureNext::RetryOrFix
     } else if never_had_a_conversation(&session) {
         SendFailureNext::StartAgain
@@ -544,6 +544,13 @@ async fn record_failed_row(state: &AppState, row: FailedRow) {
     }
     notify_once(state, &row.project_id, &row.session_id, &session, &failure);
     publish(state, &row.project_id, &row.session_id);
+}
+
+/// Whether the card leads with Retry. A message a Native agent accepted and never recorded
+/// (session_chat_native_watch.rs) always does: nothing is wrong with the agent that a restart would
+/// fix, and right after a crash it may not be running again yet when the row is made.
+fn offers_retry(running: bool, reason: &str) -> bool {
+    running || reason == crate::session_chat_native_watch::NOT_RECORDED
 }
 
 /// Whether the session's agent never named a conversation (no id and no transcript path), as when
@@ -791,16 +798,14 @@ fn settle_held_on_closed(state: &AppState) {
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     for ((project_id, session_id), prompt_id, due) in held {
-        let lifecycle = repository
-            .get_session(&project_id, &session_id)
+        let session = repository
+            .get_shared_session(&project_id, &session_id)
             .ok()
-            .flatten()
-            .and_then(|session| {
-                session
-                    .get("lifecycleState")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            });
+            .flatten();
+        let lifecycle = session
+            .as_deref()
+            .and_then(|session| session.get("lifecycleState"))
+            .and_then(Value::as_str);
         let snapshot = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
             &db,
             &project_id,
@@ -808,7 +813,7 @@ fn settle_held_on_closed(state: &AppState) {
         );
         let resolved = is_resolved_coordinator_thread(&db, &project_id, &session_id);
         let waiting = !resolved
-            && lifecycle.as_deref().is_some_and(|state| state != "running")
+            && lifecycle.is_some_and(|state| state != "running")
             && snapshot
                 .queue
                 .iter()
@@ -821,7 +826,15 @@ fn settle_held_on_closed(state: &AppState) {
                     .remove(&(project_id.clone(), session_id.clone()));
             }
             publisher.publish_marker(&project_id, &session_id, HELD_ON_CLOSED_SESSION_KEY, None);
-        } else if due {
+        } else if due
+            // This runs every second, and a write that finds the mark there still makes every
+            // other writer wait for its turn.
+            && !session.is_some_and(|session| {
+                session["runtimeSettings"]
+                    .get(HELD_ON_CLOSED_SESSION_KEY)
+                    .is_some()
+            })
+        {
             publisher.publish_marker(
                 &project_id,
                 &session_id,
@@ -948,6 +961,8 @@ pub(crate) async fn retire_instead_of_retry(
     params.insert("projectId".to_string(), json!(project_id));
     params.insert("sessionId".to_string(), json!(session_id));
     params.insert("promptId".to_string(), json!(prompt_id));
+    // The agent has it: queued suggestions are not brought back (suggestion_queue.rs).
+    params.insert("delivered".to_string(), json!(true));
     let _ = crate::session_chat_queue::handle_session_chat_queue_endpoint(
         &state.paths,
         state.metadata.server_id.as_str(),
@@ -1146,6 +1161,13 @@ mod tests {
             action_ids(SendFailureNext::StartFresh),
             ["startFreshSend", "switchToTerminal"]
         );
+    }
+
+    #[test]
+    fn a_message_the_agent_never_recorded_always_offers_retry() {
+        let lost = crate::session_chat_native_watch::NOT_RECORDED;
+        assert!(offers_retry(false, lost) && offers_retry(true, lost));
+        assert!(!offers_retry(false, "The agent is not running."));
     }
 
     #[test]

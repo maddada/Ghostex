@@ -191,7 +191,10 @@ impl StallWatch {
             *self = Self::new(now);
         }
         self.run = Some(run);
-        if crate::network_status::session_offline(session) || super::task_wait::active(session) {
+        if crate::network_status::session_offline(session)
+            || super::task_wait::active(session)
+            || crate::owner_asks::waits_for_user(session)
+        {
             self.hold(now);
             return None;
         }

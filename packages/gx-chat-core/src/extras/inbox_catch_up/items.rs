@@ -25,7 +25,8 @@
 
 use serde_json::{json, Value};
 
-use crate::extras::{row_snooze, work_cards, work_source};
+use crate::extras::{inbox_menu, row_snooze, work_cards, work_source};
+use crate::questions::approval_text::plain_visible;
 use crate::questions::model::{InteractivePrompt, TerminalNotice};
 use crate::questions::model_switch::is_model_switch;
 use crate::state::{ChatContext, ChatState};
@@ -39,12 +40,39 @@ pub const REPLY: &str = "inboxReply";
 /// The most of an approval's command or an item's details a row carries.
 const MAX_CHARS: usize = 4_000;
 
+/// What an approval allows, and the line under it that says what is not shown: `left_out`, what the
+/// computer cut already, and what is cut here.
+fn cut_saying_so(words: &str, left_out: &str) -> (String, String) {
+    let more = words.trim().chars().count().saturating_sub(MAX_CHARS);
+    let here = match more {
+        0 => String::new(),
+        1 => "1 more character isn't shown here. Open the chat to see all of it.".to_string(),
+        more => {
+            format!("{more} more characters aren't shown here. Open the chat to see all of it.")
+        }
+    };
+    let said = [here.as_str(), left_out]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (cut(words), said)
+}
+
+/// The most of a finished item's own words: they show whole on its card, so only a runaway text is
+/// cut (an older one can have more than gxserver takes now).
+const MAX_NOTE_CHARS: usize = 20_000;
+
 fn cut(words: &str) -> String {
+    cut_at(words, MAX_CHARS)
+}
+
+fn cut_at(words: &str, most: usize) -> String {
     let words = words.trim();
-    if words.chars().count() <= MAX_CHARS {
+    if words.chars().count() <= most {
         return words.to_string();
     }
-    let mut out: String = words.chars().take(MAX_CHARS).collect();
+    let mut out: String = words.chars().take(most).collect();
     out.push('\u{2026}');
     out
 }
@@ -61,7 +89,12 @@ fn page_of(row: &Value) -> Value {
 /// The words under a row's title, as Markdown: its details when they say more than `detail` has
 /// (`work_cards::details_fields`), or why a line of work is stuck.
 fn body_of(row: &Value) -> String {
-    if row["details"] == true || row["note"] == true {
+    if row["note"] == true {
+        // One text here, so what joined a suggestion's card is in it.
+        let words = row["wholeBody"].as_str().unwrap_or(text(row, "body"));
+        return cut_at(words, MAX_NOTE_CHARS);
+    }
+    if row["details"] == true {
         return cut(text(row, "body"));
     }
     if !text(row, "preview").trim().is_empty() {
@@ -102,6 +135,13 @@ fn page_holds(state: &ChatState, row: &Value) -> bool {
         })
 }
 
+/// Whether an agent has stopped until the row is answered (CDXC:Inbox 2026-12-24 above).
+pub(super) fn is_urgent(state: &ChatState, row: &Value) -> bool {
+    matches!(text(row, "kind"), "approval" | "blocked" | "threadWait")
+        || row["holds"] == true
+        || page_holds(state, row)
+}
+
 fn reply_of(id: &str, name: &str) -> Value {
     json!({ "name": name, "command": { "type": REPLY, "id": id } })
 }
@@ -118,12 +158,17 @@ fn dismiss_of(row: &Value) -> Value {
 }
 
 /// The row's own ⋯ (`menu`) for a list outside the chat, where there is always a way into it: a row
-/// without Show in chat gets it here, at its place.
+/// without Show in chat gets it here, at its place. For agents stays out: a client that knows it adds
+/// the row itself from the item's `forAgents`, and a phone from before it would draw a row that does
+/// nothing, as it would "Dismiss and say why…", which the chat's own Inbox has.
 fn menu_of(row: &Value) -> Value {
     let Some(rows) = row["menu"].as_array() else {
         return Value::Null;
     };
     let mut rows = rows.clone();
+    rows.retain(|entry| {
+        entry["action"] != inbox_menu::FOR_AGENTS && entry["action"] != inbox_menu::DISMISS_WHY
+    });
     if !rows.iter().any(|entry| entry["action"] == "showInChat") {
         let elsewhere = "Use elsewhere";
         let headed = rows.iter().any(|entry| entry["heading"] == true);
@@ -132,11 +177,47 @@ fn menu_of(row: &Value) -> Value {
         }
         let at = rows
             .iter()
-            .position(|entry| entry["action"] == "copyReference")
+            .position(|entry| entry["action"] == "copyReference" || entry["action"] == "shareLink")
             .unwrap_or(rows.len());
         rows.insert(at, json!({ "action": "openChat", "label": "Show in chat" }));
     }
     Value::Array(rows)
+}
+
+/// [`menu_of`] without the rows of its page's own menu (`page_menu.rs`).
+///
+/// CDXC:Inbox 2026-12-26 WHY:
+/// A phone from before 2026-12-26 draws every row of `menu` it is given: it shows a line as an empty heading, and Share link or More as rows that only open the item. So the whole menu of an item about a page goes in `pageRows`, which such a phone does not read.
+fn plain_menu(row: &Value) -> Value {
+    let Value::Array(rows) = menu_of(row) else {
+        return Value::Null;
+    };
+    let own = |entry: &Value| {
+        entry["separator"] != true
+            && (entry["action"] == "copyReference"
+                || crate::extras::page_menu::PageAction::named(
+                    text(entry, "action"),
+                    &row["pageMenu"],
+                )
+                .is_none())
+    };
+    let rows: Vec<Value> = rows.into_iter().filter(|entry| own(entry)).collect();
+    let filled = |at: usize| {
+        rows[at]["heading"] != true || rows.get(at + 1).is_some_and(|next| next["heading"] != true)
+    };
+    (0..rows.len())
+        .filter(|at| filled(*at))
+        .map(|at| rows[at].clone())
+        .collect()
+}
+
+/// The whole menu of an item about a page, `null` for any other.
+fn page_rows(row: &Value) -> Value {
+    if row["pageMenu"].is_object() {
+        menu_of(row)
+    } else {
+        Value::Null
+    }
 }
 
 /// What Copy reference copies: the item as a link named by its title.
@@ -158,7 +239,10 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     let is_approval = approval.is_object()
         || text(row, "kind") == "approval"
         || text(row, "waitKind") == "approval";
-    let kind = if is_approval {
+    let secret = secret_of(state, row);
+    let kind = if secret.is_object() {
+        "secret"
+    } else if is_approval {
         "approval"
     } else if page.is_object() {
         "page"
@@ -180,24 +264,32 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
             text(value, code)
         };
         let path = text(value, "path");
+        let (code, more) = cut_saying_so(
+            if words.trim().is_empty() { path } else { words },
+            text(value, cut_field),
+        );
         json!({
-            "code": cut(if words.trim().is_empty() { path } else { words }),
+            "code": code,
             "path": if words.trim().is_empty() { "" } else { path },
-            "more": text(value, cut_field),
+            "more": more,
             "why": text(&value[if display == "codeDisplay" { "reason" } else { "note" }], "text"),
         })
     };
-    let allows = if approval.is_object() {
+    let mut allows = if approval.is_object() {
         allows(approval, "code", "codeDisplay", "codeCut")
     } else if is_approval {
         allows(row, "command", "commandDisplay", "commandCut")
     } else {
         Value::Null
     };
-    let urgent = is_approval
-        || matches!(kind, "wait" | "blocked")
-        || row["holds"] == true
-        || page_holds(state, row);
+    let held = [&row["autopilot"], &approval["autopilot"]]
+        .into_iter()
+        .find_map(|line| line["held"].as_str());
+    if let (Some(held), true) = (held, allows.is_object()) {
+        allows["why"] = json!(held);
+    }
+    let urgent = is_approval || is_urgent(state, row);
+    let (asked, rest) = title_and_rest(text(row, "title"));
     // One ticked in a menu: its choices, sent together through its Reply.
     let choices = if row["multiple"] == true {
         row["buttons"]
@@ -219,16 +311,27 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "id": text(row, "key"),
         "kind": kind,
         "finished": false,
-        "title": if approval.is_object() { approval["title"].clone() } else { row["title"].clone() },
+        "title": if approval.is_object() { text(approval, "title") } else { asked },
+        // What a notice asks in a few words, for its row; `title` heads its card (`notice_rows`).
+        "notice": row["notice"]["title"],
         "from": why::from(state, row, text(approval, "threadTitle"), if only_done { why::Item::ToDo } else { why::Item::Ask }),
         "at": row["since"],
         "unread": row["unread"] == true,
         "reminder": row["reminder"] == true,
-        "detail": if is_approval { String::new() } else { cut(text(row, "preview")) },
+        "detail": if secret.is_object() {
+            // Whole: the reader needs all of it to know what to give, and to whom.
+            text(&secret, "reason").to_string()
+        } else if is_approval {
+            String::new()
+        } else if text(row, "preview").trim().is_empty() {
+            cut(rest)
+        } else {
+            cut(text(row, "preview"))
+        },
         "allows": allows,
         "busy": row["busy"] == true || approval["busy"] == true,
         "page": page,
-        "answers": found.list,
+        "answers": if is_approval { answers::with_roles(found.list) } else { found.list },
         "multiple": row["multiple"] == true,
         "choices": choices,
         "urgent": urgent,
@@ -238,14 +341,67 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "why": why::asked(state, row),
         "snooze": row_snooze::choices(row),
         "dismiss": dismiss_of(row),
+        "link": link_of(row),
+        // The rows folded into it, which Dismiss all takes away with it.
+        "copyIds": row["duplicates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|copy| text(copy, "key"))
+            .collect::<Vec<_>>(),
         "markAnswered": row["markAnswered"],
-        "menu": menu_of(row),
         "reference": reference_of(row),
-        "reply": if row["reply"].is_object() {
+        "pageMenu": row["pageMenu"],
+        // A secret is answered and written back about straight to its session's gxserver
+        // (`answerSecretRequest`), with nothing of it passing through the Inbox's own answers.
+        "reply": if row["reply"].is_object() && !secret.is_object() {
             reply_of(text(row, "key"), text(&row["reply"], "name"))
         } else {
             Value::Null
         },
+        "menu": if secret.is_object() {
+            without_reply(plain_menu(row))
+        } else {
+            plain_menu(row)
+        },
+        "pageRows": if secret.is_object() { Value::Null } else { page_rows(row) },
+        "secret": secret,
+    })
+}
+
+/// Its Reply is under the item itself: a client from before secret requests would open a box here
+/// whose words go nowhere.
+fn without_reply(mut menu: Value) -> Value {
+    if let Some(rows) = menu.as_array_mut() {
+        rows.retain(|row| row["action"] != "reply");
+    }
+    menu
+}
+
+/// What a client draws and answers a secret request with, `null` for any other row.
+fn secret_of(state: &ChatState, row: &Value) -> Value {
+    let id = text(row, "requestId");
+    if text(row, "kind") != "secret" || id.is_empty() {
+        return Value::Null;
+    }
+    let Some(card) = crate::extras::secret_requests::card_of(state, id) else {
+        return Value::Null;
+    };
+    let keeps = card["keepMenu"].as_array().into_iter().flatten();
+    json!({
+        "requestId": id,
+        // It is a thread's, shown in its coordinator's chat.
+        "forwarded": card["fromThread"].is_object(),
+        "reason": card["reason"],
+        "placeholder": card["placeholder"],
+        "note": card["note"],
+        "keepLabel": card["keepLabel"],
+        "keeps": keeps
+            .map(|keep| json!({ "value": keep["command"]["keep"], "label": keep["label"], "note": keep["note"] }))
+            .collect::<Vec<_>>(),
+        "canReply": card["reply"].is_object(),
+        "replied": card["replied"],
+        "refuseKeys": card["reply"]["refuseKeys"],
     })
 }
 
@@ -286,7 +442,11 @@ pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> 
         command["picks"] = json!(picks);
         return Some(command);
     }
-    let reply = &row["reply"];
+    let reply = if row["reply"].is_object() {
+        &row["reply"]
+    } else {
+        &row["suggestion"]["reply"]
+    };
     if reply["send"].is_object() {
         let mut command = reply["send"].clone();
         command["text"] = json!(words);
@@ -339,6 +499,14 @@ fn open_prompt(state: &ChatState) -> Option<(String, InteractivePrompt)> {
     Some((id, prompt))
 }
 
+/// A row's title is one line: what a longer question says after it (an app's card has the call
+/// there) stands under it.
+fn title_and_rest(whole: &str) -> (&str, &str) {
+    let whole = whole.trim();
+    let (title, rest) = whole.split_once('\n').unwrap_or((whole, ""));
+    (title.trim_end(), rest.trim())
+}
+
 fn card_title(prompt: &InteractivePrompt) -> Option<String> {
     let first = prompt.questions().first()?;
     Some(match first.question.trim() {
@@ -365,7 +533,7 @@ fn one_question(prompt: &InteractivePrompt) -> Option<&crate::questions::model::
 
 /// A question card the agent is waiting on, which takes the chat box's place and so is no row of
 /// the dock. One question to pick an answer for is answered from the list; any other in its chat.
-fn question_card(state: &ChatState) -> Option<Value> {
+fn question_card(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let Some((id, prompt)) = open_prompt(state) else {
         // Claude's own menu after a safety check, in a terminal chat.
         return TerminalNotice::parse(state.session.terminal_notice.as_ref())
@@ -376,6 +544,7 @@ fn question_card(state: &ChatState) -> Option<Value> {
             });
     };
     let title = card_title(&prompt)?;
+    let (title, rest) = title_and_rest(&title);
     let only = one_question(&prompt);
     let answers = only.map_or(Value::Null, |question| {
         answers::numbered(question.options.iter().enumerate().map(|(index, option)| {
@@ -390,17 +559,55 @@ fn question_card(state: &ChatState) -> Option<Value> {
             })
         }))
     });
+    if let Some(question) = only.filter(|_| prompt.is_permission_card()) {
+        return Some(permission_card(state, context, &id, question, answers));
+    }
     let words = only.is_some_and(|question| question.allow_custom != Some(false));
     let detail = match prompt.questions().len() {
-        0 | 1 => String::new(),
+        0 | 1 => cut(rest),
         count => format!("{count} questions"),
     };
     let reply = if words {
-        reply_of(&id, &work_cards::reply_name(&title))
+        reply_of(&id, &work_cards::reply_name(title))
     } else {
         Value::Null
     };
-    Some(card(state, &id, &title, &detail, answers, reply))
+    Some(card(state, &id, title, &detail, answers, reply))
+}
+
+/// A permission card, which is an approval like any other in the Inbox (CDXC:SessionStatus 2026-12-26
+/// in server/src/session_approval.rs): a short title, and on its own card what the agent sends.
+fn permission_card(
+    state: &ChatState,
+    context: &ChatContext,
+    id: &str,
+    question: &crate::questions::model::Question,
+    answers: Value,
+) -> Value {
+    let (asked, sends) = title_and_rest(&question.question);
+    let title = question.permission_title();
+    let held = crate::extras::autopilot_card::line(state, context);
+    let mut item = card(
+        state,
+        id,
+        &plain_visible(title.unwrap_or(asked)),
+        "",
+        answers::with_roles(answers),
+        Value::Null,
+    );
+    item["kind"] = json!("approval");
+    item["from"] = json!("");
+    // Its row, as every notice's (extras/notice_rows.rs).
+    item["notice"] = item["title"].clone();
+    let (code, more) = cut_saying_so(&plain_visible(sends), "");
+    item["allows"] = json!({
+        "code": code,
+        // The whole sentence, over what it sends.
+        "path": title.map(|_| plain_visible(asked)).unwrap_or_default(),
+        "more": more,
+        "why": held.as_ref().map_or("", |line| text(line, "held")),
+    });
+    item
 }
 
 fn card(
@@ -431,10 +638,20 @@ fn card(
         "body": "",
         "command": "",
         "why": why::asked(state, &json!({})),
-        "snooze": Value::Null,
+        "snooze": row_snooze::card_choices(id),
         "dismiss": Value::Null,
         "reply": reply,
     })
+}
+
+/// A row's link that is no Live page (those open as themselves), for the bar's Open.
+fn link_of(row: &Value) -> Value {
+    let action = &row["statusAction"];
+    let url = text(action, "url");
+    if url.is_empty() || action["page"] == true || row["suggestion"].is_object() {
+        return Value::Null;
+    }
+    json!({ "label": action["label"], "url": url })
 }
 
 fn finished(state: &ChatState, row: &Value) -> Value {
@@ -451,10 +668,15 @@ fn finished(state: &ChatState, row: &Value) -> Value {
         "unread": true,
         "page": page_of(row),
         "read": row["seen"],
+        "link": link_of(row),
         "body": body_of(row),
+        // Links and numbers, which its card shows when the ⋯ menu's For agents is picked.
+        "forAgents": cut(text(row, "detailsBody")),
         "why": why::asked(state, row),
         "snooze": row_snooze::choices(row),
-        "menu": menu_of(row),
+        "menu": plain_menu(row),
+        "pageRows": page_rows(row),
+        "pageMenu": row["pageMenu"],
         "reference": reference_of(row),
         "reply": if row["reply"].is_object() {
             reply_of(id, text(&row["reply"], "name"))
@@ -478,22 +700,91 @@ fn finished(state: &ChatState, row: &Value) -> Value {
     out
 }
 
-/// `{pings, finished, snoozed}` of this chat, or `None` when it has none of them.
+/// A suggestion: Queue it or Dismiss, and Reply, as its card in the chat has them. One from a gxserver
+/// that takes no answer to it has only its Seen.
+fn suggestion(state: &ChatState, row: &Value) -> Value {
+    let id = status_id(row);
+    let own = &row["suggestion"];
+    let answers = if own.is_object() {
+        json!([
+            {
+                "label": own["doIt"]["label"],
+                "command": own["doIt"]["command"],
+                "tone": "primary",
+                "queues": own["doIt"]["queues"],
+            },
+            { "label": own["notNow"]["label"], "command": own["notNow"]["command"] },
+        ])
+    } else {
+        json!([{ "label": "Seen", "command": row["seen"], "tone": "primary" }])
+    };
+    json!({
+        "id": id,
+        "kind": "suggestion",
+        "suggestionType": row["suggestionType"],
+        // "3 times +1", when other agents came across it too.
+        "count": row["count"],
+        "finished": false,
+        "title": row["title"],
+        "from": why::from(state, row, "", why::Item::Suggestion),
+        "at": row["at"],
+        "unread": true,
+        "page": page_of(row),
+        "answers": answers,
+        "read": row["seen"],
+        "body": body_of(row),
+        "why": why::asked(state, row),
+        "snooze": row_snooze::choices(row),
+        "menu": plain_menu(row),
+        "pageRows": page_rows(row),
+        "pageMenu": row["pageMenu"],
+        "reference": reference_of(row),
+        "reply": if own["reply"].is_object() {
+            reply_of(id, text(&own["reply"], "name"))
+        } else {
+            Value::Null
+        },
+    })
+}
+
+/// `{pings, finished, snoozed, suggestions}` of this chat, or `None` when it has none of them.
+/// `suggestions` came later: a client that does not know the field leaves them out, as before.
 pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let dock = super::super::work_cards::dock(state, context);
     let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let dock_rows = rows(&dock["rows"]);
-    let pings: Vec<Value> = question_card(state)
+    // The question card is no row of the dock, so its snooze is read here.
+    let card = question_card(state, context);
+    let card_snoozed = (card.as_ref()).and_then(|card| {
+        let (back, unsnooze) =
+            row_snooze::card_snoozed(state, text(card, "id"), context.now_millis())?;
+        Some(json!({
+            "id": card["id"],
+            "title": card["title"],
+            "back": work_cards::back_in(back, context.now_millis()),
+            "unsnooze": unsnooze,
+        }))
+    });
+    let pings: Vec<Value> = card
+        .filter(|_| card_snoozed.is_none())
         .into_iter()
         .chain(
             ask_rows(&dock_rows)
                 .into_iter()
+                // gxserver lists it itself, once, with what the owner's answer needs
+                // (server/src/inbox_list/approvals.rs).
+                .filter(|row| text(row, "kind") != crate::extras::owner_asks::KIND)
                 .map(|row| ping(state, context, row)),
         )
         .collect();
     let done: Vec<Value> = caught_up_statuses(&rows(&dock["statuses"]["rows"]))
         .iter()
         .map(|row| finished(state, row))
+        .collect();
+    let suggestions: Vec<Value> = rows(&dock["statuses"]["rows"])
+        .iter()
+        .filter(|row| super::is_suggestion(row))
+        .map(|row| suggestion(state, row))
         .collect();
     let snoozed: Vec<Value> = rows(&dock["snoozed"])
         .iter()
@@ -506,9 +797,33 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
                 "unsnooze": row["unsnooze"],
             })
         })
+        .chain(card_snoozed)
         .collect();
-    if pings.is_empty() && done.is_empty() && snoozed.is_empty() {
+    if [&pings, &done, &snoozed, &suggestions]
+        .iter()
+        .all(|rows| rows.is_empty())
+    {
         return None;
     }
-    Some(json!({ "pings": pings, "finished": done, "snoozed": snoozed }))
+    Some(json!({
+        "pings": pings,
+        "finished": done,
+        "snoozed": snoozed,
+        "suggestions": suggestions,
+    }))
+}
+
+/// The command that makes the done item `id` open again ([`super::looking`]).
+pub fn restores(state: &ChatState, context: &ChatContext, id: &str) -> Option<Value> {
+    if let Some((_, unsnooze)) = row_snooze::card_snoozed(state, id, context.now_millis()) {
+        return Some(unsnooze);
+    }
+    let dock = super::super::work_cards::dock(state, context);
+    let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    super::Past {
+        recent: &rows(&dock["recent"]),
+        snoozed: &rows(&dock["snoozed"]),
+        queued: &crate::extras::suggestion_queue::rows(state),
+    }
+    .way_back(id)
 }

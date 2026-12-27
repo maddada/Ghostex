@@ -134,8 +134,12 @@ fn has_optimistic_send(state: &crate::state::ChatState) -> bool {
         .leaving
         .as_ref()
         .and_then(|leaving| leaving.pending_id.as_deref());
+    // Nor is the message a chat takes along into a worktree: no agent has it yet.
+    let moving = state.menus.draft_worktree.moving_echo();
     state.pending.sends.iter().any(|entry| {
         entry.queued_prompt_id.is_none()
+            && !super::unrecorded::is_marked(entry)
+            && moving != Some(entry.id.as_str())
             && leaving != Some(entry.id.as_str())
             && !state.composer.unsend.holds_echo(&entry.id)
             && !super::sends::native_antigravity_follow_up(state, entry)
@@ -149,10 +153,14 @@ fn has_optimistic_send(state: &crate::state::ChatState) -> bool {
 ///
 /// CDXC:SessionChat 2026-11-09 WHY: gxserver's `agentGone` means no agent process runs in the session, so the server's working flag is stale (nothing ever reports the turn's end) and only a send the user just made counts. Without this the card kept naming the killed call and the composer kept Stop after Quiet had let its words go; subagents run inside the agent, so a roster still saying "working" is stale too.
 pub fn working_signal(state: &crate::state::ChatState) -> bool {
+    has_optimistic_send(state) || agent_reports_work(state)
+}
+
+/// [`working_signal`] without the sends of this chat that the transcript does not show yet.
+pub fn agent_reports_work(state: &crate::state::ChatState) -> bool {
     let session = &state.session;
-    let optimistic = has_optimistic_send(state);
     if session.agent_gone {
-        return optimistic;
+        return false;
     }
     let compacting = session
         .terminal_activity
@@ -160,8 +168,7 @@ pub fn working_signal(state: &crate::state::ChatState) -> bool {
         .and_then(|activity| activity.get("kind"))
         .and_then(|kind| kind.as_str())
         == Some("compacting");
-    optimistic
-        || compacting
+    compacting
         || session.server_working
         || matches!(session.server_status, ChatStatus::Working)
         || session.external_working

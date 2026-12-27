@@ -154,8 +154,12 @@ pub(crate) fn handle_publish_visual_page_http(
     // Here, not in `publish_page`: forward.rs also calls that to copy a thread's page to its
     // coordinator, which is not another page. Only the `ghostex` CLI calls this route.
     crate::telemetry::feature_used("live_page", "published", Some("cli"));
+    if session_ref.is_some() {
+        crate::achievements::note(state, "show-me");
+    }
+    super::picture_maker::published(&state.paths, &id);
     let mut payload = json!({
-        "id": id,
+        "id": &id,
         "title": title,
         "path": format!("{VISUAL_PAGE_ROUTE_PREFIX}{id}"),
     });
@@ -178,6 +182,15 @@ pub(crate) fn handle_publish_visual_page_http(
         payload["assignedTags"] = json!(outcome.assigned_tags);
         // Every tag the page asks now, the author's own included, for the block `show` prints.
         payload["questionTags"] = json!(outcome.question_tags);
+    }
+    if let Some(html) = super::store::read_page(&state.paths.root_dir, &id) {
+        let numbers = super::source::section_numbers_json(&String::from_utf8_lossy(&html));
+        if numbers
+            .as_array()
+            .is_some_and(|numbers| !numbers.is_empty())
+        {
+            payload["numbers"] = numbers;
+        }
     }
     if !outcome.retired.is_empty() {
         payload["retired"] = Value::Array(outcome.retired);
@@ -392,6 +405,10 @@ fn publish_page_detailed(
             return Err(PublishError::Refused(refusal));
         }
     }
+    let final_html = super::section_numbers::number_sections(
+        &final_html,
+        replaced_html(state, publisher.as_ref(), source, replaces).as_deref(),
+    );
     let id = write_page(
         &state.paths.root_dir,
         title,
@@ -660,6 +677,43 @@ fn publish_page_detailed(
         retire_not_found,
         retire_forbidden,
     })
+}
+
+/// The page a new one takes the place of, whose section numbers it keeps: the one the agent names
+/// with `--replaces`, else the newest its chat has from the same file.
+fn replaced_html(
+    state: &AppState,
+    publisher: Option<&(String, String)>,
+    source: Option<&std::path::Path>,
+    replaces: &[String],
+) -> Option<String> {
+    let root = &state.paths.root_dir;
+    let read = |id: &str| {
+        super::store::read_page(root, id).and_then(|bytes| String::from_utf8(bytes).ok())
+    };
+    let named = replaces.iter().find_map(|text| {
+        super::retire::page_id_of(text)
+            .and_then(|id| read(&id))
+            .or_else(|| {
+                from_file(state, publisher, std::path::Path::new(text)).and_then(|id| read(&id))
+            })
+    });
+    named.or_else(|| read(&from_file(state, publisher, source?)?))
+}
+
+/// The newest page `publisher` published from `file`.
+fn from_file(
+    state: &AppState,
+    publisher: Option<&(String, String)>,
+    file: &std::path::Path,
+) -> Option<String> {
+    let (project_id, session_id) = publisher?;
+    let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+    let root = &state.paths.root_dir;
+    crate::session_chat_open_questions::read_published_page_ids(&db, project_id, session_id)
+        .into_iter()
+        .rev()
+        .find(|id| same_source_file(Some(file), page_source_path(root, id).as_deref()))
 }
 
 /// Replaces placeholder tags (`tag="auto"`, `tag="Q?"`, `tag=""`) on `<gx-question>` elements and,
@@ -1161,6 +1215,27 @@ pub(crate) fn published_page_metadata(
         PublishedPageSummaryRead::Found(summary) => Some(summary),
         PublishedPageSummaryRead::NotApplicable | PublishedPageSummaryRead::ReadFailed => None,
     }
+}
+
+/// Whether `id` is a page a session other than `chat` published here that is neither taken back nor
+/// answered (a thread's page its coordinator lists).
+pub(crate) fn another_sessions_page_waits(
+    gxserver_state_dir: &std::path::Path,
+    id: &str,
+    chat: (&str, &str),
+) -> bool {
+    let publisher = super::store::read_record_shared(gxserver_state_dir, id).and_then(|record| {
+        let session_ref = record.get("sessionRef")?.as_str()?;
+        Some(crate::agent_hooks::probing::parse_global_session_ref(
+            session_ref,
+        ))
+    });
+    let Some((Some(project_id), Some(session_id))) = publisher else {
+        return false;
+    };
+    (project_id.as_str(), session_id.as_str()) != chat
+        && published_page_metadata(gxserver_state_dir, id, &project_id, &session_id)
+            .is_some_and(|page| !page.retired && !page.answered)
 }
 
 /// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or

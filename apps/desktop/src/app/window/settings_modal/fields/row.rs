@@ -22,6 +22,14 @@ pub(crate) const ROW_MIN_HEIGHT: f32 = 52.0;
 pub(crate) const ROW_PADDING_X: f32 = 20.0;
 pub(crate) const ROW_PADDING_Y: f32 = 10.0;
 pub(crate) const ROW_GAP: f32 = 24.0;
+/// The least gap between a [`setting_row`]'s label and a control so wide that they meet.
+const CONTROL_GAP: f32 = 8.0;
+/// The least room the label of a [`setting_row`] keeps beside its control (a short label only what
+/// it needs); with less, the control takes a line of its own.
+const LABEL_ROOM: f32 = 120.0;
+/// The same for the text of a [`settings_list_item`], whose detail stays on one line, and of a
+/// section's heading.
+const LIST_ITEM_TEXT_ROOM: f32 = 150.0;
 /// `--settings-control-height`.
 pub(crate) const CONTROL_HEIGHT: f32 = 32.0;
 /// `--settings-select-width`.
@@ -217,6 +225,10 @@ pub(crate) fn settings_icon(path: &'static str, size: f32, color: gpui::Rgba) ->
     modal_icon(path, size, color)
 }
 
+/// The most lines a setting's explanation runs in its tooltip: it is written help shown nowhere
+/// else, and the longest take twelve.
+const HELP_MAX_LINES: usize = 16;
+
 /// Settings' tooltip: the app's plain tooltip bubble (`titlebar_tooltip`, CDXC:Tooltips 2026-10-29
 /// DECISION in helpers/titlebar/tooltips_and_popup_geometry.rs), replacing the near-black React
 /// `TooltipContent` port. `center` centres its text, `max_width` caps its width, and the
@@ -230,6 +242,7 @@ fn settings_tooltip_bubble(
     cx: &mut gpui::App,
 ) -> gpui::AnyView {
     crate::app::screenshot_mode::tooltip(text)
+        .max_lines(HELP_MAX_LINES)
         .when_some(max_width, |this, width| this.max_w(px(width)))
         .when(center, |this| this.text_center())
         .when_some(placement, |this, (placement, offset)| match placement {
@@ -419,6 +432,78 @@ pub(crate) fn description_info_button(
     )
 }
 
+/// The widest [`info_button`]'s text gets.
+const INFO_WIDTH: f32 = 380.0;
+
+/// An info icon that always shows, for something the reader is meant to find: `lines` open one below
+/// the other while the pointer is on it, or while Tab has brought the focus to it. They open below
+/// it: beside it, a narrow window pushes them over the name they explain.
+pub(crate) fn info_button(
+    p: &SettingsPalette,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    lines: Vec<SharedString>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> AnyElement {
+    let id = id.into();
+    let lines: Vec<SharedString> = lines.into_iter().map(tr_text).collect();
+    let focus = window
+        .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true))
+        .read(cx)
+        .clone();
+    let shown = focus.is_focused(window) && window.last_input_was_keyboard();
+    let ring = ui_focus_ring_inset(p.ring);
+    let button = div()
+        .id(id)
+        .track_focus(&focus)
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .aria_description(lines.join(" "))
+        .flex_shrink_0()
+        .size(px(18.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .opacity(0.75)
+        .hover(|this| this.opacity(1.0))
+        .focus_visible(move |this| this.opacity(1.0).shadow(ring))
+        .child(settings_icon(icon::INFO_CIRCLE, 15.0, p.muted));
+    let bubble = move |window: &mut Window, cx: &mut gpui::App| {
+        let lines = lines.clone();
+        gpui_component::tooltip::Tooltip::element(move |_, _| {
+            v_flex().gap(px(6.0)).children(lines.iter().cloned())
+        })
+        .max_w(px(INFO_WIDTH))
+        .my(px(6.0))
+        .build(window, cx)
+    };
+    let tip = shown.then(|| bubble(window, cx));
+    // Its press does nothing: see `placed_tooltip`'s decision.
+    let button = button.managed_tooltip_staying_on_press(
+        ManagedTooltipPlacement::Below,
+        Some(TOOLTIP_DELAY),
+        None,
+        bubble,
+    );
+    div()
+        .flex_shrink_0()
+        .flex()
+        .child(button)
+        .children(tip.map(|tip| {
+            gpui::deferred(
+                gpui::anchored()
+                    .anchor(gpui::Anchor::TopCenter)
+                    .offset(gpui::point(px(-9.0), px(18.0)))
+                    .snap_to_window_with_margin(px(8.0))
+                    .child(tip),
+            )
+            .with_priority(2)
+        }))
+        .into_any_element()
+}
+
 /// CDXC:Settings 2026-09-09 DECISION:
 /// User: rows show no subtitle text. The description (and any subtitle) lives only in the tooltip behind the hover-revealed info icon next to the label.
 /// The small outlined label beside a title ("Beta", "Not recommended"): a Settings row's badge,
@@ -525,6 +610,8 @@ fn setting_row_bound(
         .gap(px(4.0))
         .min_w_0()
         .max_w_full()
+        // A readout goes under a label it leaves no room.
+        .when(spec.readout.is_some(), |line| line.flex_wrap())
         .child(
             div()
                 .min_w_0()
@@ -633,8 +720,16 @@ fn setting_row_bound(
             .text_color(hsla(p.muted))
             .child(SharedString::from(ghostex_i18n::tr(&hint).to_string()))
     });
+    // Under each other (`wide`) the room is a height, which the text has of itself.
+    // 24px: the info icon and its gap.
+    let label_room =
+        LABEL_ROOM.min(ghostex_i18n::tr(&spec.label).chars().count() as f32 * 8.0 + 24.0);
+    let room = |extra: f32| (!spec.wide).then_some(px(label_room + extra));
     let text = v_flex()
         .flex_1()
+        .when(spec.icon.is_none(), |text| {
+            text.when_some(room(0.0), |text, room| text.flex_basis(room))
+        })
         .min_w_0()
         .gap(px(4.0))
         .child(label_line)
@@ -642,6 +737,9 @@ fn setting_row_bound(
     let text = match spec.icon {
         Some(icon) => h_flex()
             .flex_1()
+            .when_some(room(ICON_TILE_SIZE + ICON_TILE_GAP), |text, room| {
+                text.flex_basis(room)
+            })
             .min_w_0()
             .items_center()
             .gap(px(ICON_TILE_GAP))
@@ -694,12 +792,15 @@ fn setting_row_bound(
     } else {
         row.items_center()
             .justify_between()
-            .gap(px(ROW_GAP))
+            .flex_wrap()
+            .gap_x(px(CONTROL_GAP))
+            .gap_y(px(8.0))
             .child(text)
             .child(
                 div()
                     .flex_shrink_0()
-                    .max_w(gpui::relative(0.6))
+                    .max_w_full()
+                    .ml_auto()
                     .min_w_0()
                     .flex()
                     .items_center()
@@ -847,11 +948,14 @@ pub(crate) fn settings_section_heading(
         .w_full()
         .items_end()
         .justify_between()
-        .gap(px(16.0))
+        .flex_wrap()
+        .gap_x(px(16.0))
+        .gap_y(px(8.0))
         .px(px(2.0))
         .child(
             v_flex()
                 .flex_1()
+                .flex_basis(px(LIST_ITEM_TEXT_ROOM))
                 .min_w_0()
                 .gap(px(4.0))
                 .when(!title.is_empty(), |heading| {
@@ -878,11 +982,17 @@ pub(crate) fn settings_section_heading(
         .children(actions.map(|actions| {
             h_flex()
                 .flex_shrink_0()
+                .max_w_full()
+                .ml_auto()
                 .items_center()
                 .gap(px(8.0))
                 .child(actions)
         }))
 }
+
+/// The status dot and the icon's box of a `SettingsListItem`.
+pub(crate) const LIST_ITEM_DOT: f32 = 6.0;
+pub(crate) const LIST_ITEM_ICON: f32 = 32.0;
 
 /// The status dot of a `SettingsListItem`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -893,7 +1003,8 @@ pub(crate) enum ListItemStatus {
 }
 
 /// `SettingsListItem`: a management row (agents, actions, open targets) on the setting rows'
-/// geometry: optional status dot and 32px icon, title and one-line detail, trailing controls.
+/// geometry: optional status dot and 32px icon, title and one-line detail, trailing controls,
+/// which take a line of their own when the text would get less than [`LIST_ITEM_TEXT_ROOM`].
 pub(crate) fn settings_list_item(
     p: &SettingsPalette,
     status: Option<ListItemStatus>,
@@ -950,64 +1061,78 @@ fn list_item(
     controls: Option<AnyElement>,
     wrap: bool,
 ) -> AnyElement {
+    let leading = status.map_or(0.0, |_| LIST_ITEM_DOT + ROW_GAP)
+        + icon.as_ref().map_or(0.0, |_| LIST_ITEM_ICON + ROW_GAP);
     h_flex()
         .w_full()
         .min_h(px(ROW_MIN_HEIGHT))
         .px(px(ROW_PADDING_X))
         .py(px(ROW_PADDING_Y))
-        .gap(px(ROW_GAP))
+        .flex_wrap()
+        .gap_x(px(ROW_GAP))
+        .gap_y(px(8.0))
         .items_center()
         .justify_between()
-        .children(status.map(|status| {
-            let color = match status {
-                ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
-                ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
-                ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
-            };
-            div()
-                .flex_shrink_0()
-                .size(px(6.0))
-                .rounded_full()
-                .bg(hsla(color))
-        }))
-        .children(icon.map(|icon| {
-            div()
-                .flex_shrink_0()
-                .size(px(32.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(hsla(p.muted))
-                .child(icon)
-        }))
+        // Together, so the text never leaves its icon when the controls go under them.
         .child(
-            v_flex()
+            h_flex()
                 .flex_1()
+                .flex_basis(px(LIST_ITEM_TEXT_ROOM + leading))
                 .min_w_0()
-                .gap(px(4.0))
-                .child(
+                .gap(px(ROW_GAP))
+                .items_center()
+                .children(status.map(|status| {
+                    let color = match status {
+                        ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
+                        ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
+                        ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
+                    };
                     div()
-                        .text_size(px(14.0))
-                        .line_height(px(18.9))
-                        .text_color(hsla(p.foreground))
-                        .child(title),
-                )
-                .children(detail.map(|detail| {
+                        .flex_shrink_0()
+                        .size(px(LIST_ITEM_DOT))
+                        .rounded_full()
+                        .bg(hsla(color))
+                }))
+                .children(icon.map(|icon| {
                     div()
-                        .min_w_0()
-                        .when(!wrap, |line| {
-                            line.overflow_hidden().whitespace_nowrap().text_ellipsis()
-                        })
-                        .text_size(px(13.0))
-                        .line_height(px(18.2))
+                        .flex_shrink_0()
+                        .size(px(LIST_ITEM_ICON))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .text_color(hsla(p.muted))
-                        .child(detail)
-                })),
+                        .child(icon)
+                }))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_size(px(14.0))
+                                .line_height(px(18.9))
+                                .text_color(hsla(p.foreground))
+                                .child(title),
+                        )
+                        .children(detail.map(|detail| {
+                            div()
+                                .min_w_0()
+                                .when(!wrap, |line| {
+                                    line.overflow_hidden().whitespace_nowrap().text_ellipsis()
+                                })
+                                .text_size(px(13.0))
+                                .line_height(px(18.2))
+                                .text_color(hsla(p.muted))
+                                .child(detail)
+                        })),
+                ),
         )
         .children(controls.map(|controls| {
             div()
                 .flex_shrink_0()
-                .max_w(gpui::relative(0.6))
+                .max_w_full()
+                .ml_auto()
                 .flex()
                 .items_center()
                 .justify_end()

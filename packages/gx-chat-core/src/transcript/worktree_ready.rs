@@ -1,13 +1,17 @@
-//! The "Worktree ready from main in 27 s" line at the top of a chat that started in a new
-//! worktree, which opens to the setup steps it took.
+//! The "Worktree ready from main in 27 s" line under the first message of a chat that started in a
+//! new worktree, which opens to the setup steps it took.
+//!
+//! CDXC:Worktrees 2026-12-26 DECISION:
+//! User (Q3001, "Under my message"): the line sits under the user's first message, between it and the
+//! agent's reply, so the message never moves when the line arrives. Supersedes its place above the
+//! message, at the top of the chat (2026-12-03).
 //!
 //! CDXC:Worktrees 2026-12-03 DECISION:
-//! User (Q5904, "One line stays"): once setup works, one line stays at the top of the new chat as a
-//! record of how long setup took, and clicking it shows the steps again. gxserver keeps the record
+//! User (Q5904, "One line stays"): once setup works, one line stays in the new chat as a record of how long setup took, and clicking it shows the steps again. gxserver keeps the record
 //! on the session (`runtimeSettings.worktreeSetup`, server/worktree_ops/draft_move_steps.rs
 //! `ready_record`) and hands it with the chat's fork family (`worktreeSetup` of
 //! `/api/sessionForkBranches`), read once per chat like the "Forked from" line
-//! (`forked_from.rs`). The line sits at the top, so it shows once the history's start is loaded;
+//! (`forked_from.rs`). The first message is the history's start, so the line shows once that is loaded;
 //! the renderers draw the `worktree-ready` system card (apps/desktop/src/app/native_chat/system_cards.rs).
 
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, ChatSource, CustomMessage};
@@ -16,8 +20,8 @@ use serde_json::{json, Value};
 
 use crate::state::{ChatRow, ChatState};
 
-/// The id prefix of the line's row.
-pub const WORKTREE_READY_ID_PREFIX: &str = "worktree-ready:";
+/// What the line's row adds to the id of the message it sits under.
+const WORKTREE_READY_ID_SUFFIX: &str = ":worktree-ready";
 
 /// The row's `customMessage.customType`, which carries the card the renderers draw.
 const WORKTREE_READY_CUSTOM_TYPE: &str = "ghostex-worktree-ready";
@@ -36,7 +40,7 @@ pub struct ReadyStep {
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeReady {
     pub label: String,
-    /// Epoch ms setup finished, the row's time.
+    /// Epoch ms setup finished.
     #[serde(default)]
     pub ready_at_ms: i64,
     #[serde(default)]
@@ -47,7 +51,7 @@ pub struct WorktreeReady {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorktreeReadyMark {
     pub ready: WorktreeReady,
-    /// No older history is left to load, so the top of what is shown is the chat's top.
+    /// No older history is left to load, so the first message shown is the chat's first.
     pub history_start: bool,
 }
 
@@ -66,8 +70,8 @@ pub fn parse_worktree_ready(result: &Value) -> Option<WorktreeReady> {
     (!ready.label.trim().is_empty()).then_some(ready)
 }
 
-/// `transcript` with the line on top, once the history's start is loaded. An empty transcript
-/// shows no line, so it never stands alone while the chat is still loading.
+/// `transcript` with the line under its first message of the user's, once the history's start is
+/// loaded. Without one there is no line yet, so it never stands alone or above the message.
 pub fn with_worktree_ready_row(
     transcript: Vec<ChatRow>,
     mark: Option<&WorktreeReadyMark>,
@@ -75,31 +79,40 @@ pub fn with_worktree_ready_row(
     let Some(mark) = mark.filter(|mark| mark.history_start) else {
         return transcript;
     };
-    if transcript.is_empty() {
+    let Some(first) = transcript
+        .iter()
+        .position(|message| crate::transcript::turns::opens_turn(message))
+    else {
         return transcript;
-    }
+    };
     let mut transcript = transcript;
-    transcript.insert(0, worktree_ready_row(&mark.ready));
+    let row = worktree_ready_row(&mark.ready, &transcript[first]);
+    transcript.insert(first + 1, row);
     transcript
 }
 
-fn worktree_ready_row(ready: &WorktreeReady) -> ChatRow {
+/// The line's row under `message`.
+///
+/// WHY: the rows are sorted after this by time, then place in the file, then id
+/// (`foreign::order_cmp`). So it takes all three from `message`, its id with an end added, and sorts
+/// right behind it also in a transcript without times or with whole seconds.
+fn worktree_ready_row(ready: &WorktreeReady, message: &ChatMessage) -> ChatRow {
     let steps: Vec<Value> = ready
         .steps
         .iter()
         .map(|step| json!({ "label": step.label, "seconds": step.seconds }))
         .collect();
     std::sync::Arc::new(ChatMessage {
-        id: format!("{WORKTREE_READY_ID_PREFIX}{}", ready.ready_at_ms),
+        id: format!("{}{WORKTREE_READY_ID_SUFFIX}", message.id),
         role: ChatRole::System,
         blocks: vec![ChatBlock::Text {
             text: ready.label.clone(),
         }],
         async_questions: None,
-        timestamp: (ready.ready_at_ms > 0).then_some(ready.ready_at_ms),
+        timestamp: message.timestamp,
         source: ChatSource::Transcript,
         turn_id: None,
-        byte_offset: None,
+        byte_offset: message.byte_offset,
         queued: false,
         deferred_work: None,
         startup_delivery: None,
@@ -120,7 +133,7 @@ fn worktree_ready_row(ready: &WorktreeReady) -> ChatRow {
 /// The line's row, which stands on its own rather than folding into a turn's work.
 pub fn is_worktree_ready_row(message: &ChatMessage) -> bool {
     message.role == ChatRole::System
-        && message.id.starts_with(WORKTREE_READY_ID_PREFIX)
+        && message.id.ends_with(WORKTREE_READY_ID_SUFFIX)
         && message
             .custom_message
             .as_ref()

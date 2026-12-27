@@ -7,13 +7,11 @@
 //! One collapsible for the controls a regular user never needs: the ports Easy Connect serves, the raw allowed client key list (Paired devices above is its friendly face), the bare pairing address for pasting by hand, the binary, the local gxserver endpoint, and the raw sidecar status for bug reports.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    FieldStates, RowCardTone, full_value_tooltip, row_card, settings_textarea, short_id,
-    short_path, short_version,
+    FieldStates, RowCardTone, RowSpec, editor_row, full_value_tooltip, row_card, settings_textarea,
+    short_id, short_path, short_version, with_row_card,
 };
 use super::RemoteTab;
 use super::model::*;
-use super::paired_devices::{remote_row, rows_frame};
-use super::remote_screen::remote_row_with_card;
 use super::style::*;
 use super::tailscale::copy_icon_button;
 use gpui::prelude::FluentBuilder as _;
@@ -135,35 +133,11 @@ fn ports_input(
     input
 }
 
-/// The main text of an Advanced row: a 14px title over an optional one-line detail.
-fn row_main(
-    t: &RemoteTokens,
-    title: &'static str,
-    detail_text: Option<&'static str>,
-) -> AnyElement {
-    v_flex()
-        .min_w_0()
-        .gap(px(3.0))
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .text_color(hsla(t.foreground))
-                .child(title),
-        )
-        .children(detail_text.map(|text| detail(t, text, false)))
-        .into_any_element()
-}
-
 /// `.settings-remote-row-value`: the right side, 13px muted, at most 60% wide.
 fn row_value(t: &RemoteTokens, mono: bool) -> gpui::Div {
     h_flex()
         .flex_shrink_0()
-        .max_w(gpui::relative(0.6))
+        .max_w(px(360.0))
         .min_w_0()
         .items_center()
         .gap(px(6.0))
@@ -173,30 +147,14 @@ fn row_value(t: &RemoteTokens, mono: bool) -> gpui::Div {
         .when(mono, |this| this.font_family(MODAL_MONO_FONT))
 }
 
-/// What the Advanced row opens to: the Relay picker, then the ports, keys, pairing address, binary,
-/// gxserver and raw status rows.
-pub(super) fn advanced_panel(
-    tab: &mut RemoteTab,
-    t: &RemoteTokens,
-    rpc: bool,
-    window: &mut Window,
-    cx: &mut Context<RemoteTab>,
-) -> AnyElement {
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(10.0))
-        .child(super::relay::relay_section(tab, t, rpc, window, cx))
-        .child(advanced_rows(tab, t, window, cx))
-        .into_any_element()
-}
-
-fn advanced_rows(
+/// The page's rows: the Relay picker, then the ports, keys, pairing address, binary, gxserver and
+/// raw status.
+pub(super) fn advanced_rows(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
     window: &mut Window,
     cx: &mut Context<RemoteTab>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     let rpc = tab.rpc_available(cx);
     let status = tab.easy_connect.clone();
     let api_port = tab
@@ -215,24 +173,23 @@ fn advanced_rows(
     });
     let fields_disabled = !rpc || status.is_none();
     let input = ports_input(tab, &ports_value, &api_port.to_string(), window, cx);
-    let mut rows: Vec<AnyElement> = Vec::new();
-    let ports_row = remote_row(
-        row_main(
-            t,
-            "Easy Connect served ports",
-            Some("Comma-separated local ports exposed to paired phones."),
-        ),
-        Some(remote_input(
+    let mut rows = super::relay::relay_rows(tab, t, rpc, window, cx);
+    let ports_row = info_row(
+        t,
+        "servedPorts",
+        "Easy Connect served ports",
+        "Comma-separated local ports exposed to paired phones.",
+        remote_input(
             &t.p,
             &input,
             32.0,
             12.0,
-            Some(172.0),
+            Some(220.0),
             false,
             fields_disabled,
             window,
             cx,
-        )),
+        ),
     );
     let ports_card = tab.advanced.ports_error.clone().map(|error| {
         row_card(
@@ -243,23 +200,18 @@ fn advanced_rows(
         .body(error)
         .render(&t.p)
     });
-    rows.push(remote_row_with_card(ports_row, ports_card));
+    rows.push(with_row_card(ports_row, ports_card));
     let keys_open = tab.advanced.keys_open;
-    rows.push(remote_row(
-        row_main(
+    rows.push(info_row(
+        t,
+        "allowedClientKeys",
+        "Allowed client keys",
+        "Empty lets no device in; paired phones are added by themselves and listed under Pairing & access. Add a computer that connects with Easy Connect here.",
+        row_button(
             t,
-            "Allowed client keys",
-            Some("Empty lets no device in; paired phones are added by themselves and listed under Pairing & access. Add a computer that connects with Easy Connect here."),
-        ),
-        Some(compact_button(
-            &t.p,
             "remote-advanced-keys-toggle",
             if keys_open { "Hide list" } else { "Edit list" },
-            None,
-            Look::Filled,
-            24.0,
-            14.0,
-            None,
+            false,
             false,
             None,
             |tab: &mut RemoteTab, _window, cx| {
@@ -267,7 +219,7 @@ fn advanced_rows(
                 cx.notify();
             },
             cx,
-        )),
+        ),
     ));
     if keys_open {
         let keys_value = tab.advanced.keys_draft.clone().unwrap_or_else(|| {
@@ -311,8 +263,8 @@ fn advanced_rows(
         rows.push(
             v_flex()
                 .w_full()
-                .px(px(12.0))
-                .py(px(8.0))
+                .px(px(20.0))
+                .py(px(14.0))
                 .gap(px(8.0))
                 .child(detail(t, "One client key per line.", false))
                 // CDXC:ScreenshotMode 2026-12-16 WHY: a text box shows what it holds and cannot
@@ -388,13 +340,12 @@ fn advanced_rows(
             })
             .into_any_element(),
     };
-    rows.push(remote_row(
-        row_main(
-            t,
-            "Pairing address",
-            Some("The raw address inside the QR, for pasting into the app by hand."),
-        ),
-        Some(pairing_value),
+    rows.push(info_row(
+        t,
+        "pairingAddress",
+        "Pairing address",
+        "The raw address inside the QR, for pasting into the app by hand.",
+        pairing_value,
     ));
     // Its path cut to the last two folders and its version number; both whole on hover.
     let binary = status
@@ -416,6 +367,7 @@ fn advanced_rows(
         });
     let binary_value = match binary {
         Some((short, full)) => row_value(t, true)
+            .max_w_full()
             .child(full_value_tooltip(
                 div()
                     .id("remote-easy-connect-binary")
@@ -427,37 +379,39 @@ fn advanced_rows(
             .child(ghostex_i18n::tr("Not found"))
             .into_any_element(),
     };
-    rows.push(remote_row(
-        row_main(t, "Easy Connect binary", None),
-        Some(binary_value),
+    rows.push(editor_row(
+        &t.p,
+        "binary",
+        RowSpec::new("Easy Connect binary"),
+        binary_value,
     ));
-    rows.push(remote_row(
-        row_main(t, "gxserver", Some("Local API the app and phones talk to.")),
-        Some(
-            row_value(t, true)
-                .child(format!(
-                    "127.0.0.1:{api_port} · {}",
-                    if rpc && status.is_some() {
-                        "running"
-                    } else {
-                        "unreachable"
-                    }
-                ))
-                .into_any_element(),
-        ),
+    rows.push(info_row(
+        t,
+        "gxserver",
+        "gxserver",
+        "Local API the app and phones talk to.",
+        row_value(t, true)
+            .max_w_full()
+            .child(format!(
+                "127.0.0.1:{api_port} · {}",
+                if rpc && status.is_some() {
+                    "running"
+                } else {
+                    "unreachable"
+                }
+            ))
+            .into_any_element(),
     ));
     let raw_open = tab.advanced.raw_open;
-    rows.push(remote_row(
-        row_main(t, "Raw Easy Connect status", None),
-        Some(compact_button(
-            &t.p,
+    rows.push(editor_row(
+        &t.p,
+        "rawStatus",
+        RowSpec::new("Raw Easy Connect status"),
+        row_button(
+            t,
             "remote-advanced-raw-toggle",
             if raw_open { "Hide JSON" } else { "Show JSON" },
-            None,
-            Look::Filled,
-            24.0,
-            14.0,
-            None,
+            false,
             status.is_none(),
             None,
             |tab: &mut RemoteTab, _window, cx| {
@@ -465,7 +419,7 @@ fn advanced_rows(
                 cx.notify();
             },
             cx,
-        )),
+        ),
     ));
     if raw_open && let Some(status) = &status {
         let json = serde_json::to_string_pretty(&status.raw).unwrap_or_default();
@@ -475,8 +429,8 @@ fn advanced_rows(
                 .w_full()
                 .max_h(px(260.0))
                 .overflow_y_scroll()
-                .px(px(12.0))
-                .py(px(10.0))
+                .px(px(20.0))
+                .py(px(14.0))
                 .font_family(MODAL_MONO_FONT)
                 .text_size(px(13.0))
                 .line_height(px(18.57))
@@ -491,5 +445,5 @@ fn advanced_rows(
                 .into_any_element(),
         );
     }
-    rows_frame(t, rows)
+    rows
 }

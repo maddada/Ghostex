@@ -17,8 +17,11 @@ use super::text::{
 };
 use super::wire::{QuickAccessGroup, QuickAccessIcon, QuickAccessRow};
 use crate::app_lifecycle::{AppLifecycleAction, APP_LIFECYCLE_ACTIONS, APP_LIFECYCLE_MESSAGE_TYPE};
+use crate::sidebar_rail::{rail_item, rail_item_ready, EXTENSION_PLACES};
 use crate::sidebar_view::text::js_trim;
-use ghostex_settings_catalog::{built_in_extensions, hotkey_definitions, HotkeyDefinition, J};
+use ghostex_settings_catalog::{
+    agents_in_terminal, built_in_extensions, hotkey_definitions, HotkeyDefinition, J,
+};
 
 const GHOSTEX_CHANGELOG_URL: &str = "https://github.com/maddada/Ghostex/releases";
 const DEFAULT_SIDEBAR_COMMAND_ICON: &str = "playerPlay";
@@ -163,6 +166,12 @@ pub(crate) enum PaletteCommand {
         search_text: String,
         title: String,
     },
+    /// Storage and the other pages in `EXTENSION_PLACES` that the search lists.
+    Page {
+        key: &'static str,
+        search_text: &'static str,
+        title: &'static str,
+    },
     /// New Window, Check for Updates, Restart and the two Quits, where the host is the desktop app.
     AppLifecycle(&'static AppLifecycleAction),
     Project {
@@ -180,9 +189,9 @@ impl PaletteCommand {
             | Self::Extension { search_text, .. }
             | Self::RemoteScreen { search_text, .. }
             | Self::Project { search_text, .. } => search_text,
-            Self::AppModal { search_text, .. } | Self::SidebarMessage { search_text, .. } => {
-                search_text
-            }
+            Self::AppModal { search_text, .. }
+            | Self::SidebarMessage { search_text, .. }
+            | Self::Page { search_text, .. } => search_text,
             Self::AppLifecycle(action) => action.search_text,
         }
     }
@@ -196,6 +205,7 @@ impl PaletteCommand {
             Self::OpenTarget { command_id, .. } => format!("openTarget:{command_id}"),
             Self::Extension { extension_id, .. } => format!("extension:{extension_id}"),
             Self::RemoteScreen { machine_id, .. } => format!("remoteScreen:{machine_id}"),
+            Self::Page { key, .. } => format!("page:{key}"),
             Self::AppLifecycle(action) => format!("appLifecycle:{}", action.id),
             Self::Project { command, .. } => {
                 format!("project:{}", text(&command["commandId"]))
@@ -332,6 +342,23 @@ fn extension_commands(data: &QuickAccessData) -> Vec<PaletteCommand> {
         .collect()
 }
 
+/// The pages of extensions that are on. One that is no built-in extension (Storage, Media Gen) is
+/// always listed: Storage's page offers Install until its scanner is there.
+fn page_commands(data: &QuickAccessData) -> Vec<PaletteCommand> {
+    EXTENSION_PLACES
+        .iter()
+        .filter(|place| !place.search_words.is_empty() && built_in_on(data, place.owner))
+        .filter_map(|place| {
+            let item = rail_item(place.key)?;
+            Some(PaletteCommand::Page {
+                key: item.key,
+                search_text: place.search_words,
+                title: item.label,
+            })
+        })
+        .collect()
+}
+
 /// CDXC:RemoteScreen 2026-12-06 DECISION: Quick Access is one of the three places Open screen
 /// shows for a connected computer with Remote screen turned on (Q665; the host lists them,
 /// apps/desktop/src/app/remote_screen_state.rs).
@@ -449,8 +476,13 @@ const QUESTION_COMMAND_IDS: &[&str] = &[
 /// `quickAccessCommandPopulations`.
 pub(crate) fn populations(data: &QuickAccessData) -> Populations {
     let settings = data.settings();
-    let hotkeys: BTreeMap<&'static str, String> =
+    let mut hotkeys: BTreeMap<&'static str, String> =
         normalize_hotkey_settings(&settings["hotkeys"], data.platform());
+    for (id, hotkey) in &mut hotkeys {
+        if data.dead_hotkeys.contains(*id) {
+            hotkey.clear();
+        }
+    }
     let hidden = hidden_workarea_command_ids(data);
     let to_hotkey = |definition: &'static HotkeyDefinition| {
         let hotkey = normalize_hotkey_text(
@@ -486,6 +518,13 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
                 && !PANE_ACTION_COMMAND_IDS.contains(&definition.id)
                 && !QUESTION_COMMAND_IDS.contains(&definition.id)
                 && !hidden.contains(definition.id)
+                // Toggle Chat View and Toggle Agent Actions while agents in the terminal are hidden.
+                && !agents_in_terminal::row_hidden(definition.id, || {
+                    data.settings()
+                        .get(agents_in_terminal::KEY)
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
                 // A hotkey of a built-in extension that is off (Session Note while Session notes is).
                 && built_in_extensions::hotkey_shown_with(definition.id, |key| {
                     data.settings().get(key).and_then(Value::as_bool)
@@ -516,6 +555,9 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
         SIDEBAR_MESSAGE_COMMANDS
             .iter()
             .filter(|(command_id, _, _)| !hidden.contains(command_id))
+            .filter(|(command_id, _, _)| {
+                *command_id != "automations" || rail_item_ready("allAutomations")
+            })
             .map(
                 |(command_id, search_text, title)| PaletteCommand::SidebarMessage {
                     command_id,
@@ -527,6 +569,7 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
     if open_in_on {
         built_in.extend(open_target_commands(data));
     }
+    built_in.extend(page_commands(data));
     built_in.extend(extension_commands(data));
     built_in.extend(remote_screen_commands(data));
     if data.app_lifecycle {
@@ -664,6 +707,11 @@ fn command_row(
         PaletteCommand::RemoteScreen { title, .. } => {
             (title.clone(), "device-desktop".to_string(), String::new())
         }
+        PaletteCommand::Page { key, title, .. } => (
+            (*title).to_string(),
+            page_icon(key).to_string(),
+            String::new(),
+        ),
         PaletteCommand::AppLifecycle(action) => (
             action.title.to_string(),
             action.icon.to_string(),
@@ -765,6 +813,15 @@ fn app_modal_icon(modal: &str) -> &'static str {
     }
 }
 
+fn page_icon(key: &str) -> &'static str {
+    match key {
+        "storage" => "database",
+        "mediaGen" => "photo",
+        "achievements" => "trophy",
+        _ => "ghost",
+    }
+}
+
 /// `SidebarMessageCommandIcon`.
 fn sidebar_message_icon(command_id: &str) -> &'static str {
     match command_id {
@@ -863,7 +920,12 @@ pub(crate) fn found_commands(
             let QuickAccessRow::Command { title, key, .. } = &row else {
                 return None;
             };
-            let score = score(title, command.search_text())?;
+            let mut score = score(title, command.search_text())?;
+            // The page itself before the Settings page of the same name, whose own lead
+            // (`setting_block`) is a little smaller.
+            if matches!(command, PaletteCommand::Page { .. }) {
+                score += 0.06;
+            }
             let armed = armed_key == Some(key.as_str());
             Some((
                 score,
@@ -916,6 +978,10 @@ pub(crate) fn run_command_row(key: &str, data: &QuickAccessData) -> Vec<CommandR
                 CommandRun::Post(sidebar_message(command_id)),
             ]
         }
+        PaletteCommand::Page { key, .. } => vec![
+            CommandRun::Close,
+            CommandRun::Post(json!({ "key": key, "type": "openExtensionPlace" })),
+        ],
         PaletteCommand::AppLifecycle(action) => vec![
             CommandRun::Close,
             CommandRun::Post(json!({ "action": action.id, "type": APP_LIFECYCLE_MESSAGE_TYPE })),

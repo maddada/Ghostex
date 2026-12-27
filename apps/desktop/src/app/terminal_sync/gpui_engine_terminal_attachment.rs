@@ -9,9 +9,25 @@ use std::path::PathBuf;
 use anyhow::Result;
 use gpui::ClipboardItem;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::windows::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_clipboard::*;
+use crate::app::model::terminal_session_state::*;
+use crate::shared_settings;
+use crate::terminal_gpui_engine;
 
 /// How long a terminal attached for words it could not take yet stays attached out of sight.
 const KEPT_FOR_NEXT_PRESS: std::time::Duration = std::time::Duration::from_secs(60);
@@ -532,7 +548,8 @@ impl GhostexGpuiApp {
     /// Inserts a stashed prompt back into the mapped Agents input surface for a
     /// combined presentation session id ("P…:G…"). Chat sessions receive the
     /// prompt through their bounded composer callback; terminal sessions use
-    /// their native paste semantics so multiline prompts do not submit.
+    /// their native paste semantics so multiline prompts do not submit. False when nothing took it,
+    /// also while a terminal attached only just now would submit each line; the caller copies it then.
     pub(crate) fn insert_stashed_prompt_into_agents_session(
         &mut self,
         combined_session_id: &str,
@@ -556,8 +573,7 @@ impl GhostexGpuiApp {
                 return false;
             };
             let view = terminal.view.clone();
-            view.update(cx, |view, cx| view.paste_text(content, cx));
-            return true;
+            return view.update(cx, |view, cx| view.paste_as_a_whole(content, cx));
         }
         let Some(shell_session_id) =
             self.local_workspace_session_mappings
@@ -598,9 +614,8 @@ impl GhostexGpuiApp {
             .get(&shell_session_id)
             .map(|record| record.view.clone())
         {
-            view.update(cx, |view, cx| view.paste_text(content, cx));
             cx.notify();
-            return true;
+            return view.update(cx, |view, cx| view.paste_as_a_whole(content, cx));
         }
         false
     }

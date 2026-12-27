@@ -11,6 +11,7 @@
 //! SEE-ALSO: server/src/visual_pages/fit.rs (`window.__ghostexFit`), server/src/visual_pages/kit.rs (the safe layout defaults), server/src/ghostex_cli/visual_guide.md (tells agents to run the check).
 
 mod browser;
+mod card_picture;
 mod gate;
 mod limits;
 #[cfg(unix)]
@@ -27,6 +28,7 @@ use std::{
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde_json::{json, Value};
 
+pub(crate) use self::card_picture::{can_picture_cards, card_pictures};
 pub(crate) use self::request::{
     handle_check_visual_page_http, CHECK_VISUAL_PAGE_BODY_LIMIT_BYTES, CHECK_VISUAL_PAGE_ENDPOINT,
 };
@@ -301,6 +303,20 @@ pub fn check_page_command(
             println!("  - {warning}");
         }
     }
+    let adrift = adrift_findings(&results);
+    if !adrift.is_empty() {
+        println!("Out of line:");
+        for warning in adrift {
+            println!("  - {warning}");
+        }
+    }
+    let overlap_hints = overlap_hint_findings(&results);
+    if !overlap_hints.is_empty() {
+        println!("Covered text (hint):");
+        for hint in overlap_hints {
+            println!("  - {hint}");
+        }
+    }
     if results
         .first()
         .is_some_and(|result| auto_column(&result.report))
@@ -372,6 +388,10 @@ pub(crate) struct PublishGateReport {
     pub(crate) picks: Vec<String>,
     /// Page-wide colours on a v2 page, which Ghostex does not show (visual_page_fill.rs).
     pub(crate) fill: Vec<String>,
+    /// Words and controls left at the far side of a wide block (`adrift_findings`).
+    pub(crate) adrift: Vec<String>,
+    /// Solid in-flow elevated boxes covering text where intent is ambiguous (`overlap_hint_findings`).
+    pub(crate) overlap_hints: Vec<String>,
 }
 
 /// Whether a headless Chrome/Chromium binary is available on this machine.
@@ -442,11 +462,15 @@ fn publish_gate_report(results: &[PageCheckResult]) -> PublishGateReport {
         blocking.extend(pick_findings(&result.report));
     }
     let fill = super::visual_page_fill::findings_across(results);
+    let adrift = adrift_findings(results);
+    let overlap_hints = overlap_hint_findings(results);
     PublishGateReport {
         blocking,
         phone,
         picks,
         fill,
+        adrift,
+        overlap_hints,
     }
 }
 
@@ -743,17 +767,38 @@ return new Promise(function(done){
 /// - `clipped`: the same in a box that hides its overflow without an ellipsis, so content is cut;
 /// - `unreachable`: content placed left of where a sideways scroller starts, which no scrolling
 ///   reaches (a centred row in an `overflow-x:auto` box);
-/// - `overlap`: text drawn over other text, a fixed box included; the answered pill floats over
-///   the page on purpose, so it counts only when it covers text or a control with the page
-///   scrolled to its end, where the kit gives it room;
+/// - `overlap`: text drawn over other text (ignoring text cleanly covered by a solid, opaque
+///   floating layer painted above it such as an open dropdown or dialog, while still catching
+///   same-layer text, translucent overlays, viewport-fixed boxes, text spilling out of a menu, and
+///   normal-flow boxes that slide over text); the answered pill floats over the page on purpose, so
+///   it counts only when it covers text or a control with the page scrolled to its end, where the
+///   kit gives it room;
+/// - `overlapHints`: solid in-flow boxes with explicit elevation (`z-index > 0` and shadow) that
+///   cover text without spilling out of their container (reported as a non-blocking hint);
 /// - `offcentre`: a block of a `<gx-wide>` band, or an option card in it, whose mockups fill only
 ///   one side of it, as when a second column wrapped under the first;
+/// - `adrift`: words or controls (a tab bar, a caption) that start at the far left of a block wider
+///   than the page's text, left of both the text and the mockups they belong to;
 /// - `ink`: how many of the page's characters show (`blank_finding`).
 ///
 /// Each of the others names the element by a CSS selector unique in the page.
+///
+/// CDXC:SessionChat 2026-12-27 WHY:
+/// Comparing only text bounding rectangles refused solid open dropdowns and popovers in mockups at
+/// 130% text, forcing pages to hide covered rows by hand (S790). When two text rects intersect, the
+/// check now queries `document.elementsFromPoint` across the intersection (scrolling into view and
+/// briefly lifting `pointer-events:none` only when needed) and verifies CSS stacking order,
+/// effective opacity, blend mode and solid background. Per CSS 2.1 Appendix E, a `position:static`
+/// non-stacking-context block paints its background in Step 4 behind Step 7 inline text, so only
+/// positioned or stacking-context layers count as painting over sibling text. Out-of-flow solid
+/// layers (`position:absolute`, top-layer `<dialog open>` / `:popover-open`, or `fixed` inside a
+/// transformed container) pass cleanly; normal-flow boxes that cover text (including solid cards
+/// spilling vertically over the next paragraph via padding) remain refusals unless explicit
+/// `z-index > 0` plus shadow with no container spill makes intent ambiguous, which emits a hint.
 const INSPECT: &str = r###"function(scale){
 return new Promise(function(done){
 var LIMIT=8000,SHOWN=12,SKIP=/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|BR|WBR|HEAD|META|LINK|TITLE|OPTION|TEXTAREA|INPUT|SELECT)$/;
+var KIT_CHROME=".gx-tally,.gx-rowbar,.gx-send,.gx-float,.gx-bar-panels,.gx-theme-switch,#gx-tip,#gx-peek";
 function svgPart(e){return typeof SVGElement!=="undefined"&&e instanceof SVGElement&&!(e instanceof SVGSVGElement);}
 if(Math.abs(scale-1)>0.001&&document.body){
   var sized=[];
@@ -813,23 +858,189 @@ function worst(e,left,right,leftOnly){
   return best&&{node:best,past:Math.round(most)};
 }
 function name(node){if(node.nodeType!==3)return selector(node);var t=textSaid(node);return /"/.test(t)?"its text "+t:"its text \""+t+"\"";}
+function colorAlpha(c){
+  if(!c||c==="none"||c==="transparent")return 0;
+  var b=rgba(c);if(b)return b.a;
+  var m=/\/\s*([\d.]+)(%?)\s*\)$/.exec(c.trim());
+  if(m){var a=parseFloat(m[1]);return isNaN(a)?0:(m[2]?a/100:a);}
+  return /^[a-z-]+\([^)]+\)$/i.test(c.trim())?1:0;
+}
+function gradientAlpha(img){
+  if(!img||img==="none"||!/^(repeating-)?(linear|radial|conic)-gradient\(/i.test(img.trim()))return 0;
+  if(/\btransparent\b/i.test(img))return 0;
+  var colors=img.match(/rgba?\([^)]+\)|(?:oklch|oklab|lab|lch|hwb|color)\([^)]+\)/gi);
+  if(!colors||!colors.length)return 0;
+  for(var i=0;i<colors.length;i++)if(colorAlpha(colors[i])<0.95)return 0;
+  return 1;
+}
+function bgAlpha(cs){
+  if(cs.backgroundClip==="text"||cs.webkitBackgroundClip==="text")return 0;
+  var a=colorAlpha(cs.backgroundColor);
+  if(a>=0.95)return a;
+  var ga=gradientAlpha(cs.backgroundImage);
+  return ga>a?ga:a;
+}
+function lcaOf(a,b){
+  var anc=new Set();
+  for(var n=a;n;n=n.parentElement)anc.add(n);
+  for(var m=b;m;m=m.parentElement)if(anc.has(m))return m;
+  return document.documentElement;
+}
+function chainOpacity(el,stop){
+  var op=1;
+  for(var n=el;n&&n!==stop;n=n.parentElement){
+    var cs=getComputedStyle(n);
+    if(cs.mixBlendMode&&cs.mixBlendMode!=="normal")return 0;
+    var o=parseFloat(cs.opacity);
+    if(!isNaN(o))op*=o;
+    if(op<0.01)return 0;
+  }
+  return op;
+}
+function isTopLayer(el){
+  try{if(el.matches&&el.matches(":popover-open"))return true;}catch(_){}
+  return el.tagName==="DIALOG"&&!!el.open;
+}
+function createsStacking(el,cs){
+  if(isTopLayer(el))return true;
+  if(parseFloat(cs.opacity)<1)return true;
+  if(cs.transform&&cs.transform!=="none")return true;
+  if((cs.translate&&cs.translate!=="none")||(cs.rotate&&cs.rotate!=="none")||(cs.scale&&cs.scale!=="none"))return true;
+  if(cs.filter&&cs.filter!=="none")return true;
+  if((cs.backdropFilter&&cs.backdropFilter!=="none")||(cs.webkitBackdropFilter&&cs.webkitBackdropFilter!=="none"))return true;
+  if(cs.perspective&&cs.perspective!=="none")return true;
+  if(cs.clipPath&&cs.clipPath!=="none")return true;
+  if(cs.maskImage&&cs.maskImage!=="none")return true;
+  if(cs.isolation==="isolate")return true;
+  if(cs.mixBlendMode&&cs.mixBlendMode!=="normal")return true;
+  if(cs.contain&&/\b(layout|paint|strict|content)\b/.test(cs.contain))return true;
+  if(cs.zIndex&&cs.zIndex!=="auto")return true;
+  if(cs.willChange&&/\b(transform|opacity|filter|backdrop-filter|clip-path|perspective|z-index)\b/.test(cs.willChange))return true;
+  return false;
+}
+function paintsAboveText(el,stop){
+  for(var n=el;n&&n!==stop;n=n.parentElement){
+    var cs=getComputedStyle(n);
+    if(cs.position!=="static"||createsStacking(n,cs))return true;
+  }
+  return false;
+}
+function fixedContained(el){
+  for(var n=el.parentElement;n&&n!==document.body&&n!==document.documentElement;n=n.parentElement){
+    var cs=getComputedStyle(n);
+    if((cs.transform&&cs.transform!=="none")||(cs.translate&&cs.translate!=="none")||(cs.rotate&&cs.rotate!=="none")||(cs.scale&&cs.scale!=="none")||(cs.filter&&cs.filter!=="none")||(cs.backdropFilter&&cs.backdropFilter!=="none")||(cs.webkitBackdropFilter&&cs.webkitBackdropFilter!=="none")||(cs.perspective&&cs.perspective!=="none")||(cs.contain&&/\b(layout|paint|strict|content)\b/.test(cs.contain))||(cs.willChange&&/\b(transform|filter|perspective|backdrop-filter)\b/.test(cs.willChange)))return true;
+  }
+  return false;
+}
+function stickyOf(el){for(var n=el;n&&n!==document.body;n=n.parentElement){if(getComputedStyle(n).position==="sticky")return n;}return null;}
+function hitStack(px,py){
+  var raw=document.elementsFromPoint(px,py),out=[];
+  for(var i=0;i<raw.length;i++){var e=raw[i];if(!e.closest||!e.closest(KIT_CHROME))out.push(e);}
+  return out;
+}
+function withPointerEvents(els,fn){
+  var lifted=[];
+  for(var i=0;i<els.length;i++){
+    var e=els[i];
+    if(!e||getComputedStyle(e).pointerEvents!=="none")continue;
+    for(var n=e;n&&n!==document.documentElement;n=n.parentElement){
+      if(getComputedStyle(n).pointerEvents==="none"){
+        lifted.push([n,n.style.getPropertyValue("pointer-events"),n.style.getPropertyPriority("pointer-events")]);
+        n.style.setProperty("pointer-events","auto","important");
+      }
+    }
+  }
+  try{return fn();}finally{
+    for(var j=lifted.length-1;j>=0;j--){
+      var item=lifted[j];
+      if(item[1])item[0].style.setProperty("pointer-events",item[1],item[2]);
+      else item[0].style.removeProperty("pointer-events");
+    }
+  }
+}
+function spillsOutside(box,stop,dSX,dSY){
+  for(var a=box.el;a&&a!==stop;a=a.parentElement){
+    var cs=getComputedStyle(a);
+    if(cs.display==="inline"||cs.display==="contents")continue;
+    var r=a.getBoundingClientRect();
+    var al=r.left+dSX,at=r.top+dSY,ar=r.right+dSX,ab=r.bottom+dSY;
+    if(box.b>ab+3||box.t<at-3||box.r>ar+3||box.l<al-3)return true;
+  }
+  return false;
+}
+function layerKind(cover,underEl){
+  var lca=lcaOf(cover,underEl),outOfFlow=false,vpFixed=false,posZ=false,shadow=false;
+  for(var n=cover;n&&n!==lca;n=n.parentElement){
+    var cs=getComputedStyle(n);
+    if(isTopLayer(n)||cs.position==="absolute")outOfFlow=true;
+    else if(cs.position==="fixed"){if(fixedContained(n))outOfFlow=true;else vpFixed=true;}
+    if(cs.zIndex&&cs.zIndex!=="auto"&&parseFloat(cs.zIndex)>0)posZ=true;
+    if((cs.boxShadow&&cs.boxShadow!=="none")||(cs.filter&&/drop-shadow\(/i.test(cs.filter)))shadow=true;
+  }
+  return {lca:lca,outOfFlow:outOfFlow,vpFixed:vpFixed,posZ:posZ,shadow:shadow};
+}
+function solidCoverAt(stack,underEl,topEl){
+  var iu=stack.indexOf(underEl);
+  if(iu===0)return null;
+  var limit=iu>0?iu:stack.length,solid=[],rem=1,accEl=null;
+  for(var j=0;j<limit;j++){
+    var el=stack[j];
+    if(el===underEl||el.contains(underEl))continue;
+    var lca=lcaOf(el,underEl);
+    if(!paintsAboveText(el,lca))continue;
+    var op=chainOpacity(el,lca);
+    if(op<0.01)continue;
+    var a=bgAlpha(getComputedStyle(el));
+    if(a*op>=0.95){solid.push(el);}
+    else if(op>=0.95&&a>0.02){
+      rem*=(1-a);accEl=el;
+      if(1-rem>=0.95){solid.push(accEl);rem=1;}
+    }
+  }
+  if(!solid.length)return null;
+  var best=null;
+  if(topEl){
+    for(var i=solid.length-1;i>=0;i--){
+      if(solid[i]===topEl||solid[i].contains(topEl)){
+        if(layerKind(solid[i],underEl).outOfFlow)return solid[i];
+        if(!best)best=solid[i];
+      }
+    }
+    if(best)return best;
+  }
+  return solid[solid.length-1];
+}
 function problems(){
-  var out={spill:[],clipped:[],unreachable:[],overlap:[],offcentre:offcentre()};if(!document.body)return out;
-  var all=document.body.querySelectorAll("*"),n=Math.min(all.length,LIMIT);
+  var out={spill:[],clipped:[],unreachable:[],overlap:[],overlapHints:[],offcentre:offcentre(),adrift:adrift()};if(!document.body)return out;
+  var all=document.body.querySelectorAll("*"),n=Math.min(all.length,LIMIT),vSpills=[];
   for(var i=0;i<n;i++){
     var e=all[i];if(SKIP.test(e.tagName)||svgPart(e)||e.tagName==="svg")continue;
-    if(e.scrollWidth<=e.clientWidth+1)continue;
+    var hOver=e.scrollWidth>e.clientWidth+1,vOver=vSpills.length<40&&e.scrollHeight>e.clientHeight+4;
+    if(!hOver&&!vOver)continue;
     var cs=getComputedStyle(e);if(/^(inline|contents|none)$/.test(cs.display)||!visible(e))continue;
-    var r=e.getBoundingClientRect(),left=r.left+parseFloat(cs.borderLeftWidth),right=Math.min(r.right-parseFloat(cs.borderRightWidth),left+e.clientWidth);
-    var ox=cs.overflowX,scroller=ox==="auto"||ox==="scroll",found;
-    if(scroller){
-      if(e.scrollLeft<=0&&(found=worst(e,left,right,true))&&out.unreachable.length<SHOWN)out.unreachable.push({element:selector(e),text:said(e),culprit:name(found.node),past:found.past});
-      continue;
+    var r=e.getBoundingClientRect();
+    if(hOver){
+      var left=r.left+parseFloat(cs.borderLeftWidth),right=Math.min(r.right-parseFloat(cs.borderRightWidth),left+e.clientWidth);
+      var ox=cs.overflowX,scroller=ox==="auto"||ox==="scroll",found;
+      if(scroller){
+        if(e.scrollLeft<=0&&(found=worst(e,left,right,true))&&out.unreachable.length<SHOWN)out.unreachable.push({element:selector(e),text:said(e),culprit:name(found.node),past:found.past});
+      }else{
+        var clips=ox==="hidden"||ox==="clip";
+        if(!(clips&&cs.textOverflow==="ellipsis")&&(found=worst(e,left,right,false))){
+          var list=clips?out.clipped:out.spill;
+          if(list.length<SHOWN)list.push({element:selector(e),text:said(e),culprit:name(found.node),past:found.past,width:Math.round(right-left)});
+        }
+      }
     }
-    var clips=ox==="hidden"||ox==="clip";if(clips&&cs.textOverflow==="ellipsis")continue;
-    found=worst(e,left,right,false);if(!found)continue;
-    var list=clips?out.clipped:out.spill;
-    if(list.length<SHOWN)list.push({element:selector(e),text:said(e),culprit:name(found.node),past:found.past,width:Math.round(right-left)});
+    if(vOver&&cs.overflowY==="visible"&&cs.display!=="table-row"){
+      var top=r.top+parseFloat(cs.borderTopWidth),bottom=r.bottom-parseFloat(cs.borderBottomWidth);
+      for(var ch=e.firstElementChild;ch&&vSpills.length<40;ch=ch.nextElementSibling){
+        if(SKIP.test(ch.tagName)||svgPart(ch))continue;
+        var ccs=getComputedStyle(ch);if(ccs.position==="absolute"||ccs.position==="fixed"||ccs.display==="none")continue;
+        var cr=ch.getBoundingClientRect();
+        if(cr.width>=4&&cr.height>=4&&(cr.bottom>bottom+3||cr.top<top-3))vSpills.push({el:ch,host:e,l:cr.left,t:cr.top,r:cr.right,b:cr.bottom});
+      }
+    }
   }
   /* Text over text. Each text's line boxes, cut to what its scrolling or clipping boxes show. */
   var clipsOf=new Map(),NONE={l:-1e9,t:-1e9,r:1e9,b:1e9};
@@ -852,21 +1063,104 @@ function problems(){
     });
   }
   boxes.sort(function(a,b){return a.t-b.t;});
-  var seen={};
-  for(var a=0;a<boxes.length&&out.overlap.length<SHOWN;a++){
+  var se=document.scrollingElement||document.documentElement,baseSX=se.scrollLeft,baseSY=se.scrollTop,curSX=baseSX,curSY=baseSY;
+  function ensureView(l,t,r,b,pinBase){
+    if(pinBase){if(curSX!==baseSX||curSY!==baseSY){se.scrollLeft=baseSX;se.scrollTop=baseSY;curSX=se.scrollLeft;curSY=se.scrollTop;}return;}
+    var dSX=curSX-baseSX,dSY=curSY-baseSY;
+    if(l-dSX>=1&&r-dSX<=innerWidth-1&&t-dSY>=1&&b-dSY<=innerHeight-1)return;
+    var cx=(l+r)/2+baseSX,cy=(t+b)/2+baseSY;
+    se.scrollTop=Math.max(0,cy-innerHeight/2);
+    se.scrollLeft=Math.max(0,cx-innerWidth/2);
+    curSX=se.scrollLeft;curSY=se.scrollTop;
+  }
+  var idMap=new WeakMap(),nextId=1;
+  function eid(el){var id=idMap.get(el);if(!id){id=nextId++;idMap.set(el,id);}return id;}
+  var seenOver={},seenHint={};
+  function pairKey(a,b){var ia=eid(a),ib=eid(b);return ia<ib?ia+"|"+ib:ib+"|"+ia;}
+  function judgePair(x,y,il,it,ir,ib){
+    var w=ir-il,h=ib-it,dx=Math.min(2,w*0.2),dy=Math.min(2,h*0.2);
+    var pts=[[(il+ir)/2,(it+ib)/2],[il+dx,it+dy],[ir-dx,it+dy],[il+dx,ib-dy],[ir-dx,ib-dy]];
+    var pin=!!(x.fixed||y.fixed||stickyOf(x.el)||stickyOf(y.el));
+    ensureView(il,it,ir,ib,pin);
+    var dSX=curSX-baseSX,dSY=curSY-baseSY;
+    return withPointerEvents([x.el,y.el],function(){
+      var cx=pts[0][0]-dSX,cy=pts[0][1]-dSY;
+      var fbTop=y.fixed&&!x.fixed?y:x,fbUnder=fbTop===y?x:y;
+      if(cx<0||cx>=innerWidth||cy<0||cy>=innerHeight)return {kind:"overlap",top:fbTop,under:fbUnder,fixed:!!fbTop.fixed};
+      var cst=hitStack(cx,cy),ix=cst.indexOf(x.el),iy=cst.indexOf(y.el);
+      if(ix<0||iy<0||ix===iy)return {kind:"overlap",top:fbTop,under:fbUnder,fixed:!!fbTop.fixed};
+      var top=ix<iy?x:y,under=top===x?y:x;
+      var cover=solidCoverAt(cst,under.el,top.el);
+      if(!cover)return {kind:"overlap",top:top,under:under,fixed:!!top.fixed};
+      for(var pi=1;pi<pts.length;pi++){
+        var vx=pts[pi][0]-dSX,vy=pts[pi][1]-dSY;
+        if(vx<0||vx>=innerWidth||vy<0||vy>=innerHeight)continue;
+        var st=hitStack(vx,vy);
+        if(st.indexOf(under.el)>=0){if(!solidCoverAt(st,under.el,top.el))return {kind:"overlap",top:top,under:under,fixed:!!top.fixed};}
+        else if(st.indexOf(cover)<0){return {kind:"overlap",top:top,under:under,fixed:!!top.fixed};}
+      }
+      var info=layerKind(cover,under.el);
+      if(info.outOfFlow&&!info.vpFixed)return {kind:"allow"};
+      if(info.vpFixed)return {kind:"overlap",top:top,under:under,fixed:true};
+      if(spillsOutside(under,info.lca,dSX,dSY)||spillsOutside(top,info.lca,dSX,dSY))return {kind:"overlap",top:top,under:under,fixed:false};
+      if(info.posZ&&info.shadow)return {kind:"hint",top:top,under:under,cover:cover};
+      return {kind:"overlap",top:top,under:under,fixed:false};
+    });
+  }
+  for(var a=0;a<boxes.length&&(out.overlap.length<SHOWN||out.overlapHints.length<SHOWN);a++){
     var x=boxes[a];
     for(var k=a+1;k<boxes.length&&boxes[k].t<x.b;k++){
       var y=boxes[k];if(y.node===x.node)continue;
-      var w=Math.min(x.r,y.r)-Math.max(x.l,y.l),h=Math.min(x.b,y.b)-Math.max(x.t,y.t);
+      var il=Math.max(x.l,y.l),it=Math.max(x.t,y.t),ir=Math.min(x.r,y.r),ib=Math.min(x.b,y.b);
+      var w=ir-il,h=ib-it;
       if(w<=2||h<=0)continue;
       var smallH=Math.min(x.b-x.t,y.b-y.t),smallA=Math.min((x.r-x.l)*(x.b-x.t),(y.r-y.l)*(y.b-y.t));
       if(h<0.4*smallH||w*h<0.2*smallA)continue;
-      var top=y.fixed&&!x.fixed?y:x,under=top===y?x:y,key=selector(top.el)+"|"+selector(under.el);
-      if(seen[key])continue;seen[key]=1;
-      out.overlap.push({element:selector(top.el),text:textSaid(top.node),fixed:!!top.fixed,other:selector(under.el),otherText:textSaid(under.node)});
-      if(out.overlap.length>=SHOWN)break;
+      var pk=pairKey(x.el,y.el);
+      if(seenOver[pk])continue;
+      var verdict=judgePair(x,y,il,it,ir,ib);
+      if(verdict.kind==="allow")continue;
+      if(verdict.kind==="hint"){
+        if(!seenHint[pk]&&out.overlapHints.length<SHOWN){
+          seenHint[pk]=1;
+          out.overlapHints.push({element:selector(verdict.cover),text:textSaid(verdict.top.node),other:selector(verdict.under.el),otherText:textSaid(verdict.under.node)});
+        }
+        continue;
+      }
+      seenOver[pk]=1;
+      if(out.overlap.length<SHOWN)out.overlap.push({element:selector(verdict.top.el),text:textSaid(verdict.top.node),fixed:!!verdict.fixed,other:selector(verdict.under.el),otherText:textSaid(verdict.under.node)});
+      if(out.overlap.length>=SHOWN&&out.overlapHints.length>=SHOWN)break;
     }
   }
+  /* Solid normal-flow boxes that spilled vertically out of their container over other text (even with empty padding). */
+  for(var si=0;si<vSpills.length&&out.overlap.length<SHOWN;si++){
+    var sp=vSpills[si];
+    for(var bi=0;bi<boxes.length&&out.overlap.length<SHOWN;bi++){
+      var tb=boxes[bi];
+      if(tb.b<=sp.t)continue;if(tb.t>=sp.b)break;
+      if(tb.fixed||sp.host.contains(tb.el)||tb.el.contains(sp.host))continue;
+      var il2=Math.max(sp.l,tb.l),it2=Math.max(sp.t,tb.t),ir2=Math.min(sp.r,tb.r),ib2=Math.min(sp.b,tb.b);
+      var w2=ir2-il2,h2=ib2-it2;
+      if(w2<=2||h2<=0)continue;
+      var tbH=tb.b-tb.t,tbA=(tb.r-tb.l)*tbH;
+      if(h2<0.4*tbH||w2*h2<0.2*tbA)continue;
+      var spk=pairKey(sp.el,tb.el);
+      if(seenOver[spk])continue;
+      ensureView(il2,it2,ir2,ib2,!!stickyOf(tb.el));
+      var dSX2=curSX-baseSX,dSY2=curSY-baseSY;
+      var coveredBySpill=withPointerEvents([sp.el,tb.el],function(){
+        var cx2=(il2+ir2)/2-dSX2,cy2=(it2+ib2)/2-dSY2;
+        if(cx2<0||cx2>=innerWidth||cy2<0||cy2>=innerHeight)return false;
+        var st2=hitStack(cx2,cy2),cov=solidCoverAt(st2,tb.el,sp.el);
+        return !!(cov&&(cov===sp.el||sp.el.contains(cov)||cov.contains(sp.el))&&!layerKind(cov,tb.el).outOfFlow);
+      });
+      if(coveredBySpill){
+        seenOver[spk]=1;
+        out.overlap.push({element:selector(sp.el),text:said(sp.el),fixed:false,other:selector(tb.el),otherText:textSaid(tb.node)});
+      }
+    }
+  }
+  if(curSX!==baseSX||curSY!==baseSY){se.scrollLeft=baseSX;se.scrollTop=baseSY;}
   /* The send bar has a row of its own at the top of the page, or flat on a phone's bottom edge (CDXC:SessionChat 2026-12-23 DECISION in kit/send_bar.js), so it covers no text or control where it rests: with the page at its start for the row at the top, at its end for the one at the bottom (between the two, the page scrolls behind it). Submit on a computer may float over the page until its end, where it has a strip of its own (CDXC:SessionChat 2026-12-25 DECISION there). The answered pill and the list bar of older kits rest at the end. */
   Array.prototype.forEach.call(document.querySelectorAll(".gx-tally,.gx-rowbar,body>.gx-send,.gx-float"),function(pill){
   if(pill&&visible(pill)){
@@ -886,22 +1180,22 @@ function problems(){
   out.ink=ink();
   return out;
 }
+function painted(e){
+  if(/^(IMG|SVG|CANVAS|VIDEO|IFRAME|PICTURE)$/i.test(e.tagName)||e.shadowRoot)return true;
+  var cs=getComputedStyle(e),b=rgba(cs.backgroundColor);
+  return !!(b&&b.a>0.02)||cs.backgroundImage!=="none"||cs.boxShadow!=="none"||(parseFloat(cs.borderLeftWidth)>0&&parseFloat(cs.borderRightWidth)>0);
+}
+function collect(e,into){
+  Array.prototype.forEach.call(e.children,function(c){
+    if(SKIP.test(c.tagName)||/^(P|H[1-6]|BUTTON|A|UL|OL|TABLE|PRE|GX-QUESTION)$/.test(c.tagName)||!visible(c))return;
+    var cs=getComputedStyle(c);if(cs.position==="absolute"||cs.position==="fixed")return;
+    if(painted(c)){var r=c.getBoundingClientRect();if(r.width>=240&&r.height>=80)into.push(r);}
+    else collect(c,into);
+  });
+}
 /* Blocks of a wide band whose mockups (the outermost painted boxes or pictures of a mockup's size) leave one side empty. Text and small controls may start at the left; a mockup that does so beside empty room looks lost. */
 function offcentre(){
   var found=[];
-  function painted(e){
-    if(/^(IMG|SVG|CANVAS|VIDEO|IFRAME|PICTURE)$/i.test(e.tagName)||e.shadowRoot)return true;
-    var cs=getComputedStyle(e),b=rgba(cs.backgroundColor);
-    return !!(b&&b.a>0.02)||cs.backgroundImage!=="none"||cs.boxShadow!=="none"||(parseFloat(cs.borderLeftWidth)>0&&parseFloat(cs.borderRightWidth)>0);
-  }
-  function collect(e,into){
-    Array.prototype.forEach.call(e.children,function(c){
-      if(SKIP.test(c.tagName)||/^(P|H[1-6]|BUTTON|A|UL|OL|TABLE|PRE|GX-QUESTION)$/.test(c.tagName)||!visible(c))return;
-      var cs=getComputedStyle(c);if(cs.position==="absolute"||cs.position==="fixed")return;
-      if(painted(c)){var r=c.getBoundingClientRect();if(r.width>=240&&r.height>=80)into.push(r);}
-      else collect(c,into);
-    });
-  }
   Array.prototype.forEach.call(document.querySelectorAll("gx-wide>*,gx-wide>.gx-options>*"),function(e){
     if(found.length>=SHOWN||!visible(e)||e.matches(".gx-options"))return;
     var cs=getComputedStyle(e),r=e.getBoundingClientRect();
@@ -912,6 +1206,37 @@ function offcentre(){
     if(t-l>=(right-left)*0.8||Math.abs(before-after)<80)return;
     found.push({element:selector(e),text:said(e),width:Math.round(right-left),filled:Math.round(t-l),left:Math.round(before),right:Math.round(after)});
   });
+  return found;
+}
+/* Words and controls left behind at the edge of a block wider than the text column, while the column and the block's own mockups start further right. The kit lines these up inside a wide band (`alignLeads`, visual_pages/fit.rs), so this finds what the page's own CSS keeps there. */
+function adrift(){
+  var found=[],page=document.querySelector("gx-page,gx-questions:not([data-gx-seen])")||document.body,ps=getComputedStyle(page),tracks=ps.gridTemplateColumns.split(/\s+/);
+  if(ps.display!=="grid"||tracks.length!==3)return found;
+  var start=page.getBoundingClientRect().left+parseFloat(ps.borderLeftWidth)+parseFloat(ps.paddingLeft)+parseFloat(tracks[0]),column=parseFloat(tracks[1]);
+  function visit(e,depth){
+    if(found.length>=SHOWN||SKIP.test(e.tagName)||svgPart(e)||!visible(e))return;
+    var cs=getComputedStyle(e),r=e.getBoundingClientRect();
+    if(e!==page){
+      if(painted(e)||cs.position==="absolute"||cs.position==="fixed"||cs.overflowX==="auto"||cs.overflowX==="scroll"||e.matches("gx-question,.gx-options,.gx-grid,p,h1,h2,h3,h4,h5,h6,ul,ol,table,pre"))return;
+      if(r.left<start-40&&r.width>column+40&&(/^(block|flow-root)$/.test(cs.display)||(cs.display==="flex"&&cs.flexDirection==="column")||(cs.display==="grid"&&cs.gridTemplateColumns.split(/\s+/).length<2)))leads(e,r);
+    }
+    if(depth<8)Array.prototype.forEach.call(e.children,function(c){visit(c,depth+1);});
+  }
+  function leads(e,box){
+    var boxes=[];collect(e,boxes);if(!boxes.length)return;
+    var from=Math.min(start,Math.min.apply(null,boxes.map(function(b){return b.left;})));
+    Array.prototype.forEach.call(e.children,function(c){
+      if(found.length>=SHOWN||SKIP.test(c.tagName)||svgPart(c)||!visible(c)||c.matches("table,pre,gx-tabs"))return;
+      var look=getComputedStyle(c),inside=[],r=c.getBoundingClientRect();if(look.position==="absolute"||look.position==="fixed"||look.textAlign==="center")return;
+      if(painted(c)&&r.width>=240&&r.height>=80)return;
+      collect(c,inside);if(inside.length)return;
+      var left=Infinity,right=-Infinity,w=document.createTreeWalker(c,NodeFilter.SHOW_TEXT),t;
+      while((t=w.nextNode()))if(t.data.trim())textRects(t).forEach(function(x){left=Math.min(left,x.left);right=Math.max(right,x.right);});
+      if(left>=from-40||Math.abs((left-box.left)-(box.right-right))<24)return;
+      found.push({element:selector(c),text:said(c),past:Math.round(from-left)});
+    });
+  }
+  visit(page,0);
   return found;
 }
 /* How much of the page's own text a reader can see (characters, spaces aside): text that is hidden, see-through, the colour of what is behind it, or placed off the page does not count; the kit's own controls are left out. `media` is whether a picture, chart or frame shows. */
@@ -1188,6 +1513,76 @@ pub(crate) fn problem_findings(report: &Value) -> Vec<String> {
         over(pill_at_end),
     ));
     findings.extend(blank_finding(problems.get("ink")));
+    findings
+}
+
+/// Words and controls that start far left of the page's text and of the mockups they belong to
+/// (`adrift` in `INSPECT`), each named once, at the first size that shows it. A warning, never a
+/// refusal: the page still reads.
+pub(crate) fn adrift_findings(results: &[PageCheckResult]) -> Vec<String> {
+    let mut named = Vec::new();
+    let mut findings = Vec::new();
+    for result in results {
+        let items = result
+            .report
+            .pointer("/problems/adrift")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        for item in items {
+            let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
+            let element = text("element").to_string();
+            if named.contains(&element) {
+                continue;
+            }
+            findings.push(format!(
+                "{}: `{element}` (\"{}\") starts {:.0}px left of the page's text and of what it belongs to. Ghostex lines these up inside <gx-wide> unless the page's own CSS holds them: drop the margin or position it sets there, or start it at the text column with margin-left:max(0px,(100% - var(--gx-text-width))/2).",
+                screen_label(result.width, result.text_scale),
+                text("text"),
+                item.get("past").and_then(Value::as_f64).unwrap_or(0.0),
+            ));
+            named.push(element);
+        }
+    }
+    findings
+}
+
+/// Solid boxes in normal flow with floating elevation (`z-index > 0` and shadow) that cover text
+/// without spilling out of their container (`overlapHints` in `INSPECT`), each pair named once at
+/// the first size that shows it. A hint, never a refusal: check the screenshot to confirm whether
+/// the box is meant to float over the covered text.
+pub(crate) fn overlap_hint_findings(results: &[PageCheckResult]) -> Vec<String> {
+    let mut named = Vec::new();
+    let mut findings = Vec::new();
+    for result in results {
+        let items = result
+            .report
+            .pointer("/problems/overlapHints")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        for item in items {
+            let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
+            let element = text("element");
+            let other = text("other");
+            let key = format!("{element}|{other}");
+            if named.contains(&key) {
+                continue;
+            }
+            let said = |val: &str| match val {
+                "" => String::new(),
+                s if s.contains('"') => format!(" ({s})"),
+                s => format!(" (\"{s}\")"),
+            };
+            findings.push(format!(
+                "{}: `{element}`{} covers `{other}`{} in normal flow (elevated with z-index and shadow). If it is meant to float like a menu, give it position:absolute; if it slid over the text by accident, give the boxes room to stack.",
+                screen_label(result.width, result.text_scale),
+                said(text("text")),
+                said(text("otherText")),
+            ));
+            named.push(key);
+        }
+    }
     findings
 }
 
@@ -2129,7 +2524,7 @@ mod tests {
     }
 
     /// What the kit tied and what is on the page, as JSON text.
-    const PICKS: &str = r#"JSON.stringify({kit:window.__ghostexKit,picks:Array.prototype.map.call(document.querySelectorAll(".gx-pick"),function(p){var h=p.parentElement;return{text:h.textContent.replace(/Pick$/,"").trim(),tag:h.tagName,last:h.lastElementChild===p};})})"#;
+    const PICKS: &str = r#"JSON.stringify({kit:window.__ghostexKit,picks:Array.prototype.map.call(document.querySelectorAll(".gx-pick"),function(p){var h=p.parentElement,n=h.querySelector(".gx-n");return{text:h.textContent.slice(n?n.textContent.length:0).replace(/Pick$/,"").trim(),tag:h.tagName,last:h.lastElementChild===p};})})"#;
 
     fn question(tag: &str, title: &str, choices: &[&str]) -> String {
         let choices = choices
@@ -2583,5 +2978,222 @@ mod tests {
             seen["barTop"].as_f64().unwrap(),
         );
         assert!(long_text <= bar_top && long_text > bar_top - 60.0, "{seen}");
+    }
+
+    #[test]
+    fn overlap_hints_are_deduplicated_and_non_blocking() {
+        let result = PageCheckResult {
+            width: FOLDABLE_WIDTH,
+            screen: None,
+            text_scale: LARGE_TEXT_SCALE,
+            report: json!({
+                "problems": {
+                    "overlap": [],
+                    "overlapHints": [
+                        {"element": "div.raised", "text": "Raised panel", "other": "p", "otherText": "Covered line"}
+                    ]
+                }
+            }),
+            screenshots: Vec::new(),
+        };
+        let dup = PageCheckResult {
+            width: DESKTOP_WIDTH,
+            screen: None,
+            text_scale: 1.0,
+            report: result.report.clone(),
+            screenshots: Vec::new(),
+        };
+        let gate = publish_gate_report(&[result, dup]);
+        assert!(gate.blocking.is_empty(), "{:?}", gate.blocking);
+        assert_eq!(gate.overlap_hints.len(), 1, "{:?}", gate.overlap_hints);
+        assert!(gate.overlap_hints[0].contains("div.raised"));
+        assert!(gate.overlap_hints[0].contains("position:absolute"));
+    }
+
+    /// Solid opaque floating overlays (dropdown menus, partial cover, open dialogs) do not count
+    /// as overlapping text at 130% text scale, while same-layer text, translucent overlays,
+    /// menu-internal collisions, text spilling out of a menu, clipped text, viewport-fixed bars,
+    /// and normal-flow cards sliding over paragraphs still fail, and ambiguous elevated in-flow
+    /// boxes report a non-blocking hint.
+    #[test]
+    fn opaque_floating_overlays_pass_while_real_overlaps_still_fail() {
+        if chrome_binary().is_none() {
+            eprintln!("skipped: no Chrome to check pages with");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let run = |name: &str, body_and_style: &str, scale: f64| -> Value {
+            let page = dir.path().join(format!("{name}.html"));
+            std::fs::write(
+                &page,
+                format!(
+                    "<!doctype html><html><head><meta name=\"ghostex-page\" content=\"v2\"><title>{name}</title>{body_and_style}</body></html>"
+                ),
+            )
+            .expect("write page");
+            let checks = [PageCheck {
+                width: FOLDABLE_WIDTH,
+                text_scale: scale,
+                light: false,
+                screenshot: None,
+                screen: None,
+            }];
+            check_page(&page, &checks).expect("check page")[0]
+                .report
+                .clone()
+        };
+
+        // 1. Solid opaque dropdown over mockup rows at 130% text: passes cleanly.
+        let dropdown = run(
+            "opaque-dropdown",
+            r#"<style>
+              .mock{position:relative;width:300px;background:#161616;padding:12px}
+              .row{padding:8px 6px}
+              .menu{position:absolute;top:24px;left:16px;width:190px;background:#1e1e1e;border:1px solid #3a3a3a;box-shadow:0 8px 24px rgba(0,0,0,.5);padding:6px;z-index:10}
+            </style></head><body><gx-page>
+              <div class="mock">
+                <div class="row">Trigger row label here</div>
+                <div class="row">Covered row one beneath menu</div>
+                <div class="row">Covered row two beneath menu</div>
+                <div class="menu"><div>Claude Sonnet</div><div>Gemini Neon</div><div>Codex Spark</div></div>
+              </div>
+            </gx-page>"#,
+            LARGE_TEXT_SCALE,
+        );
+        assert!(problem_findings(&dropdown).is_empty(), "{dropdown}");
+
+        // 2. Partial cover + pointer-events:none + below the fold: passes cleanly.
+        let partial = run(
+            "partial-cover",
+            r#"<style>
+              .spacer{height:1200px}
+              .mock{position:relative;width:360px;background:#161616;padding:12px;pointer-events:none}
+              .menu{position:absolute;top:12px;left:130px;width:160px;background:#202020;border:1px solid #444;padding:6px}
+            </style></head><body><gx-page>
+              <div class="spacer">Top</div>
+              <div class="mock">
+                <div>Left visible part and right covered part of this line</div>
+                <div class="menu"><div>Option Alpha</div><div>Option Beta</div></div>
+              </div>
+            </gx-page>"#,
+            LARGE_TEXT_SCALE,
+        );
+        assert!(problem_findings(&partial).is_empty(), "{partial}");
+
+        // 3. See-through rgba box over text: still refused.
+        let translucent = run(
+            "translucent-menu",
+            r#"<style>
+              .mock{position:relative;width:300px;background:#161616;padding:12px}
+              .menu{position:absolute;top:12px;left:12px;width:200px;background:rgba(30,30,30,0.65);padding:8px;z-index:10}
+            </style></head><body><gx-page>
+              <div class="mock">
+                <div>Underlying line one showing through glass</div>
+                <div>Underlying line two showing through glass</div>
+                <div class="menu"><div>Menu item one</div><div>Menu item two</div></div>
+              </div>
+            </gx-page>"#,
+            1.0,
+        );
+        assert!(
+            !translucent["problems"]["overlap"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "{translucent}"
+        );
+
+        // 4. Opacity < 1 on overlay ancestor: still refused.
+        let faded = run(
+            "faded-menu",
+            r#"<style>
+              .mock{position:relative;width:300px;background:#161616;padding:12px}
+              .wrap{position:absolute;top:12px;left:12px;opacity:0.7;z-index:10}
+              .menu{width:200px;background:#1e1e1e;padding:8px}
+            </style></head><body><gx-page>
+              <div class="mock">
+                <div>Underlying line under semi-opaque wrapper</div>
+                <div class="wrap"><div class="menu"><div>Menu item one</div></div></div>
+              </div>
+            </gx-page>"#,
+            1.0,
+        );
+        assert!(
+            !faded["problems"]["overlap"].as_array().unwrap().is_empty(),
+            "{faded}"
+        );
+
+        // 5. Menu whose own words collide inside the menu: still refused.
+        let inner_collide = run(
+            "menu-inner-collide",
+            r#"<style>
+              .mock{position:relative;width:300px;height:140px;background:#161616;padding:12px}
+              .menu{position:absolute;top:12px;left:12px;width:180px;background:#1e1e1e;padding:8px;z-index:10}
+              .i1{height:10px}
+            </style></head><body><gx-page>
+              <div class="mock">
+                <div>Background line</div>
+                <div class="menu"><div class="i1">First item<br>wraps down</div><div>Second item collided</div></div>
+              </div>
+            </gx-page>"#,
+            1.0,
+        );
+        assert!(
+            !inner_collide["problems"]["overlap"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "{inner_collide}"
+        );
+
+        // 6. Normal-flow solid card sliding over next paragraph at 130% text: still refused.
+        let flow_slide = run(
+            "flow-card-slide",
+            r#"<style>
+              .slot{height:44px;width:260px}
+              .card{position:relative;background:#1e1e1e;padding:8px 12px}
+              .next{margin-top:8px;width:260px}
+            </style></head><body><gx-page>
+              <div class="slot"><div class="card">A card whose text wraps onto multiple lines when enlarged to 130 percent</div></div>
+              <p class="next">Next paragraph covered by the card above</p>
+            </gx-page>"#,
+            LARGE_TEXT_SCALE,
+        );
+        assert!(
+            !flow_slide["problems"]["overlap"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "{flow_slide}"
+        );
+
+        // 7. Ambiguous in-flow elevated box (z-index > 0 + shadow, no spill): hint, not refusal.
+        let ambiguous = run(
+            "indoubt-hint",
+            r#"<style>
+              .box p.u{margin:0;line-height:20px}
+              .raised{position:relative;margin-top:-20px;z-index:10;background:#1e1e1e;box-shadow:0 10px 28px rgba(0,0,0,.5);padding:2px 8px;width:240px}
+            </style></head><body><gx-page>
+              <div class="box">
+                <p class="u">Paragraph under an in-flow elevated box</p>
+                <div class="raised">Raised panel in normal flow</div>
+              </div>
+            </gx-page>"#,
+            1.0,
+        );
+        assert!(
+            ambiguous["problems"]["overlap"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "{ambiguous}"
+        );
+        assert!(
+            !ambiguous["problems"]["overlapHints"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "{ambiguous}"
+        );
     }
 }

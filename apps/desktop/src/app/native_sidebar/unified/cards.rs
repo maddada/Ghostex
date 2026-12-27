@@ -1,6 +1,7 @@
 //! A Unified sidebar card: the project and the status on top, the title, then the branch, the pull
 //! request and the agent.
 
+use crate::app::native_sidebar::project_tile::project_icon_element;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -191,18 +192,12 @@ pub(super) fn repo_tile(
     show_icon: bool,
     dim: bool,
 ) -> AnyElement {
-    let tile = match card.repo_icon.clone().filter(|_| show_icon) {
-        Some(icon) => gpui::img(icon)
-            .size(px(16.0 * appearance.scale))
-            .flex_shrink_0()
-            .into_any_element(),
-        None => crate::app::native_sidebar::project_header::letter_tile(
-            &card.repo_label,
-            appearance.muted.opacity(0.12),
-            appearance.muted,
-            appearance.scale,
-        ),
-    };
+    let tile = project_icon_element(
+        card.repo_icon.as_ref().filter(|_| show_icon),
+        &card.repo_label,
+        appearance.light,
+        appearance.scale,
+    );
     if dim {
         div().opacity(0.5).child(tile).into_any_element()
     } else {
@@ -266,6 +261,7 @@ impl GhostexGpuiApp {
                 appearance: appearance.clone(),
                 width: px(0.0),
                 pointer_x: px(0.0),
+                count: 0,
             }),
             id: session_id.clone(),
             title: card.session.title().to_owned(),
@@ -274,6 +270,7 @@ impl GhostexGpuiApp {
             hint: Default::default(),
             // A local card kept the pinned drop it always had (`unified_pinned_drop_command` says
             // whether it takes it); a card of another computer that only drags to panes takes none.
+            selection: Default::default(),
             panes_only: !reorders
                 && !card
                     .row
@@ -376,19 +373,13 @@ impl GhostexGpuiApp {
                     return;
                 }
                 app.close_sidebar_extension_view(window, cx);
-                if modifiers.alt && app.open_session_popup_beside_lanes(&session_id, cx) {
-                    return;
-                }
+                app.note_row_click(&session_id, modifiers.alt);
                 app.dispatch_native_sidebar_ui(
                     json!({"type": "selectSession", "sessionId": session_id, "mode": "focus"}),
                     cx,
                 );
                 let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
                 app.reveal_floating_sessions(cx);
-                // Option-click (Alt) opens it in its own window too (app/session_popup/).
-                if modifiers.alt {
-                    app.open_session_popup_for_row(&session_id, cx);
-                }
             }),
         )
         .on_mouse_down(

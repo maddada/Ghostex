@@ -1,210 +1,314 @@
+//! The bar under every card: five seats that never move (gx-chat-core inbox_catch_up/seats.rs), and
+//! right above it what a card has beside them.
+
+use super::seats::{SEATS_GAP, seat_sizes};
 use super::*;
 
+pub(super) const BAR_HEIGHT: f32 = 60.0;
+/// What the bar keeps free at its sides.
+const BAR_EDGE: f32 = 18.0;
+
+/// What a seat shows: its word, what it says on hover, and a picture or its key beside the word.
+#[derive(Default)]
+struct Seat {
+    id: &'static str,
+    /// Its share of the bar, and whether its picture and key have room.
+    width: f32,
+    roomy: bool,
+    label: String,
+    hint: String,
+    hotkey: Option<&'static str>,
+    /// The key itself after the word, instead of in the hint only.
+    key: String,
+    icon: Option<&'static str>,
+    icon_after: Option<&'static str>,
+    main: bool,
+    /// The card has nothing for it.
+    dimmed: bool,
+}
+
+impl Seat {
+    fn draw(self, p: &ChatAppearance) -> gpui::Stateful<gpui::Div> {
+        let s = p.scale;
+        let picture = |path: &'static str| {
+            svg()
+                .path(path)
+                .size(px(13.0 * s))
+                .flex_shrink_0()
+                .text_color(p.card_muted)
+        };
+        let fills = if self.main {
+            next_fills(p)
+        } else {
+            p.neutral_button_fills()
+        };
+        let edge = if self.roomy { 6.0 } else { 3.0 };
+        let button = div()
+            .id(self.id)
+            .role(gpui::Role::Button)
+            .aria_label(self.label.clone())
+            .w(px(self.width * s))
+            .h(px(BUTTON_HEIGHT * s))
+            .flex_shrink_0()
+            .px(px(edge * s))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(7.0 * s))
+            .rounded(px(BUTTON_RADIUS * s))
+            .border_1()
+            .text_color(p.foreground)
+            .chat_filled(fills, !self.dimmed)
+            .when(!self.roomy, |seat| seat.text_size(px(12.5 * s)))
+            .children(self.icon.filter(|_| self.roomy).map(picture))
+            .child(div().min_w_0().truncate().child(self.label))
+            .children(self.icon_after.filter(|_| self.roomy).map(picture))
+            .when(self.roomy && !self.key.is_empty(), |seat| {
+                seat.child(key_cap(&self.key, p))
+            });
+        if self.dimmed {
+            return button.opacity(0.4);
+        }
+        let button = button.chat_cursor_pointer();
+        match self.hotkey {
+            _ if self.hint.is_empty() => button,
+            Some(hotkey) => button.with_tip_key(&self.hint, hotkey),
+            None => button.with_tip(&self.hint),
+        }
+    }
+}
+
 impl NativeChatView {
-    /// The bar at the window's bottom, in the same place on every card: Later, Snooze and
-    /// Dismiss (an ask's), then the card's own next step (Reply, Seen, Go to the asks, Back to the
-    /// chat). An ask's answers stand right above it (answers.rs).
+    /// The seats in `room`, over them `beside`: what a card has that no seat is for (its threads, a
+    /// pick of several). A notice on its own has only the seats it needs, as nothing comes after it.
     pub(super) fn catch_up_bar(
         &mut self,
         value: &Value,
-        phase: &str,
-        has_page: bool,
-        foot: Option<(Vec<AnyElement>, Vec<AnyElement>)>,
+        room: f32,
+        beside: Vec<AnyElement>,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let fills = p.neutral_button_fills();
-        let mut left: Vec<AnyElement> = Vec::new();
-        let mut right: Vec<AnyElement> = Vec::new();
-        let (foot_lead, foot_buttons) = foot.unwrap_or_default();
-        match phase {
-            "status" => {
-                let card = value["card"].clone();
-                let key = text(&card, "key");
-                if self.catch_up_snoozing(&key) {
-                    left = self.catch_up_snooze_lengths(&card["snooze"], fills, p, cx);
-                } else {
-                    left.push(key_button(
-                        "inbox-catch-up-later",
-                        &text(&card, "laterLabel"),
-                        "Keep it in your Inbox for later",
-                        &bound_key("catchUpLater"),
-                        true,
-                        card["later"].clone(),
-                        fills,
-                        p,
-                        cx,
-                    ));
-                    left.extend(self.catch_up_snooze_button(&key, &card["snooze"], p, cx));
-                    // A to-do style status: its link and Details, then Reply and Seen.
-                    right.extend(foot_lead);
-                    right.extend(foot_buttons);
-                    right.extend(self.catch_up_reply_button(&card, fills, p, cx));
-                    right.push(key_button(
-                        "inbox-catch-up-read",
-                        &text(&card, "readLabel"),
-                        if card["review"].is_object() {
-                            "Approve it and go on"
-                        } else {
-                            "Mark it seen and go on"
-                        },
-                        &bound_key("catchUpRead"),
-                        false,
-                        card["read"].clone(),
-                        next_fills(p),
-                        p,
-                        cx,
-                    ));
-                }
-            }
-            "ask" => {
-                let ask = value["ask"].clone();
-                let key = text(&ask, "key");
-                if self.catch_up_snoozing(&key) {
-                    left = self.catch_up_snooze_lengths(&ask["snooze"], fills, p, cx);
-                } else {
-                    left.push(key_button(
-                        "inbox-catch-up-ask-later",
-                        &text(&ask["later"], "label"),
-                        if ask["gone"].is_object() {
-                            "Go on to the next one"
-                        } else {
-                            "Skip it; it stays in your Inbox"
-                        },
-                        &bound_key("catchUpLater"),
-                        true,
-                        ask["later"]["command"].clone(),
-                        fills,
-                        p,
-                        cx,
-                    ));
-                    left.extend(self.catch_up_snooze_button(&key, &ask["snooze"], p, cx));
-                    if ask["dismiss"].is_object() {
-                        let command = ask["dismiss"]["command"].clone();
-                        let label = text(&ask["dismiss"], "label");
-                        left.push(
-                            plain_button("inbox-catch-up-dismiss", &label, quiet_fills(p), p)
-                                .with_tip(dismiss_tip(&label))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.invoke(command.clone(), cx)
-                                }))
-                                .into_any_element(),
-                        );
-                    }
-                    if ask["gone"].is_object() {
-                        // Its page was taken back: Next (the left key) moves on.
-                    } else if has_page {
-                        // The page has its own Submit, which moves on.
-                    } else if foot_buttons.is_empty()
-                        && ask["row"]["needs"] == true
-                        && !ask["answers"].is_array()
-                    {
-                        right.push(quiet_text(
-                            "Press \u{21b5} to answer it in its own window",
-                            p,
-                        ));
-                    }
-                    // Its floating card's foot: threads, a link, Details and the answers no
-                    // numbered list shows (a pick of several, Open for a thread that waits).
-                    right.extend(foot_lead);
-                    right.extend(foot_buttons);
-                    right.extend(self.catch_up_reply_button(&ask["row"], fills, p, cx));
-                }
-            }
-            "pause" => {
-                let pause = &value["pause"];
-                let stop = pause["stop"]["command"].clone();
-                let hint = |button: &Value, usual: &str| match text(button, "hint") {
-                    hint if hint.is_empty() => usual.to_string(),
-                    hint => hint,
-                };
-                left.push(
-                    quiet_button("inbox-catch-up-stop", &text(&pause["stop"], "label"), p)
-                        .with_tip(&hint(&pause["stop"], "Close; the asks stay in your Inbox"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.invoke(stop.clone(), cx)))
-                        .into_any_element(),
-                );
-                right.push(key_button(
-                    "inbox-catch-up-go",
-                    &text(&pause["go"], "label"),
-                    &hint(&pause["go"], "Go on to the pings"),
-                    &bound_key("catchUpRead"),
-                    false,
-                    pause["go"]["command"].clone(),
-                    next_fills(p),
+        let item = match text(value, "phase").as_str() {
+            "status" => &value["card"],
+            "ask" => &value["ask"],
+            _ => &Value::Null,
+        };
+        let key = text(item, "key");
+        let seats = &value["seats"];
+        let more = &seats["more"];
+        let mut beside = beside;
+        if more.is_object() {
+            let command = more["command"].clone();
+            beside.push(
+                plain_button(
+                    "inbox-catch-up-more",
+                    &text(more, "label"),
+                    quiet_fills(p),
                     p,
-                    cx,
-                ));
-            }
-            _ => {
-                let end = &value["end"];
-                right.push(key_button(
-                    "inbox-catch-up-back",
-                    &text(&end["back"], "label"),
-                    "Close Catch up",
-                    "\u{21b5}",
-                    false,
-                    end["back"]["command"].clone(),
-                    fills,
-                    p,
-                    cx,
-                ));
-            }
+                )
+                .with_tip(&text(more, "hint"))
+                .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
+                .into_any_element(),
+            );
         }
+        let snoozing = seats["snooze"]["lengths"].is_array() && self.catch_up_snoozing(&key);
+        let bar = if snoozing {
+            let fills = p.neutral_button_fills();
+            self.catch_up_snooze_lengths(&seats["snooze"]["lengths"], fills, p, cx)
+        } else {
+            self.catch_up_seats(value, &key, room, p, cx)
+        };
         div()
             .id("inbox-catch-up-bar")
             .relative()
             .child(crate::app::element::page_cover())
             .w_full()
             .flex_shrink_0()
-            .min_h(px(60.0 * s))
             .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
-            .gap(px(8.0 * s))
-            .px(px(18.0 * s))
-            .pt(px(12.0 * s))
-            .pb(px(14.0 * s))
-            .children(left)
-            .children(right)
+            .flex_col()
+            .when(!beside.is_empty(), |bar| {
+                bar.child(
+                    div()
+                        .w_full()
+                        .pt(px(8.0 * s))
+                        .px(px(18.0 * s))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(8.0 * s))
+                        .children(beside),
+                )
+            })
+            .child(
+                div()
+                    .w_full()
+                    .min_h(px(BAR_HEIGHT * s))
+                    .flex()
+                    // The lengths of Snooze can take two lines, the seats never do.
+                    .when(snoozing, |bar| bar.flex_wrap())
+                    .items_center()
+                    .justify_center()
+                    .gap(px(SEATS_GAP * s))
+                    .px(px(BAR_EDGE * s))
+                    .pt(px(12.0 * s))
+                    .pb(px(14.0 * s))
+                    .children(bar),
+            )
             .into_any_element()
+    }
+
+    fn catch_up_seats(
+        &self,
+        value: &Value,
+        key: &str,
+        room: f32,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let s = p.scale;
+        let seats = &value["seats"];
+        let alone = value["solo"] == true;
+        // The panel's edges take a pixel each.
+        let sizes = seat_sizes((room - 2.0) / s - 2.0 * BAR_EDGE);
+        let empty = |width: f32| {
+            div()
+                .w(px(width * s))
+                .h(px(BUTTON_HEIGHT * s))
+                .flex_shrink_0()
+                .into_any_element()
+        };
+        let plain = |id: &'static str, seat: &Value| Seat {
+            id,
+            width: sizes.seat,
+            roomy: sizes.roomy,
+            label: text(seat, "label"),
+            hint: text(seat, "hint"),
+            main: seat["main"] == true,
+            ..Seat::default()
+        };
+        // One that only runs its command.
+        let runs = |seat: Seat, command: &Value, cx: &mut Context<Self>| {
+            let command = command.clone();
+            Seat {
+                dimmed: !command.is_object(),
+                ..seat
+            }
+            .draw(p)
+            .when(command.is_object(), |seat| {
+                seat.on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
+            })
+        };
+        let mut bar: Vec<Option<(bool, AnyElement)>> = Vec::new();
+        let later = &seats["later"];
+        bar.push(later.is_object().then(|| {
+            let seat = Seat {
+                key: bound_key("catchUpLater"),
+                icon: (text(later, "label") == "Later").then_some("titlebar/clock.svg"),
+                ..plain("inbox-catch-up-later", later)
+            };
+            let has = later["command"].is_object();
+            (has, runs(seat, &later["command"], cx).into_any_element())
+        }));
+        let snooze = &seats["snooze"];
+        bar.push(snooze.is_object().then(|| {
+            let has = snooze["lengths"].is_array();
+            let key = key.to_string();
+            let button = Seat {
+                hotkey: Some("inboxSnooze"),
+                icon_after: Some("titlebar/chevron-down.svg"),
+                dimmed: !has,
+                ..plain("inbox-catch-up-snooze", snooze)
+            }
+            .draw(p)
+            .when(has, |button| {
+                button.on_click(cx.listener(move |this, _, _, cx| {
+                    this.board.catch_up_snooze = Some(key.clone());
+                    cx.notify();
+                }))
+            });
+            (has, button.into_any_element())
+        }));
+        let reply = &seats["reply"];
+        bar.push(reply.is_object().then(|| {
+            let has = reply["reply"].is_object();
+            let seat = Seat {
+                hotkey: Some("catchUpReply"),
+                ..plain("inbox-catch-up-reply", reply)
+            };
+            (has, self.catch_up_reply_seat(reply, seat, p, cx))
+        }));
+        let fourth = &seats["fourth"];
+        bar.push(fourth.is_object().then(|| {
+            let has = fourth["command"].is_object();
+            let link = fourth["link"] == true;
+            let seat = Seat {
+                hotkey: link.then_some("catchUpOpenLink"),
+                ..plain("inbox-catch-up-fourth", fourth)
+            };
+            let action = match text(value, "phase").as_str() {
+                "status" => &value["card"]["row"]["statusAction"],
+                _ => &value["ask"]["row"]["statusAction"],
+            };
+            let menu = if link {
+                super::super::dock_ask_modal::link_menu(action)
+            } else {
+                Vec::new()
+            };
+            let button = runs(seat, &fourth["command"], cx).when(!menu.is_empty(), |button| {
+                button.on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |chat, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        chat.show_page_card_menu(menu.clone(), event.position, window, cx);
+                    }),
+                )
+            });
+            (has, button.into_any_element())
+        }));
+        let next = &seats["next"];
+        let ends = text(value, "phase") == "end";
+        bar.push(next.is_object().then(|| {
+            let command = next["command"].clone();
+            let seat = Seat {
+                width: sizes.last,
+                key: match ends {
+                    // Enter goes on to what finished instead, while that is offered.
+                    true if value["end"]["next"].is_object() => String::new(),
+                    true => "\u{21b5}".to_string(),
+                    false => bound_key("catchUpRead"),
+                },
+                ..plain("inbox-catch-up-next", next)
+            };
+            let button = seat.draw(p).on_click(cx.listener(move |this, _, _, cx| {
+                // The end came up under a press meant for the card before it: closing now would
+                // take the last answer's Undo with it.
+                if !ends || this.look().settled() {
+                    this.invoke(command.clone(), cx);
+                }
+            }));
+            (true, button.into_any_element())
+        }));
+        let last = bar.len() - 1;
+        bar.into_iter()
+            .enumerate()
+            .filter_map(|(place, seat)| match seat {
+                Some((has, seat)) => (has || !alone).then_some(seat),
+                None if alone => None,
+                None => Some(empty(if place == last {
+                    sizes.last
+                } else {
+                    sizes.seat
+                })),
+            })
+            .collect()
     }
 
     /// Whether the bar shows the Snooze lengths of the item `key`.
     fn catch_up_snoozing(&self, key: &str) -> bool {
         !key.is_empty() && self.board.catch_up_snooze.as_deref() == Some(key)
-    }
-
-    /// Snooze, on every item that can wait: its press swaps the bar for the lengths.
-    fn catch_up_snooze_button(
-        &self,
-        key: &str,
-        lengths: &Value,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !lengths.is_array() {
-            return None;
-        }
-        let s = p.scale;
-        let key = key.to_string();
-        Some(
-            plain_button("inbox-catch-up-snooze", "Snooze", quiet_fills(p), p)
-                .with_tip_key("Hide it, then bring it back later", "inboxSnooze")
-                .child(
-                    svg()
-                        .path("titlebar/chevron-down.svg")
-                        .size(px(12.0 * s))
-                        .text_color(p.card_muted),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.board.catch_up_snooze = Some(key.clone());
-                    cx.notify();
-                }))
-                .into_any_element(),
-        )
     }
 
     /// "Snooze for", every length and Cancel.
@@ -273,71 +377,54 @@ impl NativeChatView {
     }
 
     /// CDXC:Coordinators 2026-12-10 DECISION:
-    /// User (W281 follow-up, #1553): a Reply button in Catch up next to Done, "behaving like the Inbox reply arrow (including the \"Reply in the chat\" setting from #771)", so replying needs no Pop out first. It is the bar's last button on an ask whose row can be replied to: the reply box at the press, or with Reply in the chat on, the reply goes into the chat box and Catch up closes so the chat box can be typed in (the row's floating panel steps aside the same way). Once replied it shows the words sent and takes no second reply, as the row's arrow does. The phone matches (InboxCatchUp.tsx).
-    fn catch_up_reply_button(
+    /// User (W281 follow-up, #1553): a Reply button in Catch up next to Done, "behaving like the Inbox reply arrow (including the \"Reply in the chat\" setting from #771)", so replying needs no Pop out first. It opens the reply box at the press, or with Reply in the chat on, the reply goes into the chat box and Catch up closes so the chat box can be typed in (the row's floating panel steps aside the same way). Once replied it shows the words sent on hover and takes no second reply, as the row's arrow does. The phone matches (InboxCatchUp.tsx).
+    fn catch_up_reply_seat(
         &self,
         row: &Value,
-        fills: super::super::appearance::ChatButtonFills,
+        seat: Seat,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> AnyElement {
         let reply = row["reply"].clone();
-        if !reply.is_object() {
-            return None;
-        }
-        let s = p.scale;
-        let replied = text(row, "replied");
-        let answer = Self::reply_answer(&reply, &replied, false);
-        let picked = answer["picked"] == true;
-        let label = if picked {
-            format!("Replied: {}", text(&answer, "label"))
-        } else {
-            "Reply".to_string()
-        };
+        let answer = Self::reply_answer(&reply, &text(row, "replied"), false);
+        let picked = reply.is_object() && answer["picked"] == true;
         let in_chat = self.snapshot["inboxReplyInChat"] == true;
         let close = self.inbox_catch_up()["close"].clone();
-        Some(
-            plain_button("inbox-catch-up-reply", &label, fills, p)
-                .child(
-                    svg()
-                        .path(if picked {
-                            "titlebar/check.svg"
-                        } else {
-                            "titlebar/arrow-back-up.svg"
-                        })
-                        .size(px(13.0 * s))
-                        .flex_shrink_0()
-                        .text_color(p.card_muted),
-                )
-                .when(picked, |button| button.opacity(0.6))
-                .with_tip_key(
-                    if picked {
-                        "Already replied"
-                    } else if in_chat {
-                        "Reply in the chat box"
-                    } else {
-                        "Write a reply and send it"
-                    },
-                    "catchUpReply",
-                )
-                .on_click(
-                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        if picked {
-                            return;
-                        }
-                        let at = event.position();
-                        let command = json!({
-                            "question": reply.clone(),
-                            "at": [f32::from(at.x), f32::from(at.y)],
-                        });
-                        if this.snapshot["inboxReplyInChat"] == true {
-                            this.invoke(close.clone(), cx);
-                        }
-                        this.open_row_reply(&command, window, cx);
-                    }),
-                )
-                .into_any_element(),
-        )
+        let hint = if picked {
+            format!("Replied: {}", text(&answer, "label"))
+        } else if in_chat {
+            "Reply in the chat box".to_string()
+        } else {
+            "Write a reply and send it".to_string()
+        };
+        Seat {
+            icon_after: Some(if picked {
+                "titlebar/check.svg"
+            } else {
+                "titlebar/arrow-back-up.svg"
+            }),
+            dimmed: !reply.is_object(),
+            hint,
+            ..seat
+        }
+        .draw(p)
+        .when(picked, |button| button.opacity(0.6))
+        .when(reply.is_object() && !picked, |button| {
+            button.on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let at = event.position();
+                    let command = json!({
+                        "question": reply.clone(),
+                        "at": [f32::from(at.x), f32::from(at.y)],
+                    });
+                    if this.snapshot["inboxReplyInChat"] == true {
+                        this.invoke(close.clone(), cx);
+                    }
+                    this.open_row_reply(&command, window, cx);
+                }),
+            )
+        })
+        .into_any_element()
     }
 }

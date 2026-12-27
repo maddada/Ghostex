@@ -802,13 +802,30 @@ impl GhostexGpuiApp {
     }
 
     /// The feed as the panel draws it: each row carries its computer's icon, the one its sidebar
-    /// row ends with (`notification_computer_icon`).
+    /// row ends with (`notification_computer_icon`), and a coordinator's row the coordinator icon.
     pub(crate) fn notification_feed_for_panel(
         &self,
         mut feed: GpuiNotificationFeedState,
     ) -> GpuiNotificationFeedState {
         for item in &mut feed.items {
             item.computer_icon = self.notification_computer_icon(&item.machine);
+            let key = ghostex_gx_core::SessionKey {
+                machine: item.machine.clone(),
+                project_id: item.project_id.clone(),
+                session_id: item.session_id.clone(),
+            };
+            let coordinator =
+                self.gx_store
+                    .core
+                    .presentation()
+                    .session(&key)
+                    .is_some_and(|session| {
+                        session.coordinator_role.as_deref() == Some("coordinator")
+                            && !session.is_chief
+                    });
+            if coordinator {
+                item.agent_name = Some(crate::app::helpers::COORDINATOR_AGENT_ICON.to_string());
+            }
         }
         feed
     }

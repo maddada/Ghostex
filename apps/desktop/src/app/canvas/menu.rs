@@ -15,7 +15,7 @@ use gpui::{Bounds, Context, IntoElement, Pixels, Styled as _, Window};
 
 use super::{drawing_included_in_git, list_drawings};
 use crate::app::context_menu::GpuiContextMenu;
-use crate::*;
+use crate::app::core::*;
 
 thread_local! {
     /// Where the Canvas tab was drawn, so its menu opens below it.
@@ -84,10 +84,10 @@ impl GhostexGpuiApp {
                 let app = app.clone();
                 let pane = pane.clone();
                 let file = drawing.file.clone();
-                move |_: &mut Window, cx: &mut gpui::App| {
+                move |window: &mut Window, cx: &mut gpui::App| {
                     let _ = app.update(cx, |this, cx| {
                         this.in_view_scope(pane.as_ref(), |this| {
-                            this.canvas_open_delete(&file, cx)
+                            this.canvas_open_delete(&file, window, cx)
                         });
                     });
                 }

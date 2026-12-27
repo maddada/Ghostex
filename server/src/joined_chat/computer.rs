@@ -570,7 +570,14 @@ async fn unpack(
     let (draft, queue) = match filled {
         Ok(filled) => filled,
         Err(error) => {
-            // Half a chat is worse than none: the whole one is still where it was.
+            // Half a chat is worse than none: the whole one is still where it was, its queue too.
+            if let Ok(db) = open(state) {
+                let _ = crate::session_chat_queue::forget_session_chat_queue(
+                    &db,
+                    &project_id,
+                    Some(&session_id),
+                );
+            }
             let _ = switch::lifecycle(state, "/api/removeSession", &project_id, &session_id).await;
             return Err(error);
         }

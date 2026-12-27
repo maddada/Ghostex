@@ -58,7 +58,7 @@ pub fn migrate_sidebar_rail_settings_once() {
     );
 }
 
-/// Pins Usage (the line chart at the rail's foot) on `sidebarRailPins` in an existing settings
+/// Pins Usage (the line chart) on `sidebarRailPins` in an existing settings
 /// file, once, when the Usage window arrived (CDXC:Sidebar 2026-12-03 DECISION on
 /// `pin_usage_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs). The same shape as the
 /// gear's step, with its own marker, `sidebar-rail-usage-pinned`.
@@ -168,6 +168,13 @@ pub fn migrate_sidebar_rail_storage_once() {
     );
 }
 
+/// The marker of [`migrate_sidebar_rail_hey_ghostex_once`].
+pub(super) fn sidebar_rail_hey_ghostex_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-hey-ghostex-pinned")
+}
+
 /// The marker of [`migrate_sidebar_rail_storage_once`].
 pub(crate) fn sidebar_rail_storage_marker_file() -> std::path::PathBuf {
     ghostex_storage_paths()
@@ -180,9 +187,7 @@ pub(crate) fn sidebar_rail_storage_marker_file() -> std::path::PathBuf {
 /// `sidebar-rail-docs-pinned`, beside the other rail markers in the state folder.
 pub fn migrate_sidebar_rail_docs_once() {
     edit_rail_pins_once(
-        ghostex_storage_paths()
-            .state_dir
-            .join("sidebar-rail-docs-pinned"),
+        sidebar_rail_docs_marker_file(),
         ghostex_settings_catalog::pin_docs_on_saved_rail_pins,
         (
             "saved rail pins, docs pinned",
@@ -192,18 +197,123 @@ pub fn migrate_sidebar_rail_docs_once() {
     );
 }
 
+/// Moves Docs and Usage from the rail's foot to the end of its upper icons in an existing settings
+/// file, once (CDXC:Sidebar 2026-12-27 on gx-core `RAIL_FOOT_ITEM`). After the steps that pin them.
+pub fn migrate_sidebar_rail_docs_and_usage_up_once() {
+    edit_rail_pins_once(
+        sidebar_rail_docs_and_usage_marker_file(),
+        ghostex_settings_catalog::move_docs_and_usage_up_on_saved_rail_pins,
+        (
+            "saved rail pins, docs and usage moved up",
+            "no saved rail pins with docs or usage to move",
+        ),
+        "move Docs and Usage up on the rail",
+    );
+}
+
+/// The marker of [`migrate_sidebar_rail_docs_and_usage_up_once`].
+pub(crate) fn sidebar_rail_docs_and_usage_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-docs-and-usage-up")
+}
+
+/// Pins Flow first on `sidebarRailPins` in an existing settings file, once, when its button became
+/// an ordinary rail icon (`pin_flow_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs).
+pub fn migrate_sidebar_rail_flow_once() {
+    edit_rail_pins_once(
+        sidebar_rail_flow_marker_file(),
+        ghostex_settings_catalog::pin_flow_on_saved_rail_pins,
+        (
+            "saved rail pins, flow pinned",
+            "no saved rail pins without flow",
+        ),
+        "pin Flow on the rail",
+    );
+}
+
+/// The marker of [`migrate_sidebar_rail_flow_once`].
+pub(crate) fn sidebar_rail_flow_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-flow-pinned")
+}
+
 /// Pins Media Gen on `sidebarRailPins` in an existing settings file, once.
 pub fn migrate_sidebar_rail_media_gen_once() {
     edit_rail_pins_once(
-        ghostex_storage_paths()
-            .state_dir
-            .join("sidebar-rail-media-gen-pinned"),
+        sidebar_rail_media_gen_marker_file(),
         ghostex_settings_catalog::pin_media_gen_on_saved_rail_pins,
         (
             "saved rail pins, mediaGen pinned",
             "no saved rail pins without mediaGen",
         ),
         "pin Media Gen on the rail",
+    );
+}
+
+fn sidebar_rail_media_gen_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-media-gen-pinned")
+}
+
+fn sidebar_rail_docs_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-docs-pinned")
+}
+
+/// Marks this file's steps as done where gxserver started first and saved the new user's rail
+/// (packages/settings-catalog/src/new_rail.rs), which already is as they would leave it: they
+/// would take Devices off it and keep Flow in view. A step added later is not listed here, so it
+/// reaches these rails like any other.
+pub fn skip_rail_steps_on_a_new_rail() {
+    let read = ghostex_paths::settings_file::read(&shared_sidebar_settings_path());
+    let Some(settings) = read.ok().and_then(|read| read.object) else {
+        return;
+    };
+    if !ghostex_settings_catalog::new_rail::started_new(&settings) {
+        return;
+    }
+    let paths = ghostex_storage_paths();
+    for marker in [
+        paths.sidebar_rail_bell_marker_file(),
+        paths.sidebar_rail_views_marker_file(),
+        paths.sidebar_rail_settings_marker_file(),
+        paths.sidebar_rail_usage_marker_file(),
+        paths.sidebar_rail_autopilot_marker_file(),
+        paths.sidebar_rail_gbots_marker_file(),
+        paths.sidebar_rail_devices_marker_file(),
+        paths.sidebar_rail_remote_screen_marker_file(),
+        paths.sidebar_rail_freefall_marker_file(),
+        sidebar_rail_storage_marker_file(),
+        sidebar_rail_media_gen_marker_file(),
+        sidebar_rail_docs_marker_file(),
+        sidebar_rail_docs_and_usage_marker_file(),
+        sidebar_rail_flow_marker_file(),
+    ] {
+        if marker.exists() {
+            continue;
+        }
+        if let Some(parent) = marker.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(&marker, "started with the new user's rail\n");
+    }
+}
+
+/// Pins Hey Ghostex on `sidebarRailPins` in an existing settings file, once, when its button arrived
+/// (CDXC:HeyGhostex 2026-12-27 in app/hey_ghostex/rail.rs).
+pub fn migrate_sidebar_rail_hey_ghostex_once() {
+    edit_rail_pins_once(
+        sidebar_rail_hey_ghostex_marker_file(),
+        ghostex_settings_catalog::pin_hey_ghostex_on_saved_rail_pins,
+        (
+            "saved rail pins, heyGhostex pinned",
+            "no saved rail pins without heyGhostex",
+        ),
+        "pin Hey Ghostex on the rail",
     );
 }
 

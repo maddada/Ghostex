@@ -6,8 +6,11 @@
 
 use std::time::Duration;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::sidebar::hud_buttons::*;
+use crate::prelude::*;
 
 pub(crate) fn gpui_sidebar_hud_from_gxserver(
     timeout: Duration,

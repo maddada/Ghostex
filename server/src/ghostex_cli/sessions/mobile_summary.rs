@@ -1,3 +1,4 @@
+use ghostex_gx_core::{order_projects_with_worktrees, ProjectOrderItem};
 use serde_json::{json, Map, Value};
 
 use crate::ghostex_cli::args::Flags;
@@ -70,6 +71,36 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
     mobile_session_list_with_preview(result, settings, false)
 }
 
+/// `projects` as the computer's sidebar lists them while it has no saved order.
+///
+/// CDXC:Projects 2026-12-25 WHY: a phone lists the projects that `workspaceGroups.projectOrder` does not name in the order they come here. gxserver lists projects by their last change, so any change to a project moved it to the top of the phone's list, while the computer's sidebar has what Home holds first (`at_home` in packages/gx-core/src/sidebar_view/assemble.rs), then the others by pin, favorite and name, each worktree under its project (`order_sidebar_projects` in projects.rs there). Ordering here gives every phone version the computer's order.
+fn in_sidebar_order(mut projects: Vec<&Value>) -> Vec<&Value> {
+    projects.sort_by_cached_key(|project| {
+        let at_home = crate::chief::presents_as_home(project)
+            || crate::chief::is_help_home_project(project)
+            || crate::no_project::is_no_project_project(project);
+        (!at_home, crate::presentation::project_sort_key(project))
+    });
+    let text = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);
+    let items: Vec<ProjectOrderItem> = projects
+        .iter()
+        .enumerate()
+        .map(|(index, project)| ProjectOrderItem {
+            order_id: index.to_string(),
+            project_id: text(project.get("projectId")).unwrap_or_default(),
+            parent_project_id: text(
+                project
+                    .pointer("/worktreeJson/parentProjectId")
+                    .or_else(|| project.pointer("/worktree/parentProjectId")),
+            ),
+        })
+        .collect();
+    order_projects_with_worktrees(&items)
+        .iter()
+        .filter_map(|item| projects.get(item.order_id.parse::<usize>().ok()?).copied())
+        .collect()
+}
+
 pub(super) fn mobile_session_list_with_preview(
     result: &Value,
     settings: &Map<String, Value>,
@@ -90,9 +121,11 @@ pub(super) fn mobile_session_list_with_preview(
             .get("projects")
             .and_then(Value::as_array)
             .map(|list| {
-                list.iter()
-                    .filter(|project| is_active_gxserver_inventory_project(project))
-                    .collect()
+                in_sidebar_order(
+                    list.iter()
+                        .filter(|project| is_active_gxserver_inventory_project(project))
+                        .collect(),
+                )
             });
     let active_project_ids: Option<std::collections::HashSet<String>> =
         projects.as_ref().map(|list| {
@@ -249,6 +282,10 @@ pub(super) fn mobile_session_list_with_preview(
     {
         map.insert("sidebarActiveProjects".to_string(), json!(false));
     }
+    // CDXC:GxAir 2026-12-26 SEE-ALSO: apps/desktop/src/app/gx_air/list.rs and switch.rs; the phone's Gx Air list follows the computer's big picture and Archive quiet projects (apps/mobile/app/src/contract/airList.ts). Sent only when picked; older phones ignore them.
+    for key in ["gxAirShowBig", "gxAirArchiveAfter"] {
+        insert_present(&mut map, key, settings.get(key));
+    }
     // Its Parked shelf shows only while session parking is on (the default).
     if settings
         .get("enableSessionParking")
@@ -269,10 +306,15 @@ pub(super) fn mobile_session_list_with_preview(
     {
         map.insert("unifiedSessionOrder".to_string(), json!(order));
     }
-    // CDXC:Sidebar 2026-12-05 SEE-ALSO: packages/gx-core/src/sidebar_view/ordering.rs (Session order); the phone's Project list orders Working and Sessions as the computer does (apps/mobile/app/src/contract/grouping.ts). Sent only when it is Alphabetical, Created or Manual (the default is Recent activity); an older phone ignores it and keeps Recent.
+    // CDXC:Sidebar 2026-12-05 SEE-ALSO: packages/gx-core/src/sidebar_view/ordering.rs (Session order); the phone's Project list orders Working and Sessions as the computer does (apps/mobile/app/src/contract/grouping.ts). Sent only when it is Alphabetical, Created or Manual, which is also what an unsaved order is once this computer's rows are numbered for it (server/src/session_order_start.rs); the phone reads a missing one as Recent, and an older phone ignores it and keeps Recent.
+    let unsaved_order = result
+        .pointer("/capabilities/manualSessionOrder")
+        .and_then(Value::as_bool)
+        .and_then(|ready| ready.then_some("manual"));
     if let Some(order) = settings
         .get("projectSessionOrder")
         .and_then(Value::as_str)
+        .or(unsaved_order)
         .filter(|order| matches!(*order, "alphabetical" | "created" | "manual"))
     {
         map.insert("projectSessionOrder".to_string(), json!(order));
@@ -390,8 +432,18 @@ pub(super) fn mobile_session_list_with_preview(
                         );
                         insert_present(
                             &mut project_map,
+                            "iconRef",
+                            identity_icon.and_then(|icon| icon.get("iconRef")),
+                        );
+                        insert_present(
+                            &mut project_map,
                             "themeColor",
                             identity_icon.and_then(|icon| icon.get("themeColor")),
+                        );
+                        insert_present(
+                            &mut project_map,
+                            "ghostColor",
+                            identity_icon.and_then(|icon| icon.get("ghostColor")),
                         );
                         insert_present(
                             &mut project_map,
@@ -546,12 +598,20 @@ pub(super) fn insert_built_in_features(map: &mut Map<String, Value>) {
     ) {
         features.push(ghostex_settings_catalog::built_in_extensions::BEADS);
     }
+    let mut features_off = crate::ghostex_cli::built_in_extensions::disabled_built_in_features();
+    /*
+    CDXC:Experience 2026-12-27 DECISION:
+    The user put the question "How often do you use agents in the terminal?" on the phone too, and "the phone follows the answer on each computer". `agentsInTerminal` is a setting, not a built-in feature, so its id joins one of the two lists here: `builtInFeatures` while this computer's answer shows agents in the terminal (Daily), `builtInFeaturesOff` while it hides them (Rarely or Sometimes). A computer too old to know the question is in neither, which the phone reads as shown and leaves the question out of its Settings; an older phone ignores the id.
+    SEE-ALSO: apps/mobile/app/src/sessions/agentsInTerminalSwitch.ts, packages/settings-catalog/src/agents_in_terminal.rs.
+    */
+    if crate::ghostex_cli::built_in_extensions::agents_in_terminal_shown() {
+        features.push(ghostex_settings_catalog::agents_in_terminal::KEY);
+    } else {
+        features_off.push(ghostex_settings_catalog::agents_in_terminal::KEY);
+    }
     map.insert("builtInFeatures".to_string(), json!(features));
     // CDXC:VoiceMode 2026-10-25 WHY: a feature that is on by default (the voice agent) cannot be read from `builtInFeatures`, where a computer too old to know its switch leaves it out; `builtInFeaturesOff` names it only when this computer has it switched off (`disabled_features_with`).
-    map.insert(
-        "builtInFeaturesOff".to_string(),
-        json!(crate::ghostex_cli::built_in_extensions::disabled_built_in_features()),
-    );
+    map.insert("builtInFeaturesOff".to_string(), json!(features_off));
 }
 
 fn mobile_sort_order(session: &Value) -> f64 {
@@ -878,7 +938,35 @@ pub(crate) fn mobile_summary_for_session(
     to_mobile_session_list(&json!({ "sessions": [cli] }), &Map::new())["sessions"][0].clone()
 }
 
+/// The session as its dots read it: what is snoozed in the Inbox draws none, on every phone
+/// (gx-protocol `PresentationSession::quieted`, the same rule).
+fn quieted(session: &Value) -> Value {
+    let mut quiet = session.clone();
+    let Some(fields) = quiet.as_object_mut() else {
+        return quiet;
+    };
+    for key in [
+        "awaitingApproval",
+        "awaitingAnswer",
+        "blockedSince",
+        "blockedReason",
+    ] {
+        fields.remove(key);
+    }
+    if fields.get("quotaWaitState").and_then(Value::as_str) == Some("blocked") {
+        fields.insert("quotaWaitState".to_string(), json!("waiting"));
+    }
+    let finished = session.pointer("/attention/kind").and_then(Value::as_str) == Some("finished");
+    if fields.get("activity").and_then(Value::as_str) == Some("attention") && !finished {
+        fields.insert("activity".to_string(), json!("idle"));
+        fields.remove("attention");
+    }
+    quiet
+}
+
 fn to_mobile_session_summary(session: &Value) -> Value {
+    let quiet = (session.get("waitSnoozed") == Some(&Value::Bool(true))).then(|| quieted(session));
+    let session = quiet.as_ref().unwrap_or(session);
     let s = |key: &str| session.get(key);
     let mut map = Map::new();
     // CDXC:Drafts 2026-11-02 SEE-ALSO: apps/mobile/app/src/contract/sessionDrafts.ts and draftArrivals.ts need the draft marker and creation clock to put every unsent session into Drafts and to open Drafts when a new one lands there (packages/gx-core/src/sidebar_view/draft_arrivals.rs); the composer-text flag draws the row's draft dot.
@@ -1010,6 +1098,8 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_js(&mut map, "nonCliMode", &[s("nonCliMode")]);
     // The same trap for a GBot chat's bot and opener (server/src/gbots/presentation.rs).
     insert_js(&mut map, "gbotsChat", &[s("gbotsChat")]);
+    insert_js(&mut map, "lastMessage", &[s("lastMessage")]);
+    insert_js(&mut map, "lastUserMessageAt", &[s("lastUserMessageAt")]);
     insert_js(
         &mut map,
         "coordinatorProjectId",

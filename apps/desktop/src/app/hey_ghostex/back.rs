@@ -1,36 +1,35 @@
 //! Nothing said is lost: Undo, "bring back the last one", and moving a message that already arrived.
 //!
-//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2766, "Back to the list, all there"): Undo used to throw the message away. It opens the list again, with the words and the circled parts, to send it somewhere else.
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2766, "Back to the list, all there"): Undo used to throw the message away. It opens the list again, with the words and the pictures, to send it somewhere else.
 //!
-//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2767): the last one comes back by voice ("Hey Ghostex, bring back the last one", or "undo"), and Settings › Dictation › Past recordings shows the circled parts and has a Send to button.
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2767): the last one comes back by voice ("Hey Ghostex, bring back the last one", or "undo"), and Settings › Dictation › Past recordings shows the pictures and has a Send to button.
 //!
-//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2768, "Move it"): when the wrong chat has read it, one button moves it: the other chat gets it all, and the wrong one is told to drop it.
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2768, "Move it"): when the wrong chat has read it, one button moves it: the other chat gets it all, and the wrong one is told to drop it. Since 2026-12-26 the card is gone once a message is sent (`fade_hey_ghostex_card`), so it is said ("Hey Ghostex, move it to …"), and a message sent early has the button on Ghostex's own toast.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ghostex_gx_core::SessionKey;
-use ghostex_hey_ghostex::words;
+use ghostex_hey_ghostex::{guess, words};
 use gpui::{AppContext as _, Context, RenderImage, Task};
 use serde_json::{Value, json};
 
 use super::chats::MOST_LISTED;
 use super::floating::Redraw;
-use super::state::{Last, Outgoing, Stage, Why};
+use super::state::{Last, Outgoing, Picked, Stage, Why};
 use super::{card, flow, picture};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::platform;
 use crate::app::voice_agent::recorder;
 
-/// The words of a message and its circled parts, small, for the card.
+/// The words of a message and its pictures, small, for the card.
 pub(super) struct Shown {
-    /// With `[Image #n]` where a circle was drawn.
+    /// As in `Outgoing`.
     pub(super) text: String,
     pub(super) pictures: Vec<(u32, Arc<RenderImage>)>,
 }
 
-/// A message whose ten seconds go on while the user is saying the next thing, which may be "undo".
+/// A message whose time to undo goes on while the user is saying the next thing, which may be "undo".
 pub(super) struct Held {
     message: Outgoing,
     _timer: Task<()>,
@@ -86,8 +85,8 @@ impl GhostexGpuiApp {
             .detach();
     }
 
-    /// Something else is about to take the card: a message that can still be undone keeps its ten
-    /// seconds and then goes out by itself.
+    /// Something else is about to take the card: a message that can still be undone keeps the
+    /// time it has left and then goes out by itself.
     pub(super) fn hold_hey_ghostex_message(&mut self, cx: &mut Context<Self>) {
         let Some(Stage::Going { message, at }) = self.hey_ghostex.talk.as_ref().map(|t| &t.stage)
         else {
@@ -109,7 +108,7 @@ impl GhostexGpuiApp {
 
     pub(super) fn send_held_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         if let Some(held) = self.hey_ghostex.held.take() {
-            self.hand_over_hey_ghostex(held.message, None, cx);
+            self.hand_over_hey_ghostex(held.message, None, false, cx);
         }
     }
 
@@ -121,7 +120,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Undo, and "Another chat" after a failure.
+    /// Change, and "Another chat" after a failure.
     pub(super) fn undo_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         let (message, why) = match self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage) {
             Some(Stage::Going { message, .. }) => (message.clone(), Why::Back),
@@ -136,14 +135,10 @@ impl GhostexGpuiApp {
         self.ask_where_hey_ghostex_goes(message, why, cx);
     }
 
-    /// "Move to another chat" on the card of a message that arrived.
-    pub(super) fn move_hey_ghostex(&mut self, cx: &mut Context<Self>) {
-        if let Some(Stage::Arrived { message, .. }) =
-            self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage)
-        {
-            let message = message.clone();
-            self.ask_where_hey_ghostex_goes(message.clone(), Why::Moving(message), cx);
-        }
+    /// Move on the toast of a message that was sent early.
+    pub(super) fn move_hey_ghostex(&mut self, message: Outgoing, cx: &mut Context<Self>) {
+        self.hold_hey_ghostex_message(cx);
+        self.ask_where_hey_ghostex_goes(message.clone(), Why::Moving(message), cx);
     }
 
     /// What "bring back the last one" is about: the message that can still be undone, else the last
@@ -188,7 +183,7 @@ impl GhostexGpuiApp {
         self.hey_ghostex.saved.save();
         self.ask_where_hey_ghostex_goes(message, why, cx);
         if let Some(to) = to {
-            self.choose_hey_ghostex_target(to, cx);
+            self.choose_hey_ghostex_target(to, true, cx);
         }
     }
 
@@ -244,6 +239,7 @@ impl GhostexGpuiApp {
         }
         self.hold_hey_ghostex_message(cx);
         self.ask_where_hey_ghostex_goes(message, Why::Again, cx);
+        self.give_hey_ghostex_keyboard(cx);
     }
 
     /// Opens the list of chats for `message`.
@@ -253,23 +249,41 @@ impl GhostexGpuiApp {
         why: Why,
         cx: &mut Context<Self>,
     ) {
+        // The card only shows something else.
+        let keyboard = self.hey_ghostex.card.keyboard && self.hey_ghostex.talk.is_some();
+        let talk = self.hey_ghostex.talk.as_ref();
+        let typed = talk.and_then(|talk| talk.typed.clone());
+        let (on_screen, likely) = match self.hey_ghostex.talk.as_mut() {
+            Some(talk) => (
+                talk.on_screen.take(),
+                match talk.pick.take().and_then(|pick| pick.answer) {
+                    Some(Picked::Ask(likely)) => likely,
+                    _ => None,
+                },
+            ),
+            None => Default::default(),
+        };
         self.end_hey_ghostex_talk(cx);
         self.start_hey_ghostex_stage(Stage::Finishing { message: None }, String::new(), cx);
+        self.hey_ghostex.card.keyboard = keyboard;
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
+        talk.on_screen = on_screen.or(talk.on_screen.take());
+        talk.typed = typed;
         let began = talk.began;
         let had_it = match &why {
             Why::Moving(from) => Some(from.target.clone()),
             _ => None,
         };
-        let targets: Vec<_> = talk
+        let (mut targets, used): (Vec<_>, Vec<_>) = talk
             .targets
             .iter()
-            .filter(|target| Some(&target.id) != had_it.as_ref())
-            .take(MOST_LISTED)
             .cloned()
-            .collect();
+            .zip(talk.used.iter().copied())
+            .filter(|(target, _)| Some(&target.id) != had_it.as_ref())
+            .take(MOST_LISTED)
+            .unzip();
         if targets.is_empty() {
             return self.hey_ghostex_note(
                 "There is no chat to send it to",
@@ -277,6 +291,19 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
+        // What the words are about, when the small model said so in time; nobody waits for it.
+        let likely = targets
+            .iter()
+            .position(|target| Some(&target.id) == likely.as_ref());
+        let guess = guess::guess(&message.text, &targets, &used, talk.on_screen.as_deref());
+        // Change: it was the wrong one, so another one is picked.
+        let picked = guess
+            .map(|guess| likely.filter(|_| !guess.sure).unwrap_or(guess.index))
+            .filter(|index| targets[*index].id != message.target)
+            .or_else(|| targets.iter().position(|other| other.id != message.target))
+            .unwrap_or(0);
+        // On top, where it can't be missed.
+        targets[..=picked].rotate_right(1);
         let (text, pictures) = (message.text.clone(), message.pictures.clone());
         talk.shown = Some(Shown {
             text,
@@ -284,18 +311,22 @@ impl GhostexGpuiApp {
         });
         talk.stage = Stage::Choosing {
             targets,
+            picked: 0,
             message,
             since: Instant::now(),
             why,
         };
         self.listen_for_hey_ghostex_choice();
         self.show_hey_ghostex_card(cx);
+        if keyboard {
+            self.give_hey_ghostex_keyboard(cx);
+        }
         let small = cx.background_executor().spawn(async move {
             pictures
                 .into_iter()
                 .filter_map(|(number, path)| {
                     let picture = image::open(path).ok()?.to_rgba8();
-                    let small = picture::small(&picture, card::PREVIEW, PREVIEW_SCALE);
+                    let small = picture::shrink(&picture, card::PREVIEW, PREVIEW_SCALE);
                     Some((number, flow::render_image(&small)))
                 })
                 .collect::<Vec<_>>()
@@ -334,17 +365,5 @@ impl GhostexGpuiApp {
             request_id: format!("{}-drop", message.request_id),
             ..Default::default()
         })
-    }
-
-    /// Open, on the card of a message that arrived.
-    pub(super) fn open_hey_ghostex_chat(&mut self, cx: &mut Context<Self>) {
-        let target = match self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage) {
-            Some(Stage::Arrived { message, .. }) => message.target.clone(),
-            _ => return,
-        };
-        self.end_hey_ghostex_talk(cx);
-        if let Some(session) = SessionKey::parse_sidebar_session_id(&target) {
-            self.open_ghostex_capture_session(&session, cx);
-        }
     }
 }

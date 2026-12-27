@@ -214,7 +214,7 @@ pub(crate) fn agent_pid_for_session(
 ///
 /// CDXC:Coordinators 2026-12-24 WHY:
 /// A Native chat has no terminal footer, so the background marker the idle watch reads (`backgroundWorkDetectedAt`) never exists there, and a thread (G0510) was told twice that its job "looks finished" while the job still waited in a build queue. The transcript alone is not enough: a command moved to the background after its time limit can end without a record (session_chat_claude_background.rs), so the processes decide. Where they can't be read (Windows, a host that does not answer) the transcript's word counts, so a job is only called finished once it is known to have ended.
-pub(crate) fn native_claude_job_runs(session: &Value) -> bool {
+fn native_claude_job_runs(session: &Value) -> bool {
     if !crate::acp::session_is_non_cli(session)
         || crate::presentation::effective_lifecycle_state(session) != "running"
         || !matches!(
@@ -226,32 +226,76 @@ pub(crate) fn native_claude_job_runs(session: &Value) -> bool {
     }
     let tasks = crate::session_chat_claude_fleet::read_claude_background_tasks(session, u64::MAX)
         .unwrap_or_default();
-    !tasks.is_empty() && any_job_runs(&tasks, native_job_outputs(session).as_ref())
+    if tasks.is_empty() {
+        return false;
+    }
+    let host = || {
+        crate::acp::channel::channel_state(
+            session.get("projectId")?.as_str()?,
+            session.get("sessionId")?.as_str()?,
+        )
+    };
+    let state = host();
+    // Its jobs, watches included, ended with it.
+    if state
+        .as_ref()
+        .is_some_and(|state| state["childExited"] == true)
+    {
+        return false;
+    }
+    any_job_runs(&tasks, native_job_outputs(state.as_ref()).as_ref())
+}
+
+/// Whether a job the session's agent keeps in its own list still runs: a Native Claude chat's
+/// (`native_claude_job_runs`) or a command Codex left running. Every other agent's jobs show in
+/// the session's activity (`session_background_work_detected_at`). BLOCKING.
+///
+/// CDXC:Coordinators 2026-12-26 WHY:
+/// Codex records a background command's end only when it hears of it, so the command also has to be found among the session's processes; where those can't be read its record counts, as for Claude.
+pub(crate) fn agent_job_runs(session: &Value) -> bool {
+    if native_claude_job_runs(session) {
+        return true;
+    }
+    if crate::presentation::effective_lifecycle_state(session) != "running"
+        || crate::session_chat_composer::session_chat_composer_agent_id(session).as_deref()
+            != Some("codex")
+    {
+        return false;
+    }
+    let tasks = super::codex::read_codex_running_background_tasks(session);
+    if tasks.is_empty() {
+        return false;
+    }
+    let Ok(zmx_name) = crate::zmx::provider_zmx_session_name(session) else {
+        return true;
+    };
+    tasks.iter().any(|task| {
+        let command = task.title.trim_end_matches('\u{2026}').trim();
+        super::own_scripts::session_command_runs(&zmx_name, command).unwrap_or(true)
+    })
 }
 
 /// `open` is every task output a process holds open, `None` when that can't be known.
+///
+/// CDXC:Coordinators 2026-12-26 WHY:
+/// A watch (Claude's Monitor) writes no output file, so no open file shows that it runs: a thread that waited on a Monitor alone was told its job looked finished. Claude records its end itself, so a listed watch runs as long as its Claude does.
 fn any_job_runs(
     tasks: &[SessionChatBackgroundTask],
     open: Option<&HashMap<String, PathBuf>>,
 ) -> bool {
     open.map_or(!tasks.is_empty(), |open| {
-        tasks.iter().any(|task| open.contains_key(&task.id))
+        tasks
+            .iter()
+            .any(|task| task.kind == "monitor" || open.contains_key(&task.id))
     })
 }
 
-/// The task outputs held open below a Native chat's Claude; none once that Claude has exited.
-fn native_job_outputs(session: &Value) -> Option<HashMap<String, PathBuf>> {
+/// The task outputs held open below a Native chat's running Claude, from its host's `state`.
+fn native_job_outputs(state: Option<&Value>) -> Option<HashMap<String, PathBuf>> {
     if cfg!(not(unix)) {
         return None;
     }
-    let state = crate::acp::channel::channel_state(
-        session.get("projectId")?.as_str()?,
-        session.get("sessionId")?.as_str()?,
-    )?;
-    if state.get("childExited").and_then(Value::as_bool) == Some(true) {
-        return Some(HashMap::new());
-    }
-    state
+    state?
         .get("childPid")
         .and_then(Value::as_i64)
         .filter(|pid| *pid > 0)
@@ -467,5 +511,11 @@ mod native_job_tests {
         assert!(!any_job_runs(&listed, Some(&find_task_output_paths(own))));
         // Nothing can be told about its processes: it is not called finished.
         assert!(any_job_runs(&listed, None));
+        // A watch has no output file to hold.
+        let watch = SessionChatBackgroundTask {
+            kind: "monitor",
+            ..task("mwatch1")
+        };
+        assert!(any_job_runs(&[watch], Some(&HashMap::new())));
     }
 }

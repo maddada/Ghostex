@@ -113,6 +113,10 @@ pub struct PresentationCapabilities {
     /// (`Q4771`, `Q4772`). Absent on older daemons.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub native_mode_switch: bool,
+    /// The daemon numbered its rows for Manual, so a Session order nobody saved is Manual on it.
+    /// Without it such a computer still draws Recent until its app has numbered them.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub manual_session_order: bool,
 }
 
 /// One synthetic group per project today (`<projectId>:active`). User-made groups live in
@@ -1213,6 +1217,9 @@ pub struct PresentationSession {
     /// newest first, else by `createdAt`. Absent from older gxservers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_order_at: Option<String>,
+    /// When the user last wrote to it, from any of their apps. Absent from older gxservers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_user_message_at: Option<String>,
     /// `surface == workspace` and running or sleeping.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub visible_in_sidebar_by_default: bool,
@@ -1249,6 +1256,15 @@ pub struct PresentationSession {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub awaiting_approval: bool,
+    /// Everything the session waits for the user on is snoozed in the Inbox, so clients draw no
+    /// needs-you dot for it ([`PresentationSession::quieted`]) while the fields beside it still say
+    /// what it waits on. Absent (false) otherwise and on older daemons.
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub wait_snoozed: bool,
     /// Since when a working session has shown no output, present only while that has lasted long
     /// enough to count as stuck (gxserver's coordinators/stall.rs); clients draw the red
     /// not-moving dot and play the not-moving sound when it appears.
@@ -1414,6 +1430,10 @@ pub struct PresentationSession {
     /// the one agents contact by default. Absent from an older gxserver.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_main_coordinator: bool,
+    /// What a coordinator said last, as one line; only while Gx Air is on there
+    /// (server/src/coordinators/last_line.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<PresentationGbotsLastMessage>,
     /// A chat of a GBot (server/src/gbots/presentation.rs): its bot and who opened it; absent
     /// for every other session and while GBots are off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1583,6 +1603,31 @@ impl PresentationSession {
         session_has_question(self.pending_question_count, self.awaiting_answer)
     }
 
+    /// The session as its dots and counts read it: while all it waits on is snoozed
+    /// ([`Self::wait_snoozed`]) it looks like one that waits on nothing. What decides whether a
+    /// session may be slept or closed reads the session itself, never this.
+    pub fn quieted(&self) -> std::borrow::Cow<'_, Self> {
+        if !self.wait_snoozed {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut quiet = self.clone();
+        quiet.awaiting_approval = false;
+        quiet.awaiting_answer = false;
+        quiet.blocked_since = None;
+        quiet.blocked_reason = None;
+        // The countdown stays, without the red.
+        if quiet.quota_wait_state.as_deref() == Some("blocked") {
+            quiet.quota_wait_state = Some("waiting".to_string());
+        }
+        let finished = (quiet.attention.as_ref())
+            .is_some_and(|attention| attention.kind == Some(AttentionKind::Finished));
+        if quiet.activity == SessionActivity::Attention && !finished {
+            quiet.activity = SessionActivity::Idle;
+            quiet.attention = None;
+        }
+        std::borrow::Cow::Owned(quiet)
+    }
+
     /// Whether the session is a row of the session lists: a workspace session the daemon shows by
     /// default, and not a side chat (those are reached from their main chat's Side chats pill).
     pub fn listed_in_sidebar(&self) -> bool {
@@ -1609,6 +1654,10 @@ pub struct PresentationRemoteThread {
     pub session_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_state: Option<String>,
+    /// It runs a background process there (its grey dot), which `thread_state` doesn't say. Absent
+    /// otherwise and from an older gxserver.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub background_work: bool,
     /// A subworker the session opened there (`is_subworker`), and whether it works under a coordinator.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_subworker: bool,

@@ -3,8 +3,11 @@ use std::sync::atomic::Ordering;
 use gpui::{App, Hsla, px, rgb};
 use gpui_component::{Theme, ThemeMode};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::space_tint::*;
+use crate::app::helpers::theme_roles::*;
+use crate::app::helpers::window_glass::*;
+use crate::cef;
 
 pub(crate) static CHROME_LIGHT_APPEARANCE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -332,14 +335,6 @@ pub(crate) fn titlebar_popup_git_section_label_color() -> Hsla {
 
 pub(crate) fn titlebar_popup_git_disabled_icon_color() -> Hsla {
     titlebar_overlay_base().opacity(0.42).into()
-}
-
-pub(crate) fn titlebar_popup_git_additions_color() -> Hsla {
-    rgb(0x4ade80).into()
-}
-
-pub(crate) fn titlebar_popup_git_deletions_color() -> Hsla {
-    rgb(0xf87171).into()
 }
 
 pub(crate) fn titlebar_text_color() -> Hsla {

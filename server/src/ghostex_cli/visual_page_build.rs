@@ -46,7 +46,7 @@ const EXAMPLE_SPEC: &str = r#"{
   "facts": ["2 decisions", "Old phones keep working"],
   "sections": [
     {
-      "heading": "1. Try Archive",
+      "heading": "Try Archive",
       "text": "Press Archive on the working chat. Your pick below decides what happens, and Restart puts the chat back.",
       "example": {
         "html": "<div id=\"archive-demo\"></div>",
@@ -97,7 +97,7 @@ const EXAMPLE_SPEC: &str = r#"{
       ]
     },
     {
-      "heading": "2. How an archived chat looks",
+      "heading": "How an archived chat looks",
       "text": "Side-by-side cards are for how something looks.",
       "question": "How should an archived chat look?",
       "options": [

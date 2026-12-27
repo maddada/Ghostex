@@ -1,5 +1,6 @@
 //! From the setting to the name, and from the name to the end.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,23 +12,22 @@ use ghostex_hey_ghostex::{Heard, SURE};
 use gpui::{AppContext as _, Context, Task};
 use serde_json::json;
 
-use super::card_window::CardWindow;
+use super::chats::Chats;
+use super::drawing::Tool;
 use super::floating::Redraw;
 use super::front_window;
 use super::listening::{Event, Listening};
 use super::said::{Before, Said};
 use super::saved::Saved;
 use super::send::Request;
-use super::state::{Outgoing, Stage, Talk};
-use super::{pen, screens};
+use super::state::{OVER_PAUSE, Outgoing, Picked, Stage, Talk};
+use super::{pen, screens, send, typing};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::platform;
 use crate::app::voice_agent::{microphones, recorder};
 use crate::shared_settings;
 
 const TICK: Duration = Duration::from_millis(100);
-/// "Over", then this long without another word, sends it.
-pub(super) const OVER_PAUSE: Duration = Duration::from_secs(3);
 /// A voice heard this recently may be saying more.
 const STILL_TALKING: Duration = Duration::from_millis(700);
 /// The user's answer to "Who is this for?" is complete.
@@ -44,11 +44,13 @@ const BACK_PAUSE: Duration = Duration::from_millis(1500);
 const NOTHING_SAID: Duration = Duration::from_secs(6);
 /// A noise, but no words, for this long.
 const NO_WORDS: Duration = Duration::from_secs(25);
-/// Neither a word nor a circle for this long: the user went away without saying "over". Nothing is
+/// Neither a word nor a drawing for this long: the user went away without saying "over". Nothing is
 /// sent without it, or the Send button.
 const FORGOTTEN: Duration = Duration::from_secs(120);
 /// Longer than anything said in one go.
 const LONGEST: Duration = Duration::from_secs(10 * 60);
+/// After a pause this long the card looks up where the words so far would go.
+pub(super) const LOOK_AHEAD: Duration = Duration::from_millis(900);
 /// Below this the microphone hears silence (Dictate's `QUIET_LEVEL`).
 const QUIET_LEVEL: f32 = 0.25;
 /// Ghostex has started by then.
@@ -64,8 +66,10 @@ impl GhostexGpuiApp {
     pub(crate) fn initialize_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         self.hey_ghostex.saved = Saved::load();
         self.hey_ghostex.redraw = Some(cx.new(|_| Redraw));
+        self.hey_ghostex.ink = Some(cx.new(|_| Redraw));
         let settings = shared_settings::shared_sidebar_settings_snapshot();
         self.hey_ghostex_settings_changed(&settings, cx);
+        self.keep_hey_ghostex_in_rail_once(cx);
         self.send_hey_ghostex_left_over(cx);
     }
 
@@ -83,23 +87,37 @@ impl GhostexGpuiApp {
             // Another microphone: `sync` opens it.
             self.hey_ghostex.listening = None;
         }
+        if self.hey_ghostex.on {
+            self.end_hey_ghostex_note(cx);
+        }
+        self.sync_hey_ghostex_shortcut(settings, cx);
         self.sync_hey_ghostex(cx);
     }
 
     /// Opens or closes the microphone and the tab to match the setting, the pause and setup.
     ///
-    /// CDXC:HeyGhostex 2026-12-24 DECISION: User, asked what happens to a message still in its ten seconds when Hey Ghostex is paused or turned off: "Do not send it. The words stay in Past recordings." The card used to go away while the message stayed in `Saved::waiting`, and it went to the coordinator at Ghostex's next start. Quitting is different (`release_hey_ghostex`): that message still goes out at the next start.
+    /// CDXC:HeyGhostex 2026-12-24 DECISION: User, asked what happens to a message that can still be undone when Hey Ghostex is paused or turned off: "Do not send it. The words stay in Past recordings." The card used to go away while the message stayed in `Saved::waiting`, and it went to the coordinator at Ghostex's next start. Quitting is different (`release_hey_ghostex`): that message still goes out at the next start.
     pub(super) fn sync_hey_ghostex(&mut self, cx: &mut Context<Self>) {
-        let hey = &mut self.hey_ghostex;
+        let hey = &self.hey_ghostex;
         let listen = hey.setup.is_some() || (hey.on && !hey.saved.paused);
+        let talk = hey.talk.as_ref();
+        if !listen && talk.is_some_and(|talk| talk.typed.is_some() && talk.recording.is_some()) {
+            // It gets no more sound: what was said is written down, and the user types on.
+            self.toggle_hey_ghostex_microphone(cx);
+        }
+        let hey = &mut self.hey_ghostex;
         if !listen {
             hey.listening = None;
             hey.events = None;
             hey.warm_up = None;
             hey.problem = None;
             hey.checking = false;
+            // What was typed has nothing to do with the microphone.
+            let typed = hey.talk.as_ref().is_some_and(|talk| talk.typed.is_some());
             self.drop_held_hey_ghostex();
-            self.cancel_hey_ghostex(cx);
+            if !typed {
+                self.cancel_hey_ghostex(cx);
+            }
         } else if hey.listening.is_none() {
             let (events, mut heard) = futures::channel::mpsc::unbounded();
             let threshold = hey
@@ -120,7 +138,8 @@ impl GhostexGpuiApp {
                 }
             }));
         }
-        if self.hey_ghostex.on {
+        self.tell_rails_about_hey_ghostex(cx);
+        if self.hey_ghostex.on || self.hey_ghostex.tab.note {
             self.open_hey_ghostex_tab(cx);
         } else {
             self.close_hey_ghostex_tab(cx);
@@ -128,14 +147,19 @@ impl GhostexGpuiApp {
         self.redraw_hey_ghostex(cx);
     }
 
-    /// The window that leads is closing or Ghostex quits: the microphone closes now. A message in its
-    /// ten seconds is kept for the next start (`send_hey_ghostex_left_over`), so the talk ends here
+    /// The window that leads is closing or Ghostex quits: the microphone closes now. A message that
+    /// can still be undone is kept for the next start (`send_hey_ghostex_left_over`), so the talk ends here
     /// and not as a pause.
     pub(crate) fn release_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         self.hey_ghostex.on = false;
+        self.hey_ghostex.tab.note = false;
+        super::shortcut::unregister();
+        self.hey_ghostex.shortcut = String::new();
+        self.hey_ghostex.shortcut_presses = None;
         self.hey_ghostex.setup = None;
         self.hey_ghostex.held = None;
         self.end_hey_ghostex_talk(cx);
+        self.hey_ghostex.card.close(cx);
         self.sync_hey_ghostex(cx);
     }
 
@@ -151,6 +175,7 @@ impl GhostexGpuiApp {
             Event::Microphone(opened) => {
                 self.hey_ghostex.deaf = opened.is_err();
                 self.hey_ghostex.problem = opened.err();
+                self.tell_rails_about_hey_ghostex(cx);
                 self.redraw_hey_ghostex(cx);
             }
             Event::Voice => cx
@@ -176,7 +201,7 @@ impl GhostexGpuiApp {
     /// Hex says whether it was really the name. Meanwhile the tab lights up.
     ///
     /// CDXC:HeyGhostex 2026-12-24 WHY: while Hex loads its model after a start, this took seconds in
-    /// which nothing showed and circles were lost. So when Hex is slow and the listener has no doubt,
+    /// which nothing showed and drawings were lost. So when Hex is slow and the listener has no doubt,
     /// the pen is there before Hex answers, and goes again if it wasn't the name. Not otherwise: the
     /// listener alone is wrong about four times in an hour of talk near it, and once when it has no
     /// doubt.
@@ -189,7 +214,7 @@ impl GhostexGpuiApp {
         // Talking already. While a message can still be undone or moved, a new one may start.
         let busy = self.hey_ghostex.talk.as_ref().is_some_and(|talk| {
             matches!(talk.stage, Stage::Talking | Stage::Finishing { .. })
-                || talk.recording.is_some()
+                || talk.recording.is_some() && !matches!(talk.stage, Stage::Going { .. })
         });
         if busy || !self.hey_ghostex.on {
             self.hey_ghostex.early = None;
@@ -204,9 +229,10 @@ impl GhostexGpuiApp {
         let slow = executor.timer(HEX_IS_SLOW);
         let sure = heard.score >= SURE && self.hey_ghostex.talk.is_none();
         // The last message's card doesn't belong in the pictures: they are taken once it is gone.
-        let screens = match self.hey_ghostex.talk {
-            Some(_) => Vec::new(),
-            None => screens::all(scale, cx),
+        let screens = if self.hey_ghostex.talk.is_some() || self.hey_ghostex.card.is_open() {
+            Vec::new()
+        } else {
+            screens::all(scale, cx)
         };
         cx.spawn(async move |this, cx| {
             let away = crate::app::gx_store::computer_presence::read(&executor)
@@ -293,8 +319,11 @@ impl GhostexGpuiApp {
         if let Some(talk) = self.hey_ghostex.talk.as_mut() {
             talk.recording = Some(recording);
             talk.unchecked = false;
-            (talk.began, talk.changed, talk.loud) = (now, now, now);
+            (talk.began, talk.changed, talk.written, talk.loud) = (now, now, now, now);
         }
+        // Its answer is for the talk that began now.
+        self.ask_about_hey_ghostex_chats(cx);
+        self.hey_ghostex_tools_take_keys(cx);
         self.redraw_hey_ghostex(cx);
     }
 
@@ -326,6 +355,27 @@ impl GhostexGpuiApp {
         Some(began)
     }
 
+    /// The name, while the card listens for "change": the listener hears no name then, so what is
+    /// being recorded goes on as the next request. The message on the card goes out in its time.
+    fn hey_ghostex_named_again(&mut self, cx: &mut Context<Self>) {
+        let recording = self
+            .hey_ghostex
+            .talk
+            .as_mut()
+            .and_then(|talk| talk.recording.take());
+        let front = front_window::describe();
+        self.hold_hey_ghostex_message(cx);
+        self.close_hey_ghostex_talk(cx);
+        self.start_hey_ghostex_stage(Stage::Talking, front, cx);
+        self.hide_hey_ghostex_tab(cx);
+        self.ask_about_hey_ghostex_chats(cx);
+        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            talk.recording = recording;
+        }
+        self.hey_ghostex_pen(cx);
+        self.redraw_hey_ghostex(cx);
+    }
+
     pub(super) fn start_hey_ghostex_stage(
         &mut self,
         stage: Stage,
@@ -333,38 +383,66 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
-        let (targets, looks) = self.hey_ghostex_chats();
+        let Chats {
+            targets,
+            looks,
+            used,
+            open,
+        } = self.hey_ghostex_chats();
+        // Ghostex's own window has the keyboard: the chat in it is what the user looks at.
+        let on_screen = open.filter(|_| cx.active_window().is_some());
+        self.hey_ghostex.card.keyboard = false;
+        self.hey_ghostex.card.sent = false;
         self.hey_ghostex.talk = Some(Talk {
             stage,
             recording: None,
+            typed: None,
+            writing: None,
+            words_were_typed: false,
+            deaf: None,
             unchecked: false,
             sound_began: now,
             words: String::new(),
             began: now,
+            wait: send::wait(),
+            due: None,
+            going_to: None,
+            at_once: false,
+            change: false,
             changed: now,
+            written: now,
+            caught_up: false,
+            heard_to: Duration::ZERO,
             loud: now,
             spoke_up: None,
-            circles: Vec::new(),
+            drawings: Vec::new(),
+            pictures: Vec::new(),
+            next_id: 1,
+            tool: Tool::Arrow,
+            draws: false,
             placed: Default::default(),
             asking: Vec::new(),
             front,
             targets,
             looks,
+            used,
+            about: HashMap::new(),
+            likely: None,
+            on_screen,
             shown: None,
             pick: None,
+            looks_ahead: 0,
             screens: Vec::new(),
             pen_round: 0,
             stroke: None,
             opening_pen: false,
             no_pen: false,
-            window: CardWindow::default(),
-            card_height: None,
             _tick: self.hey_ghostex_ticker(cx),
         });
     }
 
     /// Everything heard since the name, and from now on, goes into a recording.
-    fn record_hey_ghostex(&mut self) -> Option<recorder::ActiveRecording> {
+    pub(super) fn record_hey_ghostex(&mut self) -> Option<recorder::ActiveRecording> {
         let listening = self.hey_ghostex.listening.as_ref()?;
         match recorder::ActiveRecording::start_fed() {
             Ok((recording, sound)) => {
@@ -397,6 +475,9 @@ impl GhostexGpuiApp {
         if talk.unchecked {
             return self.redraw_hey_ghostex(cx);
         }
+        if talk.types() {
+            return self.look_ahead_of_typing(cx);
+        }
         let now = Instant::now();
         let sound = talk
             .recording
@@ -410,19 +491,34 @@ impl GhostexGpuiApp {
                 Stage::Talking => words::without_name(&heard.text, &self.hey_ghostex.saved.like),
                 _ => heard.text.as_str(),
             };
-            let news = words::sentence(said) != talk.words;
+            talk.caught_up = !heard.until.is_zero() && talk.sound_began + heard.until >= talk.loud;
+            let said = match (&talk.typed, &talk.stage) {
+                (Some(before), Stage::Talking) => typing::joined(before, &words::sentence(said)),
+                _ => words::sentence(said),
+            };
+            let news = said != talk.words;
             if news {
-                talk.words = words::sentence(said);
-                talk.changed = now;
+                talk.words = said;
+                talk.written = now;
+                // CDXC:HeyGhostex 2026-12-26 WHY: the countdown began when Hex had written the last word, so on a busy computer a message went out 8 to 10 seconds after it was spoken instead of 5. Hex says how far into the sound it was when it wrote them, silence included: a new word was spoken after the sound it had before, and not after the last sound of a voice.
+                talk.changed = match talk.stage {
+                    Stage::Talking if !heard.until.is_zero() => {
+                        let from = talk.sound_began + talk.heard_to.min(heard.until);
+                        let spoken = talk.loud.clamp(from, talk.sound_began + heard.until);
+                        spoken.clamp(talk.began.min(now), now)
+                    }
+                    _ => now,
+                };
             }
+            talk.heard_to = heard.until;
             if matches!(talk.stage, Stage::Talking) {
-                talk.guess_circles(heard.until);
+                talk.guess_places(heard.until);
                 if news {
-                    talk.place_circles();
+                    talk.place_drawings();
                 }
             }
         }
-        self.ask_for_hey_ghostex_circles(cx);
+        self.ask_for_hey_ghostex_drawings(cx);
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
@@ -430,7 +526,7 @@ impl GhostexGpuiApp {
         if matches!(talk.stage, Stage::Talking)
             && quiet >= BACK_PAUSE
             && now - talk.loud >= STILL_TALKING
-            && talk.circles.is_empty()
+            && talk.drawings.is_empty()
             && talk.stroke.is_none()
         {
             let said = match words::ending(&talk.words) {
@@ -448,19 +544,29 @@ impl GhostexGpuiApp {
         match &talk.stage {
             Stage::Talking => {
                 let nothing =
-                    talk.words.is_empty() && talk.circles.is_empty() && talk.stroke.is_none();
+                    talk.words.is_empty() && talk.drawings.is_empty() && talk.stroke.is_none();
                 match talk.ending() {
-                    // Drawing the last circle takes longer than saying it.
+                    Ending::Over(_)
+                        if words::over_and_send(&talk.words)
+                            && matches!(
+                                talk.pick.as_ref().and_then(|pick| pick.answer.as_ref()),
+                                Some(Picked::One(_))
+                            ) =>
+                    {
+                        self.skip_hey_ghostex_wait(cx)
+                    }
+                    // Drawing the last arrow takes longer than saying it.
                     Ending::Over(_) if talk.stroke.is_some() => talk.changed = now,
                     // A voice that goes on is heard before its words are written.
                     Ending::Over(before)
-                        if quiet >= OVER_PAUSE
-                            && (now - talk.loud >= STILL_TALKING || quiet >= 2 * OVER_PAUSE) =>
+                        if quiet >= talk.over_pause()
+                            && (now - talk.loud >= STILL_TALKING
+                                || now - talk.written >= 2 * OVER_PAUSE) =>
                     {
-                        if before.is_empty() && talk.circles.is_empty() {
+                        if before.is_empty() && talk.drawings.is_empty() {
                             self.end_hey_ghostex_talk(cx);
                         } else {
-                            self.finish_hey_ghostex_talk(cx);
+                            self.finish_hey_ghostex_talk(now - quiet, cx);
                         }
                     }
                     // The answer is there by the time the pause is over.
@@ -470,8 +576,10 @@ impl GhostexGpuiApp {
                     }
                     Ending::Cancel if quiet >= CANCEL_PAUSE => self.cancel_hey_ghostex(cx),
                     Ending::Open if nothing && now - talk.began >= NOTHING_SAID => {
-                        // Words take a moment to be written: a voice that is still going is given time.
-                        if now - talk.loud >= NOTHING_SAID || now - talk.began >= NO_WORDS {
+                        // CDXC:HeyGhostex 2026-12-26 WHY: words take a moment to be written, and on a very busy computer longer than this. The card used to take that for a mistaken start and close, and what was said was lost.
+                        let quiet = now - talk.loud >= NOTHING_SAID;
+                        let most = if talk.caught_up { NO_WORDS } else { FORGOTTEN };
+                        if quiet && talk.caught_up || now - talk.began >= most {
                             self.end_hey_ghostex_talk(cx);
                         }
                     }
@@ -479,7 +587,7 @@ impl GhostexGpuiApp {
                         || (quiet >= FORGOTTEN
                             && talk.stroke.is_none()
                             && talk
-                                .circles
+                                .drawings
                                 .last()
                                 .is_none_or(|last| now - last.drawn >= FORGOTTEN)) =>
                     {
@@ -491,37 +599,80 @@ impl GhostexGpuiApp {
                         self.end_hey_ghostex_talk(cx);
                         self.hey_ghostex_note("I stopped listening", detail, cx);
                     }
+                    Ending::Open if quiet >= LOOK_AHEAD && talk.wants_a_look() => {
+                        let said = talk.words.clone();
+                        talk.looks_ahead += 1;
+                        self.pick_hey_ghostex_target(&said, cx);
+                    }
                     _ => {}
                 }
+            }
+            // The time is up, and the small model still hasn't said which chat.
+            Stage::Finishing { message: Some(_) } if talk.due.is_some_and(|due| now >= due) => {
+                return self.go_on_with_hey_ghostex(cx);
             }
             Stage::Choosing { since, .. }
                 if talk.recording.is_some() && now - *since >= CHOICE_BY_VOICE =>
             {
                 self.stop_hey_ghostex_choice(cx);
             }
-            Stage::Choosing { targets, .. } => {
+            Stage::Choosing {
+                targets, picked, ..
+            } => {
                 if words::ending(&talk.words) == Ending::Cancel && quiet >= CANCEL_PAUSE {
                     self.cancel_hey_ghostex(cx);
                 } else if quiet < CHOICE_PAUSE {
+                } else if words::goes_ahead(&talk.words) {
+                    let picked = *picked;
+                    self.confirm_hey_ghostex(picked, cx);
                 } else if let Some(target) = words::chosen(&talk.words, targets)
                     .or_else(|| words::called(&talk.words, &talk.targets))
                     .or_else(|| words::named(&talk.words, &talk.targets))
                     .cloned()
                 {
-                    self.choose_hey_ghostex_target(target, cx);
+                    self.choose_hey_ghostex_target(target, true, cx);
                 }
             }
-            Stage::Going { at, .. } if now >= *at => self.send_hey_ghostex_now(cx),
-            Stage::Note { until, .. } | Stage::Arrived { until, .. } if now >= *until => {
-                self.end_hey_ghostex_talk(cx)
+            // Not while a word may be "change".
+            Stage::Going { at, .. }
+                if now >= *at
+                    && (now - talk.loud >= STILL_TALKING || now - *at >= send::HEAR_OUT) =>
+            {
+                self.send_hey_ghostex_now(false, cx)
             }
+            Stage::Going { .. }
+                if words::after_name_as(&talk.words, &self.hey_ghostex.saved.like, true)
+                    .is_some() =>
+            {
+                return self.hey_ghostex_named_again(cx);
+            }
+            Stage::Going { message, .. } if quiet >= CHOICE_PAUSE && !talk.words.is_empty() => {
+                if words::ending(&talk.words) == Ending::Cancel {
+                    self.cancel_hey_ghostex(cx);
+                } else if words::wants_change(&talk.words) {
+                    self.undo_hey_ghostex(cx);
+                } else if words::goes_ahead(&talk.words) {
+                    self.send_hey_ghostex_now(true, cx);
+                } else if let Some(target) = words::called(&talk.words, &talk.targets)
+                    .filter(|target| target.id != message.target)
+                    .cloned()
+                {
+                    self.undo_hey_ghostex(cx);
+                    self.choose_hey_ghostex_target(target, false, cx);
+                }
+            }
+            Stage::Note { until, .. } if now >= *until => self.end_hey_ghostex_talk(cx),
+            Stage::Moving { until, .. } if now >= *until => self.fade_hey_ghostex_card(cx),
             _ => {}
+        }
+        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            talk.note_going_to(now);
         }
         self.redraw_hey_ghostex(cx);
     }
 
-    /// Has Hex write down what was said before each new circle.
-    fn ask_for_hey_ghostex_circles(&mut self, cx: &mut Context<Self>) {
+    /// Has Hex write down what was said before each new drawing.
+    fn ask_for_hey_ghostex_drawings(&mut self, cx: &mut Context<Self>) {
         let like = &self.hey_ghostex.saved.like;
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
@@ -531,14 +682,14 @@ impl GhostexGpuiApp {
         };
         let began = talk.began;
         let sound = recording.sound();
-        for circle in &mut talk.circles {
-            if !matches!(circle.said, Said::Waiting) || circle.at > sound {
+        for drawing in &mut talk.drawings {
+            if !matches!(drawing.said, Said::Waiting) || drawing.at > sound {
                 continue;
             }
-            circle.said = Said::Asked;
-            let (number, like) = (circle.number, like.clone());
+            drawing.said = Said::Asked;
+            let (id, like) = (drawing.id, like.clone());
             // Read now: the file is gone soon after the last word.
-            let before = Before::read(recording.path(), circle.at);
+            let before = Before::read(recording.path(), drawing.at);
             let said = cx
                 .background_executor()
                 .spawn(async move { before.map_or(Said::Unknown, |before| before.said(&like)) });
@@ -549,13 +700,10 @@ impl GhostexGpuiApp {
                     let Some(talk) = talk.filter(|talk| talk.began == began) else {
                         return;
                     };
-                    let circle = talk
-                        .circles
-                        .iter_mut()
-                        .find(|circle| circle.number == number);
-                    if let Some(circle) = circle {
-                        circle.said = said;
-                        talk.place_circles();
+                    let drawing = talk.drawings.iter_mut().find(|drawing| drawing.id == id);
+                    if let Some(drawing) = drawing {
+                        drawing.said = said;
+                        talk.place_drawings();
                         app.redraw_hey_ghostex(cx);
                     }
                 });
@@ -578,13 +726,22 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Takes the talk off the screen; the listener goes on with what it was doing.
+    /// The message is on its way: the card has nothing more to say.
+    ///
+    /// CDXC:HeyGhostex 2026-12-26 DECISION: User: "after I send it like stays on screen for a while. I don't like that." It fades out at once. It used to say "Going to …" until the chat had it, and then "… has it" with Move and Open for eight seconds. A message that couldn't be sent brings the card back (`hey_ghostex_failed`).
+    pub(super) fn fade_hey_ghostex_card(&mut self, cx: &mut Context<Self>) {
+        self.hey_ghostex.card.sent = true;
+        self.end_hey_ghostex_talk(cx);
+    }
+
+    /// Ends the talk, and its card goes (`card_window.rs`); the listener goes on with what it was doing.
     pub(super) fn close_hey_ghostex_talk(&mut self, cx: &mut Context<Self>) {
+        self.keep_typed_hey_ghostex();
         self.close_hey_ghostex_screens(cx);
+        self.take_hey_ghostex_keyboard(cx);
         let Some(mut talk) = self.hey_ghostex.talk.take() else {
             return;
         };
-        talk.window.close(cx);
         if let Some(recording) = talk.recording.take() {
             // Words worth keeping are kept like a cancelled dictation's; a mistaken start isn't.
             let keep = matches!(talk.stage, Stage::Talking) && !talk.words.is_empty();
@@ -608,19 +765,25 @@ impl GhostexGpuiApp {
         self.redraw_hey_ghostex(cx);
     }
 
-    /// "Over", or the Send button: the words are written down and go to a chat.
-    pub(super) fn finish_hey_ghostex_talk(&mut self, cx: &mut Context<Self>) {
-        // A circle drawn just now.
-        self.ask_for_hey_ghostex_circles(cx);
+    /// "Over", or the Send button: the words are written down and go to a chat. The time to undo it
+    /// counts from `done`, the last word or the press.
+    pub(super) fn finish_hey_ghostex_talk(&mut self, done: Instant, cx: &mut Context<Self>) {
+        // An arrow drawn just now.
+        self.ask_for_hey_ghostex_drawings(cx);
         self.hey_ghostex.early = None;
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
+        if talk.types() {
+            return self.send_typed_hey_ghostex(cx);
+        }
         let asking = std::mem::take(&mut talk.asking);
+        let typed = talk.typed.clone().unwrap_or_default();
         let Some(recording) = talk.recording.take() else {
             return;
         };
         talk.stage = Stage::Finishing { message: None };
+        talk.due = Some(done + talk.wait);
         let live = talk.words.clone();
         let began = talk.began;
         // Asked while the final words are written down, unless "over" asked already.
@@ -631,9 +794,8 @@ impl GhostexGpuiApp {
         if !before.is_empty() {
             self.pick_hey_ghostex_target(&before, cx);
         }
-        self.close_hey_ghostex_screens(cx);
         self.hey_ghostex_listen_again();
-        self.show_hey_ghostex_card(cx);
+        self.leave_hey_ghostex_screens(cx);
         let written = cx
             .background_executor()
             .spawn(async move { write_down(recording) });
@@ -642,7 +804,10 @@ impl GhostexGpuiApp {
             futures::future::join_all(asking).await;
             let _ = this.update(cx, |app, cx| {
                 // Hex wrote these words already while they were spoken; the final ones are better.
-                let text = written.text.unwrap_or(live);
+                let text = match written.text {
+                    Some(text) => typing::joined(&typed, &text),
+                    None => live,
+                };
                 // Cancelled meanwhile, and perhaps another one began.
                 if app
                     .hey_ghostex
@@ -660,10 +825,16 @@ impl GhostexGpuiApp {
 
     /// Listens for which chat the user names.
     pub(super) fn listen_for_hey_ghostex_choice(&mut self) {
+        // Who types turned no microphone on.
+        let talk = self.hey_ghostex.talk.as_ref();
+        if talk.is_some_and(|talk| talk.typed.is_some()) {
+            return;
+        }
         let recording = self.record_hey_ghostex();
         if let Some(talk) = self.hey_ghostex.talk.as_mut() {
             talk.words = String::new();
             talk.changed = Instant::now();
+            talk.written = talk.changed;
             talk.recording = recording;
         }
     }
@@ -746,13 +917,13 @@ pub(super) fn what_hex_heard(heard: &Heard, like: &[String]) -> Result<serde_jso
 
 /// A finished recording as gxserver has it.
 #[derive(Default)]
-struct Written {
+pub(super) struct Written {
     recording: Option<String>,
-    text: Option<String>,
+    pub(super) text: Option<String>,
 }
 
 /// Hands gxserver a finished recording and answers its text.
-fn write_down(recording: recorder::ActiveRecording) -> Written {
+pub(super) fn write_down(recording: recorder::ActiveRecording) -> Written {
     let recording = recording.finish();
     let Ok(kept) = recorder::upload(&recording, None) else {
         return Written::default();

@@ -23,7 +23,9 @@ use super::super::fields::{
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::store::{SettingsStore, store_gxserver_rpc, store_machine_gxserver_rpc};
+use super::super::store::{
+    SettingsStore, SettingsValues, store_gxserver_rpc, store_machine_gxserver_rpc,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
@@ -86,6 +88,16 @@ pub(super) enum Provider {
     OpenAi,
 }
 
+/// The setting of the voice that Talk speaks with now, and the voices to pick from.
+pub(crate) fn voice_choice(values: &SettingsValues) -> Option<(&'static str, Vec<SettingOption>)> {
+    let key = match values.string(PROVIDER) == Provider::OpenAi.id() {
+        true => OPENAI_VOICE,
+        false => XAI_VOICE,
+    };
+    let (.., voices) = VoiceAgentTab::catalog_row(key)?;
+    Some((key, voices))
+}
+
 impl Provider {
     fn id(self) -> &'static str {
         match self {
@@ -132,6 +144,8 @@ pub(crate) struct VoiceAgentTab {
     /// Dictate's half of the page (`voice_dictate.rs`).
     pub(super) dictate: super::voice_dictate::DictateState,
     fields: FieldStates,
+    /// Hey Ghostex's shortcut (`hey_ghostex.rs`).
+    pub(super) recorder: super::super::fields::HotkeyRecorder,
     xai: KeyField,
     openai: KeyField,
     /// Codex is signed in with ChatGPT on the shown computer (`chatgptSignInAvailable`), so
@@ -236,6 +250,7 @@ impl VoiceAgentTab {
             dictate,
             store,
             fields: FieldStates::default(),
+            recorder: Default::default(),
             xai: key_field("Paste your xAI API key or an op:// reference", window, cx),
             openai: key_field(
                 "Paste your OpenAI API key or an op:// reference",
@@ -697,9 +712,17 @@ impl VoiceAgentTab {
             .child(
                 h_flex()
                     .w_full()
+                    .flex_wrap()
                     .gap(px(8.0))
                     .items_center()
-                    .child(settings_text_input(p, &input, None, true, window, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .flex_basis(px(120.0))
+                            .min_w_0()
+                            .child(settings_text_input(p, &input, None, true, window, cx)),
+                    )
                     .child(settings_button(
                         p,
                         save_id,
@@ -924,7 +947,7 @@ impl VoiceAgentTab {
     fn voice_agent_blocks(
         &mut self,
         p: &super::super::palette::SettingsPalette,
-        values: &super::super::store::SettingsValues,
+        values: &SettingsValues,
         search: &super::super::search::TabSearch,
         window: &mut Window,
         cx: &mut Context<Self>,

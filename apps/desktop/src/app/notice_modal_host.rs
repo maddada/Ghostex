@@ -103,6 +103,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             copy_text: None,
             hint: None,
             middle_label: None,
+            middle_lasts: false,
             pairing: None,
         };
     }
@@ -125,6 +126,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             copy_text: None,
             hint: None,
             middle_label: None,
+            middle_lasts: false,
             pairing: None,
         };
     }
@@ -142,6 +144,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             copy_text: None,
             hint: None,
             middle_label: Some("Pick another agent".to_string()),
+            middle_lasts: false,
             pairing: None,
         };
     }
@@ -159,6 +162,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             copy_text: None,
             hint: None,
             middle_label: Some("Allow once".to_string()),
+            middle_lasts: false,
             pairing: None,
         };
     }
@@ -187,6 +191,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 copy_text: None,
                 hint: Some("Approve only if that is the computer you expect.".to_string()),
                 middle_label: None,
+                middle_lasts: false,
                 pairing: None,
             };
         }
@@ -197,13 +202,19 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 tone: NoticeModalTone::Approval,
                 // Worded in packages/gx-protocol/src/plain_ask.rs; `message` is translated on the card.
                 title: ghostex_i18n::tr_sent(&ask.question),
-                message: ask.body,
+                message: match crate::app::owner_security::pairing_also_lets(&request.id) {
+                    Some(also) => ask
+                        .body
+                        .map(|body| format!("{} {also}", ghostex_i18n::tr_sent(&body))),
+                    None => ask.body,
+                },
                 source: Vec::new(),
                 action_label: Some("Approve".to_string()),
                 deny_label: None,
                 copy_text: None,
                 hint: None,
                 middle_label: None,
+                middle_lasts: false,
                 pairing: (ask.pin.is_some() || !ask.words.is_empty()).then(|| NoticeModalPairing {
                     name: String::new(),
                     kind_label: String::new(),
@@ -214,10 +225,10 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 }),
             };
         }
-        let asker = match request.requested_by.kind.as_str() {
-            "owner" => "Ghostex".to_string(),
-            _ if request.requested_by.label.trim().is_empty() => "An agent".to_string(),
-            _ => request.requested_by.label.trim().to_string(),
+        let asker = match (request.requested_by.kind.as_str(), request.asker_names()) {
+            ("owner", _) => "Ghostex".to_string(),
+            (_, names) if names.is_empty() => "An agent".to_string(),
+            (_, names) => names,
         };
         let mut message = sentence(&request.summary);
         if let Some(detail) = request
@@ -240,11 +251,17 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 ("Asked by".to_string(), asker),
                 ("Computer".to_string(), capitalized_place(&place)),
             ],
-            action_label: Some("Approve".to_string()),
+            action_label: Some(
+                request
+                    .approve_label
+                    .clone()
+                    .unwrap_or_else(|| "Approve".to_string()),
+            ),
             deny_label: None,
             copy_text: None,
             hint,
-            middle_label: None,
+            middle_label: request.choices.first().map(|choice| choice.label.clone()),
+            middle_lasts: true,
             pairing: None,
         };
     }
@@ -267,6 +284,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
         copy_text: toast.copy_text.clone(),
         hint: None,
         middle_label: None,
+        middle_lasts: false,
         pairing: None,
     }
 }
@@ -354,6 +372,12 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The notice `id` shows again if it was put aside.
+    pub(crate) fn app_notice_bring_back(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
+        self.app_notices.set_aside.retain(|aside| aside != id);
+        self.sync_app_notice_window(cx);
+    }
+
     /// Shows the waiting notices that are not put aside, or closes the modal when none is left.
     pub(crate) fn sync_app_notice_window(&mut self, cx: &mut gpui::Context<Self>) {
         // The header's Approvals waiting pill counts the approvals put aside.
@@ -416,7 +440,7 @@ impl GhostexGpuiApp {
             NoticeModalCommand::Act { id } => (id.clone(), false, false),
             NoticeModalCommand::Deny { id } => (id.clone(), true, false),
             NoticeModalCommand::Close { id } => (id.clone(), false, true),
-            // Only the Remote screen ask has a third button (Allow once).
+            // The Remote screen ask's Allow once, and an approval's other way to say yes.
             NoticeModalCommand::Middle { id } => (id.clone(), false, false),
         };
         let middle = matches!(command, NoticeModalCommand::Middle { .. });
@@ -448,8 +472,18 @@ impl GhostexGpuiApp {
         let Some(mut action) = notice.action else {
             return;
         };
-        if let GpuiAppToastAction::SecurityApproval { deny: denied, .. } = &mut action {
+        if let GpuiAppToastAction::SecurityApproval {
+            request,
+            deny: denied,
+            ..
+        } = &mut action
+        {
             *denied = deny;
+            request.decided_choice = request
+                .choices
+                .first()
+                .filter(|_| middle)
+                .map(|choice| choice.id.clone());
         } else if let GpuiAppToastAction::RemoteScreenApproval { decision, .. } = &mut action {
             *decision = if deny {
                 RemoteScreenDecision::Decline

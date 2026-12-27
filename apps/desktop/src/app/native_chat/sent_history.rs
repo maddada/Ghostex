@@ -248,7 +248,7 @@ impl NativeChatView {
         let Some(height) = self.sent_history_menu_height() else {
             return;
         };
-        let (trigger, side) = self.pills_strip.menu_anchor(pill);
+        let (trigger, side) = self.pill_menu_anchor(pill);
         self.menu_side = Some(side);
         self.show_chat_menu(
             vec![json!({"pillMenu": {"id": SENT_MENU, "height": height}})],

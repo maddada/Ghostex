@@ -20,11 +20,16 @@ use ghostex_settings_catalog::swipe_keys::{self, HeldKeys};
 
 /// A wheel's notches move on by one each, this far apart at least. A pause this long ends a spin.
 const STEP_APART: Duration = Duration::from_millis(160);
+/// The parts of one notch add up over pauses shorter than this: a wheel with fine steps can be
+/// turned slowly.
+const PARTS_APART: Duration = Duration::from_millis(500);
 /// A spin without a pause goes no further than this.
 const MOST_STEPS: u8 = 3;
 /// A wheel that scrolls smoothly has moved a notch after so many points, the first one sooner.
 const SMOOTH_NOTCH: f32 = 120.0;
 const FIRST_SMOOTH_NOTCH: f32 = 10.0;
+/// So much of a notch is all of it: its parts don't always add up to the last digit.
+pub(crate) const WHOLE_NOTCH: f32 = 0.98;
 /// So many points at once, straight along one side, are a wheel where the system does not say.
 const WHEEL_JUMP: f32 = 50.0;
 
@@ -97,7 +102,8 @@ impl SwipeKeys {
         }
         if fresh {
             self.wheel = match event.delta {
-                ScrollDelta::Lines(delta) => delta.x.abs().max(delta.y.abs()) >= 1.0,
+                // Also a small part of one: a wheel with finer steps sends a notch in parts.
+                ScrollDelta::Lines(_) => true,
                 ScrollDelta::Pixels(delta) => {
                     let (x, y) = (delta.x.as_f32().abs(), delta.y.as_f32().abs());
                     x.min(y) == 0.0 && x.max(y) >= WHEEL_JUMP
@@ -198,10 +204,18 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> bool {
         let now = Instant::now();
-        if passed(self.swipe_keys.spun_at.replace(now), now) {
+        let before = self.swipe_keys.spun_at.replace(now);
+        if passed(before, now) {
+            let owner = self.swipe_owner(event, true, window, cx);
+            let last = &self.swipe_keys.spin;
+            let notch_goes_on = last.owner == owner
+                && last.steps == 0
+                && before.is_some_and(|before| now.duration_since(before) < PARTS_APART);
             self.swipe_keys.spin = Spin {
-                owner: self.swipe_owner(event, true, window, cx),
-                ..Spin::default()
+                owner,
+                way: last.way,
+                turned: if notch_goes_on { last.turned } else { 0.0 },
+                steps: 0,
             };
         }
         let owner = self.swipe_keys.spin.owner;
@@ -209,11 +223,11 @@ impl GhostexGpuiApp {
             return false;
         }
         let (x, y, notch) = match event.delta {
-            // macOS gives a slow notch a tenth of a line and a fast one many, and an event to each.
-            ScrollDelta::Lines(delta) if cfg!(all(target_os = "macos", not(ghostex_web))) => {
-                (delta.x, delta.y, 0.0)
+            ScrollDelta::Lines(delta) => {
+                let sideways = delta.x.abs() > delta.y.abs();
+                let notch = crate::terminal_wheel::lines_per_notch(sideways);
+                (delta.x, delta.y, notch * WHOLE_NOTCH)
             }
-            ScrollDelta::Lines(delta) => (delta.x, delta.y, 1.0),
             ScrollDelta::Pixels(delta) => {
                 let first = self.swipe_keys.spin.steps == 0;
                 let notch = if first {

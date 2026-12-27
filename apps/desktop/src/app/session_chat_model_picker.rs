@@ -1,4 +1,8 @@
-use crate::*;
+use crate::app::core::*;
+#[cfg(target_os = "macos")]
+use crate::app::ffi::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::shared_settings;
 use gpui::{AnyWindowHandle, Bounds, EntityId, Pixels};
 use std::cell::RefCell;
 use std::collections::HashMap;

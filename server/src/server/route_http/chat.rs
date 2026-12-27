@@ -166,7 +166,7 @@ pub(super) async fn route_chat_http(
             crate::voice_agent::handle_dictate_http(&state, endpoint.path, request_id, &body_json)
                 .await
         }
-        "/api/heyGhostexCheck" | "/api/heyGhostexPick" => {
+        "/api/heyGhostexAbout" | "/api/heyGhostexCheck" | "/api/heyGhostexPick" => {
             crate::voice_agent::handle_hey_ghostex_http(
                 &state,
                 endpoint.path,
@@ -585,6 +585,10 @@ pub(super) async fn route_chat_http(
                                 &body,
                             );
                             log_chat_form_send_if_answers(&queue_state, &queue_caller, &body);
+                            // `noted`: the user's own words, never an agent's message.
+                            if noted.is_some() {
+                                crate::achievements::note(&queue_state, "next-in-line");
+                            }
                         }
                         response
                     },
@@ -1113,6 +1117,15 @@ pub(super) async fn route_chat_http(
         crate::visual_pages::WITHDRAW_VISUAL_PAGE_ENDPOINT => {
             crate::visual_pages::handle_withdraw_http(&state, endpoint.path, request_id, &body_json)
                 .await
+        }
+        crate::visual_pages::TAKE_BACK_VISUAL_PAGE_ANSWERS_ENDPOINT => {
+            crate::visual_pages::handle_take_back_visual_page_answers_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
         }
         crate::visual_pages::UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT => {
             crate::visual_pages::handle_undo_withdraw_http(

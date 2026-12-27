@@ -1,11 +1,9 @@
 //! The Inbox's Pings header: the asks at the top of the open Inbox get a header of their own, as
 //! Statuses has, that folds them and, while they show, carries Snooze all and Mark all read.
 //!
-//! Snooze all runs every ping's own Snooze for the length picked (the dock's `snooze_choices`,
-//! or an end picked in Custom…), so each one moves to Snoozed exactly as a single Snooze moves
-//! it and comes back with its own Unsnooze. A ping with no Snooze of its own (an approval the agent
-//! waits on, a sign-in or other wait of a thread, a line of work's Done, a blocked line of work)
-//! stays where it is.
+//! Snooze all is `inbox_snooze_all`: a clock on the header, shown folded or not, and a row of its ⋯.
+//!
+//! Dismiss all, under Mark all as read, is `inbox_dismiss_all`.
 //!
 //! Mark all as read (the double-check button on the header) marks every ping read: it stays in Pings with its answers and reminders, loses
 //! its unread look (the bright title) and leaves the count, so the Inbox's pink number
@@ -31,7 +29,9 @@
 //! shown while the pings are unfolded. Every bulk
 //! mark keeps an 8 second Undo toast, Pings included: "make sure we have undo for all of these
 //! please and make sure doing undo is fast". Supersedes, for Mark all read only, the 2026-12-10
-//! rule that put it under the ⋯ on Suggestions and Finished; Snooze all stays in the ⋯.
+//! rule that put it under the ⋯ on Suggestions and Finished. Since
+//! 2026-12-26 only Finished has the button and Suggestions has it in the ⋯ again (CDXC:Inbox on
+//! `clear_button` in apps/desktop/src/app/native_inbox/parts.rs).
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
 //! User (Q779, "Clear the count"): Mark all read in the Pings header also clears the pink ping
@@ -39,11 +39,9 @@
 //! works as before. Supersedes the same day's rule that read pings kept counting.
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
-//! User, on the Inbox: Snooze all options page: Snooze all goes "beside" Mark all read in the Pings
-//! section header (Q "Where should Snooze all go?", A), and afterwards the pings "just move to
-//! Snoozed" with no "Snoozed N · Undo" line, each coming back with its own Unsnooze (B, "quiet").
-//! Their note: "there's no mark all read for pings but lets add it, show it when it's expanded only
-//! same with snooze all". Both buttons show only while Pings is unfolded. The header has no count
+//! User, on the Inbox: Snooze all options page: "there's no mark all read for pings but lets add it,
+//! show it when it's expanded only" (Snooze all's part of this is superseded by CDXC:Coordinators
+//! 2026-12-27 in `inbox_snooze_all`). The header has no count
 //! of its own: the Inbox bar already says how many pings there are (show each thing once).
 //! Where Mark all read sits and when it shows is superseded by the 2026-12-12 decision below.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_pings.rs (desktop and web),
@@ -54,6 +52,7 @@ use std::collections::BTreeSet;
 use ghostex_gx_protocol::snooze::SnoozeFor;
 use serde_json::{json, Map, Value};
 
+use crate::action::{ActionKind, UserAction};
 use crate::effect::Effect;
 use crate::state::{ChatContext, ChatState};
 
@@ -98,7 +97,8 @@ pub(crate) fn read_keys(state: &ChatState) -> BTreeSet<String> {
 pub(crate) fn unread_keys(rows: &[Value]) -> Vec<String> {
     let unread_rows: Vec<Value> = rows
         .iter()
-        .filter(|row| row["unread"] == true)
+        // What only the user may allow stays until it is answered.
+        .filter(|row| row["unread"] == true && text(row, "kind") != super::owner_asks::KIND)
         .cloned()
         .collect();
     with_duplicates(&unread_rows)
@@ -138,43 +138,23 @@ pub fn unread_count(state: &ChatState, rows: &[Value]) -> usize {
         .count()
 }
 
-/// The Pings header: `{label, folded, toggle, snoozeAll, markAllRead}`, `null` with no ping.
+/// The Pings header: `{label, folded, toggle, snoozeAll, markAllRead, dismissAll}`, `null` with no
+/// ping. `dismissAll` is `{label, hint, command}`, `null` when no ping has a Dismiss (`inbox_dismiss_all`).
 /// `snoozeAll` is `{label, heading, choices: [{label, command}]}`, `null` when no ping can be
-/// snoozed; `markAllRead` is `{label, command}`, `null` when every ping is already read, a row of
+/// snoozed; `markAllRead` is `{label, hint, command}`, `null` when every ping is already read, a row of
 /// the header's ⋯ under Snooze all.
 pub fn section(state: &ChatState, rows: &[Value]) -> Value {
     if rows.is_empty() {
         return Value::Null;
     }
     let folded = state.extras.panels.inbox_pings.folded;
-    let snoozable = with_duplicates(rows)
-        .filter(|row| {
-            row["snooze"]
-                .as_array()
-                .is_some_and(|choices| !choices.is_empty())
-        })
-        .count();
-    let snooze_all = if snoozable == 0 {
-        Value::Null
-    } else {
-        json!({
-            "label": "Snooze all",
-            // The menu's first line: what the times apply to.
-            "heading": format!(
-                "Snooze {} for",
-                if snoozable == 1 { "1 ping".to_string() } else { format!("all {snoozable}") }
-            ),
-            "choices": super::work_cards::snooze_choices(
-                json!({ "type": "inboxPings", "op": "snooze" }),
-            ),
-        })
-    };
     let unread = unread_keys(rows);
     let mark_all_read = if unread.is_empty() {
         Value::Null
     } else {
         json!({
             "label": "Mark all as read",
+            "hint": super::inbox_hints::PINGS_READ,
             "command": { "type": "markAllInboxRead", "pingKeys": unread, "undo": true },
         })
     };
@@ -183,13 +163,14 @@ pub fn section(state: &ChatState, rows: &[Value]) -> Value {
         "count": with_duplicates(rows).count(),
         "folded": folded,
         "toggle": { "type": "inboxPings", "op": if folded { "unfold" } else { "fold" } },
-        "snoozeAll": snooze_all,
+        "snoozeAll": super::inbox_snooze_all::action("pings", rows),
         "markAllRead": mark_all_read,
+        "dismissAll": super::inbox_dismiss_all::action(rows),
     })
 }
 
-/// `inboxPings {op}`: `fold` / `unfold` the header, `read` the pings named in `keys`, or `snooze`
-/// every ping that has a Snooze for the length picked.
+/// `inboxPings {op}`: `fold` / `unfold` the header, `read` the pings named in `keys`, `snooze`
+/// every row of `section` (Pings when it is not named) for the length picked and its `undoSnooze`, or `dismissAll` and its `undoDismissAll`.
 pub fn handle(
     state: &mut ChatState,
     context: &ChatContext,
@@ -222,7 +203,28 @@ pub fn handle(
         }
         "snooze" => {
             let length = SnoozeFor::from_params(params).unwrap_or(SnoozeFor::Hours(1));
-            snooze_all(state, context, length, next_request_id)
+            let section = params.get("section").and_then(Value::as_str);
+            let section = section.unwrap_or("pings");
+            super::inbox_snooze_all::press(state, context, section, length, next_request_id)
+        }
+        "undoSnooze" => {
+            let id = params.get("id").and_then(Value::as_u64);
+            (super::inbox_snooze_all::undo(state, id).into_iter())
+                .filter_map(|command| serde_json::from_value::<UserAction>(command).ok())
+                .flat_map(|command| match command.kind {
+                    ActionKind::UnsnoozeWorkAsk => {
+                        super::actions::unsnooze_work_ask(state, &command, next_request_id())
+                            .into_iter()
+                            .collect()
+                    }
+                    _ => super::row_snooze::unsnooze(state, &command, context.now_millis()),
+                })
+                .collect()
+        }
+        "dismissAll" => super::inbox_dismiss_all::press(state, context, next_request_id()),
+        "undoDismissAll" => {
+            super::inbox_dismiss_all::undo(state, params.get("id").and_then(Value::as_u64));
+            Vec::new()
         }
         _ => Vec::new(),
     }
@@ -300,59 +302,6 @@ fn send_pings(
             "sessionId": state.identity.session_id,
         })),
     }
-}
-
-/// Runs every ping's own Snooze for `length`: the same call a single Snooze sends (a work ask or
-/// to-do's `snoozeWorkAsk`, a form or page's `snoozeQuestion`), so each moves to Snoozed on its
-/// own and comes back with its own Unsnooze.
-fn snooze_all(
-    state: &mut ChatState,
-    context: &ChatContext,
-    length: SnoozeFor,
-    next_request_id: &mut impl FnMut() -> u64,
-) -> Vec<Effect> {
-    // One refusal for the lot, not one per ping.
-    if let Err(message) = length.ends_at(context.now_millis()) {
-        return vec![super::actions::snooze_refused(message)];
-    }
-    let dock = super::work_cards::dock(state, context);
-    let rows: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
-    let commands: Vec<Value> = with_duplicates(&rows)
-        .filter_map(|row| {
-            row["snooze"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|choice| choice["command"].is_object())
-                .map(|choice| choice["command"].clone())
-        })
-        .collect();
-    let mut effects = Vec::new();
-    for command in commands {
-        match text(&command, "type") {
-            "snoozeWorkAsk" => {
-                if let Some(effect) = super::actions::snooze_work_ask(
-                    state,
-                    context,
-                    text(&command, "key"),
-                    text(&command, "item"),
-                    text(&command, "ask"),
-                    length,
-                    next_request_id(),
-                ) {
-                    effects.push(effect);
-                }
-            }
-            "snoozeQuestion" => effects.extend(crate::questions::later::snooze_at(
-                state,
-                text(&command, "id"),
-                length,
-                context.now_millis(),
-            )),
-            _ => {}
-        }
-    }
-    effects
 }
 
 /// Reconciles local `read` / `unread` overlays once gxserver's `read_ping_keys` agrees and no

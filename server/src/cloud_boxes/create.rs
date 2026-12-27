@@ -8,15 +8,16 @@ use std::sync::{Arc, OnceLock};
 use ghostex_gx_cloud::metadata::BoxMetadata;
 use ghostex_gx_protocol::cloud_box::{
     error_codes, BoxBootTicket, CloudBox, CloudBoxBootStep as Step, CloudBoxCreatedBy,
-    CloudBoxDraftRef, CloudBoxSessionRow, CloudBoxState, CloudBoxStepState as StepState,
-    CloudProviderConnectionState, CloudProviderId, CloudSnapshot, CreateParams, CreateResult,
-    ProjectCloudBoxSettings,
+    CloudBoxDraftRef, CloudBoxSessionRow, CloudBoxSize, CloudBoxState,
+    CloudBoxStepState as StepState, CloudProviderConnectionState, CloudProviderId, CloudSnapshot,
+    CreateParams, CreateResult, ProjectCloudBoxSettings,
 };
 use rand::Rng;
 
 use super::ops::{Ops, Target};
+use super::project::HomeProject;
 use super::store::{self, StoredBox};
-use super::{boot_steps, events, params, project, registry, snapshots, spend};
+use super::{boot_steps, events, params, project, registry, runs, snapshots, spend};
 use crate::domain::DomainStateError;
 use crate::server::AppState;
 
@@ -196,15 +197,16 @@ fn plan_limit_refusal(
     ))
 }
 
-/// `create`.
-pub(super) async fn create(
-    state: Arc<AppState>,
-    request: CreateParams,
-) -> Result<CreateResult, DomainStateError> {
-    if let Some(reuse_box_id) = request.reuse_box_id.clone() {
-        return reuse(state, request, reuse_box_id).await;
-    }
-    let home_project = project::read_home_project(&state, &request.project_id)?;
+/// Where and what a new box is.
+struct Chosen {
+    home_project: HomeProject,
+    snapshot: Option<CloudSnapshot>,
+    provider: CloudProviderId,
+    size: CloudBoxSize,
+}
+
+fn choose(state: &AppState, request: &CreateParams) -> Result<Chosen, DomainStateError> {
+    let home_project = project::read_home_project(state, &request.project_id)?;
     let snapshot = if request.blank == Some(true) {
         None
     } else {
@@ -220,16 +222,86 @@ pub(super) async fn create(
         )?
     };
     let provider = pick_provider(
-        &state,
+        state,
         request.provider.as_ref(),
         snapshot.as_ref(),
         &home_project.settings,
     )?;
-    if provider == CloudProviderId::Local && !super::providers::local_provider_listed(&state) {
+    if provider == CloudProviderId::Local && !super::providers::local_provider_listed(state) {
         return Err(params::provider_unavailable(
             "The Local (Docker) provider is for development: turn on Show debug UI controls to use it.",
         ));
     }
+    if let Some(refusal) = request
+        .size
+        .as_deref()
+        .and_then(|id| ghostex_gx_cloud::prices::refused_size(&provider, id))
+    {
+        return Err(DomainStateError::bad_request(refusal));
+    }
+    let size = ghostex_gx_cloud::prices::size_or_default(
+        &provider,
+        request
+            .size
+            .as_deref()
+            .or(snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.size.as_deref()))
+            .or(home_project.settings.size.as_deref()),
+    )
+    .ok_or_else(|| DomainStateError::bad_request("That provider offers no box sizes."))?;
+    Ok(Chosen {
+        home_project,
+        snapshot,
+        provider,
+        size,
+    })
+}
+
+/// The box `request` would make now; `None` when it makes none, or is refused for another reason.
+pub(super) fn planned(
+    state: &AppState,
+    request: &CreateParams,
+) -> Result<Option<runs::Start>, DomainStateError> {
+    let chosen = choose(state, request)?;
+    Ops::for_provider(&state.paths, &chosen.provider)?;
+    spend::check_cap(state)?;
+    check_plan_limit(state, &chosen.provider, &chosen.home_project.project_id)?;
+    let key = request
+        .idempotency_key
+        .as_deref()
+        .filter(|key| !key.is_empty());
+    if let Some(key) = key {
+        if store::find_box_by_idempotency_key(&state.paths, key)?.is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(chosen.start()))
+}
+
+impl Chosen {
+    fn start(&self) -> runs::Start {
+        runs::Start::making(&self.provider, &self.size.id, &self.home_project.name())
+    }
+}
+
+/// `create`.
+pub(super) async fn create(
+    state: Arc<AppState>,
+    request: CreateParams,
+    starter: runs::Starter,
+) -> Result<CreateResult, DomainStateError> {
+    if let Some(reuse_box_id) = request.reuse_box_id.clone() {
+        return reuse(state, request, reuse_box_id, starter).await;
+    }
+    let chosen = choose(&state, &request)?;
+    let start = chosen.start();
+    let Chosen {
+        home_project,
+        snapshot,
+        provider,
+        size,
+    } = chosen;
     let ops = Ops::for_provider(&state.paths, &provider)?;
     spend::check_cap(&state)?;
     check_plan_limit(&state, &provider, &home_project.project_id)?;
@@ -265,26 +337,9 @@ pub(super) async fn create(
     } else {
         None
     };
-    if let Some(refusal) = request
-        .size
-        .as_deref()
-        .and_then(|id| ghostex_gx_cloud::prices::refused_size(&provider, id))
-    {
-        return Err(DomainStateError::bad_request(refusal));
-    }
-    let size = ghostex_gx_cloud::prices::size_or_default(
-        &provider,
-        request
-            .size
-            .as_deref()
-            .or(snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.size.as_deref()))
-            .or(home_project.settings.size.as_deref()),
-    )
-    .ok_or_else(|| DomainStateError::bad_request("That provider offers no box sizes."))?;
 
     let box_id = new_id();
+    runs::begin_chat_box(&state.paths, starter, &box_id, &start)?;
     let meta = BoxMetadata {
         box_id: box_id.clone(),
         project_key: home_project.project_key.clone(),
@@ -468,6 +523,7 @@ async fn reuse(
     state: Arc<AppState>,
     request: CreateParams,
     box_id: String,
+    starter: runs::Starter,
 ) -> Result<CreateResult, DomainStateError> {
     let row = registry::row(&state.paths, &box_id)?;
     if matches!(row.state, CloudBoxState::Deleted | CloudBoxState::Deleting)
@@ -495,6 +551,9 @@ async fn reuse(
     };
     let ticket = boot_steps::ticket(&state, &box_id, &row.provider, row.home_project_id.clone());
     let wake = row.state.wakes_on_send() || row.state == CloudBoxState::Failed;
+    if wake {
+        runs::begin_chat_box(&state.paths, starter, &box_id, &runs::Start::waking(&row))?;
+    }
     registry::start_progress(
         &box_id,
         if wake { "resume" } else { "create" },
@@ -784,6 +843,7 @@ async fn session_steps(
 pub(super) async fn resume(
     state: Arc<AppState>,
     box_id: String,
+    starter: runs::Starter,
 ) -> Result<CloudBox, DomainStateError> {
     let row = registry::row(&state.paths, &box_id)?;
     if row.state.is_reachable() || registry::is_starting(&box_id) {
@@ -816,6 +876,7 @@ pub(super) async fn resume(
         provider_box_id: row.provider_box_id.clone().unwrap_or_default(),
     };
     let ticket = boot_steps::ticket(&state, &box_id, &row.provider, row.home_project_id.clone());
+    runs::begin_chat_box(&state.paths, starter, &box_id, &runs::Start::waking(&row))?;
     registry::start_progress(&box_id, "resume", None);
     registry::set_step(&box_id, Step::CheckCap, StepState::Skipped, None);
     let current = row.state.clone();

@@ -15,10 +15,22 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::px;
 use gpui::rgb;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::terminal_glass::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_body_presentation::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::agents_terminal_startup::startup_types::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::native_sidebar::drag::SidebarDrag;
-use crate::*;
+use crate::shared_settings;
+use crate::support_logs;
 
 use super::terminal_content_layout::terminal_content_frame;
 

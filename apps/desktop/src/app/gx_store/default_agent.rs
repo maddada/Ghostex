@@ -44,8 +44,12 @@ impl GhostexGpuiApp {
         let current = {
             let mut host = self.gx_store_menu_host();
             host.agent_choices = choices;
-            host.primary_agent_at(&AgentChoicePlace::default())
-                .map(|agent| agent.agent_id.clone())
+            // The answer for a project on GitHub, where every agent can start.
+            host.primary_agent_at(&AgentChoicePlace {
+                on_github: true,
+                ..AgentChoicePlace::default()
+            })
+            .map(|agent| agent.agent_id.clone())
         };
         DefaultAgentFacts {
             current,

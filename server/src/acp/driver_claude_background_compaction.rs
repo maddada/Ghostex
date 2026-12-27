@@ -43,6 +43,17 @@ const SWITCH_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// the compaction point) before the next try, so a job never pays for one at every step.
 const RETRY_GROWTH: f64 = 0.1;
 
+/// How far towards the size Ghostex compacts a coordinator at its summary is prepared.
+///
+/// CDXC:Coordinators 2026-12-26 WHY:
+/// Ghostex compacts a coordinator at 175K to 210K (server/coordinator_compaction.rs), below the
+/// 239K where 65% of Claude's own 367K point starts a summary, so no coordinator ever had one
+/// ready and its user waited the whole time (116 s on 2026-12-26). Later than 65%, because the
+/// messages after the summary are kept word for word and count towards the next compaction: at 85%
+/// about 26K tokens are left, five minutes or more in the 14 compactions measured, for a summary
+/// that takes one to two minutes.
+const COORDINATOR_START_RATIO: f64 = 0.85;
+
 /// What the host knows about a chat's background compaction.
 #[derive(Default)]
 pub(super) struct BackgroundCompaction {
@@ -58,6 +69,8 @@ pub(super) struct BackgroundCompaction {
     tried_cut: Option<String>,
     /// The plugin's folders, when this chat's Claude was started with it.
     pub(super) in_place: Option<InPlace>,
+    /// The size Ghostex itself compacts this chat at, for a coordinator ([`coordinator_point`]).
+    ghostex_point: Option<u64>,
     /// The model `threshold` was read for.
     threshold_model: Option<String>,
     /// The live context size the last look in the middle of a job saw.
@@ -101,9 +114,17 @@ impl BackgroundCompaction {
         if self.threshold_model.as_deref() != model || self.threshold_model.is_none() {
             return true;
         }
+        self.due(used) && self.retry_at.is_none_or(|at| used >= at)
+    }
+
+    /// Whether a chat filling `used` tokens is far enough along to its next compaction, Claude's
+    /// own or Ghostex's, to write the summary now.
+    fn due(&self, used: u64) -> bool {
         self.threshold
-            .is_some_and(|threshold| rules::should_prepare(used, threshold))
-            && self.retry_at.is_none_or(|at| used >= at)
+            .is_some_and(|point| rules::should_prepare(used, point))
+            || self
+                .ghostex_point
+                .is_some_and(|point| used as f64 >= COORDINATOR_START_RATIO * point as f64)
     }
 
     /// Claude compacted the chat, with the prepared summary or by itself: whatever was prepared
@@ -142,6 +163,23 @@ pub(crate) fn enabled() -> bool {
         read_settings().as_ref(),
         FEATURE,
     )
+}
+
+/// The size at which Ghostex compacts this chat by itself, when it is a coordinator.
+fn coordinator_point() -> Option<u64> {
+    use crate::coordinators::{COORDINATOR_GENERATION_ENV, COORDINATOR_ROLE_ENV};
+    if std::env::var(COORDINATOR_ROLE_ENV).as_deref() != Ok("coordinator") {
+        return None;
+    }
+    let settings = crate::agents::claude_idle_compaction::ClaudeCompaction::read();
+    let is_v2 = std::env::var(COORDINATOR_GENERATION_ENV).as_deref() == Ok("v2");
+    settings.idle_compaction.then(|| {
+        if is_v2 {
+            crate::server::v2_compaction_thresholds(settings.min_tokens).0
+        } else {
+            settings.min_tokens
+        }
+    })
 }
 
 /// Whether the settings file itself says on, rather than the default: what a Codex chat needs where
@@ -349,7 +387,9 @@ pub(super) fn start_watcher(watcher: Watcher) {
         let threshold = (context.get("isAutoCompactEnabled") != Some(&Value::Bool(false)))
             .then(|| context.get("autoCompactThreshold").and_then(Value::as_u64))
             .flatten();
-        let Some(start) = start_summary(&mut lock(&watcher.state), look, used, threshold) else {
+        let point = coordinator_point();
+        let Some(start) = start_summary(&mut lock(&watcher.state), look, used, threshold, point)
+        else {
             continue;
         };
         let watcher = watcher.clone();
@@ -428,10 +468,12 @@ fn start_summary(
     look: Look,
     used: Option<u64>,
     threshold: Option<u64>,
+    ghostex_point: Option<u64>,
 ) -> Option<Start> {
     let model = s.current_model.clone();
     let background = &mut s.background;
     background.threshold = threshold;
+    background.ghostex_point = ghostex_point;
     background.threshold_model = model.clone();
     if let Some(used) = used.filter(|_| look == Look::Reply) {
         // A compaction since the copy was cut leaves the copy behind.
@@ -454,9 +496,7 @@ fn start_summary(
     let wanted = !rewinding
         && !s.background.preparing
         && s.background.ready.is_none()
-        && used
-            .zip(threshold)
-            .is_some_and(|(used, threshold)| rules::should_prepare(used, threshold));
+        && used.is_some_and(|used| s.background.due(used));
     if !wanted {
         return None;
     }
@@ -525,7 +565,9 @@ fn hand_over(background: &BackgroundCompaction, ready: &mut PreparedCopy) {
     let Some(in_place) = background.in_place.as_ref().filter(|it| it.loaded()) else {
         return;
     };
-    let Some(threshold) = background.threshold else {
+    // The lower point: a chat still near it after the move would compact again at once.
+    let points = [background.threshold, background.ghostex_point];
+    let Some(threshold) = points.into_iter().flatten().min() else {
         return;
     };
     let summary = fs::read_to_string(&ready.path).ok().and_then(|copy| {

@@ -216,6 +216,7 @@ impl NativeChatView {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {
                 mark_send_tip_seen();
+                this.close_send_popup(cx);
                 this.send_tip_open = true;
                 cx.stop_propagation();
                 cx.notify();

@@ -12,7 +12,9 @@ use gpui::Window;
 use serde_json::{Value, json};
 
 use super::place::{TakeoverPage, WebPlace};
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
 
 /// The side panel as Claude found it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -431,6 +433,7 @@ impl GhostexGpuiApp {
             | TakeoverPage::Usage
             | TakeoverPage::Storage
             | TakeoverPage::MediaGen
+            | TakeoverPage::Achievements
             | TakeoverPage::Inbox => {
                 if self.takeover_page_on() == Some(page) {
                     self.turn_claude_off(cx);
@@ -468,6 +471,9 @@ impl GhostexGpuiApp {
         }
         if page != TakeoverPage::MediaGen {
             self.media_gen_takeover = None;
+        }
+        if page != TakeoverPage::Achievements {
+            self.achievements_takeover = None;
         }
         if page != TakeoverPage::Inbox {
             self.inbox_takeover = None;
@@ -557,6 +563,7 @@ impl GhostexGpuiApp {
         // And Storage, which reads each computer's last scan again (native_storage/).
         self.storage_takeover = None;
         self.media_gen_takeover = None;
+        self.achievements_takeover = None;
         self.inbox_takeover = None;
         self.focus_default_surface_for_active_mode(cx);
         self.reconcile_agents_pane_surfaces(cx);

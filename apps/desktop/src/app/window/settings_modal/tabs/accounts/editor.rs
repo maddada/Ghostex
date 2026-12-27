@@ -318,16 +318,21 @@ impl AccountsTab {
                     vec![],
                 );
             }
-        } else if account.needs_sign_in() {
+        } else if account.needs_sign_in() || account.on_token_since().is_some() {
             let reconnect_account = account.clone();
+            let on_token = account.on_token_since();
             // While its helper is missing the setup row at the top owns Install, so this box says
             // so instead of offering a sign-in that can't work (CDXC:AgentProviders 2026-11-17 in
             // helper_tools.rs).
             let helper_missing = self.helper_missing_sentence(provider, cx);
-            let reason = match account.synced_from() {
+            let reason = match account.synced_from().filter(|_| on_token.is_none()) {
                 // CDXC:SettingsSync 2026-11-07 WHY in gx-core settings_sync/lists.rs: logins stay on each computer.
                 Some(from) => format!(
                     "Added from {from}. Logins stay on each computer, so sign in on this one once to use it here."
+                ),
+                None if on_token.is_some() => format!(
+                    "Its sign-in ended. Chats run on the long-lasting token since {} until you sign in again.",
+                    on_token.as_deref().unwrap_or_default()
                 ),
                 None => "Its login stopped working. Reconnect to see its usage and use it again."
                     .to_string(),
@@ -366,7 +371,9 @@ impl AccountsTab {
                         this.child(h_flex().flex_shrink_0().child(settings_sized_button(
                             p,
                             SharedString::from(format!("account-{id}-reconnect")),
-                            if account.synced_from().is_some() {
+                            if on_token.is_some() {
+                                "Sign in again"
+                            } else if account.synced_from().is_some() {
                                 "Sign in on this computer"
                             } else {
                                 "Reconnect"
@@ -399,6 +406,7 @@ impl AccountsTab {
         }
         blocks.extend(self.detail_usage(p, account, window, cx));
         blocks.extend(self.render_computers_section(p, account, cx));
+        blocks.extend(self.render_long_token_section(p, account, window, cx));
         blocks.push(self.render_detail_rows(p, account, accounts, &draft, busy, hide, window, cx));
         v_flex()
             .id(SharedString::from(format!("account-{id}-detail")))
@@ -848,7 +856,8 @@ impl AccountsTab {
         if let Some(data) = &data {
             groups.extend(self.chat_start_section(p, account, data, cx));
         }
-        if enabled && !account.needs_sign_in() {
+        // During a night cover the card at the top has this button.
+        if enabled && !account.needs_sign_in() && account.on_token_since().is_none() {
             let login = account.clone();
             let button = settings_sized_button(
                 p,
@@ -870,7 +879,12 @@ impl AccountsTab {
                 "Refresh this login",
                 Some(
                     div()
-                        .child("Keep the same identity and preferences.")
+                        .child(match account.sign_in_ends() {
+                            Some(ends) => {
+                                format!("{ends}. Signing in again keeps this account's settings.")
+                            }
+                            None => "Keep the same identity and preferences.".to_string(),
+                        })
                         .into_any_element(),
                 ),
                 Some(button),

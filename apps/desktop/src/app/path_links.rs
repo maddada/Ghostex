@@ -13,15 +13,22 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, Pixels, Point, Window};
 
+use crate::app::actions::*;
+use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::manage_docs_chat_files::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::model::TitlebarMode;
 use crate::app::window::native_modal_kit::{PathLinkHost, install_path_link_host};
 use crate::app::workspace_windows::active_workspace_window;
-use crate::*;
 
 /// The label of the Reveal row, as the platform's file manager is called.
-const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
+pub(crate) const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
     "Reveal in Finder"
 } else if cfg!(target_os = "windows") {
     "Reveal in Explorer"

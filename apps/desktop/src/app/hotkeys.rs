@@ -643,6 +643,15 @@ pub(crate) fn gpui_native_hotkey_text(
 /// terminal or page like any unbound key.
 pub(crate) fn gpui_hotkey_feature_enabled(action_id: &str) -> bool {
     let snapshot = shared_settings::shared_sidebar_settings_snapshot();
+    if ghostex_settings_catalog::agents_in_terminal::row_hidden(action_id, || {
+        snapshot
+            .object()
+            .get(ghostex_settings_catalog::agents_in_terminal::KEY)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    }) {
+        return false;
+    }
     ghostex_settings_catalog::built_in_extensions::hotkey_shown_with(action_id, |key| {
         snapshot
             .object()
@@ -921,8 +930,14 @@ pub(crate) fn gpui_terminal_hotkey_key_in(
 }
 
 /// Resolve labels through the same settings, defaults, and migrations as native key bindings.
+/// In the browser a key that does nothing there has none (CDXC:Hotkeys 2026-12-25 DECISION in
+/// apps/gpui-web/src/app/web_host/hotkeys.rs).
 pub(crate) fn gpui_configured_hotkey_label(action_id: &str) -> Option<String> {
     let key = gpui_configured_hotkey_key(action_id)?;
+    #[cfg(ghostex_web)]
+    if !crate::app::web_host::hotkeys::web_hotkey_works(action_id, &key) {
+        return None;
+    }
     Some(terminal_element::terminal_overlay_hotkey_chord_label(&key))
 }
 

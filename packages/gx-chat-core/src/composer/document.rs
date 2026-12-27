@@ -172,8 +172,8 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     into.saved_draft_pill = crate::extras::chat_pills::saved_draft_pill(
         composer.incoming_draft.as_ref(),
         &composer.text,
+        state.session.is_native(),
     );
-    into.compact_hint = crate::composer::compact_hint::compact_hint(state, context);
     into.compact_before_send = crate::composer::compact_prompt::compact_before_send(state, context);
     into.clear_armed = composer
         .clear_armed
@@ -260,6 +260,11 @@ pub fn queue(state: &ChatState) -> Queue {
             row
         })
         .collect();
+    crate::extras::suggestion_queue::put_in_queue(
+        state,
+        state.session.queue_prompts.as_deref().unwrap_or(&[]),
+        &mut prompts,
+    );
     prompts.extend(queueing_prompts(state, &prompts));
     prompts.extend(crate::composer::unsend::strip_rows(state).into_iter().map(
         |(id, text, image_paths)| {
@@ -268,7 +273,7 @@ pub fn queue(state: &ChatState) -> Queue {
                 id,
                 images,
                 pictures_label,
-                preview: queue_row_preview(&text),
+                preview: queue_row_preview(&crate::transcript::page_change::preview_line(&text)),
                 text,
                 state: "queued".to_string(),
                 ..Default::default()

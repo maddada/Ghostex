@@ -45,16 +45,24 @@ impl ProviderStatus {
 }
 
 /// A route a provider put on its tunnel: the name it is served under (the spare's, when a spare
-/// was ready) and its public address, with how long each step took.
+/// was ready) and the hostname its address ends in, with how long each step took.
 pub(crate) struct AddedRoute {
     pub(crate) route_name: String,
-    pub(crate) url: String,
+    pub(crate) hostname: String,
     /// The identity check (none while the tunnel runs or was checked lately).
     pub(crate) checked_ms: u128,
     /// Putting the route on the tunnel until the relay served it.
     pub(crate) served_ms: u128,
     /// It took the spare route: no reconnect.
     pub(crate) took_spare: bool,
+}
+
+/// Why a route is offline, in words for the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RouteProblem {
+    pub(crate) reason: String,
+    /// The address is gone for good: the relay does not take this computer's identity any more.
+    pub(crate) lost: bool,
 }
 
 /// Pluggable seam for public tunnel providers (OpenTunnel today; cloudflared / Tailscale Funnel
@@ -76,6 +84,16 @@ pub(crate) trait TunnelProvider: Send + Sync {
     /// Removes `route_name` immediately; the tunnel stays up a while for the next link
     /// (`IDLE_LINGER`) and then shuts down.
     fn remove_route(&self, route_name: String) -> BoxFuture<'_, Result<(), String>>;
+    /// The hostname this computer's links end in, read from disk; none before the first link.
+    fn saved_hostname(&self) -> BoxFuture<'_, Option<String>>;
+    /// Puts links from before a restart back under their old names. Returns without waiting for
+    /// the connection, which `keep_up` looks after.
+    fn restore_routes(&self, routes: Vec<(String, SocketAddr)>) -> BoxFuture<'_, ()>;
+    /// Connects again when links are on the tunnel and it is down, or the network changed or the
+    /// computer slept under it. Called every couple of seconds.
+    fn keep_up(&self) -> BoxFuture<'_, ()>;
+    /// Why a visitor can't reach `route_name` right now.
+    fn route_problem(&self, route_name: String) -> BoxFuture<'_, Option<RouteProblem>>;
     /// Tears down all routes and disconnects immediately.
     fn stop_all(&self) -> BoxFuture<'_, Result<(), String>>;
     fn status(&self) -> BoxFuture<'_, ProviderStatus>;
@@ -90,6 +108,25 @@ const IDLE_LINGER: Duration = Duration::from_secs(10 * 60);
 /// How long an identity check counts while no tunnel runs (a running tunnel checks its own
 /// certificate).
 const CHECK_FRESH: Duration = Duration::from_secs(10 * 60);
+
+/// The wait before a tunnel that ended is connected again, doubled after every failure.
+const RETRY_MIN: Duration = Duration::from_secs(2);
+const RETRY_MAX: Duration = Duration::from_secs(60);
+
+/// How long the tunnel may wait between two tries of its own (up to 30 s) before it is connected
+/// afresh, and for how long into an outage: after that its own pace spares the relay.
+const WAIT_MAX: Duration = Duration::from_secs(5);
+const HURRY_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// How many times in a row the relay must refuse the identity before its links count as lost.
+const REFUSALS_UNTIL_LOST: u32 = 3;
+
+/// How long a tunnel coming up says it is connecting instead of why it is down.
+const CONNECTING_GRACE: Duration = Duration::from_secs(15);
+
+/// How far the system's clock may run ahead of the monotonic one between two looks before the
+/// computer counts as having slept.
+const SLEPT: Duration = Duration::from_secs(10);
 
 /// A route name connected before anyone asked for a link, pointing at a listener that closes every
 /// connection, so a new link only points it at its proxy.
@@ -117,6 +154,46 @@ struct OpenTunnelRuntime {
     checked_at: Option<Instant>,
     /// Bumped by every change that cancels a scheduled idle shutdown.
     idle_generation: u64,
+    /// When the tunnel started connecting from nothing; none once it was connected.
+    connecting_since: Option<Instant>,
+    /// Since when it is down, and since when it only waits for its next try.
+    down_since: Option<Instant>,
+    waiting_since: Option<Instant>,
+    /// When `keep_up` connects an ended tunnel again, and the wait after that.
+    retry_at: Option<Instant>,
+    retry_wait: Duration,
+    /// How many times in a row the relay refused this computer's identity.
+    refusals: u32,
+    network: NetworkWatch,
+}
+
+/// Notices what breaks a connection without closing it: another network, or sleep.
+///
+/// CDXC:Sharing 2026-12-26 WHY:
+/// OpenTunnel notices a dead connection only once its 45 s idle timeout has passed, and then waits up to 30 s between tries, so links stayed down for a minute or more after a laptop woke up or changed Wi-Fi. The route's source address and the two clocks tell at once.
+#[derive(Default)]
+struct NetworkWatch {
+    route: Option<std::net::IpAddr>,
+    looked: Option<(Instant, std::time::SystemTime)>,
+    offline: bool,
+}
+
+impl NetworkWatch {
+    /// Whether the network changed or came back, or the computer slept, since the last look.
+    fn moved(&mut self) -> bool {
+        let route = crate::network_status::source_address();
+        let changed = route.is_some() && self.looked.is_some() && route != self.route;
+        self.route = route;
+        let now = (Instant::now(), std::time::SystemTime::now());
+        let slept = self.looked.is_some_and(|(instant, system)| {
+            let awake = now.0.duration_since(instant);
+            let passed = now.1.duration_since(system).unwrap_or_default();
+            passed.saturating_sub(awake) > SLEPT
+        });
+        self.looked = Some(now);
+        let was_offline = std::mem::replace(&mut self.offline, crate::network_status::is_offline());
+        changed || slept || (was_offline && !self.offline)
+    }
 }
 
 impl OpenTunnelRuntime {
@@ -162,6 +239,13 @@ impl OpenTunnelProvider {
                 spare: None,
                 checked_at: None,
                 idle_generation: 0,
+                connecting_since: None,
+                down_since: None,
+                waiting_since: None,
+                retry_at: None,
+                retry_wait: RETRY_MIN,
+                refusals: 0,
+                network: NetworkWatch::default(),
             })),
             changing: Mutex::new(()),
         }
@@ -193,12 +277,26 @@ impl OpenTunnelProvider {
             (rt.relay_url.clone(), rt.profile.clone())
         };
         let client = self.client(&relay_url)?;
-        let result = client.ensure(&profile).await;
+        let mut result = client.ensure(&profile).await;
+        if result.as_ref().is_err_and(is_refused) {
+            // The relay does not know this computer's address any more. With no link left on it, a
+            // new one takes its place; otherwise the user ends the dead links first.
+            if self.runtime.lock().await.has_links() {
+                return Err(
+                    "The sharing service no longer knows this computer's address. Stop your old links in Settings > Share Links, then try again."
+                        .to_string(),
+                );
+            }
+            if client.storage().remove(&profile).is_ok() {
+                result = client.ensure(&profile).await;
+            }
+        }
         let mut rt = self.runtime.lock().await;
         match result {
             Ok(identity) => {
                 rt.hostname = Some(identity.hostname.clone());
                 rt.checked_at = Some(Instant::now());
+                rt.refusals = 0;
                 Ok(identity.hostname)
             }
             Err(error) => {
@@ -213,7 +311,15 @@ impl OpenTunnelProvider {
     /// serves every one of them. Called with `changing` held.
     async fn serve(&self, routes: opentunnel::Routes) -> Result<(), String> {
         let existing = {
-            let rt = self.runtime.lock().await;
+            let mut rt = self.runtime.lock().await;
+            // A tunnel that ended on an error never connects again.
+            if rt
+                .tunnel
+                .as_ref()
+                .is_some_and(|tunnel| tunnel.status().state == opentunnel::State::Stopped)
+            {
+                rt.tunnel = None;
+            }
             rt.tunnel.as_ref().map(|tunnel| {
                 tunnel
                     .set_routes(routes.clone())
@@ -251,6 +357,24 @@ impl OpenTunnelProvider {
         }
     }
 
+    /// Starts a new tunnel with the routes there are, in place of any old one, without waiting for
+    /// it: it tries again by itself while the relay can't be reached.
+    fn connect_now(&self, rt: &mut OpenTunnelRuntime) -> Result<(), String> {
+        if let Some(old) = rt.tunnel.take() {
+            tokio::spawn(async move {
+                let _ = old.close().await;
+            });
+        }
+        rt.connecting_since.get_or_insert_with(Instant::now);
+        rt.waiting_since = None;
+        let tunnel = self
+            .client(&rt.relay_url)?
+            .connect(&rt.profile, rt.routes.clone())
+            .map_err(|error| format!("Could not connect to OpenTunnel: {error}"))?;
+        rt.tunnel = Some(tunnel);
+        Ok(())
+    }
+
     /// Closes the tunnel `IDLE_LINGER` from now unless a link or another change came meanwhile.
     fn close_when_idle(&self, rt: &mut OpenTunnelRuntime) {
         rt.idle_generation += 1;
@@ -270,6 +394,17 @@ impl OpenTunnelProvider {
             }
         });
     }
+}
+
+/// The relay answered that it does not know this identity, or not with this key.
+fn is_refused(error: &opentunnel::Error) -> bool {
+    matches!(
+        error,
+        opentunnel::Error::Api {
+            status: 401 | 403 | 404 | 410,
+            ..
+        }
+    )
 }
 
 /// Waits until the tunnel is connected and serves every name in `routes`.
@@ -419,7 +554,7 @@ impl TunnelProvider for OpenTunnelProvider {
             }
             rt.last_error = None;
             Ok(AddedRoute {
-                url: format!("https://{name}.{hostname}"),
+                hostname,
                 route_name: name,
                 checked_ms,
                 served_ms: started.elapsed().as_millis() - checked_ms,
@@ -439,6 +574,145 @@ impl TunnelProvider for OpenTunnelProvider {
                 self.close_when_idle(&mut rt);
             }
             Ok(())
+        })
+    }
+
+    fn saved_hostname(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            let (relay_url, profile) = {
+                let rt = self.runtime.lock().await;
+                (rt.relay_url.clone(), rt.profile.clone())
+            };
+            let client = self.client(&relay_url).ok()?;
+            tokio::task::spawn_blocking(move || client.get(&profile).ok().flatten())
+                .await
+                .ok()
+                .flatten()
+                .map(|identity| identity.hostname)
+        })
+    }
+
+    fn restore_routes(&self, routes: Vec<(String, SocketAddr)>) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if routes.is_empty() {
+                return;
+            }
+            let _changing = self.changing.lock().await;
+            let hostname = self.saved_hostname().await;
+            let mut rt = self.runtime.lock().await;
+            rt.hostname = hostname;
+            for (name, target) in routes {
+                rt.routes
+                    .insert(name, opentunnel::Route::from(target.to_string()));
+            }
+            rt.idle_generation += 1;
+            if let Err(message) = self.connect_now(&mut rt) {
+                rt.last_error = Some(message);
+            }
+        })
+    }
+
+    fn keep_up(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            // A link being made looks after the tunnel itself.
+            let Ok(_changing) = self.changing.try_lock() else {
+                return;
+            };
+            let (relay_url, profile) = {
+                let mut rt = self.runtime.lock().await;
+                if !rt.has_links() {
+                    rt.network = NetworkWatch::default();
+                    return;
+                }
+                let moved = rt.network.moved();
+                let state = rt.tunnel.as_ref().map(|tunnel| tunnel.status().state);
+                if state == Some(opentunnel::State::Connected) {
+                    rt.connecting_since = None;
+                    rt.down_since = None;
+                    rt.retry_at = None;
+                    rt.retry_wait = RETRY_MIN;
+                    rt.refusals = 0;
+                }
+                if state != Some(opentunnel::State::Reconnecting) {
+                    rt.waiting_since = None;
+                }
+                if !matches!(state, None | Some(opentunnel::State::Stopped)) {
+                    let mut waited = false;
+                    if state == Some(opentunnel::State::Reconnecting) {
+                        let down = rt.down_since.get_or_insert_with(Instant::now).elapsed();
+                        let wait = rt.waiting_since.get_or_insert_with(Instant::now).elapsed();
+                        waited = wait >= WAIT_MAX && down < HURRY_FOR;
+                    }
+                    if moved || waited {
+                        let _ = self.connect_now(&mut rt);
+                    }
+                    return;
+                }
+                let now = Instant::now();
+                if !moved && rt.retry_at.is_some_and(|at| now < at) {
+                    return;
+                }
+                rt.retry_at = Some(now + rt.retry_wait);
+                rt.retry_wait = (rt.retry_wait * 2).min(RETRY_MAX);
+                (rt.relay_url.clone(), rt.profile.clone())
+            };
+            // The tunnel ended: the relay refused its key or its certificate, so both are checked
+            // (and the certificate issued again) before the next try.
+            let checked = match self.client(&relay_url) {
+                Ok(client) => client.ensure(&profile).await,
+                Err(message) => Err(opentunnel::Error::Invalid(message)),
+            };
+            let mut rt = self.runtime.lock().await;
+            // Every link was stopped meanwhile.
+            if !rt.has_links() {
+                return;
+            }
+            match checked {
+                Ok(identity) => {
+                    rt.hostname = Some(identity.hostname);
+                    rt.checked_at = Some(Instant::now());
+                    if let Err(message) = self.connect_now(&mut rt) {
+                        rt.last_error = Some(message);
+                    }
+                }
+                Err(error) => {
+                    if is_refused(&error) {
+                        rt.refusals = rt.refusals.saturating_add(1);
+                    }
+                    rt.last_error = Some(format!("Could not set up OpenTunnel: {error}"));
+                }
+            }
+        })
+    }
+
+    fn route_problem(&self, route_name: String) -> BoxFuture<'_, Option<RouteProblem>> {
+        Box::pin(async move {
+            let rt = self.runtime.lock().await;
+            if let Some(tunnel) = rt.tunnel.as_ref() {
+                let status = tunnel.status();
+                if status.state == opentunnel::State::Connected
+                    && status.routes.contains_key(&route_name)
+                {
+                    return None;
+                }
+            }
+            let lost = rt.refusals >= REFUSALS_UNTIL_LOST;
+            let reason = if lost {
+                "The sharing service no longer knows this address. Stop this link and create a new one."
+            } else if crate::network_status::source_address().is_none() {
+                "This computer has no internet connection. The link comes back by itself."
+            } else if rt
+                .connecting_since
+                .is_some_and(|since| since.elapsed() < CONNECTING_GRACE)
+            {
+                "Connecting. This takes a few seconds."
+            } else {
+                "Ghostex can't reach the sharing service right now. The link comes back by itself."
+            };
+            Some(RouteProblem {
+                reason: reason.to_string(),
+                lost,
+            })
         })
     }
 

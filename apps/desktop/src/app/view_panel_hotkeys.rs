@@ -2,9 +2,10 @@
 
 use gpui::Window;
 
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::view_strip_order::ViewStripEntry;
-use crate::*;
 
 impl GhostexGpuiApp {
     /// The view the side panel shows, when the keyboard is in it. Browser pages and the Terminal

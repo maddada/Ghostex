@@ -65,7 +65,7 @@ mod level;
 pub(crate) mod look;
 mod main_computer;
 mod markers;
-mod memory;
+pub(crate) mod memory;
 mod presentation;
 mod problems;
 mod project;

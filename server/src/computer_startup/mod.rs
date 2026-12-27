@@ -2,7 +2,7 @@
 //! that were running when the computer shut down or lost power.
 
 mod at_login;
-mod boot_mark;
+pub(crate) mod boot_mark;
 mod login_entry;
 mod resume_after_restart;
 mod settings;

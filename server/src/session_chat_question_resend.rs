@@ -327,10 +327,15 @@ fn check_unpasted_and_phantom(
                         .into_iter()
                         .map(|id| id.to_ascii_lowercase())
                         .collect();
+                // The user took its answer back: the agent hears about the page when it is sent again.
+                let taken_back = crate::visual_pages::taken_back_pages(&state.paths.root_dir);
                 let mut unpasted_summaries = Vec::new();
                 for id in &published_ids {
                     let lower = id.to_ascii_lowercase();
-                    if pasted.contains(&lower) || removed.contains(&lower) {
+                    if pasted.contains(&lower)
+                        || removed.contains(&lower)
+                        || taken_back.contains(&lower)
+                    {
                         continue;
                     }
                     let Some(summary) = crate::visual_pages::published_page_summary(

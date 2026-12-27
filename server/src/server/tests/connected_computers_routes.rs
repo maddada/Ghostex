@@ -1856,14 +1856,27 @@ async fn h4_and_m4b_removal_revokes_peer_hub_copied_key_and_nonpair_peer() {
         "remove on A must revoke pair on Hub"
     );
     assert!(
-        ghostex_pair_route::exchange(&pair, &copied_id, b"stolen-direct", false).is_err(),
+        ghostex_pair_route::exchange(
+            &pair,
+            &copied_id,
+            b"stolen-direct",
+            false,
+            &ghostex_pair_route::Recorded
+        )
+        .is_err(),
         "copied identity must fail direct after remove on A"
     );
     let mut backup_only_pair = pair.clone();
     backup_only_pair.ends[1].address.set_port(0);
     assert!(
-        ghostex_pair_route::exchange(&backup_only_pair, &copied_id, b"stolen-backup", true)
-            .is_err(),
+        ghostex_pair_route::exchange(
+            &backup_only_pair,
+            &copied_id,
+            b"stolen-backup",
+            true,
+            &ghostex_pair_route::Recorded
+        )
+        .is_err(),
         "copied identity must fail backup after remove on A"
     );
 
@@ -2054,8 +2067,9 @@ async fn h5_disk_agent_access_off_and_server_links_access_off_block_pair_even_wi
     );
     assert_eq!(body["error"], "agentAccessOff", "{body}");
 
-    let err = ghostex_pair_route::exchange(&pair, &end_b, b"{}", false)
-        .expect_err("disk agentAccess=false must block incoming pair exchange");
+    let err =
+        ghostex_pair_route::exchange(&pair, &end_b, b"{}", false, &ghostex_pair_route::Recorded)
+            .expect_err("disk agentAccess=false must block incoming pair exchange");
     assert!(
         err.is::<ghostex_pair_route::AccessOff>(),
         "expected AccessOff on incoming exchange, got: {err:#}"
@@ -2098,8 +2112,9 @@ async fn h5_disk_agent_access_off_and_server_links_access_off_block_pair_even_wi
     );
     assert_eq!(body["error"], "agentAccessOff", "{body}");
 
-    let err = ghostex_pair_route::exchange(&pair, &end_b, b"{}", false)
-        .expect_err("server-links accessOff on disk must block incoming pair exchange");
+    let err =
+        ghostex_pair_route::exchange(&pair, &end_b, b"{}", false, &ghostex_pair_route::Recorded)
+            .expect_err("server-links accessOff on disk must block incoming pair exchange");
     assert!(
         err.is::<ghostex_pair_route::AccessOff>(),
         "expected AccessOff on incoming exchange with server-links accessOff, got: {err:#}"

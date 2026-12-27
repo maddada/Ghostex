@@ -3,7 +3,7 @@ use super::*;
 use crate::app::native_sidebar::hover_actions::{SESSION_HOVER_BUTTON, SESSION_HOVER_ICON};
 use crate::app::native_sidebar::menu_state::{
     QUICK_BUTTON_MIN_WIDTH, SIDEBAR_MENU_SEARCH_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIGHT,
-    row_has_arrow,
+    row_has_arrow, row_has_hover_pin, row_keeps_end_column,
 };
 use crate::app::window::native_modal_kit::modal_typed_filter_field;
 use gpui::FontWeight;
@@ -167,11 +167,9 @@ impl GhostexGpuiApp {
                 panel.items.as_slice()
             };
             let letters = panel.letters();
-            // A menu with an arrow or a tick keeps that column in every row with a key, so the keys
-            // line up.
-            let marks = rows
-                .iter()
-                .any(|item| row_has_arrow(item) || item["checked"] == true);
+            // A menu with an arrow keeps its column in every row with a key, so the keys line up;
+            // without one they end at the row's right edge.
+            let end_column = rows.iter().any(row_keeps_end_column);
             for (item_index, item) in rows.iter().enumerate() {
                 if item["separator"] == true {
                     content = content.child(
@@ -277,9 +275,10 @@ impl GhostexGpuiApp {
                 } else {
                     item["label"].as_str().unwrap_or_default()
                 });
-                let icon = item["icon"]
-                    .as_str()
-                    .map(|icon| gpui_sidebar_command_icon_asset_path(Some(icon)).to_string());
+                let icon = item["iconPath"].as_str().map(str::to_string).or_else(|| {
+                    (item["icon"].as_str())
+                        .map(|icon| gpui_sidebar_command_icon_asset_path(Some(icon)).to_string())
+                });
                 let icon_color = item["iconColor"]
                     .as_str()
                     .and_then(|color| u32::from_str_radix(color.trim_start_matches('#'), 16).ok())
@@ -287,7 +286,8 @@ impl GhostexGpuiApp {
                         if !light {
                             return color;
                         }
-                        if item["icon"] == "star-filled" {
+                        // The Active projects star's icon is spelled "starFilled" (gx-core).
+                        if matches!(item["icon"].as_str(), Some("star-filled" | "starFilled")) {
                             return 0xf6c944;
                         }
                         let channel =
@@ -348,15 +348,41 @@ impl GhostexGpuiApp {
                 // that had one; the release smoke test drives Move to New Group, Ungroup, Close
                 // Group, Snooze, Park and Advanced from here. Headings stay out: they act on nothing.
                 let order_value = super::menu_state::order_menu_command(item).is_some();
-                let row_key = menu_row_key(
-                    letter,
-                    item["keyLabel"]
-                        .as_str()
-                        .filter(|_| !panel.row_confirm_is_armed(item)),
-                );
+                let hotkey = item["keyLabel"]
+                    .as_str()
+                    .filter(|_| !panel.row_confirm_is_armed(item));
+                let key_waits = hotkey_waits_for_pointer(hotkey);
+                let lit = selected || menu.hovered == Some((panel_index, item_index));
+                // An x (turn_off.rs) stands where the hotkey would show.
+                let row_key = if key_waits && (!lit || item.get("turnOff").is_some()) {
+                    None
+                } else {
+                    menu_row_key(letter, hotkey)
+                };
                 // A row without a key gives the arrow's column to its label.
                 let has_key = row_key.is_some();
+                let key_cell = row_key.map(|key| menu_key_cell(key, foreground, scale));
+                // Its pin shows in the key's place, so the key is drawn with it, further down. A
+                // hotkey that shows no sooner than the pin stands beside it.
+                let hover_pin = row_has_hover_pin(item);
+                let turn_off = item.get("turnOff").is_some();
+                let pin_over_key = hover_pin && !turn_off;
+                let (key_cell, key_under_pin, key_under_x) = match key_cell {
+                    key if turn_off => (None, None, key),
+                    key if hover_pin && !key_waits => (None, key, None),
+                    key => (key, None, None),
+                };
+                let ticked = item["checked"] == true && item["secondary"]["confirm"] != true;
+                let tick_before_key = ticked && has_key && !end_column && !key_waits;
+                let tick = || titlebar_svg_icon("titlebar/check.svg", 14.0 * scale, foreground);
+                let lines = item["lines"].as_array().map(|lines| {
+                    let count = |at: usize| lines.get(at).and_then(Value::as_u64).unwrap_or(0);
+                    (count(0), count(1))
+                });
                 let accessible_label = (!heading).then(|| {
+                    if let Some((added, removed)) = lines {
+                        return format!("{label} +{added} \u{2212}{removed}");
+                    }
                     match item["suffix"].as_str().or(item["keyLabel"].as_str()) {
                         Some(suffix) => format!("{label} {}", menu_text(suffix)),
                         None => label.clone(),
@@ -494,7 +520,7 @@ impl GhostexGpuiApp {
                                                 })
                                                 .child(label),
                                         )
-                                        // A row's small chip ("New" on Import Chats...), in the
+                                        // A row's small chip ("main" on a project's main folder), in the
                                         // onboarding New chip's look: neutral, never a colour.
                                         .when_some(item["tag"].as_str(), |row, tag| {
                                             let light = crate::app::helpers::chrome_palette::chrome_uses_light_appearance();
@@ -557,7 +583,15 @@ impl GhostexGpuiApp {
                                     },
                                 ),
                         )
-                        .children(row_key.map(|key| menu_key_cell(key, foreground, scale)))
+                        // Commit's lines added and removed.
+                        .children(lines.and_then(|(added, removed)| {
+                            use crate::app::native_sidebar::project_status::{
+                                commit_lines, compact_count,
+                            };
+                            commit_lines(added, removed, 12.0 * scale, compact_count)
+                        }))
+                        .when(tick_before_key, |row| row.child(tick()))
+                        .children(key_cell)
                         // A row's (i) (Remove Active projects' way back): its note as a
                         // tooltip on the icon alone, never a second line under the label.
                         .when_some(
@@ -682,7 +716,7 @@ impl GhostexGpuiApp {
                             let armed = panel.row_is_armed(item);
                             // A button only the row under the pointer or the keyboard shows (the
                             // rail's ⋯ menu pins an unpinned row with it, app/sidebar_rail/menu.rs).
-                            let hover_only = secondary["hoverOnly"] == true && !selected;
+                            let hover_only = hover_pin && !selected;
                             // Painted over its column rather than added and removed, so no row
                             // changes size as it appears.
                             let revealed = !confirm || armed || selected || row_menu_open;
@@ -694,104 +728,153 @@ impl GhostexGpuiApp {
                                     .items_center()
                                     .justify_center()
                             };
-                            row.child(
-                                h_flex()
-                                    .id(format!("native-menu-secondary-{panel_index}-{item_index}"))
-                                    .role(gpui::Role::Button)
-                                    .when_some(secondary["ariaLabel"].as_str(), |button, name| {
-                                        button.aria_label(if armed {
-                                            format!("Click again: {name}")
-                                        } else {
-                                            name.to_owned()
-                                        })
+                            let button = h_flex()
+                                .id(format!("native-menu-secondary-{panel_index}-{item_index}"))
+                                .role(gpui::Role::Button)
+                                .when_some(secondary["ariaLabel"].as_str(), |button, name| {
+                                    button.aria_label(if armed {
+                                        format!("Click again: {name}")
+                                    } else {
+                                        name.to_owned()
                                     })
-                                    .relative()
-                                    .flex_shrink_0()
-                                    .rounded(px(4.0 * scale))
-                                    .hover(|button| button.bg(hover))
-                                    .map(|button| {
-                                        // A two-click button is a session row's hover button, its
-                                        // icon centred on the tick's column: half the difference
-                                        // between it and the 14px tick hangs past the row's padding.
-                                        if confirm {
-                                            button
-                                                .size(px(SESSION_HOVER_BUTTON * scale))
-                                                .justify_center()
-                                                .mr(px((14.0 - SESSION_HOVER_BUTTON) / 2.0 * scale))
-                                        } else {
-                                            button.h(px(28.0 * scale))
-                                        }
-                                    })
-                                    // An icon-only button (the workspace menu's new-window button)
-                                    // is a square whose icon centre lines up with the checkmark
-                                    // other rows show at the same right edge (14px wide, flush).
-                                    .when(icon_only && !confirm, |button| {
+                                })
+                                .map(|button| {
+                                    // Over the key it stands in for, its icon ending where the
+                                    // key does.
+                                    if pin_over_key {
+                                        button.absolute().right_0()
+                                    } else {
+                                        button.relative()
+                                    }
+                                })
+                                .flex_shrink_0()
+                                .rounded(px(4.0 * scale))
+                                .hover(move |button| {
+                                    button.bg(if armed { gpui::rgb(0xdc2626).into() } else { hover })
+                                })
+                                .map(|button| {
+                                    // A two-click button is a session row's hover button, its
+                                    // icon centred on the tick's column: half the difference
+                                    // between it and the 14px tick hangs past the row's padding.
+                                    if confirm {
                                         button
-                                            .w(px(22.0 * scale))
+                                            .size(px(SESSION_HOVER_BUTTON * scale))
                                             .justify_center()
-                                            .mr(px(-4.0 * scale))
-                                    })
-                                    .when(!icon_only, |button| {
-                                        button.px(px(5.0 * scale)).gap(px(3.0 * scale))
-                                    })
-                                    .when(armed, |button| {
-                                        let red = gpui::rgb(0xdc2626);
-                                        button.bg(red).hover(move |button| button.bg(red))
-                                    })
-                                    .map(|button| {
-                                        let icon_size =
-                                            if confirm { SESSION_HOVER_ICON } else { 14.0 };
-                                        let icon =
-                                            gpui::svg().path(icon_path).size(px(icon_size * scale));
-                                        if confirm {
-                                            button
-                                                .when(item["checked"] == true, |button| {
-                                                    button.child(
-                                                        overlay()
-                                                            .when(revealed, |tick| {
-                                                                tick.opacity(0.0)
-                                                            })
-                                                            .group_hover(MENU_ROW_GROUP, |tick| {
-                                                                tick.opacity(0.0)
-                                                            })
-                                                            .child(titlebar_svg_icon(
-                                                                "titlebar/check.svg",
-                                                                14.0 * scale,
-                                                                foreground,
-                                                            )),
-                                                    )
-                                                })
-                                                .child(
+                                            .mr(px((14.0 - SESSION_HOVER_BUTTON) / 2.0 * scale))
+                                    } else {
+                                        button.h(px(28.0 * scale))
+                                    }
+                                })
+                                // An icon-only button (the workspace menu's new-window button)
+                                // is a square whose icon centre lines up with the checkmark
+                                // other rows show at the same right edge (14px wide, flush).
+                                .when(icon_only && !confirm, |button| {
+                                    button
+                                        .w(px(22.0 * scale))
+                                        .justify_center()
+                                        .mr(px(-4.0 * scale))
+                                })
+                                .when(!icon_only, |button| {
+                                    button.px(px(5.0 * scale)).gap(px(3.0 * scale))
+                                })
+                                .when(armed, |button| button.bg(gpui::rgb(0xdc2626)))
+                                .map(|button| {
+                                    let icon_size =
+                                        if confirm { SESSION_HOVER_ICON } else { 14.0 };
+                                    let icon =
+                                        gpui::svg().path(icon_path).size(px(icon_size * scale));
+                                    if confirm {
+                                        button
+                                            .when(item["checked"] == true, |button| {
+                                                button.child(
                                                     overlay()
-                                                        .when(!revealed, |mark| mark.opacity(0.0))
-                                                        .group_hover(MENU_ROW_GROUP, |mark| {
-                                                            mark.opacity(1.0)
+                                                        .when(revealed, |tick| {
+                                                            tick.opacity(0.0)
                                                         })
-                                                        .child(icon.text_color(if armed {
-                                                            gpui::white()
-                                                        } else {
-                                                            foreground.opacity(0.55)
-                                                        })),
+                                                        .group_hover(MENU_ROW_GROUP, |tick| {
+                                                            tick.opacity(0.0)
+                                                        })
+                                                        .child(titlebar_svg_icon(
+                                                            "titlebar/check.svg",
+                                                            14.0 * scale,
+                                                            foreground,
+                                                        )),
                                                 )
-                                        } else {
-                                            button.child(icon.text_color(foreground))
-                                        }
+                                            })
+                                            .child(
+                                                overlay()
+                                                    .when(!revealed, |mark| mark.opacity(0.0))
+                                                    .group_hover(MENU_ROW_GROUP, |mark| {
+                                                        mark.opacity(1.0)
+                                                    })
+                                                    .child(icon.text_color(if armed {
+                                                        gpui::white()
+                                                    } else {
+                                                        foreground.opacity(0.55)
+                                                    })),
+                                            )
+                                    } else {
+                                        button.child(icon.text_color(foreground))
+                                    }
+                                })
+                                .when(!icon_only, |button| button.child(label))
+                                .when(hover_only, |button| {
+                                    button.opacity(0.0).group_hover(MENU_ROW_GROUP, |button| {
+                                        button.opacity(1.0)
                                     })
-                                    .when(!icon_only, |button| button.child(label))
-                                    .when(hover_only, |button| {
-                                        button.opacity(0.0).group_hover(MENU_ROW_GROUP, |button| {
-                                            button.opacity(1.0)
-                                        })
-                                    })
-                                    .on_click(cx.listener(move |app, _, _, cx| {
-                                        cx.stop_propagation();
-                                        app.activate_native_sidebar_menu_secondary(
-                                            panel_index,
-                                            item_index,
-                                            cx,
-                                        );
-                                    })),
-                            )
+                                })
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.activate_native_sidebar_menu_secondary(
+                                        panel_index,
+                                        item_index,
+                                        cx,
+                                    );
+                                }));
+                            if pin_over_key {
+                                row.child(
+                                    menu_key_under_pin(
+                                        key_under_pin,
+                                        14.0 * scale,
+                                        selected,
+                                        Some(MENU_ROW_GROUP),
+                                    )
+                                    .h(px(28.0 * scale))
+                                    .child(button),
+                                )
+                            } else {
+                                row.child(button)
+                            }
+                        })
+                        // Its x (turn_off.rs) stands in the key's place, right of its pin.
+                        .when(turn_off, |row| {
+                            let lit = selected || row_menu_open;
+                            row.group(MENU_ROW_GROUP)
+                                .child(
+                                    menu_key_under_pin(
+                                        key_under_x,
+                                        14.0 * scale,
+                                        lit || panel.turn_off_is_armed(item),
+                                        Some(MENU_ROW_GROUP),
+                                    )
+                                    .h(px(28.0 * scale))
+                                    .child(self.native_sidebar_menu_turn_off_button(
+                                        (panel_index, item_index),
+                                        item,
+                                        lit,
+                                        panel.turn_off_is_armed(item),
+                                        MENU_ROW_GROUP,
+                                        foreground,
+                                        hover,
+                                        scale,
+                                        cx,
+                                    )),
+                                )
+                                .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                                    if !*hovered {
+                                        app.disarm_native_sidebar_menu_row(panel_index, None, cx);
+                                    }
+                                }))
                         })
                         // A button that takes two clicks stands down as the pointer leaves, and
                         // shows while the pointer is on its row.
@@ -808,19 +891,43 @@ impl GhostexGpuiApp {
                         .when(confirm, |row| {
                             row.group(MENU_ROW_GROUP).on_hover(cx.listener(
                                 move |app, hovered: &bool, _, cx| {
+                                    app.set_native_sidebar_menu_hovered_row(
+                                        (panel_index, item_index),
+                                        *hovered,
+                                        cx,
+                                    );
                                     if !*hovered {
                                         app.disarm_native_sidebar_menu_row(panel_index, None, cx);
                                     }
                                 },
                             ))
                         })
-                        .when(item["checked"] == true && !confirm, |row| {
-                            row.child(titlebar_svg_icon(
-                                "titlebar/check.svg",
-                                14.0 * scale,
-                                foreground,
-                            ))
-                        })
+                        // What a pick does, beside the menu while the pointer rests on the row.
+                        .when_some(
+                            item["tooltip"].as_str().filter(|_| !confirm).map(menu_text),
+                            |row, hint| {
+                                self.native_sidebar_menu_row_hint(
+                                    row,
+                                    (panel_index, item_index),
+                                    hint,
+                                    px(0.0),
+                                    cx,
+                                )
+                            },
+                        )
+                        .when(
+                            key_waits && !confirm && !turn_off && !item["tooltip"].is_string(),
+                            |row| {
+                                row.on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                                    app.set_native_sidebar_menu_hovered_row(
+                                        (panel_index, item_index),
+                                        *hovered,
+                                        cx,
+                                    );
+                                }))
+                            },
+                        )
+                        .when(ticked && !tick_before_key, |row| row.child(tick()))
                         .when(row_has_arrow(item), |row| {
                             row.child(titlebar_svg_icon(
                                 "titlebar/chevron-right.svg",
@@ -829,12 +936,13 @@ impl GhostexGpuiApp {
                             ))
                         })
                         .when(
-                            marks
+                            end_column
                                 && !heading
                                 && !row_has_arrow(item)
                                 && has_key
+                                && !key_waits
                                 && item["checked"] != true
-                                && item.get("secondary").is_none(),
+                                && (hover_pin || item.get("secondary").is_none()),
                             |row| row.child(div().flex_none().w(px(14.0 * scale))),
                         )
                         .on_click(cx.listener(move |app, _, window, cx| {

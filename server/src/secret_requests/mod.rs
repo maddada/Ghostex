@@ -13,15 +13,16 @@ mod saved;
 mod store;
 
 pub(crate) use api::{
-    handle_secret_request_http, insert_secret_requests, secret_requests_identity,
+    frame_for_guest, handle_secret_request_http, insert_secret_requests, secret_requests_identity,
     sweep_saved_files, SECRET_REQUEST_ENDPOINTS,
 };
 pub(crate) use lines::{
-    carry_to_restored_session as carry_lines_to_restored_session, read as read_secret_lines,
+    carry_to_restored_session as carry_lines_to_restored_session,
+    read_stored as read_stored_secret_lines,
 };
 pub(crate) use store::{
-    has_any_pending, has_pending_for_session, list_for_session, pending_for_session,
-    repoint_coordinator, SecretRequestView,
+    has_any_pending, has_pending_for_session, is_put_away, list_for_session, pending_for_session,
+    put_away, repoint_coordinator, sessions_of, SecretRequestView,
 };
 
 #[cfg(test)]

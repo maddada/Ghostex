@@ -25,6 +25,7 @@ pub mod powershell;
 pub mod same_folder;
 pub mod settings_file;
 pub mod shell_path_line;
+pub mod sleep_watch;
 #[cfg(unix)]
 pub mod socket_waker;
 pub mod tailcat;
@@ -185,10 +186,22 @@ impl GhostexPaths {
         self.state_dir.join("theme-setups-2026-12-03-split")
     }
 
+    /// Written once a dark terminal palette saved as the light one by mistake has been looked for
+    /// (`repair_light_palette_once` in the desktop app).
+    pub fn light_palette_repair_marker_file(&self) -> PathBuf {
+        self.state_dir.join("light-palette-2026-12-27-repaired")
+    }
+
     /// Written once the Native mode first-launch announcement check has run over an existing
     /// settings file (`migrate_native_mode_intro_once` in the desktop app).
     pub fn native_mode_intro_marker_file(&self) -> PathBuf {
         self.state_dir.join("native-mode-intro-migrated-v1")
+    }
+
+    /// Whether "Say hello to Ghostex Flow" is still to be shown on this computer
+    /// (apps/desktop/src/shared_settings/flow_hello.rs).
+    pub fn flow_hello_marker_file(&self) -> PathBuf {
+        self.state_dir.join("flow-hello-v1")
     }
 
     /// Written once the fresh-install Native mode default check has run
@@ -215,7 +228,7 @@ impl GhostexPaths {
         self.state_dir.join("sidebar-rail-settings-pinned")
     }
 
-    /// Written once Usage (the line chart at the rail's foot) has been pinned on the rail's saved
+    /// Written once Usage (the line chart) has been pinned on the rail's saved
     /// pins (`migrate_sidebar_rail_usage_once` in the desktop app).
     pub fn sidebar_rail_usage_marker_file(&self) -> PathBuf {
         self.state_dir.join("sidebar-rail-usage-pinned")
@@ -261,17 +274,10 @@ impl GhostexPaths {
         self.state_dir.join("heavy-views-default-migrated")
     }
 
-    /// Written by the 2026-11-27 saved Experience level step (removed 2026-12-05), which saved
-    /// Advanced for everyone whose Experience matched it; read by `restore_untouched_level_once`
-    /// in the desktop app.
-    pub fn experience_level_marker_file(&self) -> PathBuf {
-        self.state_dir.join("experience-level-advanced-migrated")
-    }
-
-    /// Written once `restore_untouched_level_once` in the desktop app has run, so someone the
-    /// 2026-11-27 step set to Advanced from untouched settings goes back to Regular only once.
-    pub fn experience_level_restore_marker_file(&self) -> PathBuf {
-        self.state_dir.join("experience-level-untouched-restored")
+    /// Written once "How often do you use agents in the terminal?" was answered for someone who
+    /// already had Ghostex (`answer_for_existing_people_once` in the desktop app).
+    pub fn agents_in_terminal_default_marker_file(&self) -> PathBuf {
+        self.state_dir.join("agents-in-terminal-answered")
     }
 
     /// Written once the Cloud Boxes default step (`keep_cloud_boxes_once` in the desktop app) has

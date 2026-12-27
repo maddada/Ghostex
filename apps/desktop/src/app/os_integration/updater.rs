@@ -18,9 +18,22 @@
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::native_event_queue::*;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::toast::*;
+#[cfg(target_os = "windows")]
+use crate::cef_component_window;
+#[cfg(any(target_os = "linux", test))]
+use crate::linux_updater;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
+#[cfg(target_os = "windows")]
+use crate::windows_updater;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use std::sync::atomic::Ordering;

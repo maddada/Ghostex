@@ -9,7 +9,9 @@ use std::collections::HashSet;
 use gpui::Entity;
 use gpui_component::input::InputState;
 
-use crate::*;
+use crate::app::element::cef_surface::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_toolbar_and_media::*;
 
 /*
 CDXC:Browser 2026-08-26:

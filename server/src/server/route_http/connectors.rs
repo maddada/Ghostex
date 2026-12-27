@@ -12,9 +12,9 @@ use crate::connectors::{
     connectors_enabled, connectors_off_message, disconnect_composio_app, install_executor_cli,
     list_composio_tools, list_connector_agent_tools, read_connector_rules, read_connectors,
     read_connectors_map, refresh_composio, refresh_connector_server, remove_connector_server,
-    remove_old_executor, set_connector_cli_client, set_connector_rule, sign_in_composio,
-    sign_in_connector_cli, sign_in_connector_server, sign_in_executor_cli, sign_out_composio,
-    sign_out_connector_cli, sign_out_executor_cli, wait_connector_agent_tools,
+    remove_old_executor, set_connector_app_rule, set_connector_cli_client, set_connector_rule,
+    sign_in_composio, sign_in_connector_cli, sign_in_connector_server, sign_in_executor_cli,
+    sign_out_composio, sign_out_connector_cli, sign_out_executor_cli, wait_connector_agent_tools,
 };
 use crate::domain::DomainStateError;
 use crate::protocol::rpc_success;
@@ -49,6 +49,7 @@ pub(super) async fn route_connectors_http(
         "/api/cancelConnectorAgentToolCall" => Some(cancel_connector_agent_tool_call),
         "/api/readConnectorRules" => Some(read_connector_rules),
         "/api/setConnectorRule" => Some(set_connector_rule),
+        "/api/setConnectorAppRule" => Some(set_connector_app_rule),
         "/api/signInConnectorCli" => Some(sign_in_connector_cli),
         "/api/cancelConnectorCliSignIn" => Some(cancel_connector_cli_sign_in),
         "/api/signOutConnectorCli" => Some(sign_out_connector_cli),
@@ -177,7 +178,7 @@ pub(super) async fn route_connectors_http(
     // These change what Settings shows without going through a provider's own change listener.
     let broadcasts = matches!(
         endpoint.path.as_str(),
-        "/api/signOutComposio" | "/api/setConnectorRule"
+        "/api/signOutComposio" | "/api/setConnectorRule" | "/api/setConnectorAppRule"
     );
     let worker_state = state.clone();
     let path = endpoint.path.clone();

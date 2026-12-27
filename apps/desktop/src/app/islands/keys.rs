@@ -4,8 +4,9 @@
 //!
 //! These run before the app's own handlers (render/root_actions.rs).
 
-use ghostex_islands_core::Action;
-use gpui::{Context, Div, InteractiveElement as _, KeyDownEvent, Window};
+use ghostex_islands_core::{Action, ContentId};
+use gpui::{App, Context, Div, InteractiveElement as _, KeyDownEvent, Keystroke, Window};
+use gpui_component::Root;
 
 use super::page_bar::PageWish;
 use crate::GhostexGpuiApp;
@@ -14,6 +15,9 @@ use crate::app::element::page_keys::page_has_key_first;
 use crate::app::hotkeys::RunConfiguredGhostexHotkey;
 use crate::app::model::GpuiFocusedSurfaceZoomCommand;
 use crate::app::page_find_bar::PageFindCommand;
+
+/// Command is the key the strip's own shortcuts start with, and Ctrl anywhere else.
+const MAC_KEYS: bool = cfg!(target_os = "macos");
 
 /// What a configured hotkey does in the strip; `None` for one that has nothing to do there.
 fn hotkey(id: &str) -> Option<Option<Action>> {
@@ -26,6 +30,8 @@ fn hotkey(id: &str) -> Option<Option<Action>> {
         "focusNextPaneTab" => Some(Action::NextTab),
         "toggleAgentsFocusMode" => Some(Action::ToggleFill),
         "closeFocusedSurface" => Some(Action::Close),
+        // The chord of the strip's own Merge everywhere but on a Mac.
+        "mergeAllTabs" if !MAC_KEYS => Some(Action::Merge),
         "mergeAllTabs"
         | "rotatePanesClockwise"
         | "focusPreviousGroup"
@@ -46,6 +52,7 @@ fn on_a_page(id: &str) -> Option<PageWish> {
         "navigateHistoryForward" => PageWish::Forward,
         "reloadBrowserPage" => PageWish::Reload,
         "openBrowserHistory" => PageWish::History,
+        "toggleAnnotate" => PageWish::Annotate,
         "findInFocusedView" => PageWish::Find(None),
         "findNextInBrowser" => PageWish::Find(Some(PageFindCommand::Next)),
         "findPreviousInBrowser" => PageWish::Find(Some(PageFindCommand::Previous)),
@@ -56,6 +63,7 @@ fn on_a_page(id: &str) -> Option<PageWish> {
     })
 }
 
+/// With Command and Option held on a Mac, Ctrl and Alt anywhere else.
 fn with_command_and_option(key: &str, shift: bool) -> Option<Action> {
     Some(match (key, shift) {
         ("left", true) => Action::MoveLeft,
@@ -64,7 +72,18 @@ fn with_command_and_option(key: &str, shift: bool) -> Option<Action> {
         ("down", true) => Action::MoveDown,
         ("enter", false) => Action::ToggleFill,
         ("m", false) => Action::Merge,
-        ("o", false) => Action::ToggleOverview,
+        ("o", false) if MAC_KEYS => Action::ToggleOverview,
+        _ => return None,
+    })
+}
+
+/// With Alt and Shift held, on Windows and Linux.
+///
+/// CDXC:Islands 2026-12-27 WHY:
+/// Ctrl+Alt+O pops a pane out there, so the overview has its O here. Alt+Shift+arrows stay a text field's, which selects words with them. Ctrl+Alt+1 to 9 are the Spaces' there (CDXC:Spaces in hotkey_definitions.rs), and Jump to Project 1 to 9 goes to the strips.
+fn with_alt_and_shift(key: &str) -> Option<Action> {
+    Some(match key {
+        "o" => Action::ToggleOverview,
         _ => return None,
     })
 }
@@ -102,6 +121,44 @@ fn on_page<A: gpui::Action>(root: Div, cx: &mut Context<GhostexGpuiApp>, id: &'s
     }))
 }
 
+/// A key that comes while two fingers hold or move the strip belongs to the island the strip would
+/// stop at if they left now: the one with the keyboard can be out of sight. So does one that comes
+/// right as they leave, before the app has heard where the strip is going. That island gets the
+/// keyboard here, and the key is sent again once it has it. Returns whether that is so. A letter for
+/// an input method (Japanese, Chinese, Korean) never comes by here: macOS hands it over first.
+pub(crate) fn key_goes_where_a_swipe_stops(
+    key: &Keystroke,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let only_held = ["shift", "control", "alt", "platform", "function"];
+    if only_held.contains(&key.key.as_str()) {
+        return false;
+    }
+    let root = window.root::<Root>().flatten();
+    let app = root.and_then(|root| root.read(cx).view().clone().downcast().ok());
+    app.is_some_and(|app: gpui::Entity<GhostexGpuiApp>| {
+        app.update(cx, |app, cx| {
+            // A text field, a menu and the like keep their keys.
+            let elsewhere = app.islands_covered()
+                || app.main_window_text_field_owns_focus(window, cx)
+                || app.native_sidebar_stop_focused(window)
+                || app.in_window_popup_has_keyboard(window, cx);
+            let on = app.islands_on() && !elsewhere;
+            let stage = app.islands.stage.clone().filter(|_| on);
+            let stops_at = stage.and_then(|stage| {
+                stage.update(cx, |stage, cx| stage.focus_where_it_stops(window, cx))
+            });
+            let news = stops_at.is_some() && stops_at != app.islands.focused;
+            if news {
+                app.islands_reconcile(cx);
+                app.drain_pending_keyboard_handoff(window, cx);
+            }
+            news
+        })
+    })
+}
+
 impl GhostexGpuiApp {
     pub(super) fn islands_act(&mut self, action: Action, cx: &mut Context<Self>) {
         // From the Inbox a key that names a place goes there; any other only brings the strip back,
@@ -116,7 +173,7 @@ impl GhostexGpuiApp {
             // Named, so it is still this one after a question.
             let focused = stage.read(cx).scene.lanes.current();
             let focused = focused.and_then(|lane| lane.focused());
-            if let Some((tile, tab)) = focused.map(|tile| (tile.id, tile.active)) {
+            if let Some((tile, tab)) = focused.map(|tile| (tile.id, tile.tab().id)) {
                 self.islands_close(Action::CloseTab(tile, tab), "tabShortcut", cx);
             }
             return;
@@ -133,6 +190,14 @@ impl GhostexGpuiApp {
     /// The key of Classic's Commands pane: the terminal of this strip that was used last, or a new
     /// one.
     pub(super) fn islands_terminal(&mut self, cx: &mut Context<Self>) {
+        match self.strip_terminals(cx).first() {
+            Some(last) => self.islands_go_to(*last, cx),
+            None => self.islands_new_terminal(cx),
+        }
+    }
+
+    /// The terminals of the strip in view, the newest first.
+    pub(super) fn strip_terminals(&mut self, cx: &mut Context<Self>) -> Vec<ContentId> {
         let stage = self.islands_stage(cx);
         let lanes = &stage.read(cx).scene.lanes;
         let open = lanes.current().into_iter().flat_map(|lane| lane.contents());
@@ -143,16 +208,17 @@ impl GhostexGpuiApp {
             let session = self.islands.contents.key(content.id);
             session.is_some_and(|session| self.session_chat_agent(session).is_none())
         });
-        let last = open.map(|content| content.id).max();
-        match last {
-            Some(last) => {
-                self.islands_uncover();
-                stage.update(cx, |stage, cx| stage.focus_content(last, cx));
-                self.islands_reconcile(cx);
-                self.islands_hand_over_keyboard();
-            }
-            None => self.islands_new_terminal(cx),
-        }
+        let mut open = open.map(|content| content.id).collect::<Vec<_>>();
+        open.sort_by(|one, other| other.cmp(one));
+        open
+    }
+
+    pub(super) fn islands_go_to(&mut self, content: ContentId, cx: &mut Context<Self>) {
+        self.islands_uncover();
+        let stage = self.islands_stage(cx);
+        stage.update(cx, |stage, cx| stage.focus_content(content, cx));
+        self.islands_reconcile(cx);
+        self.islands_hand_over_keyboard();
     }
 
     pub(crate) fn with_islands_keys(&self, root: Div, cx: &mut Context<Self>) -> Div {
@@ -175,13 +241,16 @@ impl GhostexGpuiApp {
         let root = on::<SplitFocusedTerminalDown>(root, cx, Self::islands_new_terminal);
         let root = on::<NewBrowserTab>(root, cx, |this, cx| this.islands_new_page(None, cx));
         let root = on::<OpenCommandPane>(root, cx, Self::islands_terminal);
-        let root = on::<MergeAllTabs>(root, cx, nothing);
+        let root = on::<MergeAllTabs>(root, cx, |this, cx| {
+            this.islands_run_hotkey("mergeAllTabs", cx);
+        });
         let root = on::<SleepFocusedSession>(root, cx, nothing);
         let root = on::<WakeFocusedSession>(root, cx, |this, cx| {
             this.wake_focused_island_terminal(cx);
         });
         let root = on_page::<ReloadFocusedBrowser>(root, cx, "reloadBrowserPage");
         let root = on_page::<OpenBrowserHistory>(root, cx, "openBrowserHistory");
+        let root = on_page::<ToggleAnnotate>(root, cx, "toggleAnnotate");
         let root = on_page::<FindInFocusedTerminal>(root, cx, "findInFocusedView");
         let root = on_page::<FindNextInFocusedBrowser>(root, cx, "findNextInBrowser");
         let root = on_page::<FindPreviousInFocusedBrowser>(root, cx, "findPreviousInBrowser");
@@ -206,6 +275,10 @@ impl GhostexGpuiApp {
         if let Some(wish) = on_a_page(id)
             && self.ask_focused_island_page(wish, cx).is_some()
         {
+            return true;
+        }
+        if !MAC_KEYS && let Some(Ok(lane)) = id.strip_prefix("jumpToProject").map(str::parse) {
+            self.islands_go_to_lane(lane, cx);
             return true;
         }
         match (hotkey(id), id) {
@@ -254,6 +327,10 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let strip = self.islands_strip();
+        if strip.is_some_and(|stage| stage.read(cx).escape_used) {
+            return true;
+        }
         if !self.islands_on()
             || self.islands_field_focused(window, cx)
             || page_has_key_first(window, cx)
@@ -268,16 +345,29 @@ impl GhostexGpuiApp {
             .is_none_or(|focused| focused == self.root_action_focus_handle);
         let stage = self.islands_stage(cx);
         let overview = stage.read(cx).scene.in_overview();
-        let with_command = keys.platform && keys.number_of_modifiers() == 1;
+        let command = keys.secondary(cx);
+        let with_command = command && keys.number_of_modifiers() == 1;
         if key == "l" && with_command {
             return self.edit_focused_island_address(window, cx);
         }
         // Without a text field its Undo is no action, so render/root_actions.rs never hears of it.
-        if key == "z" && with_command {
+        // Ctrl+Z is a terminal's own.
+        if key == "z" && with_command && (MAC_KEYS || free) {
             return self.run_sidebar_undo(None, cx);
         }
-        let with_option_too = keys.platform && keys.alt && !keys.control && !keys.function;
-        if with_option_too
+        let others = keys.function
+            || if MAC_KEYS {
+                keys.control
+            } else {
+                keys.platform
+            };
+        // AltGr comes as Ctrl and Alt on Windows, and what it types goes to the text: AltGr+M is a µ
+        // on a German keyboard.
+        let with_option_too = command && keys.alt && !others && !event.prefer_character_input;
+        let with_shift_only = !MAC_KEYS && keys.alt && keys.shift && !command && !others;
+        let of_the_strip = with_option_too || with_shift_only && with_alt_and_shift(key).is_some();
+        if MAC_KEYS
+            && with_option_too
             && !keys.shift
             && let Ok(lane @ 1..=9) = key.parse()
         {
@@ -285,15 +375,17 @@ impl GhostexGpuiApp {
             return true;
         }
         // It has keys of its own, and its fields.
-        if self.islands_full_page().is_some() && !with_option_too {
+        if self.islands_full_page().is_some() && !of_the_strip {
             return false;
         }
-        if self.islands_inbox().is_some() && !with_option_too {
+        if self.islands_inbox().is_some() && !of_the_strip {
             let leaves = free && key == "escape" && !keys.modified();
             return leaves && self.islands_leave_inbox(cx);
         }
         let action = if with_option_too {
             with_command_and_option(key, keys.shift)
+        } else if with_shift_only {
+            with_alt_and_shift(key)
         } else if free && overview && !keys.modified() {
             in_overview(key)
         } else {

@@ -404,6 +404,34 @@ fn browser_context_menu_entries(model: &MenuModel) -> Vec<BrowserPageContextMenu
     entries
 }
 
+/// Leaves only what acts on the text, link or picture clicked in a Live page's menu, wherever the
+/// page shows. An emptied model shows no menu.
+///
+/// CDXC:ContextMenus 2026-12-26 DECISION:
+/// User: "can we please remove the inspect element and reload from live pages basically / we can have reload under more under the 3 dots at the top but inspect element kind of useless". Both are gone also with Show debug UI controls on; a developer opens the page with Open in browser and inspects it there. Reload is in More (gx-chat-core `extras/page_menu.rs`). Browser panes keep both. Supersedes the 2026-12-15 decision, whose check was in the Live page window only: the Inbox, a chat's Catch up and the Files view show CEF's own menu over a page and kept Inspect Element.
+fn trim_live_page_menu(model: &MenuModel) {
+    for index in (0..model.count()).rev() {
+        let kind = model.type_at(index);
+        let command_id = model.command_id_at(index);
+        // Back and Forward would only ever show disabled: a Live page never navigates.
+        let acts_on_page = matches!(command_id, MENU_ID_BACK | MENU_ID_FORWARD | MENU_ID_RELOAD);
+        let label = CefString::from(&model.label_at(index)).to_string();
+        let dropped = kind == cef::MenuItemType::COMMAND
+            && (acts_on_page || browser_context_menu_label(command_id, &label).is_none());
+        // A separator stays only between two rows; what is below it is done by now.
+        let loose = kind == cef::MenuItemType::SEPARATOR
+            && (index + 1 == model.count()
+                || index == 0
+                || model.type_at(index + 1) == cef::MenuItemType::SEPARATOR);
+        if dropped || loose {
+            model.remove_at(index);
+        }
+    }
+    if model.count() > 0 && model.type_at(0) == cef::MenuItemType::SEPARATOR {
+        model.remove_at(0);
+    }
+}
+
 /// Runs one page context-menu command on `browser`; returns whether it was handled.
 fn run_browser_context_menu_command(
     browser: &cef::Browser,
@@ -537,6 +565,7 @@ wrap_context_menu_handler! {
     pub(crate) struct GhostexGpuiContextMenuHandler {
         popup_open_handler: Option<BrowserPopupOpenHandler>,
         page_metadata_handler: Option<BrowserPageMetadataHandler>,
+        live_page: bool,
     }
 
     impl ContextMenuHandler {
@@ -565,15 +594,20 @@ wrap_context_menu_handler! {
             normal page/edit/link commands and appending one real Inspect
             Element command. Surfaces other than Browser pages keep this as
             Chromium-owned menu UI; Browser pages show these rows in Ghostex's
-            own menu (below).
+            own menu (below). A Live page has no Inspect Element
+            (`trim_live_page_menu`).
             */
-            if model.count() > 0 {
-                model.add_separator();
+            if self.live_page {
+                trim_live_page_menu(model);
+            } else {
+                if model.count() > 0 {
+                    model.add_separator();
+                }
+                model.add_item(
+                    CEF_CONTEXT_MENU_INSPECT_ELEMENT_COMMAND_ID,
+                    Some(&CefString::from("Inspect Element")),
+                );
             }
-            model.add_item(
-                CEF_CONTEXT_MENU_INSPECT_ELEMENT_COMMAND_ID,
-                Some(&CefString::from("Inspect Element")),
-            );
             /*
             CDXC:ContextMenus 2026-11-16 DECISION:
             User: right-clicking a browser pane should open "a regular small context menu, not this dumb huge white one". On Linux CEF's own menu is an X11 window that Hyprland managed like any new window (1100x760, white, away from the click), so Browser pages (the surfaces with a page metadata handler) show the rows of CEF's model in Ghostex's own GPUI context menu at the click instead, on every platform so the menu matches the app's other right-click menus. Clearing the model is CEF's documented way to show no menu of its own, and it leaves no CEF menu waiting on a callback; the chosen row runs through CEF's browser, frame and host calls (`run_browser_context_menu_command`). Other CEF surfaces keep CEF's menu.
@@ -585,6 +619,9 @@ wrap_context_menu_handler! {
             };
             let entries = browser_context_menu_entries(model);
             model.clear();
+            if entries.is_empty() {
+                return;
+            }
             let target = BrowserContextMenuTarget::from_params(params);
             let browser = browser.clone();
             let frame = frame.map(|frame| frame.clone());
@@ -756,10 +793,17 @@ wrap_life_span_handler! {
                 handler(BrowserPageMetadataEvent::CloseRequested);
             }
             // CEF's Linux CloseHostWindow sends WM_DELETE_WINDOW to its own
-            // CefWindowX11, not the GPUI ancestor. Let that native close tear
-            // down Chromium's compositor before removing our embed host.
+            // CefWindowX11, not the GPUI ancestor. Hold DoClose while phase 1 of
+            // `linux_deferred_close` is still closing Aura's child window so a
+            // duplicate close cannot trigger CefWindowX11::Close() early and
+            // destroy the GLX drawable out from under the GPU process.
             #[cfg(target_os = "linux")]
-            if self.app_initiated_close.get() || self.register_created_native_view {
+            if (self.app_initiated_close.get()
+                && !is_linux_deferred_close_pending(
+                    browser.as_ref().map(|browser| browser.identifier()),
+                ))
+                || self.register_created_native_view
+            {
                 return 0;
             }
             1
@@ -786,6 +830,8 @@ wrap_life_span_handler! {
                 return;
             };
             site_prompts_browser_closed(browser.identifier());
+            #[cfg(target_os = "linux")]
+            forget_linux_deferred_close(browser.identifier());
             let Some(host) = browser.host() else {
                 return;
             };
@@ -1106,6 +1152,12 @@ wrap_permission_handler! {
             requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> c_int {
+            if (browser.as_deref()).is_some_and(|browser| page_is_waiting(browser.identifier()))
+                && let Some(callback) = callback
+            {
+                callback.cont(PermissionRequestResult::DISMISS);
+                return 1;
+            }
             let requesting_origin = requesting_origin.map(CefString::to_string).unwrap_or_default();
             // Local Network Access (CDXC:Browser 2026-10-03 in site_requests.rs): asked in the app
             // when the prompt is for nothing else.

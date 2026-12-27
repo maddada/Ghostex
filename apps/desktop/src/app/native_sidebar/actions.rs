@@ -33,10 +33,13 @@ impl GhostexGpuiApp {
         } else if action.command["type"] == "inboxMenu" {
             // A row of an Inbox menu (native_inbox/menus.rs) shown with this menu.
             self.run_inbox_menu_command(&action.command, cx);
+        } else if action.command["type"] == "storageMenu" {
+            // A row of the Storage page's right click menu (native_storage/menu.rs).
+            self.run_storage_menu_command(&action.command, cx);
         } else if action.command["type"] == "islandsMenu" {
             // A row of an island's menu (islands/menu.rs) shown with this menu.
             #[cfg(not(ghostex_web))]
-            self.run_islands_menu_command(&action.command, cx);
+            self.run_islands_menu_command(&action.command, window, cx);
         } else if action.command["type"] == "spaceHolds" {
             // Accounts and connectors in a Space tile's menu (flow/space_panel.rs).
             #[cfg(not(ghostex_web))]
@@ -76,9 +79,8 @@ impl GhostexGpuiApp {
                 self.begin_native_sidebar_rename("group", id, window, cx);
             }
         } else if action.command["type"] == "renameProject" {
-            // The project header's own name field; saving goes to gxserver (rename.rs).
             if let Some(id) = action.command["groupId"].as_str() {
-                self.begin_native_sidebar_rename("project", id, window, cx);
+                self.open_edit_project_modal(id, cx);
             }
         } else if action.command["type"] == "claudeCloudSessionAction" {
             // A Claude cloud session's Open on claude.ai and Bring to This Computer
@@ -188,20 +190,6 @@ impl GhostexGpuiApp {
         // Close's confirmation below).
         #[cfg(not(ghostex_web))]
         let undo = self.sidebar_undo_before(&command);
-        // A pin call that carries a place in Pinned (a pinned drop in either sidebar, gx-core
-        // sidebar_drag/pinned_order.rs) moves the local row first, on whichever machine the
-        // session is, so the row lands under the pointer before gxserver answers.
-        if command["type"] == "command"
-            && command["message"]["type"] == "setSessionPinned"
-            && let (Some(order), Some(key)) = (
-                command["message"]["sidebarOrder"].as_i64(),
-                command["message"]["sessionId"]
-                    .as_str()
-                    .and_then(ghostex_gx_core::SessionKey::parse_sidebar_session_id),
-            )
-        {
-            self.gx_store_set_session_sidebar_orders(vec![(key, order)], cx);
-        }
         // A Close that would stop a coordinator or a busy agent asks first, and comes back through
         // here once confirmed (gx_store/sidebar_close_confirm.rs).
         if self.gx_store_ask_before_sidebar_close(&command, cx) {
@@ -238,6 +226,12 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if command["type"] == "connectForScreen" {
             self.connect_for_full_access(cx);
+            return;
+        }
+        // The menu of the rail's Hey Ghostex button.
+        #[cfg(not(ghostex_web))]
+        if self.run_hey_ghostex_command(&command, cx) {
+            self.dismiss_native_sidebar_menu(cx);
             return;
         }
         if command["type"] == "remoteScreenSettings" {
@@ -279,6 +273,11 @@ impl GhostexGpuiApp {
         }
         // The Issues view's briefcase and a session card's work chips (gx_store/work_mode.rs).
         if self.gx_store_run_work_mode(&command, cx) {
+            return;
+        }
+        // The pin of a row of a pane's three dots (islands/menu.rs).
+        #[cfg(not(ghostex_web))]
+        if self.run_islands_menu_pin(&command, cx) {
             return;
         }
         // The rail's ⋯ menu, its pins and its icons' right-click menu (app/sidebar_rail/menu.rs).

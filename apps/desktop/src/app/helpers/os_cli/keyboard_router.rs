@@ -1,7 +1,29 @@
 use std::{collections::HashMap, sync::atomic::Ordering};
 
-use crate::app::helpers::*;
-use crate::*;
+#[cfg(target_os = "macos")]
+use crate::app::consts::*;
+#[cfg(target_os = "macos")]
+use crate::app::core::*;
+#[cfg(target_os = "macos")]
+use crate::app::ffi::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::project::terminal_state_types::*;
+#[cfg(target_os = "macos")]
+use crate::app::hotkeys::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::app_modal_kind::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::focus_and_keyboard::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::hotkeys_and_palette::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::runtime_state::*;
+#[cfg(target_os = "macos")]
+use crate::ghostty_vt;
+#[cfg(target_os = "macos")]
+use crate::support_logs;
 
 #[cfg(target_os = "macos")]
 pub(crate) fn register_gpui_keyboard_router_target(

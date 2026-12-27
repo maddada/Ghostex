@@ -359,6 +359,10 @@ impl GhostexGpuiApp {
     /// called from the main window's render and after every change. Windows of other projects
     /// stay as they are; one whose panel is no longer out closes.
     pub(crate) fn sync_side_panel_window(&mut self, cx: &mut Context<Self>) {
+        // They come back with Gx Max (app/gx_air/).
+        if self.gx_air_on() {
+            return;
+        }
         let stale = self
             .side_panel_windows
             .open
@@ -382,6 +386,14 @@ impl GhostexGpuiApp {
             return;
         }
         self.open_side_panel_window(project, None, cx);
+    }
+
+    /// Closes them all for Gx Air; their panels stay out, so Gx Max opens them again.
+    pub(crate) fn close_side_panel_windows_for_switch(&mut self, cx: &mut Context<Self>) {
+        let open: Vec<String> = self.side_panel_windows.open.keys().cloned().collect();
+        for project in open {
+            self.close_side_panel_window(&project, cx);
+        }
     }
 
     /// Closes `project`'s window quietly.

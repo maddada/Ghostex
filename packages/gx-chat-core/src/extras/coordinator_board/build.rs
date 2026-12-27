@@ -55,6 +55,13 @@ pub fn coordinator_board_with_dock(
     let mut out = Vec::new();
     // How many of the Needs you rows are the chat's own open questions (`question_rows`).
     let mut asked = 0;
+    // The cards whose thread's wait or blocked line of work is snoozed in the Inbox: they stay
+    // listed, but no count says they need the user (`row_snooze`).
+    let mut quiet = std::collections::HashSet::<String>::new();
+    let snoozed_lines: Vec<Value> = match dock {
+        Some(dock) => dock["snoozed"].as_array().cloned().unwrap_or_default(),
+        None => Vec::new(),
+    };
     for &(id, title) in group_list {
         let sent = groups.iter().find(|group| text(group, "id") == id);
         let mut rows: Vec<BoardRow> = sent
@@ -104,6 +111,15 @@ pub fn coordinator_board_with_dock(
                 out
             })
             .collect();
+        for row in sent
+            .and_then(|group| group["rows"].as_array())
+            .into_iter()
+            .flatten()
+        {
+            if crate::extras::row_snooze::board_row_is_quiet(state, row, &snoozed_lines, now_ms) {
+                quiet.insert(text(row, "key").to_string());
+            }
+        }
         let mut total = sent
             .and_then(|group| group.get("total"))
             .and_then(Value::as_u64)
@@ -137,7 +153,15 @@ pub fn coordinator_board_with_dock(
         // What the Inbox folded into another row as one of its sources (a page posted twice, an
         // ask a page also asks: `work_cards::group_duplicate_rows`) is neither a row nor a count
         // here, so the header, the pills and the Inbox say the same number.
-        let merged = dock_rows.map(merged_dock_keys).unwrap_or_default();
+        let mut merged = dock_rows.map(merged_dock_keys).unwrap_or_default();
+        // Nor is what Dismiss all just took out of the Inbox (`inbox_dismiss_all`).
+        if let Some(dock_rows) = dock_rows {
+            merged.extend(
+                crate::extras::inbox_dismiss_all::held_keys(state)
+                    .filter(|key| !dock_rows.iter().any(|row| text(row, "key") == *key))
+                    .map(str::to_string),
+            );
+        }
         let before = rows.len();
         rows.retain(|row| !merged.contains(&row.key));
         total = total.saturating_sub(before - rows.len());
@@ -308,21 +332,22 @@ pub fn coordinator_board_with_dock(
     // A Needs you card whose Inbox ping was marked read leaves the pill's count, as it leaves the
     // Inbox's pink number (the user's Q779 "Clear the count", `inbox_pings`); it stays listed.
     let read = crate::extras::inbox_pings::read_keys(state);
-    let read_needs = if read.is_empty() {
-        0
-    } else {
+    let uncounted = |id: &str| {
         out.iter()
-            .filter(|group| group.id == "needs")
+            .filter(|group| group.id == id)
             .flat_map(|group| group.column_rows.iter())
             .filter(|row| {
-                row.dock
-                    .get("key")
-                    .and_then(Value::as_str)
-                    .is_some_and(|key| read.contains(key))
+                quiet.contains(&row.key)
+                    || id == "needs"
+                        && (row.dock.get("key").and_then(Value::as_str))
+                            .is_some_and(|key| read.contains(key))
             })
             .count()
     };
-    let needs = needs.saturating_sub(read_needs);
+    let needs = needs.saturating_sub(uncounted("needs"));
+    let blocked = blocked.saturating_sub(uncounted("blocked"));
+    // What only the user may allow is no line of work: it is counted here and stands in the Inbox.
+    let blocked = blocked + crate::extras::owner_asks::dock_rows(state).len();
     let pill_counts = [("needs", needs), ("blocked", blocked), ("moving", moving)]
         .into_iter()
         .filter(|(_, count)| *count > 0)

@@ -2,7 +2,9 @@ use super::staged::{
     StagedLaunchAgentRow, StagedLaunchState, canonical_staged_agent, resolve_staged_agent_row,
 };
 use super::state::{NativeChatConfig, NativeChatView};
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::shared_settings;
 use serde_json::{Value, json};
 
 impl GhostexGpuiApp {

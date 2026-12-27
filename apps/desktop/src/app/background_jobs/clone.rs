@@ -5,12 +5,15 @@
 //! SEE-ALSO: apps/desktop/src/app/remote_conn/project_browse_and_add.rs (the one gxserver route
 //! every clone call takes, with its remote refresh and lost-answer watch).
 
+use crate::app::core::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::config::*;
 use crate::app::window::add_project_modal::{
     AddProjectCloneJobState, describe_add_project_error, read_add_project_clone_handle,
     read_add_project_clone_job,
 };
 use crate::app::window::jobs_popover_view::JobStatus;
-use crate::*;
 
 use super::{BackgroundJob, JobWork};
 

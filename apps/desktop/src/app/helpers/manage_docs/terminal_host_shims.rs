@@ -2,8 +2,18 @@ use std::path::PathBuf;
 
 use gpui::Entity;
 
-use crate::app::helpers::*;
-use crate::*;
+#[cfg(target_os = "macos")]
+use crate::app::ffi::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::terminal_state_types::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::sidebar::env_and_bridge::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::focus_and_keyboard::*;
+#[cfg(target_os = "macos")]
+use crate::app::model::runtime_state::*;
+use crate::terminal_element;
 
 pub(crate) fn gpui_terminal_markdown_image_reference_path(value: &str) -> Option<&str> {
     if !value.starts_with("[Image #") || !value.ends_with(')') {

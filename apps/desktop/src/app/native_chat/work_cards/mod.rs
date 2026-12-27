@@ -35,6 +35,7 @@ use serde_json::{Value, json};
 
 mod card_stack;
 mod command;
+mod computer_row;
 mod dock;
 mod header;
 mod look;
@@ -44,8 +45,10 @@ mod row_parts;
 mod sizes;
 mod words;
 
+pub(super) use dock::dock_limit;
 pub(super) use header::*;
 pub(super) use look::*;
 pub(super) use recent::*;
+pub(super) use row_parts::FOR_AGENTS;
 pub(super) use sizes::*;
 use words::*;

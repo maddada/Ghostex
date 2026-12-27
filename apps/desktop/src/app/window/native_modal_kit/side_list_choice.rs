@@ -135,6 +135,8 @@ fn note_tooltip(note: String, scale: f32) -> impl Fn(&mut Window, &mut App) -> A
             div()
                 .max_w(px(INFO_TOOLTIP_WIDTH * scale))
                 .whitespace_normal()
+                .line_clamp(gpui_component::tooltip::TOOLTIP_MAX_LINES)
+                .text_ellipsis()
                 .child(note.clone())
         })
         .build(window, cx)

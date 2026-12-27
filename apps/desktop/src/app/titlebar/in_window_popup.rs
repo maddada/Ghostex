@@ -15,9 +15,12 @@ use gpui::{
     deferred, div, px,
 };
 
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
 
 /// A dropdown drawn inside the main window (`GhostexGpuiApp::titlebar_popup_in_window`).
 pub(crate) struct InWindowTitlebarPopup {
@@ -349,7 +352,11 @@ impl GhostexGpuiApp {
             .as_ref()
             .map(|state| self.titlebar_menu_picks(state.kind))
             .unwrap_or_default();
-        let capped = px(content_height.min(TITLEBAR_POPUP_MENU_MAX_HEIGHT));
+        let most = match self.titlebar_popup_menu.as_ref().map(|state| state.kind) {
+            Some(GpuiTitlebarPopupKind::Git) => TITLEBAR_POPUP_GIT_MENU_MAX_HEIGHT,
+            _ => TITLEBAR_POPUP_MENU_MAX_HEIGHT,
+        };
+        let capped = px(content_height.min(most));
         let fit = |height: Pixels, top: Pixels, bottom_limit: Pixels| {
             if keep_above_window_bottom {
                 height.min((bottom_limit - top).max(px(TITLEBAR_POPUP_MENU_ROW_HEIGHT)))

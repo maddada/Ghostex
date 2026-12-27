@@ -236,6 +236,8 @@ pub fn route_access(path: &str) -> RouteAccess {
         | crate::connected_computers::mesh::ENDPOINT
         // A paired phone only; its handler refuses the rest (mesh/requests.rs).
         | crate::connected_computers::mesh::REQUESTS_ENDPOINT
+        // The same (mesh/phone_page.rs).
+        | crate::connected_computers::mesh::PHONES_ENDPOINT
         | crate::remote_access::connect_back::OWNER_CONNECT_BACK_ENDPOINT => {
             RouteAccess::Needs(Capability::DecideApprovals)
         }

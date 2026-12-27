@@ -180,8 +180,8 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "catchUpRead",
-        title: "Catch up: Seen",
-        description: "While Catch up is open, mark the current item seen and go on.",
+        title: "Catch up: Seen or Next",
+        description: "While Catch up is open, mark a finished item seen, or go on from anything else and leave it in your Inbox. It never approves or answers.",
         default_key: "right",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -210,8 +210,8 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "catchUpDetails",
-        title: "Catch up: Details",
-        description: "While Catch up is open, show or hide the current item's details.",
+        title: "Catch up: For agents",
+        description: "While Catch up is open, show or hide the links and numbers agents use on the current item.",
         default_key: "d",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -773,7 +773,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "toggleViewPanel",
         title: "Toggle View Panel",
-        description: "Open or close the view panel beside your sessions.",
+        description: "Open or close the view panel beside your sessions. In Ghostex Flow it opens a new pane.",
         default_key: "cmd+alt+b",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

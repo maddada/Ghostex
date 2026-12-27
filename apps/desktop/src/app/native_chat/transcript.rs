@@ -239,13 +239,8 @@ impl NativeChatView {
             .flex()
             .justify_center()
             .children(question_marker)
-            // The header is window chrome and does not zoom with the chat, so its height is unscaled.
             .when(index == 0, |this| {
-                let header = if main && self.under_workarea_header {
-                    crate::app::consts::WORKAREA_HEADER_HEIGHT
-                } else {
-                    0.0
-                };
+                let header = if main { self.header_over_chat() } else { 0.0 };
                 this.pt(px(32.0 * s + header))
             })
             // A row on an opened quiet line's rail keeps the rail through the gap below it, and a
@@ -839,7 +834,11 @@ impl NativeChatView {
                 })
                 .child(self.with_loading_pictures(
                     &id,
-                    self.prompt_body(&id, message, body.clone(), &bubble_appearance, p, cx),
+                    self.pressed_words(
+                        message,
+                        self.prompt_body(&id, message, body.clone(), &bubble_appearance, p, cx),
+                        p,
+                    ),
                     !body.trim().is_empty(),
                     p,
                 ))
@@ -1289,90 +1288,6 @@ impl NativeChatView {
             .child(prose)
             .child(self.show_more_toggle(format!("prompt-toggle:{id}"), key, expanded, p, cx))
             .into_any_element()
-    }
-
-    /// Quiet page chip inside a user bubble sent via Live page "Ask for changes…"
-    /// (`pageChange`, gx-chat-core `transcript/page_change.rs`). Names the page quietly above the
-    /// user's own words and opens the page on click.
-    pub(super) fn page_change_chip(
-        &self,
-        id: &str,
-        message: &Value,
-        p: &ChatAppearance,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let change = message.get("pageChange").filter(|v| v.is_object())?;
-        let label = change["label"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| change["title"].as_str().filter(|s| !s.trim().is_empty()))?
-            .to_string();
-        let page_id = text(change, "pageId");
-        let page = change["page"].clone();
-        let page_url = text(&page, "url");
-        let page_title = text(&page, "title");
-        let page_file = page["file"].clone();
-        let clickable = !page_url.is_empty() || !page_id.is_empty();
-        let s = p.scale;
-        let fill = p.foreground.opacity(if p.light { 0.05 } else { 0.08 });
-        let hover_fill = p.foreground.opacity(if p.light { 0.09 } else { 0.14 });
-        let chip = div()
-            .id(format!("page-change-chip:{id}"))
-            .flex()
-            .items_center()
-            .gap(px(5.0 * s))
-            .max_w_full()
-            .min_w_0()
-            .self_start()
-            .rounded(px(6.0 * s))
-            .px(px(7.0 * s))
-            .py(px(2.5 * s))
-            .bg(fill)
-            .text_size(px(12.0 * s))
-            .line_height(px(16.0 * s))
-            .text_color(p.muted)
-            .when(clickable, |el| {
-                el.role(gpui::Role::Button)
-                    .chat_cursor_pointer()
-                    .hover(move |style| style.bg(hover_fill).text_color(p.foreground))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        if !page_url.is_empty() {
-                            if super::visual_popup::FLOATING_PAGES {
-                                cx.emit(super::state::NativeChatEvent::Host(serde_json::json!({
-                                    "type": "open",
-                                    "modal": "visualPage",
-                                    "url": page_url,
-                                    "title": page_title,
-                                    "file": page_file,
-                                })));
-                            } else {
-                                this.invoke(
-                                    serde_json::json!({
-                                        "type": "openMarkdownLink",
-                                        "href": page_url,
-                                        "external": false,
-                                    }),
-                                    cx,
-                                );
-                            }
-                        } else if !page_id.is_empty() {
-                            this.invoke(
-                                serde_json::json!({ "type": "openResource", "id": page_id }),
-                                cx,
-                            );
-                        }
-                    }))
-            })
-            .child(
-                gpui::svg()
-                    .path("titlebar/file-text.svg")
-                    .flex_shrink_0()
-                    .size(px(12.0 * s))
-                    .text_color(p.muted),
-            )
-            .child(div().min_w_0().truncate().child(label));
-        Some(chip.into_any_element())
     }
 
     /// "2 held notes went in with this message" under a prompt that carried messages other

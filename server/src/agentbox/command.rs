@@ -23,6 +23,14 @@ fn shell_word(value: &str) -> String {
     }
 }
 
+/// Installs AgentBox, then runs its own first set-up.
+pub(super) fn install_text() -> String {
+    format!(
+        "{} && agentbox install",
+        ghostex_gx_cloud::agentbox::install_command()
+    )
+}
+
 /// The provider positional of `agentbox [<provider>] <agent>`: none for local Docker.
 fn provider_positional(provider: &str) -> Option<&str> {
     (provider != "docker").then_some(provider)
@@ -203,10 +211,7 @@ pub(crate) fn terminal_command(params: &Map<String, Value>) -> Result<Value, Dom
             })
     };
     let (title, text) = match command.as_str() {
-        "install" => (
-            "Install agentbox".to_string(),
-            "npm install -g @madarco/agentbox && agentbox install".to_string(),
-        ),
+        "install" => ("Install agentbox".to_string(), install_text()),
         "setup" => {
             let provider = provider.clone().unwrap_or_else(|| "docker".to_string());
             if provider_spec(&provider).is_none() && provider != "remote-docker" {

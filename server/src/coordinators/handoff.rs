@@ -23,7 +23,8 @@ use uuid::Uuid;
 use super::compaction_policy::compaction_handoff_status;
 use super::digest::transfer_coordinator_digests;
 use super::import::{
-    deliver_old_coordinator_note, run_coordinator_import, ImportOptions, OldCoordinatorNote,
+    deliver_old_coordinator_note, run_coordinator_import, run_coordinator_import_in_transaction,
+    ImportOptions, ImportPostCommit, OldCoordinatorNote,
 };
 use super::main_coordinator::{main_coordinator_of, set_main_coordinator};
 use super::panel::refresh_coordinator_panels;
@@ -252,10 +253,13 @@ pub struct ExtraTransferOutcome {
     pub scheduled_reminders_moved: usize,
     pub delayed_sends_moved: usize,
     pub queued_prompts_moved: usize,
+    /// Queued suggestions were among them, so both chats' Inboxes changed as well.
+    pub queued_suggestions_moved: bool,
     pub digest_lines_moved: usize,
     pub unlinked_pages_moved: usize,
     pub held_with_next_moved: usize,
     pub selected_notes_moved: usize,
+    pub repoint_secret_requests: bool,
     pub receipt_entries: TransferReceipt,
 }
 
@@ -274,6 +278,7 @@ pub(crate) fn transfer_supplementary_handoff_state(
     let mut scheduled_reminders_moved = 0usize;
     let delayed_sends_moved = 0usize;
     let mut queued_prompts_moved = 0usize;
+    let mut queued_suggestions_moved = false;
     let mut held_with_next_moved = 0usize;
     let mut selected_notes_moved = 0usize;
     let now = now_iso();
@@ -423,6 +428,15 @@ pub(crate) fn transfer_supplementary_handoff_state(
                     params![dest_key.0, dest_key.1, next_pos, now, prompt_id,version],
                 )
                 .map_err(sql_error)?;
+                if crate::session_chat_queue_suggestions::is_entry(db, &prompt_id) {
+                    crate::session_needs_you::follow_queued_entry(
+                        db,
+                        (&source_key.0, &source_key.1),
+                        (&dest_key.0, &dest_key.1),
+                        &prompt_id,
+                    )?;
+                    queued_suggestions_moved = true;
+                }
                 next_pos += 1;
                 record_imported_item(
                     db,
@@ -449,14 +463,8 @@ pub(crate) fn transfer_supplementary_handoff_state(
     }
 
     // 4. Passive coordinator digests & unlinked Live page reminders + held `--with-next` notes.
-    if !options.dry_run {
-        crate::secret_requests::repoint_coordinator(
-            &source_key.0,
-            &source_key.1,
-            &dest_key.0,
-            &dest_key.1,
-        );
-    }
+    //    In-memory secret-request repointing runs post-commit via `ImportPostCommit`.
+    let repoint_secret_requests = !options.dry_run;
     let (digest_lines_moved, unlinked_pages_moved) =
         transfer_coordinator_digests(db, source_key, dest_key, options.dry_run);
     if digest_lines_moved > 0 {
@@ -685,10 +693,12 @@ pub(crate) fn transfer_supplementary_handoff_state(
         scheduled_reminders_moved,
         delayed_sends_moved,
         queued_prompts_moved,
+        queued_suggestions_moved,
         digest_lines_moved,
         unlinked_pages_moved,
         held_with_next_moved,
         selected_notes_moved,
+        repoint_secret_requests,
         receipt_entries: receipt,
     })
 }

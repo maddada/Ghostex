@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 
 use super::super::params::{blocking, typed};
 use super::store::{self, now_ms, Look, Run, RunState};
-use super::{boxes, guide, hold::Hold, job, limits, project};
+use super::{boxes, guide, hold::Hold, job, limits, project, project_ask};
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 use crate::server::AppState;
@@ -35,13 +35,20 @@ pub(in crate::cloud_boxes) async fn dispatch(
         ));
     }
     let params = params.clone();
-    blocking(move || answer(&state, action, &params)).await?
+    let by_agent = matches!(
+        crate::audit::Actor::current(),
+        crate::audit::Actor::Session { .. } | crate::audit::Actor::Chief { .. }
+    ) || crate::audit::token_file_names_session();
+    let by_user = project::is_users_call();
+    blocking(move || answer(&state, action, &params, by_agent, by_user)).await?
 }
 
 fn answer(
     state: &AppState,
     action: CloudBoxesAction,
     params: &Map<String, Value>,
+    by_agent: bool,
+    by_user: bool,
 ) -> Result<Value, DomainStateError> {
     let paths = &state.paths;
     let told = |message: String| DomainStateError::bad_request(message);
@@ -76,6 +83,7 @@ fn answer(
                     max_minutes: request.max_minutes.unwrap_or(0),
                     ..Default::default()
                 },
+                by_user,
             )
             .map_err(told)?;
             Ok(json!({ "runId": run.id }))
@@ -100,10 +108,17 @@ fn answer(
         CloudBoxesAction::RunLimit => {
             let request: CloudRunLimitParams = typed(params)?;
             if let Some(usd) = request.usd {
-                limits::set_daily_limit(paths, usd, request.raise).map_err(told)?;
+                let by = match (request.raise, by_agent) {
+                    (true, _) => limits::By::Owner,
+                    (false, true) => limits::By::Agent,
+                    (false, false) => limits::By::Own,
+                };
+                limits::set_daily_limit(paths, usd, by).map_err(told)?;
             }
+            let limit = limits::Limit::read(paths);
             Ok(json!({
-                "limitUsd": limits::daily_limit(paths),
+                "limitUsd": limit.today(),
+                "keptUsd": limit.kept,
                 "todayUsd": limits::spent_today(paths).map_err(told)?,
             }))
         }
@@ -113,7 +128,7 @@ fn answer(
         }
         CloudBoxesAction::RunProject => {
             let request: CloudRunProjectParams = typed(params)?;
-            projects(paths, &request).map_err(told)
+            projects(paths, &request, by_user).map_err(told)
         }
         CloudBoxesAction::RunPurpose => {
             let request: CloudRunPurposeParams = typed(params)?;
@@ -226,6 +241,9 @@ fn read(paths: &GxserverPaths, request: &CloudRunReadParams) -> store::Answer<Va
                 .into_iter()
                 .find(|row| row.id == *id)
         });
+        let price = (row.as_ref())
+            .and_then(|row| ghostex_gx_cloud::agentbox::place(&row.provider))
+            .map(|place| place.price());
         return Ok(json!({
             "runId": run.id,
             "state": run.state,
@@ -250,6 +268,7 @@ fn read(paths: &GxserverPaths, request: &CloudRunReadParams) -> store::Answer<Va
                 let hours = (run.ended_ms.unwrap_or_else(now_ms) - run.started_ms) as f64 / 3_600_000.0;
                 hours * row.size.usd_per_hour
             }),
+            "price": price,
             "todayUsd": limits::spent_today(paths)?,
             "limitUsd": limits::daily_limit(paths),
         }));
@@ -355,20 +374,19 @@ fn drop_boxes(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer
     Ok(json!({ "dropped": dropped }))
 }
 
-fn projects(paths: &GxserverPaths, request: &CloudRunProjectParams) -> store::Answer<Value> {
+fn projects(
+    paths: &GxserverPaths,
+    request: &CloudRunProjectParams,
+    by_user: bool,
+) -> store::Answer<Value> {
     if let Some(allowed) = request.allowed {
         let project = project::of_folder(request.cwd.as_deref().unwrap_or_default())?;
         if allowed {
             if store::project(paths, &project.key)?.is_none() {
-                store::save_project(
-                    paths,
-                    &store::AllowedProject {
-                        key: project.key,
-                        name: project.name,
-                        allowed_at_ms: now_ms(),
-                        ..Default::default()
-                    },
-                )?;
+                if !by_user {
+                    return Err(project_ask::no_yes(paths, &project.key));
+                }
+                store::allow_project(paths, &project.key, &project.name)?;
             }
         } else {
             if let Some(row) = store::project(paths, &project.key)? {

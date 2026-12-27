@@ -275,6 +275,7 @@ impl GhostexGpuiApp {
                 easy_connect_address,
                 ssh_user,
                 ssh_port,
+                asking_key,
             } => {
                 let id = self.save_easy_connect_machine(
                     &crate::app::remote_conn::easy_connect_machines::EasyConnectMachine {
@@ -285,6 +286,7 @@ impl GhostexGpuiApp {
                     },
                     cx,
                 );
+                self.join_after_connecting_back(&id, asking_key.as_deref(), cx);
                 Ok(json!({ "ok": true, "remoteMachineId": id }))
             }
             #[cfg(ghostex_web)]
@@ -511,6 +513,7 @@ impl GhostexGpuiApp {
                 match name.as_str() {
                     "native-mode-intro" => self.open_native_mode_intro_preview(cx),
                     "coordinators-v2-intro" => self.open_coordinators_v2_intro_preview(cx),
+                    "flow-hello" => self.open_flow_hello_preview(cx),
                     "ghostex-way" => self.open_ghostex_way_modal(cx),
                     _ => return Err(RendererCommandError::UnknownDebugModal),
                 }

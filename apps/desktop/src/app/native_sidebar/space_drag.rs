@@ -1,3 +1,4 @@
+use super::project_tile::{ProjectMark, ROW_SIZE, project_icon_element};
 use crate::app::helpers::gpui_sidebar_command_icon_asset_path;
 use gpui::{
     AnyElement, Bounds, Hsla, IntoElement, ParentElement, Pixels, Point, Styled, Window, div, px,
@@ -16,6 +17,8 @@ pub(crate) struct SpaceDragPreview {
     pub(crate) icon: String,
     /// The Space's uploaded logo, drawn in place of `icon`.
     pub(crate) logo: Option<String>,
+    /// The first project's icon, for a Space that shows it, and whether the sidebar is light.
+    pub(crate) project: Option<(ProjectMark, bool)>,
     pub(crate) color: Hsla,
     pub(crate) background: Hsla,
     pub(crate) outline: Hsla,
@@ -32,10 +35,18 @@ const SPACE_LOGO_SIZE: f32 = 20.0;
 pub(crate) fn space_tile_mark(
     icon: &str,
     logo: Option<&str>,
+    project: Option<&(ProjectMark, bool)>,
     color: Hsla,
     opacity: f32,
     scale: f32,
 ) -> AnyElement {
+    if let Some((mark, light)) = project {
+        let scale = scale * SPACE_LOGO_SIZE / ROW_SIZE;
+        return div()
+            .opacity(opacity)
+            .child(project_icon_element(Some(mark), "", *light, scale))
+            .into_any_element();
+    }
     if let Some(image) = logo.and_then(super::images::sidebar_image) {
         return gpui::img(image)
             .size(px(SPACE_LOGO_SIZE * scale))
@@ -75,6 +86,7 @@ impl SpaceDragPreview {
             .child(space_tile_mark(
                 &self.icon,
                 self.logo.as_deref(),
+                self.project.as_ref(),
                 self.color,
                 1.0,
                 scale,

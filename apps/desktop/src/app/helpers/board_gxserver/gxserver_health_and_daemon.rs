@@ -10,8 +10,28 @@ use std::{
     time::Duration,
 };
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use crate::app::helpers::board_gxserver::gxserver_exit::*;
+#[cfg(not(target_os = "windows"))]
+use crate::app::helpers::board_gxserver::gxserver_start_failure::*;
+#[cfg(target_os = "macos")]
+use crate::app::helpers::board_gxserver::launchd_job::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+#[cfg(any(target_os = "windows", test))]
+use crate::app::helpers::project::open_target_scan::*;
+use crate::app::helpers::remote::editor_daemon::*;
+use crate::app::helpers::telemetry::*;
+use crate::prelude::*;
+use crate::shared_settings;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use crate::terminal_environment;
+#[cfg(target_os = "windows")]
+use crate::windows_terminal_backend;
 
 /// A refused gxserver call: the sentence to show, and gxserver's error code when it sent one
 /// (`accountUnavailable`, `notFound`, …), so a caller can tell a refusal that waiting cannot fix

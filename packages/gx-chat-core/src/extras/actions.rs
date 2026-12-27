@@ -101,6 +101,12 @@ pub fn handle_with_ids(
             crate::extras::coordinator_board::insert_reference(&action.params)
         }
         ActionKind::ToggleAutopilot => crate::extras::autopilot::toggle(state, next_request_id()),
+        ActionKind::SetAutopilot => crate::extras::autopilot::save(
+            state,
+            action.params["everywhere"] == true,
+            action.params["on"] == true,
+            next_request_id(),
+        ),
         ActionKind::RunChatExtensionAction => {
             crate::extras::chat_extensions::run(state, action, next_request_id())
         }
@@ -371,6 +377,39 @@ pub fn handle_with_ids(
                 params: Box::new(params),
             }]
         }
+        ActionKind::TakeBackAnswer | ActionKind::PutAnswerBack => {
+            let id = text(action, "id").trim().to_string();
+            if id.is_empty() {
+                return Vec::new();
+            }
+            let undo = action.kind == ActionKind::PutAnswerBack;
+            let request_id = next_request_id();
+            let panels = &mut state.extras.panels;
+            panels.taken_back_notice = (!undo).then(|| crate::state::TakenBackNotice {
+                id: id.clone(),
+                toast_id: request_id,
+                until_ms: context.now_millis() + WITHDRAW_UNDO_TOAST_MS,
+                done: false,
+            });
+            panels.board_change_requests.insert(
+                request_id,
+                crate::state::PendingBoardChange::TakeBack {
+                    id: id.clone(),
+                    undo,
+                },
+            );
+            state.core.request_publish();
+            let params = if undo {
+                json!({ "pageId": id, "undo": true })
+            } else {
+                json!({ "pageId": id })
+            };
+            vec![Effect::SendRpc {
+                request_id,
+                method: ChatRpcMethod::TakeBackVisualPageAnswers,
+                params: Box::new(params),
+            }]
+        }
         ActionKind::RequestPageChanges => {
             let id = text(action, "id")
                 .trim()
@@ -469,54 +508,22 @@ pub fn handle_with_ids(
         // A snoozed work ask back under Needs you now, from the dock's Snoozed row
         // (server/src/coordinators/work.rs `unsnooze`). Holds until server confirms (no fixed
         // timer) and rolls back cleanly on RPC failure.
-        ActionKind::UnsnoozeWorkAsk => {
-            let key = text(action, "key").to_string();
-            if key.is_empty() {
-                return Vec::new();
-            }
-            if state
-                .extras
-                .panels
-                .work_snoozed
-                .get(&key)
-                .is_some_and(|entry| entry.in_flight && entry.until_ms.is_none())
-            {
-                return Vec::new();
-            }
-            let (version, server_until) = crate::extras::work_cards::ask_snooze_meta(state, &key);
-            let request_id = next_request_id();
-            let previous = state.extras.panels.work_snoozed.insert(
-                key.clone(),
-                crate::state::WorkSnoozeEntry {
-                    op_id: request_id,
-                    until_ms: None,
-                    version,
-                    replaced_server_until: server_until,
-                    in_flight: true,
-                },
-            );
-            state.extras.panels.board_change_requests.insert(
-                request_id,
-                crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, previous },
-            );
-            state.core.request_publish();
-            vec![crate::effect::Effect::SendRpc {
-                request_id,
-                method: crate::wire::ChatRpcMethod::CoordinatorBoard,
-                params: Box::new(serde_json::json!({
-                    "projectId": state.identity.project_id,
-                    "sessionId": state.identity.session_id,
-                    "op": "unsnooze",
-                    "item": text(action, "item"),
-                    "ask": text(action, "ask"),
-                })),
-            }]
-        }
+        ActionKind::UnsnoozeWorkAsk => unsnooze_work_ask(state, action, next_request_id())
+            .into_iter()
+            .collect(),
         // The Inbox's Being built list: open it, close it, Drop or Restart a page (being_built.rs).
         ActionKind::BeingBuilt => {
             crate::extras::being_built::handle(state, context, &action.params, &mut next_request_id)
         }
         // The Inbox's Statuses section: fold it, unfold it, show all or the first few.
+        ActionKind::InboxStatuses if text(action, "op") == "queueAll" => {
+            crate::extras::suggestion_queue::queue_all(
+                state,
+                context,
+                &action.params,
+                &mut next_request_id,
+            )
+        }
         ActionKind::InboxStatuses => {
             crate::extras::inbox_statuses::handle(state, &action.params, &mut next_request_id)
         }
@@ -638,8 +645,10 @@ pub fn handle_with_ids(
                 } else {
                     crate::extras::inbox_statuses::mark_note_seen(state, id, true, request_id)
                 };
-                if let Some(effect) = sent {
-                    effects.push(effect);
+                effects.extend(sent);
+                // One whose call before is still on its way sends its own after that.
+                let requests = &state.extras.panels.board_change_requests;
+                if requests.contains_key(&request_id) {
                     seen_statuses.push(id.clone());
                 }
             }
@@ -674,8 +683,15 @@ pub fn handle_with_ids(
             {
                 return effects;
             }
+            // Suggestions' Dismiss all.
+            let only_suggestions = pages.is_empty()
+                && cleared_tags.is_empty()
+                && read_pings.is_empty()
+                && crate::extras::inbox_statuses::all_suggestions(state, &seen_statuses);
             let label = if approve {
                 approved_label(approved.len())
+            } else if only_suggestions {
+                format!("Dismissed {}", seen_statuses.len())
             } else {
                 undo_label(
                     pages.len() + seen_statuses.len(),
@@ -848,10 +864,22 @@ pub fn handle_with_ids(
                 .into_iter()
                 .collect()
         }
+        ActionKind::DismissThreadCard => {
+            crate::extras::relayed_approvals::dismiss(state, action, next_request_id())
+                .into_iter()
+                .collect()
+        }
         ActionKind::AnswerSecretRequest => {
             crate::extras::secret_requests::answer(state, action, next_request_id())
                 .into_iter()
                 .collect()
+        }
+        ActionKind::AnswerOwnerAsk => crate::extras::owner_asks::answer(state, action)
+            .into_iter()
+            .collect(),
+        ActionKind::OwnerAskSettled => {
+            crate::extras::owner_asks::settled(state, action);
+            Vec::new()
         }
         ActionKind::ComposerCard
             if action.param("card").and_then(Value::as_str)
@@ -1076,6 +1104,47 @@ pub(crate) fn snooze_refused(message: &str) -> Effect {
     }
 }
 
+/// `unsnoozeWorkAsk {key, item, ask}`: a snoozed work ask is back now.
+pub(crate) fn unsnooze_work_ask(
+    state: &mut ChatState,
+    action: &UserAction,
+    request_id: u64,
+) -> Option<Effect> {
+    let key = text(action, "key").to_string();
+    let waking = (state.extras.panels.work_snoozed.get(&key))
+        .is_some_and(|entry| entry.in_flight && entry.until_ms.is_none());
+    if key.is_empty() || waking {
+        return None;
+    }
+    let (version, server_until) = crate::extras::work_cards::ask_snooze_meta(state, &key);
+    let previous = state.extras.panels.work_snoozed.insert(
+        key.clone(),
+        crate::state::WorkSnoozeEntry {
+            op_id: request_id,
+            until_ms: None,
+            version,
+            replaced_server_until: server_until,
+            in_flight: true,
+        },
+    );
+    state.extras.panels.board_change_requests.insert(
+        request_id,
+        crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, previous },
+    );
+    state.core.request_publish();
+    Some(Effect::SendRpc {
+        request_id,
+        method: ChatRpcMethod::CoordinatorBoard,
+        params: Box::new(json!({
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+            "op": "unsnooze",
+            "item": text(action, "item"),
+            "ask": text(action, "ask"),
+        })),
+    })
+}
+
 /// `command.<name> === true`, which is how every one of these folds is sent.
 fn flag(action: &UserAction, name: &str) -> bool {
     action.param(name) == Some(&Value::Bool(true))
@@ -1098,6 +1167,28 @@ fn label(action: &UserAction, name: &str) -> Option<String> {
 /// How long a Seen, Dismiss or Clear Inbox press can be undone: the renderers show its toast
 /// for the time that is left (work_cards/dock.rs `undoToast`).
 pub(crate) const UNDO_TOAST_MS: i64 = 8_000;
+
+/// Offers the Undo of a press that took the statuses `status_ids` off the list, in place of the one
+/// before.
+pub(super) fn offer_undo(
+    state: &mut ChatState,
+    context: &ChatContext,
+    id: u64,
+    label: String,
+    status_ids: Vec<String>,
+) {
+    state.extras.panels.last_mark_all_read = Some(crate::state::MarkAllReadUndo {
+        id,
+        pages: Vec::new(),
+        todo_tags: Vec::new(),
+        status_ids,
+        ping_keys: Vec::new(),
+        approval: String::new(),
+        label,
+        expires_at_ms: context.now_millis() + UNDO_TOAST_MS,
+    });
+    state.core.request_publish();
+}
 /// How long a user-initiated "Withdraw page" can be undone before the agent is told.
 pub(crate) const WITHDRAW_UNDO_TOAST_MS: i64 = 10_000;
 

@@ -509,6 +509,10 @@ pub(crate) fn dispatch_external_app_popup(
     browser: Option<&mut cef::Browser>,
     target_url: Option<&CefString>,
 ) -> bool {
+    // Neither an app nor a tab opens for a page the reader has not got to.
+    if (browser.as_deref()).is_some_and(|browser| page_is_waiting(browser.identifier())) {
+        return true;
+    }
     let url = target_url.map(CefString::to_string).unwrap_or_default();
     if dispatch_system_player_navigation(&url, None) {
         return true;
@@ -549,6 +553,12 @@ pub(crate) fn cancel_external_app_navigation(
         .map(|browser| browser.identifier())
         .unwrap_or_default();
     let committed_page = browser.as_deref().is_some_and(browser_committed_a_page);
+    if page_is_waiting(browser_id)
+        && ((is_main_frame && system_player_media_url(&url))
+            || external_app_link_scheme(&url).is_some())
+    {
+        return true;
+    }
     if is_main_frame && system_player_media_url(&url) {
         let close_link_only_tab = page_metadata_handler.filter(|_| !committed_page).cloned();
         return dispatch_system_player_navigation(&url, close_link_only_tab);
@@ -598,6 +608,9 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
+            if page_is_waiting(self.browser_id) {
+                return;
+            }
             dispatch_browser_site_request(BrowserSiteRequest::OpenExternalApp(
                 BrowserExternalAppRequest::new(
                     self.url.clone(),

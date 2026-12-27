@@ -1,7 +1,8 @@
 //! "The chat on screen" for Read aloud (`setOnScreen`): the chat auto-read listens to, and the
 //! one whose speech stops when it leaves the screen.
 
-use crate::*;
+use crate::app::core::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Tells the chat host which chat is on screen, from this window's render: the focused

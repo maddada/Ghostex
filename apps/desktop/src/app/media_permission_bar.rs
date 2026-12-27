@@ -8,8 +8,10 @@ use gpui::{
 use gpui_component::h_flex;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::browser_toolbar_and_media::*;
 
 pub(crate) fn media_permission_bar<V: 'static>(
     id: &str,

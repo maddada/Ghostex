@@ -1,4 +1,4 @@
-//! The Overview's "Your computers" card (the mesh) among search results on several pages: the app
+//! The Overview's "Your computers" card among search results on several pages: the app
 //! draws that card on the Overview only, so its result is a line that opens it there.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::store::post_store_message;
@@ -25,7 +25,7 @@ pub(super) fn your_computers_line(t: &RemoteTokens, cx: &mut Context<RemoteTab>)
                 .text_size(px(13.0))
                 .line_height(px(19.5))
                 .text_color(hsla(t.foreground))
-                .child(ghostex_i18n::tr("Your mesh")),
+                .child(ghostex_i18n::tr("Your computers")),
         )
         .child(compact_button(
             &p,

@@ -110,6 +110,14 @@ impl MachinePresentation {
         }
     }
 
+    /// The daemon numbered its rows for Manual, so a Session order nobody saved is Manual there
+    /// (server/src/session_order_start.rs).
+    pub fn manual_order_ready(&self) -> bool {
+        self.loaded()
+            .and_then(|loaded| loaded.capabilities.as_ref())
+            .is_some_and(|capabilities| capabilities.manual_session_order)
+    }
+
     pub fn side_state(&self) -> &SideState {
         &self.side
     }

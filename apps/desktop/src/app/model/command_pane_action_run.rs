@@ -3,7 +3,9 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_ids::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CommandPaneActionSessionSelectionKind {

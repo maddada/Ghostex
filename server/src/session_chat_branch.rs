@@ -173,6 +173,8 @@ pub(crate) struct ActiveBranchScan {
     /// active leaf, which the follower needs to tell an ordinary next prompt
     /// from one that re-attaches further up the tree.
     kept_tree_rows: Vec<(u64, String)>,
+    /// The first tree row the scan saw.
+    newest_row: Option<NewestRow>,
     /// Prompt parents inherited from the page above.
     inherited_prompt_parents: HashSet<String>,
     cutoff: Option<BranchCutoff>,
@@ -183,6 +185,29 @@ pub(crate) struct ActiveBranchScan {
     /// off a row not reached yet.
     proof_at: Option<String>,
     overscan_from: Option<u64>,
+}
+
+/// The last tree row a transcript holds.
+#[derive(Clone, Debug)]
+pub(crate) struct NewestRow {
+    id: String,
+    start_hook: bool,
+}
+
+impl NewestRow {
+    pub(crate) fn of(lineage: &TranscriptLineage) -> Self {
+        Self {
+            id: lineage.id.clone(),
+            start_hook: lineage.start_hook,
+        }
+    }
+
+    /// Whether a prompt with this lineage, the next tree row after this one, leaves every row
+    /// before it on the branch: nothing else can hang off the last row yet. A start hook's row does
+    /// not count, since its prompt hangs off what the hook hangs off.
+    pub(crate) fn is_continued_by(&self, prompt: &TranscriptLineage) -> bool {
+        !self.start_hook && prompt.parent_id.as_ref() == Some(&self.id)
+    }
 }
 
 /*
@@ -218,6 +243,7 @@ impl ActiveBranchScan {
             row_offset: HashMap::new(),
             prompt_parent_rows: Vec::new(),
             kept_tree_rows: Vec::new(),
+            newest_row: None,
             inherited_prompt_parents: boundary.prompt_parents,
             cutoff: boundary.cutoff,
             cutoff_resolved_at: None,
@@ -264,6 +290,8 @@ impl ActiveBranchScan {
             return BranchVerdict::Keep;
         }
         self.tree_rows_seen += 1;
+        self.newest_row
+            .get_or_insert_with(|| NewestRow::of(lineage));
         self.row_offset.insert(lineage.id.clone(), offset);
         self.unresolved.remove(&lineage.id);
         if let Some(parent_id) = lineage.parent_id.as_ref() {
@@ -305,6 +333,15 @@ impl ActiveBranchScan {
         }
         self.kept_tree_rows.push((offset, lineage.id.clone()));
         BranchVerdict::Keep
+    }
+
+    /// Whether a rewind or a leaf marker decided what this scan kept.
+    pub(crate) fn has_cutoff(&self) -> bool {
+        self.cutoff.is_some()
+    }
+
+    pub(crate) fn newest_row(&self) -> Option<&NewestRow> {
+        self.newest_row.as_ref()
     }
 
     /// Id of the newest row that survived, which is the row an ordinary next
