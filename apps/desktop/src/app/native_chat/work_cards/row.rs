@@ -258,7 +258,7 @@ impl NativeChatView {
             && !busy
             && !settled
             && !self.row_pointed_at(&rest_name)
-            && !self.dock_row_menu_open(&key);
+            && !self.row_menu_open(&key);
         let mut buttons: Vec<AnyElement> = Vec::new();
         buttons.extend(match &action {
             _ if look.buttons.is_some() => look.buttons.into_iter().collect::<Vec<_>>(),

@@ -59,7 +59,15 @@ pub(super) fn header_buttons(
     ]
 }
 
+/// Leads a row's key in `dock_menu_row` while its Choices menu is the one open, not its ⋯.
+pub(super) const CHOICES_OF: &str = "choices:";
+
 impl NativeChatView {
+    /// Whether a menu of the row `key` is open, its ⋯ or its Choices.
+    pub(super) fn row_menu_open(&self, key: &str) -> bool {
+        self.dock_row_menu_open(key) || self.dock_row_menu_open(&format!("{CHOICES_OF}{key}"))
+    }
+
     /// Whether the row named `name` shows its buttons: the pointer is on it.
     pub(super) fn row_pointed_at(&self, name: &str) -> bool {
         self.board.done_hovered.as_deref() == Some(name)
