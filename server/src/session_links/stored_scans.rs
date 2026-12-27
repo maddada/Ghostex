@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     remember_linear_workspace,
-    transcript_scan::{cache, Scanner, TranscriptLinks, TranscriptScan},
+    transcript_scan::{cache, Place, Scanner, TranscriptLinks, TranscriptScan},
     SessionLinkRef,
 };
-use crate::{constants::GXSERVER_VERSION, session_chat_rewind_state::SessionChatPendingRewind};
+use crate::constants::GXSERVER_VERSION;
 
 /// A transcript that said nothing new is written down again once it grew this much, so a start
 /// reads at most this again of it.
@@ -30,10 +30,9 @@ struct StoredScan {
     /// once itself.
     version: String,
     read_to: u64,
-    seam: u64,
     len: u64,
     modified_ns: Option<u64>,
-    rewind: Option<SessionChatPendingRewind>,
+    place: Place,
     opened: Vec<String>,
     mentions: Vec<String>,
     linear_mentions: Vec<String>,
@@ -55,13 +54,12 @@ impl StoredScan {
         Self {
             version: GXSERVER_VERSION.to_string(),
             read_to: scan.read_to,
-            seam: scan.seam,
             len: scan.len,
             modified_ns: scan
                 .modified
                 .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
                 .and_then(|at| u64::try_from(at.as_nanos()).ok()),
-            rewind: scan.rewind.clone(),
+            place: scan.place.clone(),
             opened: keys(&links.opened),
             mentions: keys(&links.mentions),
             linear_mentions: links.linear_mentions.clone(),
@@ -90,12 +88,12 @@ impl StoredScan {
         };
         Some(TranscriptScan {
             read_to: self.read_to,
-            seam: self.seam,
             len: self.len,
             modified: self
                 .modified_ns
                 .and_then(|at| SystemTime::checked_add(&UNIX_EPOCH, Duration::from_nanos(at))),
-            rewind: self.rewind,
+            place: self.place,
+            missed_rows: false,
             written: Some((self.read_to, links.clone())),
             scanner: Scanner {
                 links,
@@ -179,9 +177,11 @@ pub(crate) fn store_link_scans(db: &Connection, open: &HashSet<PathBuf>) -> rusq
 
 impl TranscriptScan {
     fn is_worth_writing(&self) -> bool {
-        self.written.as_ref().is_none_or(|(read_to, links)| {
-            *links != self.scanner.links || self.read_to - read_to > WRITE_EVERY_BYTES
-        })
+        let can_go_on = self.place.seam.is_some() && !self.missed_rows;
+        can_go_on
+            && self.written.as_ref().is_none_or(|(read_to, links)| {
+                *links != self.scanner.links || self.read_to - read_to > WRITE_EVERY_BYTES
+            })
     }
 }
 
@@ -253,5 +253,55 @@ mod tests {
             "another text at the place is not read on"
         );
         assert_eq!(scan(1).unwrap(), TranscriptLinks::default());
+    }
+
+    /// Links from messages the user went back before are gone, as after a full read; going on after
+    /// a resume is no rewind.
+    #[test]
+    fn a_rewind_since_the_last_look_reads_the_transcript_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("transcript.jsonl");
+        let row = |id: &str, parent: &str, role: &str, text: &str| {
+            let message = serde_json::json!({"role": role, "content": text});
+            serde_json::json!({"type": role, "uuid": id, "parentUuid": parent, "message": message})
+                .to_string()
+                + "\n"
+        };
+        let hook = |id: &str, parent: &str| {
+            serde_json::json!({"type": "attachment", "uuid": id, "parentUuid": parent,
+                "attachment": {"type": "hook_success", "hookEvent": "SessionStart"}})
+            .to_string()
+                + "\n"
+        };
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!(
+            "../storage/migrations/0116_session_link_scans.sql"
+        ))
+        .unwrap();
+        let scan = |full_reads: usize| {
+            scan_transcript(&db, Claude, &path, "P1", "S1", &mut { full_reads })
+        };
+
+        let mut rows = row("p1", "", "user", "GHX-1") + &row("a1", "p1", "assistant", "done");
+        std::fs::write(&path, &rows).unwrap();
+        assert_eq!(scan(1).unwrap().linear_mentions, ["GHX-1"]);
+
+        rows += &(row("p2", "a1", "user", "GHX-2") + &row("a2", "p2", "assistant", "done"));
+        rows += &(hook("h1", "a2") + &hook("h2", "a2") + &row("p3", "h2", "user", "GHX-3"));
+        rows += &row("a3", "p3", "assistant", "done");
+        std::fs::write(&path, &rows).unwrap();
+        let gone_on = scan(0).expect("nothing was taken back");
+        assert_eq!(gone_on.linear_mentions, ["GHX-1", "GHX-2", "GHX-3"]);
+
+        for rewind in [
+            row("p4", "a1", "user", "GHX-4"),
+            hook("h3", "a1") + &row("p5", "h3", "user", "GHX-5"),
+        ] {
+            std::fs::write(&path, rows.clone() + &rewind).unwrap();
+            assert!(scan(0).is_none(), "a rewind needs a full read");
+            let mentions = scan(1).unwrap().linear_mentions;
+            assert_eq!(mentions.len(), 2, "{mentions:?}");
+            assert_eq!(mentions[0], "GHX-1");
+        }
     }
 }

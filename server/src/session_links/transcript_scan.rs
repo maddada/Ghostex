@@ -8,7 +8,7 @@
 //! User: "pls check why are we linking those SPX linear tickets even tho they're fully unrelated? pls fix". Their 2026-10-24 rule stays ("if the user added linear api key and the linear issue id or link is mentioned in the thread"), and "mentioned in the thread" now means the user's own words: a Linear ID or URL links by itself only from the text of a user row the user wrote. The orchestrator "Mr Big Chungus" (G14iv) had SPX tickets from a thread report and from its own replies ("your SPX-123 session", a dozen times). Then, on agent-written IDs (Q666): "just show them as suggested, dont auto link those". An ID only the session's own agent wrote in its reply is offered under Suggested like a GitHub mention and never linked. Then, after another agent's IDs crowded an orchestrator's Suggested list (Q668, "Only the session's own agent's replies"): another agent's message, a Ghostex thread report and a forwarded brief (all reach the agent as user rows) give no suggestion at all, Linear or GitHub; Suggested comes from the agent's own replies (Linear and GitHub) and the user's own words (GitHub URLs; the user's Linear IDs link). Then, as the orchestrator still collected every ticket its threads' reports named by repeating them to the user (Q683, "No, not an orchestrator's replies"): an orchestrator's own replies suggest nothing, Linear or GitHub, and only the GitHub URLs the user wrote are suggested there; an ordinary session's agent replies keep suggesting. Machine text counts for nothing, neither link nor suggestion: harness text (system reminders, hooks, command output, a compaction summary, injected instructions and memory), tool calls and results, a fenced block and a `>` quoted line. A paste still counts as the user's words, since Chat sends every multi-line message as a paste. GitHub URLs stay suggestions from the project's own repos only. The pass keeps only IDs of the Linear teams the project's key sees; Ghostex knows no narrower team for a project. Supersedes linking every ID the user or the agent wrote.
 //!
 //! CDXC:SessionLinks 2026-10-24 WHY:
-//! A transcript is read once in full and then only from where the last read stopped (rows at or past the length it had), so a long session costs a full read once and a page or two per pass after that. What was found and how far it was read outlive a gxserver run (stored_scans.rs), so nothing repairs a place that is wrong: it only moves past rows that were read, and a rewind, a rewritten file or another version of Ghostex reads the transcript in full again.
+//! A transcript is read once in full and then only from where the last read stopped (rows at or past the length it had), so a long session costs a full read once and a page or two per pass after that. What was found and how far it was read outlive a gxserver run (stored_scans.rs), so nothing repairs a place that is wrong: it only moves past rows that were read, only of agents that never write a row again (`only_adds`), and a rewind, a rewritten file or another version of Ghostex reads the transcript in full again.
 
 use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
 use std::fs::File;
@@ -17,11 +17,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{parse_github_url, parse_linear_url, SessionLinkRef};
 use crate::lru_map::LruMap;
-use crate::session_chat::read_exact_at;
+use crate::session_chat::{
+    read_exact_at, session_chat_line_decoder, session_chat_lineage_extractor,
+    SessionChatTranscriptAgent,
+};
+use crate::session_chat_branch::transcript_message_is_branch_prompt;
 use crate::session_chat_rewind_state::{session_chat_pending_rewind, SessionChatPendingRewind};
 
 /// Transcript rows per page, the detail pager's own cap.
@@ -36,9 +41,11 @@ const FIRST_NEW_ROWS_PAGE: usize = 16;
 /// The least rows of a page.
 const LEAST_PAGE: usize = 2;
 /// Transcripts whose findings are kept.
-const CACHE_ENTRIES: usize = 512;
+const CACHE_ENTRIES: usize = 4_096;
 /// Bytes before the place a transcript was read to that must still be the same to read on from it.
 const SEAM_BYTES: u64 = 256;
+/// The end of a transcript looked at first for its last row.
+const TAIL_BYTES: u64 = 64 * 1024;
 /// Mentions kept per transcript for Suggested (GitHub URLs, agent-named Linear IDs), newest last.
 const MAX_MENTIONS: usize = 40;
 
@@ -329,18 +336,42 @@ fn bare_linear_identifiers(text: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 /// What is known of one transcript, and up to where.
+#[derive(Default)]
 pub(super) struct TranscriptScan {
     pub(super) scanner: Scanner,
-    /// Where the rows read so far end, and what the bytes before it were (`seam`).
+    /// Where the rows read so far end.
     pub(super) read_to: u64,
-    pub(super) seam: u64,
     /// The file as it was then.
     pub(super) len: u64,
     pub(super) modified: Option<SystemTime>,
-    /// The rewind waiting for its next prompt then; its rows were left out.
-    pub(super) rewind: Option<SessionChatPendingRewind>,
+    /// What a later look needs to go on from here, for an agent that `only_adds`.
+    pub(super) place: Place,
+    /// A read failed. What it missed is not looked for again in this run, and nothing is written
+    /// down any more, so the next start reads on from the last good place.
+    pub(super) missed_rows: bool,
     /// The place and links last written to the database (stored_scans.rs).
     pub(super) written: Option<(u64, TranscriptLinks)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Place {
+    /// A number for the bytes before it, which are others once the rows there were rewritten.
+    pub(super) seam: Option<u64>,
+    /// The rows the next prompt hangs on unless the chat was rewound: the last one, or that and the
+    /// hook rows a resumed Claude wrote after it.
+    last_rows: Vec<String>,
+    /// The rewind waiting for its next prompt; its rows were left out.
+    rewind: Option<SessionChatPendingRewind>,
+}
+
+/// Whether the agent only ever adds rows to its transcript. The others write their last rows again,
+/// or all of them, so where one of theirs was read to means nothing to a later run.
+pub(super) fn only_adds(agent: SessionChatTranscriptAgent) -> bool {
+    matches!(
+        agent,
+        SessionChatTranscriptAgent::Claude | SessionChatTranscriptAgent::Codex
+    )
 }
 
 pub(super) fn cache() -> &'static Mutex<LruMap<PathBuf, TranscriptScan>> {
@@ -348,24 +379,25 @@ pub(super) fn cache() -> &'static Mutex<LruMap<PathBuf, TranscriptScan>> {
     CACHE.get_or_init(|| Mutex::new(LruMap::new(CACHE_ENTRIES)))
 }
 
-/// A number for the bytes before `at`, which are others once the rows before it were rewritten.
-fn seam(file: &File, at: u64) -> std::io::Result<u64> {
-    let start = at.saturating_sub(SEAM_BYTES);
-    let mut bytes = vec![0; (at - start) as usize];
-    read_exact_at(file, &mut bytes, start)?;
+fn read_bytes(file: &File, from: u64, to: u64) -> std::io::Result<Vec<u8>> {
+    let mut bytes = vec![0; to.saturating_sub(from) as usize];
+    read_exact_at(file, &mut bytes, from)?;
+    Ok(bytes)
+}
+
+fn seam(file: &File, at: u64) -> Option<u64> {
     let mut hasher = DefaultHasher::new();
-    hasher.write(&bytes);
-    Ok(hasher.finish())
+    hasher.write(&read_bytes(file, at.saturating_sub(SEAM_BYTES), at).ok()?);
+    Some(hasher.finish())
 }
 
 /// Where the whole rows between `from` and `len` end: a row the agent is still writing is left for
 /// the next look.
 fn rows_end(file: &File, from: u64, len: u64) -> std::io::Result<u64> {
-    let mut look = 64 * 1024;
+    let mut look = TAIL_BYTES;
     loop {
         let start = len.saturating_sub(look).max(from);
-        let mut bytes = vec![0; (len - start) as usize];
-        read_exact_at(file, &mut bytes, start)?;
+        let bytes = read_bytes(file, start, len)?;
         let line_end = bytes.iter().rposition(|byte| *byte == b'\n');
         if line_end.is_some() || start == from {
             let end = line_end.map_or(0, |at| at + 1);
@@ -376,12 +408,61 @@ fn rows_end(file: &File, from: u64, len: u64) -> std::io::Result<u64> {
     }
 }
 
+/// The `last_rows` after the rows between `from` and `to`. With those `before` them, `None` when one
+/// of the rows took others back.
+///
+/// CDXC:SessionLinks 2026-12-27 WHY:
+/// A rewind leaves no trace of its own: the next prompt hangs off an older row (session_chat_branch.rs). The rows it took back are left out of a full read only, and their links would stay suggested for good now that a start no longer reads everything again.
+fn follow_rows(
+    file: &File,
+    agent: SessionChatTranscriptAgent,
+    from: u64,
+    to: u64,
+    before: Option<Vec<String>>,
+) -> Option<Vec<String>> {
+    let looks_for_rewinds = before.is_some();
+    let mut last_rows = before.unwrap_or_default();
+    let Some(lineage_of) = session_chat_lineage_extractor(agent) else {
+        return Some(last_rows);
+    };
+    let decode = session_chat_line_decoder(agent);
+    for line in read_bytes(file, from, to)
+        .ok()?
+        .split(|byte| *byte == b'\n')
+    {
+        let line = String::from_utf8_lossy(line);
+        let Some(row) = lineage_of(&line, "") else {
+            continue;
+        };
+        if row.queue.is_some() {
+            continue;
+        }
+        let hangs_on_last = row
+            .parent_id
+            .as_ref()
+            .is_some_and(|parent| last_rows.contains(parent));
+        let takes_back = row.leaf_marker.is_some()
+            || (!hangs_on_last && transcript_message_is_branch_prompt(decode(&line, "").as_ref()));
+        if takes_back && looks_for_rewinds {
+            return None;
+        }
+        if !(row.start_hook && hangs_on_last) {
+            last_rows.clear();
+        }
+        // The prompt under a hook row that hangs elsewhere hangs elsewhere too.
+        if row.leaf_marker.is_none() && (!row.start_hook || hangs_on_last) {
+            last_rows.push(row.id);
+        }
+    }
+    Some(last_rows)
+}
+
 /// BLOCKING. What the transcript said so far, reading only what was added since the last call, also
 /// one of an earlier gxserver run. `None` when it could not be read, or has to be read from its
 /// beginning and the pass has used up its `full_reads`.
 pub(crate) fn scan_transcript(
     db: &rusqlite::Connection,
-    agent: crate::session_chat::SessionChatTranscriptAgent,
+    agent: SessionChatTranscriptAgent,
     path: &Path,
     project_id: &str,
     session_id: &str,
@@ -390,59 +471,77 @@ pub(crate) fn scan_transcript(
     let file = File::open(path).ok()?;
     let metadata = file.metadata().ok()?;
     let (len, modified) = (metadata.len(), metadata.modified().ok());
+    let lasting = only_adds(agent);
     // A rewind takes rows back, and refuting one brings them back: both read it all again.
-    let rewind = session_chat_pending_rewind(path);
-    let kept = cache().lock().ok()?.remove(path);
-    let known = kept
-        .or_else(|| super::stored_link_scan(db, path))
-        .filter(|scan| scan.rewind == rewind);
-    let scan = match known {
-        Some(scan) if scan.len == len && scan.modified == modified => scan,
-        known => {
-            let known = known.filter(|scan| {
-                scan.read_to <= len && seam(&file, scan.read_to).is_ok_and(|at| at == scan.seam)
-            });
-            let (mut scanner, from, written) = match known {
-                Some(scan) => (scan.scanner, scan.read_to, scan.written),
-                None => {
-                    *full_reads = full_reads.checked_sub(1)?;
-                    (Scanner::default(), 0, None)
-                }
-            };
-            let read_to = rows_end(&file, from, len).ok()?;
-            if read_to > from {
-                for message in read_rows_since(agent, path, read_to, from, project_id, session_id)?
-                {
-                    scanner.scan_message(&message);
-                }
-            }
-            TranscriptScan {
-                scanner,
-                read_to,
-                seam: seam(&file, read_to).ok()?,
-                len,
-                modified,
-                rewind,
-                written,
+    let rewind = session_chat_pending_rewind(path).filter(|_| lasting);
+    let mut known = cache().lock().ok()?.remove(path);
+    if known.is_none() && lasting {
+        known = super::stored_link_scan(db, path);
+    }
+    let mut known = known.filter(|scan| scan.place.rewind == rewind);
+    let unchanged = known
+        .as_ref()
+        .is_some_and(|scan| scan.len == len && scan.modified == modified);
+    if !unchanged {
+        known = known.filter(|scan| {
+            scan.read_to <= len && (!lasting || seam(&file, scan.read_to) == scan.place.seam)
+        });
+        let from = known.as_ref().map_or(0, |scan| scan.read_to);
+        let end = rows_end(&file, from, len);
+        let read_to = *end.as_ref().unwrap_or(&len);
+        if let Some(scan) = known.as_mut().filter(|_| lasting) {
+            let last_rows = std::mem::take(&mut scan.place.last_rows);
+            match follow_rows(&file, agent, from, read_to, Some(last_rows)) {
+                Some(last_rows) => scan.place.last_rows = last_rows,
+                None => known = None,
             }
         }
-    };
+        let mut scan = match known {
+            Some(scan) => scan,
+            None => {
+                *full_reads = full_reads.checked_sub(1)?;
+                let tail = read_to.saturating_sub(TAIL_BYTES);
+                TranscriptScan {
+                    place: Place {
+                        last_rows: follow_rows(&file, agent, tail, read_to, None)
+                            .unwrap_or_default(),
+                        ..Place::default()
+                    },
+                    ..TranscriptScan::default()
+                }
+            }
+        };
+        let (rows, all_read) =
+            read_rows_since(agent, path, read_to, scan.read_to, project_id, session_id);
+        for message in &rows {
+            scan.scanner.scan_message(message);
+        }
+        scan.missed_rows |= !all_read || end.is_err();
+        scan.place.seam = seam(&file, read_to).filter(|_| lasting);
+        scan.place.rewind = rewind;
+        (scan.read_to, scan.len, scan.modified) = (read_to, len, modified);
+        known = Some(scan);
+    }
+    let scan = known?;
     let links = scan.scanner.links.clone();
     cache().lock().ok()?.insert(path.to_path_buf(), scan);
     Some(links)
 }
 
-/// The rows at or past byte `from`, oldest first; `None` when they could not all be read.
+/// The rows at or past byte `from`, oldest first, and whether that is all of them.
 fn read_rows_since(
-    agent: crate::session_chat::SessionChatTranscriptAgent,
+    agent: SessionChatTranscriptAgent,
     path: &Path,
     len: u64,
     from: u64,
     project_id: &str,
     session_id: &str,
-) -> Option<Vec<Value>> {
+) -> (Vec<Value>, bool) {
     let mut before = len;
     let mut rows: Vec<Value> = Vec::new();
+    if len <= from {
+        return (rows, true);
+    }
     let mut page_rows = if from > 0 {
         // Few rows are shorter than this.
         page_for(len - from, 1_024, LEAST_PAGE).min(FIRST_NEW_ROWS_PAGE)
@@ -450,10 +549,11 @@ fn read_rows_since(
         PAGE_ROWS
     };
     for page_number in 0..MAX_PAGES {
-        let page = crate::session_chat_history::read_history(
+        let Ok(page) = crate::session_chat_history::read_history(
             agent, path, before, page_rows, true, false, project_id, session_id,
-        )
-        .ok()?;
+        ) else {
+            return (rows, false);
+        };
         let mut older: Vec<Value> = page
             .get("messages")
             .and_then(Value::as_array)
@@ -489,7 +589,7 @@ fn read_rows_since(
         };
         before = next;
     }
-    Some(rows)
+    (rows, true)
 }
 
 /// How many rows of about `row_bytes` are in `bytes`, at least `least` and at most a full page.
