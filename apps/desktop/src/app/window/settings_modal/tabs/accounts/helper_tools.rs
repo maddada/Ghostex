@@ -933,11 +933,6 @@ fn footer_line(
     text: String,
     buttons: Vec<AnyElement>,
 ) -> AnyElement {
-    let dot = match status {
-        ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
-        ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
-        ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
-    };
     h_flex()
         .id(SharedString::from(format!("helper-{provider}-line")))
         .w_full()
@@ -950,7 +945,7 @@ fn footer_line(
                 .flex_shrink_0()
                 .size(px(6.0))
                 .rounded_full()
-                .bg(hsla(dot)),
+                .bg(hsla(status.dot_color(p))),
         )
         .child(
             div()
