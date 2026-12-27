@@ -128,7 +128,7 @@
 
 - **Let a cloud box do the heavy work.** Your agent stays on this computer and runs its builds and tests on a box you connected. Turn on the Boost **Heavy work on a box** or pick **Cloud Box** in a new chat. A project's first box asks you, and all boxes together stop at $20 a day until you allow more.
 - **Free boxes on your own computer or server,** with AgentBox in Settings > Cloud Boxes. It needs Docker.
-- **Know when a Claude sign-in ends.** Settings > Accounts shows the day, and reminds you once, a week before. For computers without a screen, an account can have one long-lasting token, a single approval a year. Paste one you already have, also from the phone, or make a new one.
+- **Know when a Claude sign-in ends.** Settings > Accounts shows the day, and reminds you once, a week before. For computers without a screen, an account can have one long-lasting token, a single approval a year. Paste one you already have, also from the phone, or make a new one. Turn on **Take over when the sign-in ends** and your chats carry on with it when no other account can take them.
 - **Sign in again works for threads on your other computers,** also from the Inbox and when you look at the chat from your phone.
 - **Several Codex workspaces are several accounts.** Each one shows its own usage.
 - **Neon Hub, a new agent.** It runs OpenCode on Neon's AI Gateway, on the computer and the phone. It is off at first: set the gateway up in OpenCode, then turn it on under Settings > Agents > More agents. We haven't tried it with the real gateway yet, so tell us what doesn't work, thanks to @TheOrcDev.
