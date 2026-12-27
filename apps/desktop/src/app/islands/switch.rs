@@ -416,10 +416,18 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let notch = self.work_area_card_notch();
-        if let Some(inbox) = self.render_islands_inbox(left, notch, window, cx) {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let (caption, window_buttons) = (
+            self.islands_caption_width(window),
+            self.render_islands_caption(window, cx),
+        );
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let (caption, window_buttons) = (0.0, None::<AnyElement>);
+        if let Some(inbox) = self.render_islands_inbox(left, notch, caption, window, cx) {
             let space = self.render_flow_space_panel_over_islands(window, cx);
             let place = div().relative().size_full();
-            return place.child(inbox).children(space).into_any_element();
+            let place = place.child(inbox).children(window_buttons);
+            return place.children(space).into_any_element();
         }
         let first = self.islands.stage.is_none();
         let stage = self.islands_stage(cx);
@@ -434,6 +442,7 @@ impl GhostexGpuiApp {
             margin: crate::app::helpers::WORK_AREA_FRAME_MARGIN,
             to_come: self.work_area_edge_to_come(left),
             lights: notch.map(|notch| (left + notch.width, notch.height)),
+            caption,
         };
         let open_menu_trigger = self
             .native_sidebar
@@ -479,6 +488,7 @@ impl GhostexGpuiApp {
             .on_drag_move::<SidebarDrag>(cx.listener(Self::row_moved))
             .child(stage.cached(gpui::StyleRefinement::default().size_full()))
             .child(drawn)
+            .children(window_buttons)
             .children(menu)
             .children(space)
             .into_any_element()

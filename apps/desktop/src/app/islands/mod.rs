@@ -29,6 +29,8 @@ mod bar_buttons;
 #[cfg(target_os = "macos")]
 mod bar_picture;
 mod body;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod caption;
 mod card;
 mod chats;
 mod code_runtimes;
