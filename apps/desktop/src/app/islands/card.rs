@@ -3,7 +3,10 @@
 //! Where the engine has no pictures (Linux, Windows) that is all an island of the overview shows.
 
 use ghostex_islands_core::Tile;
-use gpui::{App, Div, FontWeight, ParentElement as _, SharedString, Styled as _, Window, div, px};
+use gpui::{
+    App, Div, FontWeight, ParentElement as _, SharedString, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
+};
 
 use super::bar::{dot, face_icon, sound, tab_icon, text_width};
 use super::body::Body;
