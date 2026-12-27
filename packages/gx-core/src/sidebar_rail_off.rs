@@ -9,8 +9,8 @@ use ghostex_settings_catalog::built_in_extensions;
 use serde_json::{Map, Value};
 
 use crate::sidebar_rail::{
-    rail_extension_pin_id, rail_item, rail_item_ready, rail_link_pin_id, RAIL_CLASSIC_ITEM,
-    RAIL_FLOW_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RAIL_MENU_PANELS,
+    rail_extension_pin_id, rail_item, rail_item_ready, rail_link_pin_id, RAIL_FLOW_ITEM,
+    RAIL_FOOT_ITEM, RAIL_ITEMS, RAIL_MENU_PANELS,
 };
 
 /// The settings key holding what was turned off from ⋯: each one's key, with whether turning it on
@@ -56,7 +56,7 @@ pub fn rail_switch(key: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether `key`'s row has an x. Classic has none: it is the way back out of Flow.
+/// Whether `key`'s row has an x. Without Classic's icon, Flow's switch in Settings leads back to it.
 pub fn rail_can_turn_off(key: &str) -> bool {
     if rail_link_pin_id(key).is_some() || rail_extension_pin_id(key).is_some() {
         return true;
@@ -64,7 +64,7 @@ pub fn rail_can_turn_off(key: &str) -> bool {
     if rail_panel_id(key).is_some() {
         return true;
     }
-    key != RAIL_FOOT_ITEM && key != RAIL_CLASSIC_ITEM && rail_item(key).is_some()
+    key != RAIL_FOOT_ITEM && rail_item(key).is_some()
 }
 
 /// What the x on `key`'s row says the second click does. `running`: a call or Freefall is on.
