@@ -190,17 +190,10 @@ impl InboxPage {
             "" => text(row, "detail"),
             what => what,
         };
-        // What a row at rest leaves out: its project in a group of all of them, and its time.
-        let since = row["at"].as_i64().map(|since| age(Some(since)));
-        let left_out = [
-            named.then(|| masked_string(project.name.clone())),
-            since.filter(|_| ghostex_gx_chat_core::extras::row_asks::asks(row).is_some()),
-        ];
-        let left_out = left_out
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" \u{b7} ");
+        // Its time, where a word stands in its place.
+        let since = (row["at"].as_i64())
+            .filter(|_| ghostex_gx_chat_core::extras::row_asks::asks(row).is_some())
+            .map(|since| age(Some(since)));
         let tip = match (from.is_empty(), detail) {
             (true, "") => title.clone(),
             (true, detail) => masked_string(detail),
@@ -213,9 +206,9 @@ impl InboxPage {
             true => format!("{}\n\n{tip}", masked_string(text(row, "command"))),
             false => tip,
         };
-        let tip = match left_out.is_empty() {
-            true => tip,
-            false => format!("{tip}\n\n{left_out}"),
+        let tip = match since {
+            None => tip,
+            Some(since) => format!("{tip}\n\n{since}"),
         };
         let wash = ui_hover_wash(p.foreground);
         let open_key = key.clone();

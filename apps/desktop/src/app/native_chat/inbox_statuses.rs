@@ -448,7 +448,7 @@ impl NativeChatView {
         };
         let whole =
             dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room - word_room;
-        // A suggestion's Queue it and Dismiss stand after its time, which then has no Seen check to
+        // A suggestion's Queue it and Dismiss stand in its time's place, which then has no Seen check to
         // give way to (suggestion_queue.rs).
         // They show under the pointer (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
         let rest_name = format!("status:{key}");
@@ -457,7 +457,7 @@ impl NativeChatView {
             .then(|| self.row_suggestion_buttons(row, &seen, whole, p, cx))
             .flatten();
         let (buttons_room, buttons) = match own {
-            Some((room, buttons)) => (room + DOCK_GAP, Some(buttons)),
+            Some((room, buttons)) => (room + DOCK_GAP - end_room, Some(buttons)),
             None => (0.0, None),
         };
         let seen = if buttons.is_some() { Value::Null } else { seen };
@@ -594,7 +594,8 @@ impl NativeChatView {
                 line.child(div().flex_shrink_0().text_color(p.muted).child(word))
             })
             .child(label)
-            .child(end)
+            // They take the time's place, as the Seen check does.
+            .when(buttons.is_none(), |line| line.child(end))
             .children(buttons)
             .on_click(cx.listener(move |this, _, window, cx| {
                 if note {

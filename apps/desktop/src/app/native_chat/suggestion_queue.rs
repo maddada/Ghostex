@@ -310,6 +310,8 @@ impl NativeChatView {
             });
         let buttons = div()
             .flex_shrink_0()
+            // No taller than the title's line, so the row keeps its height.
+            .h(px(super::chat_text_look::PROSE_LINE_HEIGHT * p.scale))
             .flex()
             .items_center()
             .children(buttons);
