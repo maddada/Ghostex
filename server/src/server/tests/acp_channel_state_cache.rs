@@ -894,6 +894,25 @@ async fn native_acp_fleet_status_reports_subagent_working_waiting_and_question_s
     let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
     let (project_id, session_id, transcript) = create_acp_session(&state, &temp, "claude", true);
 
+    // Open the stand-in host BEFORE writing the subagent launch so any initial channel-open
+    // `reconcile_live_host_activity` redetect cannot race a stale working subagent into the
+    // option cache after we mark the subagent completed below.
+    let host = StandInHost::open(
+        &state,
+        &project_id,
+        &session_id,
+        "claude",
+        json!({
+            "family": "claude",
+            "working": false,
+            "childPid": std::process::id() as i64,
+            "childExited": false,
+            "pendingPermission": Value::Null,
+            "pendingPermissionCount": 0,
+        }),
+    )
+    .await;
+
     // Write a live async subagent launch into the Native Claude transcript with a timestamp
     // strictly after this process started so `read_claude_fleet` counts it as active.
     let now_rfc3339 = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -921,49 +940,44 @@ async fn native_acp_fleet_status_reports_subagent_working_waiting_and_question_s
             "description": "Inspect hotspots"
         }
     });
-    std::fs::write(&transcript, format!("{launch_row}\n{launched_row}\n")).unwrap();
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&transcript)
+        .unwrap()
+        .write_all(format!("{launch_row}\n{launched_row}\n").as_bytes())
+        .unwrap();
 
-    let host = StandInHost::open(
-        &state,
-        &project_id,
-        &session_id,
-        "claude",
-        json!({
-            "family": "claude",
-            "working": false,
-            "childPid": std::process::id() as i64,
-            "childExited": false,
-            "pendingPermission": Value::Null,
-            "pendingPermissionCount": 0,
-        }),
-    )
-    .await;
-
-    // Seed an empty option cache entry so `refresh_fleet_status` updates `entry.value.fleet`.
+    // Seed a stale option cache entry so `refresh_fleet_status` runs and updates
+    // `entry.value.fleet` without skipping via `SESSION_CHAT_OPTION_CACHE_TTL`.
     let observer_key = crate::server::session_observer_key(&project_id, &session_id);
-    state.session_chat_option_cache.lock().unwrap().insert(
-        observer_key.clone(),
-        crate::session_chat_options::SessionChatOptionCacheEntry {
-            fetched_at: Instant::now() - Duration::from_secs(10),
-            projected_compacting: None,
-            projected_fleet: None,
-            projected_monitor: None,
-            projected_screen_approval: None,
-            unpublished_screen_approval: None,
-            model_grace_started: None,
-            retired_notice: None,
-            value: crate::session_chat_options::SessionChatTerminalDetection::default(),
-        },
-    );
+    let run_fleet_refresh = |state: Arc<AppState>, key: String| async move {
+        tokio::task::spawn_blocking(move || {
+            {
+                let mut cache = state.session_chat_option_cache.lock().unwrap();
+                cache.insert(
+                    key,
+                    crate::session_chat_options::SessionChatOptionCacheEntry {
+                        fetched_at: Instant::now() - Duration::from_secs(10),
+                        projected_compacting: None,
+                        projected_fleet: None,
+                        projected_monitor: None,
+                        projected_screen_approval: None,
+                        unpublished_screen_approval: None,
+                        model_grace_started: None,
+                        retired_notice: None,
+                        value: crate::session_chat_options::SessionChatTerminalDetection::default(),
+                    },
+                );
+            }
+            crate::session_chat_fleet_status::refresh_fleet_status_once_for_test(&state);
+        })
+        .await
+        .unwrap();
+    };
 
     // Run fleet status refresh (skips zmx `/proc` + 512-row PTY capture for Native ACP,
     // resolves childPid via `native_host_child` + cached `channel_state`).
-    let state_fleet = state.clone();
-    tokio::task::spawn_blocking(move || {
-        crate::session_chat_fleet_status::refresh_fleet_status_once_for_test(&state_fleet);
-    })
-    .await
-    .unwrap();
+    run_fleet_refresh(state.clone(), observer_key.clone()).await;
 
     let fleet = state
         .session_chat_option_cache
@@ -1012,33 +1026,26 @@ async fn native_acp_fleet_status_reports_subagent_working_waiting_and_question_s
         .write_all(format!("{completed_row}\n").as_bytes())
         .unwrap();
 
-    if let Some(entry) = state
-        .session_chat_option_cache
-        .lock()
-        .unwrap()
-        .get_mut(&observer_key)
-    {
-        entry.value.fleet_observed = false;
+    let mut cleared = false;
+    for _ in 0..5 {
+        run_fleet_refresh(state.clone(), observer_key.clone()).await;
+        let fleet_after = state
+            .session_chat_option_cache
+            .lock()
+            .unwrap()
+            .get(&observer_key)
+            .and_then(|entry| entry.value.fleet.clone());
+        let (_, fleet_detected, _) = read_activity();
+        if fleet_after.as_ref().is_none_or(|f| !f.is_working()) && !fleet_detected {
+            cleared = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    let state_fleet_after = state.clone();
-    tokio::task::spawn_blocking(move || {
-        crate::session_chat_fleet_status::refresh_fleet_status_once_for_test(&state_fleet_after);
-    })
-    .await
-    .unwrap();
-
-    let fleet_after = state
-        .session_chat_option_cache
-        .lock()
-        .unwrap()
-        .get(&observer_key)
-        .and_then(|entry| entry.value.fleet.clone());
     assert!(
-        fleet_after.as_ref().is_none_or(|f| !f.is_working()),
+        cleared,
         "completed Native ACP subagent must clear working fleet state"
     );
-    let (_, fleet_detected, _) = read_activity();
-    assert!(!fleet_detected);
 
     // Verify Native ACP lead status transitions (`working` -> waiting approval -> question open)
     // remain accurate end-to-end.
