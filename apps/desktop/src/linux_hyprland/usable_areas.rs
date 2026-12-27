@@ -121,14 +121,17 @@ pub(crate) fn take_active_window_to(native: u32, frame: Bounds<Pixels>) {
     moved();
 }
 
-/// Moves the window there and keeps it the active one. Hyprland takes the mouse along, so it is put
-/// back in the same request (0.56 and later).
+/// Moves the window there and keeps it the active one, with the mouse left where it is (0.56 and
+/// later).
+///
+/// CDXC:PlatformSupport 2026-12-28 WHY:
+/// Hyprland takes the mouse along to the window it moves. Putting the mouse back afterwards gave the keyboard to the window under it: a Live page that opened on the other screen lost it to the main window, and Escape and typing missed the page. So the mouse must not move at all, which only `cursor.no_warps` does. It is set and put back within one request, which Hyprland runs in one go.
 fn move_to_workspace(address: &str, workspace: i64) {
     let Some(directory) = super::instance_directory() else {
         return;
     };
     let lua = format!(
-        r#"eval local at = hl.get_cursor_pos(); hl.dispatch(hl.dsp.window.move({{ workspace = "{workspace}", follow = true, window = "address:{address}" }})); hl.dispatch(hl.dsp.cursor.move({{ x = at.x, y = at.y }}))"#
+        r#"eval local kept = hl.get_config("cursor.no_warps"); hl.config({{ cursor = {{ no_warps = true }} }}); local moved, problem = pcall(function() hl.dispatch(hl.dsp.window.move({{ workspace = "{workspace}", follow = true, window = "address:{address}" }})) end); hl.config({{ cursor = {{ no_warps = kept }} }}); if not moved then error(problem) end"#
     );
     if !super::send_request(&directory, &lua).is_ok_and(|answer| answer.trim() == "ok") {
         let _ = super::send_request(
