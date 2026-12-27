@@ -10,7 +10,7 @@
 //! strips are: the window only knows what of each is open and where), `lanes` (what happens to whole strips),
 //! `stage` with `driver`, `pointer`, `element`, `bar`, `bar_buttons`, `menu` and `overview` (what is on screen),
 //! `picture` and `bar_picture` (how a chat and its bar are drawn while they move or are small),
-//! `popouts` (the chats and terminals in windows of their own), `project` (whose files and changes its views show), `view_pages` with `code_runtimes` (the web pages of its views, and VS Code's servers), `finishing` (chats that left the strip while a message was on its way), `doorstep` (typing into a chat that is not drawn yet), `inbox` (the Inbox in the strip's place), `keys`, and `control` (tests).
+//! `popouts` (the chats and terminals in windows of their own), `project` (whose files and changes its views show), `view_pages` with `code_runtimes` (the web pages of its views, and VS Code's servers), `finishing` (chats that left the strip and are kept out of sight), `doorstep` (typing into a chat that is not drawn yet), `inbox` (the Inbox in the strip's place), `keys`, and `control` (tests).
 //!
 //! CDXC:Islands 2026-12-23 DECISION:
 //! The user calls today's window "Ghostex Classic" and this one "Ghostex Flow", so that is what people read: Classic and Flow on the rail's buttons (Flow (beta) until 2026-12-27), Ghostex Flow in Settings, the guide and `TERMS.md`. In code it stays Islands (`islandsEnabled` is saved in people's settings); an island is one panel of it.

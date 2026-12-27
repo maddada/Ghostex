@@ -139,7 +139,7 @@ fn agent_busy(message: impl Into<String>) -> DomainStateError {
 /// footer the reader does not parse, no stored status line), or whose terminal it could not reach,
 /// answered `agentBusy`. Those states do not clear by waiting, and a busy pick never fails, so it
 /// held every later message for good. They have their own codes, which the queue gives up on after
-/// a while (session_chat_model_selection.rs `UNAPPLIABLE_LIMIT_MS`); `agentBusy` is kept for a
+/// a while (session_chat_model_selection_alert.rs `STUCK_AFTER_MS`); `agentBusy` is kept for a
 /// dialog or a running turn.
 pub(crate) const STATE_UNREADABLE_CODE: &str = "agentStateUnreadable";
 pub(crate) const TERMINAL_UNREACHABLE_CODE: &str = "terminalUnreachable";
@@ -183,7 +183,7 @@ pub(crate) fn unsupported_selection(message: impl Into<String>) -> DomainStateEr
 }
 
 /// What a pick fails with while the agent's input box is not drawn at all; the queue gives up on
-/// it after a while (session_chat_model_selection.rs `MISSING_INPUT_BOX_LIMIT_MS`).
+/// it after a while (session_chat_model_selection_alert.rs `STUCK_AFTER_MS`).
 pub(crate) const INPUT_BOX_MISSING_CODE: &str = "composerNotReady";
 
 /// The refusal for a screen without a usable input box: `composerNotReady` when nothing of the
@@ -670,19 +670,26 @@ fn claude_switch_confirmation(
 }
 
 /// Claude's refusal of the typed `/{field} {value}`, the reply under its last echo ("Model
-/// 'claude-opus' not found"), when that reply is one.
-fn claude_option_refused(screen: &str, field: &str, value: &str) -> Option<String> {
+/// 'claude-opus' not found", or a permanent refusal like "API error: 429 Usage credits are
+/// required for this model · model not changed"). Returns `(is_not_found, reply)`.
+fn claude_option_refused(screen: &str, field: &str, value: &str) -> Option<(bool, String)> {
     let lines = screen_lines(screen);
     let command = format!("❯ /{field} {value}");
     let command_index = lines.iter().rposition(|line| line == &command)?;
-    let reply = lines[command_index + 1..]
+    let raw_reply = lines[command_index + 1..]
         .iter()
         .find(|line| !line.is_empty())?;
-    let reply = reply.strip_prefix('⎿').unwrap_or(reply).trim();
-    reply
-        .to_ascii_lowercase()
-        .contains("not found")
-        .then(|| reply.to_string())
+    let has_reply_marker = raw_reply.starts_with('⎿');
+    let reply = raw_reply.strip_prefix('⎿').unwrap_or(raw_reply).trim();
+    if field == "model" && reply.to_ascii_lowercase().contains("not found") {
+        return Some((true, reply.to_string()));
+    }
+    if has_reply_marker
+        && crate::session_chat_model_selection_errors::is_permanent_error_message(reply)
+    {
+        return Some((false, reply.to_string()));
+    }
+    None
 }
 
 fn claude_option_applied(screen: &str, field: &str, value: &str) -> bool {
@@ -1226,9 +1233,17 @@ impl PickerDriver<'_> {
         // CDXC:SessionChat 2026-11-13 WHY: a name Claude does not know was retyped until the
         // retries ran out ("Model 'claude-opus' not found" nine times in G7zwb), because only a
         // confirmation ended the wait. Claude's refusal ends it now, with its own words.
-        let answer = answer.map_err(|refusal| DomainStateError {
-            code: MODEL_NOT_FOUND_CODE,
-            message: format!("Claude Code answered \u{201c}{refusal}\u{201d}."),
+        let answer = answer.map_err(|(is_not_found, refusal)| {
+            if is_not_found {
+                DomainStateError {
+                    code: MODEL_NOT_FOUND_CODE,
+                    message: format!("Claude Code answered \u{201c}{refusal}\u{201d}."),
+                }
+            } else {
+                unsupported_selection(crate::session_chat_model_selection_errors::plain_reason(
+                    &refusal,
+                ))
+            }
         })?;
         if let Some(answer) = answer {
             self.write(&answer).await?;

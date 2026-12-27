@@ -12,7 +12,7 @@ use crate::app::session_chat_prewarm::NATIVE_CHAT_WARM_VIEWS_TOTAL;
 const NATIVE_CHAT_POOL_PASS_INTERVAL: Duration = Duration::from_secs(3);
 /// A view pauses its subscription and trims view-only caches after being off screen this long,
 /// so flipping between a few sessions keeps them all live.
-const NATIVE_CHAT_PAUSE_AFTER_HIDDEN: Duration = Duration::from_secs(20);
+pub(crate) const NATIVE_CHAT_PAUSE_AFTER_HIDDEN: Duration = Duration::from_secs(20);
 /// Transcript row threshold above which an idle hidden view is evicted early so `ChatStore::prune`
 /// can reclaim the oversize `ChatCore` (`MAX_RETAINED_MESSAGES` in `gx_chat/store.rs`).
 const NATIVE_CHAT_OVERSIZE_ITEMS: usize = 1_200;
@@ -21,6 +21,22 @@ const NATIVE_CHAT_EVICT_OVERSIZE_AFTER_HIDDEN: Duration = Duration::from_secs(60
 /// Hidden duration after which any evictable idle view is dropped cleanly so `ChatStore::prune`
 /// can reclaim detached chats (`IDLE_RETENTION` in `gx_chat/store.rs`).
 const NATIVE_CHAT_EVICT_IDLE_AFTER_HIDDEN: Duration = Duration::from_secs(5 * 60);
+
+/// How long an idle view is kept once it is off screen.
+pub(crate) fn hidden_chat_stays_for(view: &NativeChatView) -> Duration {
+    match chat_is_oversize(view) {
+        true => NATIVE_CHAT_EVICT_OVERSIZE_AFTER_HIDDEN,
+        false => NATIVE_CHAT_EVICT_IDLE_AFTER_HIDDEN,
+    }
+}
+
+fn chat_is_oversize(view: &NativeChatView) -> bool {
+    view.items.len() > NATIVE_CHAT_OVERSIZE_ITEMS
+        || view
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.is_oversized())
+}
 
 struct HiddenChatView {
     last_render: Option<Instant>,
@@ -248,12 +264,7 @@ impl GhostexGpuiApp {
         let evictable = view.draft.trim().is_empty()
             && state.pending_native_requests == 0
             && !view.has_work_on_its_way();
-        let oversize = view.items.len() > NATIVE_CHAT_OVERSIZE_ITEMS
-            || view
-                .runtime
-                .as_ref()
-                .is_some_and(|runtime| runtime.is_oversized());
-        (view.last_render, evictable, oversize)
+        (view.last_render, evictable, chat_is_oversize(view))
     }
 
     /// Stops a hidden view's document and releases view-only caches: the chat stays retained and

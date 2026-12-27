@@ -670,6 +670,20 @@ async fn send_message_attempt(
         }
         return queued;
     }
+    // The chat sleeps while its account's sign-in is judged, and a Claude started now would hold that
+    // up (accounts/long_token/night_cover.rs).
+    if crate::accounts::long_token::night_cover::checks_chat(&target.project_id, &target.session_id)
+    {
+        return crate::session_chat_send_wake::queue_startup_send_with_reason(
+            state,
+            endpoint_path,
+            request_id,
+            &params,
+            &target,
+            &text,
+            Some("accountRecovery"),
+        );
+    }
     let waits_for_account =
         !interrupt && crate::accounts::limit_hold::hold_sent(state, &target.session, &text).await;
     // A message never reaches the agent ahead of the model change the user picked before it
@@ -700,7 +714,7 @@ async fn send_message_attempt(
             // (CDXC:SessionChat 2026-12-15 in session_chat_model_selection_alert.rs). An
             // options/mode-only failure has no red dot to keep, so it is cleared.
             if pending.state == "failed" {
-                if pending.model.is_empty() {
+                if pending.model.is_empty() && pending.effort.is_empty() {
                     crate::session_chat_model_selection::clear_failed_selection(
                         state,
                         &target.project_id,
@@ -838,6 +852,34 @@ async fn send_message_attempt(
                 &target,
                 &text,
                 Some(crate::accounts::limit_hold::QUEUED_REASON),
+            );
+        }
+        // Keep FIFO order when earlier sent messages are still draining from the queue (for
+        // example, right after a pending model change failed and released waiting messages).
+        let has_waiting_startup_send = crate::storage::open_gxserver_database(&state.paths)
+            .ok()
+            .is_some_and(|db| {
+                crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+                    &db,
+                    &target.project_id,
+                    &target.session_id,
+                )
+                .queue
+                .iter()
+                .any(|prompt| {
+                    prompt.startup_send
+                        && !prompt.paused
+                        && matches!(prompt.state.as_str(), "queued" | "sending")
+                })
+            });
+        if has_waiting_startup_send {
+            return crate::session_chat_send_wake::queue_startup_send(
+                state,
+                endpoint_path,
+                request_id,
+                &params,
+                &target,
+                &text,
             );
         }
     }

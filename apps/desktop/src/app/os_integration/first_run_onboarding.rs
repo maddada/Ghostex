@@ -578,16 +578,8 @@ impl GhostexGpuiApp {
     /// "Add another computer after setup", which opens Settings > Devices on its Add a computer
     /// dialog. It waits the same way; with both on, Connect a Device opens first and Add a computer
     /// follows when that window closes.
-    pub(crate) fn queue_after_setup_devices(
-        &mut self,
-        after: crate::app::window::onboarding::AfterSetup,
-    ) {
-        // Onboarding v2 has no Add another computer switch; one an older setup saved still opens.
-        if after.pair_phone {
-            set_connect_device_after_first_reply(true);
-        }
-    }
-
+    /// Setup has had no phone or computer switch since 2026-12-27; one an older setup saved still opens.
+    ///
     /// Called with the sessions that just went into attention: the first time one does after setup
     /// queued the phone or another computer, Connect a Device (or Add a computer) opens.
     pub(crate) fn open_queued_connect_device_after_reply(
@@ -658,6 +650,8 @@ impl GhostexGpuiApp {
     fn first_setup_decided(&mut self, cx: &mut gpui::Context<Self>) {
         FIRST_SETUP_DECIDED.store(true, std::sync::atomic::Ordering::Relaxed);
         self.islands_put_message_box(cx);
+        // What waits for this looks again (`maybe_open_flow_hello`).
+        cx.notify();
     }
 
     /// The first setup is open, or this launch may still open it.
@@ -725,6 +719,9 @@ impl GhostexGpuiApp {
             return true;
         }
         self.maybe_run_onboarding_wrap_up(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
         if CONNECT_DEVICE_HELD.load(std::sync::atomic::Ordering::Relaxed) {
             self.open_queued_connect_device_after_reply(1, cx);
             if self.has_open_app_modal() {

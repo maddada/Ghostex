@@ -99,6 +99,7 @@ pub(crate) fn collect_heartbeat_snapshot(
         remote_machine_count: settings.remote_machine_count,
         days_since_install: crate::telemetry::heartbeat::days_since_install(install_created_at),
         coordinators: crate::coordinators::coordinator_daily_facts(&db, &repository),
+        achievements_earned: crate::achievements::earned_ids(&db),
     })
 }
 

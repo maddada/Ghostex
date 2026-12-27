@@ -134,6 +134,7 @@ pub(super) struct PillsStripCells {
     /// which way, and a counter naming its animation.
     shown: Cell<bool>,
     change: Cell<Option<(Option<Instant>, bool, u64)>>,
+    changes: Cell<u64>,
     /// The change whose end already has a redraw booked.
     settle_booked: Cell<Option<u64>>,
 }
@@ -883,12 +884,15 @@ impl NativeChatView {
         let s = p.scale;
         let shown = self.pills_strip_shown();
         let cells = &self.pills_strip;
+        // CDXC:SessionChat 2026-12-27 WHY: a chat's first draw has no rows and mostly no pills yet, so the strip slid open right after the text came and pushed it up 36px, each time a chat was opened (user: "it's like shifting the session transcript down a bit then up every time"). What a chat opens with is there at once; only a strip that comes or goes later eases.
+        let chat_opens = !self.composer_overlay_active
+            && (self.list.item_count() > 0
+                || self.transcript_loading_stage(&self.snapshot).is_some());
         if cells.shown.replace(shown) != shown {
-            let generation = cells
-                .change
-                .get()
-                .map_or(0, |(_, _, generation)| generation + 1);
-            cells.change.set(Some((None, shown, generation)));
+            let generation = cells.changes.get() + 1;
+            cells.changes.set(generation);
+            let eases = (None, shown, generation);
+            cells.change.set((!chat_opens).then_some(eases));
         }
         let duration = Duration::from_millis(super::composer_animation::METRICS.duration_ms as u64);
         let reduced = crate::app::helpers::gpui_macos_reduce_motion_enabled();

@@ -117,11 +117,11 @@ pub(crate) fn notice_wait(project: &str, session: &str) -> Option<Value> {
     let wait = waits.get(&key(project, session))?;
     // Everything but the bell row's bookkeeping: `model`, `accountLimit`, `blocked` and
     // `alternative` joined the first three on 2026-11-13 (model_fallback.rs); a client that
-    // predates them reads the first three as before.
+    // predates them reads the first three as before. `since` joined on 2026-12-27: it is what a
+    // coordinator's dismissed card knows the same limit by (coordinators/dismissed_cards.rs).
     let mut facts = wait.clone();
     if let Some(fields) = facts.as_object_mut() {
         fields.remove("notificationId");
-        fields.remove("since");
         fields.remove("poolKey");
     }
     Some(facts)

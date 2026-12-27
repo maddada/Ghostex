@@ -362,7 +362,11 @@ impl GhostexGpuiApp {
                 .iter()
                 .any(|(_, rows)| rows.iter().any(|row| row.sidebar_session_id == session_id));
             drop(groups);
-            return exists && self.gx_store_focus_activated_session(session_id, cx);
+            let shown = exists && self.gx_store_focus_activated_session(session_id, cx);
+            if shown {
+                self.show_session_row_in_sidebar(session_id, cx);
+            }
+            return shown;
         }
         let Some(group_id) = entry.group_id.as_deref() else {
             return false;

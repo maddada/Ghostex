@@ -29,6 +29,7 @@ fn ask(
             coordinator_session_id: session.to_string(),
             thread_title: "Thread".to_string(),
             global_ref: String::new(),
+            dismissed_at_ms: None,
         }),
         label: label.to_string(),
         reason: "The example CLI needs it to deploy.".to_string(),
