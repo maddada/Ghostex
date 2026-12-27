@@ -5,12 +5,18 @@ use super::ffi::*;
 use crate::hub::{Hub, Out};
 use bytes::Bytes;
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::AnyThread;
 #[allow(deprecated)]
 use objc2_app_kit::{
-    NSBitmapImageFileType, NSBitmapImageRep, NSCursor, NSPasteboard, NSPasteboardTypePNG,
-    NSPasteboardTypeString, NSPasteboardTypeTIFF,
+    NSAttributedStringAppKitDocumentFormats, NSAttributedStringDocumentFormats,
+    NSBitmapImageFileType, NSBitmapImageRep, NSCursor, NSDocumentTypeDocumentAttribute,
+    NSHTMLTextDocumentType, NSPasteboard, NSPasteboardTypeHTML, NSPasteboardTypePNG,
+    NSPasteboardTypeRTF, NSPasteboardTypeString, NSPasteboardTypeTIFF,
 };
-use objc2_foundation::{NSData, NSDictionary, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSAttributedString, NSData, NSDictionary, NSRange, NSRect, NSSize, NSString,
+};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +24,11 @@ use std::time::Duration;
 /// Clipboard contents exchanged with clients.
 pub enum ClipContent {
     Text(String),
+    /// Ghostex: text with its formatting, as HTML.
+    Rich {
+        text: String,
+        html: String,
+    },
     /// PNG bytes.
     Image(Vec<u8>),
 }
@@ -27,14 +38,10 @@ pub struct ClipboardMode {
     pub to_client: bool,
 }
 
-/// Largest image moved through the clipboard.
-const MAX_IMAGE: usize = 15 << 20;
-
 #[derive(Default)]
 struct ClipState {
     /// Pasteboard change count after our own last write (not echoed back to clients).
     own_change: isize,
-    last_image: Option<u64>,
 }
 
 /// Sets the Mac's clipboard; returns once it holds the new contents, so a paste
@@ -57,10 +64,16 @@ impl ClipboardHandle {
         match content {
             ClipContent::Text(t) => {
                 unsafe { pb.setString_forType(&NSString::from_str(&t), NSPasteboardTypeString) };
-                *self.hub.last_clipboard.lock() = Some(t);
+            }
+            ClipContent::Rich { text, html } => {
+                unsafe {
+                    pb.setString_forType(&NSString::from_str(&text), NSPasteboardTypeString);
+                    // Without this a Mac app takes the bytes for Latin-1.
+                    let html = format!("<meta charset=\"utf-8\">{html}");
+                    pb.setString_forType(&NSString::from_str(&html), NSPasteboardTypeHTML);
+                }
             }
             ClipContent::Image(png) => {
-                st.last_image = Some(hash(&png));
                 let data = NSData::with_bytes(&png);
                 unsafe { pb.setData_forType(Some(&data), NSPasteboardTypePNG) };
                 // Many Mac apps only read TIFF images from the pasteboard.
@@ -72,6 +85,7 @@ impl ClipboardHandle {
             }
         }
         st.own_change = pb.changeCount();
+        self.hub.viewer_copied();
     }
 }
 
@@ -115,6 +129,42 @@ pub fn cursor_readable() -> bool {
     NSCursor::currentSystemCursor().is_some()
 }
 
+/// Ghostex: a password manager asked other programs to leave its copy alone (nspasteboard.org).
+fn hidden(pb: &NSPasteboard) -> bool {
+    pb.types().is_some_and(|types| {
+        types.iter().any(|kind| {
+            matches!(
+                kind.to_string().as_str(),
+                "org.nspasteboard.ConcealedType"
+                    | "org.nspasteboard.TransientType"
+                    | "com.agilebits.onepassword"
+            )
+        })
+    })
+}
+
+/// Ghostex: the copied text's formatting as HTML. TextEdit, Pages and other Mac apps offer only
+/// RTF, which no other system's apps take.
+fn formatted(pb: &NSPasteboard) -> Option<String> {
+    if let Some(html) = pb.stringForType(unsafe { NSPasteboardTypeHTML }) {
+        return Some(html.to_string());
+    }
+    let rtf = pb.dataForType(unsafe { NSPasteboardTypeRTF })?;
+    unsafe {
+        let text = NSAttributedString::initWithRTF_documentAttributes(
+            NSAttributedString::alloc(),
+            &rtf,
+            None,
+        )?;
+        let kind: &AnyObject = NSHTMLTextDocumentType.as_ref();
+        let wanted = NSDictionary::from_slices(&[NSDocumentTypeDocumentAttribute], &[kind]);
+        let html = text
+            .dataFromRange_documentAttributes_error(NSRange::new(0, text.length()), &wanted)
+            .ok()?;
+        String::from_utf8(html.to_vec()).ok()
+    }
+}
+
 fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
     let pb = NSPasteboard::generalPasteboard();
     let mut seen = pb.changeCount();
@@ -129,20 +179,19 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
             continue;
         }
         objc2::rc::autoreleasepool(|_| unsafe {
+            if hidden(&pb) {
+                return;
+            }
             if let Some(s) = pb.stringForType(NSPasteboardTypeString) {
                 let text = s.to_string();
                 if text.is_empty() {
                     return;
                 }
-                {
-                    let mut last = hub.last_clipboard.lock();
-                    if last.as_deref() == Some(text.as_str()) {
-                        return;
-                    }
-                    *last = Some(text.clone());
+                let html = formatted(&pb);
+                // Something else was copied meanwhile, a password maybe: the next look takes it.
+                if pb.changeCount() == n {
+                    hub.send_copied_text(&text, html.as_deref());
                 }
-                let msg = serde_json::json!({"t": "clip", "d": text}).to_string();
-                hub.broadcast(|| Out::Text(msg.clone()));
                 return;
             }
             let png = pb.dataForType(NSPasteboardTypePNG).or_else(|| {
@@ -156,22 +205,9 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
                 return;
             };
             let data = png.to_vec();
-            if data.is_empty() || data.len() > MAX_IMAGE {
-                return;
+            if pb.changeCount() == n {
+                hub.send_copied_picture(&data);
             }
-            let h = hash(&data);
-            {
-                let mut st = state.lock();
-                if st.last_image == Some(h) {
-                    return;
-                }
-                st.last_image = Some(h);
-            }
-            let mut msg = Vec::with_capacity(data.len() + 1);
-            msg.push(0x04);
-            msg.extend_from_slice(&data);
-            let b = Bytes::from(msg);
-            hub.broadcast(|| Out::Bin(b.clone()));
         });
     }
 }

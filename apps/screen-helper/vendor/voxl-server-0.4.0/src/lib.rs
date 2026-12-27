@@ -430,7 +430,8 @@ async fn serve(a: HashMap<String, String>) {
         .unwrap_or("true");
     let clip_mode = desktop::ClipboardMode {
         to_server: matches!(clip, "true" | "in"),
-        to_client: matches!(clip, "true" | "out"),
+        // Ghostex: someone who may only watch gets nothing that was copied here.
+        to_client: matches!(clip, "true" | "out") && !truthy(a.get("read-only"), false),
     };
     let audio_on = truthy(a.get("audio-enabled"), true);
     // Single-window scope-locked sessions omit desktop audio so audio from other apps cannot leak.
