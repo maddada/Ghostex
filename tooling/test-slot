@@ -11,7 +11,8 @@
   test-slot release <name>
   test-slot status                                      who has a turn, who waits and for what
   test-slot idle [--tell]                               test servers, web previews and emulators nobody used for two hours.
-                                                        --tell asks the thread of each, once, to stop it
+                                                        --tell asks the thread of each, once, to stop it (so does a
+                                                        test-slot that has waited for a minute)
 
 Something new starts only while the group's own memory (caches left out) plus what it will need stays under the group's
 MemoryHigh, and 8 GB of the computer stay free. One Android emulator and one Windows VM at a time.
@@ -209,7 +210,9 @@ def take(kind, pid, first=False):
                         return True
                 write("waiting", os.getpid(), kind, **me, why=why, since=began)
                 if time.time() - said > 60:
-                    if said: ask_idle(session, held)
+                    if said:
+                        ask_idle(session, held)
+                        if session: tell_unused()
                     said = time.time()
                     print(f"test-slot: waiting to start this {kind}: {why}. Running now:", *map(line, held), sep="\n  ", file=sys.stderr, flush=True)
                 time.sleep(1.5)
@@ -299,20 +302,23 @@ def unused(hours=2):
 
 
 def idle(tell):
+    for e in unused(): print(f"  {round((time.time() - e['used']) / 3600)} h unused  {e['memory']:.1f} GB  pid {e['pid']}  {e['session'] or 'no session':20} {e['what']}  {e['folder']}")
+    if tell: tell_unused()
+
+
+def tell_unused():
+    """Asks the thread of each, once, to stop it. Runs in a thread's shell: whoever waits for a turn sends it."""
     threads = {}
-    for e in unused():
-        print(f"  {round((time.time() - e['used']) / 3600)} h unused  {e['memory']:.1f} GB  pid {e['pid']}  {e['session'] or 'no session':20} {e['what']}  {e['folder']}")
-        threads.setdefault(e["session"], []).append(e)
-    if not tell: return
+    for e in unused(): threads.setdefault(e["session"], []).append(e)
     for session, found in threads.items():
         new = [e for e in found if not os.path.exists(f"{FOLDER}/told-{e['pid']}-{e['start']}")]
         if not session or not new: continue
+        for e in new: open(f"{FOLDER}/told-{e['pid']}-{e['start']}", "w").close()       # first: several may wait, and a thread that is gone is not asked again
         text = ("Nobody has used this for two hours, and memory on this PC is short. Please stop what you no longer need (only your own, by pid or with `cargo xtask test-server remove <name>`):\n\n"
                 + "\n".join(f"- {e['what']}, pid {e['pid']}, in {e['folder']}" for e in new) + "\n\nIf you still need it, keep it. No answer needed.")
-        r = subprocess.run(["ghostex", "agents", "send", session.replace("-", ":"), text, "--queue"], capture_output=True, text=True)
-        print(f"{session}: {'told' if r.returncode == 0 else 'not told: ' + (r.stderr or r.stdout).strip()[:200]}")
-        if r.returncode == 0:
-            for e in new: open(f"{FOLDER}/told-{e['pid']}-{e['start']}", "w").close()
+        try: r = subprocess.run(["ghostex", "agents", "send", session.replace("-", ":"), text, "--queue"], capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired): continue
+        print(f"{session}: {'told' if r.returncode == 0 else 'not told: ' + (r.stderr or r.stdout).strip()[:200]}", file=sys.stderr)
 
 
 def main():
