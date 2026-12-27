@@ -1408,9 +1408,8 @@ pub fn dispatch_zmx_session_interaction_endpoint(
             // Asked to pick a terminal for a command. A server that answers it also knows
             // `atPromptOnly` of `/api/sendSessionText`; an older one would type without looking.
             if params.get("withPrompt").and_then(Value::as_bool) == Some(true) {
-                if let Some(at_prompt) = super::zmx_session_is_at_prompt(&zmx_name) {
-                    output.insert("atPrompt".to_string(), Value::Bool(at_prompt));
-                }
+                let at_prompt = super::zmx_session_is_at_prompt(&zmx_name);
+                output.insert("atPrompt".to_string(), Value::Bool(at_prompt));
             }
             let (text, suggestion) = super::read_text_suggestion::mark_claude_input_suggestion(
                 agent.as_deref(),

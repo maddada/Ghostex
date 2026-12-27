@@ -7,6 +7,8 @@
 - **Live pages remember how you left them.** Maximize one and the next opens maximized. Center it and the next opens centered over Ghostex, now a little wider. Drag or resize a page and that is what the next one takes.
 - **Esc closes Catch up after you click in its Live page.** It did nothing until you clicked beside the page. While you type in the page, the first Esc only leaves the text box.
 - **Gx Air opens the chat you were in.** Coming from Ghostex Flow, it opened the chat Classic had last.
+- **Run in terminal gives your command a clean line.** Text you had half typed in the terminal no longer gets mixed into the command. It stays above it to read. Paste in terminal and your Actions do the same.
+- **A command never lands in a running program.** When vim, an agent or anything else runs in the terminal, the command opens a new one. Now also with fish, and with PowerShell on Windows.
 
 ## 14.3.0 - 2026-12-27
 

@@ -17,6 +17,7 @@
 
 use gpui::Window;
 
+use super::super::session_chat::free_prompt::{TypedAtPrompt, type_at_free_prompt};
 use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::project::project_settings::*;
@@ -28,11 +29,21 @@ use crate::app::helpers::titlebar::titlebar_actions::*;
 use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::model::agents_terminal_startup::startup_types::*;
 use crate::app::model::command_pane_action_run::*;
+use crate::app::model::command_pane_ids::*;
 use crate::app::model::focus_and_keyboard::*;
 use crate::app::model::launch_payload::*;
 use crate::app::model::sidebar_bridge_messages::*;
 use crate::app::model::terminal_mount_slots::*;
 use crate::app::model::titlebar_mode::*;
+
+/// Which tab an Action runs in.
+enum ActionTab {
+    /// Its own idle one, or a new one.
+    Choose,
+    /// Its own idle one, where the run with this id was typed at the prompt already.
+    Typed(CommandSessionId, String),
+    New,
+}
 
 impl GhostexGpuiApp {
     pub(crate) fn open_gpui_titlebar_action_links(
@@ -229,6 +240,9 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    /// Runs an Action in the Commands panel. Its idle tab is asked first whether its shell waits at
+    /// an empty prompt: text left there would join the command, and a program the user started
+    /// there would get it as input, so then the Action gets a new tab.
     pub(crate) fn open_gpui_command_action_terminal(
         &mut self,
         command_id: String,
@@ -236,6 +250,82 @@ impl GhostexGpuiApp {
         command: String,
         play_completion_sound: bool,
         close_terminal_on_exit: bool,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let idle = self
+            .command_pane
+            .find_reusable_action_session(&command_id, &title)
+            .filter(|(kind, ..)| matches!(kind, CommandPaneActionSessionSelectionKind::Reused))
+            .and_then(|(_, _, session_id)| {
+                let key = self.command_gxserver_session_key_for_command_tab(session_id)?;
+                let run_id = create_gpui_command_action_run_id();
+                let status_file = gpui_command_action_status_file_path(session_id);
+                let run = gpui_command_action_execution_text_for_current_backend(
+                    &command,
+                    &run_id,
+                    &status_file,
+                );
+                let text = gpui_command_action_startup_text(&run, &status_file)?;
+                Some((session_id, key, run_id, text))
+            });
+        let Some((session_id, key, run_id, text)) = idle else {
+            self.start_gpui_command_action_terminal(
+                command_id,
+                title,
+                command,
+                play_completion_sound,
+                close_terminal_on_exit,
+                ActionTab::Choose,
+                window,
+                cx,
+            );
+            return;
+        };
+        // Before the answer, so that a second click does not start a second run.
+        self.begin_titlebar_quick_action_button_cooldown(cx);
+        let epoch = self.command_pane_project_epoch;
+        cx.spawn_in(window, async move |this, cx| {
+            let typed = type_at_free_prompt(None, &key.project_id, &key.session_id, text).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.typed_at_prompt_notice(&typed, cx);
+                // The panel may show another project by now, whose Action this is not.
+                if this.command_pane_project_epoch != epoch {
+                    return;
+                }
+                let tab = match typed {
+                    TypedAtPrompt::Typed | TypedAtPrompt::MayHaveArrived => {
+                        ActionTab::Typed(session_id, run_id)
+                    }
+                    TypedAtPrompt::Busy => ActionTab::New,
+                    // Its shell does not run, so it starts anew with the command.
+                    TypedAtPrompt::Unknown => ActionTab::Choose,
+                    TypedAtPrompt::TurnedDown(_) => return,
+                };
+                this.start_gpui_command_action_terminal(
+                    command_id,
+                    title,
+                    command,
+                    play_completion_sound,
+                    close_terminal_on_exit,
+                    tab,
+                    window,
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_gpui_command_action_terminal(
+        &mut self,
+        command_id: String,
+        title: String,
+        command: String,
+        play_completion_sound: bool,
+        close_terminal_on_exit: bool,
+        tab: ActionTab,
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -265,9 +355,29 @@ impl GhostexGpuiApp {
         Default terminal Action execution is mutually exclusive like native: mounted idle reuse writes the staged wrapper to the exact current command surface and submits Return without enqueueing startup data, while created or unmounted Action tabs receive an exact-slot launch payload for first mount. Do not use a launch payload as fallback for a mounted reused shell.
         */
         self.prepare_hidden_command_pane_open_height_from_shared_settings(window);
-        let mut selection = self
-            .command_pane
-            .select_or_create_action_session(command_id.clone(), title.clone());
+        let mut typed_run = None;
+        let mut selection = match tab {
+            ActionTab::Choose => self
+                .command_pane
+                .select_or_create_action_session(command_id.clone(), title.clone()),
+            ActionTab::New => self
+                .command_pane
+                .create_action_session(command_id.clone(), title.clone()),
+            ActionTab::Typed(session_id, run_id) => {
+                let tabs = self.command_pane.flat_tab_ids();
+                let Some((group_id, _)) = tabs.into_iter().find(|(_, id)| *id == session_id) else {
+                    return;
+                };
+                typed_run = Some(run_id);
+                self.command_pane.reuse_action_session(
+                    CommandPaneActionSessionSelectionKind::Reused,
+                    group_id,
+                    session_id,
+                    command_id.clone(),
+                    title.clone(),
+                )
+            }
+        };
         if matches!(
             selection.kind,
             CommandPaneActionSessionSelectionKind::ReusedActive
@@ -322,7 +432,8 @@ impl GhostexGpuiApp {
             group_id,
             session_id,
         };
-        let run_id = create_gpui_command_action_run_id();
+        let already_typed = typed_run.is_some();
+        let run_id = typed_run.unwrap_or_else(create_gpui_command_action_run_id);
         let action_scope = self.gpui_action_scope_for_command(&command_id);
         if let Some(session) = self.command_pane.session_mut(session_id) {
             session.action_scope = action_scope;
@@ -338,7 +449,7 @@ impl GhostexGpuiApp {
             CommandPaneActionSessionSelectionKind::Reused
         ) && slot_was_rendered_before_reveal
             && self.gpui_command_action_mounted_reuse_surface_available(slot_id);
-        let startup_text = if mounted_reuse_surface_available {
+        let startup_text = if already_typed || mounted_reuse_surface_available {
             None
         } else {
             let Some(text) = gpui_command_action_startup_text(&execution_text, &status_file_path)
@@ -373,18 +484,22 @@ impl GhostexGpuiApp {
             GpuiSidebarCommandRunState::Running,
         );
         self.refresh_sidebar_command_pane_sessions_if_changed(cx);
-        let wrote_to_mounted_reuse = mounted_reuse_surface_available
+        let wrote_to_mounted_reuse = !already_typed
+            && mounted_reuse_surface_available
             && self.send_gpui_command_action_script_to_mounted_terminal(
                 slot_id,
                 &execution_text,
                 &status_file_path,
                 cx,
             );
-        if gpui_command_action_should_insert_launch_payload(
-            selection.kind,
-            mounted_reuse_surface_available,
-            wrote_to_mounted_reuse,
-        ) {
+        let has_view = self.command_gpui_engine_terminals.contains_key(&session_id);
+        if !(already_typed && has_view)
+            && gpui_command_action_should_insert_launch_payload(
+                selection.kind,
+                mounted_reuse_surface_available,
+                wrote_to_mounted_reuse,
+            )
+        {
             let action_title = self
                 .command_pane
                 .session(session_id)

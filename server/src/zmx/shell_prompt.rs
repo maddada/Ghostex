@@ -2,81 +2,77 @@
 //! answer guards typing into a terminal that may be busy, so whatever can't be read or is unclear
 //! counts as busy.
 
-#[cfg(unix)]
 use std::collections::HashMap;
-#[cfg(unix)]
 use std::sync::{LazyLock, Mutex};
-#[cfg(unix)]
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use super::shell_prompt_windows::clear_prompt;
 
 /// `/api/sendSessionText` with `atPromptOnly` found the terminal busy. It promises that nothing was
 /// typed (text left at the prompt may be gone), so the caller may type the command elsewhere; after any other error it may have run.
 pub(crate) const TERMINAL_BUSY_CODE: &str = "terminalBusy";
 
 /// A command typed a moment ago may not have started yet, and would get the next one as its input.
-#[cfg(unix)]
 const SETTLES: Duration = Duration::from_secs(2);
 /// Whoever asked may have run it another way by then.
-#[cfg(unix)]
 const TOO_LATE: Duration = Duration::from_secs(10);
 
 /// How long the shell may take to show its prompt again after the interrupt.
+pub(super) const PROMPT_RETURNS: Duration = Duration::from_secs(3);
+pub(super) const PROMPT_POLL: Duration = Duration::from_millis(60);
+/// How many looks in a row must find fish at its prompt after a key or the interrupt.
 #[cfg(unix)]
-const PROMPT_RETURNS: Duration = Duration::from_secs(3);
+const FISH_LOOKS: u32 = 4;
+/// Alt+#: fish makes what is typed a comment and enters it.
 #[cfg(unix)]
-const PROMPT_POLL: Duration = Duration::from_millis(60);
+const FISH_COMMENT_LINE: &str = "\u{1b}#";
 
 /// CDXC:Terminal 2026-12-25 WHY:
-/// Run in terminal types into a terminal that is already open. Going by the processes in front was not enough: macOS tells nothing about those of root, so `sudo` waiting for a password looked like an empty prompt and would have taken the command as the password, and in `curl … | sh` the program in front is only called `sh`. So the session's own shell must hold the terminal alone, and its line editor must be reading: zsh and bash turn off line mode, echo and the literal-next key while it does, and none of `read`, `read -s` and `read -n1` turns off all three. Any other shell counts as busy, as does one started inside the first. What this can't tell from a prompt is the line editor itself waiting for something else in the user's own shell: a question asked with it (`vared`, bash's `read -e`, zsh's `select`), which is cancelled, or an unfinished command (an open quote, a `for` loop), which is dropped like any other text at the prompt (`clear_prompt`).
+/// Run in terminal types into a terminal that is already open. Going by the processes in front was not enough: macOS tells nothing about those of root, so `sudo` waiting for a password looked like an empty prompt and would have taken the command as the password, and in `curl … | sh` the program in front is only called `sh`. So the session's own shell must hold the terminal alone, and its line editor must be reading: zsh and bash turn off line mode, echo and the literal-next key while it does, and none of `read`, `read -s` and `read -n1` turns off all three. fish turns off the suspend key instead (3.7 to 4.9), also for its own `read`. Any other shell counts as busy, as does one started inside the first. What this can't tell from a prompt is the line editor itself waiting for something else in the user's own shell: a question asked with it (`vared`, bash's `read -e`, zsh's `select`, fish's `read`), which is cancelled, or an unfinished command (an open quote, a `for` loop), which is dropped like any other text at the prompt (`clear_prompt`).
 ///
-/// `Some(false)` when busy, `None` where a terminal has no such state to read (Windows).
-pub(crate) fn zmx_session_is_at_prompt(zmx_name: &str) -> Option<bool> {
-    #[cfg(unix)]
-    {
-        let shell = shell_in_front(zmx_name);
-        Some(shell.is_some_and(|shell| line_editor_waits(&shell.terminal)))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = zmx_name;
-        None
-    }
+/// SEE-ALSO: shell_prompt_windows.rs, the same for PowerShell.
+#[cfg(unix)]
+pub(crate) fn zmx_session_is_at_prompt(zmx_name: &str) -> bool {
+    shell_in_front(zmx_name).is_some_and(|shell| shell.waits())
 }
+#[cfg(windows)]
+pub(crate) use super::shell_prompt_windows::powershell_waits as zmx_session_is_at_prompt;
 
 /// The same right before a command is written, in the session's send queue, and with the prompt
 /// left empty for it. Of two quick commands only the first passes.
 pub(crate) fn zmx_session_takes_command(zmx_name: &str, asked: Instant) -> bool {
-    #[cfg(unix)]
-    {
-        static TYPED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
-        let just_typed = TYPED.lock().map_or(true, |mut typed| {
-            typed.retain(|_, at| at.elapsed() < SETTLES);
-            typed.contains_key(zmx_name)
-        });
-        if just_typed || asked.elapsed() >= TOO_LATE || !clear_prompt(zmx_name) {
-            return false;
-        }
-        let Ok(mut typed) = TYPED.lock() else {
-            return false;
-        };
-        typed.insert(zmx_name.to_string(), Instant::now());
-        true
+    static TYPED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
+    let just_typed = TYPED.lock().map_or(true, |mut typed| {
+        typed.retain(|_, at| at.elapsed() < SETTLES);
+        typed.contains_key(zmx_name)
+    });
+    if just_typed || asked.elapsed() >= TOO_LATE || !clear_prompt(zmx_name) {
+        return false;
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (zmx_name, asked);
-        false
-    }
+    let Ok(mut typed) = TYPED.lock() else {
+        return false;
+    };
+    typed.insert(zmx_name.to_string(), Instant::now());
+    true
 }
 
 #[cfg(unix)]
 struct ShellInFront {
     pid: libc::pid_t,
     terminal: String,
+    fish: bool,
 }
 
-/// The session's own zsh or bash, if it holds the terminal alone.
+#[cfg(unix)]
+impl ShellInFront {
+    /// Whether its line editor reads the terminal with nothing typed ahead.
+    fn waits(&self) -> bool {
+        line_editor_waits(&self.terminal, self.fish)
+    }
+}
+
+/// The session's own zsh, bash or fish, if it holds the terminal alone.
 #[cfg(unix)]
 fn shell_in_front(zmx_name: &str) -> Option<ShellInFront> {
     let tree = super::read_zmx_session_tree(zmx_name).ok().flatten()?;
@@ -88,8 +84,9 @@ fn shell_in_front(zmx_name: &str) -> Option<ShellInFront> {
             .ok()
             .filter(|pid| *pid > 1)?,
         terminal: shell.terminal.clone()?,
+        fish: name == "fish",
     })
-    .filter(|_| matches!(name, "zsh" | "bash"))
+    .filter(|_| matches!(name, "zsh" | "bash" | "fish"))
 }
 
 /// Drops whatever stands at the prompt, which stays on the screen above the new one. False when the
@@ -97,37 +94,50 @@ fn shell_in_front(zmx_name: &str) -> Option<ShellInFront> {
 ///
 /// CDXC:Terminal 2026-12-25 WHY:
 /// Nothing tells whether something is typed at a prompt, and Ctrl-U does not always clear it: bash keeps what is right of the cursor, and after Escape in vi mode or on the second line of an open quote the command joined the old text and ran with it. Ctrl-C clears all of these. As a key it goes to whatever is in front by then, so it could stop a program started since the look, and Linux throws away what is typed right after it. The signal goes to the shell alone. The changed screen says that the shell has dealt with it: until then the prompt still looks free, and the command would be dropped with the old text. Something else may have changed it, so the command clears the line once more (`interrupted_prompt_text`).
+///
+/// CDXC:Terminal 2026-12-28 WHY:
+/// fish since 4.4 (not yet in 4.0) wipes the line from the screen when it is interrupted, and the user wants half-typed text to stay there to read. So fish first makes it a comment with its own Alt+#, which leaves it on the screen and in its history; where that key does nothing (4.0) the interrupt alone leaves it. On an empty prompt the interrupt changes nothing on fish's screen, so there several looks in a row say that fish has dealt with it.
 #[cfg(unix)]
 fn clear_prompt(zmx_name: &str) -> bool {
     let screen = || super::read_zmx_session_grid_capture(zmx_name).map(|screen| screen.text);
-    let Some(shell) = shell_in_front(zmx_name) else {
+    let Some(shell) = shell_in_front(zmx_name).filter(ShellInFront::waits) else {
         return false;
     };
+    let still_in_front = || shell_in_front(zmx_name).is_some_and(|now| now.pid == shell.pid);
+    // Waits until `looks` looks in a row find the line editor reading and the screen changed.
+    let returns = |before: Option<&str>, looks: u32| {
+        let since = Instant::now();
+        let mut free = 0;
+        while free < looks && since.elapsed() < PROMPT_RETURNS {
+            std::thread::sleep(PROMPT_POLL);
+            let back = shell.waits()
+                && before.is_none_or(|before| screen().is_ok_and(|now| now != before));
+            free = if back { free + 1 } else { 0 };
+        }
+        free == looks && still_in_front()
+    };
+    if shell.fish {
+        let kept = super::session_chat_zmx_write(zmx_name, FISH_COMMENT_LINE);
+        if !matches!(kept, Ok(0)) || !returns(None, FISH_LOOKS) {
+            return false;
+        }
+    }
     let Ok(before) = screen() else {
         return false;
     };
     // SAFETY: a signal to a process that was this session's shell a moment ago.
-    if !line_editor_waits(&shell.terminal) || unsafe { libc::kill(shell.pid, libc::SIGINT) } != 0 {
+    if !shell.waits() || unsafe { libc::kill(shell.pid, libc::SIGINT) } != 0 {
         return false;
     }
-    let sent = Instant::now();
-    let mut free = 0;
-    while sent.elapsed() < PROMPT_RETURNS {
-        std::thread::sleep(PROMPT_POLL);
-        let back = screen().is_ok_and(|now| now != before)
-            && shell_in_front(zmx_name).is_some_and(|now| now.pid == shell.pid)
-            && line_editor_waits(&shell.terminal);
-        free = if back { free + 1 } else { 0 };
-        if free == 2 {
-            return true;
-        }
+    match shell.fish {
+        true => returns(None, FISH_LOOKS),
+        false => returns(Some(&before), 2),
     }
-    false
 }
 
 /// Whether a shell's line editor reads the terminal (`ttys003`, `pts/3`) with nothing typed ahead.
 #[cfg(unix)]
-fn line_editor_waits(terminal: &str) -> bool {
+fn line_editor_waits(terminal: &str, fish: bool) -> bool {
     if terminal.is_empty() || terminal.starts_with('?') {
         return false;
     }
@@ -152,7 +162,8 @@ fn line_editor_waits(terminal: &str) -> bool {
         libc::close(fd);
         read && unread == 0
             && modes.c_lflag & (libc::ICANON | libc::ECHO) == 0
-            && modes.c_cc[libc::VLNEXT] == libc::_POSIX_VDISABLE as libc::cc_t
+            && modes.c_cc[if fish { libc::VSUSP } else { libc::VLNEXT }]
+                == libc::_POSIX_VDISABLE as libc::cc_t
     }
 }
 
@@ -213,7 +224,7 @@ mod tests {
         fn comes_to(&self, waits: bool) -> bool {
             let since = Instant::now();
             while since.elapsed() < Duration::from_secs(10) {
-                if line_editor_waits(&self.terminal) == waits {
+                if line_editor_waits(&self.terminal, false) == waits {
                     return true;
                 }
                 std::thread::sleep(Duration::from_millis(20));
@@ -254,11 +265,11 @@ mod tests {
             assert!(shell.comes_to(false), "{asks} never started");
             std::thread::sleep(Duration::from_millis(300));
             assert!(
-                !line_editor_waits(&shell.terminal),
+                !line_editor_waits(&shell.terminal, false),
                 "{asks} looks like a prompt"
             );
         }
-        assert!(!line_editor_waits(""));
-        assert!(!line_editor_waits("ttys-none"));
+        assert!(!line_editor_waits("", false));
+        assert!(!line_editor_waits("ttys-none", false));
     }
 }
