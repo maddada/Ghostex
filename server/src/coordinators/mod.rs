@@ -130,8 +130,8 @@ pub use customize::*;
 pub use delivery::*;
 pub use digest::*;
 pub(crate) use dismissed_cards::{
-    dismissed_remote_card, dismissed_wait, refuse_dismissal, set_dismissed, take_quiet_changes,
-    DISMISSED_CARD_PARAM, DISMISS_CARD_KIND,
+    dismissed_cards_generation, dismissed_remote_card, dismissed_wait, refuse_dismissal,
+    set_dismissed, take_quiet_changes, DISMISSED_CARD_PARAM, DISMISS_CARD_KIND,
 };
 pub(crate) use done_guard::*;
 pub use drift::*;
@@ -155,6 +155,7 @@ pub use import::{
 };
 #[cfg(test)]
 pub(crate) use import::{is_summary_reservation_in_flight, run_coordinator_import_in_transaction};
+pub(crate) use last_line::gx_air_on;
 pub use later_hygiene::*;
 pub use launch_env::*;
 pub use left_over_points::*;

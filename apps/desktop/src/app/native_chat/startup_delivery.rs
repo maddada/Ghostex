@@ -88,6 +88,10 @@ impl NativeChatView {
             .and_then(|id| self.snapshot["deliveryCards"].get(id))
             .filter(|card| card.is_object())
         {
+            // The card of the agent that did not start speaks for it.
+            if card["onNotice"] == true {
+                return None;
+            }
             return Some(self.delivery_card(card, p, cx));
         }
         let failed = delivery["state"] == "failed";
@@ -313,7 +317,12 @@ impl NativeChatView {
         // An unconfirmed send is no longer waiting on anything: its line says so, with no spinner.
         let waiting = delivery.is_object()
             && delivery["state"] != "failed"
-            && delivery["state"] != "unconfirmed";
+            && delivery["state"] != "unconfirmed"
+            // Its agent did not start, so nothing is coming until the user acts.
+            && !delivery["promptId"]
+                .as_str()
+                .and_then(|id| self.snapshot["deliveryCards"].get(id))
+                .is_some_and(|card| card["agentStopped"] == true);
         let queued = message["queued"] == true && delivery.is_null();
         // CDXC:Clipboard 2026-11-09 DECISION: a message sent while its picture is still being
         // saved gets the same spinner, and the same Unsend arrow as a message the agent

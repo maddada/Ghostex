@@ -16,6 +16,7 @@
 //! apps/desktop/src/app/gx_store/terminal_lifecycle/close_after_done.rs (the desktop's toggle).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use chrono::{SecondsFormat, TimeZone, Utc};
@@ -35,6 +36,14 @@ type SessionKey = (String, String);
 fn deadlines() -> &'static Mutex<BTreeMap<SessionKey, i64>> {
     static DEADLINES: OnceLock<Mutex<BTreeMap<SessionKey, i64>>> = OnceLock::new();
     DEADLINES.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+static DEADLINES_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic in-process generation bumped whenever running Close After Done countdown deadlines
+/// change in memory.
+pub(crate) fn deadlines_generation() -> u64 {
+    DEADLINES_GEN.load(Ordering::Acquire)
 }
 
 fn sql_error(error: rusqlite::Error) -> DomainStateError {
@@ -179,7 +188,9 @@ pub fn disarm(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError>
 
 fn clear_deadline(key: &SessionKey) {
     if let Ok(mut deadlines) = deadlines().lock() {
-        deadlines.remove(key);
+        if deadlines.remove(key).is_some() {
+            DEADLINES_GEN.fetch_add(1, Ordering::AcqRel);
+        }
     }
 }
 
@@ -227,10 +238,12 @@ pub fn step(key: &SessionKey, done: bool, now_ms: i64) -> CountdownStep {
         (false, None) => CountdownStep::Unchanged,
         (false, Some(_)) => {
             deadlines.remove(key);
+            DEADLINES_GEN.fetch_add(1, Ordering::AcqRel);
             CountdownStep::Changed
         }
         (true, None) => {
             deadlines.insert(key.clone(), now_ms + CLOSE_AFTER_DONE_DELAY_MS);
+            DEADLINES_GEN.fetch_add(1, Ordering::AcqRel);
             CountdownStep::Changed
         }
         (true, Some(deadline)) if now_ms >= deadline => CountdownStep::Close,

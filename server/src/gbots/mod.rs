@@ -115,7 +115,7 @@ pub(crate) use memory::{
     observe_reflection as observe_gbot_reflection, redact as redact_secrets,
 };
 pub(crate) use presentation::{
-    insert_gbots_project_presentation, insert_gbots_session_presentation,
+    insert_gbots_project_presentation, insert_gbots_session_presentation, presented_bots_generation,
 };
 pub(crate) use problems::start_gbots_problem_watch;
 pub(crate) use project::{
