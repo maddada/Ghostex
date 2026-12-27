@@ -96,9 +96,11 @@ type forward struct {
 	remotePort int
 	listener   net.Listener
 	client     tunnel
-	closed     chan struct{}
-	ctx        context.Context
-	cancel     context.CancelFunc
+	// extra are the listeners of OpenPort, by the computer's port. Guarded by mu.
+	extra  map[int]net.Listener
+	closed chan struct{}
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	// ready is closed once the first rendezvous ended; readyErr is how. Until
 	// then a second caller for the same address waits on it instead of probing
@@ -383,6 +385,61 @@ func StartForward(id, token string, remotePort int) (int, error) {
 	}
 }
 
+// OpenPort returns one more loopback port, which leads through machine id's
+// tunnel to another port of the same computer. It waits for a tunnel that is
+// still connecting and fails when there is none. The port closes with the tunnel.
+//
+// CDXC:RemotePairing 2026-12-27 WHY:
+// The app asks gxserver for its session list and chats through the tunnel itself, instead of first signing in over SSH and forwarding the port there, which cost a start about two seconds. StartForward cannot serve that second port: each of its forwards is a tunnel of its own with the machine's key, and a relay delivers a key's traffic only to that key's newest connection, so the two would starve each other. The computer's Easy Connect address serves the port already (pairing uses it), and gxserver asks for the phone's token there as it does over SSH.
+// SEE-ALSO: server/src/tailcat/types.rs (the ports an address serves)
+func OpenPort(id string, remotePort int) (int, error) {
+	if remotePort < 1 || remotePort > 65535 {
+		return 0, fmt.Errorf("remote port %d is out of range", remotePort)
+	}
+	mu.Lock()
+	f := current[id]
+	for _, other := range forwards[id] {
+		// One still connecting is what the machine moves to.
+		if f == nil || !other.settled() {
+			f = other
+		}
+	}
+	mu.Unlock()
+	if f == nil {
+		return 0, errors.New("tailcat: no tunnel to this machine")
+	}
+	<-f.ready
+	if f.readyErr != nil {
+		return 0, f.readyErr
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	mu.Lock()
+	select {
+	case <-f.closed:
+		mu.Unlock()
+		_ = listener.Close()
+		return 0, errors.New("tailcat: the tunnel closed")
+	default:
+	}
+	// A new one each time, as StartForward's: iOS takes a suspended app's idle listeners away.
+	old := f.extra[remotePort]
+	if f.extra == nil {
+		f.extra = map[int]net.Listener{}
+	}
+	f.extra[remotePort] = listener
+	mu.Unlock()
+	if old != nil {
+		time.AfterFunc(retiredListenerGrace, func() { _ = old.Close() })
+	}
+	go acceptLoop(f, listener, remotePort)
+	port := listener.Addr().(*net.TCPAddr).Port
+	log.Printf("tailcat[%s]: forwarding 127.0.0.1:%d -> peer:%d on the same tunnel", id, port, remotePort)
+	return port, nil
+}
+
 // rendezvous performs a fresh client's cold start: the DERP map fetch, the
 // relay connection, and the meow handshake that registers it with the peer.
 // It runs outside the registry lock because it blocks for seconds.
@@ -637,7 +694,7 @@ func ensureForward(id, token string, remotePort int) (f *forward, port int, reus
 	if existing := forwards[id][k]; existing != nil {
 		old := existing.listener
 		existing.listener = listener
-		go acceptLoop(existing, listener)
+		go acceptLoop(existing, listener, remotePort)
 		time.AfterFunc(retiredListenerGrace, func() { _ = old.Close() })
 		return existing, port, true, nil
 	}
@@ -667,7 +724,7 @@ func ensureForward(id, token string, remotePort int) (f *forward, port int, reus
 		forwards[id] = map[forwardKey]*forward{}
 	}
 	forwards[id][k] = f
-	go acceptLoop(f, listener)
+	go acceptLoop(f, listener, remotePort)
 	return f, port, false, nil
 }
 
@@ -722,6 +779,9 @@ func stopLocked(f *forward) {
 	f.cancel()
 	close(f.closed)
 	_ = f.listener.Close()
+	for _, listener := range f.extra {
+		_ = listener.Close()
+	}
 	// CDXC:RemotePairing 2026-09-14 WHY:
 	// A dead tunnel's WireGuard teardown must not hold the registry lock and block reconnects to every computer.
 	go f.client.Close()
@@ -731,35 +791,40 @@ func elapsed(start time.Time) time.Duration {
 	return time.Since(start).Round(time.Millisecond)
 }
 
-func acceptLoop(f *forward, listener net.Listener) {
+func acceptLoop(f *forward, listener net.Listener, remotePort int) {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
 			return
 		}
-		go serveConn(f, conn)
+		go serveConn(f, conn, remotePort)
 	}
 }
 
-func serveConn(f *forward, local net.Conn) {
+func serveConn(f *forward, local net.Conn, remotePort int) {
 	// The first dial on a fresh client performs DERP rendezvous and can take
 	// several seconds; later dials reuse the established tunnel and are fast.
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(f.ctx, dialTimeout)
 	defer cancel()
-	remote, err := f.client.DialTCPPort(ctx, uint16(f.remotePort))
+	remote, err := f.client.DialTCPPort(ctx, uint16(remotePort))
 	if err != nil {
 		// Closing the accepted connection is all the SSH client can observe, so
 		// the real cause must be logged and kept for LastError; otherwise the
 		// user only ever sees "Connection reset".
-		detail := fmt.Sprintf("dial peer port %d failed after %v: %v", f.remotePort, elapsed(start), err)
+		detail := fmt.Sprintf("dial peer port %d failed after %v: %v", remotePort, elapsed(start), err)
 		log.Printf("tailcat[%s]: %s", f.id, detail)
-		f.noteDialErr(detail)
+		// LastError explains the SSH connection, which is what the forward itself carries.
+		if remotePort == f.remotePort {
+			f.noteDialErr(detail)
+		}
 		_ = local.Close()
 		return
 	}
-	log.Printf("tailcat[%s]: dialed peer port %d in %v", f.id, f.remotePort, elapsed(start))
-	f.noteDialErr("")
+	log.Printf("tailcat[%s]: dialed peer port %d in %v", f.id, remotePort, elapsed(start))
+	if remotePort == f.remotePort {
+		f.noteDialErr("")
+	}
 	// Tear both ends down when the forward stops so no pump outlives StopForward.
 	done := make(chan struct{})
 	defer close(done)
