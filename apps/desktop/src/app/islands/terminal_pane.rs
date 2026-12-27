@@ -297,9 +297,10 @@ impl Render for TerminalPane {
             .pl(px(ROOM_LEFT))
             .pr(px(ROOM_AROUND))
             .pb(px(ROOM_AROUND))
-            .bg(workspace_terminal_body_color(Some(
-                TerminalSessionPresentationState::Running,
-            )));
+            .bg(workspace_terminal_body_color(Some(match &shows {
+                Shows::Live(_) => TerminalSessionPresentationState::Running,
+                _ => TerminalSessionPresentationState::Mounting,
+            })));
         let body = match shows {
             Shows::Nothing => body.child(frame(inside)),
             Shows::Starting => body

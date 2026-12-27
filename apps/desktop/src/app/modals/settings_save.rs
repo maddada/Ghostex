@@ -475,7 +475,6 @@ impl GhostexGpuiApp {
         config.apply_bold_text_setting(&shared_engine_settings);
         config.view.background_image =
             terminal_gpui_engine::terminal_background_image_from_settings(&shared_engine_settings);
-        config.view.background_alpha = terminal_default_background_alpha();
 
         let confirm_close_behavior =
             terminal_gpui_engine::gpui_engine_confirm_close_behavior(&config);
