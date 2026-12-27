@@ -106,6 +106,7 @@ pub type BrowserPageMetadataHandler = Rc<dyn Fn(BrowserPageMetadataEvent)>;
 pub struct BrowserFindCallbacks {
     pub requested: Rc<dyn Fn()>,
     pub result: Rc<dyn Fn(i32, i32, bool)>,
+    pub escaped: Rc<dyn Fn(bool)>,
 }
 
 pub type PageFirstPaintHandler = Rc<dyn Fn()>;

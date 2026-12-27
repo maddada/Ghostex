@@ -280,7 +280,7 @@ pub(super) fn resolve_agent_thread_session(
         _ => Err(DomainStateError {
             code: "needsAttention",
             message: format!(
-                "Multiple Ghostex sessions own agent conversation {agent_session_id}. Close the duplicate panes before running this automation."
+                "The same chat is open more than once. Close the extra ones, then run it again. They all have the conversation {agent_session_id}."
             ),
         }),
     }
