@@ -21,6 +21,7 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::work_area_frame::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::runtime_state::*;
+use crate::app::native_sidebar::navigation::SIDEBAR_TOP_ROW_BUTTON_WIDTH;
 use crate::app::native_sidebar::project_tile::{glass_tile, project_picture};
 
 impl GhostexGpuiApp {
@@ -175,7 +176,7 @@ impl GhostexGpuiApp {
                             .when(sidebar.animating, |slot| {
                                 slot.flex_none()
                                     .overflow_hidden()
-                                    .w(px(TITLEBAR_CONTROL_HEIGHT * (1.0 - sidebar.opened)))
+                                    .w(px(SIDEBAR_TOP_ROW_BUTTON_WIDTH * (1.0 - sidebar.opened)))
                                     .opacity(1.0 - sidebar.opened)
                             })
                             .child(button)
