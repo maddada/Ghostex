@@ -348,7 +348,6 @@ impl GhostexGpuiApp {
             .as_mut()
             .map(|lane| std::mem::replace(&mut lane.mark, div().into_any_element()));
         let open_lane = lane.as_ref().map(|lane| lane.open.clone());
-        let is_folded = group.collapsed;
         // Where this header (or its pinned copy) was painted: its menus hang below it (menus.rs).
         let header_bounds = Rc::new(Cell::new(None::<gpui::Bounds<gpui::Pixels>>));
         // CDXC:Projects 2026-09-18 DECISION:
@@ -715,10 +714,6 @@ impl GhostexGpuiApp {
                 cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
                     let Some(open) = &open_lane else {
-                        #[cfg(not(ghostex_web))]
-                        if app.islands_go_to_project(&id, cx) && !is_folded {
-                            return;
-                        }
                         let toggle = json!({"type": "toggleGroup", "groupId": id});
                         app.dispatch_native_sidebar_ui(toggle, cx);
                         return;
