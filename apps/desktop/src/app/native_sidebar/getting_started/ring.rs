@@ -51,7 +51,7 @@ pub(super) fn percent_ring(
 impl GhostexGpuiApp {
     /// The percent the rail shows: only with the sidebar hidden and steps left.
     pub(crate) fn getting_started_rail_percent(&self, cx: &mut gpui::Context<Self>) -> Option<u8> {
-        if !self.sidebar_layout_collapsed() {
+        if !self.sidebar_layout_collapsed() || self.docked_sidebar_sliding() {
             return None;
         }
         self.keep_getting_started_fresh(cx);

@@ -549,12 +549,16 @@ impl GhostexGpuiApp {
         let measuring = self.gx_store.sidebar_list.measuring();
         let cpu_started = measuring.then(thread_cpu_time_us).flatten();
         let started = Instant::now();
-        let changed =
-            self.gx_store
-                .sidebar_list
-                .model
-                .update(&self.gx_store.core, &inputs, &changes, now_ms);
+        let (changed, retired) = self.gx_store.sidebar_list.model.update_deferring_drops(
+            &self.gx_store.core,
+            &inputs,
+            &changes,
+            now_ms,
+        );
         let update_us = started.elapsed().as_micros() as u64;
+        if !retired.is_empty() {
+            super::defer_background_drop(retired, cx);
+        }
         let cpu_us =
             cpu_started.and_then(|start| thread_cpu_time_us().map(|end| end.saturating_sub(start)));
         // An update this slow is a dropped frame on the thread that draws, and the only thing that
@@ -613,12 +617,17 @@ impl GhostexGpuiApp {
                 &machine_tabs,
             );
             inputs.host.start_failure = self.gx_store.sidebar_list.start_failure.clone();
-            changed |= self.gx_store.sidebar_list.model.update(
-                &self.gx_store.core,
-                &inputs,
-                &ghostex_gx_core::ChangeSummary::default(),
-                now_ms,
-            );
+            let (prune_changed, prune_retired) =
+                self.gx_store.sidebar_list.model.update_deferring_drops(
+                    &self.gx_store.core,
+                    &inputs,
+                    &ghostex_gx_core::ChangeSummary::default(),
+                    now_ms,
+                );
+            changed |= prune_changed;
+            if !prune_retired.is_empty() {
+                super::defer_background_drop(prune_retired, cx);
+            }
             self.gx_store.sidebar_list.last_inputs = inputs;
             self.gx_store.sidebar_list.dirty = false;
             cx.notify();
@@ -806,7 +815,7 @@ impl GhostexGpuiApp {
         // The labels are formatted against the clock of the moment they are drawn, not the moment
         // the list was last built: a wake that only ticks a countdown does not rebuild the list.
         let now_ms = now_ms();
-        let snapshot = {
+        let (snapshot, retired_snapshot_cache) = {
             // Borrowed rather than cloned: the model, the inputs and the cache are separate
             // fields, so the whole list does not have to be copied to build the one the renderer
             // draws.
@@ -835,6 +844,9 @@ impl GhostexGpuiApp {
                 &mut list.snapshot_cache,
             )
         };
+        if let Some(retired) = retired_snapshot_cache {
+            super::defer_background_drop(retired, cx);
+        }
         let install_us = started.elapsed().as_micros() as u64;
         let list = &mut self.gx_store.sidebar_list;
         list.snapshot_cache.phases.host_us = host_us;

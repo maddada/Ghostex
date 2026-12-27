@@ -26,9 +26,9 @@ fn remember_official() {
 fn snapshot(enabled_extensions: EnabledExtensions) -> HeartbeatSnapshot {
     HeartbeatSnapshot {
         project_count: 3,
-        session_count: 10,
-        running_session_count: 2,
-        agents_used: vec!["claude", "codex"],
+        session_count: Some(10),
+        running_session_count: Some(2),
+        agents_used: Some(vec!["claude", "codex"]),
         default_agent: "claude",
         preferred_interface: "chat",
         extension_count: 3,
@@ -662,4 +662,244 @@ fn hard_opt_out_wipes_both_identities_and_never_flushes() {
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
+}
+
+#[test]
+fn session_facts_handle_plain_terminals_and_omitted_counts_validate() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = crate::paths::get_gxserver_paths(Some(home.path().to_path_buf()));
+    crate::storage::initialize_gxserver_storage(&paths).unwrap();
+    let db = crate::storage::open_gxserver_database(&paths).unwrap();
+    let now = "2026-12-28T00:00:00.000Z";
+    db.execute(
+        "INSERT INTO projects (projectId, name, path, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params!["p1", "Demo", "/tmp/demo", now, now],
+    )
+    .unwrap();
+    // Native Claude session + plain terminal session (no nonCliMode / acpMode in JSON) + claude-cloud session.
+    db.execute(
+        "INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, agentId, runtimeSettingsJson, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        rusqlite::params!["p1", "s1", "agent", "Native", "running", "{}", "zmx-s1", "claude", r#"{"nonCliMode":true}"#, now, now],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, agentId, runtimeSettingsJson, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        rusqlite::params!["p1", "s2", "terminal", "Shell", "running", "{}", "zmx-s2", None::<String>, r#"{}"#, now, now],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, agentId, runtimeSettingsJson, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        rusqlite::params!["p1", "s3", "agent", "Cloud", "running", "{}", "zmx-s3", "claude-cloud", r#"{"agentCommand":"ghostex claude-cloud attach"}"#, now, now],
+    )
+    .unwrap();
+
+    let repo = crate::domain::DomainRepository::new(&db, "S1");
+    let counts = super::heartbeat::collect_domain_counts(&repo);
+    assert_eq!(counts.session_count, Some(3));
+    assert_eq!(counts.running_session_count, Some(3));
+    assert_eq!(counts.agents_used, Some(vec!["claude", "claude-cloud"]));
+    let live = super::heartbeat::collect_live_session_mode_counts(&repo).unwrap();
+    assert_eq!(live.claude_native, 1);
+    assert_eq!(live.native_total(), 1);
+    assert_eq!(live.terminal_total(), 0);
+
+    // Failed session read omits counts cleanly instead of sending 0.
+    let mut missing = snapshot(EnabledExtensions::default());
+    missing.session_count = None;
+    missing.running_session_count = None;
+    missing.agents_used = None;
+    let encoded_hb = taxonomy::validate(EVENT_HEARTBEAT, &heartbeat_properties(&missing)).unwrap();
+    assert!(!encoded_hb.contains_key("session_count"));
+    assert!(!encoded_hb.contains_key("running_session_count"));
+    assert!(!encoded_hb.contains_key("agents_used"));
+    assert!(encoded_hb["$set"].get("session_count").is_none());
+
+    let modes = super::capture::resolve_install_session_modes(None);
+    let rollup_props = super::capture::session_mode_daily_rollup_properties(
+        modes,
+        None,
+        super::state::SessionModeSwitchCounts::default(),
+    );
+    let encoded_rollup =
+        taxonomy::validate(taxonomy::EVENT_SESSION_MODE_DAILY_ROLLUP, &rollup_props).unwrap();
+    assert!(!encoded_rollup.contains_key("live_native_total"));
+    assert!(!encoded_rollup.contains_key("live_claude_native"));
+}
+
+#[test]
+fn lane1_taxonomy_drops_labels_and_privacy_invariants() {
+    assert_eq!(
+        taxonomy::resolve_agent(Some("claude-cloud"), Some("ghostex claude-cloud attach")),
+        "claude-cloud"
+    );
+    assert!(!taxonomy::is_known_event("session_mode.state"));
+    assert!(!taxonomy::is_known_event("sidebar_layout.changed"));
+    assert!(taxonomy::validate(
+        taxonomy::EVENT_RELIABILITY_ERROR,
+        &[("category", PropertyValue::Enum("native_chat_init_failed"))]
+    )
+    .is_err());
+    assert!(taxonomy::validate(
+        taxonomy::EVENT_RELIABILITY_ERROR,
+        &[("category", PropertyValue::Enum("loopback_telemetry_failed"))]
+    )
+    .is_err());
+    assert!(taxonomy::validate(
+        taxonomy::EVENT_SESSION_MODE_SWITCHED,
+        &[
+            ("agent", PropertyValue::Enum("claude")),
+            ("direction", PropertyValue::Enum("native_to_terminal")),
+            ("source", PropertyValue::Enum("unknown")),
+            ("client", PropertyValue::Enum("unknown")),
+        ]
+    )
+    .is_ok());
+    assert!(taxonomy::validate(
+        taxonomy::EVENT_ONBOARDING_STEP,
+        &[
+            ("step", PropertyValue::Enum("started")),
+            ("client", PropertyValue::Enum("mobile")),
+        ]
+    )
+    .is_ok());
+    assert!(taxonomy::validate(
+        taxonomy::EVENT_INSTALL_WEEKLY_COUNT,
+        &[
+            ("analytics_enabled", PropertyValue::Bool(false)),
+            (
+                taxonomy::PROCESS_PERSON_PROFILE_KEY,
+                PropertyValue::Bool(false)
+            ),
+            ("source", PropertyValue::Enum("settings")),
+        ]
+    )
+    .is_err());
+    // Ghostex's own notes never produce boost events or activity.
+    assert!(super::capture::boost_usage_events(
+        &json!({ "agentId": "claude" }),
+        "ghostexNote",
+        &["live-page"],
+    )
+    .is_empty());
+}
+
+#[test]
+fn mobile_onboarding_and_ghostex_notes_do_not_pollute_desktop_funnel_or_hold() {
+    use super::{capture, client_events, gate, onboarding, queue, state};
+
+    // Run in an isolated subprocess so process-global telemetry/gate/funnel state starts clean.
+    const CHILD: &str = "GHOSTEX_TELEMETRY_LANE1_ISOLATION_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "telemetry::tests::mobile_onboarding_and_ghostex_notes_do_not_pollute_desktop_funnel_or_hold",
+            ])
+            .env(CHILD, "1")
+            .env_remove("GHOSTEX_TELEMETRY_DISABLED")
+            .env_remove("DO_NOT_TRACK")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr),
+        );
+        return;
+    }
+
+    let home = tempfile::tempdir().unwrap();
+    let paths = crate::paths::get_gxserver_paths(Some(home.path().to_path_buf()));
+    crate::storage::initialize_gxserver_storage(&paths).unwrap();
+    write_settings(
+        &paths,
+        json!({ "analyticsEnabled": true }),
+        SystemTime::now(),
+    );
+    let telemetry = queue::init(paths.clone());
+
+    // Brand-new install: onboarding hold is active.
+    assert!(gate::is_onboarding_held(&paths));
+
+    // 1. Mobile onboarding steps must neither open the computer's funnel nor lift its hold.
+    client_events::record_client_event(&json!({
+        "event": "onboarding.step",
+        "properties": { "step": "started", "client": "mobile", "platform": "ios" },
+    }));
+    client_events::record_client_event(&json!({
+        "event": "onboarding.step",
+        "properties": { "step": "completed", "client": "mobile", "platform": "ios" },
+    }));
+    assert!(
+        gate::is_onboarding_held(&paths),
+        "mobile onboarding completion must not lift desktop first-run hold"
+    );
+    assert!(
+        !onboarding::claim("first_session"),
+        "mobile onboarding start must not open the computer's 14-day funnel"
+    );
+
+    // 2. Retired sidebar_layout.changed and removed error categories are silently ignored.
+    let count_before_ignored = telemetry.queued_for_test().len();
+    client_events::record_client_event(&json!({
+        "event": "sidebar_layout.changed",
+        "properties": { "layout": "rail", "source": "settings" },
+    }));
+    client_events::record_client_event(&json!({
+        "event": "reliability.error",
+        "properties": { "category": "native_chat_init_failed" },
+    }));
+    client_events::record_client_event(&json!({
+        "event": "reliability.error",
+        "properties": { "category": "loopback_telemetry_failed" },
+    }));
+    assert_eq!(telemetry.queued_for_test().len(), count_before_ignored);
+
+    // Verify queued mobile onboarding steps carry client = "mobile".
+    let queued = telemetry.queued_for_test();
+    assert_eq!(queued.len(), 2);
+    assert_eq!(queued[0].0, taxonomy::EVENT_ONBOARDING_STEP);
+    assert_eq!(queued[0].1["step"], json!("started"));
+    assert_eq!(queued[0].1["client"], json!("mobile"));
+    assert_eq!(queued[1].1["step"], json!("completed"));
+    assert_eq!(queued[1].1["client"], json!("mobile"));
+
+    // 3. Open the desktop funnel, clear activity, and verify GhostexNote does NOT claim
+    //    first_prompt or record activity.
+    client_events::record_client_event(&json!({
+        "event": "onboarding.step",
+        "properties": { "step": "started" },
+    }));
+    state::clear_pending_activity();
+    let count_before_note = telemetry.queued_for_test().len();
+    capture::prompt_sent(&json!({ "agentId": "claude" }), "ghostexNote");
+    assert!(
+        state::read_in_memory_activity_at().is_none(),
+        "GhostexNote must not count as user activity"
+    );
+    assert_eq!(
+        telemetry.queued_for_test().len(),
+        count_before_note,
+        "GhostexNote must not emit prompt.sent or first_prompt"
+    );
+
+    // A real user prompt afterwards MUST still claim first_prompt and note activity.
+    capture::prompt_sent(&json!({ "agentId": "claude" }), "chat");
+    assert!(state::read_in_memory_activity_at().is_some());
+    let queued = telemetry.queued_for_test();
+    let tail = &queued[count_before_note..];
+    assert_eq!(tail.len(), 2);
+    assert_eq!(tail[0].0, taxonomy::EVENT_PROMPT_SENT);
+    assert_eq!(tail[0].1["source"], json!("chat"));
+    assert_eq!(tail[1].0, taxonomy::EVENT_ONBOARDING_STEP);
+    assert_eq!(tail[1].1["step"], json!("first_prompt"));
+    assert_eq!(tail[1].1["client"], json!("desktop"));
+
+    // Desktop completed lifts the hold.
+    client_events::record_client_event(&json!({
+        "event": "onboarding.step",
+        "properties": { "step": "completed", "screen": "done" },
+    }));
+    assert!(!gate::is_onboarding_held(&paths));
 }

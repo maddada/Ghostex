@@ -90,8 +90,9 @@ pub(super) fn first_project(
             .to_string(),
         icon_data_url: project
             .icon_data_url
-            .clone()
-            .or_else(|| project.discovered_icon_data_url.clone()),
+            .as_deref()
+            .or(project.discovered_icon_data_url.as_deref())
+            .map(str::to_string),
     })
 }
 

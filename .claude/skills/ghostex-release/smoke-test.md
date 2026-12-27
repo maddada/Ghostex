@@ -149,8 +149,12 @@ What 12.3.0's run added:
 - **cua-driver reports wrong bounds for the app's child windows** (Settings,
   the Theme panel, menus). Press by `element_token`; for pixels, measure on
   `screencapture -x -o -l <main window id>` (the main window with its child
-  windows) and convert to the reported bounds. Never use `screencapture -R`:
-  a region takes whatever app is on top. cua-driver drags never reach the
+  windows) and convert to the reported bounds. That picture is only for
+  measuring: it leaves out what is behind Glass, so dark dialogs come out
+  mid-grey. A picture anyone looks at, or that you judge colours by, comes
+  from `swift tooling/mac-app-picture.swift <pid> <out.png>`, which also
+  refuses while another app is on top (plain `screencapture -R` takes it
+  along). cua-driver drags never reach the
   app, so dragging and swiping Spaces stay untested.
 - **Settings opened from the app menu can show an empty accessibility tree.**
   Open it from the rail's gear instead.

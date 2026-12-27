@@ -178,7 +178,7 @@ impl SidebarList {
             menu_host,
             now_ms,
         );
-        snapshot_from_view(
+        let (snapshot, _retired) = snapshot_from_view(
             self.model.view(),
             &SnapshotInput {
                 menus: &menus,
@@ -196,7 +196,8 @@ impl SidebarList {
                 now_ms,
             },
             &mut self.snapshot_cache,
-        )
+        );
+        snapshot
     }
 }
 
