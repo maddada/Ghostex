@@ -1486,3 +1486,79 @@ async fn handoff_transfer_does_not_abba_with_concurrent_digest_writes() {
         );
     }
 }
+
+#[test]
+fn v1_to_v2_upgrade_carries_over_saved_model_and_effort() {
+    let fixture = HandoffFixture::new();
+    let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+    let repository = DomainRepository::new(&db, fixture.state.metadata.server_id.as_str());
+
+    // Set a v1 coordinator session pinned to Claude Opus 5.6 (High) via agentModelPin.
+    let v1_session = repository
+        .create_session(
+            json!({
+                "agentId": "claude",
+                "kind": "agent",
+                "projectId": fixture.project,
+                "title": "Scratch Coordinator",
+                "runtimeSettings": {
+                    "agentModelPin": {
+                        "origin": "session",
+                        "model": "claude-opus-5-6",
+                        "effort": "high"
+                    }
+                }
+            })
+            .as_object()
+            .expect("params"),
+            true,
+        )
+        .expect("v1 session")["sessionId"]
+        .as_str()
+        .expect("v1 session id")
+        .to_string();
+    insert_coordinator(&db, &fixture.project, &v1_session, "Scratch goal", "")
+        .expect("insert v1 coordinator");
+    stamp_coordinator(
+        &db,
+        &(fixture.project.clone(), v1_session.clone()),
+        CoordinatorVersion::V1,
+    )
+    .expect("stamp v1");
+
+    let (result, _followup) = crate::coordinators::execute_v1_to_v2_conversion(
+        &fixture.state,
+        &db,
+        &repository,
+        &(fixture.project.clone(), v1_session.clone()),
+        &crate::coordinators::UpgradeOptions {
+            import_work: false,
+            no_page: true,
+            no_note: true,
+            ..Default::default()
+        },
+        false,
+    )
+    .expect("upgrade v1 -> v2");
+
+    let new_sid = result["newSessionId"].as_str().expect("newSessionId");
+    let new_session = repository
+        .get_session(&fixture.project, new_sid)
+        .expect("get new session")
+        .expect("new session exists");
+    assert_eq!(
+        new_session["runtimeSettings"]["agentModelPin"]["origin"].as_str(),
+        Some("session"),
+        "upgraded v2 coordinator must explicitly pin the carried model rather than falling back to default"
+    );
+    assert_eq!(
+        new_session["runtimeSettings"]["agentModelPin"]["model"].as_str(),
+        Some("claude-opus-5-6"),
+        "upgraded v2 coordinator must carry over the v1 coordinator's Opus model"
+    );
+    assert_eq!(
+        new_session["runtimeSettings"]["agentModelPin"]["effort"].as_str(),
+        Some("high"),
+        "upgraded v2 coordinator must carry over the v1 coordinator's High effort"
+    );
+}
