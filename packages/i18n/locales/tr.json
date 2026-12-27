@@ -10045,5 +10045,19 @@
  "Ask for a Live page": "Bir Canlı sayfa isteyin",
  "It shows you a plan, a design or a result.": "Size bir plan, tasarım veya sonuç gösterir.",
  "Use a strong model for coordinators": "Koordinatörler için güçlü bir model kullanın",
- "Sol, Opus, or Neon, for example.": "Örneğin Sol, Opus veya Neon."
+ "Sol, Opus, or Neon, for example.": "Örneğin Sol, Opus veya Neon.",
+ "Ask an agent to shorten it": "Bir ajandan kısaltmasını iste",
+ "Open it there": "O noktada aç",
+ "Hide for this project": "Bu proje için gizle",
+ "{agent} misses part of {file}": "{agent}, {file} dosyasının tamamını okumuyor",
+ "{first} and {second} miss part of {file}": "{first} ve {second}, {file} dosyasının tamamını okumuyor",
+ "{agent} reads the first {limit} KB, {percent}% of this file.": "{agent} ilk {limit} KB'ı, yani bu dosyanın %{percent} kadarını okur.",
+ "{agent} reads {limit} KB of rules in all, so only the first {percent}% of this file.": "{agent} toplam {limit} KB kural okur, yani bu dosyanın yalnızca ilk %{percent} kadarını.",
+ "{agent} reads {limit} KB of rules in all, and other files fill that. It never sees this one.": "{agent} toplam {limit} KB kural okur ve başka dosyalar bunu dolduruyor. Bu dosyayı hiç görmez.",
+ "It never sees “{heading}” and what comes after.": "“{heading}” başlığını ve sonrasını hiç görmez.",
+ "It never sees the end.": "Sonunu hiç görmez.",
+ "Please shorten {file}. {agent} reads only the first {limit} of its {size} bytes, so the rules from “{heading}” on never reach it. Bring it under {limit} bytes.": "Lütfen {file} dosyasını kısalt. {agent}, {size} baytın yalnızca ilk {limit} baytını okuyor, bu yüzden “{heading}” başlığından sonraki kurallar ona hiç ulaşmıyor. Dosyayı {limit} baytın altına indir.",
+ "Please shorten {file}. {agent} reads only the first {limit} of its {size} bytes, so the end never reaches it. Bring it under {limit} bytes.": "Lütfen {file} dosyasını kısalt. {agent}, {size} baytın yalnızca ilk {limit} baytını okuyor, bu yüzden sonu ona hiç ulaşmıyor. Dosyayı {limit} baytın altına indir.",
+ "Please shorten {file}. {agent} reads only {limit} bytes of rules files in all, and {others} count too, so part of {file} never reaches it. Bring them under {limit} bytes together.": "Lütfen {file} dosyasını kısalt. {agent} toplamda yalnızca {limit} bayt kural dosyası okuyor ve {others} da sayılıyor, bu yüzden {file} dosyasının bir kısmı ona hiç ulaşmıyor. Hepsini birlikte {limit} baytın altına indir.",
+ "Keep what every task needs, with the most important rules first. Move rules for one area into files of their own, and say in {file} when to read each one. Don't drop a rule or change what it means without asking me: show me first what you want to cut.": "Her görevin ihtiyaç duyduğunu koru, en önemli kurallar başta olsun. Tek bir alana ait kuralları kendi dosyalarına taşı ve {file} içinde her birinin ne zaman okunacağını yaz. Bana sormadan hiçbir kuralı silme veya anlamını değiştirme: önce neyi çıkarmak istediğini göster."
 }

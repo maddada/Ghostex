@@ -38,7 +38,7 @@ impl GpuiAgentsHubModalWindow {
     pub(crate) fn open_view(&mut self, view: HubView, window: &mut Window, cx: &mut Context<Self>) {
         match &view {
             HubView::Skill(name) => self.load_skill(name.clone(), cx),
-            HubView::File(target) => self.load_file(target.path.clone(), window, cx),
+            HubView::File(target) => self.load_file(target.clone(), window, cx),
             _ => {}
         }
         let sharing = view == HubView::Sharing;
@@ -99,9 +99,13 @@ impl GpuiAgentsHubModalWindow {
 
     // ---- files ------------------------------------------------------------------------------
 
-    fn load_file(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn load_file(&mut self, target: HubFileTarget, window: &mut Window, cx: &mut Context<Self>) {
+        let HubFileTarget {
+            path, line, place, ..
+        } = target;
         self.file = Some(HubFileState {
             path: path.clone(),
+            place: place.clone(),
             loading: true,
             ..HubFileState::default()
         });
@@ -110,8 +114,9 @@ impl GpuiAgentsHubModalWindow {
             let state = editor.state.clone();
             state.update(cx, |state, cx| state.set_value("", window, cx));
         }
-        let params = self.with_project(json!({ "path": path }));
-        self.rpc(
+        let params = self.with_project_at(place.as_ref(), json!({ "path": path }));
+        self.rpc_at(
+            place.as_ref(),
             "/api/readAgentsHubFile",
             params,
             move |this, result, window, cx| {
@@ -125,6 +130,9 @@ impl GpuiAgentsHubModalWindow {
                         file.exists = answer["exists"].as_bool().unwrap_or(false);
                         let content = answer["content"].as_str().unwrap_or("").to_string();
                         this.set_editor_text(&path, content, window, cx);
+                        if let Some(line) = line {
+                            this.show_editor_line(line, window, cx);
+                        }
                     }
                     Err(error) => file.error = Some(error),
                 }
@@ -147,15 +155,20 @@ impl GpuiAgentsHubModalWindow {
             return;
         }
         let path = file.path.clone();
-        let params = self.with_project(json!({
-            "path": path,
-            "content": content,
-            "baseRevision": file.revision,
-        }));
+        let place = file.place.clone();
+        let params = self.with_project_at(
+            place.as_ref(),
+            json!({
+                "path": path,
+                "content": content,
+                "baseRevision": file.revision,
+            }),
+        );
         if let Some(file) = self.file.as_mut() {
             file.saving = true;
         }
-        self.rpc(
+        self.rpc_at(
+            place.as_ref(),
             "/api/saveAgentsHubFile",
             params,
             move |this, result, _window, cx| {
@@ -417,6 +430,17 @@ impl GpuiAgentsHubModalWindow {
 
     /// One of gxserver's fixes (`/api/fixAgentsHubProblem`).
     pub(crate) fn fix(&mut self, action: String, id: Option<String>, cx: &mut Context<Self>) {
+        self.fix_at(None, action, id, cx);
+    }
+
+    /// [`Self::fix`] on the computer `place` names.
+    pub(crate) fn fix_at(
+        &mut self,
+        place: Option<&HubPlace>,
+        action: String,
+        id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.busy.insert(action.clone()) {
             return;
         }
@@ -424,8 +448,9 @@ impl GpuiAgentsHubModalWindow {
         if let Some(id) = id {
             params["id"] = Value::String(id);
         }
-        let params = self.with_project(params);
-        self.rpc(
+        let params = self.with_project_at(place, params);
+        self.rpc_at(
+            place,
             "/api/fixAgentsHubProblem",
             params,
             move |this, result, _window, cx| {
@@ -478,6 +503,7 @@ impl GpuiAgentsHubModalWindow {
                                 subtitle: "~/.agents/main.md".into(),
                                 readers,
                                 instructions: true,
+                                ..HubFileTarget::default()
                             }),
                             window,
                             cx,
@@ -730,6 +756,7 @@ impl GpuiAgentsHubModalWindow {
                             subtitle: name,
                             readers: Vec::new(),
                             instructions: false,
+                            ..HubFileTarget::default()
                         }),
                         window,
                         cx,

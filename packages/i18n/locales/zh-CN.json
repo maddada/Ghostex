@@ -10050,5 +10050,19 @@
  "Ask for a Live page": "让它做一个实时页面",
  "It shows you a plan, a design or a result.": "它会向你展示计划、设计或结果。",
  "Use a strong model for coordinators": "为协调器选用强模型",
- "Sol, Opus, or Neon, for example.": "例如 Sol、Opus 或 Neon。"
+ "Sol, Opus, or Neon, for example.": "例如 Sol、Opus 或 Neon。",
+ "Ask an agent to shorten it": "让智能体精简它",
+ "Open it there": "打开到该处",
+ "Hide for this project": "对此项目隐藏",
+ "{agent} misses part of {file}": "{agent} 没有读完 {file}",
+ "{first} and {second} miss part of {file}": "{first} 和 {second} 没有读完 {file}",
+ "{agent} reads the first {limit} KB, {percent}% of this file.": "{agent} 只读前 {limit} KB，即此文件的 {percent}%。",
+ "{agent} reads {limit} KB of rules in all, so only the first {percent}% of this file.": "{agent} 总共只读 {limit} KB 规则，因此只读到此文件的前 {percent}%。",
+ "{agent} reads {limit} KB of rules in all, and other files fill that. It never sees this one.": "{agent} 总共只读 {limit} KB 规则，而其他文件已占满。它看不到此文件。",
+ "It never sees “{heading}” and what comes after.": "它看不到“{heading}”及其后的内容。",
+ "It never sees the end.": "它看不到结尾部分。",
+ "Please shorten {file}. {agent} reads only the first {limit} of its {size} bytes, so the rules from “{heading}” on never reach it. Bring it under {limit} bytes.": "请精简 {file}。{agent} 只读 {size} 字节中的前 {limit} 字节，因此从“{heading}”开始的规则它都看不到。请压缩到 {limit} 字节以内。",
+ "Please shorten {file}. {agent} reads only the first {limit} of its {size} bytes, so the end never reaches it. Bring it under {limit} bytes.": "请精简 {file}。{agent} 只读 {size} 字节中的前 {limit} 字节，因此它看不到结尾部分。请压缩到 {limit} 字节以内。",
+ "Please shorten {file}. {agent} reads only {limit} bytes of rules files in all, and {others} count too, so part of {file} never reaches it. Bring them under {limit} bytes together.": "请精简 {file}。{agent} 总共只读 {limit} 字节的规则文件，{others} 也计算在内，因此 {file} 有一部分它看不到。请把它们合计压缩到 {limit} 字节以内。",
+ "Keep what every task needs, with the most important rules first. Move rules for one area into files of their own, and say in {file} when to read each one. Don't drop a rule or change what it means without asking me: show me first what you want to cut.": "保留每项任务都需要的内容，最重要的规则放在最前面。把只针对某个领域的规则移到单独的文件中，并在 {file} 里写明何时阅读每个文件。未经我同意，不要删除规则或改变其含义：先给我看你想删减的内容。"
 }

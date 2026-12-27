@@ -303,6 +303,7 @@ impl GpuiAgentsHubModalWindow {
                     subtitle: skill.to_string(),
                     readers: Vec::new(),
                     instructions: false,
+                    ..HubFileTarget::default()
                 };
                 let mut parts =
                     RowParts::new(file.relative.clone()).lead(lead_icon(&hp, ICON_FILE_TEXT));
