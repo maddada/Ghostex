@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod achievements;
 pub mod acp;
 pub(crate) mod agent_cli;
 pub mod agent_controls;

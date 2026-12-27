@@ -45,6 +45,8 @@ pub struct HeartbeatSnapshot {
     pub days_since_install: i64,
     /// Every open coordinator, each sent as its own `coordinator.daily` beside the heartbeat.
     pub coordinators: Vec<super::capture::CoordinatorDaily>,
+    /// The ids earned so far, those from before the first count included.
+    pub achievements_earned: Vec<&'static str>,
 }
 
 /*
@@ -142,6 +144,10 @@ pub fn heartbeat_properties(snapshot: &HeartbeatSnapshot) -> Vec<(&'static str, 
         (
             "agents_used",
             PropertyValue::EnumList(snapshot.agents_used.clone()),
+        ),
+        (
+            "achievements_earned",
+            PropertyValue::EnumList(snapshot.achievements_earned.clone()),
         ),
         ("default_agent", PropertyValue::Enum(snapshot.default_agent)),
         (

@@ -25,7 +25,7 @@ use serde_json::json;
 const TAB: SettingsTabId = SettingsTabId::Flow;
 /// The section with the switch and the buttons.
 const SECTION: &str = FLOW_PAGE;
-const SWITCH: &str = "islandsEnabled";
+const SWITCH: &str = ghostex_settings_catalog::flow::SWITCH_KEY;
 
 pub(crate) fn flow_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
     cx.new(|cx| FlowTab::new(store.clone(), cx)).into()
@@ -87,7 +87,8 @@ impl FlowTab {
             key,
             spec,
             on,
-            Some(reset_key::<Self>(key)),
+            // On for a new install and off for an older one, so Flow has no one default to go to.
+            (key != SWITCH).then(|| reset_key::<Self>(key)),
             move |page: &mut Self, next, _window, cx| {
                 page.store
                     .update(cx, |store, cx| store.update_setting(key, json!(next), cx));
