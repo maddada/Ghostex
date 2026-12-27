@@ -798,9 +798,9 @@ export function windowsNativeRuntimeAssertions() {
           return problem;
         }
         let runtimeWindow = 0;
-        for (const [name, job, phase] of [
-          ['jobs.build', build, 'compile-app'],
-          ['jobs.runtime', runtime, 'compile-runtime'],
+        for (const { name, job, phase } of [
+          { name: 'jobs.build', job: build, phase: 'compile-app' },
+          { name: 'jobs.runtime', job: runtime, phase: 'compile-runtime' },
         ]) {
           const step = job.steps.find((candidate) => runsPhase(candidate, phase));
           if (!step) {
