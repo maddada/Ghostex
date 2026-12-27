@@ -26,8 +26,8 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::model::view_tabs::*;
-use crate::app::render::view_tab_strip::ViewStripTabSlot;
 use crate::app::render::view_tab_strip::view_tab_strip_tooltip_text;
+use crate::app::render::view_tab_strip::{VIEW_TAB_BESIDE_LABEL, VIEW_TAB_STRIP, ViewStripTabSlot};
 use crate::prelude::*;
 
 const VIEW_STRIP_SIDE_CHAT_TAB_GROUP: &str = "ghostex-gpui-view-strip-side-chat-tab";
@@ -39,16 +39,25 @@ impl GhostexGpuiApp {
         slot: ViewStripTabSlot,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let pinned = slot.pinned;
+        let ViewStripTabSlot { pinned, last, .. } = slot;
         let is_showing = self.active_side_chat_tab() == Some(tab_id);
         let title = self.side_chat_tab_title(tab_id);
         let icon = TitlebarMode::SideChat.tab_icon();
         let tooltip_title = title.clone();
         let preview_label = title.clone();
+        let strip = self.tab_strips.get(VIEW_TAB_STRIP);
+        let cut = pinned
+            || strip.cuts(
+                &title,
+                WORKAREA_HEADER_TITLE_TEXT_SIZE,
+                VIEW_TAB_BESIDE_LABEL,
+                cx,
+            );
+        let preview_width = strip.drawn_width();
         let tab = Self::view_strip_tab_frame(
             format!("ghostex-gpui-view-strip-side-chat-tab-{}", tab_id.0),
             VIEW_STRIP_SIDE_CHAT_TAB_GROUP,
-            WORKAREA_VIEW_TAB_WIDTH,
+            &strip,
             slot,
         );
         self.with_view_strip_drop_target(tab, slot.index, cx)
@@ -63,8 +72,13 @@ impl GhostexGpuiApp {
                             .text_color(titlebar_active_text_color())
                     })
             })
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Below, move |window, cx| {
-                titlebar_tooltip(view_tab_strip_tooltip_text(&tooltip_title), window, cx)
+            .when(cut, |this| {
+                this.managed_tooltip_with_placement(
+                    ManagedTooltipPlacement::Below,
+                    move |window, cx| {
+                        titlebar_tooltip(view_tab_strip_tooltip_text(&tooltip_title), window, cx)
+                    },
+                )
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -87,6 +101,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _event: &MouseUpEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
+                    this.tab_strips.get(VIEW_TAB_STRIP).closing(last);
                     this.close_side_chat_tab(tab_id, window, cx);
                 }),
             )
@@ -97,6 +112,7 @@ impl GhostexGpuiApp {
                         icon,
                         image: None,
                         label: preview_label.clone(),
+                        width: preview_width,
                     })
                 },
             )
@@ -119,7 +135,9 @@ impl GhostexGpuiApp {
                         .text_ellipsis()
                         .child(crate::app::screenshot_mode::masked_string(title)),
                 )
-                .child(self.render_view_strip_side_chat_tab_close_button(tab_id, is_showing, cx))
+                .child(
+                    self.render_view_strip_side_chat_tab_close_button(tab_id, is_showing, last, cx),
+                )
             })
             .into_any_element()
     }
@@ -129,6 +147,7 @@ impl GhostexGpuiApp {
         &self,
         tab_id: SideChatTabId,
         is_showing: bool,
+        last: bool,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
         div()
@@ -153,6 +172,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
+                    this.tab_strips.get(VIEW_TAB_STRIP).closing(last);
                     this.close_side_chat_tab(tab_id, window, cx);
                 }),
             )

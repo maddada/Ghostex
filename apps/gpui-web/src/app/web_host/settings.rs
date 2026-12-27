@@ -358,22 +358,27 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
-            SettingsModalCommand::OpenAccounts => {
-                let switched = self.update_native_app_modal::<GpuiSettingsModalWindow, _>(
-                    GpuiAppModalKind::Settings,
-                    cx,
-                    |settings, window, cx| {
-                        settings.select_page(SettingsTabId::Accounts, window, cx)
-                    },
-                );
-                if switched.is_none() {
-                    self.open_gpui_settings_modal(
-                        GpuiAppModalKind::Settings,
-                        &json!({ "modal": "settings", "initialTab": "accounts", "type": "open" }),
-                        cx,
-                    );
-                }
-            }
+            SettingsModalCommand::OpenAccounts => self.open_gpui_settings_accounts_page(None, cx),
+        }
+    }
+
+    /// Settings › Accounts, in the Settings already open when it is.
+    pub(crate) fn open_gpui_settings_accounts_page(
+        &mut self,
+        _window: Option<&mut gpui::Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let switched = self.update_native_app_modal::<GpuiSettingsModalWindow, _>(
+            GpuiAppModalKind::Settings,
+            cx,
+            |settings, window, cx| settings.select_page(SettingsTabId::Accounts, window, cx),
+        );
+        if switched.is_none() {
+            self.open_gpui_settings_modal(
+                GpuiAppModalKind::Settings,
+                &json!({ "modal": "settings", "initialTab": "accounts", "type": "open" }),
+                cx,
+            );
         }
     }
 }

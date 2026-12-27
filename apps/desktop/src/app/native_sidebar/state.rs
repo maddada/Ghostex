@@ -59,6 +59,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) scroll_animation: Option<super::scroll::SidebarScrollAnimation>,
     pub(crate) reveal_flash: Option<(String, web_time::Instant)>,
     pub(crate) dragging: Option<(&'static str, String)>,
+    /// The selected rows that go along with it.
+    pub(crate) drag_selection: std::rc::Rc<[String]>,
     pub(crate) drop_command: Option<serde_json::Value>,
     /// The Space's tile a dragged chat is held over (space_hold.rs).
     pub(crate) space_hold: Option<super::space_hold::SpaceHold>,
@@ -160,6 +162,7 @@ impl NativeSidebarState {
         self.dragging
             .as_ref()
             .is_some_and(|(drag_kind, drag_id)| *drag_kind == kind && drag_id == id)
+            || kind == "session" && self.drag_selection.iter().any(|selected| selected == id)
     }
 }
 

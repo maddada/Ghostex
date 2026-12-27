@@ -325,3 +325,79 @@ async fn a_page_leaves_pings_when_its_pull_request_merged() {
         "dismissed later, it says Dismissed"
     );
 }
+
+/// For later on a page that asks nothing and was opened stays set, also through a later refresh
+/// and a new version of the page (W1195: it switched back by itself right after the click). Once
+/// the page is seen, the mark is refused with a reason instead of being dropped.
+#[tokio::test]
+async fn for_later_on_an_opened_page_stays_and_follows_its_new_version() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let db = open_gxserver_database(&state.paths).expect("db");
+    let server_id = state.metadata.server_id.clone();
+    let repository = DomainRepository::new(&db, server_id.as_str());
+    let session = chat_session(&repository, temp.path());
+    let project_id = session["projectId"].as_str().expect("projectId");
+    let session_id = session["sessionId"].as_str().expect("sessionId");
+    let html = "<!DOCTYPE html><html><body><h1>Prices</h1><p>Four times as much.</p></body></html>";
+    let publish = |replaces: Vec<String>| {
+        call(
+            &state,
+            "/api/publishVisualPage",
+            json!({
+                "title": "How much more expensive is it?", "html": html, "replaces": replaces,
+                "sessionRef": crate::ids::create_global_session_ref(&server_id, project_id, session_id),
+            }),
+        )
+    };
+    let newest = || {
+        crate::session_chat_open_questions::read_published_page_ids(&db, project_id, session_id)
+            .pop()
+            .expect("the published page")
+    };
+    let press = |kind: &'static str, id: String| {
+        call(
+            &state,
+            "/api/answerSessionChatPrompt",
+            json!({
+                "projectId": project_id, "sessionId": session_id,
+                "kind": kind, "questionId": id, "later": true,
+            }),
+        )
+    };
+    let later = || crate::session_chat_open_questions::read_later_ids(&db, project_id, session_id);
+    assert_eq!(publish(vec![]).await.response.status(), StatusCode::OK);
+    let first = newest();
+    tokio::time::sleep(std::time::Duration::from_millis(2_300)).await;
+    let opened = press("pageOpened", first.clone()).await;
+    assert_eq!(opened.response.status(), StatusCode::OK);
+    let marked = press("questionForLater", first.clone()).await;
+    assert_eq!(marked.response.status(), StatusCode::OK);
+    assert_eq!(later(), vec![first.clone()], "right after the click");
+    crate::session_chat_open_questions::refresh(&state, project_id, session_id, None);
+    assert_eq!(later(), vec![first.clone()], "after the next refresh");
+
+    assert_eq!(
+        publish(vec![first.clone()]).await.response.status(),
+        StatusCode::OK
+    );
+    let second = newest();
+    assert_ne!(second, first);
+    crate::session_chat_open_questions::refresh(&state, project_id, session_id, None);
+    assert_eq!(later(), vec![second.clone()], "on the new version at once");
+    tokio::time::sleep(std::time::Duration::from_millis(2_300)).await;
+    crate::session_chat_open_questions::refresh(&state, project_id, session_id, None);
+    assert_eq!(later(), vec![second.clone()], "once it is listed");
+
+    assert_eq!(
+        press("questionRemove", second.clone())
+            .await
+            .response
+            .status(),
+        StatusCode::OK
+    );
+    assert!(later().is_empty(), "seen");
+    let refused = press("questionForLater", second).await;
+    assert_ne!(refused.response.status(), StatusCode::OK);
+    assert!(later().is_empty());
+}

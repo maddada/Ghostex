@@ -56,6 +56,7 @@ impl GhostexGpuiApp {
                 appearance: appearance.clone(),
                 width: px(0.0),
                 pointer_x: px(0.0),
+                count: 0,
             }),
             id: id.clone(),
             title: collection.title.clone(),
@@ -63,6 +64,7 @@ impl GhostexGpuiApp {
             refused: Default::default(),
             hint: Default::default(),
             panes_only: false,
+            selection: Default::default(),
         };
         let rail_width = 2.0;
         let active = collection.collapsed && collection.contains_active_session;

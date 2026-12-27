@@ -36,6 +36,9 @@ pub struct SessionPatch {
     pub session_tag: Option<Option<String>>,
     /// Until when the session is snoozed, three states as the tag has: `Some(None)` wakes it.
     pub snoozed_until: Option<Option<String>>,
+    /// The place a drop gave the row (`sidebarOrder`). Several rows dropped at once are one call
+    /// each, so without it a list read between two of them would put the later ones back.
+    pub sidebar_order: Option<i64>,
     /// The name the user just gave the session, shown until the daemon publishes it (a gxserver
     /// that shows a pending rename does so within one round trip) or the patch expires.
     pub title: Option<String>,
@@ -63,6 +66,7 @@ impl SessionPatch {
             is_favorite: None,
             session_tag: None,
             snoozed_until: None,
+            sidebar_order: None,
             title: None,
             expires_at_ms,
         }
@@ -124,6 +128,11 @@ impl SessionPatch {
         self
     }
 
+    pub fn with_sidebar_order(mut self, sidebar_order: i64) -> Self {
+        self.sidebar_order = Some(sidebar_order);
+        self
+    }
+
     /// This patch on top of `earlier`, whose own answer is still on its way: a chat pinned and then
     /// parked right after shows both. The title and the activity are left out, because they end
     /// sooner than this patch does.
@@ -136,6 +145,7 @@ impl SessionPatch {
         self.is_favorite = self.is_favorite.or(earlier.is_favorite);
         self.session_tag = self.session_tag.or_else(|| earlier.session_tag.clone());
         self.snoozed_until = self.snoozed_until.or_else(|| earlier.snoozed_until.clone());
+        self.sidebar_order = self.sidebar_order.or(earlier.sidebar_order);
         self
     }
 
@@ -154,6 +164,7 @@ impl SessionPatch {
         take(&mut self.is_favorite, &refused.is_favorite);
         take(&mut self.session_tag, &refused.session_tag);
         take(&mut self.snoozed_until, &refused.snoozed_until);
+        take(&mut self.sidebar_order, &refused.sidebar_order);
         take(&mut self.title, &refused.title);
         self
     }
@@ -166,6 +177,7 @@ impl SessionPatch {
             && self.is_favorite.is_none()
             && self.session_tag.is_none()
             && self.snoozed_until.is_none()
+            && self.sidebar_order.is_none()
             && self.title.is_none()
     }
 
@@ -197,6 +209,9 @@ impl SessionPatch {
         }
         if let Some(snoozed_until) = &self.snoozed_until {
             session.snoozed_until = snoozed_until.clone();
+        }
+        if let Some(sidebar_order) = self.sidebar_order {
+            session.sidebar_order = Some(sidebar_order as f64);
         }
         if let Some(title) = &self.title {
             session.title = title.clone();
@@ -236,7 +251,12 @@ pub(crate) struct StoredPatch {
     base_is_favorite: bool,
     base_session_tag: Option<String>,
     base_snoozed_until: Option<String>,
+    base_sidebar_order: Option<i64>,
     base_title: String,
+}
+
+fn sidebar_order_of(session: &PresentationSession) -> Option<i64> {
+    session.sidebar_order.map(|order| order as i64)
 }
 
 fn attention_event_id(session: &PresentationSession) -> Option<&str> {
@@ -258,6 +278,7 @@ impl StoredPatch {
             base_is_favorite: server.is_favorite,
             base_session_tag: server.session_tag.clone(),
             base_snoozed_until: server.snoozed_until.clone(),
+            base_sidebar_order: sidebar_order_of(server),
             base_title: server.title.clone(),
         }
     }
@@ -320,6 +341,13 @@ impl StoredPatch {
                 }
                 pending = true;
             }
+        }
+        let sidebar_order = sidebar_order_of(server);
+        if self.patch.sidebar_order.is_some() && self.patch.sidebar_order != sidebar_order {
+            if sidebar_order != self.base_sidebar_order {
+                return PatchVerdict::ServerMovedOn;
+            }
+            pending = true;
         }
         if let Some(title) = &self.patch.title {
             if *title != server.title {
