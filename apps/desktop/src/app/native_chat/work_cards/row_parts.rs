@@ -629,6 +629,8 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         let pinned = self.dock_row_menu_open(key);
+        // It keeps its place beside the buttons while the row's Choices are open too.
+        let shown = pinned || self.row_menu_open(key);
         let row = row.clone();
         let menu_key = key.to_owned();
         let (button_id, label, icon) = (
@@ -647,7 +649,7 @@ impl NativeChatView {
             .child(
                 div()
                     .text_color(p.muted)
-                    .when(pinned, |age| age.opacity(0.0))
+                    .when(shown, |age| age.opacity(0.0))
                     .group_hover(hover.clone(), |style| style.opacity(0.0))
                     .child(age.to_string()),
             )
@@ -664,7 +666,7 @@ impl NativeChatView {
                     .items_center()
                     .justify_center()
                     .rounded(px(6.0 * s))
-                    .when(!pinned, |dots| dots.opacity(0.0))
+                    .when(!shown, |dots| dots.opacity(0.0))
                     .when(pinned, |dots| dots.bg(p.foreground.opacity(0.08)))
                     .group_hover(hover.clone(), |style| style.opacity(1.0))
                     .chat_cursor_pointer()
