@@ -115,7 +115,9 @@ impl StartFailureCard {
             "tab" => window.focus_next(cx),
             // A button that has the focus answers for itself.
             "enter" if self.focus.is_focused(window) && !self.trying => {
-                (self.try_again)(window, cx);
+                // It has this card say that it is trying.
+                let try_again = self.try_again.clone();
+                window.defer(cx, move |window, cx| try_again(window, cx));
             }
             _ => return,
         }

@@ -52,6 +52,9 @@ impl GhostexGpuiApp {
         if let Some(stage) = self.islands.stage.clone() {
             stage.update(cx, |stage, cx| stage.remove_contents(&[island], cx));
         }
+        // With nothing open now, a new message box would likely fail as this one did, and its card
+        // would come up for the one just closed.
+        self.islands_expect_chat();
         self.popped_out_ended(island, cx);
         self.islands_reconcile(cx);
     }

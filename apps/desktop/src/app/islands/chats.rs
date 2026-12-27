@@ -842,7 +842,10 @@ impl GhostexGpuiApp {
             },
             view_icon: None,
             view_rows: Vec::new(),
-            terminal: matches!(body, Some(Body::Terminal(_))),
+            terminal: matches!(body, Some(Body::Terminal(_)))
+                || self
+                    .failed_start(key)
+                    .is_some_and(|failed| failed.is_terminal()),
             page: None,
             dot: state.map(|(color, _)| color),
             doing: state.map(|(_, doing)| doing),

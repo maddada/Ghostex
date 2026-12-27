@@ -81,7 +81,9 @@ pub fn start_failure_words(failure: &StartFailure) -> StartFailureWords {
             (Starting::Terminal, None) => "Ghostex couldn't open it. Try again.".to_string(),
         }
     };
-    let details = (!message.is_empty() && message != sentence).then(|| message.to_string());
+    // That nobody answered is all there is to know.
+    let more = !failure.unanswered && !message.is_empty() && message != sentence;
+    let details = more.then(|| message.to_string());
     StartFailureWords {
         title,
         sentence,
