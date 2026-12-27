@@ -40,7 +40,6 @@ pub fn default_color_palette() -> [ffi::GhosttyColorRgb; 256] {
 }
 
 /// A colour as Ghostty's config takes one: `#282c34`, `282c34`, `#abc`, `rgb:28/2c/34` or an X11 name.
-#[cfg(any(target_os = "macos", test))]
 pub fn parse_color(value: &str) -> Option<ffi::GhosttyColorRgb> {
     let mut color = ffi::GhosttyColorRgb::default();
     // SAFETY: the call reads `value.len()` bytes and writes one colour.
@@ -50,7 +49,6 @@ pub fn parse_color(value: &str) -> Option<ffi::GhosttyColorRgb> {
 }
 
 /// One `palette` line of Ghostty's config: `4=#7aa2f7`.
-#[cfg(any(target_os = "macos", test))]
 pub fn parse_palette_entry(value: &str) -> Option<(u8, ffi::GhosttyColorRgb)> {
     let mut index = 0;
     let mut color = ffi::GhosttyColorRgb::default();

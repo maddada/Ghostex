@@ -261,6 +261,11 @@ fn gpui_terminal_theme(name: &str) -> Option<GpuiTerminalTheme> {
         };
         let key = key.trim();
         let value = value.trim();
+        // Ghostty takes any value in quotes, too.
+        let value = value
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+            .unwrap_or(value);
         let cell = parse_terminal_configured_color;
         let read = match key {
             "foreground" => read_theme_color(&mut theme.foreground, value, parse_theme_rgb),
@@ -303,9 +308,8 @@ fn read_theme_palette(palette: &mut [Rgb; 256], value: &str) -> Option<()> {
         *palette = crate::ghostty_vt::default_color_palette();
         return Some(());
     }
-    let (index, color) = value.split_once('=')?;
-    let index = index.trim().parse::<usize>().ok()?;
-    *palette.get_mut(index)? = parse_theme_rgb(color.trim())?;
+    let (index, color) = crate::ghostty_vt::parse_palette_entry(value)?;
+    palette[usize::from(index)] = color;
     Some(())
 }
 
@@ -364,24 +368,14 @@ fn custom_ghostty_theme_source(name: &str) -> Option<String> {
         .find_map(|path| std::fs::read_to_string(path).ok())
 }
 
-/// A theme colour: six hex digits, with or without a leading `#`, as Ghostty itself reads them.
+/// A theme colour in any form Ghostty's own config takes.
 ///
-/// CDXC:Theming 2026-11-01 WHY:
-/// Theme projects' own Ghostty files (the Catppuccin and Kanagawa palettes the theme presets
-/// bundle) write `background = 1e1e2e` without the `#`, which Ghostty accepts; requiring it would
-/// drop those palettes wherever this parser reads them (light mode, Windows and Linux). Anything
-/// but exactly six ASCII hex digits is still refused, so a stray sign or a multi-byte character
-/// never reaches the byte slicing below.
+/// CDXC:Theming 2026-12-27 WHY:
+/// Ghostty's own reader decides, because theme files are written for Ghostty: a reader of our own
+/// first refused `1e1e2e` without the `#` and later the names (`foreground = pink`). The terminal
+/// library already carries it for programs that set colours, so using it here adds about 3 KB.
 pub(crate) fn parse_theme_rgb(value: &str) -> Option<Rgb> {
-    let hex = value.strip_prefix('#').unwrap_or(value);
-    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    Some(Rgb {
-        r: u8::from_str_radix(&hex[0..2], 16).ok()?,
-        g: u8::from_str_radix(&hex[2..4], 16).ok()?,
-        b: u8::from_str_radix(&hex[4..6], 16).ok()?,
-    })
+    crate::ghostty_vt::parse_color(value)
 }
 
 /// A colour, or one of the two words Ghostty takes in its place (`TerminalColor.parseCLI` in
@@ -1005,10 +999,10 @@ mod ghostex_palette_tests {
     }
 
     #[test]
-    fn a_named_foreground_or_background_costs_only_itself() {
+    fn an_unknown_foreground_or_background_costs_only_itself() {
         let (black, white) = ("000000".to_string(), "ffffff".to_string());
-        let named = GOOD.replace("foreground = #ddeeff", "foreground = pink");
-        let theme = theme_file("named", &named);
+        let unknown = GOOD.replace("foreground = #ddeeff", "foreground = pinkish");
+        let theme = theme_file("unknown", &unknown);
         assert_eq!(theme.skipped, ["6:foreground"]);
         assert_eq!(hex(theme.colors(false).foreground), white);
         assert_eq!(hex(theme.colors(true).foreground), black);
@@ -1017,8 +1011,8 @@ mod ghostex_palette_tests {
         assert_eq!(configured_hex(theme.selection_background), "334455");
 
         let theme = theme_file(
-            "named",
-            &named.replace("background = #102030", "background = navy"),
+            "unknown",
+            &unknown.replace("background = #102030", "background = navy-ish"),
         );
         assert_eq!(theme.skipped, ["5:background", "6:foreground"]);
         for (light, foreground, background) in [(false, &white, &black), (true, &black, &white)] {
@@ -1038,10 +1032,53 @@ mod ghostex_palette_tests {
     }
 
     #[test]
-    fn theme_colours_read_with_or_without_the_hash_and_refuse_anything_else() {
+    fn a_theme_file_can_use_every_colour_form_ghostty_takes() {
+        let source = "foreground = pink\nbackground = \"Navy Blue\"\ncursor-color = ORANGERED\n\
+                      cursor-text = #fff\nselection-foreground = \"cell-background\"\n\
+                      selection-background = rgb:33/44/55\npalette = 0=dark slate gray\n\
+                      palette = 0x1 = Tomato\npalette = 0b10=0f0\npalette = \"0o3=gold\"\n\
+                      palette = 4=rgbi:0/0.5/1\npalette = 5=not a colour\n";
+        let theme = theme_file("forms", source);
+        let colors = theme.colors(false);
+        assert_eq!(theme.skipped, ["12:palette"]);
+        assert_eq!(hex(colors.foreground), "ffc0cb");
+        assert_eq!(hex(colors.background), "000080");
+        assert_eq!(configured_hex(theme.cursor), "ff4500");
+        assert_eq!(configured_hex(theme.cursor_text), "ffffff");
+        assert_eq!(
+            theme.selection_foreground,
+            Some(TerminalConfiguredColor::CellBackground)
+        );
+        assert_eq!(configured_hex(theme.selection_background), "334455");
+        let mut palette = crate::ghostty_vt::default_color_palette().map(hex);
+        for (index, color) in ["2f4f4f", "ff6347", "00ff00", "ffd700", "007fff"]
+            .into_iter()
+            .enumerate()
+        {
+            palette[index] = color.to_string();
+        }
+        assert_eq!(colors.palette.map(hex), palette);
+    }
+
+    #[test]
+    fn a_theme_colour_takes_ghosttys_spellings_and_refuses_anything_else() {
         let rgb = |value: &str| parse_theme_rgb(value).map(hex);
-        assert_eq!(rgb("1e1e2e").as_deref(), Some("1e1e2e"));
-        assert_eq!(rgb("#1E1E2E").as_deref(), Some("1e1e2e"));
+        for (value, expected) in [
+            ("1e1e2e", "1e1e2e"),
+            ("#1E1E2E", "1e1e2e"),
+            ("#345", "334455"),
+            ("345", "334455"),
+            ("#111222333", "112233"),
+            ("#1e1e1e1e2e2e", "1e1e2e"),
+            ("rgb:1/22/3333", "112233"),
+            ("rgbi:1.0/0.0/0.5", "ff007f"),
+            ("black", "000000"),
+            ("  Medium Spring Green\t", "00fa9a"),
+            ("mediumspringgreen", "00fa9a"),
+            ("GREY50", "7f7f7f"),
+        ] {
+            assert_eq!(rgb(value).as_deref(), Some(expected), "{value:?}");
+        }
         for malformed in [
             "",
             "#",
@@ -1051,6 +1088,11 @@ mod ghostex_palette_tests {
             "1e1e2g",
             "##1e1e2e",
             "a\u{e9}aaa",
+            "pinkish",
+            "medium_spring_green",
+            "rgb:1e/1e",
+            "rgbi:2/0/0",
+            "cell-foreground",
         ] {
             assert_eq!(rgb(malformed), None, "{malformed:?}");
         }
