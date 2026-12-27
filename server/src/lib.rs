@@ -301,6 +301,7 @@ mod session_chat_mode_availability;
 mod session_chat_mode_restart;
 mod session_chat_model_selection;
 mod session_chat_model_selection_alert;
+mod session_chat_model_selection_errors;
 mod session_chat_model_trail;
 pub(crate) mod session_chat_muse;
 pub(crate) mod session_chat_native_watch;

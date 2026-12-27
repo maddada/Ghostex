@@ -238,10 +238,21 @@ impl Client {
         method: &str,
         body: Option<Value>,
     ) -> Result<Value, DomainStateError> {
+        self.try_session(id, suffix, method, body)
+            .map_err(|failure| failure.error)
+    }
+
+    pub(crate) fn try_session(
+        &self,
+        id: &str,
+        suffix: &str,
+        method: &str,
+        body: Option<Value>,
+    ) -> Result<Value, RequestFailure> {
         if !safe_id(id) {
-            return Err(error("Invalid OpenCode session ID."));
+            return Err(error("Invalid OpenCode session ID.").into());
         }
-        self.request(method, &format!("/api/session/{id}{suffix}"), body)
+        self.try_request(method, &format!("/api/session/{id}{suffix}"), body)
     }
 
     /// Whether the service holds conversation `id`; only its "not found" answer reads as no.
