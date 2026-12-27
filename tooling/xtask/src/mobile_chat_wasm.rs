@@ -2,17 +2,21 @@
 //! page the app's hidden WebView loads (docs/2026-10-23/mobile-ota/webview-core/PLAN.md).
 //!
 //! Builds `packages/gx-chat-wasm` for wasm32-unknown-unknown, shrinks it with binaryen's
-//! `wasm-opt -O3`, and writes `apps/mobile/app/assets/chat-core/chat-core.html` from
-//! `packages/gx-chat-wasm/page/chat-core.html` with the wasm as base64. The output is a gitignored
-//! build product that Metro bundles into the app and its over-the-air updates.
+//! `wasm-opt -O3`, gzips it deterministically, and writes
+//! `apps/mobile/app/assets/chat-core/chat-core.html` from
+//! `packages/gx-chat-wasm/page/chat-core.html` with the gzipped wasm as base64. The output is a
+//! gitignored build product that Metro bundles into the app and its over-the-air updates.
 
 use std::fs;
+use std::io::Write;
 use std::process::Command;
+
+use flate2::{Compression, GzBuilder};
 
 use crate::bail;
 use crate::util::{check, root, Res};
 
-const PLACEHOLDER: &str = "__GX_CHAT_CORE_WASM_BASE64__";
+const PLACEHOLDER: &str = "__GX_CHAT_CORE_WASM_GZIP_BASE64__";
 
 pub fn run(args: &[String]) -> Res<i32> {
     if let Some(arg) = args.first() {
@@ -60,23 +64,36 @@ pub fn run(args: &[String]) -> Res<i32> {
     )?;
 
     let wasm = fs::read(&optimized)?;
+    let gzipped = gzip_best(&wasm)?;
     let template = fs::read_to_string(crate_dir.join("page/chat-core.html"))?;
     if template.matches(PLACEHOLDER).count() != 1 {
         bail!("page/chat-core.html must contain {PLACEHOLDER} exactly once.");
     }
-    let page = template.replace(PLACEHOLDER, &base64(&wasm));
+    let page = template.replace(PLACEHOLDER, &base64(&gzipped));
     let out_dir = app_dir.join("assets/chat-core");
     fs::create_dir_all(&out_dir)?;
     let out = out_dir.join("chat-core.html");
     fs::write(&out, &page)?;
     println!(
-        "Wrote {} ({} bytes; wasm {} bytes after wasm-opt, {} before).",
+        "Wrote {} ({} bytes; wasm {} bytes gzipped, {} after wasm-opt, {} before).",
         out.display(),
         page.len(),
+        gzipped.len(),
         wasm.len(),
         fs::metadata(&built)?.len()
     );
     Ok(0)
+}
+
+/// Deterministic level-9 gzip (`mtime=0`, OS byte `255` unknown) so macOS, Linux, and Windows
+/// produce byte-identical `chat-core.html` pages and identical OTA asset hashes.
+fn gzip_best(data: &[u8]) -> Res<Vec<u8>> {
+    let mut encoder = GzBuilder::new()
+        .mtime(0)
+        .operating_system(255)
+        .write(Vec::new(), Compression::best());
+    encoder.write_all(data)?;
+    Ok(encoder.finish()?)
 }
 
 /// Standard base64 with padding; the page decodes it with `atob`.

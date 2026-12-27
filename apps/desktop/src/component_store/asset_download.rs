@@ -231,6 +231,9 @@ pub(crate) fn download(
         */
         let mut last_error = None;
         for attempt in 1..=3 {
+            if attempt > 1 {
+                let _ = fs::remove_file(destination);
+            }
             // No HttpOptions: no extra headers and no timeout, as before velopack 1.2.161.
             let result =
                 velopack::download::download_url_to_file(url, destination, None, |percent: i16| {
@@ -242,6 +245,7 @@ pub(crate) fn download(
                 });
             match result {
                 Ok(()) => {
+                    flush_file_best_effort(destination);
                     if expected_size > 0 {
                         progress(expected_size);
                     }
@@ -393,6 +397,7 @@ pub(crate) fn download(
             progress(downloaded_bytes);
         }
         if status.success() {
+            flush_file_best_effort(destination);
             Ok(())
         } else {
             Err(format!(

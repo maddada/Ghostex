@@ -678,7 +678,7 @@ async fn answer_session_chat_prompt(
         };
     }
     // Starring a page is the chat's own bookkeeping too: nothing reaches the agent
-    // (session_chat_open_questions.rs `set_starred`).
+    // (session_chat_open_questions/starred_pages.rs `set_starred`).
     if kind == "pageStar" {
         let Some(page_id) = params
             .get("questionId")
@@ -736,7 +736,7 @@ async fn answer_session_chat_prompt(
         };
     }
     // The Inbox's Mark all read on its Pings is the chat's own bookkeeping too: the pings keep their
-    // rows but leave the count, nothing reaches the agent (session_chat_open_questions.rs
+    // rows but leave the count, nothing reaches the agent (session_chat_open_questions/
     // `set_pings_read`). `pingsUnread` is its Undo.
     if kind == "pingsRead" || kind == "pingsUnread" {
         let unread = kind == "pingsUnread";
@@ -798,7 +798,7 @@ async fn answer_session_chat_prompt(
         };
     }
     // Opening a page that waits only to be seen is the chat's own bookkeeping too: it leaves the
-    // count, nothing reaches the agent (session_chat_open_questions.rs `set_opened`).
+    // count, nothing reaches the agent (session_chat_open_questions/opened_pages.rs `set_opened`).
     if kind == "pageOpened" || kind == "pageUnopened" {
         let unopen = kind == "pageUnopened";
         let Some(page_id) = params
@@ -971,7 +971,7 @@ async fn answer_session_chat_prompt(
         };
     }
     // "For later" and removing a question form or page without answering it are the chat's own
-    // bookkeeping: nothing reaches the agent now (session_chat_open_questions.rs, `set_later` and
+    // bookkeeping: nothing reaches the agent now (session_chat_open_questions/for_later.rs, `set_later` and
     // `set_removed`). A removal that is the user's Dismiss names the question (`dismissed`), which
     // the next message the agent gets anyway tells it of (session_chat_dismissed.rs).
     if kind == "questionForLater" || kind == "questionRemove" || kind == "questionRestore" {
@@ -993,7 +993,7 @@ async fn answer_session_chat_prompt(
         let remove = kind == "questionRemove";
         let restore = kind == "questionRestore";
         let later = params.get("later").and_then(Value::as_bool).unwrap_or(true);
-        // Snooze: For later with an end (session_chat_open_questions.rs `LATER_UNTIL_KEY`). No
+        // Snooze: For later with an end (session_chat_open_questions/for_later.rs `LATER_UNTIL_KEY`). No
         // length, or hours out of range, is For later with none.
         let snooze_end = match SnoozeFor::from_params(&params).filter(|_| later) {
             None => None,

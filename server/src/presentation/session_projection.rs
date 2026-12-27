@@ -270,7 +270,7 @@ pub(crate) fn is_presentation_git_action(value: &str) -> bool {
 /// What a stored session row asks of the user, in any lifecycle state: its open questions and its
 /// open Needs you to-dos (session_needs_you/, CDXC:Notifications 2026-11-16). The questions are the
 /// open ```questions forms and question pages, counted while the agent works as well
-/// (CDXC:SessionStatus 2026-10-20 in server/src/session_chat_open_questions.rs), and Codex's
+/// (CDXC:SessionStatus 2026-10-20 in server/src/session_chat_open_questions/), and Codex's
 /// asynchronous ones. The pink dot and the voice call (voice_agent/sessions.rs) both count here.
 pub(crate) fn unanswered_asks(session: &Value) -> (usize, usize) {
     let questions = crate::session_chat_async_questions::pending_question_count(session)

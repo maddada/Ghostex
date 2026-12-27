@@ -123,6 +123,7 @@ pub(super) fn dismiss_why(state: &ChatState, id: &str, key: &str, title: &str) -
         "hint": ghostex_gx_protocol::suggestion_types::WHY_NOT,
         "tag": "",
         "name": super::work_cards::reply_name(title),
+        "title": super::work_cards::reply_title(title),
         "send": { "type": "inboxStatuses", "op": "answer", "id": id, "answer": "dismiss" },
     })
 }

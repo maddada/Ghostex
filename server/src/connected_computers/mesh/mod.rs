@@ -24,8 +24,8 @@ mod sync;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use door::use_helpers;
 pub(super) use door::{moved_to, ways_to};
+pub(crate) use door::{stop_all as stop_door_tunnels, use_helpers};
 pub(super) use links::{
     accepts_source, authorizes, checking, is_mesh_link, list, lookup, off, send, shut_out,
     usable_link, CHECKING,

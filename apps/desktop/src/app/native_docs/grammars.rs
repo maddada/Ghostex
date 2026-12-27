@@ -6,8 +6,40 @@
 
 use gpui_component::highlighter::{LanguageConfig, LanguageRegistry};
 
-/// Adds the Dockerfile and HCL grammars to the editor's highlighter once per process,
-/// so a ```dockerfile fence in chat or a Docs/Agents Hub editor colours seamlessly.
+/// Injection query for ERB templates: HTML outside tags and Ruby inside tags (gpui-component
+/// wired `Language::Erb` to `INJECTIONS_EJS_QUERY`, which injected JavaScript instead of Ruby).
+const ERB_INJECTIONS: &str = r#"((content) @injection.content
+ (#set! injection.language "html")
+ (#set! injection.combined))
+
+((code) @injection.content
+ (#set! injection.language "ruby")
+ (#set! injection.combined))
+"#;
+
+/// Replaces the highlight query of a language gpui-component already registered with a grammar
+/// (CMake, GraphQL and Protobuf ship their parsers in gpui-component with empty highlight queries).
+fn attach_highlights(registry: &LanguageRegistry, name: &str, highlights: &str) {
+    if let Some(config) = registry.language(name)
+        && let Some(language) = config.language
+    {
+        registry.register(
+            name,
+            &LanguageConfig::new(
+                name,
+                language,
+                config.injection_languages,
+                highlights,
+                &config.injections,
+                &config.locals,
+            ),
+        );
+    }
+}
+
+/// Adds the Dockerfile and HCL grammars and fills in the missing highlight/injection queries for
+/// CMake, GraphQL, Protobuf and ERB once per process, so chat fences and Files/Agents Hub editors
+/// colour them seamlessly.
 /// Thread-safe and idempotent so startup can warm it off the main thread after `firstFrame`
 /// while any view opening earlier can call it synchronously on demand.
 pub(crate) fn register() {
@@ -38,5 +70,35 @@ pub(crate) fn register() {
                 "",
             ),
         );
+        attach_highlights(
+            registry,
+            "cmake",
+            include_str!("grammars/cmake-highlights.scm"),
+        );
+        attach_highlights(
+            registry,
+            "graphql",
+            include_str!("grammars/graphql-highlights.scm"),
+        );
+        attach_highlights(
+            registry,
+            "proto",
+            include_str!("grammars/proto-highlights.scm"),
+        );
+        if let Some(config) = registry.language("erb")
+            && let Some(language) = config.language
+        {
+            registry.register(
+                "erb",
+                &LanguageConfig::new(
+                    "erb",
+                    language,
+                    vec!["html".into(), "ruby".into()],
+                    &config.highlights,
+                    ERB_INJECTIONS,
+                    &config.locals,
+                ),
+            );
+        }
     });
 }

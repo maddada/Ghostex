@@ -87,7 +87,8 @@ pub(crate) fn keep_your_image(source: &Path) -> Result<PathBuf, String> {
         std::process::id(),
         crate::components::unique()
     ));
-    let written = std::fs::write(&partial, &bytes).and_then(|()| std::fs::rename(&partial, &kept));
+    let written = crate::components::integrity::write_and_sync(&partial, &bytes)
+        .and_then(|()| std::fs::rename(&partial, &kept));
     if let Err(error) = written {
         let _ = std::fs::remove_file(&partial);
         return Err(format!("Could not keep {name}: {error}."));
@@ -134,13 +135,52 @@ fn download_url(artwork: &Artwork) -> String {
     )
 }
 
+enum ArtworkState {
+    Intact,
+    Missing,
+    Damaged,
+    Unreadable(String),
+}
+
+fn inspect_artwork_file(path: &Path, artwork: &Artwork) -> ArtworkState {
+    let meta = match crate::components::integrity::retry_transient_io(|| {
+        std::fs::symlink_metadata(path)
+    }) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ArtworkState::Missing,
+        Err(error) => return ArtworkState::Unreadable(error.to_string()),
+    };
+    if !meta.is_file() || meta.len() != artwork.size_bytes {
+        return ArtworkState::Damaged;
+    }
+    let result = crate::components::integrity::retry_transient_io(|| {
+        let mut opened = std::fs::File::open(path)?;
+        crate::components::integrity::digest_file(&mut opened)
+    });
+    match result {
+        Ok((size, sha256)) if size == artwork.size_bytes && sha256 == artwork.sha256 => {
+            ArtworkState::Intact
+        }
+        Ok(_) => ArtworkState::Damaged,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ArtworkState::Missing,
+        Err(error) => ArtworkState::Unreadable(error.to_string()),
+    }
+}
+
 /// The kept file of artwork `id`, downloading it first when it is not here. Blocking: run it off
 /// the async runtime.
 pub(crate) fn ensure_artwork(id: &str) -> Result<PathBuf, String> {
     let artwork = artwork_by_id(id).ok_or_else(|| format!("There is no artwork \"{id}\"."))?;
     let path = kept_path(artwork);
-    if is_downloaded(artwork) {
-        return Ok(path);
+    match inspect_artwork_file(&path, artwork) {
+        ArtworkState::Intact => return Ok(path),
+        ArtworkState::Unreadable(error) => {
+            return Err(format!(
+                "Could not read the {} artwork right now: {error}",
+                artwork.name
+            ));
+        }
+        ArtworkState::Missing | ArtworkState::Damaged => {}
     }
     let dir = art_dir();
     std::fs::create_dir_all(&dir)
@@ -187,11 +227,13 @@ pub(crate) fn ensure_artwork(id: &str) -> Result<PathBuf, String> {
             file.write_all(&buffer[..read])
                 .map_err(|error| error.to_string())?;
         }
-        file.flush().map_err(|error| error.to_string())?;
+        file.sync_all().map_err(|error| error.to_string())?;
         if done != artwork.size_bytes || hex::encode(hasher.finalize()) != artwork.sha256 {
             return Err("it does not match the artwork this app expects".to_string());
         }
-        std::fs::rename(&partial, &path).map_err(|error| error.to_string())
+        std::fs::rename(&partial, &path).map_err(|error| error.to_string())?;
+        crate::components::integrity::flush_folder(&dir);
+        Ok(())
     })();
     if let Err(error) = result {
         let _ = std::fs::remove_file(&partial);

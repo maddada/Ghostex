@@ -56,10 +56,10 @@ if [[ "${1:-}" == "--phase" ]]; then
 	shift 2
 fi
 case "$PHASE" in
-all | prepare | prepare-sources | prepare-runtime | build-server | stage-runtime | build-desktop | assemble | sign-app | symbols | publish-components | dmg | notarize | finalize) ;;
+all | prepare | prepare-sources | prepare-runtime | build-server | build-native-runtime | stage-runtime | build-desktop | assemble | sign-app | symbols | publish-components | dmg | notarize | finalize) ;;
 *)
 	echo "Unknown macOS release phase: $PHASE" >&2
-	echo "Expected one of: all prepare prepare-sources prepare-runtime build-server stage-runtime build-desktop assemble sign-app symbols publish-components dmg notarize finalize" >&2
+	echo "Expected one of: all prepare prepare-sources prepare-runtime build-server build-native-runtime stage-runtime build-desktop assemble sign-app symbols publish-components dmg notarize finalize" >&2
 	exit 2
 	;;
 esac
@@ -72,7 +72,7 @@ release_gpui_require_command codesign
 release_gpui_require_command hdiutil
 if [[ "$PHASE" == "all" || "$PHASE" == "prepare" || "$PHASE" == "prepare-sources" ]]; then
 	release_gpui_prepare_output "$REPO_ROOT" "$OUTPUT"
-else
+elif [[ "$PHASE" != "build-native-runtime" ]]; then
 	[[ -d "$OUTPUT" ]] || {
 		echo "Release output $OUTPUT does not exist; run --phase prepare first" >&2
 		exit 1
@@ -84,8 +84,12 @@ SIGNING_IDENTITY="${GHOSTEX_CODE_SIGN_IDENTITY:-Developer ID Application: Mohama
 NOTARY_PROFILE="${GHOSTEX_NOTARY_PROFILE:-notarytool-profile}"
 UPDATE_SPARKLE="${GHOSTEX_RELEASE_UPDATE_SPARKLE:-1}"
 MACOS_STAGE="${GHOSTEX_MACOS_RELEASE_STAGE:-all}"
-SPARKLE_ROOT="$($SCRIPT_DIR/prepare-sparkle.sh)"
-SPARKLE_FRAMEWORK="$SPARKLE_ROOT/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+SPARKLE_ROOT=""
+SPARKLE_FRAMEWORK=""
+if [[ "$PHASE" != "build-server" && "$PHASE" != "build-native-runtime" ]]; then
+	SPARKLE_ROOT="$($SCRIPT_DIR/prepare-sparkle.sh)"
+	SPARKLE_FRAMEWORK="$SPARKLE_ROOT/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+fi
 REMOTE_ROOT="$REPO_ROOT/build/remote-gxserver-linux"
 CODE_SERVER_COMPONENT_VERSION=""
 CODE_SERVER_LINUX_X64_ARCHIVE=""
@@ -241,8 +245,19 @@ phase_build_server() {
 	(
 		cd "$gxserver_root"
 		GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
-			"$cargo_bin" build --release --bins --manifest-path "$gxserver_root/Cargo.toml" --target aarch64-apple-darwin ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
+			"$cargo_bin" build --release --bin gxserver --manifest-path "$gxserver_root/Cargo.toml" --target aarch64-apple-darwin ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
 	)
+}
+
+# Builds the unsigned native macOS runtime binaries (zmx, gxserver, ghostex-tray,
+# ghostex-screen) in one pass through prepare-macos-runtime.sh so jobs.runtime
+# in release-gpui-macos.yml compiles them in parallel with jobs.build.
+phase_build_native_runtime() {
+	GHOSTEX_MACOS_ARCH=arm64 \
+		GHOSTEX_MACOS_BUILD_NATIVE_BINS_ONLY=1 \
+		GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
+		GHOSTEX_CARGO_TIMINGS="${GHOSTEX_CARGO_TIMINGS:-0}" \
+		"$REPO_ROOT/apps/desktop/scripts/prepare-macos-runtime.sh"
 }
 
 phase_stage_runtime() {
@@ -280,41 +295,39 @@ phase_stage_runtime() {
 			GHOSTEX_CODE_SERVER_COMPONENT_VERSION="$CODE_SERVER_COMPONENT_VERSION" \
 			GHOSTEX_ON_DEMAND_ASSETS=1 \
 			GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
+			GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS="${GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS:-0}" \
 			"$REPO_ROOT/apps/desktop/scripts/prepare-macos-runtime.sh"
 	fi
 }
 
-# Opt-in pre-warm of the desktop crate. Mirrors the cargo step inside
-# apps/desktop/scripts/build-macos-rust.sh (run by build-macos-app.sh): cwd
-# apps/desktop, CEF_PATH exported to the crate-local cef-cache, the same two
-# binaries, and the same environment block phase_assemble hands that script
-# (keep the two lists identical) so every rerun-if-env-changed input matches
-# and the later build is a no-op.
+# Opt-in pre-warm of the desktop crate. Invokes apps/desktop/scripts/build-macos-rust.sh
+# directly with the same environment block phase_assemble hands build-macos-app.sh,
+# so both phases share MACOSX_DEPLOYMENT_TARGET=15.0, the versioned CEF_PATH,
+# the exact cargo arguments and every rerun-if-env-changed input, making the
+# later build inside assemble a no-op.
 # CDXC:Release 2026-10-19 WHY: the pre-warm built `--bins`, which also compiled and linked the smoke and demo binaries and the Windows installer that the bundle never ships (build-macos-rust.sh dropped them on 2026-09-04).
+# CDXC:Release 2026-12-27 WHY: duplicating `cargo build` here dropped build-macos-app.sh's MACOSX_DEPLOYMENT_TARGET=15.0 (and ghostex_prepare_versioned_cef_path), invalidating cef-dll-sys, cef, apps/desktop/build.rs and ghostex-gpui in assemble (26m50s lost in 14.2.0 run 51663951225; 28m51s lost in 14.3.0 run 52082677066). Delegating to build-macos-rust.sh removes the duplication at the source.
 phase_build_desktop() {
 	if [[ "$USE_PREBUILT_RUST" == "1" ]]; then
 		echo "Prebuilt GPUI Rust binaries are in use; nothing to pre-build for ghostex-gpui."
 		return 0
 	fi
-	(
-		cd "$REPO_ROOT/apps/desktop"
-		export CEF_PATH="$REPO_ROOT/apps/desktop/build/cef-cache"
-		GHOSTEX_MACOS_ARCH=arm64 \
-			GHOSTEX_GPUI_APP_NAME=Ghostex \
-			GHOSTEX_GPUI_BUNDLE_ID=com.madda.ghostex.host \
-			GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
-			GHOSTEX_GPUI_BUILD_VERSION="$BUILD_NUMBER" \
-			GHOSTEX_GPUI_SPARKLE_FEED_URL=https://raw.githubusercontent.com/maddada/Ghostex/main/appcast.xml \
-			GHOSTEX_GPUI_SPARKLE_FRAMEWORK="$SPARKLE_FRAMEWORK" \
-			GHOSTEX_REQUIRE_SPARKLE=1 \
-			GHOSTEX_REQUIRE_REMOTE_GXSERVER_LINUX_PACKAGES=1 \
-			GHOSTEX_REMOTE_GXSERVER_LINUX_X64_PACKAGE="$REMOTE_ROOT/x64/package" \
-			GHOSTEX_REMOTE_GXSERVER_LINUX_ARM64_PACKAGE="$REMOTE_ROOT/arm64/package" \
-			GHOSTEX_ON_DEMAND_ASSETS=1 \
-			GHOSTEX_GPUI_SIGN_IDENTITY="$SIGNING_IDENTITY" \
-			GHOSTEX_GPUI_SIGN_TIMESTAMP_FLAG=--timestamp \
-			cargo build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
-	)
+	GHOSTEX_MACOS_ARCH=arm64 \
+		GHOSTEX_GPUI_APP_NAME=Ghostex \
+		GHOSTEX_GPUI_BUNDLE_ID=com.madda.ghostex.host \
+		GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
+		GHOSTEX_GPUI_BUILD_VERSION="$BUILD_NUMBER" \
+		GHOSTEX_GPUI_SPARKLE_FEED_URL=https://raw.githubusercontent.com/maddada/Ghostex/main/appcast.xml \
+		GHOSTEX_GPUI_SPARKLE_FRAMEWORK="$SPARKLE_FRAMEWORK" \
+		GHOSTEX_REQUIRE_SPARKLE=1 \
+		GHOSTEX_REQUIRE_REMOTE_GXSERVER_LINUX_PACKAGES=1 \
+		GHOSTEX_REMOTE_GXSERVER_LINUX_X64_PACKAGE="$REMOTE_ROOT/x64/package" \
+		GHOSTEX_REMOTE_GXSERVER_LINUX_ARM64_PACKAGE="$REMOTE_ROOT/arm64/package" \
+		GHOSTEX_ON_DEMAND_ASSETS=1 \
+		GHOSTEX_GPUI_SIGN_IDENTITY="$SIGNING_IDENTITY" \
+		GHOSTEX_GPUI_SIGN_TIMESTAMP_FLAG=--timestamp \
+		GHOSTEX_CARGO_TIMINGS="${GHOSTEX_CARGO_TIMINGS:-0}" \
+		/bin/bash "$REPO_ROOT/apps/desktop/scripts/build-macos-rust.sh"
 }
 
 phase_assemble() {
@@ -760,6 +773,7 @@ prepare) phase_prepare ;;
 prepare-sources) phase_prepare_sources ;;
 prepare-runtime) phase_prepare_runtime ;;
 build-server) phase_build_server ;;
+build-native-runtime) phase_build_native_runtime ;;
 stage-runtime) phase_stage_runtime ;;
 build-desktop) phase_build_desktop ;;
 assemble) phase_assemble ;;

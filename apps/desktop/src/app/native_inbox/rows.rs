@@ -8,7 +8,9 @@
 //! CDXC:Inbox 2026-12-26 DECISION:
 //! User, of rows with their reason or command under them: "i want every item in the inbox to just be 1 line item", and that text belongs in "the floating card when i click on one of these items". So no row has a second line, also not for an answer that did not go through.
 
-use ghostex_gx_core::{InboxProject, InboxStepId};
+use std::rc::Rc;
+
+use ghostex_gx_core::{InboxList, InboxProject, InboxStepId};
 use ghostex_gx_protocol::suggestion_types;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -18,9 +20,9 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
-use super::menus::item_menu;
+use super::menus::{MenuItems, item_menu};
 use super::motion::{Rows, row_name};
-use super::page::{InboxPage, row_key, session_of};
+use super::page::{InboxPage, ListedRow, row_key, session_of};
 use super::parts::{
     COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
 };
@@ -142,27 +144,45 @@ fn answer_width(cx: &gpui::App) -> Pixels {
         .fold(at(58.0), Pixels::max)
 }
 
+/// How high a row is.
+pub(super) const ROW: f32 = 36.0;
 /// Where a row's title starts, and the middle of its line.
 const TITLE_AT: (f32, f32) = (55.0, 18.0);
 
 impl InboxPage {
     pub(super) fn render_row(
         &self,
-        project: &InboxProject,
-        row: &Value,
+        list: &Rc<InboxList>,
+        (project, row): (&InboxProject, &Value),
         // In a group of every project (Urgent, Suggestions), whose rows say which one they are from.
         named: bool,
         rows: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
+        let listed = ListedRow::of(list, project, row)?;
         let key = row_key(project, row);
+        // The one the keyboard is in keeps it out of sight too.
+        let always = self.focused_row.as_ref() == Some(&key);
+        let place = (row_name(&key), TITLE_AT, ROW);
+        let p = *p;
+        Some(self.line(place, always, rows, cx, move |page, cx| {
+            page.row_line(&listed, key, named, &p, cx)
+        }))
+    }
+
+    fn row_line(
+        &self,
+        listed: &ListedRow,
+        key: String,
+        named: bool,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (project, row) = (listed.project.get(), listed.get());
         // Why an answer did not go through is on a notice's card.
         let notice = is_notice(row);
         let refused = if notice { "" } else { text(row, "refused") }.to_string();
-        if let Some(space) = rows.space(row_name(&key), TITLE_AT, Some(36.0)) {
-            return space;
-        }
         let session = session_of(project, row);
         let (icon, color) = mark(row, p);
         let title = masked_string(match text(row, "notice") {
@@ -212,7 +232,10 @@ impl InboxPage {
         };
         let wash = ui_hover_wash(p.foreground);
         let open_key = key.clone();
-        let menu = item_menu(&session, row, &key, false, false, false);
+        let menu: MenuItems = Rc::new({
+            let (listed, session, key) = (listed.clone(), session, key.clone());
+            move || item_menu(&session, listed.get(), &key, false, false, false)
+        });
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
         let (press_name, press_menu) = (menu_name.clone(), menu.clone());
@@ -229,13 +252,13 @@ impl InboxPage {
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     let at = gpui::Bounds::new(event.position, gpui::size(px(1.0), px(1.0)));
-                    this.show_menu(menu_name.clone(), menu.clone(), at, None, window, cx);
+                    this.show_menu(menu_name.clone(), menu(), at, None, window, cx);
                 }),
             )
             .child(
                 h_flex()
                     .w_full()
-                    .min_h(at(36.0))
+                    .min_h(at(ROW))
                     .pl(at(30.0))
                     .pr(at(8.0))
                     .gap_x(at(10.0))
@@ -248,7 +271,7 @@ impl InboxPage {
                             .flex_1()
                             // Its icon and the start of the title, which nothing ever covers.
                             .min_w(at(TITLE_LEAST))
-                            .h(at(36.0))
+                            .h(at(ROW))
                             .gap(at(10.0))
                             .cursor_pointer()
                             .rounded(at(6.0))
@@ -294,8 +317,8 @@ impl InboxPage {
                                             event.position(),
                                             gpui::size(px(1.0), px(1.0)),
                                         );
-                                        let (name, rows) = (press_name.clone(), press_menu.clone());
-                                        this.show_menu(name, rows, at, None, window, cx);
+                                        let name = press_name.clone();
+                                        this.show_menu(name, press_menu(), at, None, window, cx);
                                         return;
                                     }
                                     let id = InboxStepId(open_key.clone());
@@ -309,7 +332,7 @@ impl InboxPage {
                             .min_w_0()
                             .justify_end()
                             .ml_auto()
-                            .min_h(at(36.0))
+                            .min_h(at(ROW))
                             .gap_x(at(10.0))
                             .gap_y(at(4.0))
                             .when(!at_rest && !pill.is_empty(), |line| {
@@ -361,7 +384,7 @@ impl InboxPage {
                             }),
                     ),
             );
-        rows.row(row_name(&key), TITLE_AT, line)
+        line.into_any_element()
     }
 
     /// What an approval lets the agent do on its card, whole or with its cut said.
@@ -640,7 +663,8 @@ impl InboxPage {
                 }
             }
             Some([_, ..]) => {
-                let items = super::menus::choices(&session, row);
+                let row = row.clone();
+                let items = Rc::new(move || super::menus::choices(&session, &row));
                 buttons.push(self.menu_button(id("choices"), "Choices", items, p, cx));
             }
             _ if !has_page => {

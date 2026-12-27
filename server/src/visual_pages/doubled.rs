@@ -4,7 +4,7 @@
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
 //! User, of a Live page whose author patched the built file with a script that pasted the whole page in a second time: "end of this live page. I see the live page repeated again but with another background and it's weird man ... I don't want to see the same live page twice." Every way of publishing or updating a page refuses such a file, `--allow-broken` included, since no emergency needs a page twice.
-//! SEE-ALSO: server/src/ghostex_cli/show.rs and visual_page_check.rs (say it before the slow check), publish.rs (the gate every publish passes), source.rs and file_page.rs (updates from the page's file).
+//! SEE-ALSO: server/src/ghostex_cli/show.rs and visual_page_check/ (say it before the slow check), publish.rs (the gate every publish passes), source.rs and file_page.rs (updates from the page's file).
 
 use super::markup::{tokens, Token};
 

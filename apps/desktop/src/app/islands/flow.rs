@@ -422,7 +422,8 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The setup opens a chat itself, so the strip needs no message box.
+    /// What was just started (by the setup, or picked in an empty pane) is on its way, so the empty
+    /// strip needs no message box.
     pub(crate) fn islands_expect_chat(&mut self) {
         self.islands.lanes.boxed = true;
     }

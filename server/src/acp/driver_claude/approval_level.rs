@@ -32,7 +32,7 @@ pub(super) fn apply_claude_approval_level(
     let _mode_guard = mode_sync_lock.lock().unwrap_or_else(|p| p.into_inner());
     // Keep Claude in `"plan"` while a `--read-only` thread stays at `Ask`, in `"default"` for
     // Ask / Auto-edits / Full access so `can_use_tool` always routes through Ghostex's allow-once
-    // policy (`acp/approval.rs`) and AskUserQuestion / ExitPlanMode always prompt the user, and
+    // policy (`acp/approval/`) and AskUserQuestion / ExitPlanMode always prompt the user, and
     // in Claude's native `"auto"` mode only for `Auto`.
     let (current_native, effective_read_only) = {
         let s = state.lock().unwrap_or_else(|p| p.into_inner());

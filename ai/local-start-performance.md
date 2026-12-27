@@ -63,6 +63,8 @@ On Linux it runs:
 
 Every Rust build in the repository has no debug info and no symbol table, and on Windows the linker writes no `.pdb` (`CDXC:Build 2026-10-11 DECISION` in the root `.cargo/config.toml`). A panic still logs its message and file:line; backtrace frames print as `<unknown>`.
 
+- **A crate with a section of its own in a `local-start/` file loses that setting**, because cargo then drops the repository-wide `strip`. gxserver gets it back in `server/local-start/stripped.toml`, which the macOS and Linux scripts leave out for `--debug-info` (a `--config` file wins over the environment that flag sets).
+
 When the user asks for crash-debugging info, build with it for that one build:
 
 - `cargo xtask start --debug-info` (or `GHOSTEX_DEBUG_INFO=1 cargo xtask start`) gives function names and file:line in backtraces and symbols for crash dumps. `--debug-info=full` adds variables for a debugger.

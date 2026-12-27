@@ -981,7 +981,7 @@ pub(crate) fn create_agent_fork_session_params(
                     json!(level),
                 );
                 // A copy keeps a level the source's own start would keep, and otherwise follows
-                // the level settings as the source does (acp/approval.rs `saved_level_counts`).
+                // the level settings as the source does (acp/approval/level.rs `saved_level_counts`).
                 for key in [
                     crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
                     crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,

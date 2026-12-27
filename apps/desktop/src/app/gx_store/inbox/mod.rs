@@ -121,6 +121,8 @@ pub(crate) struct InboxHost {
     run: Option<run::OpenRun>,
     /// The computers and whether each was online, as the last join saw them.
     machines: Vec<(MachineId, bool)>,
+    /// Each computer's name and its projects' order, as the last join had them.
+    ordered: Vec<(String, Vec<String>)>,
     joined: Rc<InboxList>,
 }
 
@@ -302,30 +304,28 @@ impl GhostexGpuiApp {
             .map(|(machine, _, online)| (machine.clone(), *online))
             .collect();
         store.inbox.settle_asked();
-        let inputs = &store.sidebar_list.last_inputs;
-        let parts: Vec<(Option<Value>, Vec<String>)> = machines
+        let ordered = self.gx_store_inbox_order(&machines);
+        let store = &mut self.gx_store;
+        store.inbox.ordered = ordered;
+        let lists: Vec<Option<Value>> = machines
             .iter()
             .map(|(machine, ..)| {
-                let list = store.inbox.lists.get(machine);
-                (
-                    list.map(|list| store.inbox.without_leaving(machine, list)),
-                    match list {
-                        Some(_) => sidebar_project_order(&store.core, inputs, machine),
-                        None => Vec::new(),
-                    },
-                )
+                let list = store.inbox.lists.get(machine)?;
+                Some(store.inbox.without_leaving(machine, list))
             })
             .collect();
         let computers: Vec<MachineInbox<'_>> = machines
             .iter()
-            .zip(&parts)
-            .map(|((machine, name, online), (list, order))| MachineInbox {
-                machine,
-                machine_name: name,
-                online: *online,
-                list: list.as_ref(),
-                order,
-            })
+            .zip(lists.iter().zip(&store.inbox.ordered))
+            .map(
+                |((machine, name, online), (list, (_, order)))| MachineInbox {
+                    machine,
+                    machine_name: name,
+                    online: *online,
+                    list: list.as_ref(),
+                    order,
+                },
+            )
             .collect();
         let joined = joined_inbox(&computers);
         if *store.inbox.joined != joined {
@@ -340,19 +340,39 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    /// Each computer's name and, where it has a list, its projects in the sidebar's order.
+    fn gx_store_inbox_order(
+        &self,
+        machines: &[(MachineId, String, bool)],
+    ) -> Vec<(String, Vec<String>)> {
+        let store = &self.gx_store;
+        let inputs = &store.sidebar_list.last_inputs;
+        (machines.iter())
+            .map(|(machine, name, _)| {
+                let order = match store.inbox.lists.contains_key(machine) {
+                    true => sidebar_project_order(&store.core, inputs, machine),
+                    false => Vec::new(),
+                };
+                (name.clone(), order)
+            })
+            .collect()
+    }
+
     /// The sidebar's list is being brought up to date: join again when a computer went offline,
-    /// came back, or joined or left the sidebar, and, while the page is up, to follow the
-    /// projects' order.
+    /// came back, or joined or left the sidebar, and, while the page is up, when the projects'
+    /// order changed. The sidebar changes many times a minute while agents work, and a join copies
+    /// every row of every computer.
     pub(in crate::app::gx_store) fn gx_store_inbox_store_changed(
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        let machines: Vec<(MachineId, bool)> = self
-            .gx_store_inbox_machines()
-            .into_iter()
-            .map(|(machine, _, online)| (machine, online))
-            .collect();
-        if self.inbox_showing() || machines != self.gx_store.inbox.machines {
+        let machines = self.gx_store_inbox_machines();
+        let same = (machines
+            .iter()
+            .map(|(machine, _, online)| (machine, *online)))
+        .eq((self.gx_store.inbox.machines.iter()).map(|(machine, online)| (machine, *online)));
+        let follows = || self.gx_store_inbox_order(&machines) == self.gx_store.inbox.ordered;
+        if !same || (self.inbox_showing() && !follows()) {
             self.gx_store_join_inbox(cx);
         }
     }

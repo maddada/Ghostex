@@ -538,7 +538,7 @@ pub(super) fn options_view(flags: &Flags) -> CliResult<Value> {
 ///
 /// CDXC:Coordinators 2026-11-24 WHY:
 /// GitHub #723 (user picked honor-saved, Q4752): echoing the saved `command` into
-/// `launchSettings.agentCommand` made `guard_create_session_params` (`server/src/acp/approval.rs`)
+/// `launchSettings.agentCommand` made `guard_create_session_params` (`server/src/acp/approval/`)
 /// refuse `start-thread` with 403 whenever the user's saved agent command in Settings > Agents
 /// included accept-all flags (even with `--read-only`). Leaving `agentCommand` out lets gxserver
 /// resolve the user's saved command from Settings itself (including `project_with_global_agent_list`
@@ -611,7 +611,7 @@ pub(crate) fn asking_conversation(session: Value, flags: &Flags) -> Value {
 }
 
 /// `next-tag`: the next free question tag, one past the highest the coordinator's chat or its work
-/// items used (server/src/session_chat_open_questions.rs `read_question_tags`), so a coordinator
+/// items used (server/src/session_chat_open_questions/asked_tags.rs `read_question_tags`), so a coordinator
 /// that lost count (a context compaction) never reuses one (issue #579).
 ///
 /// CDXC:Coordinators 2026-11-22 WHY: briefs tell threads to take question tags from `next-tag`,
