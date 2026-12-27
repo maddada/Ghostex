@@ -150,6 +150,14 @@ enum Command {
     /// Changes a made-up row every so many ms, so many times.
     InboxChurn(u64, u32),
     ShowInbox,
+    /// The window's size.
+    Size(f32, f32),
+    /// "files" or "changes", in the side panel.
+    View(String),
+    /// A file of the project, in Files.
+    File(String),
+    /// One of the app's hotkeys by its id.
+    Hotkey(String),
 }
 
 struct Request {
@@ -571,6 +579,35 @@ async fn run(
         Command::ShowInbox => {
             app.update(cx, |app, cx| app.show_inbox_page(cx))?;
             Ok(did)
+        }
+        Command::Size(width, height) => {
+            let size = gpui::size(px(*width), px(*height));
+            window.update(cx, |_, window, _| window.resize(size))?;
+            Ok(did)
+        }
+        Command::View(name) => {
+            let mode = match name.as_str() {
+                "changes" => crate::app::model::TitlebarMode::Changes,
+                _ => crate::app::model::TitlebarMode::Manage,
+            };
+            let app = app.upgrade().ok_or_else(|| anyhow::anyhow!("closed"))?;
+            window.update(cx, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.open_view_tab(mode, window, cx);
+                })
+            })?;
+            Ok(did)
+        }
+        Command::File(path) => {
+            app.update(cx, |app, cx| app.native_docs_open_external(path.clone(), cx))?;
+            Ok(did)
+        }
+        Command::Hotkey(id) => {
+            let app = app.upgrade().ok_or_else(|| anyhow::anyhow!("closed"))?;
+            let known = window.update(cx, |_, window, cx| {
+                app.update(cx, |app, cx| app.run_configured_ghostex_hotkey(id, window, cx))
+            })?;
+            Ok(json!({ "ok": known }))
         }
         gesture => {
             // By the clock, so a gesture lasts its time however busy the app is.
