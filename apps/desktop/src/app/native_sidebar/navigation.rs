@@ -82,7 +82,7 @@ impl GhostexGpuiApp {
     #[cfg(not(ghostex_web))]
     pub(crate) fn docked_top_row_has_room_for_back_forward(&self) -> bool {
         let snapshot = self.native_sidebar.snapshot.as_ref();
-        let Some(snapshot) = snapshot.filter(|_| !self.sidebar_layout_collapsed()) else {
+        let Some(snapshot) = snapshot.filter(|_| self.sidebar_laid_out_docked()) else {
             return false;
         };
         let scale = SidebarAppearance::scale_of(&snapshot.hud);
@@ -101,7 +101,7 @@ impl GhostexGpuiApp {
     /// zoomed: the window's, not the sidebar's); nothing for the floating sidebar, a card of its
     /// own. The web build draws the same frame (apps/gpui-web/src/shell.rs).
     pub(crate) fn native_sidebar_right_gutter(&self) -> f32 {
-        if !self.sidebar_layout_collapsed() {
+        if self.sidebar_laid_out_docked() {
             WORK_AREA_FRAME_MARGIN
         } else {
             0.0
@@ -259,7 +259,7 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let owns_window_corner = !self.sidebar_layout_collapsed();
+        let owns_window_corner = self.sidebar_laid_out_docked();
         self.render_native_sidebar_row(appearance, owns_window_corner, cx)
     }
 
@@ -435,8 +435,8 @@ impl GhostexGpuiApp {
         // Flow's Back and Forward start the docked row (app/islands/back_forward.rs).
         #[cfg(not(ghostex_web))]
         let back_forward = (owns_window_corner
-            && self.flow_back_forward_place()
-                == Some(crate::app::islands::back_forward::BackForwardPlace::Sidebar))
+            && self.flow_back_forward_on()
+            && self.docked_top_row_has_room_for_back_forward())
         .then(|| self.render_back_forward_buttons(scale, cx));
         #[cfg(ghostex_web)]
         let back_forward: Option<AnyElement> = None;

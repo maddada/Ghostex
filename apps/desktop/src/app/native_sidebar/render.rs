@@ -29,6 +29,24 @@ impl GhostexGpuiApp {
         sidebar
     }
 
+    /// Whether the docked sidebar slides open or shut in this frame.
+    pub(crate) fn docked_sidebar_sliding(&self) -> bool {
+        #[cfg(not(ghostex_web))]
+        return self.panel_motion.sidebar.frame().animating;
+        #[cfg(ghostex_web)]
+        return false;
+    }
+
+    /// Whether the sidebar being drawn is the docked one, with its top row in the window's corner
+    /// and the frame's gutter at its right.
+    ///
+    /// CDXC:Sidebar 2026-12-27 DECISION:
+    /// User: "when i close or expand the sidebar i'm seeing the + new session button and the buttons below it shift up/down by 1 px". A closing sidebar counts as collapsed from its first frame, and it was drawn then as the floating sidebar, whose top row has another height at any zoom but 100% and whose rows end elsewhere. It stays the docked one until it is out of sight.
+    pub(crate) fn sidebar_laid_out_docked(&self) -> bool {
+        !self.sidebar_layout_collapsed()
+            || (self.docked_sidebar_sliding() && !IN_FLOATING_REVEAL.with(std::cell::Cell::get))
+    }
+
     pub(crate) fn render_native_sidebar(
         &mut self,
         window: &mut gpui::Window,

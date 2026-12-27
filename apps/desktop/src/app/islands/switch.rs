@@ -395,6 +395,28 @@ impl GhostexGpuiApp {
         (!popped).then(|| session.clone())
     }
 
+    /// The chat or terminal the user is in, and how the strip shows it: beside a page or view the one
+    /// they were in last there, and with none in that strip the one used last anywhere. `None` in
+    /// Classic.
+    pub(crate) fn islands_session_in_use(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<(SessionKey, GpuiPreferredAgentInterface)> {
+        let contents = &self.islands.contents;
+        let in_front = || contents.key(self.islands.chat_in_front?).cloned();
+        let session = self
+            .islands_focused_session()
+            .cloned()
+            .or_else(in_front)
+            .or_else(|| self.strips_last_session())?;
+        let shell = self.island_shell_session(&session)?;
+        let shown = match self.island_shows_chat(shell, cx) {
+            true => GpuiPreferredAgentInterface::Chat,
+            false => GpuiPreferredAgentInterface::Terminal,
+        };
+        Some((session, shown))
+    }
+
     /// Today's window comes back with the session it was left on selected, so what follows the
     /// selection does not move it to the chat that was focused in the strip. With none open, as for
     /// someone who started in Flow, it opens the chat the strip was used in last.
