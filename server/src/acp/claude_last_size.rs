@@ -5,11 +5,19 @@
 //! CDXC:SessionChat 2026-12-23 WHY: Nothing is stored for it: Claude writes each reply's token counts into the transcript, which also stays right when the chat went on outside Ghostex. A chat whose newest size is from before a compaction has no known size.
 //! SEE-ALSO: packages/gx-chat-core/src/composer/compact_prompt.rs, which reads the size as `contextUsage`.
 
-use std::path::Path;
+use std::{
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+};
 
 use serde_json::Value;
 
 use crate::session_chat_history_facts::{history_facts, Newest};
+
+/// The ends of the transcript `last_size_once` tries in turn: the newest reply is nearly always in
+/// the first, and a turn that ended in large tool results needs a larger one. A reply older than
+/// the last of them counts as none.
+const TAILS: [u64; 3] = [32 * 1024, 256 * 1024, 4 * 1024 * 1024];
 
 /// The newest row that says a size, or a compaction (`None`) since.
 #[derive(Clone, Default)]
@@ -34,9 +42,37 @@ pub(crate) fn last_size(transcript: &Path) -> Option<u64> {
         return None;
     }
     history_facts(transcript, |facts, window| {
+        let window = window.last(TAILS[TAILS.len() - 1]);
         facts.size.newest.get(window).copied().flatten()
     })
     .flatten()
+}
+
+/// BLOCKING. `last_size` for a process that asks once, as Claude's own does before a resumed chat
+/// starts: the shorter read, with nothing remembered.
+pub(crate) fn last_size_once(transcript: &Path) -> Option<u64> {
+    if crate::session_chat_rewind_state::session_chat_pending_rewind(transcript).is_some() {
+        return None;
+    }
+    let mut file = std::fs::File::open(transcript).ok()?;
+    let length = file.metadata().ok()?.len();
+    for tail in TAILS {
+        file.seek(SeekFrom::Start(length.saturating_sub(tail)))
+            .ok()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        let newest = String::from_utf8_lossy(&bytes)
+            .lines()
+            .rev()
+            .find_map(|line| size_at(&serde_json::from_str(line).ok()?));
+        if let Some(size) = newest {
+            return size;
+        }
+        if tail >= length {
+            break;
+        }
+    }
+    None
 }
 
 /// The window a chat of `size` tokens runs in when Claude has not said: 1M when its model asks for

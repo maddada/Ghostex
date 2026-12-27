@@ -40,7 +40,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             .filter(|s| !s.is_empty())
         {
             let resumed_size = transcript_path_for_session("claude", resume_id)
-                .and_then(|transcript| super::claude_last_size::last_size(&transcript));
+                .and_then(|transcript| super::claude_last_size::last_size_once(&transcript));
             let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
             state.native_session_id = Some(resume_id.to_string());
             state.resumed_size = resumed_size;
