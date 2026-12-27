@@ -3,7 +3,9 @@
 
 use gpui::{Bounds, Pixels, point, px, size};
 use x11rb::connection::Connection as _;
-use x11rb::protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, Gravity};
+use x11rb::protocol::xproto::{
+    AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, Gravity, MapState,
+};
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -216,6 +218,16 @@ pub(crate) fn window_frame(native: u32) -> Option<Bounds<Pixels>> {
         point(px(at.dst_x.into()), px(at.dst_y.into())),
         size(px(geometry.width.into()), px(geometry.height.into())),
     ))
+}
+
+/// Whether the X server shows the window.
+pub(crate) fn window_shows(native: u32) -> bool {
+    let attributes = || {
+        let (connection, _) = x11rb::connect(None).ok()?;
+        let asked = connection.get_window_attributes(native).ok()?;
+        asked.reply().ok()
+    };
+    attributes().is_some_and(|window| window.map_state == MapState::VIEWABLE)
 }
 
 /// What a window that grows shows until it is drawn at its new size: what it showed, and `color`

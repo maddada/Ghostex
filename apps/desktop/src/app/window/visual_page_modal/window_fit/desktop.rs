@@ -63,6 +63,8 @@ pub(super) fn ask_again(frame: Bounds<Pixels>, cx: &mut AsyncWindowContext) {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) use os::shown_on_screen;
 pub(super) use os::{look, place};
 
 #[cfg(target_os = "macos")]
@@ -282,6 +284,9 @@ mod os {
     /// The page has drawn itself at its new size by then.
     const DRAWN: std::time::Duration = std::time::Duration::from_millis(700);
 
+    /// How long a window may take to show on a busy computer.
+    const SHOWS_WITHIN: std::time::Duration = std::time::Duration::from_secs(8);
+
     pub(in super::super) fn frame(window: &Window, _: bool) -> Bounds<Pixels> {
         let scale = window.scale_factor();
         window
@@ -344,6 +349,24 @@ mod os {
                     .unwrap_or(page.1),
             }
         })
+    }
+
+    /// Waits until the window is on screen, or can't be expected to be any more.
+    pub(in super::super) async fn shown_on_screen(cx: &mut AsyncWindowContext) {
+        let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
+            return;
+        };
+        let start = std::time::Instant::now();
+        while start.elapsed() < SHOWS_WITHIN {
+            let shows =
+                cx.background_spawn(async move { usable_areas::window_shows(native as u32) });
+            if shows.await {
+                return;
+            }
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(60))
+                .await;
+        }
     }
 
     pub(in super::super) async fn place(

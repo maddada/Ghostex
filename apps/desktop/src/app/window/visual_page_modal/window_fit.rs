@@ -40,7 +40,7 @@ const OPENING: Duration = match cfg!(target_os = "linux") {
 const SCREENS_GOOD_FOR: Duration = Duration::from_secs(5);
 /// How long the system may take to move windows off a screen that went away and say so.
 const SCREENS_CHANGING: Duration = Duration::from_millis(900);
-/// When a window that opens is given its frame again on Linux.
+/// When a window that opens is given its frame again on Linux, counted from when it shows.
 ///
 /// CDXC:PlatformSupport 2026-12-28 WHY:
 /// Hyprland moves a window that opens as large as its screen a border's width aside after it showed it in its place, and shows one that opens on a screen with another scale at the wrong size, while the X server still reports the size that was asked for. Only asking once more, after the window is there, puts both right.
@@ -337,6 +337,8 @@ impl GpuiVisualPageModalWindow {
             from_main: None,
         });
         self.window_fit.grabbed = false;
+        // Until the last look is over; a window can take seconds to show on a busy computer.
+        self.window_fit.placing = true;
         self.window_fit.fills_screen = kept.fit == Fit::FillsScreen;
         self.window_fit.place = Some(cx.spawn_in(window, async move |this, cx| {
             let mut again = LOOK_AGAIN.iter();
@@ -358,6 +360,7 @@ impl GpuiVisualPageModalWindow {
                     return;
                 };
                 let Some((now, target, was_maximized, light)) = next else {
+                    let _ = this.update(cx, |this, _| this.window_fit.placing = false);
                     return;
                 };
                 if now != target {
@@ -365,10 +368,17 @@ impl GpuiVisualPageModalWindow {
                 } else if cfg!(target_os = "linux") {
                     desktop::ask_again(target, cx);
                 }
-                let _ = this.update(cx, |this, _| this.window_fit.placing = false);
                 let Some(pause) = again.next() else {
+                    let _ = this.update(cx, |this, _| {
+                        this.window_fit.placing = false;
+                        if let Some(placed) = &mut this.window_fit.placed {
+                            placed.at = Instant::now();
+                        }
+                    });
                     return;
                 };
+                #[cfg(target_os = "linux")]
+                desktop::shown_on_screen(cx).await;
                 cx.background_executor().timer(*pause).await;
             }
         }));
