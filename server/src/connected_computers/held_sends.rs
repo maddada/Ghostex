@@ -126,9 +126,60 @@ struct Store {
     file: HeldFile,
     /// Messages whose delivery is running now; Cancel waits for it.
     sending: HashSet<String>,
-    /// Per-computer capped exponential backoff while offline; cleared immediately on registration
-    /// or reachability recovery.
+    /// Per-computer capped exponential backoff while offline; cleared immediately on registration,
+    /// new hold, or reachability recovery.
     backoff: HashMap<String, RetryBackoff>,
+    /// Monotonic local reset counter per computer bumped on `note_registered` and new `hold()` so
+    /// an already-in-flight failed attempt cannot reinstate a cleared backoff.
+    reset_gen: HashMap<String, u64>,
+}
+
+impl Store {
+    fn clear_backoff(&mut self, server_id: &str) {
+        if server_id.is_empty() {
+            return;
+        }
+        self.backoff.remove(server_id);
+        let gen = self.reset_gen.entry(server_id.to_string()).or_insert(0);
+        *gen = gen.wrapping_add(1);
+    }
+
+    fn current_reset_gen(&self, server_id: &str) -> u64 {
+        self.reset_gen.get(server_id).copied().unwrap_or(0)
+    }
+
+    fn record_failure_backoff(
+        &mut self,
+        server_id: &str,
+        attempt_epoch: u64,
+        started_reset_gen: u64,
+        now: Instant,
+        jitter_unit: f64,
+    ) {
+        if self.current_reset_gen(server_id) != started_reset_gen {
+            return;
+        }
+        let entry = self
+            .backoff
+            .entry(server_id.to_string())
+            .or_insert(RetryBackoff {
+                failures: 0,
+                retry_at: now,
+                recovery_epoch: attempt_epoch,
+            });
+        if entry.recovery_epoch != attempt_epoch {
+            entry.failures = 0;
+            entry.recovery_epoch = attempt_epoch;
+            entry.retry_at = now;
+        }
+        // Coalesce concurrent probe failures from sibling chats in the same sweep wave: do not
+        // double-advance the backoff ladder while an active retry deadline is already set.
+        if entry.retry_at > now {
+            return;
+        }
+        entry.failures = entry.failures.saturating_add(1);
+        entry.retry_at = now + retry_backoff_delay(entry.failures, jitter_unit);
+    }
 }
 
 fn store() -> MutexGuard<'static, Store> {
@@ -148,7 +199,7 @@ fn wake() -> &'static Notify {
 /// immediately, and look at its waiting messages.
 pub(crate) fn note_registered(server_id: &str, name: &str) {
     let mut store = store();
-    store.backoff.remove(server_id);
+    store.clear_backoff(server_id);
     if store.path.is_some() {
         let now = now_ms();
         let stale = store.file.known.get(server_id).is_none_or(|known| {
@@ -367,8 +418,14 @@ fn hold(state_dir: &Path, params: &Map<String, Value>) -> Result<Value, (&'stati
         returned: None,
     };
     let answer = json!({ "held": view(&send, false) });
-    if !send.server_id.is_empty() {
-        store.backoff.remove(&send.server_id);
+    let reset_server_id = if !send.server_id.is_empty() {
+        Some(send.server_id.clone())
+    } else {
+        registry::find_by_server_or_machine("", send.machine_id.as_deref())
+            .map(|computer| computer.server_id)
+    };
+    if let Some(sid) = reset_server_id.as_deref() {
+        store.clear_backoff(sid);
     }
     store.file.sends.push(send);
     save(&store);
@@ -450,6 +507,7 @@ fn due() -> Vec<(ConnectedComputer, Vec<HeldSend>)> {
         ref mut file,
         ref mut sending,
         ref mut backoff,
+        ref mut reset_gen,
         ..
     } = *store;
     let now = now_ms();
@@ -523,6 +581,15 @@ fn due() -> Vec<(ConnectedComputer, Vec<HeldSend>)> {
                 .any(|send| send.returned.is_none() && send.server_id == *sid)
         });
     }
+    if reset_gen.len() > 256 {
+        let active: HashSet<String> = file
+            .sends
+            .iter()
+            .filter(|send| send.returned.is_none() && !send.server_id.is_empty())
+            .map(|send| send.server_id.clone())
+            .collect();
+        reset_gen.retain(|sid, _| active.contains(sid));
+    }
     for (_, sends) in groups.values() {
         for send in sends {
             sending.insert(send.id.clone());
@@ -536,11 +603,14 @@ fn due() -> Vec<(ConnectedComputer, Vec<HeldSend>)> {
 
 enum Delivery {
     Sent,
-    /// The computer is unreachable at the transport/health layer; back off exponentially and
-    /// record a transport failure on `reachability`.
-    Unreachable,
-    /// The computer answered over HTTP (e.g. `401` token rotation or `serverStarting`), so it is
-    /// reachable; wait for the next sweep without poisoning `reachability`.
+    /// Genuine TCP/transport connect failure (`never_connected`): back off locally and publish
+    /// a Direct-route transport failure on shared `reachability`.
+    TransportUnreachable,
+    /// Local retry backoff without poisoning shared `reachability` (e.g. listener ownership check
+    /// failure, mid-stream drop, or unexpected non-2xx health reply).
+    LocalBackoff,
+    /// The computer answered over HTTP (`401` token rotation or `503`/`serverStarting`), so it is
+    /// reachable; wait for the next sweep without escalating backoff or poisoning `reachability`.
     Wait,
     /// The computer answered with a refusal (the chat was closed there, for one); the message
     /// goes back to the chat box with it.
@@ -548,13 +618,13 @@ enum Delivery {
 }
 
 fn deliver_in_order(computer: &ConnectedComputer, sends: Vec<HeldSend>) {
-    let started_epoch = super::reachability::route_recovery_epoch(
+    let mut attempt_epoch = super::reachability::route_recovery_epoch(
         &computer.server_id,
         super::reachability::Route::Direct,
     );
+    let started_reset_gen = store().current_reset_gen(&computer.server_id);
     let mut stopped = false;
-    let mut transport_failed = false;
-    let mut any_sent = false;
+    let mut failure_kind: Option<bool> = None; // Some(true) = shared reachability + local backoff, Some(false) = local backoff only
     for send in sends {
         let outcome = if stopped {
             Delivery::Wait
@@ -565,9 +635,15 @@ fn deliver_in_order(computer: &ConnectedComputer, sends: Vec<HeldSend>) {
         store.sending.remove(&send.id);
         match outcome {
             Delivery::Sent => {
-                any_sent = true;
                 store.backoff.remove(&computer.server_id);
                 store.file.sends.retain(|held| held.id != send.id);
+                save(&store);
+                drop(store);
+                attempt_epoch = super::reachability::record_success(
+                    &computer.server_id,
+                    super::reachability::Route::Direct,
+                );
+                continue;
             }
             Delivery::Refused(reason) => {
                 store.backoff.remove(&computer.server_id);
@@ -575,9 +651,15 @@ fn deliver_in_order(computer: &ConnectedComputer, sends: Vec<HeldSend>) {
                     held.returned = Some(format!("Not sent: {reason}"));
                 }
             }
-            Delivery::Unreachable => {
+            Delivery::TransportUnreachable => {
                 if !stopped {
-                    transport_failed = true;
+                    failure_kind = Some(true);
+                }
+                stopped = true;
+            }
+            Delivery::LocalBackoff => {
+                if !stopped {
+                    failure_kind = Some(false);
                 }
                 stopped = true;
             }
@@ -587,40 +669,126 @@ fn deliver_in_order(computer: &ConnectedComputer, sends: Vec<HeldSend>) {
         }
         save(&store);
     }
-    if any_sent {
-        super::reachability::record_success(
-            &computer.server_id,
-            super::reachability::Route::Direct,
-        );
-    } else if transport_failed {
+    if let Some(record_shared_transport) = failure_kind {
         let current_epoch = super::reachability::route_recovery_epoch(
             &computer.server_id,
             super::reachability::Route::Direct,
         );
-        if current_epoch == started_epoch {
-            super::reachability::record_transport_failure(
-                &computer.server_id,
-                super::reachability::Route::Direct,
-                started_epoch,
-            );
-            let mut store = store();
-            let now = Instant::now();
-            let entry = store
-                .backoff
-                .entry(computer.server_id.clone())
-                .or_insert(RetryBackoff {
-                    failures: 0,
-                    retry_at: now,
-                    recovery_epoch: started_epoch,
-                });
-            if entry.recovery_epoch != started_epoch {
-                entry.failures = 0;
-                entry.recovery_epoch = started_epoch;
+        if current_epoch == attempt_epoch {
+            if record_shared_transport {
+                super::reachability::record_transport_failure(
+                    &computer.server_id,
+                    super::reachability::Route::Direct,
+                    attempt_epoch,
+                );
             }
-            entry.failures = entry.failures.saturating_add(1);
-            entry.retry_at = now + retry_backoff_delay(entry.failures, rand::random::<f64>());
+            let mut store = store();
+            store.record_failure_backoff(
+                &computer.server_id,
+                attempt_epoch,
+                started_reset_gen,
+                Instant::now(),
+                rand::random::<f64>(),
+            );
         }
     }
+}
+
+fn deliver(computer: &ConnectedComputer, send: &HeldSend) -> Delivery {
+    let base = &computer.base_url;
+    // The token goes only to a listener of this account (ghostex_paths::loopback_owner).
+    if computer.check_listener(base).is_err() {
+        return Delivery::LocalBackoff;
+    }
+    let agent = crate::http_agent::answering_agent();
+    let authorization = format!("Bearer {}", computer.token());
+    match agent
+        .get(format!("{base}/api/health/server"))
+        .header("authorization", &authorization)
+        .header(
+            crate::constants::GXSERVER_PROTOCOL_HEADER,
+            &crate::constants::GXSERVER_PROTOCOL_VERSION.to_string(),
+        )
+        .config()
+        .timeout_global(Some(HEALTH_TIMEOUT))
+        .http_status_as_error(false)
+        .build()
+        .call()
+    {
+        Ok(response) if response.status().is_success() => {}
+        Ok(response) if matches!(response.status().as_u16(), 401 | 503) => {
+            return Delivery::Wait;
+        }
+        Ok(_) => return Delivery::LocalBackoff,
+        Err(error) => {
+            return if crate::http_agent::never_connected(&error) {
+                Delivery::TransportUnreachable
+            } else {
+                Delivery::LocalBackoff
+            };
+        }
+    }
+    let mut body = json!({
+        "projectId": send.project_id,
+        "sessionId": send.session_id,
+        "text": send.text,
+    });
+    if !send.image_paths.is_empty() {
+        body["imagePaths"] = json!(send.image_paths);
+    }
+    if let Some(id) = send.send_request_id.as_deref() {
+        body["sendRequestId"] = json!(id);
+    }
+    let response = match agent
+        .post(format!("{base}/api/sendSessionChatMessage"))
+        .header("authorization", &authorization)
+        .header("content-type", "application/json")
+        .header(
+            crate::constants::GXSERVER_PROTOCOL_HEADER,
+            &crate::constants::GXSERVER_PROTOCOL_VERSION.to_string(),
+        )
+        .config()
+        .timeout_global(Some(SEND_TIMEOUT))
+        .http_status_as_error(false)
+        .build()
+        .send(json!({ "params": body }).to_string().as_bytes())
+    {
+        Ok(response) => response,
+        Err(error) => {
+            return if crate::http_agent::never_connected(&error) {
+                Delivery::TransportUnreachable
+            } else {
+                Delivery::LocalBackoff
+            };
+        }
+    };
+    let status = response.status().as_u16();
+    let mut bytes = Vec::new();
+    if std::io::Read::read_to_end(&mut response.into_body().into_reader(), &mut bytes).is_err() {
+        return Delivery::LocalBackoff;
+    }
+    let answer: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if (200..300).contains(&status) && answer.get("ok") == Some(&Value::Bool(true)) {
+        return Delivery::Sent;
+    }
+    let code = answer.get("error").and_then(Value::as_str).unwrap_or("");
+    if matches!(code, "computerUnreachable" | "unreachable") {
+        return Delivery::LocalBackoff;
+    }
+    // Still starting, a link that dropped mid-call, or a token the desktop app has not renewed
+    // yet (a grant lasts three minutes between renewals): try again on the next round without
+    // poisoning reachability cooldown. Any other refusal the computer named (the chat was closed
+    // there, its agent is not running) is final.
+    if status == 401 || code.is_empty() || code == "serverStarting" {
+        return Delivery::Wait;
+    }
+    Delivery::Refused(
+        answer
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("the computer refused it.")
+            .to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -649,7 +817,7 @@ mod tests {
     }
 
     #[test]
-    fn offline_backoff_cuts_attempts_and_resets_immediately_on_registration() {
+    fn offline_backoff_cuts_attempts_coalesces_waves_and_resets_immediately() {
         // Simulate 600s of offline sweeps (before: 40 attempts at flat 15s; after: <= 6 attempts).
         let mut elapsed = Duration::ZERO;
         let mut attempts_60s = 0u32;
@@ -665,6 +833,23 @@ mod tests {
         }
         assert_eq!(attempts_60s, 3);
         assert_eq!(attempts_600s, 6);
+
+        // Concurrent failures in the same sweep wave advance the ladder only once.
+        let mut local = Store::default();
+        let now = Instant::now();
+        let started_gen = local.current_reset_gen("S-peer");
+        for _ in 0..6 {
+            local.record_failure_backoff("S-peer", 0, started_gen, now, 0.5);
+        }
+        let entry = local.backoff.get("S-peer").unwrap();
+        assert_eq!(entry.failures, 1);
+        assert_eq!(entry.retry_at, now + Duration::from_secs(15));
+
+        // A new hold / clear_backoff bumps reset_gen so a stale in-flight failure is ignored.
+        local.clear_backoff("S-peer");
+        assert!(!local.backoff.contains_key("S-peer"));
+        local.record_failure_backoff("S-peer", 0, started_gen, now, 0.5);
+        assert!(!local.backoff.contains_key("S-peer"));
 
         // Verify note_registered clears active backoff immediately.
         let sid = format!("S-held-backoff-test-{}", rand::random::<u32>());
@@ -683,83 +868,4 @@ mod tests {
         note_registered(&sid, "Peer");
         assert!(!store().backoff.contains_key(&sid));
     }
-}
-
-fn deliver(computer: &ConnectedComputer, send: &HeldSend) -> Delivery {
-    let base = &computer.base_url;
-    // The token goes only to a listener of this account (ghostex_paths::loopback_owner).
-    if computer.check_listener(base).is_err() {
-        return Delivery::Unreachable;
-    }
-    let agent = crate::http_agent::answering_agent();
-    let authorization = format!("Bearer {}", computer.token());
-    let healthy = agent
-        .get(format!("{base}/api/health/server"))
-        .header("authorization", &authorization)
-        .header(
-            crate::constants::GXSERVER_PROTOCOL_HEADER,
-            &crate::constants::GXSERVER_PROTOCOL_VERSION.to_string(),
-        )
-        .config()
-        .timeout_global(Some(HEALTH_TIMEOUT))
-        .build()
-        .call()
-        .is_ok_and(|response| response.status().is_success());
-    if !healthy {
-        return Delivery::Unreachable;
-    }
-    let mut body = json!({
-        "projectId": send.project_id,
-        "sessionId": send.session_id,
-        "text": send.text,
-    });
-    if !send.image_paths.is_empty() {
-        body["imagePaths"] = json!(send.image_paths);
-    }
-    if let Some(id) = send.send_request_id.as_deref() {
-        body["sendRequestId"] = json!(id);
-    }
-    let response = agent
-        .post(format!("{base}/api/sendSessionChatMessage"))
-        .header("authorization", &authorization)
-        .header("content-type", "application/json")
-        .header(
-            crate::constants::GXSERVER_PROTOCOL_HEADER,
-            &crate::constants::GXSERVER_PROTOCOL_VERSION.to_string(),
-        )
-        .config()
-        .timeout_global(Some(SEND_TIMEOUT))
-        .http_status_as_error(false)
-        .build()
-        .send(json!({ "params": body }).to_string().as_bytes());
-    let Ok(response) = response else {
-        return Delivery::Unreachable;
-    };
-    let status = response.status().as_u16();
-    let mut bytes = Vec::new();
-    if std::io::Read::read_to_end(&mut response.into_body().into_reader(), &mut bytes).is_err() {
-        return Delivery::Unreachable;
-    }
-    let answer: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    if (200..300).contains(&status) && answer.get("ok") == Some(&Value::Bool(true)) {
-        return Delivery::Sent;
-    }
-    let code = answer.get("error").and_then(Value::as_str).unwrap_or("");
-    if matches!(code, "computerUnreachable" | "unreachable") {
-        return Delivery::Unreachable;
-    }
-    // Still starting, a link that dropped mid-call, or a token the desktop app has not renewed
-    // yet (a grant lasts three minutes between renewals): try again on the next round without
-    // poisoning reachability cooldown. Any other refusal the computer named (the chat was closed
-    // there, its agent is not running) is final.
-    if status == 401 || code.is_empty() || code == "serverStarting" {
-        return Delivery::Wait;
-    }
-    Delivery::Refused(
-        answer
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("the computer refused it.")
-            .to_string(),
-    )
 }

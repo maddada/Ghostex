@@ -44,13 +44,15 @@ pub(crate) fn is_screen_locked() -> bool {
     }
 }
 
-/// [`is_screen_locked`] from async code: on Linux it runs short commands.
+/// [`is_screen_locked`] from async code: on Linux it runs a guaranteed-fresh check (bypassing
+/// cached `/proc` snapshots and negative discovery caches) because callers like
+/// `remote_screen::endpoint::agent` use it as an access-control gate.
 pub(crate) async fn is_screen_locked_off_thread() -> bool {
     #[cfg(test)]
     if let Some(forced) = test_locked_override() {
         return forced;
     }
-    tokio::task::spawn_blocking(is_screen_locked)
+    tokio::task::spawn_blocking(is_screen_locked_fresh)
         .await
         .unwrap_or(false)
 }
@@ -224,6 +226,8 @@ fn linux_lock_screen() -> Result<(), String> {
 mod linux {
     use std::ffi::{CStr, CString};
     use std::io::{Read as _, Write as _};
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::io::FromRawFd as _;
     use std::os::unix::net::UnixStream;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
@@ -467,8 +471,128 @@ mod linux {
             })
     }
 
+    fn connect_unix_with_timeout(
+        socket_path: &Path,
+        timeout: Duration,
+    ) -> Result<UnixStream, std::io::Error> {
+        let path_bytes = socket_path.as_os_str().as_bytes();
+        let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+        addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+        if path_bytes.is_empty()
+            || path_bytes.contains(&0)
+            || path_bytes.len() >= addr.sun_path.len()
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid unix socket path",
+            ));
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                path_bytes.as_ptr().cast::<libc::c_char>(),
+                addr.sun_path.as_mut_ptr(),
+                path_bytes.len(),
+            );
+        }
+        let fd = unsafe {
+            libc::socket(
+                libc::AF_UNIX,
+                libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+                0,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        struct FdGuard(libc::c_int);
+        impl Drop for FdGuard {
+            fn drop(&mut self) {
+                if self.0 >= 0 {
+                    unsafe {
+                        libc::close(self.0);
+                    }
+                }
+            }
+        }
+        let mut guard = FdGuard(fd);
+        let addr_len = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + path_bytes.len() + 1)
+            as libc::socklen_t;
+        let rc = unsafe {
+            libc::connect(
+                guard.0,
+                (&addr as *const libc::sockaddr_un).cast::<libc::sockaddr>(),
+                addr_len,
+            )
+        };
+        if rc != 0 {
+            let err = std::io::Error::last_os_error();
+            let raw = err.raw_os_error();
+            if raw != Some(libc::EINPROGRESS) && raw != Some(libc::EAGAIN) {
+                return Err(err);
+            }
+            let deadline = Instant::now() + timeout;
+            loop {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "unix socket connect timed out",
+                    ));
+                }
+                let mut pfd = libc::pollfd {
+                    fd: guard.0,
+                    events: libc::POLLOUT,
+                    revents: 0,
+                };
+                let wait_ms = remaining.as_millis().min(i32::MAX as u128).max(1) as libc::c_int;
+                let ready = unsafe { libc::poll(&mut pfd, 1, wait_ms) };
+                if ready < 0 {
+                    let poll_err = std::io::Error::last_os_error();
+                    if poll_err.kind() == std::io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(poll_err);
+                }
+                if ready == 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "unix socket connect timed out",
+                    ));
+                }
+                let mut so_error: libc::c_int = 0;
+                let mut so_len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+                let opt_rc = unsafe {
+                    libc::getsockopt(
+                        guard.0,
+                        libc::SOL_SOCKET,
+                        libc::SO_ERROR,
+                        (&mut so_error as *mut libc::c_int).cast::<libc::c_void>(),
+                        &mut so_len,
+                    )
+                };
+                if opt_rc != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if so_error != 0 {
+                    return Err(std::io::Error::from_raw_os_error(so_error));
+                }
+                break;
+            }
+        }
+        let flags = unsafe { libc::fcntl(guard.0, libc::F_GETFL) };
+        if flags < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if unsafe { libc::fcntl(guard.0, libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let raw_fd = guard.0;
+        guard.0 = -1;
+        Ok(unsafe { UnixStream::from_raw_fd(raw_fd) })
+    }
+
     pub(super) fn query_hyprland_socket_locked(socket_path: &Path) -> Result<bool, std::io::Error> {
-        let mut socket = UnixStream::connect(socket_path)?;
+        let mut socket = connect_unix_with_timeout(socket_path, IPC_TIMEOUT)?;
         let _ = socket.set_read_timeout(Some(IPC_TIMEOUT));
         let _ = socket.set_write_timeout(Some(IPC_TIMEOUT));
         socket.write_all(b"j/monitors")?;
@@ -494,22 +618,38 @@ mod linux {
     fn discover_hyprland_socket() -> Option<PathBuf> {
         let folder = runtime_dir().join("hypr");
         if let Some(sig) = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE") {
-            let candidate = folder.join(sig).join(".socket.sock");
-            if candidate.exists() {
-                return Some(candidate);
+            let sig_str = sig.to_string_lossy();
+            if !sig_str.is_empty() && !sig_str.contains('/') && sig_str != "." && sig_str != ".." {
+                let candidate = folder.join(&sig).join(".socket.sock");
+                if candidate.exists() {
+                    return Some(candidate);
+                }
             }
         }
-        let mut candidates: Vec<(Option<SystemTime>, PathBuf)> = std::fs::read_dir(&folder)
+        let candidates: Vec<PathBuf> = std::fs::read_dir(&folder)
             .ok()?
             .flatten()
             .filter_map(|entry| {
                 let sock = entry.path().join(".socket.sock");
-                let meta = sock.metadata().ok()?;
-                Some((meta.modified().ok(), sock))
+                sock.exists().then_some(sock)
             })
             .collect();
-        candidates.sort_by(|a, b| b.0.cmp(&a.0));
-        candidates.into_iter().map(|(_, path)| path).next()
+        if candidates.is_empty() {
+            return None;
+        }
+        if candidates.len() == 1 {
+            return candidates.into_iter().next();
+        }
+        // Multiple Hyprland sockets exist without `HYPRLAND_INSTANCE_SIGNATURE` in gxserver's own
+        // env: bind lock evidence to the instance selected by the systemd user environment rather
+        // than guessing by mtime.
+        let env = systemd_user_environment()?;
+        let sig = get(&env, "HYPRLAND_INSTANCE_SIGNATURE")?;
+        if sig.contains('/') || sig == "." || sig == ".." {
+            return None;
+        }
+        let candidate = folder.join(sig).join(".socket.sock");
+        candidate.exists().then_some(candidate)
     }
 
     /// Hyprland names the session lock among the reasons a monitor can't show one window alone.
@@ -525,7 +665,7 @@ mod linux {
                     .checked_at
                     .is_some_and(|at| at.elapsed() < DISCOVERY_CACHE_TTL);
             match (&guard.socket, fresh) {
-                (Some(Some(path)), _) => Some(path.clone()),
+                (Some(Some(path)), true) => Some(path.clone()),
                 (Some(None), true) => return false,
                 _ => {
                     let found = discover_hyprland_socket();
@@ -588,15 +728,16 @@ mod linux {
     fn resolve_logind_session_path(
         bus: &zbus::blocking::Connection,
     ) -> Result<Option<zbus::zvariant::OwnedObjectPath>, zbus::Error> {
-        let reply = bus.call_method(
+        let display_reply = bus.call_method(
             Some("org.freedesktop.login1"),
             "/org/freedesktop/login1/user/self",
             Some("org.freedesktop.DBus.Properties"),
             "Get",
             &("org.freedesktop.login1.User", "Display"),
         );
-        if let Ok(reply) = reply {
-            if let Ok(owned) = reply.body().deserialize::<zbus::zvariant::OwnedValue>() {
+        let display_err = match display_reply {
+            Ok(reply) => {
+                let owned = reply.body().deserialize::<zbus::zvariant::OwnedValue>()?;
                 if let Ok(structure) = zbus::zvariant::Structure::try_from(owned) {
                     let fields = structure.into_fields();
                     if fields.len() == 2 {
@@ -615,28 +756,31 @@ mod linux {
                         }
                     }
                 }
+                None
             }
-        }
-        let Ok(xdg_session) = std::env::var("XDG_SESSION_ID") else {
-            return Ok(None);
+            Err(err) => Some(err),
         };
-        let xdg_session = xdg_session.trim();
-        if xdg_session.is_empty() {
-            return Ok(None);
-        }
-        match bus.call_method(
+        let xdg_session = std::env::var("XDG_SESSION_ID")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let Some(xdg_session) = xdg_session else {
+            return match display_err {
+                Some(err) => Err(err),
+                None => Ok(None),
+            };
+        };
+        let reply = bus.call_method(
             Some("org.freedesktop.login1"),
             "/org/freedesktop/login1",
             Some("org.freedesktop.login1.Manager"),
             "GetSession",
-            &(xdg_session,),
-        ) {
-            Ok(reply) => Ok(reply
-                .body()
-                .deserialize::<zbus::zvariant::OwnedObjectPath>()
-                .ok()),
-            Err(_) => Ok(None),
-        }
+            &(xdg_session.as_str(),),
+        )?;
+        let path = reply
+            .body()
+            .deserialize::<zbus::zvariant::OwnedObjectPath>()?;
+        Ok(Some(path))
     }
 
     fn query_logind_locked_hint(

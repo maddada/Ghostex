@@ -1172,16 +1172,23 @@ fn single_flight_coalesces_60_concurrent_callers_and_recovers_from_leader_panic(
     let flight: Arc<SingleFlight<String, String>> = Arc::new(SingleFlight::default());
     let executions = Arc::new(AtomicUsize::new(0));
     let barrier = Arc::new(Barrier::new(60));
+    let key = "same-key".to_string();
     let handles: Vec<_> = (0..60)
         .map(|_| {
             let f = Arc::clone(&flight);
             let execs = Arc::clone(&executions);
             let bar = Arc::clone(&barrier);
+            let k = key.clone();
             std::thread::spawn(move || {
                 bar.wait();
-                f.call("same-key".to_string(), || {
+                f.call(k.clone(), || {
                     execs.fetch_add(1, Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_millis(40));
+                    // Wait until all 59 other threads have registered as waiters on this slot so
+                    // the assertion never depends on scheduler timing.
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while f.waiter_count(&k) < 59 && Instant::now() < deadline {
+                        std::thread::yield_now();
+                    }
                     "coalesced-output".to_string()
                 })
             })
@@ -1197,17 +1204,22 @@ fn single_flight_coalesces_60_concurrent_callers_and_recovers_from_leader_panic(
     let leader_entered = Arc::new(Barrier::new(2));
     let f1 = Arc::clone(&panic_flight);
     let b1 = Arc::clone(&leader_entered);
+    let panic_key = "panic-key".to_string();
+    let pk = panic_key.clone();
     let panicking = std::thread::spawn(move || {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            f1.call("panic-key".to_string(), || {
+            f1.call(pk.clone(), || {
                 b1.wait();
-                std::thread::sleep(Duration::from_millis(25));
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while f1.waiter_count(&pk) < 1 && Instant::now() < deadline {
+                    std::thread::yield_now();
+                }
                 panic!("simulated leader failure");
             })
         }));
     });
     leader_entered.wait();
-    let recovered = panic_flight.call("panic-key".to_string(), || "recovered".to_string());
+    let recovered = panic_flight.call(panic_key, || "recovered".to_string());
     panicking.join().unwrap();
     assert_eq!(recovered, "recovered");
 }

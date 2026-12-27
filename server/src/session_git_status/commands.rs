@@ -27,6 +27,8 @@ enum FlightSlotState<V> {
 struct FlightSlot<V> {
     state: Mutex<FlightSlotState<V>>,
     ready: Condvar,
+    #[cfg(test)]
+    waiters: AtomicUsize,
 }
 
 /// Panic-safe synchronous single-flight deduplicator. Concurrent callers sharing a key block on
@@ -73,6 +75,15 @@ impl<K: Eq + Hash, V> Drop for FlightLeaderGuard<'_, K, V> {
 }
 
 impl<K: Eq + Hash + Clone, V: Clone> SingleFlight<K, V> {
+    #[cfg(test)]
+    pub(super) fn waiter_count(&self, key: &K) -> usize {
+        self.in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(key)
+            .map_or(0, |slot| slot.waiters.load(Ordering::SeqCst))
+    }
+
     pub(super) fn call<F: FnOnce() -> V>(&self, key: K, compute: F) -> V {
         let mut compute = Some(compute);
         loop {
@@ -87,6 +98,8 @@ impl<K: Eq + Hash + Clone, V: Clone> SingleFlight<K, V> {
                     let slot = Arc::new(FlightSlot {
                         state: Mutex::new(FlightSlotState::Running),
                         ready: Condvar::new(),
+                        #[cfg(test)]
+                        waiters: AtomicUsize::new(0),
                     });
                     map.insert(key.clone(), Arc::clone(&slot));
                     Err(slot)
@@ -98,6 +111,8 @@ impl<K: Eq + Hash + Clone, V: Clone> SingleFlight<K, V> {
                         .state
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    #[cfg(test)]
+                    slot.waiters.fetch_add(1, Ordering::SeqCst);
                     loop {
                         match &*state {
                             FlightSlotState::Running => {
@@ -147,6 +162,9 @@ impl<K: Eq + Hash + Clone, V: Clone> SingleFlight<K, V> {
 }
 
 type NumstatKey = (std::path::PathBuf, Vec<String>);
+/// Single-flight key includes the caller's `(invalidation_gen, repo_stamp)` freshness snapshot so
+/// a caller arriving after a file edit or worktree invalidation never joins a pre-edit flight.
+type NumstatFlightKey = (std::path::PathBuf, Vec<String>, u64, u64);
 
 #[derive(Clone)]
 enum CachedNumstatValidation {
@@ -166,8 +184,8 @@ struct CachedNumstatEntry {
     validation: CachedNumstatValidation,
 }
 
-fn numstat_flight() -> &'static SingleFlight<NumstatKey, Option<String>> {
-    static FLIGHT: OnceLock<SingleFlight<NumstatKey, Option<String>>> = OnceLock::new();
+fn numstat_flight() -> &'static SingleFlight<NumstatFlightKey, Option<String>> {
+    static FLIGHT: OnceLock<SingleFlight<NumstatFlightKey, Option<String>>> = OnceLock::new();
     FLIGHT.get_or_init(Default::default)
 }
 
@@ -274,37 +292,48 @@ fn run_git_diff_numstat_single_flight(
     abandoned_readers: &'static AtomicUsize,
 ) -> Option<String> {
     let canonical_cwd = git_stamp::canonical_path_buf(std::path::Path::new(cwd));
-    let key: NumstatKey = (
+    let canonical_cwd_str = canonical_cwd.to_string_lossy().into_owned();
+    let cache_key: NumstatKey = (
         canonical_cwd.clone(),
         args.iter().map(|arg| (*arg).to_string()).collect(),
     );
-    if let Some(cached) = lookup_numstat_coalesced(&key) {
+    if let Some(cached) = lookup_numstat_coalesced(&cache_key) {
         return Some(cached);
     }
     let commit_pair = is_immutable_commit_pair_numstat(args);
-    let cwd_owned = cwd.to_string();
-    let args_owned: Vec<String> = key.1.clone();
-    let cache_key = key.clone();
-    numstat_flight().call(key, move || {
+    let pre_layout_stamp = if commit_pair {
+        None
+    } else {
+        match git_stamp::probe_repo_layout(&canonical_cwd) {
+            git_stamp::RepoLayoutProbe::Found(layout) => {
+                let pre = git_stamp::capture_pre_read_stamp(&layout);
+                Some((layout, pre))
+            }
+            _ => None,
+        }
+    };
+    let (flight_inv_gen, flight_stamp) = match &pre_layout_stamp {
+        Some((_, pre)) => (pre.invalidation_gen, pre.stamp.full),
+        None => (0, 0),
+    };
+    let flight_key: NumstatFlightKey = (
+        canonical_cwd.clone(),
+        cache_key.1.clone(),
+        flight_inv_gen,
+        flight_stamp,
+    );
+    let args_owned: Vec<String> = cache_key.1.clone();
+    numstat_flight().call(flight_key, move || {
         // Re-check after winning leadership in case a previous leader just populated it.
         if let Some(cached) = lookup_numstat_coalesced(&cache_key) {
             return Some(cached);
         }
-        let pre_layout_stamp = if commit_pair {
-            None
-        } else {
-            match git_stamp::probe_repo_layout(&canonical_cwd) {
-                git_stamp::RepoLayoutProbe::Found(layout) => {
-                    let pre = git_stamp::capture_pre_read_stamp(&layout);
-                    Some((layout, pre))
-                }
-                _ => None,
-            }
-        };
         #[cfg(test)]
         GIT_DIFF_NUMSTAT_SPAWNS.fetch_add(1, Ordering::SeqCst);
         let arg_refs: Vec<&str> = args_owned.iter().map(String::as_str).collect();
-        let output = run_git_probe_command_counted(&cwd_owned, &arg_refs, abandoned_readers)?;
+        // Execute git in the exact same canonical directory used for keying and stamp validation.
+        let output =
+            run_git_probe_command_counted(&canonical_cwd_str, &arg_refs, abandoned_readers)?;
         if commit_pair {
             store_numstat_coalesced(
                 cache_key,
@@ -1101,10 +1130,22 @@ fn probe_one_git_folder_with_meta(cwd: &str) -> Option<(SessionGitProbe, bool)> 
             }
         }
 
-        static FLIGHT: OnceLock<SingleFlight<std::path::PathBuf, Option<(SessionGitProbe, bool)>>> =
+        let mut pre_watched = git_stamp::known_dirty_paths(&layout.worktree_root);
+        if let Some(prev) = &previous {
+            pre_watched.extend(prev.dirty_paths.iter().cloned());
+        }
+        let caller_pre = git_stamp::capture_pre_read_stamp_with_paths(&layout, pre_watched);
+
+        type FolderFlightKey = (std::path::PathBuf, u64, u64);
+        static FLIGHT: OnceLock<SingleFlight<FolderFlightKey, Option<(SessionGitProbe, bool)>>> =
             OnceLock::new();
         let flight = FLIGHT.get_or_init(Default::default);
-        flight.call(canonical_cwd_buf.clone(), || {
+        let flight_key: FolderFlightKey = (
+            canonical_cwd_buf.clone(),
+            caller_pre.invalidation_gen,
+            caller_pre.stamp.full,
+        );
+        flight.call(flight_key, || {
             // Re-check cache after becoming leader in case a previous leader just populated it.
             let inv_gen = git_stamp::invalidation_generation(&layout);
             let previous = cache
@@ -1140,11 +1181,7 @@ fn probe_one_git_folder_with_meta(cwd: &str) -> Option<(SessionGitProbe, bool)> 
                 }
             }
 
-            let mut pre_watched = git_stamp::known_dirty_paths(&layout.worktree_root);
-            if let Some(prev) = &previous {
-                pre_watched.extend(prev.dirty_paths.iter().cloned());
-            }
-            let pre = git_stamp::capture_pre_read_stamp_with_paths(&layout, pre_watched);
+            let pre = caller_pre;
 
             let outcome = run_probe(
                 &layout,

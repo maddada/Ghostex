@@ -183,10 +183,34 @@ fn probe_git_fast(cwd: &str) -> Option<GitChangesSnapshot> {
                 .filter(|branch| !branch.is_empty())
         }
     };
-    let default = read_default_branch_fast(&common_dir).or_else(|| {
-        resolve_default_branch(&|args| run_git_probe_command(cwd, args))
-            .map(|branch| (branch.name, branch.git_ref))
-    });
+    let layout = match crate::session_git_status::git_stamp::probe_repo_layout(cwd_path) {
+        crate::session_git_status::git_stamp::RepoLayoutProbe::Found(layout) => Some(layout),
+        _ => None,
+    };
+    let (default, default_oid) = if let Some(layout) = &layout {
+        match crate::session_git_status::git_stamp::read_default_branch_fast(layout) {
+            crate::session_git_status::git_stamp::FastDefaultBranch::Resolved(Some((
+                branch,
+                oid,
+            ))) => (Some((branch.name, branch.git_ref)), oid),
+            crate::session_git_status::git_stamp::FastDefaultBranch::Resolved(None) => (None, None),
+            crate::session_git_status::git_stamp::FastDefaultBranch::FallbackToGit => (
+                read_default_branch_fast(&common_dir).or_else(|| {
+                    resolve_default_branch(&|args| run_git_probe_command(cwd, args))
+                        .map(|branch| (branch.name, branch.git_ref))
+                }),
+                None,
+            ),
+        }
+    } else {
+        (
+            read_default_branch_fast(&common_dir).or_else(|| {
+                resolve_default_branch(&|args| run_git_probe_command(cwd, args))
+                    .map(|branch| (branch.name, branch.git_ref))
+            }),
+            None,
+        )
+    };
     let default_branch = default.as_ref().map(|(name, _)| name.clone());
     let on_default = match (&branch, &default_branch) {
         (Some(branch), Some(default)) => branch == default,
@@ -195,53 +219,39 @@ fn probe_git_fast(cwd: &str) -> Option<GitChangesSnapshot> {
     };
     let base = match (&default, on_default) {
         (Some((_, git_ref)), false) => {
-            if let crate::session_git_status::git_stamp::RepoLayoutProbe::Found(layout) =
-                crate::session_git_status::git_stamp::probe_repo_layout(cwd_path)
-            {
-                let head_oid = crate::session_git_status::git_stamp::read_head_info(&layout)
-                    .and_then(|info| info.oid);
-                let default_oid =
-                    match crate::session_git_status::git_stamp::read_default_branch_fast(&layout) {
-                        crate::session_git_status::git_stamp::FastDefaultBranch::Resolved(
-                            Some((_, oid)),
-                        ) => oid,
-                        _ => None,
-                    };
-                match (default_oid.as_deref(), head_oid.as_deref()) {
-                    (Some(def_oid), Some(h_oid)) if def_oid == h_oid => Some("HEAD".to_string()),
-                    (Some(def_oid), Some(h_oid)) => {
-                        if let Some(cached) =
-                            crate::session_git_status::git_stamp::cached_merge_base(
+            let head_oid = layout
+                .as_ref()
+                .and_then(|l| crate::session_git_status::git_stamp::read_head_info(l))
+                .and_then(|info| info.oid);
+            match (layout.as_ref(), default_oid.as_deref(), head_oid.as_deref()) {
+                (Some(_), Some(def_oid), Some(h_oid)) if def_oid == h_oid => {
+                    Some("HEAD".to_string())
+                }
+                (Some(layout), Some(def_oid), Some(h_oid)) => {
+                    if let Some(cached) = crate::session_git_status::git_stamp::cached_merge_base(
+                        &layout.common_dir,
+                        def_oid,
+                        h_oid,
+                    ) {
+                        Some(cached)
+                    } else {
+                        let computed = run_git_probe_command(cwd, &["merge-base", def_oid, h_oid])
+                            .map(|value| value.trim().to_string())
+                            .filter(|base| !base.is_empty());
+                        if let Some(mb) = &computed {
+                            crate::session_git_status::git_stamp::remember_merge_base(
                                 &layout.common_dir,
                                 def_oid,
                                 h_oid,
-                            )
-                        {
-                            Some(cached)
-                        } else {
-                            let computed =
-                                run_git_probe_command(cwd, &["merge-base", def_oid, h_oid])
-                                    .map(|value| value.trim().to_string())
-                                    .filter(|base| !base.is_empty());
-                            if let Some(mb) = &computed {
-                                crate::session_git_status::git_stamp::remember_merge_base(
-                                    &layout.common_dir,
-                                    def_oid,
-                                    h_oid,
-                                    mb.clone(),
-                                );
-                            }
-                            computed
+                                mb.clone(),
+                            );
                         }
+                        computed
                     }
-                    _ => run_git_probe_command(cwd, &["merge-base", git_ref.as_str(), "HEAD"])
-                        .map(|value| value.trim().to_string())
-                        .filter(|base| !base.is_empty()),
                 }
-            } else {
-                run_git_probe_command(cwd, &["merge-base", git_ref.as_str(), "HEAD"])
+                _ => run_git_probe_command(cwd, &["merge-base", git_ref.as_str(), "HEAD"])
                     .map(|value| value.trim().to_string())
-                    .filter(|base| !base.is_empty())
+                    .filter(|base| !base.is_empty()),
             }
         }
         _ => None,
