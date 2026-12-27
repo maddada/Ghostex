@@ -294,6 +294,9 @@ pub(crate) struct SidebarRailState {
     pub(crate) tooltip: super::tooltip::RailTooltipState,
     /// Cached GPUI view hosting the rail column so chat frames replay it instead of rebuilding.
     pub(super) host: Option<gpui::Entity<super::render::SidebarRailHost>>,
+    /// Extensions turned on or off from ⋯ that gxserver has not answered for yet (off.rs).
+    #[cfg(not(ghostex_web))]
+    pub(super) extensions_switching: HashMap<String, bool>,
     pub(super) host_key: Cell<Option<super::render::SidebarRailKey>>,
 }
 

@@ -164,6 +164,25 @@ pub fn register_created_coordinator(
     }
     super::playbook::mark_new_coordinator(db, &key)?;
     super::v2_rollout::stamp_coordinator(db, &key, super::versions::new_coordinator_generation())?;
+    let server_id = {
+        let explicit = text("serverId");
+        if !explicit.is_empty() {
+            explicit
+        } else {
+            text("globalRef")
+                .split(':')
+                .next()
+                .filter(|id| crate::ids::is_gxserver_server_id(id))
+                .unwrap_or_default()
+                .to_string()
+        }
+    };
+    let _ = super::role_addresses::ensure_default_coordinator_role_address(
+        db,
+        &server_id,
+        &key,
+        &text("title"),
+    );
     Ok(true)
 }
 

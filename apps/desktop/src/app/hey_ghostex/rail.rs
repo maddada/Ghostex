@@ -60,7 +60,9 @@ pub(crate) fn supported() -> bool {
 /// Whether the user sees the button without opening the rail's arrow.
 pub(super) fn in_view() -> bool {
     let layout = sidebar_rail_layout_now();
-    layout.contains(RAIL_KEY) && sidebar_rail_kept(&layout).contains(RAIL_KEY)
+    layout.contains(RAIL_KEY)
+        && sidebar_rail_kept(&layout).contains(RAIL_KEY)
+        && !crate::app::sidebar_rail::rail_item_off(RAIL_KEY)
 }
 
 fn row(label: &str, icon: &str, op: &str) -> Value {

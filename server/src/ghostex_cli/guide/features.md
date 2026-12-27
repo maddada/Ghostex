@@ -5,7 +5,7 @@ Compact companion to `ghostex guide settings` (generated), `ghostex guide hotkey
 - **Turning features on/off**: Many optional features and views live in **Settings > Extensions** and are off by default. Turn them on there or with `ghostex features on <name>` (asks the user to approve) / `ghostex features off <name>` (immediate).
 - **Power User Flags**: Less-common rows live in **Power User Flags** at the bottom of a Settings page and appear only when **Settings > Experience** is **Advanced** (or when changed/searched).
 - **Settings writes**: `ghostex settings set <key> <value>` saves through the running desktop app (or directly via `gxserver` on headless computers).
-- **Menus & hotkeys**: Right-click and `⋯` menus show single-letter mnemonics on the right (`S` Snooze, `D` Dismiss, `A` Approve, `R` Rename, `C` Copy); they never skip confirmations. Hotkeys render side-by-side without `+`.
+- **Menus & hotkeys**: Right-click and `⋯` menus (not the rail's `⋯`) show single-letter mnemonics on the right (`S` Snooze, `D` Dismiss, `A` Approve, `R` Rename, `C` Copy); they never skip confirmations. Hotkeys render side-by-side without `+`.
 
 ---
 
@@ -42,7 +42,8 @@ Always-visible narrow icon column at the left edge for app-wide tools, hubs, bot
 
 - **Open / enable**: Always on. Default 7 icons: **Toggle sidebar**, **Search**, **Ask Ghostex AI**, **Agents Hub**, expand **arrow**, and at the foot the **account usage switch** and **Settings**, plus **Hey Ghostex** (a microphone that turns it on or off) once it is set up. Click the arrow (**Show X more**) to reveal tucked icons (Hey Ghostex before its setup, GBots, All Automations, Remote screen, Hermes bots, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web, Freefall, Storage, Media Gen, Docs, and Usage) plus `⋯` (Theme Floating Editor, Commands, Devices, Extensions, Dev servers, Resources, Storage installer, custom **Links**). Right-click icons to **Keep in rail**, **Tuck away**, or **Unpin**; drag them to reorder.
 - **Keep the tucked icons open**: The arrow becomes a pin once they are open: click it again to keep them open (also after a restart), and once more to fold them. Unpinned, they fold after a pick or 8 seconds after the pointer leaves the rail.
-- **CLI & settings**: `sidebarRailKept`, `sidebarRailPins` (per computer, not synced).
+- **Turn things off from `⋯`**: Point at a row and click its **x** (right of the pin), then click the red **x** again. The menu stays open for the next one. What has a switch in **Settings > Extensions** is turned off there too (GBots, Voice Call, Claude, Dev servers, installed extensions); what has none (Theme, Commands, Agents Hub, Docs) is only hidden from the rail and `⋯`. Nothing is deleted, except that a link of your own is removed. **Undo** shows for 5 seconds. **Extensions** at the end of `⋯` opens **Settings > Extensions > Panels & menus**, where everything turned off this way has a switch under **Turned off in the rail's three dots**. An icon on the rail must be unpinned first to show in `⋯`. With the keyboard: Delete, then Enter. Only the user can do this; there is no command for it.
+- **CLI & settings**: `sidebarRailKept`, `sidebarRailPins`, `sidebarRailOff` (per computer, not synced).
 - **Gotchas**: A red dot on the expand arrow means a tucked icon needs attention. On macOS (non-fullscreen), traffic lights occupy the top row. Side-panel views and the Notifications bell never go on the rail. The account usage switch and Settings are always there and can't be unpinned, tucked away or moved; with no account to show, the switch opens **Settings > Accounts**.
 
 ### The Inbox of every project

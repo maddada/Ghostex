@@ -32,6 +32,10 @@ impl GhostexGpuiApp {
     /// What item `key` shows now: whether it applies here and whether its page or view is on screen.
     pub(crate) fn sidebar_rail_item_state(&self, key: &str, cx: &gpui::App) -> RailItemState {
         let mut state = self.sidebar_rail_item_state_in_work_area(key, cx);
+        // Turned off from ⋯ (off.rs): neither the rail nor ⋯ has it, whether or not it is pinned.
+        if super::rail_item_off(key) {
+            state.available = false;
+        }
         // Islands is where the pages go, so none of them is on screen.
         if self.islands_on()
             && (rail_web_place(key).is_some()

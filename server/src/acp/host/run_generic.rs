@@ -1889,6 +1889,10 @@ pub(super) fn run_generic(
                                     .cloned();
                                 if cancelled {
                                     s.last_turn_interrupted = true;
+                                } else if res.is_ok() && turn_prompt_text.trim() == "/compact" {
+                                    // Clear stale pre-compact context usage only when `/compact`
+                                    // succeeded so RPC errors preserve the prior reading (Q1135 RT-2).
+                                    s.usage_used_tokens = None;
                                 }
                                 s.clear_live_turn_output();
                                 let drained: Vec<HostPendingPermission> =

@@ -298,10 +298,16 @@ pub fn decode_antigravity_transcript_line(
             Some(message(SessionChatRole::User, blocks))
         }
         "reasoning" => Some(message(SessionChatRole::Reasoning, vec![text_block(text?)])),
-        "compaction" => Some(message(
-            SessionChatRole::System,
-            vec![text_block(CONTEXT_COMPACTED_STATUS_TEXT)],
-        )),
+        "compaction" => {
+            let tokens_before = record.get("tokensBefore").and_then(Value::as_u64);
+            let tokens_after = record.get("tokensAfter").and_then(Value::as_u64);
+            let mut compacted = message(
+                SessionChatRole::System,
+                vec![text_block(CONTEXT_COMPACTED_STATUS_TEXT)],
+            );
+            compacted.compaction = SessionChatCompaction::from_counts(tokens_before, tokens_after);
+            Some(compacted)
+        }
         "assistant" => {
             let mut blocks = Vec::new();
             if let Some(text) = text {
