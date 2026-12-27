@@ -7,3 +7,5 @@ CREATE TABLE IF NOT EXISTS session_link_scans (
   path TEXT PRIMARY KEY NOT NULL,
   rowJson TEXT NOT NULL
 );
+
+PRAGMA user_version = 116;

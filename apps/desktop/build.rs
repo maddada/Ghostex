@@ -1460,6 +1460,13 @@ fn main() {
         .file(gpui_remote_screen_web_view)
         .compile("ghostex_gpui_remote_screen_web_view");
 
+    // The clipboard shared with a viewed computer (CDXC:RemoteScreen 2026-12-27 in the .m file).
+    let gpui_local_clipboard = manifest_dir.join("native/macos/GpuiLocalClipboard.m");
+    println!("cargo:rerun-if-changed={}", gpui_local_clipboard.display());
+    gpui_macos_objc_build()
+        .file(gpui_local_clipboard)
+        .compile("ghostex_gpui_local_clipboard");
+
     /*
     CDXC:AppModal 2026-07-04:
     Compile the toast popup chrome shim separately because it only strips AppKit

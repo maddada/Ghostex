@@ -139,7 +139,7 @@ export type ServerMessage =
 	| InputRefusedMessage
 	| InputReadyMessage
 	| { t: 'ping'; s: number }
-	| { t: 'clip'; d: string }
+	| { t: 'clip'; d: string; html?: string }
 	| { t: 'mic'; on: boolean; mode?: MicMode }
 	/** The host turned its microphone gate on or off (the hello's `mic`, later). */
 	| { t: 'micOffer'; on: boolean }
@@ -153,6 +153,8 @@ export type ServerMessage =
 	| { t: 'audio'; on: boolean }
 	/** A clipboard paste was refused because clipboard sync is disabled on the host. */
 	| { t: 'clipRefused' }
+	/** Ghostex: what was copied there is too large for the shared clipboard, and stays there. */
+	| { t: 'clipTooLarge' }
 	/** Ghostex, the direct route: open one; its answer; and whether the picture now comes over it. */
 	| { t: 'directAsk'; stun: string[] }
 	| { t: 'directAnswer'; sdp: string }
@@ -175,6 +177,9 @@ export const cmd = {
 	key: (keysym: number, down: boolean) => `k,${keysym},${down ? 1 : 0}`,
 	releaseAll: 'r',
 	clipboard: (text: string) => `c,${text}`,
+	/** Ghostex: text with its formatting. */
+	formattedClipboard: (text: string, html: string) =>
+		`cf,${JSON.stringify({ text, html })}`,
 	video: (on: boolean) => `v,${on ? 1 : 0}`,
 	audio: (mode: AudioMode) => `au,${mode}`,
 	mic: (on: boolean, mode?: MicMode, prerollMs?: number) =>
@@ -310,6 +315,8 @@ export type ToWorker =
 	| { t: 'init'; canvas: OffscreenCanvas; url: string; presentToMain: boolean }
 	| { t: 'send'; d: string }
 	| { t: 'sendBin'; d: ArrayBuffer }
+	/** Ghostex: a copy for the desktop's clipboard, also while input is paused. */
+	| { t: 'sendCopy'; d: string | ArrayBuffer }
 	| { t: 'directPacket'; d: ArrayBuffer }
 	| { t: 'video'; on: boolean }
 	| { t: 'audio'; mode: AudioMode }

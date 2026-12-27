@@ -8,15 +8,18 @@ use std::collections::HashMap;
 use ghostex_gx_core::{own_rows_by_project, ListedSession};
 use rusqlite::Connection;
 
-use super::records::SessionKey;
+use super::read_all_threads;
+use super::records::{sql_error, SessionKey};
+use crate::domain::DomainStateError;
 
 /// How many of `sessions` (project id, session id) stand on their own in each project. Every
 /// session under another is read once from the link tables, which is cheaper than a join per
-/// session: phones poll for these counts.
+/// session: phones poll for these counts. The coordinators' threads come from memory, as each of
+/// their rows holds the text of a task and a report (8 MB on a long-used computer).
 pub(crate) fn own_session_counts(
     db: &Connection,
     sessions: &[SessionKey],
-) -> rusqlite::Result<HashMap<String, usize>> {
+) -> Result<HashMap<String, usize>, DomainStateError> {
     let links = |sql: &str| -> rusqlite::Result<HashMap<SessionKey, SessionKey>> {
         db.prepare_cached(sql)?
             .query_map([], |row| {
@@ -24,9 +27,15 @@ pub(crate) fn own_session_counts(
             })?
             .collect()
     };
-    let coordinators = links("SELECT projectId, sessionId, coordinatorProjectId, coordinatorSessionId FROM coordinator_threads")?;
-    let openers = links("SELECT projectId, sessionId, openerProjectId, openerSessionId FROM subworker_links WHERE serverId = ''")?;
-    let leads = links("SELECT projectId, sessionId, leadProjectId, leadSessionId FROM lead_links")?;
+    let threads = read_all_threads(db)?;
+    let coordinators: HashMap<_, _> = threads
+        .ordered()
+        .into_iter()
+        .map(|thread| (thread.key(), thread.coordinator_key()))
+        .collect();
+    let openers = links("SELECT projectId, sessionId, openerProjectId, openerSessionId FROM subworker_links WHERE serverId = ''").map_err(sql_error)?;
+    let leads = links("SELECT projectId, sessionId, leadProjectId, leadSessionId FROM lead_links")
+        .map_err(sql_error)?;
     fn ids(key: &SessionKey) -> (&str, &str) {
         (&key.0, &key.1)
     }

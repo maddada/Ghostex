@@ -370,14 +370,30 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The chat or terminal of the strip used last; one in a popup stays there.
+    fn strips_last_session(&self) -> Option<SessionKey> {
+        let last = self.islands.last_focused?;
+        let session = self.islands.contents.key(last)?;
+        let popped = self.session_popups.containing(session).is_some();
+        (!popped).then(|| session.clone())
+    }
+
     /// Today's window comes back with the session it was left on selected, so what follows the
-    /// selection does not move it to the chat that was focused in the strip.
+    /// selection does not move it to the chat that was focused in the strip. With none open, as for
+    /// someone who started in Flow, it opens the chat the strip was used in last.
     fn return_to_todays_window(&mut self, cx: &mut Context<Self>) {
         let shell = self.classics_open_session();
         let session = shell.and_then(|shell| self.workspace_terminal_session_key(shell));
         if let Some(session) = session {
             self.gx_store_space_stays_for(&session);
             self.gx_store_select_opened_session(&session, cx);
+        } else if let Some(session) = self.strips_last_session() {
+            self.gx_store_space_stays_for(&session);
+            self.gx_store_focus_session_row(
+                &session.to_sidebar_session_id(),
+                crate::app::gx_store::RowFocusOptions::default(),
+                cx,
+            );
         } else if let Some(project) = self.agents_workspace_project_id.clone() {
             self.gx_store_focus_project(&project, cx);
         }
