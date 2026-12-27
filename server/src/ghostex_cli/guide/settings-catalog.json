@@ -11626,7 +11626,7 @@
       "type": "boolean",
       "default": false,
       "agentWritable": true,
-      "availability": "Only on macOS."
+      "availability": "Only on macOS and Linux."
     },
     {
       "key": "flowBackForwardButtons",
@@ -11640,7 +11640,7 @@
       "default": false,
       "powerUserFlag": true,
       "agentWritable": true,
-      "availability": "Only on macOS."
+      "availability": "Only on macOS and Linux."
     },
     {
       "key": "flowSwipeKeys",
@@ -11719,7 +11719,7 @@
         }
       ],
       "agentWritable": true,
-      "availability": "Only on macOS."
+      "availability": "Only on macOS and Linux."
     },
     {
       "key": "flowSidewaysWheelKeys",
@@ -11798,7 +11798,7 @@
         }
       ],
       "agentWritable": true,
-      "availability": "Only on macOS."
+      "availability": "Only on macOS and Linux."
     },
     {
       "key": "accounts",
@@ -15847,8 +15847,7 @@
       "sectionTitle": "Built-in",
       "type": "boolean",
       "default": false,
-      "agentWritable": false,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": false
     },
     {
       "key": "store",
@@ -18429,8 +18428,7 @@
       "section": "freefall",
       "sectionTitle": "Freefall",
       "type": "ui",
-      "agentWritable": false,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": false
     },
     {
       "key": "freefallStartIn",
@@ -18452,8 +18450,7 @@
           "value": "ask"
         }
       ],
-      "agentWritable": true,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": true
     },
     {
       "key": "freefallLiveModel",
@@ -18487,8 +18484,7 @@
           "value": "openai-realtime:gpt-realtime"
         }
       ],
-      "agentWritable": true,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": true
     },
     {
       "key": "freefallModel",
@@ -18530,8 +18526,7 @@
           "value": "custom"
         }
       ],
-      "agentWritable": true,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": true
     },
     {
       "key": "freefallCustomModel",
@@ -18543,8 +18538,7 @@
       "sectionTitle": "Freefall",
       "type": "string",
       "default": "",
-      "agentWritable": true,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": true
     },
     {
       "key": "freefallDecider",
@@ -18570,8 +18564,7 @@
           "value": "local"
         }
       ],
-      "agentWritable": true,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": true
     },
     {
       "key": "freefallInputMode",
@@ -18597,8 +18590,7 @@
           "value": "drive"
         }
       ],
-      "agentWritable": true,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": true
     },
     {
       "key": "freefallAllowDrive",
@@ -18610,8 +18602,7 @@
       "sectionTitle": "Freefall",
       "type": "boolean",
       "default": false,
-      "agentWritable": true,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": true
     },
     {
       "key": "freefallTargetApp",
@@ -18623,8 +18614,7 @@
       "sectionTitle": "Freefall",
       "type": "string",
       "default": "",
-      "agentWritable": true,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": true
     },
     {
       "key": "freefallOpenaiKey",
@@ -18635,8 +18625,7 @@
       "section": "freefallKeys",
       "sectionTitle": "API keys",
       "type": "ui",
-      "agentWritable": false,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": false
     },
     {
       "key": "freefallAnthropicKey",
@@ -18647,8 +18636,7 @@
       "section": "freefallKeys",
       "sectionTitle": "API keys",
       "type": "ui",
-      "agentWritable": false,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": false
     },
     {
       "key": "freefallGeminiKey",
@@ -18659,8 +18647,7 @@
       "section": "freefallKeys",
       "sectionTitle": "API keys",
       "type": "ui",
-      "agentWritable": false,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": false
     },
     {
       "key": "freefallOpenrouterKey",
@@ -18671,8 +18658,7 @@
       "section": "freefallKeys",
       "sectionTitle": "API keys",
       "type": "ui",
-      "agentWritable": false,
-      "availability": "Only on macOS and Windows and Linux."
+      "agentWritable": false
     },
     {
       "key": "storageInstall",
