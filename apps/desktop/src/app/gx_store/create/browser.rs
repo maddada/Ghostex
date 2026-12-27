@@ -250,12 +250,11 @@ impl GhostexGpuiApp {
         if !message.is_new_browser_tab() {
             return message.url.clone();
         }
-        let project = match message.project_id.as_deref() {
-            None if !message.from_quick_header => {
-                gpui_active_project_id_from_snapshot(self.latest_sidebar_project_snapshot.as_ref())
-            }
-            project => project,
-        };
+        // The menu's Browser row and Quick Access name no project; their page opens in the Browser
+        // of the project on screen.
+        let project = message.project_id.as_deref().or_else(|| {
+            gpui_active_project_id_from_snapshot(self.latest_sidebar_project_snapshot.as_ref())
+        });
         self.new_browser_page_url(project)
     }
 
