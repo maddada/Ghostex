@@ -11104,6 +11104,7 @@
       "type": "json",
       "default": [
         "search",
+        "heyGhostex",
         "allAutomations",
         "hermes",
         "autopilot",

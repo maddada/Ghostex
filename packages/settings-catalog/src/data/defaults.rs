@@ -612,6 +612,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         "sidebarRailPins",
         J::Arr(&[
             J::Str("search"),
+            J::Str("heyGhostex"),
             J::Str("allAutomations"),
             J::Str("hermes"),
             J::Str("autopilot"),
