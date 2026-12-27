@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use ghostex_gx_core::{
     ActiveGroup, CreateTarget, MachineId, ProjectKey, SessionKey, created_session,
-    open_remote_session_terminal, terminal_create_params, terminal_create_target,
+    terminal_create_params, terminal_create_target,
 };
 use serde_json::{Value, json};
 
@@ -112,8 +112,9 @@ impl GhostexGpuiApp {
         }
         // Without a project gxserver makes it in its home, where nothing stands for it before.
         let project = ProjectKey::local(project_id.as_deref().unwrap_or_default());
+        let asked = self.gx_store_asked_from();
         let start = Start::terminal(project, subgroup.clone());
-        let pending = pending.or_else(|| self.gx_store_stage_start(&start, cx));
+        let pending = pending.or_else(|| self.gx_store_stage_start(&start, true, cx));
         let params = terminal_create_params(project_id.as_deref(), None);
         cx.spawn(async move |this, cx| {
             let result = gx_rpc(None, "/api/createSession", params).await;
@@ -145,6 +146,7 @@ impl GhostexGpuiApp {
                     return;
                 };
                 let real = SessionKey::local(created_project.as_str(), session_id.as_str());
+                let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
                 let landed = this.gx_store_finish_pending_create(pending.as_ref(), &real, cx);
                 if landed == Landed::Closed {
                     return;
@@ -163,14 +165,13 @@ impl GhostexGpuiApp {
                     return;
                 }
                 // A plain shell has no agent view to follow.
-                this.gx_store_focus_created_session(
-                    &created_project,
-                    &session_id,
-                    false,
-                    Some("terminal"),
-                    cx,
-                );
-                this.show_created_terminal_tab_while_attaching(&created_project, &session_id, cx);
+                if this.gx_store_open_created_session(&asked, &real, false, Some("terminal"), cx) {
+                    this.show_created_terminal_tab_while_attaching(
+                        &created_project,
+                        &session_id,
+                        cx,
+                    );
+                }
             });
             failure.map_or(Ok(()), Err)
         })
@@ -186,8 +187,9 @@ impl GhostexGpuiApp {
         let Some(machine_id) = project.machine.remote_id().map(str::to_string) else {
             return;
         };
+        let asked = self.gx_store_asked_from();
         let start = Start::terminal(project.clone(), subgroup.clone());
-        let pending = pending.or_else(|| self.gx_store_stage_start(&start, cx));
+        let pending = pending.or_else(|| self.gx_store_stage_start(&start, true, cx));
         let params = terminal_create_params(Some(&project.project_id), None);
         let task = self.start_gpui_remote_sidebar_rpc(
             &machine_id,
@@ -220,6 +222,7 @@ impl GhostexGpuiApp {
                     created_project.clone(),
                     session_id.clone(),
                 );
+                let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
                 let landed = this.gx_store_finish_pending_create(pending.as_ref(), &session, cx);
                 if landed == Landed::Closed {
                     return;
@@ -237,9 +240,7 @@ impl GhostexGpuiApp {
                 }
                 // `setRemotePresentationSessionFocus` plus `openRemoteSessionTerminal`: the
                 // open's own tab selection moves the remote focus marks (sidebar_remote_focus.rs).
-                let payload =
-                    open_remote_session_terminal(&session.to_sidebar_session_id(), false, None);
-                this.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
+                this.gx_store_open_created_session(&asked, &session, false, None, cx);
             });
         })
         .detach();

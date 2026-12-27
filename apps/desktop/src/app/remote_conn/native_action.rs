@@ -210,7 +210,8 @@ impl GhostexGpuiApp {
                 let start = crate::app::gx_store::Start::remote_terminal(
                     &reference.remote_machine_id,
                     &reference.project_id,
-                );
+                )
+                .asked_from(self.gx_store_asked_from());
                 // It says that the computer isn't connected.
                 self.gx_store_native_start_failed(start, &String::new().into(), cx);
                 return;
@@ -273,7 +274,8 @@ impl GhostexGpuiApp {
                 let start = crate::app::gx_store::Start::remote_terminal(
                     &reference.remote_machine_id,
                     &reference.project_id,
-                );
+                )
+                .asked_from(self.gx_store_asked_from());
                 let remote_machine_id = reference.remote_machine_id.clone();
                 let background = cx.background_executor().clone();
                 cx.spawn(async move |this, cx| {

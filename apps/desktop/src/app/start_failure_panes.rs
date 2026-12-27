@@ -48,7 +48,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    pub(crate) fn shows_project(&self, project: &ProjectKey) -> bool {
+    fn shows_project(&self, project: &ProjectKey) -> bool {
         let project = project.to_workspace_project_id();
         self.agents_workspace_project_id.as_deref() == Some(project.as_str())
     }

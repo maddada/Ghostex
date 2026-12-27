@@ -311,6 +311,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.gx_store.git.counters.workflows += 1;
+        let asked = self.gx_store_asked_from();
         let read = match known {
             Some(state) => gpui::Task::ready(state),
             None => self.git_refresh_state(
@@ -369,6 +370,7 @@ impl GhostexGpuiApp {
                         title: Some(agent_workflow_title(title)),
                         ..PromptAgentLaunch::default()
                     },
+                    asked,
                     cx,
                 ))
             });
@@ -450,6 +452,7 @@ impl GhostexGpuiApp {
                 title: Some(agent_workflow_title(terms.commit_push_short_label)),
                 ..PromptAgentLaunch::default()
             },
+            self.gx_store_asked_from(),
             cx,
         );
         cx.spawn(async move |this, cx| {

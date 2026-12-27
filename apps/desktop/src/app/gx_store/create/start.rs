@@ -33,6 +33,10 @@ pub(crate) struct Start {
     pub(super) agent_id: Option<String>,
     pub(super) agent_icon: Option<String>,
     pub(super) agent_name: Option<String>,
+    /// Where the user was when they asked, for a start without a row, which would know it itself.
+    #[serde(skip)]
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) asked: Option<super::AskedFrom>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -63,7 +67,14 @@ impl Start {
             agent_id: None,
             agent_icon: None,
             agent_name: None,
+            asked: None,
         }
+    }
+
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn asked_from(mut self, asked: super::AskedFrom) -> Self {
+        self.asked = Some(asked);
+        self
     }
 
     #[cfg_attr(ghostex_web, allow(dead_code))]
@@ -191,6 +202,7 @@ impl GhostexGpuiApp {
     pub(super) fn gx_store_stage_start(
         &mut self,
         start: &Start,
+        focus: bool,
         cx: &mut Context<Self>,
     ) -> Option<SessionKey> {
         let terminal = start.is_terminal();
@@ -206,7 +218,7 @@ impl GhostexGpuiApp {
             start.agent_id.as_deref(),
             start.agent_icon.as_deref(),
             start.agent_name.as_deref(),
-            true,
+            focus,
             cx,
         )
     }
@@ -266,6 +278,7 @@ impl GhostexGpuiApp {
             agent_id: Some(agent_id.to_string()),
             agent_icon: agent.and_then(|agent| agent.icon),
             agent_name: name,
+            asked: Some(self.gx_store_asked_from()),
             project,
         }
     }

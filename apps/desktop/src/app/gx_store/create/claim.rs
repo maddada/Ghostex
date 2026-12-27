@@ -40,6 +40,10 @@ pub(super) struct PendingCreate {
     pub(super) key: SessionKey,
     pub(super) cancelled_by_user: bool,
     pub(super) expires_at_ms: u64,
+    /// Where the user was when it was asked for (asked_from.rs), and whether the sidebar went to
+    /// the row at once.
+    pub(super) asked: super::asked_from::AskedFrom,
+    pub(super) selected: bool,
 }
 
 /// What this app run did with F4's commands. Memory only.
@@ -242,6 +246,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> Option<SessionKey> {
         let now = now_ms();
+        let asked = self.gx_store_asked_from();
         self.gx_store
             .create
             .pending_creates
@@ -285,6 +290,8 @@ impl GhostexGpuiApp {
             key: key.clone(),
             cancelled_by_user: false,
             expires_at_ms,
+            asked,
+            selected: focus,
         });
         if focus {
             self.gx_store.unified_sidebar.note_new_session(&key);

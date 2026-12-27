@@ -990,6 +990,7 @@ impl GhostexGpuiApp {
             let project_id = message.project_id;
             let request_id = message.request_id;
             let background = cx.background_executor().clone();
+            let asked = self.gx_store_asked_from();
             cx.spawn(async move |this, cx| {
                 let result = background
                     .spawn(async move {
@@ -1002,6 +1003,15 @@ impl GhostexGpuiApp {
                     .await;
                 let _ = this.update(cx, |this, cx| match result {
                     Ok((key, plan)) => {
+                        // It runs already, and waits in the sidebar for a user who went elsewhere.
+                        if !this.gx_store_created_session_opens(&asked, &key) {
+                            if let Some(request_id) = request_id.as_deref() {
+                                this.dispatch_gpui_first_launch_create_project_session_result(
+                                    request_id, true, None, cx,
+                                );
+                            }
+                            return;
+                        }
                         this.gx_store_take_created_session(&key, cx);
                         let requested_pane_id = this.agents_workspace.focused_pane;
                         this.local_workspace_latest_focus_key = Some(key.clone());
@@ -1085,9 +1095,11 @@ impl GhostexGpuiApp {
             let start = crate::app::gx_store::Start::terminal(
                 ghostex_gx_core::ProjectKey::local(project_id.as_str()),
                 None,
-            );
+            )
+            .asked_from(self.gx_store_asked_from());
             let request_id = message.request_id;
             let background = _cx.background_executor().clone();
+            let asked = self.gx_store_asked_from();
             _cx.spawn(async move |this, cx| {
                 let result = background
                     .spawn(async move {
@@ -1096,6 +1108,15 @@ impl GhostexGpuiApp {
                     .await;
                 let _ = this.update(cx, |this, cx| match result {
                     Ok((key, plan)) => {
+                        // It runs already, and waits in the sidebar for a user who went elsewhere.
+                        if !this.gx_store_created_session_opens(&asked, &key) {
+                            if let Some(request_id) = request_id.as_deref() {
+                                this.dispatch_gpui_first_launch_create_project_session_result(
+                                    request_id, true, None, cx,
+                                );
+                            }
+                            return;
+                        }
                         this.gx_store_take_created_session(&key, cx);
                         let requested_pane_id = this.agents_workspace.focused_pane;
                         this.local_workspace_latest_focus_key = Some(key.clone());

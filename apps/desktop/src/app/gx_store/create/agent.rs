@@ -30,9 +30,9 @@ use std::time::Duration;
 use ghostex_gx_core::{
     ProjectKey, SessionKey, TitleGenerationSettings, agent_session_default_title, created_session,
     created_session_is_native_chat, default_agent_id_for_icon, first_prompt_title_runtime_settings,
-    is_agentbox_run_location, local_agent_launch_params, open_created_remote_session_terminal,
-    remote_agent_launch_params, remote_launch_agent_id, replacing_empty_sessions,
-    resolve_sidebar_agent, start_provider_params, with_run_location,
+    is_agentbox_run_location, local_agent_launch_params, remote_agent_launch_params,
+    remote_launch_agent_id, replacing_empty_sessions, resolve_sidebar_agent, start_provider_params,
+    with_run_location,
 };
 use serde_json::{Value, json};
 
@@ -387,10 +387,11 @@ impl GhostexGpuiApp {
                     agent_id: Some(agent.agent_id.clone()),
                     agent_icon: agent.icon.clone(),
                     agent_name: Some(agent.name.clone()),
+                    asked: None,
                 }
             })
         };
-        let pending = pending.or_else(|| self.gx_store_stage_start(start.as_ref()?, cx));
+        let pending = pending.or_else(|| self.gx_store_stage_start(start.as_ref()?, true, cx));
         let params = json!({ "agentIds": [hook_agent_id] });
         let status = self.gx_store_hook_call(remote, "/api/readAgentHookStatus", params, None, cx);
         let agent_id = agent_id.to_string();
@@ -782,6 +783,7 @@ impl GhostexGpuiApp {
                 agent_id: Some(normalized),
                 agent_icon: None,
                 agent_name: None,
+                asked: None,
             };
             let why = "Its command isn't set. Choose it in Settings > Agents.";
             self.gx_store_start_failed(pending, start, StartProblem::refused(why), cx);
@@ -806,8 +808,13 @@ impl GhostexGpuiApp {
             agent_id: Some(agent.agent_id.clone()),
             agent_icon: agent.icon.clone(),
             agent_name: Some(agent.name.clone()),
+            asked: None,
         };
-        let pending = pending.or_else(|| self.gx_store_stage_start(&start, cx));
+        let mut asked = self.gx_store_asked_from();
+        if draft_move.is_some() {
+            asked = asked.in_its_place();
+        }
+        let pending = pending.or_else(|| self.gx_store_stage_start(&start, true, cx));
         let mut params = with_moved_draft_text(
             replacing_empty_sessions(with_run_location(
                 local_agent_launch_params(&agent, &project_id, title_settings, account_id, &title),
@@ -865,21 +872,23 @@ impl GhostexGpuiApp {
                             .entry(real_session.clone())
                             .or_insert_with(|| launch.clone());
                     }
+                    let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
                     let landed =
                         this.gx_store_finish_pending_create(pending.as_ref(), &real_session, cx);
                     if landed == Landed::Closed {
                         return;
                     }
+                    this.claim_agent_launch_placeholder(&real_session, cx);
                     if track_untouched {
-                        this.gx_store_track_untouched_draft(real_session);
+                        this.gx_store_track_untouched_draft(real_session.clone());
                     }
                     if landed == Landed::Behind {
                         this.gx_store_finish_draft_move(draft_move, cx);
                         return;
                     }
-                    this.gx_store_focus_created_session(
-                        created_project_id,
-                        &session_id,
+                    this.gx_store_open_created_session(
+                        &asked,
+                        &real_session,
                         true,
                         Some(if created_session_is_native_chat(&response) {
                             "chat"
@@ -987,6 +996,7 @@ impl GhostexGpuiApp {
             agent_id: Some(launch_agent_id.clone()),
             agent_icon,
             agent_name: Some(agent_name.clone()),
+            asked: None,
         };
         // A custom agent of this computer that names no built-in agent (by Works like or by its
         // command) has no command on the other computer: say so instead of sending an id it
@@ -1001,7 +1011,11 @@ impl GhostexGpuiApp {
             self.gx_store_start_failed(pending, start, StartProblem::refused(why), cx);
             return;
         }
-        let pending = pending.or_else(|| self.gx_store_stage_start(&start, cx));
+        let mut asked = self.gx_store_asked_from();
+        if draft_move.is_some() {
+            asked = asked.in_its_place();
+        }
+        let pending = pending.or_else(|| self.gx_store_stage_start(&start, true, cx));
         let title_settings = first_prompt_title_runtime_settings(
             &self.gx_store_title_generation_settings(),
             hud.as_deref(),
@@ -1092,17 +1106,13 @@ impl GhostexGpuiApp {
                     this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                     return;
                 }
+                let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
                 let landed = this.gx_store_finish_pending_create(pending.as_ref(), &session, cx);
                 if landed == Landed::Closed {
                     return;
                 }
                 if chat {
-                    this.adopt_remote_agent_launch_placeholder(
-                        machine_id.as_str(),
-                        created_project.as_str(),
-                        session_id.as_str(),
-                        cx,
-                    );
+                    this.claim_agent_launch_placeholder(&session, cx);
                 }
                 // `setRemotePresentationSessionFocus` put the session on screen through the tab
                 // reconcile; the native open is that same attach, with the view kept.
@@ -1110,13 +1120,11 @@ impl GhostexGpuiApp {
                     this.gx_store_track_untouched_draft(session.clone());
                 }
                 if landed == Landed::InFront {
-                    let payload = open_created_remote_session_terminal(
-                        &session.to_sidebar_session_id(),
+                    this.gx_store_open_created_session(
+                        &asked,
+                        &session,
                         true,
                         (chat || created_session_is_native_chat(&response)).then_some("chat"),
-                    );
-                    this.receive_sidebar_native_project_path_action_payload(
-                        &payload.to_string(),
                         cx,
                     );
                 }

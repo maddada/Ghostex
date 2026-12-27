@@ -150,6 +150,9 @@ impl GhostexGpuiApp {
         problem: StartProblem,
         cx: &mut Context<Self>,
     ) {
+        let asked = start.asked.clone();
+        let asked = asked.unwrap_or_else(|| self.gx_store_asked_from());
+        let asked = self.gx_store_asked_for_row(pending.as_ref(), asked);
         let creates = &mut self.gx_store.create.pending_creates;
         let at = creates
             .iter()
@@ -173,13 +176,15 @@ impl GhostexGpuiApp {
             self.save_failed_starts();
             return;
         }
-        // It opens in front as long as the user waits for it.
-        let focus = self.gx_store.core.pending_focus();
-        let awaited = match &pending {
-            Some(_) => focus == pending.as_ref(),
-            None => self.shows_project(&start.project),
-        };
-        let key = pending.or_else(|| self.gx_store_stage_start(&start, cx));
+        // It opens in front as long as the user waits for it (asked_from.rs). Without a row the
+        // project says which tab waits.
+        let place = pending.clone().unwrap_or_else(|| SessionKey {
+            machine: start.project.machine.clone(),
+            project_id: start.project.project_id.clone(),
+            session_id: String::new(),
+        });
+        let awaited = self.gx_store_still_where_asked(&asked, &place);
+        let key = pending.or_else(|| self.gx_store_stage_start(&start, awaited, cx));
         let Some(key) = key else {
             // There is no such project any more, and so no place for a card.
             self.gx_store_create_toast("warning", &words.title, Some(&words.sentence), cx);
@@ -334,10 +339,15 @@ impl GhostexGpuiApp {
         let (start, card) = (failed.start.clone(), failed.card().clone());
         card.update(cx, |card, cx| card.say(None, cx));
         self.stand_failed_row(key, cx);
+        // It goes on in the place of its card, with what is typed under it.
+        let asked = self.gx_store_asked_from().in_its_place();
+        let selected = self.gx_store.core.pending_focus() == Some(key);
         self.gx_store.create.pending_creates.push(PendingCreate {
             key: key.clone(),
             cancelled_by_user: false,
             expires_at_ms: PENDING_SESSION_KEPT,
+            asked,
+            selected,
         });
         self.gx_store_start_again(start, key.clone(), cx);
     }

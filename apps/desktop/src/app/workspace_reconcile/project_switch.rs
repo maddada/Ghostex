@@ -491,6 +491,7 @@ impl GhostexGpuiApp {
             })
             .unwrap_or_default();
         self.restore_parked_agents_chat_surfaces(restored_chat_runtime);
+        self.map_made_agent_launch_placeholders(cx);
         // A project first visited since the restart has no parked chat runtime; its saved
         // record keeps the views picked before the restart (`agents_chat_view_observations_from_shell_state`).
         for (session_id, interface) in chat_view_observations {

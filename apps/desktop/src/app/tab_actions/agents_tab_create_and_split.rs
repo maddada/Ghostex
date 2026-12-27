@@ -119,7 +119,8 @@ impl GhostexGpuiApp {
             let start = Start::remote_terminal(
                 &remote_project.remote_machine_id,
                 &remote_project.project_id,
-            );
+            )
+            .asked_from(self.gx_store_asked_from());
             let Some(target) =
                 self.gpui_remote_gxserver_request_target(remote_project.remote_machine_id.as_str())
             else {
@@ -208,6 +209,7 @@ impl GhostexGpuiApp {
                 ghostex_gx_core::ProjectKey::local(project_id.as_str()),
                 active_subgroup.as_ref().map(|(_, group)| group.clone()),
             )
+            .asked_from(self.gx_store_asked_from())
         });
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {

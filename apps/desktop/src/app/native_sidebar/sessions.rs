@@ -655,6 +655,7 @@ impl GhostexGpuiApp {
                     if mode == "focus" {
                         let pending = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
                             .filter(|key| ghostex_gx_core::is_pending_session_id(&key.session_id));
+                        if let Some(row) = &pending { app.gx_store_waiting_row_clicked(row); }
                         // Its card, when it could not be started (gx_store/create/failed_start.rs).
                         #[cfg(not(ghostex_web))]
                         if pending.as_ref().is_some_and(|key| app.open_failed_start(key, cx)) {
