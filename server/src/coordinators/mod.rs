@@ -22,6 +22,7 @@ mod create;
 mod customize;
 mod delivery;
 mod digest;
+mod dismissed_cards;
 mod done_guard;
 mod drift;
 mod earlier_turns;
@@ -128,6 +129,10 @@ pub use create::*;
 pub use customize::*;
 pub use delivery::*;
 pub use digest::*;
+pub(crate) use dismissed_cards::{
+    dismissed_remote_card, dismissed_wait, refuse_dismissal, set_dismissed, take_quiet_changes,
+    DISMISSED_CARD_PARAM, DISMISS_CARD_KIND,
+};
 pub(crate) use done_guard::*;
 pub use drift::*;
 pub(crate) use earlier_turns::*;

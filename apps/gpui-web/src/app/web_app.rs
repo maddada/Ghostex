@@ -32,11 +32,9 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) sidebar_width: f32,
     /// The page's draggable dividers (`web_host/resize.rs`).
     pub(crate) web_resize: crate::app::web_host::resize::WebResize,
-    /// The header's arrows and reveal button (`web_host/page_history.rs`).
+    /// The header's arrows (`web_host/page_history.rs`).
     pub(crate) page_history: crate::app::web_host::page_history::WebPageHistory,
     pub(crate) navigation_history_state: crate::app::web_host::GpuiNavigationHistoryState,
-    pub(crate) sidebar_gxserver_presentation_focus_state:
-        crate::app::web_host::page_history::WebPresentationFocus,
     /// The header's ⋯ menu (`web_host/header_menu.rs`).
     pub(crate) header_menu: crate::app::web_host::header_menu::WebHeaderMenu,
     /// The user's own choice; what the page draws is `sidebar_layout_collapsed`.
@@ -181,7 +179,6 @@ impl GhostexGpuiApp {
             web_resize: crate::app::web_host::resize::WebResize::saved(),
             page_history: Default::default(),
             navigation_history_state: Default::default(),
-            sidebar_gxserver_presentation_focus_state: Default::default(),
             header_menu: Default::default(),
             sidebar_collapsed: false,
             sidebar_hidden_for_narrow_window: false,

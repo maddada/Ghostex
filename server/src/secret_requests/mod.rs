@@ -21,8 +21,8 @@ pub(crate) use lines::{
     read_stored as read_stored_secret_lines,
 };
 pub(crate) use store::{
-    has_any_pending, has_pending_for_session, list_for_session, pending_for_session,
-    repoint_coordinator, sessions_of, SecretRequestView,
+    has_any_pending, has_pending_for_session, is_put_away, list_for_session, pending_for_session,
+    put_away, repoint_coordinator, sessions_of, SecretRequestView,
 };
 
 #[cfg(test)]
