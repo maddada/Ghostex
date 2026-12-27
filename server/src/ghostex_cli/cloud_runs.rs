@@ -19,10 +19,10 @@ pub(super) const HELP: &str =
 
 USAGE
   ghostex cloud run [--get <path>[=<to>]]… [--box <name>] [--on <service>] [--save]
-                    [--max <minutes>] [--no-wait] -- <command>
+                    [--max <minutes>] [--include-dirty] [--no-wait] -- <command>
   ghostex cloud run --follow <run> | --stop <run>
   ghostex cloud look [--url <address>] [--size 1600x1000] [--box <name>] [--on <service>]
-                     [--open-within <seconds>] [steps] [-- <command that opens the app>]
+                     [--include-dirty] [--open-within <seconds>] [steps] [-- <command that opens the app>]
   ghostex cloud runs [--json]
   ghostex cloud drop [--box <name>]
   ghostex cloud limit [<dollars>] [--why \"<reason>\"] [--no-wait] [--json]
@@ -163,6 +163,7 @@ fn run_command(args: &[String]) -> CliResult<()> {
             }
             "--box" => params["boxName"] = json!(words.value("--box", given)?),
             "--on" => params["provider"] = json!(words.value("--on", given)?),
+            "--include-dirty" => params["includeDirty"] = json!(true),
             "--save" => params["save"] = json!(true),
             "--no-wait" => wait = false,
             "--max" => params["maxMinutes"] = json!(number("--max", &words.value("--max", given)?)?),
@@ -217,6 +218,7 @@ fn look(args: &[String]) -> CliResult<()> {
             }
             "--box" => params["boxName"] = json!(words.value("--box", given)?),
             "--on" => params["provider"] = json!(words.value("--on", given)?),
+            "--include-dirty" => params["includeDirty"] = json!(true),
             "--click" | "--double-click" | "--right-click" | "--move" | "--drag" | "--scroll"
             | "--type" | "--key" | "--wait" | "--shot" => {
                 let value = words.value(&flag, given)?;

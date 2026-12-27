@@ -6,11 +6,12 @@ use serde_json::{json, Map, Value};
 
 use super::records::STARTED_BY_COORDINATOR_KEY;
 use super::records::{
-    acknowledge_thread_pending_message, drop_thread_pending_message, link_thread,
-    list_coordinators, list_threads_for, now_iso, read_coordinator, read_thread,
-    set_thread_observed_working, set_thread_pending_message, set_thread_resolved, unlink_thread,
-    write_coordinator, CoordinatorMemoryNote, CoordinatorRecord, SessionKey, ThreadRecord,
-    COORDINATOR_GOAL_MAX_CHARS, COORDINATOR_INSTRUCTIONS_MAX_CHARS, COORDINATOR_MEMORY_MAX_NOTES,
+    acknowledge_thread_pending_message, count_resolved_threads_for, drop_thread_pending_message,
+    link_thread, list_coordinators, list_open_threads_for, list_threads_for, now_iso,
+    read_coordinator, read_thread, set_thread_observed_working, set_thread_pending_message,
+    set_thread_resolved, unlink_thread, write_coordinator, CoordinatorMemoryNote,
+    CoordinatorRecord, SessionKey, ThreadRecord, COORDINATOR_GOAL_MAX_CHARS,
+    COORDINATOR_INSTRUCTIONS_MAX_CHARS, COORDINATOR_MEMORY_MAX_NOTES,
     COORDINATOR_MEMORY_NOTE_MAX_CHARS,
 };
 use super::state::{ThreadProgress, ThreadState};
@@ -85,6 +86,10 @@ pub fn handle_coordinator_endpoint(
             if params.get("detailsOnly").and_then(Value::as_bool) == Some(true) {
                 let session =
                     repository.get_session(&coordinator.project_id, &coordinator.session_id)?;
+                let shared_memory =
+                    super::project_shared::read_shared_memory(db, &coordinator.project_id);
+                let shared_rules =
+                    super::project_shared::read_shared_standing_rules(db, &coordinator.project_id);
                 return Ok(CoordinatorEndpointOutput {
                     result: json!({
                         "coordinator": {
@@ -95,6 +100,9 @@ pub fn handle_coordinator_endpoint(
                             "goal": coordinator.goal,
                             "instructions": coordinator.instructions,
                             "memory": coordinator.memory_value(),
+                            "standingRules": super::standing_rules::read_standing_rules(db, &coordinator.key()),
+                            "sharedMemory": super::project_shared::shared_memory_value(&shared_memory),
+                            "sharedStandingRules": shared_rules,
                             "createdAt": coordinator.created_at,
                         },
                         "generatedAt": Utc::now().to_rfc3339(),
@@ -102,7 +110,15 @@ pub fn handle_coordinator_endpoint(
                     changed_sessions: Vec::new(),
                 });
             }
-            let mut result = coordinator_view(db, repository, &coordinator)?;
+            // WK-3: omit historical resolved threads by default so `readCoordinator` / `status`
+            // stays fast and compact; pass `includeResolved: true` (CLI `--all-threads`) for full
+            // thread history.
+            let include_resolved = params
+                .get("includeResolved")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let mut result =
+                coordinator_view_with_options(db, repository, &coordinator, include_resolved)?;
             let coord_key = coordinator.key();
             result["compactionPolicy"] =
                 super::compaction_policy::compaction_handoff_status(db, repository, &coord_key);
@@ -295,11 +311,16 @@ pub fn handle_coordinator_endpoint(
         }),
         "/api/listCoordinators" => {
             let project_id = text(params, "projectId");
+            let include_all = params
+                .get("includeAll")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             // The resolved threads from memory unless one changed (thread_reads.rs).
             let all_threads = super::read_all_threads(db)?;
             let threads = all_threads.ordered();
             let mains = super::main_coordinator::main_coordinators(db, repository);
             let mut rows = Vec::new();
+            let mut hidden_stopped_count: usize = 0;
             for coordinator in list_coordinators(db)? {
                 if project_id
                     .as_ref()
@@ -313,10 +334,14 @@ pub fn handle_coordinator_endpoint(
                     continue;
                 };
                 let mut counts = Map::new();
+                let mut open_thread_count: usize = 0;
                 for thread in threads
                     .iter()
                     .filter(|thread| thread.coordinator_key() == coordinator.key())
                 {
+                    if !thread.is_resolved() {
+                        open_thread_count += 1;
+                    }
                     let thread_session =
                         repository.get_session(&thread.project_id, &thread.session_id)?;
                     let state = super::live::classify_thread_live(
@@ -327,21 +352,42 @@ pub fn handle_coordinator_endpoint(
                     let count = counts.entry(state.as_str().to_string()).or_insert(json!(0));
                     *count = json!(count.as_u64().unwrap_or(0) + 1);
                 }
+                let open_remote_thread_count =
+                    super::remote_threads::list_remote_threads_for(db, &coordinator.key())
+                        .map(|threads| threads.iter().filter(|t| t.resolved_at.is_none()).count())
+                        .unwrap_or(0);
+                let lifecycle_state = effective_lifecycle_state(&session);
+                let is_main = mains.get(&coordinator.project_id) == Some(&coordinator.session_id);
+                // CDXC:Coordinators 2026-12-27 WK-6: hide stopped non-main coordinators with zero
+                // open local or remote threads from default `coordinator list` unless
+                // `includeAll: true` (`--all`).
+                if !include_all
+                    && lifecycle_state == "stopped"
+                    && !is_main
+                    && open_thread_count == 0
+                    && open_remote_thread_count == 0
+                {
+                    hidden_stopped_count += 1;
+                    continue;
+                }
                 rows.push(json!({
                     "globalRef": create_global_session_ref(repository.server_id.as_str(), &coordinator.project_id, &coordinator.session_id),
                     "projectId": coordinator.project_id,
                     "sessionId": coordinator.session_id,
                     "title": session_title_of(&session),
                     "goal": coordinator.goal,
-                    "lifecycleState": effective_lifecycle_state(&session),
+                    "lifecycleState": lifecycle_state,
                     "threadCounts": counts,
                     // Its project's main coordinator on this computer (main_coordinator.rs). An
                     // older gxserver leaves the field out, which the CLI reads as "needs an update".
-                    "isMainCoordinator": mains.get(&coordinator.project_id) == Some(&coordinator.session_id),
+                    "isMainCoordinator": is_main,
                 }));
             }
             Ok(CoordinatorEndpointOutput {
-                result: json!({ "coordinators": rows }),
+                result: json!({
+                    "coordinators": rows,
+                    "hiddenStoppedCount": hidden_stopped_count,
+                }),
                 changed_sessions: Vec::new(),
             })
         }
@@ -362,9 +408,59 @@ pub fn handle_coordinator_endpoint(
         "/api/updateCoordinator" => {
             let key = required_ids(params, "projectId", "sessionId")?;
             let mut coordinator = resolve_coordinator(db, &key)?;
-            let memory_info = apply_update(&mut coordinator, params)?;
+            let is_shared = params.get("shared").and_then(Value::as_bool) == Some(true);
+            if is_shared {
+                let (_, shared_info) = super::project_shared::apply_shared_memory_update(
+                    db,
+                    &coordinator.project_id,
+                    params,
+                )?;
+                let mut view = coordinator_view_with_options(db, repository, &coordinator, false)?;
+                view["shared"] = json!(true);
+                if let Some(id) = shared_info.saved_id {
+                    view["savedNoteId"] = json!(id);
+                }
+                if let Some(number) = shared_info.saved_number {
+                    view["savedNoteNumber"] = json!(number);
+                }
+                if !shared_info.replaced_notes.is_empty() {
+                    view["replacedNotes"] = json!(shared_info.replaced_notes);
+                }
+                if !shared_info.overlapping_notes.is_empty() {
+                    view["overlappingNotes"] = json!(shared_info.overlapping_notes);
+                }
+                if let Some(warn) = shared_info.bloat_warning {
+                    view["bloatWarning"] = json!(warn);
+                }
+                if let Some(hint) = shared_info.release_hint {
+                    view["releaseHint"] = json!(hint);
+                }
+                if let Some(hint) = shared_info.standing_rule_hint {
+                    view["standingRuleHint"] = json!(hint);
+                }
+                return Ok(CoordinatorEndpointOutput {
+                    result: view,
+                    changed_sessions: vec![coordinator.key()],
+                });
+            }
+            if let Some(shared_notes) = params.get("sharedMemory").and_then(Value::as_array) {
+                let strings: Vec<String> = shared_notes
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                super::project_shared::save_owner_shared_memory(
+                    db,
+                    &coordinator.project_id,
+                    &strings,
+                )?;
+            }
+            let memory_info = apply_update(db, &mut coordinator, params)?;
             write_coordinator(db, &coordinator)?;
-            let mut view = coordinator_view(db, repository, &coordinator)?;
+            let mut view = coordinator_view_with_options(db, repository, &coordinator, false)?;
+            if let Some(id) = memory_info.saved_id {
+                view["savedNoteId"] = json!(id);
+            }
             if let Some(number) = memory_info.saved_number {
                 view["savedNoteNumber"] = json!(number);
             }
@@ -373,6 +469,15 @@ pub fn handle_coordinator_endpoint(
             }
             if !memory_info.overlapping_notes.is_empty() {
                 view["overlappingNotes"] = json!(memory_info.overlapping_notes);
+            }
+            if let Some(warn) = memory_info.bloat_warning {
+                view["bloatWarning"] = json!(warn);
+            }
+            if let Some(hint) = memory_info.release_hint {
+                view["releaseHint"] = json!(hint);
+            }
+            if let Some(hint) = memory_info.standing_rule_hint {
+                view["standingRuleHint"] = json!(hint);
             }
             Ok(CoordinatorEndpointOutput {
                 result: view,
@@ -987,24 +1092,28 @@ fn resolve_coordinator(
 
 #[derive(Default)]
 pub(super) struct MemoryUpdateInfo {
+    saved_id: Option<String>,
     saved_number: Option<usize>,
     replaced_notes: Vec<Value>,
     overlapping_notes: Vec<Value>,
+    bloat_warning: Option<String>,
+    release_hint: Option<String>,
+    standing_rule_hint: Option<String>,
 }
 
-/// Parses `replaces` (either a single 1-based number or an array of 1-based numbers) on
-/// `/api/updateCoordinator` alongside `remember` (work-items review Card 8).
-fn parse_replace_numbers(params: &Map<String, Value>) -> Result<Vec<usize>, DomainStateError> {
+/// Parses `replaces` (either a single ID/number like `M3`/`3` or a comma/array list) on
+/// `/api/updateCoordinator` alongside `remember` (work-items review Card 8 + MEM-2).
+fn parse_replace_selectors(params: &Map<String, Value>) -> Result<Vec<String>, DomainStateError> {
     let Some(raw) = params.get("replaces") else {
         return Ok(Vec::new());
     };
-    let mut nums = Vec::new();
+    let mut selectors = Vec::new();
     match raw {
         Value::Number(n) => {
             let v = n.as_u64().filter(|v| *v > 0).ok_or_else(|| {
-                DomainStateError::bad_request("--replaces needs a positive note number.")
+                DomainStateError::bad_request("--replaces needs a positive note number or ID.")
             })?;
-            nums.push(v as usize);
+            selectors.push(v.to_string());
         }
         Value::String(s) => {
             for part in s.split(',') {
@@ -1012,42 +1121,40 @@ fn parse_replace_numbers(params: &Map<String, Value>) -> Result<Vec<usize>, Doma
                 if trimmed.is_empty() {
                     continue;
                 }
-                let v = trimmed
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|v| *v > 0)
-                    .ok_or_else(|| {
-                        DomainStateError::bad_request(format!(
-                            "--replaces value \"{trimmed}\" is not a note number."
-                        ))
-                    })?;
-                if !nums.contains(&v) {
-                    nums.push(v);
+                if !selectors
+                    .iter()
+                    .any(|seen: &String| seen.eq_ignore_ascii_case(trimmed))
+                {
+                    selectors.push(trimmed.to_string());
                 }
             }
         }
         Value::Array(arr) => {
             for item in arr {
-                let v = item
-                    .as_u64()
-                    .or_else(|| item.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
-                    .filter(|v| *v > 0)
-                    .ok_or_else(|| {
-                        DomainStateError::bad_request("--replaces needs positive note numbers.")
-                    })? as usize;
-                if !nums.contains(&v) {
-                    nums.push(v);
+                let sel = match item {
+                    Value::Number(n) => n.as_u64().filter(|v| *v > 0).map(|v| v.to_string()),
+                    Value::String(s) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+                    _ => None,
+                }
+                .ok_or_else(|| {
+                    DomainStateError::bad_request("--replaces needs note IDs or positive numbers.")
+                })?;
+                if !selectors
+                    .iter()
+                    .any(|seen: &String| seen.eq_ignore_ascii_case(&sel))
+                {
+                    selectors.push(sel);
                 }
             }
         }
         Value::Null => {}
         _ => {
             return Err(DomainStateError::bad_request(
-                "--replaces needs a note number or list of note numbers.",
+                "--replaces needs a note ID, number, or list of note IDs/numbers.",
             ));
         }
     }
-    Ok(nums)
+    Ok(selectors)
 }
 
 /// Significant keywords and domain topic buckets for matching a new memory rule against older
@@ -1191,6 +1298,14 @@ fn note_match_tokens(text: &str) -> std::collections::HashSet<String> {
     tokens
 }
 
+pub(super) fn find_overlapping_notes_for(
+    memory: &[CoordinatorMemoryNote],
+    new_text: &str,
+    skip_index: Option<usize>,
+) -> Vec<Value> {
+    find_overlapping_notes(memory, new_text, skip_index)
+}
+
 fn find_overlapping_notes(
     memory: &[CoordinatorMemoryNote],
     new_text: &str,
@@ -1228,6 +1343,7 @@ fn find_overlapping_notes(
             score,
             idx,
             json!({
+                "id": existing.id,
                 "number": idx + 1,
                 "text": existing.text,
                 "shared": display_shared,
@@ -1239,10 +1355,12 @@ fn find_overlapping_notes(
 }
 
 pub(super) fn apply_update(
+    db: &Connection,
     coordinator: &mut CoordinatorRecord,
     params: &Map<String, Value>,
 ) -> Result<MemoryUpdateInfo, DomainStateError> {
     let mut info = MemoryUpdateInfo::default();
+    let coord_key = coordinator.key();
     if let Some(goal) = params.get("goal").and_then(Value::as_str) {
         let goal = goal.trim();
         if goal.chars().count() > COORDINATOR_GOAL_MAX_CHARS {
@@ -1261,7 +1379,7 @@ pub(super) fn apply_update(
         }
         coordinator.instructions = instructions.to_string();
     }
-    // The whole list at once, from a client's Memory editor: notes kept keep their date.
+    // The whole list at once, from a client's Memory editor: notes kept keep their ID and date.
     if let Some(notes) = params.get("memory").and_then(Value::as_array) {
         let mut memory: Vec<CoordinatorMemoryNote> = Vec::new();
         for note in notes.iter().filter_map(Value::as_str) {
@@ -1281,13 +1399,20 @@ pub(super) fn apply_update(
             let existing = coordinator
                 .memory
                 .iter()
-                .find(|existing| existing.text == note);
+                .find(|existing| existing.text.eq_ignore_ascii_case(&note));
+            let id = existing
+                .map(|existing| existing.id.clone())
+                .filter(|id| !id.is_empty())
+                .unwrap_or_else(|| {
+                    super::records::allocate_memory_note_id(db, &coord_key, &coordinator.memory)
+                });
             let created_at = existing
                 .map(|existing| existing.created_at.clone())
                 .unwrap_or_else(now_iso);
             let until = existing.and_then(|existing| existing.until.clone());
             let for_release = existing.and_then(|existing| existing.for_release.clone());
             memory.push(CoordinatorMemoryNote {
+                id,
                 text: note,
                 created_at,
                 until,
@@ -1328,6 +1453,7 @@ pub(super) fn apply_update(
                     ));
                 }
                 let probe = CoordinatorMemoryNote {
+                    id: String::new(),
                     text: String::new(),
                     created_at: now.clone(),
                     until: Some(raw.to_string()),
@@ -1359,6 +1485,7 @@ pub(super) fn apply_update(
                     parsed_rel.major, parsed_rel.minor, parsed_rel.patch
                 );
                 let probe = CoordinatorMemoryNote {
+                    id: String::new(),
                     text: String::new(),
                     created_at: now.clone(),
                     until: None,
@@ -1373,27 +1500,31 @@ pub(super) fn apply_update(
             }
             None => None,
         };
-        let replace_nums = parse_replace_numbers(params)?;
-        if !replace_nums.is_empty() {
-            for &number in &replace_nums {
-                if number == 0 || number > coordinator.memory.len() {
-                    return Err(DomainStateError::bad_request(format!(
-                        "There is no note {number}. Run ghostex coordinator status memory to see the numbers."
-                    )));
+        let replace_selectors = parse_replace_selectors(params)?;
+        if !replace_selectors.is_empty() {
+            let mut indices: Vec<usize> = Vec::new();
+            for sel in &replace_selectors {
+                let idx = super::records::resolve_memory_selector(&coordinator.memory, sel)
+                    .ok_or_else(|| {
+                        DomainStateError::bad_request(format!(
+                            "There is no note \"{sel}\". Run ghostex coordinator status memory to see note IDs (M1, M2, ...)."
+                        ))
+                    })?;
+                if !indices.contains(&idx) {
+                    indices.push(idx);
                 }
             }
-            let mut sorted = replace_nums.clone();
-            sorted.sort_unstable();
-            sorted.dedup();
-            for &number in &sorted {
+            indices.sort_unstable();
+            for &idx in &indices {
                 info.replaced_notes.push(json!({
-                    "number": number,
-                    "text": coordinator.memory[number - 1].text,
+                    "id": coordinator.memory[idx].id,
+                    "number": idx + 1,
+                    "text": coordinator.memory[idx].text,
                 }));
             }
-            let insert_at = sorted[0] - 1;
-            for &number in sorted.iter().rev() {
-                coordinator.memory.remove(number - 1);
+            let insert_at = indices[0];
+            for &idx in indices.iter().rev() {
+                coordinator.memory.remove(idx);
             }
             let existing_idx = coordinator
                 .memory
@@ -1408,10 +1539,13 @@ pub(super) fn apply_update(
                 }
                 idx
             } else {
+                let id =
+                    super::records::allocate_memory_note_id(db, &coord_key, &coordinator.memory);
                 let pos = insert_at.min(coordinator.memory.len());
                 coordinator.memory.insert(
                     pos,
                     CoordinatorMemoryNote {
+                        id,
                         text: note.clone(),
                         created_at: now.clone(),
                         until: until.clone(),
@@ -1420,6 +1554,7 @@ pub(super) fn apply_update(
                 );
                 pos
             };
+            info.saved_id = Some(coordinator.memory[final_idx].id.clone());
             info.saved_number = Some(final_idx + 1);
             info.overlapping_notes =
                 find_overlapping_notes(&coordinator.memory, &note, Some(final_idx));
@@ -1439,32 +1574,45 @@ pub(super) fn apply_update(
             } else {
                 if coordinator.memory.len() >= COORDINATOR_MEMORY_MAX_NOTES {
                     return Err(DomainStateError::bad_request(format!(
-                        "Memory holds {COORDINATOR_MEMORY_MAX_NOTES} notes. Replace an older note with `--replaces <n>` or forget one first."
+                        "Memory holds {COORDINATOR_MEMORY_MAX_NOTES} notes. Replace an older note with `--replaces M<n>` or forget one first."
                     )));
                 }
+                let id =
+                    super::records::allocate_memory_note_id(db, &coord_key, &coordinator.memory);
                 coordinator.memory.push(CoordinatorMemoryNote {
+                    id,
                     text: note.clone(),
                     created_at: now,
-                    until,
-                    for_release,
+                    until: until.clone(),
+                    for_release: for_release.clone(),
                 });
                 coordinator.memory.len() - 1
             };
+            info.saved_id = Some(coordinator.memory[final_idx].id.clone());
             info.saved_number = Some(final_idx + 1);
             info.overlapping_notes =
                 find_overlapping_notes(&coordinator.memory, &note, Some(final_idx));
         }
+        info.bloat_warning = super::records::memory_bloat_warning(&coordinator.memory);
+        info.release_hint =
+            super::records::memory_release_hint(&note, until.as_deref(), for_release.as_deref());
+        info.standing_rule_hint = super::records::memory_standing_rule_hint(&note);
     }
-    if let Some(number) = params.get("forget").and_then(Value::as_u64) {
-        let index = (number as usize)
-            .checked_sub(1)
-            .filter(|index| *index < coordinator.memory.len());
-        let Some(index) = index else {
-            return Err(DomainStateError::bad_request(format!(
-                "There is no note {number}. Run ghostex coordinator status to see the numbers."
-            )));
+    if let Some(forget_val) = params.get("forget") {
+        let sel = match forget_val {
+            Value::Number(n) => n.as_u64().map(|v| v.to_string()),
+            Value::String(s) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+            _ => None,
         };
-        coordinator.memory.remove(index);
+        if let Some(sel) = sel {
+            let index = super::records::resolve_memory_selector(&coordinator.memory, &sel)
+                .ok_or_else(|| {
+                    DomainStateError::bad_request(format!(
+                        "There is no note \"{sel}\". Run ghostex coordinator status memory to see note IDs (M1, M2, ...)."
+                    ))
+                })?;
+            coordinator.memory.remove(index);
+        }
     }
     Ok(info)
 }
@@ -1559,14 +1707,43 @@ pub fn coordinator_view(
     repository: &DomainRepository<'_>,
     coordinator: &CoordinatorRecord,
 ) -> Result<Value, DomainStateError> {
+    coordinator_view_with_options(db, repository, coordinator, true)
+}
+
+/// The coordinator, its memory and its threads; when `include_resolved` is `false` (default on
+/// `/api/readCoordinator`, WK-3), only open threads are serialized and `resolvedThreadCount`
+/// reports how many historical done threads were omitted.
+pub fn coordinator_view_with_options(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    coordinator: &CoordinatorRecord,
+    include_resolved: bool,
+) -> Result<Value, DomainStateError> {
     let session = repository.get_session(&coordinator.project_id, &coordinator.session_id)?;
-    let mut threads = list_threads_for(db, &coordinator.project_id, &coordinator.session_id)?
+    let local_threads = if include_resolved {
+        list_threads_for(db, &coordinator.project_id, &coordinator.session_id)?
+    } else {
+        list_open_threads_for(db, &coordinator.project_id, &coordinator.session_id)?
+    };
+    let mut threads = local_threads
         .iter()
         .map(|thread| thread_view(repository, thread))
         .collect::<Result<Vec<_>, _>>()?;
+    let all_remote = super::remote_threads::list_remote_threads_for(db, &coordinator.key())?;
+    let resolved_remote_count = all_remote
+        .iter()
+        .filter(|r| r.resolved_at.is_some())
+        .count();
+    let resolved_local_count = if include_resolved {
+        local_threads.iter().filter(|t| t.is_resolved()).count()
+    } else {
+        count_resolved_threads_for(db, &coordinator.project_id, &coordinator.session_id)?
+    };
+    let resolved_thread_count = resolved_local_count + resolved_remote_count;
     threads.extend(
-        super::remote_threads::list_remote_threads_for(db, &coordinator.key())?
+        all_remote
             .iter()
+            .filter(|r| include_resolved || r.resolved_at.is_none())
             .map(super::remote_threads::remote_thread_view),
     );
     let order = |state: &str| match state {
@@ -1588,6 +1765,9 @@ pub fn coordinator_view(
         Some(&coordinator.project_id),
     );
     super::control::config(db, &coordinator.key())?.customize(&mut custom);
+    let shared_memory = super::project_shared::read_shared_memory(db, &coordinator.project_id);
+    let shared_standing_rules =
+        super::project_shared::read_shared_standing_rules(db, &coordinator.project_id);
     Ok(json!({
         "coordinator": {
             "globalRef": create_global_session_ref(repository.server_id.as_str(), &coordinator.project_id, &coordinator.session_id),
@@ -1599,6 +1779,8 @@ pub fn coordinator_view(
             "instructions": coordinator.instructions,
             "memory": coordinator.memory_value(),
             "standingRules": super::standing_rules::read_standing_rules(db, &coordinator.key()),
+            "sharedMemory": super::project_shared::shared_memory_value(&shared_memory),
+            "sharedStandingRules": shared_standing_rules,
             "createdAt": coordinator.created_at,
             "version": super::v2_rollout::coordinator_release(db, &coordinator.key()).to_string(),
             "customization": {
@@ -1609,6 +1791,8 @@ pub fn coordinator_view(
             },
         },
         "threads": threads,
+        "resolvedThreadCount": resolved_thread_count,
+        "threadsTruncated": !include_resolved && resolved_thread_count > 0,
         "playbookNotice": playbook_notice,
         "networkNotice": network_notice(),
         "workNotice": super::work::idle_notice_for(db, &coordinator.key()),

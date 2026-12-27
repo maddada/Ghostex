@@ -33,6 +33,25 @@ pub(crate) fn demo_read_payload() -> Value {
             },
             "goal": "Ship verified Ghostex changes across MacBook 16 and m7-arch.",
             "instructions": "",
+            "sharedMemory": [
+                "Number only top-level headings on Live pages; never number cards, options, or pictures.",
+                "Use box-build on cloud boxes for Ghostex compiles and tests instead of heavy local builds."
+            ],
+            "sharedStandingRules": [
+                {
+                    "id": "PSR1",
+                    "when": "always",
+                    "text": "Put non-UI work on Antigravity Neon High/XHigh and UI work on Claude Opus.",
+                    "confirmed": true
+                },
+                {
+                    "id": "PSR2",
+                    "when": "after-merge",
+                    "text": "Rebuild MacBook 16 first, then m7-arch, with serial health-checked restarts.",
+                    "confirmed": false,
+                    "confirmTag": "Q15"
+                }
+            ],
             "memory": [
                 "Keep sidebar session titles short (3 to 5 words)."
             ],
@@ -105,6 +124,15 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                             .timer(std::time::Duration::from_millis(80))
                             .await;
                         let mut edited = demo_read_payload()["draft"].clone();
+                        edited["sharedStandingRules"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(json!({
+                                "id": "",
+                                "when": "before-done",
+                                "text": "Verify combined behavior on a throwaway gxserver before marking Done.",
+                                "confirmed": true
+                            }));
                         edited["standingRules"].as_array_mut().unwrap().push(json!({
                             "id": "",
                             "when": "after-approval",

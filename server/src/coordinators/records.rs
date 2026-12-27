@@ -80,6 +80,10 @@ pub struct CoordinatorKeyLifecycle {
 
 /// A coordinator note never grows past this, so one careless paste cannot swallow the coordinator's memory.
 pub const COORDINATOR_MEMORY_NOTE_MAX_CHARS: usize = 600;
+/// Notes beyond this trigger a soft bloat/consolidation nudge (`MEM-2`).
+pub const COORDINATOR_MEMORY_SOFT_WARN_NOTES: usize = 25;
+/// Total UTF-8 bytes of memory notes beyond this trigger a soft bloat nudge (`MEM-2`).
+pub const COORDINATOR_MEMORY_SOFT_WARN_BYTES: usize = 8 * 1024;
 /// Notes beyond this are refused; the coordinator is told to forget old ones first.
 pub const COORDINATOR_MEMORY_MAX_NOTES: usize = 60;
 /// Standing instructions share Claude's project-instructions budget.
@@ -94,9 +98,13 @@ pub type SessionKey = (String, String);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CoordinatorMemoryNote {
+    /// Stable monotonic ID (`M1`, `M2` for per-coordinator notes; `PM1`, `PM2` for shared project
+    /// notes) so deleting older notes never shifts IDs (`MEM-2`).
+    pub id: String,
     pub text: String,
     pub created_at: String,
-    /// Optional expiry date (`YYYY-MM-DD`, inclusive UTC day) or RFC3339 timestamp (`--until`).
+    /// Optional expiry date (`YYYY-MM-DD`, inclusive local day: kept through that day, expires the
+    /// next day) or RFC3339 timestamp (`--until`, `MEM-4`).
     pub until: Option<String>,
     /// Optional target release version (`--for-release <ver>`): auto-expires once Ghostex runs
     /// that version or newer.
@@ -120,9 +128,11 @@ impl CoordinatorMemoryNote {
                     }
                 }
             } else if let Ok(until_date) = chrono::NaiveDate::parse_from_str(until, "%Y-%m-%d") {
+                // MEM-4: align date-only `--until YYYY-MM-DD` to Local date so the boundary
+                // matches work-item `--until` (`kept through YYYY-MM-DD, expires next day`).
                 let today = chrono::DateTime::parse_from_rfc3339(now_iso)
-                    .map(|dt| dt.with_timezone(&chrono::Utc).date_naive())
-                    .unwrap_or_else(|_| chrono::Utc::now().date_naive());
+                    .map(|dt| dt.with_timezone(&chrono::Local).date_naive())
+                    .unwrap_or_else(|_| chrono::Local::now().date_naive());
                 if today > until_date {
                     return true;
                 }
@@ -147,6 +157,183 @@ impl CoordinatorMemoryNote {
     }
 }
 
+/// Formats a memory note's `--until` label with explicit local boundary semantics (`MEM-4`).
+pub fn format_memory_until_badge(until: &str) -> String {
+    let trimmed = until.trim();
+    if let Ok(date) = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+        let expires = date + chrono::Duration::days(1);
+        format!(
+            "kept through {}, expires {}",
+            date.format("%Y-%m-%d"),
+            expires.format("%Y-%m-%d")
+        )
+    } else {
+        format!("until {trimmed}")
+    }
+}
+
+/// Resolves a memory note selector by stable ID (`M3`, `m3`, `PM2`, `pm2`) or legacy 1-based
+/// positional number (`"3"`) (`MEM-2`).
+pub fn resolve_memory_selector(notes: &[CoordinatorMemoryNote], raw: &str) -> Option<usize> {
+    let trimmed = raw.trim().trim_start_matches('#');
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(pos) = notes
+        .iter()
+        .position(|n| !n.id.is_empty() && n.id.eq_ignore_ascii_case(trimmed))
+    {
+        return Some(pos);
+    }
+    trimmed
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .filter(|idx| *idx < notes.len())
+}
+
+/// Allocates the next monotonic `M<n>` note ID for `coord`, stored in `metadata` so deleted IDs
+/// are never reused and existing IDs never shift (`MEM-2`).
+pub fn allocate_memory_note_id(
+    db: &Connection,
+    coord: &SessionKey,
+    existing: &[CoordinatorMemoryNote],
+) -> String {
+    let max_existing = existing
+        .iter()
+        .filter_map(|n| {
+            n.id.trim()
+                .to_ascii_uppercase()
+                .strip_prefix('M')
+                .and_then(|s| s.parse::<u64>().ok())
+        })
+        .max()
+        .unwrap_or(0)
+        .max(existing.len() as u64);
+    let meta_key = format!("coordinatorMemoryNextId/v1/{}/{}", coord.0, coord.1);
+    let stored = super::playbook::read_metadata(db, &meta_key)
+        .ok()
+        .and_then(|v| v.get("next").and_then(Value::as_u64).or_else(|| v.as_u64()))
+        .unwrap_or(0);
+    let next = stored.max(max_existing).saturating_add(1).max(1);
+    let _ = super::playbook::write_metadata(db, &meta_key, &json!({ "next": next }));
+    format!("M{next}")
+}
+
+/// Soft bloat/consolidation nudge when memory passes 25 notes or 8 KB (`MEM-2`).
+pub fn memory_bloat_warning(notes: &[CoordinatorMemoryNote]) -> Option<String> {
+    let count = notes.len();
+    let bytes: usize = notes.iter().map(|n| n.text.len()).sum();
+    if count > COORDINATOR_MEMORY_SOFT_WARN_NOTES || bytes > COORDINATOR_MEMORY_SOFT_WARN_BYTES {
+        let kb = bytes as f64 / 1024.0;
+        Some(format!(
+            "Memory has {count} notes ({kb:.1} KB). Consider consolidating or dropping stale notes (`ghostex coordinator status memory`, then `remember --replaces M1,M2 \"...\"` or `forget M1`)."
+        ))
+    } else {
+        None
+    }
+}
+
+/// True when `text` contains a `MAJOR.MINOR.PATCH` release version token (e.g. `14.4.0`, `15.0.0`).
+fn contains_semver_token(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+        .any(|word| {
+            let trimmed = word.trim_start_matches(['v', 'V']).trim_end_matches('.');
+            let mut parts = trimmed.split('.');
+            match (parts.next(), parts.next(), parts.next(), parts.next()) {
+                (Some(a), Some(b), Some(c), None) => {
+                    !a.is_empty()
+                        && !b.is_empty()
+                        && !c.is_empty()
+                        && a.bytes().all(|ch| ch.is_ascii_digit())
+                        && b.bytes().all(|ch| ch.is_ascii_digit())
+                        && c.bytes().all(|ch| ch.is_ascii_digit())
+                }
+                _ => false,
+            }
+        })
+}
+
+/// Nudges `--for-release` when a memory note mentions a release window without an expiry (`MEM-2`).
+pub fn memory_release_hint(
+    text: &str,
+    until: Option<&str>,
+    for_release: Option<&str>,
+) -> Option<String> {
+    if until.is_some() || for_release.is_some() {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    let looks_release_scoped = [
+        "next release",
+        "before release",
+        "before next release",
+        "this release",
+        "upcoming release",
+        "release freeze",
+        "release push",
+        "for the next release",
+        "cut release",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+        || (contains_semver_token(&lower)
+            && [
+                "release", "ship", "after ", "before ", "for ", "until ", "hold",
+            ]
+            .iter()
+            .any(|kw| lower.contains(kw)));
+    looks_release_scoped.then(|| {
+        "Hint: this note looks release-scoped; pass `--for-release <ver>` (or `--until YYYY-MM-DD`) so it auto-expires after that release ships."
+            .to_string()
+    })
+}
+
+/// Nudges `ghostex coordinator rule add` when a memory note describes a recurring habit or
+/// event-triggered workflow (`MEM-3`).
+pub fn memory_standing_rule_hint(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let explicit_trigger = [
+        "after merge",
+        "after every merge",
+        "after merging",
+        "after any task",
+        "after done",
+        "after approval",
+        "before marking done",
+        "before done",
+        "when unowned",
+        "when a task finishes",
+        "on merge",
+        "on release",
+    ]
+    .iter()
+    .any(|p| lower.contains(p));
+    let recurring_action = (lower.contains("always ") || lower.contains("never "))
+        && [
+            "rebuild",
+            "merge",
+            "push",
+            "codex",
+            "deploy",
+            "notify",
+            "post",
+            "slack",
+            "box-build",
+            "cloud",
+            "run ",
+            "use ",
+            "start ",
+            "check ",
+        ]
+        .iter()
+        .any(|w| lower.contains(w));
+    (explicit_trigger || recurring_action).then(|| {
+        "Hint: recurring habits and event-triggered workflows work better as Standing Rules (`ghostex coordinator rule add [--shared] --when <always|after-merge|after-done|after-approval|before-done|when-unowned> \"<rule>\"`) so Ghostex triggers and pins them automatically."
+            .to_string()
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CoordinatorRecord {
     pub project_id: String,
@@ -169,6 +356,9 @@ impl CoordinatorRecord {
                 .iter()
                 .map(|note| {
                     let mut obj = serde_json::Map::new();
+                    if !note.id.is_empty() {
+                        obj.insert("id".to_string(), json!(note.id));
+                    }
                     obj.insert("text".to_string(), json!(note.text));
                     obj.insert("createdAt".to_string(), json!(note.created_at));
                     if let Some(until) = note.until.as_deref().filter(|s| !s.is_empty()) {
@@ -271,39 +461,68 @@ pub(crate) fn sql_error(error: rusqlite::Error) -> DomainStateError {
 pub(super) fn parse_memory(text: &str) -> Vec<CoordinatorMemoryNote> {
     let now = now_iso();
     let current_version = crate::constants::GXSERVER_VERSION;
-    serde_json::from_str::<Value>(text)
+    let raw_entries = serde_json::from_str::<Value>(text)
         .ok()
         .and_then(|value| value.as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|entry| {
-            let text = entry.get("text")?.as_str()?.trim();
-            if text.is_empty() {
-                return None;
+        .unwrap_or_default();
+    let mut max_num: u64 = 0;
+    for entry in &raw_entries {
+        if let Some(num) = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .and_then(|s| s.to_ascii_uppercase().strip_prefix('M').map(str::to_string))
+            .and_then(|n| n.parse::<u64>().ok())
+        {
+            max_num = max_num.max(num);
+        }
+    }
+    let mut notes = Vec::with_capacity(raw_entries.len());
+    for entry in &raw_entries {
+        let Some(text) = entry.get("text").and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let id = match entry
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(existing) => existing.to_ascii_uppercase(),
+            None => {
+                max_num = max_num.saturating_add(1).max(1);
+                format!("M{max_num}")
             }
-            let note = CoordinatorMemoryNote {
-                text: text.to_string(),
-                created_at: entry
-                    .get("createdAt")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                until: entry
-                    .get("until")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string),
-                for_release: entry
-                    .get("forRelease")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string),
-            };
-            (!note.is_expired(&now, current_version)).then_some(note)
-        })
-        .collect()
+        };
+        let note = CoordinatorMemoryNote {
+            id,
+            text: text.to_string(),
+            created_at: entry
+                .get("createdAt")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            until: entry
+                .get("until")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            for_release: entry
+                .get("forRelease")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        };
+        if !note.is_expired(&now, current_version) {
+            notes.push(note);
+        }
+    }
+    notes
 }
 
 pub(super) fn coordinator_from_row(row: &Row<'_>) -> rusqlite::Result<CoordinatorRecord> {
@@ -580,6 +799,65 @@ pub fn list_threads_for(
         .collect::<Result<Vec<_>, _>>()
         .map_err(sql_error)?;
     Ok(rows)
+}
+
+/// Unresolved threads of one coordinator, oldest first (WK-3: keeps `readCoordinator` fast by
+/// omitting hundreds of historical resolved threads unless explicitly requested).
+pub fn list_open_threads_for(
+    db: &Connection,
+    coordinator_project_id: &str,
+    coordinator_session_id: &str,
+) -> Result<Vec<ThreadRecord>, DomainStateError> {
+    if let Some(kept) = kept::<KeptThreads>(db) {
+        let key = (
+            coordinator_project_id.to_string(),
+            coordinator_session_id.to_string(),
+        );
+        let threads = kept.by_coordinator.get(&key).into_iter().flatten();
+        return Ok(threads
+            .filter(|(_, thread)| !thread.is_resolved())
+            .map(|(_, thread)| (**thread).clone())
+            .collect());
+    }
+    let mut statement = db
+        .prepare_cached(&format!(
+            "SELECT {THREAD_COLUMNS} FROM coordinator_threads WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND resolvedAt IS NULL ORDER BY createdAt"
+        ))
+        .map_err(sql_error)?;
+    let rows = statement
+        .query_map(
+            params![coordinator_project_id, coordinator_session_id],
+            thread_from_row,
+        )
+        .map_err(sql_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sql_error)?;
+    Ok(rows)
+}
+
+/// Count of resolved threads of one coordinator (WK-3).
+pub fn count_resolved_threads_for(
+    db: &Connection,
+    coordinator_project_id: &str,
+    coordinator_session_id: &str,
+) -> Result<usize, DomainStateError> {
+    if let Some(kept) = kept::<KeptThreads>(db) {
+        let key = (
+            coordinator_project_id.to_string(),
+            coordinator_session_id.to_string(),
+        );
+        return Ok(kept.by_coordinator.get(&key).map_or(0, |threads| {
+            threads.iter().filter(|(_, t)| t.is_resolved()).count()
+        }));
+    }
+    let count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM coordinator_threads WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND resolvedAt IS NOT NULL",
+            params![coordinator_project_id, coordinator_session_id],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    Ok(count.max(0) as usize)
 }
 
 /// Links a session to a coordinator. A session already linked to the same coordinator keeps its

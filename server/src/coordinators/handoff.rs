@@ -727,9 +727,12 @@ pub(crate) fn transfer_supplementary_handoff_state(
                 }
                 let next_idx = dest_coord.memory.len() + 1;
                 if !options.dry_run {
+                    let new_id =
+                        super::records::allocate_memory_note_id(db, dest_key, &dest_coord.memory);
                     dest_coord
                         .memory
                         .push(super::records::CoordinatorMemoryNote {
+                            id: new_id,
                             text: carried_text,
                             created_at: now.clone(),
                             until: note.until.clone(),
@@ -786,9 +789,15 @@ pub(crate) fn transfer_supplementary_handoff_state(
                     );
                     let next_idx = dest_coord.memory.len() + 1;
                     if !options.dry_run {
+                        let new_id = super::records::allocate_memory_note_id(
+                            db,
+                            dest_key,
+                            &dest_coord.memory,
+                        );
                         dest_coord
                             .memory
                             .push(super::records::CoordinatorMemoryNote {
+                                id: new_id,
                                 text: ref_text,
                                 created_at: now.clone(),
                                 until: None,

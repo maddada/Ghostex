@@ -318,6 +318,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "78a2147ddcea77fc",
         changes: "- **Typed answers in `item show` / `item list`:** free-text answers on settled asks now show a short placeholder by default instead of printing the user's whole typed reply. Pass `--answers` when you actually need the full text.",
     },
+    CoordinatorRelease {
+        version: "2.50",
+        instructions: "ccd2cae376de652b",
+        changes: "- **Project-shared memory & Standing Rules (`--shared`), stable note IDs (`M<n>`/`PM<n>`), and facts vs rules:** stop dumping recurring habits or event-triggered workflows into plain memory notes or copy-pasting shared project rules across sibling coordinators. Save facts/context with `remember [--shared] [--replaces M<n>|PM<n>] [--until YYYY-MM-DD] [--for-release <ver>]` (notes keep stable IDs; `--until YYYY-MM-DD` stays kept through that local date and expires the next day). Save recurring habits and triggers (`after-merge`, `after-done`, `after-approval`, `before-done`, `when-unowned`) with `ghostex coordinator rule add [--shared] --when <trigger> \"<rule>\"` so Ghostex triggers and pins them automatically across all coordinators in the project.\n- **Stop setting fake `--until tomorrow` waits for cloud builds or PR checks:** active cloud runs keep items in progress automatically, and typed `--on cloud[:<runId>]` / `--on pr[:<num>]` (or `--on-cloud` / `--on-pr`) waits track external builds and PRs cleanly.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

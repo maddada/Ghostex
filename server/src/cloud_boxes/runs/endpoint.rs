@@ -81,6 +81,7 @@ fn answer(
                     provider: request.provider,
                     save: request.save,
                     max_minutes: request.max_minutes.unwrap_or(0),
+                    include_dirty: request.include_dirty,
                     ..Default::default()
                 },
                 by_user,

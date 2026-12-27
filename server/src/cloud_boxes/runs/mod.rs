@@ -38,3 +38,6 @@ pub(crate) use raise::{
     asked as raise_asked, hold as hold_raises, may_ask as may_raise, one_line, own_raise,
     refusal as raise_refusal, request as raise_request,
 };
+pub(crate) use store::{
+    cloud_run_outcome_from_paths, open_cloud_runs_for_db, open_cloud_runs_from_paths, OpenCloudRun,
+};

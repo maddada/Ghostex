@@ -741,6 +741,18 @@ fn coordinator(state: &ChatState) -> bool {
     crate::extras::coordinator_threads::is_coordinator(state.session.coordinator_threads.as_deref())
 }
 
+/// Whether this chat is a Coordinator v2 session (`coordinatorThreads.v2Upgrade.version == "v2"`).
+fn coordinator_v2(state: &ChatState) -> bool {
+    state
+        .session
+        .coordinator_threads
+        .as_deref()
+        .and_then(|threads| threads.get("v2Upgrade"))
+        .and_then(|v2| v2.get("version"))
+        .and_then(Value::as_str)
+        == Some("v2")
+}
+
 /// The chat is a coordinator's worker thread (`extras::agent_message_bubbles`).
 fn worker(state: &ChatState) -> bool {
     crate::extras::agent_message_bubbles::is_worker_thread(
@@ -915,6 +927,9 @@ pub fn document_kept(
 #[derive(Clone, Debug, PartialEq)]
 struct Inputs {
     coordinator: bool,
+    /// Coordinator v2 (`coordinatorThreads.v2Upgrade.version == "v2"`): plain assistant narration
+    /// emitted after an internal wake folds quietly into the internal-wake line (SAF-4).
+    coordinator_v2: bool,
     /// A coordinator's worker thread (`extras::agent_message_bubbles`): its messages from other
     /// agents and its own sends are the conversation, so they stay in view.
     worker: bool,
@@ -948,6 +963,7 @@ impl Inputs {
     ) -> Self {
         Self {
             coordinator: coordinator(state),
+            coordinator_v2: coordinator_v2(state),
             worker: worker(state),
             working: crate::transcript::foreign::is_working(state),
             waits: crate::session::working::turn_waits_on_user(state),
@@ -1047,7 +1063,8 @@ fn is_quiet_ack_text(text: &str) -> bool {
 }
 
 /// Whether `row` is an assistant message that carries only a quiet acknowledgement (`ok`/`noted`)
-/// with no visible cards, waits, images, plans, or failed sends.
+/// or (on Coordinator v2, SAF-4) plain internal-wake narration with no visible cards, waits,
+/// questions, pages, images, plans, or failed sends.
 fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: bool) -> bool {
     if !inputs.coordinator || !after_internal_wake || row["role"] != "assistant" {
         return false;
@@ -1068,6 +1085,33 @@ fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: b
         || not_sent(row).next().is_some()
     {
         return false;
+    }
+    if inputs.coordinator_v2 {
+        return row["text"].as_str().is_some_and(|text| {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return false;
+            }
+            // Keep plain-text user-facing questions or failure/blocker notices visible even after
+            // an internal wake so the user never misses a decision or failure.
+            if trimmed.ends_with('?') {
+                return false;
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            let looks_like_failure = [
+                "failed:",
+                "error:",
+                "could not ",
+                "couldn't ",
+                "blocked on ",
+                "blocked:",
+                "need your ",
+                "needs your ",
+            ]
+            .iter()
+            .any(|needle| lower.contains(needle));
+            !looks_like_failure
+        });
     }
     row["text"].as_str().is_some_and(is_quiet_ack_text)
 }

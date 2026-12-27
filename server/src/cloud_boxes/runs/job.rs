@@ -106,15 +106,13 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run, by_user: bool) ->
     if with_agentbox {
         project::agentbox_ready(paths, run.provider.as_ref())?;
         if run.save {
-            return Err("--save doesn't work with AgentBox: its box stays as it is until it wasn't used for 3 hours.".to_string());
+            return Err("--save doesn't work with AgentBox: its box stays as it is until it wasn't used for 45 minutes.".to_string());
         }
     } else if project::connected(paths).is_empty() {
         return Err(super::guide::NOT_CONNECTED.to_string());
     }
     let mut project = project::of_folder(cwd)?;
-    if project::is_security_work(&project) {
-        return Err(project::SECURITY_WORK.to_string());
-    }
+    let _ = project::check_upload_safety(&project, run.include_dirty)?;
     let look = run
         .look
         .iter()
@@ -198,9 +196,7 @@ pub(crate) fn begin_early(
 ) -> Answer<()> {
     let paths = &state.paths;
     let project = project::of_folder(cwd)?;
-    if project::is_security_work(&project) {
-        return Err(project::SECURITY_WORK.to_string());
-    }
+    let _ = project::check_upload_safety(&project, false)?;
     if project::connected(paths).is_empty() {
         return Err(super::guide::NOT_CONNECTED.to_string());
     }
@@ -301,11 +297,101 @@ fn spawn(paths: &GxserverPaths, run: Run) {
             run.ended_ms = Some(now_ms());
             run.state = RunState::Ended;
         });
+        let ended_run = live.run();
+        if !ended_run.early {
+            notify_coordinators_cloud_run_ended(&live.paths, &ended_run);
+        }
         live_runs()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&id);
     });
+}
+
+/// Wakes any v2 coordinator whose open work item was waiting on this cloud run (`--on cloud:<id>`
+/// or `--on cloud`) or whose open item's thread worktree matches `run.worktree` when the run failed
+/// (CDXC:Coordinators 2026-12-27 WK-2).
+fn notify_coordinators_cloud_run_ended(paths: &GxserverPaths, run: &Run) {
+    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
+        return;
+    };
+    let v2_keys = crate::coordinators::v2_coordinator_keys(&db);
+    if v2_keys.is_empty() {
+        return;
+    }
+    let failed = run.why.is_some() || run.exit_code.is_some_and(|code| code != 0);
+    let status_line = if let Some(why) = run.why.as_deref() {
+        format!("failed ({why})")
+    } else if let Some(code) = run.exit_code {
+        if code == 0 {
+            "finished (exit 0)".to_string()
+        } else {
+            format!("failed (exit {code})")
+        }
+    } else {
+        "ended".to_string()
+    };
+    let norm_run_wt = run.worktree.trim().trim_end_matches('/');
+    let mut woke_any = false;
+    for coord_key in v2_keys {
+        let Ok(items) = crate::coordinators::list_work_items(&db, &coord_key) else {
+            continue;
+        };
+        let thread_rows = crate::coordinators::cached_thread_rows(&coord_key);
+        let mut matched_items: Vec<String> = Vec::new();
+        for item in &items {
+            if item.dropped_at.is_some() || item.finished_at.is_some() || item.status == "finished"
+            {
+                continue;
+            }
+            let explicit_id_wait = item.waits.iter().any(|w| {
+                crate::coordinators::parse_targeted_external_wait(&w.on)
+                    .is_some_and(|(kind, tid, _)| kind == "cloud" && tid == run.id)
+            });
+            let worktree_match = !norm_run_wt.is_empty()
+                && item.threads.iter().any(|wt| {
+                    thread_rows.iter().any(|row| {
+                        row["projectId"].as_str() == Some(wt.project_id.as_str())
+                            && row["sessionId"].as_str() == Some(wt.session_id.as_str())
+                            && row["worktreePath"]
+                                .as_str()
+                                .map(|p| p.trim().trim_end_matches('/'))
+                                == Some(norm_run_wt)
+                    })
+                });
+            let bare_cloud_wait = worktree_match
+                && item
+                    .waits
+                    .iter()
+                    .any(|w| crate::coordinators::wait_event(&w.on) == Some("cloud"));
+            if explicit_id_wait || bare_cloud_wait || (failed && worktree_match) {
+                matched_items.push(format!("{} (\"{}\")", item.reference(), item.title));
+            }
+        }
+        if matched_items.is_empty() {
+            continue;
+        }
+        let cmd_preview = short(&run.command);
+        let message = format!(
+            "Ghostex cloud run {} {status_line} for {} (`{cmd_preview}`). Check the run result and continue, retry, or update the item.",
+            run.id,
+            matched_items.join(", "),
+        );
+        crate::server::enqueue_active_send(
+            &db,
+            crate::server::PendingActiveSend {
+                target: coord_key.clone(),
+                remote_server_id: None,
+                message,
+                request_id: format!("cloud-run-ended:{}:{}", coord_key.1, run.id),
+                scope_sync: None,
+            },
+        );
+        woke_any = true;
+    }
+    if woke_any {
+        crate::coordinators::thread_card_changed();
+    }
 }
 
 /// Takes up the runs a restart of gxserver left behind.
@@ -323,6 +409,9 @@ pub(super) fn resume_open(paths: &GxserverPaths) {
             run.ended_ms = Some(now_ms());
             run.why = Some("Ghostex restarted before the command began. Run it again.".to_string());
             let _ = store::save_run(paths, &run);
+            if !run.early {
+                notify_coordinators_cloud_run_ended(paths, &run);
+            }
         } else {
             spawn(paths, run);
         }
@@ -366,6 +455,18 @@ fn work(live: &Live) -> Answer<()> {
 fn fill(live: &Live) -> Answer<(RunBox, Remote)> {
     let paths = &live.paths;
     let run = live.run();
+    // Re-enforce upload safety right before collecting files so edits made after `begin` cannot
+    // sneak embargoed work, security-boundary changes, or dirty shared-main edits into the upload.
+    let current_project = project::of_folder(&run.worktree)?;
+    let dirty = project::check_upload_safety(&current_project, run.include_dirty)?;
+    if !dirty.is_empty() {
+        live.say(format!(
+            "Uploading {} uncommitted file{}: {}.",
+            dirty.len(),
+            if dirty.len() == 1 { "" } else { "s" },
+            some_of(&dirty)
+        ));
+    }
     let kept = kept_files(paths, &run.worktree);
     let (ready, files) = std::thread::scope(|scope| {
         let files = scope.spawn(|| source::collect(Path::new(&run.worktree), &kept));

@@ -853,6 +853,7 @@ fn build_row(
         .filter(|_| wait_info.is_none() && state != ThreadState::Waiting)
     {
         row["detail"] = json!(detail);
+        row["taskWait"] = json!(detail);
     } else if state == ThreadState::Working {
         if let Some(quiet) = super::stall::session_quiet(&thread.project_id, &thread.session_id)
             .filter(|quiet| quiet.stalled)
@@ -948,6 +949,13 @@ fn build_row(
         }
         if let Some(marker) = crate::worktree_sessions::read_worktree_session_marker(session) {
             row["branch"] = json!(marker.branch);
+            row["worktreePath"] = json!(marker.path);
+        } else if let Some(cwd) = session
+            .get("cwd")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            row["worktreePath"] = json!(cwd);
         }
     }
     row
@@ -1073,6 +1081,13 @@ fn build_lead_row(
         }
         if let Some(marker) = crate::worktree_sessions::read_worktree_session_marker(session) {
             row["branch"] = json!(marker.branch);
+            row["worktreePath"] = json!(marker.path);
+        } else if let Some(cwd) = session
+            .get("cwd")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            row["worktreePath"] = json!(cwd);
         }
     }
     row

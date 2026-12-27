@@ -26,6 +26,10 @@ pub struct CloudRunStartParams {
     pub save: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_minutes: Option<u64>,
+    /// Explicitly allow uploading uncommitted/untracked changes from the shared main checkout or
+    /// uncommitted local security-boundary edits (SAF-1; defaults to `false`).
+    #[serde(default)]
+    pub include_dirty: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<CloudRunLook>,
 }

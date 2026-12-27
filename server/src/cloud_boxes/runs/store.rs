@@ -138,6 +138,8 @@ pub(super) struct Run {
     pub(super) files: Vec<String>,
     /// No command: the box is made ready for the first one (`job::begin_early`).
     pub(super) early: bool,
+    /// Caller passed `--include-dirty` (SAF-1).
+    pub(super) include_dirty: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -336,6 +338,75 @@ pub(super) fn open_runs(paths: &GxserverPaths) -> Answer<Vec<Run>> {
         "SELECT rowJson FROM cloud_run_runs WHERE ended = 0 ORDER BY startedMs",
         &[],
     )
+}
+
+/// Minimal snapshot of an in-flight cloud run used by coordinator work-item ownership and active
+/// pipeline wake checks (WK-2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OpenCloudRun {
+    pub(crate) id: String,
+    pub(crate) worktree: String,
+    pub(crate) command: String,
+    pub(crate) box_name: String,
+}
+
+/// Snapshot of a specific run ID (open or ended) for `--on cloud:<runId>` work-item waits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CloudRunOutcome {
+    pub(crate) id: String,
+    pub(crate) ended: bool,
+    pub(crate) exit_code: Option<i64>,
+    pub(crate) why: Option<String>,
+}
+
+fn to_open_cloud_run(run: Run) -> OpenCloudRun {
+    OpenCloudRun {
+        id: run.id,
+        worktree: run.worktree,
+        command: run.command,
+        box_name: run.box_name,
+    }
+}
+
+/// Lists in-flight cloud runs directly from an open SQLite connection (returns empty when the
+/// table is absent in lightweight test fixtures).
+pub(crate) fn open_cloud_runs_for_db(db: &rusqlite::Connection) -> Vec<OpenCloudRun> {
+    let Ok(mut statement) =
+        db.prepare_cached("SELECT rowJson FROM cloud_run_runs WHERE ended = 0 ORDER BY startedMs")
+    else {
+        return Vec::new();
+    };
+    let Ok(found) = statement.query_map([], |row| row.get::<_, String>(0)) else {
+        return Vec::new();
+    };
+    found
+        .flatten()
+        .filter_map(|text| serde_json::from_str::<Run>(&text).ok())
+        .filter(|run| !run.early && run.state != RunState::Ended)
+        .map(to_open_cloud_run)
+        .collect()
+}
+
+/// Lists in-flight cloud runs by opening the database under `paths`.
+pub(crate) fn open_cloud_runs_from_paths(paths: &GxserverPaths) -> Vec<OpenCloudRun> {
+    let Ok(db) = open(paths) else {
+        return Vec::new();
+    };
+    open_cloud_runs_for_db(&db)
+}
+
+/// Looks up one cloud run by ID for `--on cloud:<runId>` wait evaluation.
+pub(crate) fn cloud_run_outcome_from_paths(
+    paths: &GxserverPaths,
+    run_id: &str,
+) -> Option<CloudRunOutcome> {
+    let run = run(paths, run_id).ok().flatten()?;
+    Some(CloudRunOutcome {
+        id: run.id,
+        ended: run.state == RunState::Ended,
+        exit_code: run.exit_code,
+        why: run.why,
+    })
 }
 
 pub(super) fn save_run(paths: &GxserverPaths, run: &Run) -> Answer<()> {

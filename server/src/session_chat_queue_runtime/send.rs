@@ -1186,7 +1186,16 @@ async fn send_session_chat_message_to_agent(
     // Only the user's own words carry Boosts: an agent's or a thread's message never adds one
     // (`users_own_words`).
     let (boosts_built_in, expanded) = if own_words {
-        crate::boosts::expand_and_built_in(&state.paths, text, &expanded)
+        let boost_db = (text.contains("](boost:") || expanded.contains("](boost:"))
+            .then(|| open_gxserver_database(&state.paths).ok())
+            .flatten();
+        crate::boosts::expand_and_built_in_for_session(
+            &state.paths,
+            boost_db.as_deref(),
+            Some((project_id, session_id)),
+            text,
+            &expanded,
+        )
     } else {
         (Vec::new(), expanded)
     };
