@@ -768,11 +768,18 @@ pub fn advance_jump(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
         return Vec::new();
     }
     let rows = crate::transcript::rows(state, context);
+    // A moment alone (no message is named): the turn that was going on then, which is loaded once
+    // one that began before it is. The chat may have been opened for this jump and still be reading.
+    let moment = pending.message_id.is_empty();
+    if moment && rows.is_empty() {
+        return Vec::new();
+    }
     let found = crate::composer::files_links::row_of(&rows, &pending.message_id, pending.timestamp);
     // A row found only by time is the turn before the message: keep paging until the message
     // itself is loaded.
     let exact = found.is_some()
-        && crate::composer::files_links::row_of(&rows, &pending.message_id, None).is_some();
+        && (moment
+            || crate::composer::files_links::row_of(&rows, &pending.message_id, None).is_some());
     if !exact && state.messages.has_more && pending.pages < MAX_JUMP_PAGES {
         let effects = crate::session::actions::load_earlier(state, context);
         if !effects.is_empty() {

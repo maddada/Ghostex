@@ -661,6 +661,11 @@ pub(crate) fn handle_needs_you_request_with_window(
                     note.pull_requests = stored.pull_requests.clone();
                 }
             }
+            if thread.is_some() {
+                if let Some(stored) = record.statuses.iter_mut().find(|s| s.id == note.id) {
+                    stored.thread_ref = format!("{project_id}:{session_id}");
+                }
+            }
             store::write(db, &owner.0, &owner.1, &record)?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
             if !note.review_why.is_empty() {
@@ -1604,6 +1609,15 @@ pub(crate) fn route_board_answer(
     {
         return super::review::handle(state, db, repository, params, owner_caller).map(Some);
     }
+    if endpoint_path == "/api/coordinatorBoard"
+        && text(params, "item") == super::recent_reply::RECENT_ITEM
+    {
+        // The words are the user's, so no agent sends them.
+        if !owner_caller {
+            return Err(bad("Only the user can reply from Recent."));
+        }
+        return super::recent_reply::handle(state, db, repository, params).map(Some);
+    }
     if endpoint_path == "/api/coordinatorBoard" && store::is_status_reference(&text(params, "item"))
     {
         return status_seen(state, db, repository, params).map(Some);
@@ -1686,6 +1700,14 @@ pub(crate) fn route_board_answer(
             }
             let untold = dismissed_name(&record, &tag);
             let restored = record.restore(&tag);
+            // Recent's Ask again later: open again, and put off in the same step.
+            if let Some(length) = SnoozeFor::from_params(params).filter(|_| restored) {
+                let back = length
+                    .ends_at(chrono::Utc::now().timestamp_millis())
+                    .map_err(bad)?;
+                record.set_snoozed(&tag, Some(store::snooze_end_iso(back)));
+                crate::session_snoozed_waits::wake_at(&project_id, &session_id, back);
+            }
             if restored {
                 store::write(db, &project_id, &session_id, &record)?;
                 changed(state, db, repository, &project_id, &session_id, &record);

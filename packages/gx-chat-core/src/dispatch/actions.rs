@@ -242,6 +242,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
         | ActionKind::MarkInboxUnread
+        | ActionKind::RecentReply
         | ActionKind::SnoozeWorkAsk
         | ActionKind::SetWorkTopic
         | ActionKind::UnsnoozeWorkAsk
@@ -492,6 +493,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::MarkAllInboxRead
         | ActionKind::UndoMarkAllInboxRead
         | ActionKind::MarkInboxUnread
+        | ActionKind::RecentReply
         | ActionKind::SnoozeWorkAsk
         | ActionKind::SetWorkTopic
         | ActionKind::UnsnoozeWorkAsk

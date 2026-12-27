@@ -14,6 +14,7 @@
 //! Q4918 word Not needed, and the W770 row Withdraw page of 2026-12-21).
 //! For agents (2026-12-26) shows a finished item's links and numbers on its card; the user's
 //! decision is at `inbox_statuses.rs` `words_of`.
+//! A row under Recent has its own list since 2026-12-28 (`recent_menu.rs`, with the user's words).
 //! SEE-ALSO: apps/desktop/src/app/native_chat/work_cards/row_parts.rs (`row_menu`),
 //! apps/mobile/app/src/chat/native/cards/workItemParts.tsx (`workMenuRows`), page_menu.rs (the rows of a Live page, which stand
 //! last under Use elsewhere),
@@ -47,25 +48,8 @@ pub(super) fn add(rows: &mut [Value]) {
 
 fn rows_of(row: &Value) -> Vec<Value> {
     let (answer, page) = super::page_menu::row_entries(row);
-    // A settled row only goes back. One about a page has the page's own rows too.
-    if text(row, "kind") == "answered" {
-        let has = |action: &str| row[action].is_object();
-        let mut rows = answer;
-        if has("markUnread") && !page.is_empty() {
-            rows.push(entry("markUnread", "Mark as unread"));
-        }
-        if !page.is_empty() {
-            rows.push(json!({ "heading": true, "label": super::page_menu::ELSEWHERE }));
-        }
-        if has("showInChat") {
-            rows.push(entry("showInChat", "Show in chat"));
-        }
-        if has("markUnread") && page.is_empty() {
-            rows.push(entry("markUnread", "Mark as unread"));
-        }
-        rows.extend(page);
-        rows.extend(for_agents(row));
-        return rows;
+    if matches!(text(row, "kind"), "answered" | "finished" | "withdrawnPage") {
+        return recent_rows_of(row, answer, page);
     }
     let review = super::inbox_review::is_review(row);
     let has = |key: &str| row[key].is_object();
@@ -118,11 +102,65 @@ fn rows_of(row: &Value) -> Vec<Value> {
         elsewhere.push(entry("copyReference", "Copy reference"));
     }
     elsewhere.extend(for_agents(row));
-    let sections = [
-        ("Tell the agent", tell),
-        ("Off my list", off),
-        ("Use elsewhere", elsewhere),
-    ];
+    under_headings(
+        answer,
+        [
+            ("Tell the agent", tell),
+            ("Off my list", off),
+            (super::page_menu::ELSEWHERE, elsewhere),
+        ],
+    )
+}
+
+/// A row under Recent: what `recent_menu.rs` put on it, in the open rows' order and words. One about
+/// a page has the page's own rows too.
+fn recent_rows_of(row: &Value, answer: Vec<Value>, page: Vec<Value>) -> Vec<Value> {
+    let has = |action: &str| row[action].is_object();
+    let mut tell = Vec::new();
+    if has("reply") {
+        let mut reply = entry("reply", "Reply\u{2026}");
+        if !text(row, "goesTo").is_empty() {
+            reply["hint"] = row["goesTo"].clone();
+        }
+        tell.push(reply);
+    }
+    if row["changeAnswer"].is_array() {
+        tell.push(entry("changeAnswer", "Change my answer"));
+    }
+    let mut back = Vec::new();
+    if has("markUnread") {
+        back.push(entry("markUnread", "Mark as unread"));
+    }
+    if row["askLater"].is_array() {
+        back.push(entry("askLater", "Ask again later"));
+    }
+    let mut elsewhere = Vec::new();
+    if has("openThread") {
+        elsewhere.push(entry("openThread", "Open chat"));
+    }
+    if has("showInChat") {
+        elsewhere.push(entry("showInChat", "Show in chat"));
+    }
+    if !text(row, "copyText").is_empty() {
+        elsewhere.push(entry("copyText", "Copy"));
+    }
+    if !page.is_empty() {
+        elsewhere.extend(page);
+    } else if !text(row, "reference").is_empty() {
+        elsewhere.push(entry("copyReference", "Copy reference"));
+    }
+    elsewhere.extend(for_agents(row));
+    under_headings(
+        answer,
+        [
+            ("Tell the agent", tell),
+            ("Back in my Inbox", back),
+            (super::page_menu::ELSEWHERE, elsewhere),
+        ],
+    )
+}
+
+fn under_headings(answer: Vec<Value>, sections: [(&str, Vec<Value>); 3]) -> Vec<Value> {
     let headed =
         !answer.is_empty() || sections.iter().filter(|(_, rows)| !rows.is_empty()).count() > 1;
     let own = sections

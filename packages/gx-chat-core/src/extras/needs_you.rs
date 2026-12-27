@@ -227,7 +227,15 @@ pub fn rows_split(
 /// it was, and gxserver keeps it so on every client (`/api/coordinatorBoard {op: "restore"}`,
 /// server/src/session_needs_you/store.rs `restore`). A Dismiss the agent was not told of yet is
 /// never told.
-pub fn reopen(state: &mut ChatState, tag: &str, request_id: u64) -> crate::effect::Effect {
+///
+/// With `later` it comes back only then (Recent's Ask again later).
+pub fn reopen(
+    state: &mut ChatState,
+    tag: &str,
+    later: Option<ghostex_gx_protocol::snooze::SnoozeFor>,
+    now_ms: i64,
+    request_id: u64,
+) -> crate::effect::Effect {
     let key = format!("needs-you:{tag}");
     let previous_answer = state.extras.panels.board_answers.remove(&key);
     let previous_version = state.extras.panels.board_answer_versions.remove(&key);
@@ -240,15 +248,19 @@ pub fn reopen(state: &mut ChatState, tag: &str, request_id: u64) -> crate::effec
         },
     );
     state.core.request_publish();
+    let mut params = serde_json::Map::from_iter([
+        ("projectId".to_string(), json!(state.identity.project_id)),
+        ("sessionId".to_string(), json!(state.identity.session_id)),
+        ("op".to_string(), json!("restore")),
+        ("item".to_string(), json!(tag)),
+    ]);
+    if let Some(later) = later {
+        later.write(&mut params, now_ms);
+    }
     crate::effect::Effect::SendRpc {
         request_id,
         method: crate::wire::ChatRpcMethod::CoordinatorBoard,
-        params: Box::new(json!({
-            "projectId": state.identity.project_id,
-            "sessionId": state.identity.session_id,
-            "op": "restore",
-            "item": tag,
-        })),
+        params: Box::new(Value::Object(params)),
     }
 }
 

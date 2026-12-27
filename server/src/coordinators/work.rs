@@ -2156,6 +2156,9 @@ fn thread_value(thread: &WorkThread, row: Option<&Value>) -> Value {
             out[key] = json!(true);
         }
     }
+    if !text(row, "resolvedAt").is_empty() {
+        out["closed"] = json!(true);
+    }
     if let Some(needs) = row.get("waitNeedsUser").and_then(Value::as_bool) {
         out["waitNeedsUser"] = json!(needs);
     }
@@ -2164,6 +2167,28 @@ fn thread_value(thread: &WorkThread, row: Option<&Value>) -> Value {
     }
     if let Some(links) = row.get("links").filter(|links| links.is_array()) {
         out["links"] = links.clone();
+    }
+    out
+}
+
+/// The thread that asked, as [`thread_value`] names it: only what tells who it is and whether it
+/// still takes a message.
+fn asker_value(thread: &WorkThread, row: Option<&Value>) -> Value {
+    let mut out = json!({
+        "serverId": thread.server_id,
+        "projectId": thread.project_id,
+        "sessionId": thread.session_id,
+    });
+    if let Some(row) = row {
+        for key in ["title", "state", "agent"] {
+            let value = text(row, key);
+            if !value.is_empty() {
+                out[key] = json!(value);
+            }
+        }
+        if !text(row, "resolvedAt").is_empty() {
+            out["closed"] = json!(true);
+        }
     }
     out
 }
@@ -2200,6 +2225,10 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
         },
         "asks": item.asks.iter().map(|ask| {
             let mut out = ask_value(ask);
+            // Whose question it was, by name: what stands under Recent says so.
+            if let Some(thread) = &ask.from_thread {
+                out["fromThread"] = asker_value(thread, context.thread(thread));
+            }
             // Back after a day as a reminder, with its own choices (question_waits.rs).
             if ask.is_open() && !ask.is_snoozed(context.now) && context.waited_a_day_on(&ask.tag) {
                 out["reminder"] = json!(true);

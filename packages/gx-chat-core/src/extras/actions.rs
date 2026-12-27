@@ -732,10 +732,24 @@ pub fn handle_with_ids(
         // Recent's Mark as unread (`markUnread` on its row, extras/recent_answers.rs): the row goes
         // back to the section it came from, unread, on every client.
         ActionKind::MarkInboxUnread => {
+            // With a length it is Ask again later (extras/recent_menu.rs): it comes back then.
+            let later = SnoozeFor::from_params(&action.params);
+            if let Some(Err(message)) = later.map(|length| length.ends_at(context.now_millis())) {
+                return vec![snooze_refused(message)];
+            }
             let mut effects = Vec::new();
             let page_id = text(action, "pageId").trim().to_string();
             if !page_id.is_empty() {
                 effects.extend(crate::questions::later::mark_unread(state, &page_id));
+            }
+            let row = Some(text(action, "snoozeId")).filter(|id| !id.is_empty());
+            if let Some((id, length)) = row.zip(later) {
+                effects.extend(crate::questions::later::snooze_at(
+                    state,
+                    id,
+                    length,
+                    context.now_millis(),
+                ));
             }
             let status_id = text(action, "statusId").trim().to_string();
             if !status_id.is_empty() {
@@ -751,10 +765,16 @@ pub fn handle_with_ids(
                 effects.push(crate::extras::needs_you::reopen(
                     state,
                     &tag,
+                    later,
+                    context.now_millis(),
                     next_request_id(),
                 ));
             }
             effects
+        }
+        // Reply and Change my answer on a Recent row (recent_menu.rs).
+        ActionKind::RecentReply => {
+            crate::extras::recent_menu::send(state, context, action, next_request_id())
         }
         // The toast's Undo: everything that press cleared comes back, and gxserver forgets the
         // names it was going to tell the agent, so an undone press is never told.
@@ -844,15 +864,17 @@ pub fn handle_with_ids(
             Vec::new()
         }
         // gxserver resumes a closed thread first; the host's focus follows its answer.
-        ActionKind::OpenCoordinatorThread => crate::extras::coordinator_threads::open_thread(
-            &mut state.extras.panels,
-            text(action, "serverId"),
-            text(action, "projectId"),
-            text(action, "sessionId"),
-            next_request_id(),
-        )
-        .into_iter()
-        .collect(),
+        ActionKind::OpenCoordinatorThread => {
+            let effect = crate::extras::coordinator_threads::open_thread(
+                &mut state.extras.panels,
+                text(action, "serverId"),
+                text(action, "projectId"),
+                text(action, "sessionId"),
+                next_request_id(),
+            );
+            state.extras.panels.threads_open_at = action.param("at").and_then(Value::as_i64);
+            effect.into_iter().collect()
+        }
 
         ActionKind::OpenSideChat => {
             crate::extras::side_chats::open(text(action, "projectId"), text(action, "sessionId"))

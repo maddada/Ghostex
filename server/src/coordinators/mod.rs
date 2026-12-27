@@ -2,6 +2,7 @@
 //! sessions and reports back. The supervisor's clock is `server/coordinator_runtime/`.
 
 mod active_pipeline;
+mod answer_change;
 mod ask_guard;
 mod auto_sleep;
 mod board;
@@ -111,6 +112,7 @@ mod work_requests;
 mod worker_question_ping;
 
 pub use active_pipeline::*;
+pub use answer_change::*;
 pub use ask_guard::*;
 pub use auto_sleep::*;
 pub use board::*;
