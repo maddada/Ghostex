@@ -272,10 +272,15 @@ STATUS
   (and `status --full`) also prints one line per account with each window's
   reset time and any available limit resets with their expiry times (`accountDetails`
   under `usageRoom` with --json). Never spend a limit reset on your own; only run
-  `ghostex accounts use-reset` when the user asks for it. When the user asks or
-  chooses to use a reset, run `use-reset` as requested rather than refusing based
-  on a `scope` label like `Fable` (Anthropic's bucket labels can cover more than
-  one model, such as Fable and Opus shared/overage usage depending on the promo).
+  `ghostex accounts use-reset` when the user asks for it. A `scope`-labeled
+  Claude reset like `Fable` (`clears: ["seven_day_overage_included"]`) only
+  clears Fable's weekly bucket and does NOT reset regular weekly (`7d`) usage
+  for Opus or Sonnet. Before running `use-reset` on a scoped reset (even when
+  the user asks), check that bucket's current usage first (`ghostex accounts
+  status` / `--json`): if Fable is at 0% (or only regular weekly `7d` is full),
+  do NOT spend it silently — tell the user plainly that it only clears Fable
+  (currently 0%) and won't give Opus or Sonnet any room, so using it would
+  waste the reset.
 
 THREADS
   start-thread creates an agent session in the coordinator's project, links it,

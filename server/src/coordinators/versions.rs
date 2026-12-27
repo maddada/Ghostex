@@ -310,8 +310,8 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     },
     CoordinatorRelease {
         version: "2.48",
-        instructions: "774ceb751145aefc",
-        changes: "- **Stop refusing user-picked Claude limit resets because of a `Fable` label:** never spend a limit reset (`ghostex accounts use-reset`) on your own, but when the user asks or chooses to use one, run `use-reset` as requested instead of refusing or telling them a `Fable`-labeled reset will not help Opus or other models (`scope`/`clears` reflects Anthropic's bucket label, which can cover more than one model depending on the promo).",
+        instructions: "790800c06ddd21fb",
+        changes: "- **Check scoped Claude resets (such as `Fable`) before spending them:** never spend a limit reset (`ghostex accounts use-reset`) on your own. A `scope`-labeled Claude reset like `Fable` (`clears: [\"seven_day_overage_included\"]`) only clears Fable's weekly bucket — it does not reset regular weekly (`7d`) usage for Opus or Sonnet. Before running `use-reset` on a scoped reset (even when the user asks to use a reset), check that bucket's current usage first (`ghostex accounts status` / `--json`); if Fable is at 0% or only regular `7d` is full, do not spend it silently — tell the user plainly that it only clears Fable (currently 0%) and won't give Opus or Sonnet any room, so using it would waste the reset.",
     },
 ];
 
