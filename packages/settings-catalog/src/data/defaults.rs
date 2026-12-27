@@ -633,6 +633,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ),
     // CDXC:Sidebar 2026-12-27 SEE-ALSO: gx-core sidebar_rail_off.rs: what the x in the rail's ⋯ menu turned off, by key. Per computer, like the pins.
     ("sidebarRailOff", J::Obj(&[])),
+    // Saved on for a new install only (new_rail.rs).
+    (crate::new_rail::NEW_RAIL_KEY, J::Bool(false)),
     // One-time desktop first-launch modal announcing Native mode (`""` | `"pending"` | `"done"`).
     ("nativeModeIntro", J::Str("")),
     ("unifiedWorkingSection", J::Bool(true)),

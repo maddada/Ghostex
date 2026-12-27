@@ -330,8 +330,10 @@ impl GhostexGpuiApp {
                 }
                 (rail_item_face(item.key), state.showing, state.dot)
             };
-            let out = showing && !draw_tucked && has_page(key);
-            let place = RailPlace::of(in_view, out);
+            // One of Classic and Flow is always on, so a tucked away one stays behind the arrow (the
+            // new user's Flow: CDXC:Sidebar 2026-12-27 in packages/settings-catalog/src/new_rail.rs).
+            let shows_itself = showing && has_page(key) && !is_rail_window_item(key);
+            let place = RailPlace::of(in_view, shows_itself && !draw_tucked);
             entries.push(RailEntry {
                 button: if place != RailPlace::Tucked || draw_tucked {
                     self.render_sidebar_rail_button(
