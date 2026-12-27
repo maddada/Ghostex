@@ -56,6 +56,16 @@ pub(crate) fn dispatch_agent_http_blocking(
     request_id: String,
     mut params: Map<String, Value>,
 ) -> RoutedResponse {
+    // Eagerly invalidate any cached ACP `channel_state` snapshot as soon as an activity or hook
+    // transition arrives so concurrent or follow-up readers observe the new status with 0 ms delay.
+    if endpoint_path == "/api/ingestAgentHookEvent" || endpoint_path == "/api/updateAgentActivity" {
+        if let (Some(project_id), Some(session_id)) = (
+            params.get("projectId").and_then(Value::as_str),
+            params.get("sessionId").and_then(Value::as_str),
+        ) {
+            crate::acp::channel::invalidate_channel_state(project_id, session_id);
+        }
+    }
     let db = match open_gxserver_database(&state.paths) {
         Ok(db) => db,
         Err(error) => {
@@ -148,6 +158,27 @@ pub(crate) fn dispatch_agent_http_blocking(
     ) {
         Ok(output) => {
             let presentation_session = output.presentation_session.clone();
+            if endpoint_path == "/api/updateAgentActivity" {
+                if let (Some(project_id), Some(session_id)) = (
+                    params.get("projectId").and_then(Value::as_str),
+                    params.get("sessionId").and_then(Value::as_str),
+                ) {
+                    crate::acp::channel::invalidate_channel_state(project_id, session_id);
+                }
+                if let Some((project_id, session_id)) = presentation_session.as_ref() {
+                    crate::acp::channel::invalidate_channel_state(project_id, session_id);
+                }
+            } else if endpoint_path == "/api/ingestAgentHookEvent" {
+                if let Some((project_id, session_id)) = presentation_session.as_ref() {
+                    let same_as_params = params.get("projectId").and_then(Value::as_str)
+                        == Some(project_id.as_str())
+                        && params.get("sessionId").and_then(Value::as_str)
+                            == Some(session_id.as_str());
+                    if !same_as_params {
+                        crate::acp::channel::invalidate_channel_state(project_id, session_id);
+                    }
+                }
+            }
             let mut result = output.result;
             let fork_initial_rename = fork_initial_rename_target(&endpoint_path, &result);
             log_agent_hook_passive_identity_conflict(state, &endpoint_path, &params, &result);

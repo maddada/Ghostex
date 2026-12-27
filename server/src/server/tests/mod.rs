@@ -1,6 +1,8 @@
 //! gxserver HTTP server unit tests, grouped by what they cover. Shared fixtures
 //! (`test_app_state`, git helpers, RPC helpers) live in `helpers.rs`.
 mod account_login_thread;
+mod acp_channel_state_cache;
+mod acp_cpu_bench;
 mod agent_controls;
 mod agent_default_model_saves;
 mod approval_cards;
