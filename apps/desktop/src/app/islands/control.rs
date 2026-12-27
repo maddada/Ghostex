@@ -156,6 +156,8 @@ enum Command {
     View(String),
     /// A file of the project, in Files.
     File(String),
+    /// The list of files over Changes, open or closed.
+    ChangesMenu,
     /// One of the app's hotkeys by its id.
     Hotkey(String),
 }
@@ -553,7 +555,16 @@ async fn run(
             ))
         }),
         Command::InWindow(index, command) => {
-            let own = cx.update(|cx| cx.windows().get(*index).copied());
+            let own = cx.update(|cx| match index {
+                // The largest window that is not the main one.
+                99 => (cx.windows().into_iter().filter(|own| *own != window)).max_by_key(|own| {
+                    let size = own.update(cx, |_, window, _| window.viewport_size());
+                    size.map_or(0, |size| {
+                        (size.width.as_f32() * size.height.as_f32()) as u64
+                    })
+                }),
+                _ => cx.windows().get(*index).copied(),
+            });
             let own = own.ok_or_else(|| anyhow::anyhow!("no such window"))?;
             Box::pin(run(command, app, own, cx)).await
         }
@@ -599,13 +610,28 @@ async fn run(
             Ok(did)
         }
         Command::File(path) => {
-            app.update(cx, |app, cx| app.native_docs_open_external(path.clone(), cx))?;
+            app.update(cx, |app, cx| {
+                app.native_docs_open_external(path.clone(), cx)
+            })?;
+            Ok(did)
+        }
+        Command::ChangesMenu => {
+            app.update(cx, |app, cx| {
+                if let Some(view) = &app.native_changes {
+                    view.update(cx, |view, cx| {
+                        view.jump_open = !view.jump_open;
+                        cx.notify();
+                    });
+                }
+            })?;
             Ok(did)
         }
         Command::Hotkey(id) => {
             let app = app.upgrade().ok_or_else(|| anyhow::anyhow!("closed"))?;
             let known = window.update(cx, |_, window, cx| {
-                app.update(cx, |app, cx| app.run_configured_ghostex_hotkey(id, window, cx))
+                app.update(cx, |app, cx| {
+                    app.run_configured_ghostex_hotkey(id, window, cx)
+                })
             })?;
             Ok(json!({ "ok": known }))
         }
