@@ -298,6 +298,31 @@ impl ChatOptionMenu {
             .is_some_and(|&(anchor, ..)| panel.bottom() <= anchor.top())
     }
 
+    /// The tallest (unscaled) the content of the panel at `depth` can be where it opened.
+    pub(super) fn content_room(&self, depth: usize) -> f32 {
+        let scale = self.appearance.scale;
+        let room = self.anchors.get(depth).map_or(
+            self.source_bounds.size.height - px(24.0 * scale),
+            |&(anchor, ..)| self.panel_room(depth, anchor),
+        );
+        (f32::from(room) / scale - self.metrics().chrome()).max(0.0)
+    }
+
+    /// The tallest a composer menu's panel anchored at `anchor` can be.
+    fn panel_room(&self, depth: usize, anchor: Bounds<Pixels>) -> Pixels {
+        let scale = self.appearance.scale;
+        let available = self.source_bounds;
+        let room = available.size.height - px(24.0 * scale);
+        // A menu above its trigger stays above it, as `open_panel_at` placed it.
+        let room_above = anchor.top() - px(4.0 * scale) - (available.top() + px(12.0 * scale));
+        let above = depth == 0
+            && self
+                .side
+                .is_some_and(|side| !matches!(side, MenuSide::Row | MenuSide::Under(_)))
+            && room_above >= px(MIN_ROOM_ABOVE * scale);
+        if above { room.min(room_above) } else { room }
+    }
+
     /// Gives the panel at `depth` a new content height, keeping the edge that faces its anchor (a
     /// pill's menu opens above the pill, so its bottom stays put while its rows come and go).
     /// Where a window cannot be moved in place (the web build), the panel reopens instead.
@@ -315,19 +340,7 @@ impl ChatOptionMenu {
         };
         let scale = self.appearance.scale;
         let available = self.source_bounds;
-        let height = height.min(available.size.height - px(24.0 * scale));
-        // A menu above its trigger stays above it, as `open_panel_at` placed it.
-        let room_above = anchor.top() - px(4.0 * scale) - (available.top() + px(12.0 * scale));
-        let above = depth == 0
-            && self
-                .side
-                .is_some_and(|side| !matches!(side, MenuSide::Row | MenuSide::Under(_)))
-            && room_above >= px(MIN_ROOM_ABOVE * scale);
-        let height = if above {
-            height.min(room_above)
-        } else {
-            height
-        };
+        let height = height.min(self.panel_room(depth, anchor));
         let (source, parent) = (self.source, self.parent);
         let menu = cx.entity();
         cx.defer(move |cx| {

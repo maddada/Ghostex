@@ -7,6 +7,8 @@ use super::*;
 
 /// The card's width, as wide as the answers' column.
 const NOTICE_WIDTH: f32 = 640.0;
+/// What the answers leave of the window for the card's header, its text and its bar.
+const NOTICE_AROUND_ANSWERS: f32 = 240.0;
 
 impl NativeChatView {
     pub(super) fn notice_overlay(
@@ -109,7 +111,11 @@ impl NativeChatView {
             ))
             .child(div().flex_shrink_0().child(text(&row, "age")))
             .child(self.notice_close(&close, p, cx));
-        let answers = self.catch_up_answers(&ask["answers"], gpui::size(width, height), p, cx);
+        // The card is as tall as all its answers while the window has the room; in a lower one they
+        // leave some for the text over them, and scroll.
+        let most = (height - px(NOTICE_AROUND_ANSWERS * s)).max(height * low_room::ANSWERS_SHARE);
+        let answers =
+            self.catch_up_answers(&ask["answers"], gpui::size(width, height), most, p, cx);
         // The bar only where it has something: a Reply, a Snooze, a link, or answers with no
         // numbers.
         let has_bar = !beside.is_empty()
