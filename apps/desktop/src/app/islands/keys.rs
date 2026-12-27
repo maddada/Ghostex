@@ -355,7 +355,8 @@ impl GhostexGpuiApp {
             return self.edit_focused_island_address(window, cx);
         }
         // Without a text field its Undo is no action, so render/root_actions.rs never hears of it.
-        if key == "z" && with_command {
+        // Ctrl+Z is a terminal's own.
+        if key == "z" && with_command && (MAC_KEYS || free) {
             return self.run_sidebar_undo(None, cx);
         }
         let others = keys.function
