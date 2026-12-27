@@ -421,7 +421,7 @@ impl SharedSidebarSettingsSnapshot {
             light_theme: read_string_field(
                 &self.object,
                 "terminalGhosttyLightTheme",
-                "Ghostex Everforest Light",
+                DEFAULT_TERMINAL_GHOSTTY_LIGHT_THEME,
             )
             .to_string(),
             terminal_background: terminal_background(&self.object, false),

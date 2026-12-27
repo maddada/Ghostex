@@ -45,6 +45,7 @@ pub(crate) mod ghostty_config_migration;
 pub(crate) mod ghostty_config_values;
 pub(crate) mod heavy_views_default;
 pub(crate) mod hub_secret_folders;
+pub(crate) mod light_palette_repair;
 pub(crate) mod native_mode_intro;
 pub(crate) mod normalize;
 pub(crate) mod see_through_chat_fills;
