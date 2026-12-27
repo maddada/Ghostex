@@ -23,6 +23,29 @@ pub(super) fn hydrate_ghostty_theme_selections(object: &mut Map<String, Value>) 
     }
 }
 
+/// Takes the light palette that only came from the terminal config back out of what a save writes,
+/// so the light look keeps following the user's line when they change it. A light palette already in
+/// the file was saved on purpose and stays.
+pub(super) fn leave_out_configured_light_palette(
+    object: &mut Map<String, Value>,
+    existing_file: Option<&[u8]>,
+) {
+    let Some(light) = configured_palettes().light else {
+        return;
+    };
+    let saved_before = existing_file
+        .and_then(|bytes| serde_json::from_slice::<Map<String, Value>>(bytes).ok())
+        .is_some_and(|file| file.contains_key("terminalGhosttyLightTheme"));
+    if !saved_before
+        && object
+            .get("terminalGhosttyLightTheme")
+            .and_then(Value::as_str)
+            == Some(&light)
+    {
+        object.remove("terminalGhosttyLightTheme");
+    }
+}
+
 /// The palettes Ghostex's terminal config names for each look.
 #[derive(Default)]
 pub(super) struct ConfiguredPalettes {
