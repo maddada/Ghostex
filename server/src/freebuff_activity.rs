@@ -88,6 +88,7 @@ fn chat_messages_path(
 }
 
 fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
+    let _off = crate::server::mark_off_worker();
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return;
     };
@@ -139,26 +140,33 @@ fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
         };
         let next = turn_state(&messages);
         let previous = observed.get(&key).map(|seen| seen.state);
-        observed.insert(
-            key,
-            Observed {
-                path,
-                modified,
-                state: next,
-            },
-        );
+        let entry = Observed {
+            path,
+            modified,
+            state: next,
+        };
         let event = match (previous, next) {
-            (Some(previous), Some(next)) if previous == Some(next) => continue,
+            (Some(previous), Some(next)) if previous == Some(next) => {
+                observed.insert(key, entry);
+                continue;
+            }
             (_, Some(TurnState::Working)) => "UserPromptSubmit",
             // A turn that was already finished when first seen (a woken session) is not news.
             (Some(Some(TurnState::Working)), Some(TurnState::Complete)) => "Stop",
-            _ => continue,
+            _ => {
+                observed.insert(key, entry);
+                continue;
+            }
         };
         let mut params = Map::new();
         params.insert("projectId".to_string(), json!(project_id));
         params.insert("sessionId".to_string(), json!(session_id));
         params.insert("agentName".to_string(), json!("freebuff"));
         params.insert("eventName".to_string(), json!(event));
+        params.insert(
+            "statusUpdatedAt".to_string(),
+            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        );
         let Ok(output) = dispatch_agent_endpoint_with_presence(
             &repository,
             &db,
@@ -170,6 +178,7 @@ fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
         ) else {
             continue;
         };
+        observed.insert(key, entry);
         if let Some((project_id, session_id)) = output.presentation_session {
             let _ = crate::server::schedule_presentation_session_delta(
                 state,

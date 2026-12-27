@@ -21,6 +21,7 @@ mod file_link_routes;
 mod freefall_remote_routes;
 mod headless_settings_routes;
 pub(crate) mod helpers;
+mod hook_ingest_locking;
 mod inbox_after_start;
 mod limit_carry_on;
 mod limit_hold;
