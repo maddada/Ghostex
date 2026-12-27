@@ -104,16 +104,20 @@ fn scope_tooltip(kind: &str, label: &str) -> String {
 /// What a relayed account card is read with: the clock its reset times count from and whether
 /// account emails are masked. The default (no clock) leaves the notice's own words.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct CardView {
+pub(crate) struct CardView<'a> {
+    /// The name of the coordinator's own computer, when this chat is open on another device. `None`
+    /// at that computer, and in the full Inbox's list (headless.rs), which every device reads.
+    pub(crate) away_from: Option<&'a str>,
     pub(crate) hide_account_emails: bool,
     pub(crate) now_ms: f64,
     pub(crate) utc_offset_minutes: i32,
     pub(crate) clock_format: crate::ClockFormat,
 }
 
-impl CardView {
-    pub(crate) fn of(state: &ChatState, context: &crate::state::ChatContext) -> Self {
+impl<'a> CardView<'a> {
+    pub(crate) fn of(state: &'a ChatState, context: &crate::state::ChatContext) -> Self {
         Self {
+            away_from: crate::session::computer::remote(state).map(|computer| computer.name.trim()),
             hide_account_emails: state.core.hide_account_emails,
             now_ms: context.now_ms,
             utc_offset_minutes: context.utc_offset_minutes,
@@ -290,10 +294,8 @@ fn account_choices(card: &Value, view: CardView) -> Vec<Choice> {
         }
     }
     keep.extend(ends);
-    if !text(card, "serverId").is_empty() {
-        for choice in &mut keep {
-            open_on_its_computer(card, &raw, choice);
-        }
+    for choice in &mut keep {
+        open_on_its_computer(card, view, choice);
     }
     for (index, choice) in keep.iter_mut().enumerate() {
         choice.tone = if choice.answer["kind"] == "stopRecovery" {
@@ -334,29 +336,66 @@ const RECONNECT_ACCOUNT: &str = "reconnectAccount";
 /// Turns a button only the user may press on the thread's computer into one that opens the place
 /// there where they press it: Settings > Accounts on the account that is signed out
 /// (`openAccounts`), else the thread itself (`openThread`). Neither is sent to the thread
-/// ([`answer`]).
+/// ([`answer`]). On the coordinator's own computer that is only Sign in again, seen from another
+/// device: the sign-in would open in that computer's browser, where nobody sees it.
 ///
 /// CDXC:Security 2026-12-27 WHY: a thread's computer refuses these presses from every other computer, because it cannot tell the user's click there from an agent's. So Sign in again on the card of a thread on another computer always answered "Only you can press this, on one of your own devices.", to the user too. Never loosen that check to make the button work: the user signs in from their own app, which that computer already knows.
 /// SEE-ALSO: `persons_own` in server/src/session_chat_send/answer_http.rs.
-fn open_on_its_computer(card: &Value, notice: &Value, choice: &mut Choice) {
+fn open_on_its_computer(card: &Value, view: CardView, choice: &mut Choice) {
     if !persons_own(&choice.answer) {
         return;
     }
-    let computer = computer_of(card);
+    let elsewhere = !text(card, "serverId").is_empty();
     if choice.answer["actionId"] != RECONNECT_ACCOUNT {
-        choice.tooltip = format!("Opens the thread on {computer}, where you can press this.");
-        choice.answer = json!({ "kind": OPEN_THREAD });
+        if elsewhere {
+            let computer = computer_of(card);
+            choice.tooltip = format!("Opens the thread on {computer}, where you can press this.");
+            choice.answer = json!({ "kind": OPEN_THREAD });
+        }
         return;
     }
-    let account = notice["actions"]
+    let computer = match view.away_from {
+        _ if elsewhere => computer_of(card),
+        Some(own) if !reconnect_account(card).is_empty() => match own {
+            "" => "its computer",
+            name => name,
+        },
+        _ => return,
+    };
+    // True on every client: the browser version only says where to sign in.
+    choice.tooltip = format!("You sign in to this account on {computer}.");
+    choice.answer = json!({ "kind": OPEN_ACCOUNTS });
+}
+
+/// The saved account the card's Sign in again signs in to; empty from a gxserver that names none.
+fn reconnect_account(card: &Value) -> &str {
+    card["notice"]["actions"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|action| action["id"] == RECONNECT_ACCOUNT)
-        .map(|action| text(action, "accountId"))
-        .unwrap_or_default();
-    choice.tooltip = format!("Opens the accounts of {computer}, where you sign in.");
-    choice.answer = json!({ "kind": OPEN_ACCOUNTS, "accountId": account });
+        .map_or("", |action| text(action, "accountId"))
+}
+
+/// What the card's Sign in again opens, for the app that opens it: the account and the thread whose
+/// computer keeps it, `serverId` empty for the coordinator's own. A chat asks its app for it
+/// ([`answer`]). In the full Inbox the app takes the press itself, because its list is made without
+/// knowing the device: it opens this for every computer but its own, and sends the rest as before.
+/// SEE-ALSO: apps/desktop/src/app/gx_store/inbox/sign_in.rs, apps/mobile/app/src/accounts/relayedSignIn.ts.
+fn sign_in_of(card: &Value, choice: &Choice) -> Option<Value> {
+    let answer = &choice.answer;
+    let own = answer["kind"] == "restartAgent"
+        && answer["actionId"] == RECONNECT_ACCOUNT
+        && !reconnect_account(card).is_empty();
+    (own || answer["kind"] == OPEN_ACCOUNTS).then(|| {
+        json!({
+            "serverId": text(card, "serverId"),
+            "projectId": text(card, "projectId"),
+            "sessionId": text(card, "sessionId"),
+            "computer": text(card, "computer"),
+            "accountId": reconnect_account(card),
+        })
+    })
 }
 
 /// What an app says (title, words) when it is not connected to the computer whose Accounts Sign in
@@ -370,6 +409,11 @@ pub fn sign_in_there(computer: &str) -> (String, String) {
         format!("Sign in on {computer}"),
         format!("This worker runs on {computer}, which isn't connected here. Connect to it, or sign in from Ghostex there."),
     )
+}
+
+/// The same in one line, on an item of the full Inbox.
+pub fn sign_in_there_line(computer: &str) -> String {
+    format!("{}, in Settings > Accounts.", sign_in_there(computer).0)
 }
 
 /// The answers that only open a place in this app: nothing is sent, and the card stays open.
@@ -1155,7 +1199,7 @@ pub(crate) fn forget_dismissals(state: &mut ChatState) {
 
 /// The cards, open ones first: `[{ key, projectId, sessionId, threadTitle, kind, status, header,
 /// title, source, code, codePreview, codeMore, codeLabel, reason, choices: [{ label, tone,
-/// tooltip, hint }], answerRows, keyed, note, busy, error, settledTone, settledLead, settledText, settledDetail, settledTime, anchorId }]`.
+/// tooltip, hint, signIn? }], answerRows, keyed, note, busy, error, settledTone, settledLead, settledText, settledDetail, settledTime, anchorId }]`.
 pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value {
     let view = CardView::of(state, context);
     let cards = relayed_cards(state);
@@ -1303,12 +1347,18 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                 "autoBlockAt": card["notice"]["autoBlockAt"].clone(),
                 "choices": choices
                     .iter()
-                    .map(|choice| json!({
-                        "label": crate::questions::approval_text::plain_visible(&choice.label),
-                        "tone": choice.tone,
-                        "tooltip": crate::questions::approval_text::plain_visible(&choice.tooltip),
-                        "hint": choice_hint(card, choice),
-                    }))
+                    .map(|choice| {
+                        let mut shown = json!({
+                            "label": crate::questions::approval_text::plain_visible(&choice.label),
+                            "tone": choice.tone,
+                            "tooltip": crate::questions::approval_text::plain_visible(&choice.tooltip),
+                            "hint": choice_hint(card, choice),
+                        });
+                        if let Some(sign_in) = sign_in_of(card, choice) {
+                            shown["signIn"] = sign_in;
+                        }
+                        shown
+                    })
                     .collect::<Vec<_>>(),
                 // A usage limit's ways out are drawn as one pick list with Continue
                 // (`pick_list`); older renderers ignore it and draw the buttons.
@@ -1455,17 +1505,18 @@ pub fn answer(
     context: &crate::state::ChatContext,
     request_id: u64,
 ) -> Option<Effect> {
-    let view = CardView::of(state, context);
     let key = action.param("key").and_then(Value::as_str)?.to_string();
     let choice = action.param("choice").and_then(Value::as_u64)? as usize;
     let card = relayed_cards(state)
         .into_iter()
         .find(|card| text(card, "key") == key && text(card, "status") == "open")?;
-    let local = &mut state.extras.relayed_approvals;
+    let local = &state.extras.relayed_approvals;
     if local.sent.contains_key(&key) || local.calls.values().any(|(pending, _)| *pending == key) {
         return None;
     }
-    let picked = choices_in(&card, view).into_iter().nth(choice)?;
+    let picked = choices_in(&card, CardView::of(state, context))
+        .into_iter()
+        .nth(choice)?;
     // Open terminal opens the thread on its terminal here, and a button only the user may press on
     // the thread's own computer opens that place there; nothing is sent to the thread.
     if only_opens(&picked.answer) {
@@ -1475,15 +1526,16 @@ pub fn answer(
             text(&card, "sessionId"),
         );
         return match picked.answer["kind"].as_str() {
-            Some(OPEN_ACCOUNTS) => Some(Effect::HostAction {
-                action: "openAccountsSettings".to_string(),
-                params: Box::new(json!({
-                    "serverId": server_id,
-                    "projectId": project_id,
-                    "sessionId": session_id,
-                    "computer": text(&card, "computer"),
-                    "accountId": picked.answer["accountId"],
-                })),
+            Some(OPEN_ACCOUNTS) => sign_in_of(&card, &picked).map(|mut sign_in| {
+                if let (true, Some(own)) =
+                    (server_id.is_empty(), CardView::of(state, context).away_from)
+                {
+                    sign_in["computer"] = json!(own);
+                }
+                Effect::HostAction {
+                    action: "openAccountsSettings".to_string(),
+                    params: Box::new(sign_in),
+                }
             }),
             Some(OPEN_THREAD) => crate::extras::coordinator_threads::open_thread(
                 &mut state.extras.panels,
@@ -1500,6 +1552,7 @@ pub fn answer(
             ),
         };
     }
+    let local = &mut state.extras.relayed_approvals;
     // A key or an account turned on leaves the card open for the next press (gxserver relay.rs
     // `NON_FINAL_KINDS`): its label is not kept as the card's answer once applied.
     let label = if non_final(&picked.answer) {
@@ -1535,7 +1588,8 @@ pub fn answer(
 }
 
 /// What to say instead of a card's button that only opens a place in the app, where there is no chat
-/// to open it from: the full Inbox runs its answers without a window (headless.rs).
+/// to open it from: the full Inbox runs its answers without a window (headless.rs). Sign in again
+/// gets here only from an app older than [`sign_in_of`]; newer ones open the accounts themselves.
 pub(crate) fn only_in_the_chat(
     state: &ChatState,
     action: &UserAction,

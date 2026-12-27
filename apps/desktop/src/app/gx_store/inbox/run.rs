@@ -327,6 +327,11 @@ impl GhostexGpuiApp {
         if mark != InboxMark::Later && answers.is_empty() {
             return;
         }
+        if let [answer] = answers.as_slice()
+            && self.gx_store_inbox_signs_in(&answer.item, &answer.command, cx)
+        {
+            return;
+        }
         // A floating notice has no list of what was done: its Snooze's Undo is the list's own.
         let floats = self.inbox_run_floats();
         let put_away = floats && matches!(mark, InboxMark::Snoozed | InboxMark::NotNeeded);
