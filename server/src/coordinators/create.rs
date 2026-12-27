@@ -164,6 +164,12 @@ pub fn register_created_coordinator(
     }
     super::playbook::mark_new_coordinator(db, &key)?;
     super::v2_rollout::stamp_coordinator(db, &key, super::versions::new_coordinator_generation())?;
+    let _ = super::role_addresses::ensure_default_coordinator_role_address(
+        db,
+        &text("serverId"),
+        &key,
+        &text("title"),
+    );
     Ok(true)
 }
 

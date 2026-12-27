@@ -69,6 +69,15 @@ fn compact_cooldown_ms() -> i64 {
     coordinators::test_scaled(COORDINATOR_COMPACT_COOLDOWN_MS).max(1_000)
 }
 
+/// Reads the persisted `lastCompactedAt` timestamp (epoch ms) from `role_compaction_counters` so
+/// cooldown guards survive `gxserver` restarts and transient phase resets (Q1135 RT-2).
+fn persisted_last_compacted_ms(db: &rusqlite::Connection, key: &SessionKey) -> Option<i64> {
+    let raw = coordinators::read_compaction_counter(db, key).last_compacted_at?;
+    chrono::DateTime::parse_from_rfc3339(raw.trim())
+        .ok()
+        .map(|dt| dt.timestamp_millis())
+}
+
 fn max_wait_ms() -> i64 {
     coordinators::test_scaled(COMPACT_MAX_WAIT_MS).max(5_000)
 }
@@ -541,7 +550,8 @@ impl CoordinatorCompactionTracker {
                         if done {
                             let before = *before_tokens;
                             let queued_count = entry.queued_thread_seqs.len();
-                            let soft_floor = if coordinators::is_coordinator_v2(db, &key) {
+                            let is_v2 = coordinators::is_coordinator_v2(db, &key);
+                            let soft_floor = if is_v2 {
                                 v2_compaction_thresholds(settings.min_tokens).0
                             } else {
                                 settings.min_tokens
@@ -554,14 +564,21 @@ impl CoordinatorCompactionTracker {
                                 failed_until: None,
                                 ignore_external_until_cleared: false,
                             };
+                            // Persist `lastCompactedAt` so a server restart or transient session
+                            // reset cannot bypass the 10-minute cooldown (Q1135 RT-2).
+                            coordinators::touch_last_compacted_at(db, key);
                             // Q1115: guarantee non-hook agents (Codex) receive the live
                             // SQLite coordinator work summary on their very next turn.
                             let _ = coordinators::mark_compaction_needs_summary(db, key);
                             finish_release(key, entry);
-                            if let Some(pinned) =
-                                coordinators::standing_rules::pinned_rules_block(db, key)
-                            {
-                                coordinators::record_coordinator_digest(db, key, &pinned);
+                            // v2 coordinators receive pinned Standing Rules directly inside
+                            // `rules_after_compaction()` (Q1139 RT-3); keep digest fallback for v1.
+                            if !is_v2 {
+                                if let Some(pinned) =
+                                    coordinators::standing_rules::pinned_rules_block(db, key)
+                                {
+                                    coordinators::record_coordinator_digest(db, key, &pinned);
+                                }
                             }
                             log_compact_finished(state, key, before, tokens, queued_count, false);
                         } else {
@@ -644,10 +661,26 @@ impl CoordinatorCompactionTracker {
                     if tokens.is_some_and(|t| t < soft_threshold) {
                         *dropped_below_threshold = true;
                     }
-                    let cooldown_ok = match *last_compacted_at {
+                    let persisted_at = persisted_last_compacted_ms(db, key);
+                    let effective_last = match (*last_compacted_at, persisted_at) {
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                        (a, b) => a.or(b),
+                    };
+                    let cooldown_ok = match effective_last {
                         None => true,
                         Some(at) => {
-                            *worked_since_compaction
+                            let within_persisted_cooldown =
+                                persisted_at.is_some_and(|p| now - p < compact_cooldown_ms());
+                            let in_memory_ok = match *last_compacted_at {
+                                None => true,
+                                Some(mem_at) => {
+                                    *worked_since_compaction
+                                        && (*dropped_below_threshold
+                                            || now - mem_at >= compact_cooldown_ms())
+                                }
+                            };
+                            !within_persisted_cooldown
+                                && in_memory_ok
                                 && (*dropped_below_threshold || now - at >= compact_cooldown_ms())
                         }
                     };
@@ -696,7 +729,22 @@ impl CoordinatorCompactionTracker {
 
     fn release_without_compact(&mut self, key: &SessionKey) {
         if let Some(entry) = self.entries.get_mut(key) {
-            entry.phase = CompactPhase::default();
+            let (prev_last, prev_worked) = match entry.phase {
+                CompactPhase::Idle {
+                    last_compacted_at,
+                    worked_since_compaction,
+                    ..
+                } => (last_compacted_at, worked_since_compaction),
+                _ => (None, false),
+            };
+            entry.phase = CompactPhase::Idle {
+                idle_since: None,
+                last_compacted_at: prev_last,
+                worked_since_compaction: prev_worked,
+                dropped_below_threshold: false,
+                failed_until: None,
+                ignore_external_until_cleared: false,
+            };
             if entry.holding {
                 finish_release(key, entry);
             }

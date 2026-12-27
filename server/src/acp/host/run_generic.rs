@@ -1889,6 +1889,10 @@ pub(super) fn run_generic(
                                     .cloned();
                                 if cancelled {
                                     s.last_turn_interrupted = true;
+                                } else if turn_prompt_text.trim() == "/compact" {
+                                    // Clear stale pre-compact context usage until the next turn
+                                    // reports the real post-compaction size (Q1135 RT-2).
+                                    s.usage_used_tokens = None;
                                 }
                                 s.clear_live_turn_output();
                                 let drained: Vec<HostPendingPermission> =

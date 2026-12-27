@@ -521,16 +521,27 @@ pub fn coordinator_idle_state(
             else {
                 continue;
             };
-            let state = classify_thread_session(
+            // Classify through `classify_thread_live` (same as `thread_view` / Auto Sleep) and
+            // treat active `Working`, active `Waiting` (excluding gave-up crashed sessions), and
+            // running `backgroundOnly` sessions as busy so `busyThreadCount` never undercounts
+            // active workers (CDXC:Coordinators 2026-12-27 Q1135 RT-4).
+            let state = super::live::classify_thread_live(
                 Some(&session),
                 ThreadProgress {
                     resolved: thread.is_resolved(),
                     has_run: thread.observed_working || thread.reported_at.is_some(),
                 },
                 &now,
-                false,
             );
-            if matches!(state, ThreadState::Working) {
+            let crashed =
+                crate::session_self_heal::attention_detail(&thread.project_id, &thread.session_id)
+                    .is_some();
+            let running_background = crate::presentation::effective_lifecycle_state(&session)
+                == "running"
+                && !crashed
+                && presentation_activity(&session, &now) == "working";
+            let active_waiting = matches!(state, ThreadState::Waiting) && !crashed;
+            if matches!(state, ThreadState::Working) || active_waiting || running_background {
                 busy_threads.push((
                     thread.project_id,
                     thread.session_id,
@@ -547,7 +558,7 @@ pub fn coordinator_idle_state(
             if thread
                 .last_state
                 .as_deref()
-                .is_some_and(|state| state.trim().eq_ignore_ascii_case("working"))
+                .is_some_and(super::auto_sleep::thread_state_keeps_coordinator_awake)
             {
                 let title = if thread.title.trim().is_empty() {
                     thread.global_ref()
