@@ -3,9 +3,9 @@
 //! part's folder once it is in use here.
 
 use std::fs;
-use std::io::{Read as _, Write as _};
+use std::io::{ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -90,11 +90,46 @@ pub(crate) fn intact(folder: &Path) -> bool {
     recorded(folder).is_some_and(|files| {
         files.iter().all(|file| {
             fs::File::open(folder.join(&file.path)).map_or(true, |mut opened| {
-                digest(&mut opened)
-                    .is_ok_and(|(size, sha256)| size == file.size && sha256 == file.sha256)
+                digest(&mut opened).map_or_else(
+                    |error| held(&error),
+                    |(size, sha256)| size == file.size && sha256 == file.sha256,
+                )
             })
         })
     })
+}
+
+/// Whether Windows refused only because another program has the file open, as a virus scanner does
+/// for a moment with files that were just written.
+fn held(error: &std::io::Error) -> bool {
+    // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Tries `step` again for up to 1.5 seconds while another program holds the file.
+fn patiently<T>(step: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
+    for wait in [50, 100, 200, 400, 750] {
+        match step() {
+            Err(error) if held(&error) => std::thread::sleep(Duration::from_millis(wait)),
+            done => return done,
+        }
+    }
+    step()
+}
+
+/// Sees a file onto the disk, on the filesystems that can.
+fn flush(file: &fs::File) -> std::io::Result<()> {
+    match file.sync_all() {
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::Unsupported | ErrorKind::InvalidInput
+            ) =>
+        {
+            Ok(())
+        }
+        done => done,
+    }
 }
 
 /// Records the unpacked files and sees them onto the disk, so the folder never gets its final name
@@ -120,19 +155,28 @@ fn record(staging: &Path) -> std::io::Result<()> {
                 .collect::<Option<Vec<_>>>()
                 .ok_or_else(|| std::io::Error::other("a file's name is not UTF-8"))?
                 .join("/");
-            // Windows flushes only a file that was opened for writing.
-            let mut opened = fs::OpenOptions::new()
-                .read(true)
-                .write(cfg!(windows))
-                .open(&file)?;
+            // Windows flushes only a file that was opened for writing. One that is still held by
+            // then can be read, and goes without the flush.
+            let opened = patiently(|| {
+                fs::OpenOptions::new()
+                    .read(true)
+                    .write(cfg!(windows))
+                    .open(&file)
+            });
+            let (mut opened, writable) = match opened {
+                Err(error) if held(&error) => (patiently(|| fs::File::open(&file))?, false),
+                opened => (opened?, true),
+            };
             let (size, sha256) = digest(&mut opened)?;
-            opened.sync_all()?;
+            if writable {
+                flush(&opened)?;
+            }
             files.push(FileRecord { path, size, sha256 });
         }
     }
     let mut written = fs::File::create(staging.join(RECORD_FILE))?;
     written.write_all(&serde_json::to_vec(&files)?)?;
-    written.sync_all()?;
+    flush(&written)?;
     folders.iter().for_each(|folder| flush_folder(folder));
     Ok(())
 }
@@ -364,9 +408,11 @@ pub(crate) fn place(
         .map_err(|error| other(format!("Could not save {}: {error}", part.title)))?;
     let version = root.join(&part.name).join(&sealed.version);
     let path = version.join(part.platform());
-    let moved = fs::create_dir_all(&version).and_then(|()| match fs::remove_dir_all(&path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-        _ => fs::rename(&working.staging, &path),
+    let moved = fs::create_dir_all(&version).and_then(|()| {
+        patiently(|| match fs::remove_dir_all(&path) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+            _ => fs::rename(&working.staging, &path),
+        })
     });
     moved.map_err(|error| other(format!("Could not install {}: {error}", part.title)))?;
     flush_folder(&version);
