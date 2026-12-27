@@ -77,6 +77,7 @@ pub(crate) use scroll::{FLASH_SECONDS, paint_flash_ring};
 mod scroll_fade;
 mod section_move;
 mod sections;
+mod selection_drag;
 pub(crate) mod selectors;
 mod session_group_tree;
 mod session_hover;

@@ -654,7 +654,7 @@ mod tests {
         assert_eq!(with_status(&pill, "later"), vec!["a"]);
         assert!(with_status(&pill, "waiting").is_empty());
         assert_eq!(pill.count, 0, "a put-off question leaves the count");
-        // "Back to open": `later: false`.
+        // "Not for later": `later: false`.
         crate::questions::later::set(&mut state, "a", false);
         let pill = list(&state);
         assert_eq!(section(&pill, "unanswered"), vec!["a"]);

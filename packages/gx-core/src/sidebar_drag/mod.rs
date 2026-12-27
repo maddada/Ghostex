@@ -29,6 +29,7 @@ mod project_drop;
 pub(crate) mod project_inventory;
 mod project_move;
 mod project_order_write;
+mod selection_drop;
 mod session_drop;
 mod session_move;
 mod session_place;
@@ -59,6 +60,7 @@ pub use project_order_write::{
     owns_project_order_message, plan_merged_project_order_write, plan_project_order_write,
     PROJECT_ORDER_MESSAGE_TYPE,
 };
+pub use selection_drop::{plan_selection_drop, SelectionDrop, SelectionStay};
 pub use session_drop::{
     owns_session_drop_command, plan_section_move, plan_session_drop, SessionDrop,
 };

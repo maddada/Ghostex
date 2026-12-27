@@ -35,6 +35,11 @@ impl GhostexGpuiApp {
         self.gx_store.sidebar_ui.restore(state);
     }
 
+    /// The page's sidebar has no selection of several rows, so every drag moves one.
+    pub(crate) fn gx_store_selected_sidebar_rows(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     pub(crate) fn gx_store_persist_sidebar_ui(&mut self) {
         let owed = self.gx_store.sidebar_ui.take_pending();
         if owed.is_empty() {

@@ -132,8 +132,13 @@ impl GhostexGpuiApp {
             group_id,
             session_id,
         });
-        self.scroll_command_group_active_tab(group_id);
-        self.scroll_focused_command_active_tab();
+        // Closed by the mouse, its strip stays where it is, so the next close button is under the
+        // pointer (helpers/even_tabs.rs).
+        let held = |group| self.command_pane_tab_strip(group).held_width().is_some();
+        if !held(Some(group_id)) && !held(None) {
+            self.scroll_command_group_active_tab(group_id);
+            self.scroll_focused_command_active_tab();
+        }
         self.persist_shell_layout_state();
         self.sync_gpui_keep_awake_automation_from_current_settings(cx);
         self.refresh_sidebar_command_pane_sessions_if_changed(cx);
