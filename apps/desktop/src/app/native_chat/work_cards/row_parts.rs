@@ -762,10 +762,13 @@ impl NativeChatView {
         let in_main = self
             .open_main_window(cx)
             .is_none_or(|main| main == window.window_handle());
+        // Reply in Recent says under it which thread it goes to: its name needs the room.
+        let named = rows.iter().any(|row| row["description"].is_string());
+        let widest = if named { 320.0 } else { 180.0 };
         if in_main {
-            self.show_chat_menu_at(rows, at, 180.0, window, cx);
+            self.show_chat_menu_at(rows, at, widest, window, cx);
         } else {
-            self.show_chat_menu_in_window_at(rows, at, 180.0, window, cx);
+            self.show_chat_menu_in_window_at(rows, at, widest, window, cx);
         }
     }
 

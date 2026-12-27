@@ -803,7 +803,8 @@ pub fn advance_jump(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
         revision,
     });
     state.core.request_publish();
-    if found.is_none() {
+    // A moment before the chat's first message is its start, where the jump goes.
+    if found.is_none() && (!moment || state.messages.has_more) {
         return vec![Effect::Toast {
             level: "info".to_string(),
             message: "Message not loaded. Scroll up to load older messages, then try again."
