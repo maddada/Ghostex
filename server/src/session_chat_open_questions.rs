@@ -715,8 +715,6 @@ pub(crate) fn set_later(
     }
     write_until(&db, project_id, session_id, &until)?;
     crate::session_chat_queue::bump_inbox_version(project_id, session_id);
-    // The bell and the app icon count without what is snoozed.
-    crate::notification_feed::broadcast_notification_feed_changed(state);
     if let Some(at) = ends_at.filter(|at| !snooze::is_indefinite(*at)) {
         // Also after a restart, or when the computer slept through this timer.
         crate::session_snoozed_waits::wake_at(project_id, session_id, at);
@@ -768,6 +766,7 @@ pub(crate) fn set_later(
     let known = ids.iter().any(|known| known == id);
     if known == later {
         drop(guard);
+        crate::notification_feed::broadcast_notification_feed_changed(state);
         // A snooze again on one already put off still updates its end above; tell the clients.
         if ends_at.is_some() {
             let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -792,6 +791,8 @@ pub(crate) fn set_later(
     }
     write_later(state, &db, project_id, session_id, &ids)?;
     drop(guard);
+    // The bell and the app icon count without what is snoozed.
+    crate::notification_feed::broadcast_notification_feed_changed(state);
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let _ = crate::server::schedule_presentation_session_delta(
         state,
