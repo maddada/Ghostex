@@ -15,8 +15,7 @@
 //! `browser-profiles`, `browser-profiles-edit` and `browser-profiles-delete` are Settings ›
 //! Browser Profiles (settings_browser_profiles.rs).
 //! `agents-advanced` is Settings › Agents scrolled to its open Advanced fold.
-//! `sounds-downloading` and `sounds-failed` are Settings › Notifications after a sound that isn't here was played
-//! (with `GHOSTEX_NATIVE_MODAL_DEMO_PAGE=notifications`).
+//! `sounds-downloading` and `sounds-failed` are Settings › Notifications after a sound that isn't here was played.
 //! `about-reset-confirm` is Settings › About with the Reset all settings? confirmation open.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_GLASS=1` previews the frosted palette.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH=<points>` opens the dialog narrower or wider than its
@@ -638,6 +637,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         }
         // Settings > Permissions scrolled to its security log, unfolded (the bell's deep link).
         "security-log" => json!({ "initialTab": "permissions", "initialSection": "log" }),
+        "sounds-downloading" | "sounds-failed" => json!({ "initialTab": "notifications" }),
         // Settings > Permissions scrolled to Approvals for this computer (the merged Security rows).
         "permissions-approvals" => {
             json!({ "initialTab": "permissions", "initialSection": "approvals" })
