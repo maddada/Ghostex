@@ -52,6 +52,10 @@ impl GhostexGpuiApp {
             }
             _ => {}
         }
+        // Turned off from ⋯ in the app (app/sidebar_rail/off.rs).
+        if crate::app::sidebar_rail::rail_item_off(key) {
+            state.available = false;
+        }
         state
     }
 

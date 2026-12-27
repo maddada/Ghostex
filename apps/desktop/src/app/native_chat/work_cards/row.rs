@@ -139,8 +139,7 @@ impl NativeChatView {
         // it asks for in their place (Open or Reply).
         let answers: Vec<Value> = row["buttons"].as_array().cloned().unwrap_or_default();
         // CDXC:Coordinators 2026-11-24 DECISION (ask-details-page, Layout C + "Details"):
-        // Keep the answer buttons visible on the folded row and show a quiet neutral "Details"
-        // button beside them to open the full floating panel. Live pages and forms (`row["open"]`)
+        // Show a quiet neutral "Details" button beside the answer buttons to open the full floating panel. Live pages and forms (`row["open"]`)
         // still use their direct icon action when they have no inline answers.
         //
         // CDXC:Coordinators 2026-11-25 DECISION:
@@ -250,6 +249,16 @@ impl NativeChatView {
             && !answers.is_empty()
             && buttons_width(&widths) > choose_width
             && all_width > beside_room;
+        // Its buttons show while the pointer or the keyboard is on it, or its menu is open; at rest
+        // one word stands in their place (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
+        let in_dock = look.age.is_none();
+        let rest_name = format!("dock:{}{key}", look.scope);
+        let at_rest = in_dock
+            && !look.focused
+            && !busy
+            && !settled
+            && !self.row_pointed_at(&rest_name)
+            && !self.row_menu_open(&key);
         let mut buttons: Vec<AnyElement> = Vec::new();
         buttons.extend(match &action {
             _ if look.buttons.is_some() => look.buttons.into_iter().collect::<Vec<_>>(),
@@ -279,8 +288,11 @@ impl NativeChatView {
         // CDXC:Coordinators 2026-11-20 DECISION:
         // User, of "Title 0/1" in a dock row: the count goes on the right side of the row, not
         // after the title. Supersedes the 2026-11-11 placement after the page's name.
+        if at_rest {
+            buttons.clear();
+        }
         let count = text(row, "count");
-        let mut count = (opens_directly && !count.is_empty()).then(|| {
+        let mut count = (opens_directly && !at_rest && !count.is_empty()).then(|| {
             div()
                 .flex_shrink_0()
                 .whitespace_nowrap()
@@ -289,7 +301,6 @@ impl NativeChatView {
                 .text_color(p.card_muted)
                 .child(count.to_string())
         });
-        let in_dock = look.age.is_none();
         let unread = in_dock && row["unread"] == true;
         let duplicates: Vec<Value> = if in_dock {
             row["duplicates"].as_array().cloned().unwrap_or_default()
@@ -495,6 +506,8 @@ impl NativeChatView {
             trail_buttons = Some(
                 div()
                     .flex_shrink_0()
+                    // No taller than the title's line, so the row keeps its height.
+                    .when(in_dock, |line| line.h(px(PROSE_LINE_HEIGHT * s)))
                     .flex()
                     .items_center()
                     .gap(px(6.0 * s))
@@ -517,6 +530,22 @@ impl NativeChatView {
         // A Work panel card keeps its own age, ⋯ and right-click menu (`look.age`).
         let age_menu = match look.age {
             Some(age) => age,
+            None if at_rest => {
+                let word = if look.quiet {
+                    age.clone()
+                } else {
+                    crate::app::native_chat::rest_word(row, age.clone())
+                };
+                div()
+                    .flex_shrink_0()
+                    .h(px(PROSE_LINE_HEIGHT * s))
+                    .flex()
+                    .items_center()
+                    .whitespace_nowrap()
+                    .text_color(p.muted)
+                    .child(word)
+                    .into_any_element()
+            }
             None => self.row_age_menu(&key, &age, &hover, row, p, cx),
         };
         let right_row = row.clone();
@@ -615,14 +644,16 @@ impl NativeChatView {
                     .pl(px(DOCK_ROW_PAD_X * s) - px(2.0))
             })
             .when(in_dock, |press| {
-                press.on_mouse_down(
-                    gpui::MouseButton::Right,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        let rows = Self::row_menu(&right_row);
-                        this.show_dock_row_menu(rows, event.position, window, cx);
-                    }),
-                )
+                press
+                    .on_hover(Self::point_at_row(rest_name, cx))
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let rows = Self::row_menu(&right_row);
+                            this.show_dock_row_menu(rows, event.position, window, cx);
+                        }),
+                    )
             });
         let dupe_subrows =
             ((dupes_open || dupes_frame.is_some()) && !duplicates.is_empty()).then(|| {

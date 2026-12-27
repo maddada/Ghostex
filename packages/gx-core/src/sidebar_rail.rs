@@ -48,7 +48,11 @@ pub const RAIL_MENU_GROUPS: [&str; 2] = ["General", "Agents"];
 /// icon and panel id. They open a panel beside ⋯ and are no rail items, so they have no pin: the
 /// 2026-11-21 DECISION on `RAIL_ITEMS` keeps them off the rail itself.
 pub const RAIL_MENU_PANELS: [(&str, &str, &str); 3] = [
-    ("Extensions", "puzzle", crate::MENU_PANEL_EXTENSIONS),
+    (
+        "Installed extensions",
+        "puzzle",
+        crate::MENU_PANEL_EXTENSIONS,
+    ),
     ("Dev servers", "world", crate::MENU_PANEL_DEV_SERVERS),
     ("Resources", "device-desktop", crate::MENU_PANEL_RESOURCES),
 ];
@@ -195,7 +199,9 @@ pub fn rail_item_ready(key: &str) -> bool {
 /// Where rail item or panel `key` is now, for the line beside its Open button.
 pub fn rail_place_line(settings: &Map<String, Value>, key: &str) -> &'static str {
     let layout = rail_layout(settings);
-    if !layout.contains(key) {
+    if crate::sidebar_rail_off::rail_is_off(settings, key) {
+        "Hidden from the rail. Turn it on under Panels & menus."
+    } else if !layout.contains(key) {
         "Also in the rail's ⋯ menu."
     } else if rail_kept(settings, &layout).contains(key) {
         "Also on the left rail."

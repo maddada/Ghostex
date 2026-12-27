@@ -581,7 +581,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("id", J::Str("extensionsButton")),
         ("placement", J::Str("titlebar-button")),
         ("settingsKey", J::Str("extensionsTitlebarButtonHidden")),
-        ("title", J::Str("Extensions")),
+        ("title", J::Str("Installed extensions")),
     ]),
     // CDXC:Extensions 2026-11-09 DECISION:
     // User, on the Extensions tabs page (Q2043): "remove the 'Experimental features' toggle itself

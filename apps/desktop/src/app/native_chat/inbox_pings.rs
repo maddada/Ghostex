@@ -1,6 +1,6 @@
 //! The Inbox's Pings header (gx-chat-core `extras::inbox_pings`, the dock's `pings`): "Pings" over
-//! the asks at the top of the open Inbox, drawn as the Statuses header is. It folds the pings, always
-//! has a clock for Snooze all, and while they show, carries a ⋯ left of the chevron with Snooze all
+//! the asks at the top of the open Inbox, drawn as the Statuses header is. It folds the pings, has a
+//! clock for Snooze all under the pointer, and while they show, a ⋯ left of the chevron with Snooze all
 //! (the dock row's snooze lengths as a submenu, led by "Snooze all N for"), Mark all as read and Dismiss all. What clears or
 //! approves another section is in its own ⋯ too, but for Finished (`dock_header_clear_button`). The
 //! GPUI web build compiles this file too.
@@ -9,6 +9,7 @@
 //! packages/gx-chat-core/src/extras/inbox_pings.rs; the phone draws the same header
 //! (apps/mobile/app/src/chat/native/cards/InboxPings.tsx).
 
+use super::row_rest::header_buttons;
 use super::work_cards::{DOCK_GAP, DOCK_ROW_PAD_X, dock_group_label};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -41,6 +42,7 @@ impl NativeChatView {
         let mark_all = value["markAllRead"]["command"].clone();
         div()
             .id("work-dock-pings")
+            .group("work-dock-pings")
             .role(gpui::Role::Button)
             .aria_label(label.clone())
             .aria_expanded(open)
@@ -116,6 +118,12 @@ impl NativeChatView {
                         cx,
                     ));
                 }
+                let buttons = header_buttons(
+                    buttons,
+                    "work-dock-pings".into(),
+                    self.header_menu_open("work-dock-pings"),
+                    p,
+                );
                 super::work_cards::dock_header_end(buttons, turn, p)
             })
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -269,8 +277,10 @@ fn dock_header_menu_button(
     cx: &mut Context<NativeChatView>,
 ) -> AnyElement {
     let s = p.scale;
+    let id: gpui::SharedString = id.into();
+    let name = id.to_string();
     div()
-        .id(id.into())
+        .id(id)
         .role(gpui::Role::Button)
         .aria_label(label)
         .flex_shrink_0()
@@ -301,6 +311,12 @@ fn dock_header_menu_button(
                         cx,
                     );
                 }
+                // The header keeps its buttons while this menu is open.
+                this.board.dock_menu_row = this
+                    .option_menu
+                    .as_ref()
+                    .map(|menu| (name.clone(), menu.entity_id()));
+                cx.notify();
             }),
         )
         .into_any_element()
