@@ -352,6 +352,8 @@ pub(crate) struct GpuiConnectDeviceWindow {
     waiting: Option<WaitingDevice>,
     /// Requests answered here, kept out of a poll answer that was already on its way.
     answered: HashSet<String>,
+    /// Requests that ended with nothing paired; one can end while its Approve is on its way.
+    ended: HashSet<String>,
     paired_ids: HashSet<String>,
     deciding: bool,
     decide_error: Option<String>,
@@ -420,6 +422,7 @@ impl GpuiConnectDeviceWindow {
             qr: None,
             waiting: None,
             answered: HashSet::new(),
+            ended: HashSet::new(),
             paired_ids: HashSet::new(),
             deciding: false,
             decide_error: None,
@@ -634,6 +637,17 @@ impl GpuiConnectDeviceWindow {
         cx.notify();
     }
 
+    /// The device took request `approval_id` back, or it ran out, also after Approve: nothing pairs,
+    /// so the window goes back to its code instead of waiting for that device.
+    pub(crate) fn request_ended(&mut self, approval_id: &str, cx: &mut Context<Self>) {
+        self.ended.insert(approval_id.to_string());
+        if matches!(&self.stage, Stage::Finishing { device, .. } if device.approval_id == approval_id)
+        {
+            self.stage = Stage::Ready;
+        }
+        cx.notify();
+    }
+
     /// The answer to Approve or Not my phone.
     pub(crate) fn decided(
         &mut self,
@@ -650,7 +664,10 @@ impl GpuiConnectDeviceWindow {
                     .waiting
                     .take()
                     .filter(|device| device.approval_id == approval_id);
-                if approved && let Some(device) = device {
+                if approved
+                    && !self.ended.contains(&approval_id)
+                    && let Some(device) = device
+                {
                     self.stage = Stage::Finishing {
                         device,
                         paired_before: self.paired_ids.clone(),

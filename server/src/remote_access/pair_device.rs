@@ -1181,9 +1181,10 @@ fn check_signed_ask(
 }
 
 /// `/api/cancelPairing`: a pending phone, signing with its device key, takes its request back
-/// (Cancel on the phone), so its card goes and nobody can approve it any more. An Approve that came
-/// first but that the phone hasn't picked up pairs nothing either. False when there was nothing to
-/// take back: the request is gone, or the pairing is being written or done.
+/// (Cancel on the phone): its card goes and nothing pairs, also when the owner's Approve came first
+/// and the phone hasn't picked it up. False when the pairing is being written or done: then the
+/// phone asks for its answer and pairs, so both sides say the same. Undoing it instead would take
+/// an older pairing of the same phone with it, which the new one replaced.
 pub fn cancel_pairing(
     pairing_runtime: &RemotePairingRuntime,
     security: &SecurityState,
@@ -1191,7 +1192,7 @@ pub fn cancel_pairing(
 ) -> Result<bool, PairDeviceError> {
     let now = now_ms();
     let Some(pending) = pairing_runtime.pending(&ask.id, now) else {
-        return Ok(false);
+        return Ok(true);
     };
     check_signed_ask(
         &pending,
@@ -1206,10 +1207,11 @@ pub fn cancel_pairing(
             "Only a phone takes its pairing request back this way.".to_string(),
         ));
     }
-    if !pairing_runtime.take_waiting(&ask.id) {
+    pairing_runtime.note_ask(&ask.id, ask.timestamp_ms);
+    if !pairing_runtime.take_unpaired(&ask.id) {
         return Ok(false);
     }
-    security.withdraw(&pending.approval_id, "cancelled on the phone", now);
+    security.withdraw_unspent(&pending.approval_id, "cancelled on the phone", now);
     Ok(true)
 }
 
