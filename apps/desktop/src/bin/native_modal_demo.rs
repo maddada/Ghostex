@@ -207,6 +207,8 @@ mod project_tile;
 mod remote_gxserver_install_demo;
 #[path = "../app/window/remote_gxserver_install_modal.rs"]
 mod remote_gxserver_install_modal;
+#[path = "native_modal_demo/remote_screen.rs"]
+mod remote_screen;
 #[path = "native_modal_demo/remote_screen_bar.rs"]
 mod remote_screen_bar_demo;
 #[path = "../app/window/remote_screen/shared_bar.rs"]
