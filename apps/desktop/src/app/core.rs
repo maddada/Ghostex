@@ -48,6 +48,8 @@ pub struct GhostexGpuiApp {
     pub(crate) browser_url: String,
     pub(crate) active_mode: TitlebarMode,
     pub(crate) shell_focus: ShellFocusTarget,
+    /// Since when the keys go to `shell_focus`.
+    pub(crate) shell_focus_since: std::time::Instant,
     pub(crate) previous_non_command_focus: Option<ShellFocusTarget>,
     pub(crate) first_responder_target: FirstResponderTarget,
     pub(crate) first_responder_transition_suppressed_by_programmatic_focus: bool,

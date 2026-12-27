@@ -211,14 +211,14 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let on_it = self.gx_store_user_is_on_chat(draft, cx);
+        // Read now: in Flow the chat gets a new id with its worktree.
+        let key = self.workspace_terminal_key_for_shell_session(draft);
         if !self.islands_go_on_in_place(draft, &sidebar_session_id, cx) || !on_it {
             return;
         }
         if self.remote_session_row_not_listed_yet(&sidebar_session_id) {
-            let from = self
-                .workspace_terminal_key_for_shell_session(draft)
-                .map(|key| (key, self.gx_store_asked_from().in_its_place()));
-            self.focus_remote_session_once_listed(sidebar_session_id, false, from, cx);
+            let from = (key, self.gx_store_asked_from().in_its_place());
+            self.focus_remote_session_once_listed(sidebar_session_id, false, Some(from), cx);
             return;
         }
         self.focus_listed_session_chat_fork_branch(&sidebar_session_id, false, cx);
@@ -252,15 +252,15 @@ impl GhostexGpuiApp {
     }
 
     /// Opens the remote session once its row has arrived, or after `REMOTE_ROW_WAIT` as before.
-    /// With `from`, the draft it was and where the user was, only for a user who is still there by
-    /// then. The draft's row may go before the new one arrives, and another chat comes in front by
-    /// itself: that is not the user leaving.
+    /// With `from`, the draft it was (if it still had a row) and where the user was, only for a user
+    /// who is still there by then. The draft's row may go before the new one arrives, and another
+    /// chat comes in front by itself: that is not the user leaving.
     fn focus_remote_session_once_listed(
         &mut self,
         sidebar_session_id: String,
         terminal: bool,
         mut from: Option<(
-            crate::GpuiWorkspaceTerminalSessionKey,
+            Option<crate::GpuiWorkspaceTerminalSessionKey>,
             crate::app::gx_store::AskedFrom,
         )>,
         cx: &mut gpui::Context<Self>,
@@ -279,7 +279,10 @@ impl GhostexGpuiApp {
                     if let (Some((draft, asked)), Some(created)) = (from.as_mut(), &created)
                         && !this.gx_store_still_where_asked(&*asked, created)
                     {
-                        left = moved || this.gx_store_lists_chat(draft);
+                        left = moved
+                            || draft
+                                .as_ref()
+                                .is_some_and(|draft| this.gx_store_lists_chat(draft));
                         moved = true;
                         this.gx_store_moved_by_itself(asked);
                     }

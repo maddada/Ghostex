@@ -182,6 +182,10 @@ impl GhostexGpuiApp {
             return self.islands_focused_session().is_some_and(is_it);
         }
         // The keys may go to the side panel beside it: they still have the chat in front of them.
+        // While they type there it stays: going along takes the panel and the keys away.
+        if self.focus_beside_the_chats().is_some() && self.types_beside_the_chats() {
+            return false;
+        }
         let workspace = &self.agents_workspace;
         let in_front = workspace.active_session_in_pane(workspace.focused_pane) == Some(shell);
         in_front && self.agents_workspace_visible()
@@ -251,6 +255,15 @@ impl GhostexGpuiApp {
         #[cfg(ghostex_web)]
         let on_chats = self.shell_focus == ShellFocusTarget::Page;
         (!on_chats).then_some(self.shell_focus)
+    }
+
+    /// A key a moment ago, since the keys go there. The Enter that sent the message came before.
+    #[cfg(not(ghostex_web))]
+    fn types_beside_the_chats(&self) -> bool {
+        use crate::app::voice_agent::typing::{USER_TYPING_WINDOW, composing_text};
+        let recently = Instant::now().checked_sub(USER_TYPING_WINDOW);
+        let since = recently.map_or(self.shell_focus_since, |at| at.max(self.shell_focus_since));
+        typed_since(since) || composing_text()
     }
 
     /// Classic shows the new chat's own message box from the click on

@@ -17,6 +17,7 @@ pub(crate) const USER_TYPING_WINDOW: Duration = Duration::from_secs(4);
 static CLOCK: OnceLock<Instant> = OnceLock::new();
 /// Milliseconds after `CLOCK` of the last typing keystroke plus one, 0 before the first.
 static LAST_TYPED: AtomicU64 = AtomicU64::new(0);
+static LAST_TYPED_IN_PAGE: AtomicU64 = AtomicU64::new(0);
 
 fn millis_since_start(now: Instant) -> u64 {
     let start = *CLOCK.get_or_init(Instant::now);
@@ -53,10 +54,21 @@ fn typed_recently(last_typed: u64, now: u64) -> bool {
     last_typed != 0 && now.saturating_sub(last_typed - 1) < USER_TYPING_WINDOW.as_millis() as u64
 }
 
-/// Whether the user typed after `at`. The same keys as `user_is_typing`.
+/// Whether the user typed after `at`: the same keys as `user_is_typing`, and those a page took.
 pub(crate) fn typed_since(at: Instant) -> bool {
     let last = LAST_TYPED.load(Ordering::Relaxed);
+    let last = last.max(LAST_TYPED_IN_PAGE.load(Ordering::Relaxed));
     last != 0 && last > millis_since_start(at) + 1
+}
+
+/// A page took this key (cef/shell/lifecycle.rs), and GPUI never hears of it. `key` is the Windows
+/// key code. The voice agent's follow does not count these (the decision above).
+pub(crate) fn note_typed_in_page(key: i32, command: bool) {
+    // Shift, Control, Alt, Caps Lock and the two Windows or Command keys.
+    if !command && !matches!(key, 0x10..=0x12 | 0x14 | 0x5B | 0x5C) {
+        let now = millis_since_start(Instant::now());
+        LAST_TYPED_IN_PAGE.store(now + 1, Ordering::Relaxed);
+    }
 }
 
 #[cfg(target_os = "macos")]

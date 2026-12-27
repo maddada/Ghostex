@@ -910,7 +910,7 @@ pub struct EditorState {
     line_heights: Vec<Pixels>,
     /// Per-logical-line table-grid row (from the last paint), so a click /
     /// Tab / caret hit-tests against cells instead of the raw source line.
-    table_rows: Vec<Option<TableRow>>,
+    table_rows: Vec<Option<std::rc::Rc<TableRow>>>,
     /// Hover-revealed "+" add-row / add-column strips for each table (issue #16),
     /// each paired with the table row to seat the caret in before inserting. From
     /// the last paint, committed only while the table is hovered; hit-tested on
@@ -1071,7 +1071,7 @@ pub struct EditorState {
     table_resize_hover: Option<usize>,
     /// See [`ShapeMemo`] — `RefCell` because the measure closure holds only a
     /// read borrow of the editor.
-    shape_memo: std::cell::RefCell<Option<ShapeMemo>>,
+    shape_memo: std::cell::RefCell<Vec<ShapeMemo>>,
     /// See [`ScanData`].
     scan_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<ScanData>)>>,
     /// Local change (Ghostex Docs): [`Self::line_starts`] per (`content_gen`, content length).
@@ -1287,7 +1287,7 @@ impl EditorState {
             table_col_resize: None,
             table_col_resize_rects: Vec::new(),
             table_resize_hover: None,
-            shape_memo: std::cell::RefCell::new(None),
+            shape_memo: std::cell::RefCell::new(Vec::new()),
             scan_cache: std::cell::RefCell::new(None),
             line_starts_cache: std::cell::RefCell::new(None),
             scroll_compensator: None,
@@ -7220,7 +7220,7 @@ struct ShapedDoc {
     heights: Vec<Pixels>,
     widgets: Vec<Option<Block>>,
     backgrounds: Vec<Option<CodeBg>>,
-    tables: Vec<Option<TableRow>>,
+    tables: Vec<Option<std::rc::Rc<TableRow>>>,
     /// Per-line display→source byte map for lines with markers hidden (W6);
     /// `None` when the displayed text equals the source. Shared with the
     /// line-run cache (a hit re-uses the same allocation across frames).
@@ -7633,14 +7633,14 @@ struct CachedLineRuns {
 /// The validity marker + per-row content keys of the run-key memo.
 type RowKeys = (Option<u64>, Vec<Option<u64>>);
 
-/// The measured table column widths cache: one keyed entry for the doc.
-type RegionCols = Option<(u64, std::rc::Rc<Vec<Vec<Pixels>>>)>;
+/// The measured table column widths of the whole document, one entry per width it was laid out at.
+type RegionCols = Vec<(u64, std::rc::Rc<Vec<Vec<Pixels>>>)>;
 
 /// The editor-owned caches `shape_document` reads and writes (interior-
 /// mutable — shaping runs under a read borrow of the editor):
 /// - `line_runs`: each markdown line's built display + runs (cross-frame).
 /// - `region_cols`: the measured table column widths for the WHOLE document,
-///   one keyed entry — rebuilt when the tables' source, the wrap width, the
+///   an entry per width (see `keep_newest`) — rebuilt when the tables' source, the wrap width, the
 ///   font epoch, or a live column drag changes.
 /// - `cell_rows`: per table row, how many wrap rows its tallest cell needs.
 #[derive(Default)]
@@ -7665,12 +7665,12 @@ struct ShapeCaches {
     highlighter_gen: std::cell::Cell<u64>,
     /// Local change (Ghostex Docs): each plain row's last full shaping off the caret and the
     /// selection (see [`ScanData::plain_rows`]), valid for one key of the scan generation, font,
-    /// palette, wrap width and indent.
-    plain_rows: std::cell::RefCell<(u64, Vec<Option<PlainRow>>)>,
+    /// palette, wrap width and indent. A few keys are kept, the one in use in front.
+    plain_rows: std::cell::RefCell<Vec<(u64, Vec<Option<PlainRow>>)>>,
 }
 
 /// Local change (Ghostex Docs): what a plain row needs to stand in for itself off screen.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct PlainRow {
     /// Its wrap row's height and wrap row count.
     height: Pixels,
@@ -7678,6 +7678,10 @@ struct PlainRow {
     mark: Option<LineMark>,
     /// The line's own strong direction (RTL or not), which later blank lines inherit.
     strong_rtl: Option<bool>,
+    /// A code line's card and how wide its text is, which the card's width follows.
+    code: Option<(CodeBg, Pixels)>,
+    /// A table row's cells.
+    table: Option<std::rc::Rc<TableRow>>,
 }
 
 /// Token colors per code line (line index → in-line ranges).
@@ -7744,8 +7748,9 @@ pub(crate) struct ScanData {
     conflicts: Vec<Range<usize>>,
     details: Vec<markdown_syntax::DetailsRegion>,
     /// Local change (Ghostex Docs): whether each line is a plain row, one whose layout depends
-    /// only on its own text (no fence, table, math, Mermaid, property, callout, frontmatter,
-    /// conflict or `<details>` block around it, and no quote, image or `$` in it). Off the
+    /// only on its own text and the block it stands in: text, a line inside a code fence or a
+    /// table row (no math, Mermaid, property, callout, frontmatter, conflict or `<details>` block
+    /// around it, and, outside code, no quote, image or `$` in it). Off the
     /// caret and the selection, a plain row's height and mark are kept per row
     /// ([`ShapeCaches::plain_rows`]) so a scroll steps over the off-screen ones without
     /// parsing them.
@@ -7758,11 +7763,11 @@ fn plain_rows(lines: &[&str], scan: &ScanData) -> Vec<bool> {
         .iter()
         .zip(&scan.fence_odd)
         .map(|(line, &in_fence)| {
-            !in_fence
-                && !line.trim_start().starts_with("```")
-                && !line.contains('$')
-                && !line.contains("![")
-                && markdown_syntax::blockquote_prefix(line).is_none()
+            !line.trim_start().starts_with("```")
+                && (in_fence
+                    || !line.contains('$')
+                        && !line.contains("![")
+                        && markdown_syntax::blockquote_prefix(line).is_none())
         })
         .collect();
     let mut clear = |rows: Range<usize>| {
@@ -7777,7 +7782,6 @@ fn plain_rows(lines: &[&str], scan: &ScanData) -> Vec<bool> {
     scan.conflicts.iter().for_each(|r| clear(r.clone()));
     scan.details.iter().for_each(|r| clear(r.lines.clone()));
     for table in &scan.tables {
-        clear(table.lines.clone());
         if let Some(marker) = table.marker_line {
             clear(marker..marker + 1);
         }
@@ -7801,6 +7805,8 @@ fn plain_rows(lines: &[&str], scan: &ScanData) -> Vec<bool> {
 /// mismatch (e.g. the resolved width differs from the available width)
 /// falls back to shaping.
 struct ShapeMemo {
+    /// The layout pass it was shaped in (see `EditorState::layout_pass`).
+    pass: u64,
     wrap_width: Option<Pixels>,
     caret_row: Option<usize>,
     selection: (usize, usize),
