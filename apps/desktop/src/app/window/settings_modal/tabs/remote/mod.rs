@@ -46,6 +46,8 @@ mod paired_devices;
 mod reach;
 mod relay;
 mod remote_screen;
+#[cfg(not(ghostex_web))]
+mod remote_screen_keys;
 mod remote_screen_mic;
 mod server_links;
 mod ssh_form;
@@ -242,6 +244,9 @@ pub(crate) struct RemoteTab {
     /// The Show QR dialog open, and which card's pairing code it shows.
     pub(super) qr_preview: Option<PathCard>,
     pub(super) qr_preview_focus: FocusHandle,
+    /// The Remote screen keys pop-up while it is open.
+    #[cfg(not(ghostex_web))]
+    pub(super) screen_keys: Option<remote_screen_keys::ScreenKeys>,
     pub(super) manual_open: bool,
     pub(super) confirming_device: Option<String>,
     /// The per-OS SSH instructions popover open, keyed by the row that owns it.
@@ -443,6 +448,8 @@ impl RemoteTab {
             now: now_ms(),
             qr_preview: None,
             qr_preview_focus: cx.focus_handle(),
+            #[cfg(not(ghostex_web))]
+            screen_keys: None,
             manual_open: false,
             confirming_device: None,
             os_popover: None,
@@ -1427,6 +1434,8 @@ impl Render for RemoteTab {
         if let Some(dialog) = easy_connect::qr_preview_dialog(self, &t, window, cx) {
             overlays.push(dialog);
         }
+        #[cfg(not(ghostex_web))]
+        overlays.extend(remote_screen_keys::screen_keys_dialog(self, window, cx));
         div()
             .size_full()
             .child(settings_page(&self.store, page, &t.p, blocks, cx))

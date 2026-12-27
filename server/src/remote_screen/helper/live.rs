@@ -122,6 +122,7 @@ pub(crate) fn sync_policies(paths: &GxserverPaths) {
         crate::remote_screen::mic::reset_session_mute();
     }
     session.clipboard_setting = crate::remote_screen::gate::remote_screen_clipboard_setting(paths);
+    session.shares_clipboard = crate::remote_screen::gate::remote_screen_shares_clipboard(paths);
     session.file_transfers_enabled =
         crate::remote_screen::gate::remote_screen_file_transfer_enabled(paths);
     session.sound_enabled = crate::remote_screen::gate::remote_screen_sound_enabled(paths);
