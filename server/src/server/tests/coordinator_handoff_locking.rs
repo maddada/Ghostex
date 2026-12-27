@@ -1344,3 +1344,145 @@ async fn failed_repoint_page_session_compensates_db_and_never_strands_page() {
         "retry must move linked section onto dest"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn handoff_transfer_does_not_abba_with_concurrent_digest_writes() {
+    let fixture = HandoffFixture::new();
+    fixture.seed_source_work();
+    let source_key = (fixture.project.clone(), fixture.source.clone());
+    let bystander_key = (fixture.project.clone(), fixture.bystander.clone());
+
+    let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+    crate::coordinators::record_coordinator_digest(&db, &source_key, "source-handoff-digest-1");
+    crate::coordinators::record_coordinator_digest(&db, &source_key, "source-handoff-digest-2");
+    crate::coordinators::record_coordinator_digest(&db, &bystander_key, "bystander-drop-0");
+    crate::coordinators::record_coordinator_digest(&db, &bystander_key, "bystander-drop-1");
+    drop(db);
+
+    let (status, prepared) = fixture
+        .call_handoff(
+            &fixture.state.auth_token,
+            json!({
+                "op": "prepare",
+                "fromProjectId": fixture.project,
+                "fromSessionId": fixture.source,
+                "title": "Digest Lock Order Target",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "prepare failed: {prepared}");
+    let handoff_id = prepared["result"]["handoffId"]
+        .as_str()
+        .expect("handoffId")
+        .to_string();
+    let target_session_id = prepared["result"]["target"]["sessionId"]
+        .as_str()
+        .expect("target sessionId")
+        .to_string();
+
+    let storm_ready = Arc::new(Barrier::new(2));
+    let storm_ready_bg = storm_ready.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = stop.clone();
+    let paths_bg = fixture.state.paths.clone();
+    let bystander_bg = bystander_key.clone();
+
+    // Synchronize the concurrent digest writer before starting `/api/roleHandoff` `transfer`,
+    // then continuously exercise `record_coordinator_digest` and `forget_coordinator_digest`
+    // throughout the entire `presentation_write` (`BEGIN IMMEDIATE`) transfer while bounding
+    // live entries below `DIGEST_MAX_LINES` (40). Any ABBA deadlock triggers SQLITE_BUSY and
+    // drops a write, caught structurally below with no wall-clock threshold.
+    let digest_storm = tokio::task::spawn_blocking(move || {
+        let db = crate::storage::open_gxserver_database_with_busy_timeout(
+            &paths_bg,
+            Duration::from_secs(1),
+        )
+        .expect("storm db");
+        storm_ready_bg.wait();
+        let mut expected_present = Vec::new();
+        let mut expected_absent = Vec::new();
+        let mut i = 0usize;
+        while !stop_bg.load(Ordering::Acquire) || i < 6 {
+            let line = format!("storm-digest-{i}");
+            crate::coordinators::record_coordinator_digest(&db, &bystander_bg, &line);
+            expected_present.push(line);
+            if i < 2 {
+                let seeded = format!("bystander-drop-{i}");
+                crate::coordinators::forget_coordinator_digest(
+                    &db,
+                    &bystander_bg,
+                    std::slice::from_ref(&seeded),
+                );
+                expected_absent.push(seeded);
+            } else if expected_present.len() > 16 {
+                let oldest = expected_present.remove(0);
+                crate::coordinators::forget_coordinator_digest(
+                    &db,
+                    &bystander_bg,
+                    std::slice::from_ref(&oldest),
+                );
+                expected_absent.push(oldest);
+            }
+            i += 1;
+            if i >= 6 {
+                std::thread::yield_now();
+            }
+        }
+        (expected_present, expected_absent)
+    });
+
+    tokio::task::spawn_blocking(move || storm_ready.wait())
+        .await
+        .expect("storm ready barrier");
+
+    let (status, transferred) = tokio::time::timeout(
+        Duration::from_secs(30),
+        fixture.call_handoff(
+            &fixture.state.auth_token,
+            json!({
+                "op": "transfer",
+                "handoffId": handoff_id,
+            }),
+        ),
+    )
+    .await
+    .expect("handoff transfer with concurrent digest writes must not deadlock");
+    stop.store(true, Ordering::Release);
+    let (expected_present, expected_absent) =
+        tokio::time::timeout(Duration::from_secs(30), digest_storm)
+            .await
+            .expect("digest storm must finish promptly")
+            .expect("digest storm join");
+
+    assert_eq!(status, StatusCode::OK, "transfer failed: {transferred}");
+    assert_eq!(transferred["result"]["state"], "transferred");
+
+    let verify_db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("verify");
+    let dest_key = (fixture.project.clone(), target_session_id);
+    assert!(
+        crate::coordinators::untold_coordinator_digest(&verify_db, &source_key).is_empty(),
+        "source digest lines must be drained after transfer"
+    );
+    let dest_lines = crate::coordinators::untold_coordinator_digest(&verify_db, &dest_key);
+    assert!(dest_lines.contains(&"source-handoff-digest-1".to_string()));
+    assert!(dest_lines.contains(&"source-handoff-digest-2".to_string()));
+
+    let bystander_lines =
+        crate::coordinators::untold_coordinator_digest(&verify_db, &bystander_key);
+    assert!(
+        !expected_present.is_empty(),
+        "expected concurrent digest writes during handoff transfer"
+    );
+    for line in &expected_absent {
+        assert!(
+            !bystander_lines.contains(line),
+            "concurrent forget_coordinator_digest for `{line}` was lost to SQLITE_BUSY"
+        );
+    }
+    for line in &expected_present {
+        assert!(
+            bystander_lines.contains(line),
+            "concurrent record_coordinator_digest for `{line}` was lost to SQLITE_BUSY"
+        );
+    }
+}
