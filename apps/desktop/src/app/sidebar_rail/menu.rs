@@ -7,9 +7,10 @@ use serde_json::{Value, json};
 
 use ghostex_gx_core::custom_links::CUSTOM_LINK_COMMAND_TYPE;
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_COMMAND_TYPE, RAIL_ITEMS, RAIL_KEPT_SETTINGS_KEY, RAIL_MENU_GROUPS, RAIL_MENU_PANELS,
+    RAIL_COMMAND_TYPE, RAIL_KEPT_SETTINGS_KEY, RAIL_MENU_PANELS,
     RailItem, RailKept, RailLayout, RailSection, is_rail_foot_item, is_rail_separator_key,
     rail_extension_pin_id, rail_extension_pin_key, rail_item, rail_layout, rail_link_pin_id,
+    rail_menu_groups,
 };
 
 use super::model::{RailDropTarget, sidebar_rail_kept};
@@ -139,8 +140,9 @@ impl GhostexGpuiApp {
         let mut rows = Vec::new();
         // Theme first, the adding rows last under a line (CDXC:Sidebar 2026-12-19 on gx-core
         // `RAIL_MENU_GROUPS`).
-        for group in RAIL_MENU_GROUPS {
-            self.push_sidebar_rail_menu_group(&mut rows, group, &layout, cx);
+        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+        for (group, items) in rail_menu_groups(settings.object()) {
+            self.push_sidebar_rail_menu_group(&mut rows, group, &items, &layout, cx);
             if group == "General" {
                 self.push_sidebar_rail_panel_rows(&mut rows);
             }
@@ -224,6 +226,7 @@ impl GhostexGpuiApp {
         &self,
         rows: &mut Vec<Value>,
         group: &str,
+        items: &[RailItem],
         layout: &RailLayout,
         cx: &gpui::App,
     ) {
@@ -233,10 +236,10 @@ impl GhostexGpuiApp {
         // gx-core `RAIL_ITEMS`). Not while its page is open: the row would close it.
         let install_storage = crate::app::native_storage::storage_to_install_here(cx)
             && !self.sidebar_rail_item_state("storage", cx).showing;
-        let items: Vec<_> = RAIL_ITEMS
+        let items: Vec<_> = items
             .iter()
             // The gear is always on the rail (CDXC:Sidebar 2026-12-27 on gx-core `RAIL_FOOT_ITEM`).
-            .filter(|item| item.group == group && !is_rail_foot_item(item.key))
+            .filter(|item| !is_rail_foot_item(item.key))
             .filter(|item| !layout.contains(item.key) || (item.key == "storage" && install_storage))
             .filter(|item| {
                 self.sidebar_rail_item_state(item.key, cx).available

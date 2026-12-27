@@ -411,6 +411,8 @@ fn main() {
         shared_settings::ghostty_config_migration::migrate_terminal_config_from_ghostty_once();
         // Queue the one-time Native mode announcement modal for existing installs after updating.
         shared_settings::native_mode_intro::migrate_native_mode_intro_once();
+        // The steps below are for rails saved before them, not for one gxserver has just started new.
+        shared_settings::sidebar_rail_bell::skip_rail_steps_on_a_new_rail();
         // With the rail on, the bell is in the sidebar's top bar; the bell 11.12.0 saved with the
         // rail's pins comes off them once (shared_settings/sidebar_rail_bell.rs).
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_bell_once();

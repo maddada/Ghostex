@@ -4,6 +4,7 @@
 
 - **New on macOS? You start in Ghostex Flow.** Your chats, terminals and web pages sit side by side, and you swipe through them. If you used Ghostex before, your window stays as it is. Flow is no longer a beta.
 - **Classic is in the rail's three dots.** With Ghostex Flow on, Flow is at the top of the rail and Classic is behind the three dots there. You can pin, unpin and drag both like the other icons. New windows open in the one you picked last.
+- **New here? You start with a shorter rail.** Search and Devices are on it, Flow, Media Gen, Docs and Usage are behind the arrow, and the rest is in the three dots. If you used Ghostex before, your rail stays as it is.
 - **A calmer window to start with.** Agents Hub now starts in the three dots on the left rail, and Open and Commit start in the three dots above a chat. Whatever you pinned or unpinned stays as you set it. To put one back, open its three dots, point at its row and press the pin.
 - **Ghostex AI is only in the sidebar.** It no longer has a second button on the left rail.
 - **No project shows only when it has something in it.** The section appears in the sidebar with its first session and goes with the last one.

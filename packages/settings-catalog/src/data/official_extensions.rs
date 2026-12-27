@@ -651,7 +651,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     ]),
     // CDXC:Islands 2026-12-23 DECISION: User: "i want you to go ahead and build the gpui islands into a button on the sidebar of ghostex but keep the current ui we have as another button in the sidebar so they live side by side for a bit while i work on the new beta infinite ui that you showed me". So this switch only adds two buttons at the top of the rail, today's window and Islands, and today's window stays as it is. macOS only for now. Since 2026-12-27 new installs start in Flow, Classic starts behind the rail's three dots (flow.rs), and it is no longer called a beta.
     J::Obj(&[
-        ("description", J::Str("Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Flow is at the top of the sidebar's rail. Classic, the window with one chat and its tabs, is in the rail's three dots.")),
+        ("description", J::Str("Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Flow and Classic, the window with one chat and its tabs, each have a button on the sidebar's rail. One you can't see is behind the rail's arrow, in its three dots, or turned off in Settings > Extensions > Panels & menus.")),
         ("category", J::Str("features")),
         ("id", J::Str("islands")),
         ("placement", J::Str("feature")),

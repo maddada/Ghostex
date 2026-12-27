@@ -21,6 +21,7 @@ pub mod default_agent;
 pub mod download_proxy;
 pub mod file_opening;
 pub mod flow;
+pub mod new_rail;
 pub mod folder_trust;
 mod general;
 pub mod header_pins;
