@@ -106,17 +106,9 @@ pub(crate) fn prepare_sign_in_popup(
             height,
         },
         runtime_style,
-        ..top_level_window_info()
+        ..Default::default()
     };
     *client = Some(sign_in_popup_client(None));
-}
-
-/// A window of its own. On Windows its style says that it is one with a frame, and that it shows.
-fn top_level_window_info() -> WindowInfo {
-    #[cfg(target_os = "windows")]
-    return WindowInfo::default().set_as_popup(Default::default(), "");
-    #[cfg(not(target_os = "windows"))]
-    WindowInfo::default()
 }
 
 /// The popup's client; `view` is where a drawn popup's frames go.
