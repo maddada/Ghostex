@@ -29,6 +29,11 @@ impl AllThreads {
         self.open.is_empty() && self.resolved.is_empty()
     }
 
+    /// The resolved ones, oldest first.
+    pub(crate) fn resolved(&self) -> impl Iterator<Item = &ThreadRecord> {
+        self.resolved.iter().map(|(_, thread)| &**thread)
+    }
+
     /// Open and resolved threads merged back into `createdAt` order.
     pub(crate) fn ordered(&self) -> Vec<&ThreadRecord> {
         self.ordered_shared()

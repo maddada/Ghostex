@@ -166,6 +166,7 @@ impl GhostexGpuiApp {
                 appearance: appearance.clone(),
                 width: px(0.0),
                 pointer_x: px(0.0),
+                count: 0,
             }),
             id: drags_as,
             title: group.title.clone(),
@@ -173,6 +174,7 @@ impl GhostexGpuiApp {
             refused: Default::default(),
             hint: Default::default(),
             panes_only: false,
+            selection: Default::default(),
         };
         // The chips draw each computer's icon (CDXC:RemoteMachines 2026-11-12 in gx-core
         // computer_icons.rs); the title's tooltip names the computers on its "On" row, each with

@@ -1179,6 +1179,12 @@ pub fn split(
             unread.push((at, status_row(state, context, at, row)));
         }
     }
+    // A page put off For later has no row here; its agent's Done note does not come up in its place.
+    active_page_ids.extend(
+        crate::questions::later::later_ids_at(state, now_ms)
+            .into_iter()
+            .map(|id| id.to_ascii_lowercase()),
+    );
     for id in crate::questions::later::removed_ids(state) {
         let at = crate::questions::later::page_settled_at(state, &id, now_ms);
         record_settled(&id, at);

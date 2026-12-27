@@ -701,6 +701,9 @@ fn submit(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> 
         let version = draft_version(action);
         return crate::composer::page_box::submit(state, context, action, version, named);
     }
+    if action.kind == ActionKind::Send {
+        crate::menus::draft_worktree_ask::take(state, action);
+    }
     // A message from a chat box that offers Unsend waits first (unsend.rs).
     if let Some(effects) =
         crate::composer::unsend::intercept(state, context, action, named.as_deref())

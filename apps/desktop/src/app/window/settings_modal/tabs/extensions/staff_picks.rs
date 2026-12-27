@@ -42,9 +42,8 @@ use super::data::{
     CatalogEntry, ExtensionFilter, FilterSubject, SourceFilter, extension_view_scope_key,
     official_category, official_extensions,
 };
-use super::sections::plain_section;
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
+    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
 };
 use gpui_component::v_flex;
 use serde_json::{Value, json};
@@ -363,16 +362,9 @@ impl ExtensionsTab {
                 card_grid(cells, None, EXTENSION_LIST_COLUMNS),
             ));
         }
-        plain_section(
-            p,
-            "",
-            div()
-                .child(ghostex_i18n::tr(
-                    "The extensions we'd turn on first, from every part of Ghostex.",
-                ))
-                .into_any_element(),
-            None,
-            v_flex().w_full().children(groups).into_any_element(),
-        )
+        // CDXC:Extensions 2026-12-26 DECISION: User (Q11): no intro line above the Staff picks
+        // card groups ("remove the text 'The extensions we'd turn on first...' i don't like or
+        // need this intro there").
+        v_flex().w_full().children(groups).into_any_element()
     }
 }

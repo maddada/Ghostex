@@ -634,7 +634,7 @@ impl Render for GpuiSettingsModalWindow {
         let search = self.render_search(&p, window, cx);
         // Extensions that are off whose page or rows the search matches (search_hits.rs), laid out
         // at the foot of the result pane, aligned with the search field.
-        let hidden_hits = self.render_hidden_search_hits(&p, cx).map(|hits| {
+        let hidden_hits = self.render_hidden_search_hits(&p, window, cx).map(|hits| {
             h_flex()
                 .w_full()
                 .flex_shrink_0()
