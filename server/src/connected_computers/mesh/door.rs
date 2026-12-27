@@ -507,6 +507,11 @@ fn hang_up(on: impl Fn(&Dialer) -> bool) {
     });
 }
 
+/// Stops every open mesh door forwarder on `gxserver` shutdown.
+pub(crate) fn stop_all() {
+    hang_up(|_| true);
+}
+
 /// Whether the relay of the door at `address` answers this computer. Offline, that says nothing.
 fn its_relay_answers(address: &str) -> bool {
     let Some(own) = lock(&OWN).clone() else {

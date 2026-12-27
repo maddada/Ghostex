@@ -276,7 +276,7 @@ pub(super) fn codex_turn_policies(
             json!({ "type": "workspaceWrite", "writableRoots": roots }),
         ),
         // In Auto-edits, keep approvalPolicy = "untrusted" so Codex asks `driver_codex` for both
-        // file changes and shell commands; `driver_codex` evaluates them via `acp/approval.rs`,
+        // file changes and shell commands; `driver_codex` evaluates them via `acp/approval/`,
         // auto-approving workspace-contained edits with one-time `"accept"` and asking the user
         // for commands and outside-workspace edits.
         AcpApprovalLevel::AutoEdits => (

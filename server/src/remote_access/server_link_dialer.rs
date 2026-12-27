@@ -73,6 +73,23 @@ fn live() -> &'static Mutex<HashMap<String, LiveLink>> {
     LIVE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// Stops every open server-link tunnel immediately (called from `gxserver` shutdown so a dying
+/// server never races with detached dialer tasks and leaves helpers behind).
+pub(crate) fn stop_all() {
+    STOPPED.store(true, Ordering::SeqCst);
+    let tunnels: Vec<TailcatTunnel> = live()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .drain()
+        .map(|(_, link)| link.tunnel)
+        .collect();
+    for tunnel in tunnels {
+        tunnel.stop();
+    }
+}
+
 /// Only count an Easy Connect hit if the request used this dialer's current forward.
 /// A paired computer can also have a direct SSH route.
 pub(crate) fn uses_live_tunnel(server_id: &str, base_url: &str) -> bool {
@@ -451,6 +468,7 @@ impl Drop for InFlightLinkGuard {
 /// Starts keeping this computer's server links up: every few seconds while a pairing waits, and
 /// a fresh grant from each linked computer every half minute.
 pub(crate) fn start(state: Arc<AppState>) {
+    STOPPED.store(false, Ordering::SeqCst);
     let _ = OWN_SERVER_ID.set(state.metadata.server_id.clone());
     links::note_serving_since(crate::security::now_ms());
     // Reads the store once, so `has_links` knows whether there is anything to keep up.
@@ -506,15 +524,7 @@ pub(crate) fn start(state: Arc<AppState>) {
                 });
             }
         }
-        let tunnels: Vec<TailcatTunnel> = live()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .drain()
-            .map(|(_, link)| link.tunnel)
-            .collect();
-        for tunnel in tunnels {
-            tunnel.stop();
-        }
+        stop_all();
     });
 }
 
@@ -744,6 +754,9 @@ fn end(paths: &GxserverPaths, link: &OutgoingLink, why: &str) {
 /// The tunnel to a linked computer, opened (or opened again) when needed; its local port.
 /// Never holds the global `live()` mutex while spawning or stopping tailcat.
 fn ensure_tunnel(link: &OutgoingLink, server_id: &str) -> Result<u16> {
+    if STOPPED.load(Ordering::SeqCst) {
+        anyhow::bail!("gxserver is shutting down");
+    }
     let stale_tunnel = {
         let mut live = live()
             .lock()
@@ -775,6 +788,11 @@ fn ensure_tunnel(link: &OutgoingLink, server_id: &str) -> Result<u16> {
         let mut live = live()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if STOPPED.load(Ordering::SeqCst) {
+            drop(live);
+            tunnel.stop();
+            anyhow::bail!("gxserver is shutting down");
+        }
         if let Some(existing) = live.get(server_id) {
             if existing.address == link.address {
                 (existing.local_port, Some(tunnel))

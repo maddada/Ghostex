@@ -471,6 +471,7 @@ How to use this file:
 - **customLinks** `customLinks` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **sessionLinksFoldedGroups** `sessionLinksFoldedGroups` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **settingsModalNavigation** `settingsModalNavigation` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
+- **optionalViewsStartedOff** `optionalViewsStartedOff` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **projectWebsiteViews** `projectWebsiteViews` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **appIconSourceId** `appIconSourceId` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **screenshotModeAuto** `screenshotModeAuto` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.

@@ -7,7 +7,7 @@
 //! no question; a page with no question at all is a `<gx-page>`.
 //!
 //! CDXC:SessionChat 2026-12-06 DECISION:
-//! User picked "Built-in builder + stricter checker" (Q641) after a page asked A/B choices as a bare radio list under one stacked picture: agents give a small structured spec and Ghostex builds the page, used by default for option comparisons and reports and taught in `ghostex visual guide pages`; hand-written pages still pass the stricter Pick check (visual_page_check.rs `pick_findings`).
+//! User picked "Built-in builder + stricter checker" (Q641) after a page asked A/B choices as a bare radio list under one stacked picture: agents give a small structured spec and Ghostex builds the page, used by default for option comparisons and reports and taught in `ghostex visual guide pages`; hand-written pages still pass the stricter Pick check (visual_page_check/pick_findings.rs `pick_findings`).
 //! SEE-ALSO: server/src/ghostex_cli/visual_guide.md ("Build the page from a spec", the markup this writes), server/src/visual_pages/kit.rs (what makes the Pick buttons and the ribbon).
 
 use std::{

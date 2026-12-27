@@ -37,6 +37,10 @@ ignore = [
   # Unmaintained, used directly by packages/video-convert only (it builds the bundled libopus). No
   # newer release exists.
   { id = "RUSTSEC-2026-0150", reason = "audiopus_sys is unmaintained; no vulnerability and no newer release" },
+  # zbus below 6.9.0, Linux only. There is no fixed 5.x release, and accesskit has no release on zbus 6
+  # yet. cargo-deny can't expire an entry: review this one by 2027-03-31, and remove it when no
+  # lockfile has a zbus below 6.9.0.
+  { id = "RUSTSEC-2026-0724", reason = "accepted until 2027-03-31: no fixed zbus 5.x release exists, and accesskit has no zbus 6 release yet" },
 ]
 
 [licenses]

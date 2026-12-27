@@ -322,6 +322,7 @@ fn build_claude_fresh_invocation(agent_command: &str, shell_reference: &str) -> 
 
 /// CDXC:SessionIdentity 2026-10-17 WHY:
 /// Codex shows a thread id from launch but writes its rollout only once the first prompt arrives (codex-cli 0.163.0), so waking or switching the account of a Codex session nobody had typed into resumed a thread Codex never saved: it printed "No saved session found", Ghostex added "Unable to restore Codex session", the pane fell back to the shell and the message that woke it was lost. Such a session starts Codex fresh (Codex takes no thread id at launch); its hooks then report the new thread id. A stored rollout path that exists, or a rollout found in any Codex home, still resumes, also once Codex has compressed it to `.jsonl.zst` (Codex decompresses it on resume).
+/// SEE-ALSO: server/src/zmx/provider.rs (`codex_launch_discards_unwritten_identity` clears the stale unwritten thread id before launching fresh so hooks for the new thread are not rejected as passive identity conflicts).
 fn codex_rollout_written(input: &AgentResumeInput, id: &str) -> bool {
     if input.acp_mode {
         return crate::session_chat_paths::resolve_session_chat_transcript_path(
@@ -371,6 +372,43 @@ pub(crate) fn agent_conversation_written(
         }
         _ => None,
     }
+}
+
+/// CDXC:SessionIdentity 2026-12-27 WHY:
+/// When a Codex chat that was never prompted sleeps or moves, wake starts Codex fresh (without
+/// `--resume`), so Codex creates a new thread UUID. If SQLite still holds the earlier unwritten
+/// `agentSessionId`, every passive hook from the new Codex (`SessionStart`, `UserPromptSubmit`,
+/// `Stop`) is rejected with `passive-agent-session-id-replacement`, and the chat follower skips
+/// live-process probing because `agent_session_id` is still set — delaying the first answer by up
+/// to a minute until an unrelated list/snapshot scan repairs it. Returning `true` here tells
+/// `zmx/provider.rs` to clear that unwritten identity right before spawning the fresh Codex.
+pub(crate) fn codex_launch_discards_unwritten_identity(
+    project: &Value,
+    session: &Value,
+    settings: &Map<String, Value>,
+    startup_text: &str,
+) -> bool {
+    let input = to_agent_resume_input(project, session, settings);
+    if input.agent_id.as_deref() != Some("codex") || input.codex_saved_history {
+        return false;
+    }
+    if input.agent_session_id.is_none() && input.agent_session_path.is_none() {
+        return false;
+    }
+    if let Some(exact) = get_codex_session_reference(&input) {
+        return is_uuid(&exact)
+            && !startup_text.contains(&exact)
+            && !codex_rollout_written(&input, &exact);
+    }
+    input
+        .agent_session_path
+        .as_deref()
+        .map(crate::resume_lookup::expand_home)
+        .is_some_and(|path| {
+            let mut compressed = path.clone().into_os_string();
+            compressed.push(".zst");
+            !path.is_file() && !std::path::Path::new(&compressed).is_file()
+        })
 }
 
 /// When Start fresh last set this Claude session's conversations aside (seconds since the epoch,
@@ -2376,5 +2414,105 @@ mod model_follow_resume_tests {
             with_resume_model_pin(Some("claude"), &json!({}), &session, command.clone(), false),
             command
         );
+    }
+}
+
+#[cfg(test)]
+mod codex_unwritten_identity_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn clears_unwritten_codex_id_on_fresh_wake() {
+        let project = json!({ "projectId": "P1", "path": "/tmp" });
+        let stale_uuid = "11111111-1111-4111-8111-111111111111";
+        let session = json!({
+            "projectId": "P1",
+            "sessionId": "S1",
+            "agentId": "codex",
+            "runtimeSettings": {
+                "agentSessionId": stale_uuid,
+                "agentSessionPath": "/tmp/nonexistent-ghostex-codex-rollout.jsonl"
+            }
+        });
+        assert!(codex_launch_discards_unwritten_identity(
+            &project,
+            &session,
+            &Map::new(),
+            "ghostex acp-host --family codex"
+        ));
+    }
+
+    #[test]
+    fn keeps_codex_id_when_launch_command_resumes_it() {
+        let project = json!({ "projectId": "P1", "path": "/tmp" });
+        let stale_uuid = "11111111-1111-4111-8111-111111111111";
+        let session = json!({
+            "projectId": "P1",
+            "sessionId": "S1",
+            "agentId": "codex",
+            "runtimeSettings": {
+                "agentSessionId": stale_uuid
+            }
+        });
+        assert!(!codex_launch_discards_unwritten_identity(
+            &project,
+            &session,
+            &Map::new(),
+            &format!("ghostex acp-host --family codex --resume {stale_uuid}")
+        ));
+    }
+
+    #[test]
+    fn keeps_codex_id_when_saved_history_is_recorded() {
+        let project = json!({ "projectId": "P1", "path": "/tmp" });
+        let stale_uuid = "11111111-1111-4111-8111-111111111111";
+        let session = json!({
+            "projectId": "P1",
+            "sessionId": "S1",
+            "agentId": "codex",
+            "runtimeSettings": {
+                "agentSessionId": stale_uuid,
+                "firstUserMessage": "hello"
+            }
+        });
+        assert!(!codex_launch_discards_unwritten_identity(
+            &project,
+            &session,
+            &Map::new(),
+            "ghostex acp-host --family codex"
+        ));
+    }
+
+    #[test]
+    fn keeps_codex_id_when_rollout_file_exists() {
+        let project = json!({ "projectId": "P1", "path": "/tmp" });
+        let stale_uuid = "11111111-1111-4111-8111-111111111111";
+        let dir =
+            std::env::temp_dir().join(format!("ghostex-codex-rollout-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create test rollout dir");
+        let rollout_path = dir.join(format!("rollout-2026-12-27T12-00-00-{stale_uuid}.jsonl"));
+        std::fs::write(
+            &rollout_path,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{stale_uuid}\"}}}}\n"),
+        )
+        .expect("write test rollout");
+        let session = json!({
+            "projectId": "P1",
+            "sessionId": "S1",
+            "agentId": "codex",
+            "runtimeSettings": {
+                "agentSessionId": stale_uuid,
+                "agentSessionPath": rollout_path.to_string_lossy()
+            }
+        });
+        let discards = codex_launch_discards_unwritten_identity(
+            &project,
+            &session,
+            &Map::new(),
+            "ghostex acp-host --family codex",
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!discards);
     }
 }

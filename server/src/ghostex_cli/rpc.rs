@@ -1914,6 +1914,7 @@ fn start_gxserver_ssh_tunnel(
             CliError::Other(error.to_string())
         }
     })?;
+    crate::platform::process::end_with_server(child.id());
     let timeout_ms = flags
         .number("sshTunnelReadyTimeoutMs")
         .map(|value| value as u64)

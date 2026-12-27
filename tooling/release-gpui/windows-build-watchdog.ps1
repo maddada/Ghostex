@@ -122,5 +122,7 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
 if ($ExitCode -ne 0) {
     throw "Windows $Arch $Phase failed with exit code $ExitCode"
 }
+# CDXC:Release 2026-12-27 WHY: after a wedged attempt $LASTEXITCODE still holds taskkill's code, and
+# GitHub ends a pwsh step with it: 14.3.0's arm64 build failed although its second attempt compiled.
 $global:LASTEXITCODE = 0
 exit 0
