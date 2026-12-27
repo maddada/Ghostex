@@ -364,10 +364,9 @@ impl AccountsTab {
         let Some(data) = self.client.read(cx).data.as_ref() else {
             return;
         };
-        let account = data
-            .accounts()
-            .into_iter()
-            .find(|account| account.id() == *id && account.needs_sign_in());
+        let account = data.accounts().into_iter().find(|account| {
+            account.id() == *id && (account.needs_sign_in() || account.on_token_since().is_some())
+        });
         self.pending_reconnect = None;
         match account {
             // A Cursor, Antigravity or Copilot account signs in through its own flow (its Sign in again).

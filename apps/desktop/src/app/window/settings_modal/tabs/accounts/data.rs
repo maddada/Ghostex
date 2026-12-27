@@ -318,16 +318,32 @@ impl Account {
             .map(str::to_string)
     }
 
+    /// The sign-in ended and the account's long-lasting token took over ("night cover", gxserver's
+    /// `longToken.nightCover`): since when, as "27 Dec, 03:12". Its status stays ready meanwhile.
+    pub(crate) fn on_token_since(&self) -> Option<String> {
+        let since = self.raw["longToken"]["nightCover"]["since"].as_str()?;
+        let since = chrono::DateTime::parse_from_rfc3339(since).ok()?;
+        Some(
+            since
+                .with_timezone(&chrono::Local)
+                .format("%-d %b, %H:%M")
+                .to_string(),
+        )
+    }
+
     /// The sign-in ends within the week (gxserver's `signInEndsSoon`, server/src/accounts/sign_in_ends.rs):
     /// the row offers Sign in again before it does.
     pub(crate) fn sign_in_ends_soon(&self) -> bool {
-        self.raw["signInEndsSoon"] == true && !self.needs_sign_in() && !self.user_disabled()
+        self.raw["signInEndsSoon"] == true
+            && !self.needs_sign_in()
+            && !self.user_disabled()
+            && self.on_token_since().is_none()
     }
 
     /// "Sign-in ends 21 Jan", or "Sign-in ends in 3 days" in its last week. `None` when the day is
     /// not known or a sign-in is needed already.
     pub(crate) fn sign_in_ends(&self) -> Option<String> {
-        if self.needs_sign_in() || self.user_disabled() {
+        if self.needs_sign_in() || self.user_disabled() || self.on_token_since().is_some() {
             return None;
         }
         let ends = chrono::DateTime::parse_from_rfc3339(self.raw["signInEndsAt"].as_str()?).ok()?;
