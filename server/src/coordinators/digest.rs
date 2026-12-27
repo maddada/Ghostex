@@ -8,17 +8,36 @@
 //! here as a one-line summary and delivered inside `<ghostex-system>` on the coordinator's next
 //! natural wake-up (`session_chat_queue_runtime/send.rs`), the same passive pattern used by
 //! `session_chat_dismissed.rs`.
+//!
+//! ## Lock order & rollback safety
+//!
+//! Global coordinator write lock order:
+//! `session_needs_you::write_lock() -> presentation_event_sequence -> SQLite BEGIN IMMEDIATE`.
+//!
+//! - `coordinatorDigest:*` and `coordinatorUnlinkedPages:*` live solely in SQLite `metadata` (no
+//!   parallel in-memory shadow state) and serialize read-modify-write via
+//!   [`super::playbook::in_write_transaction`] (SQLite `BEGIN IMMEDIATE`, joining an active
+//!   caller transaction when `!db.is_autocommit()`), matching `left_over_points.rs` and
+//!   `playbook/guide_reads.rs`. Avoid process-global mutexes around SQLite I/O here: holding a
+//!   Rust `Mutex` across SQLite writes inverts with `transfer_coordinator_digests`, which runs
+//!   inside handoff / Chief `BEGIN IMMEDIATE` transactions.
+//! - Because all transfer writes run inside SQLite's transaction with no in-memory mirror, a
+//!   rolled-back handoff or Chief transaction leaves source and destination digest state intact.
+//! - Pure in-memory leaf locks in this module (`self_actions_store()`, `forwarded_echoes()`)
+//!   never touch SQLite or take any other lock while held.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::records::{now_iso, SessionKey};
+use super::playbook::in_write_transaction;
+use super::records::{now_iso, sql_error, SessionKey};
+use crate::domain::DomainStateError;
 
 const DIGEST_KEY_PREFIX: &str = "coordinatorDigest";
 const DIGEST_MAX_LINES: usize = 40;
@@ -38,9 +57,6 @@ const RECENT_DONE_TTL_MS: i64 = 15 * 60 * 1_000;
 const SELF_ACTIONS_METADATA_KEY: &str = "coordinators.threadSelfActions.v1";
 const FORWARDED_ECHO_TTL: Duration = Duration::from_secs(120);
 
-static DIGEST_LOCK: Mutex<()> = Mutex::new(());
-static UNLINKED_PAGES_LOCK: Mutex<()> = Mutex::new(());
-
 fn digest_key(coordinator: &SessionKey) -> String {
     format!("{DIGEST_KEY_PREFIX}:{}:{}", coordinator.0, coordinator.1)
 }
@@ -59,20 +75,26 @@ fn clean_line(text: &str) -> String {
     out
 }
 
-fn read_lines(db: &Connection, coordinator: &SessionKey) -> Vec<String> {
-    db.query_row(
-        "SELECT value FROM metadata WHERE key = ?1",
-        [digest_key(coordinator)],
-        |row| row.get::<_, String>(0),
-    )
-    .ok()
-    .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
-    .unwrap_or_default()
+fn read_lines(db: &Connection, coordinator: &SessionKey) -> Result<Vec<String>, DomainStateError> {
+    Ok(db
+        .query_row(
+            "SELECT value FROM metadata WHERE key = ?1",
+            [digest_key(coordinator)],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(sql_error)?
+        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+        .unwrap_or_default())
 }
 
-fn write_lines(db: &Connection, coordinator: &SessionKey, lines: &[String]) {
+fn write_lines(
+    db: &Connection,
+    coordinator: &SessionKey,
+    lines: &[String],
+) -> Result<(), DomainStateError> {
     let key = digest_key(coordinator);
-    let _ = if lines.is_empty() {
+    if lines.is_empty() {
         db.execute("DELETE FROM metadata WHERE key = ?1", [key])
     } else {
         db.execute(
@@ -84,12 +106,82 @@ fn write_lines(db: &Connection, coordinator: &SessionKey, lines: &[String]) {
                 now_iso()
             ],
         )
-    };
+    }
+    .map(|_| ())
+    .map_err(sql_error)
+}
+
+fn transfer_digest_lines(
+    db: &Connection,
+    source: &SessionKey,
+    dest: &SessionKey,
+    dry_run: bool,
+) -> Result<usize, DomainStateError> {
+    let src_lines = read_lines(db, source)?;
+    if src_lines.is_empty() {
+        return Ok(0);
+    }
+    let mut dst_lines = read_lines(db, dest)?;
+    let mut added = 0usize;
+    for line in src_lines {
+        if !dst_lines.contains(&line) {
+            dst_lines.push(line);
+            added += 1;
+        }
+    }
+    if dst_lines.len() > DIGEST_MAX_LINES {
+        let drop = dst_lines.len() - DIGEST_MAX_LINES;
+        dst_lines.drain(0..drop);
+    }
+    if !dry_run {
+        write_lines(db, dest, &dst_lines)?;
+        write_lines(db, source, &[])?;
+    }
+    Ok(added)
+}
+
+fn transfer_unlinked_pages(
+    db: &Connection,
+    source: &SessionKey,
+    dest: &SessionKey,
+    dry_run: bool,
+) -> Result<usize, DomainStateError> {
+    if super::v2_rollout::is_coordinator_v2(db, dest) {
+        return Ok(0);
+    }
+    let src_pages = read_unlinked_pages(db, source)?;
+    if src_pages.is_empty() {
+        return Ok(0);
+    }
+    let mut dst_pages = read_unlinked_pages(db, dest)?;
+    let mut added = 0usize;
+    for page in src_pages {
+        if !dst_pages
+            .iter()
+            .any(|p| p.id.eq_ignore_ascii_case(&page.id))
+        {
+            dst_pages.push(page);
+            added += 1;
+        }
+    }
+    if dst_pages.len() > UNLINKED_PAGES_MAX {
+        let drop = dst_pages.len() - UNLINKED_PAGES_MAX;
+        dst_pages.drain(0..drop);
+    }
+    if !dry_run {
+        write_unlinked_pages(db, dest, &dst_pages)?;
+        write_unlinked_pages(db, source, &[])?;
+    }
+    Ok(added)
 }
 
 /// Moves unconsumed passive digest lines, finished workers' open points (left_over_points.rs) and
-/// unlinked Live page reminders from `source` to `dest` without duplicating identical lines or page IDs. Returns `(digest_lines_moved,
-/// unlinked_pages_moved)`.
+/// unlinked Live page reminders from `source` to `dest` without duplicating identical lines or
+/// page IDs. Returns `(digest_lines_moved, unlinked_pages_moved)`.
+///
+/// When `dry_run` is false, executes inside SQLite `BEGIN IMMEDIATE` (or joins the caller's active
+/// write transaction via [`in_write_transaction`]) so concurrent digest writes serialize cleanly
+/// without ABBA lock inversion and transaction rollback leaves source/dest unchanged.
 pub fn transfer_coordinator_digests(
     db: &Connection,
     source: &SessionKey,
@@ -99,69 +191,18 @@ pub fn transfer_coordinator_digests(
     if source == dest {
         return (0, 0);
     }
-    if !dry_run {
-        super::move_left_over_points(db, source, dest);
+    if dry_run {
+        let digest_moved = transfer_digest_lines(db, source, dest, true).unwrap_or(0);
+        let pages_moved = transfer_unlinked_pages(db, source, dest, true).unwrap_or(0);
+        return (digest_moved, pages_moved);
     }
-    let digest_moved = {
-        let _lock = DIGEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let src_lines = read_lines(db, source);
-        if src_lines.is_empty() {
-            0
-        } else {
-            let mut dst_lines = read_lines(db, dest);
-            let mut added = 0usize;
-            for line in src_lines {
-                if !dst_lines.contains(&line) {
-                    dst_lines.push(line);
-                    added += 1;
-                }
-            }
-            if dst_lines.len() > DIGEST_MAX_LINES {
-                let drop = dst_lines.len() - DIGEST_MAX_LINES;
-                dst_lines.drain(0..drop);
-            }
-            if !dry_run {
-                write_lines(db, dest, &dst_lines);
-                write_lines(db, source, &[]);
-            }
-            added
-        }
-    };
-    let pages_moved = if super::v2_rollout::is_coordinator_v2(db, dest) {
-        0
-    } else {
-        let _lock = UNLINKED_PAGES_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let src_pages = read_unlinked_pages(db, source);
-        if src_pages.is_empty() {
-            0
-        } else {
-            let mut dst_pages = read_unlinked_pages(db, dest);
-            let mut added = 0usize;
-            for page in src_pages {
-                if !dst_pages
-                    .iter()
-                    .any(|p| p.id.eq_ignore_ascii_case(&page.id))
-                {
-                    dst_pages.push(page);
-                    added += 1;
-                }
-            }
-            if dst_pages.len() > UNLINKED_PAGES_MAX {
-                let drop = dst_pages.len() - UNLINKED_PAGES_MAX;
-                dst_pages.drain(0..drop);
-            }
-            if !dry_run {
-                write_unlinked_pages(db, dest, &dst_pages);
-                write_unlinked_pages(db, source, &[]);
-            }
-            added
-        }
-    };
-    (digest_moved, pages_moved)
+    in_write_transaction(db, |db| {
+        super::move_left_over_points(db, source, dest);
+        let digest_moved = transfer_digest_lines(db, source, dest, false)?;
+        let pages_moved = transfer_unlinked_pages(db, source, dest, false)?;
+        Ok((digest_moved, pages_moved))
+    })
+    .unwrap_or((0, 0))
 }
 
 /// Appends one passive summary line for `coordinator`, never waking it. Delivered inside
@@ -171,26 +212,22 @@ pub fn record_coordinator_digest(db: &Connection, coordinator: &SessionKey, line
     if line.is_empty() {
         return;
     }
-    let _lock = DIGEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut lines = read_lines(db, coordinator);
-    if lines.last().is_some_and(|last| last == &line) {
-        return;
-    }
-    lines.push(line);
-    if lines.len() > DIGEST_MAX_LINES {
-        lines.drain(..lines.len() - DIGEST_MAX_LINES);
-    }
-    write_lines(db, coordinator, &lines);
+    let _ = in_write_transaction(db, |db| {
+        let mut lines = read_lines(db, coordinator)?;
+        if lines.last().is_some_and(|last| last == &line) {
+            return Ok(());
+        }
+        lines.push(line);
+        if lines.len() > DIGEST_MAX_LINES {
+            lines.drain(..lines.len() - DIGEST_MAX_LINES);
+        }
+        write_lines(db, coordinator, &lines)
+    });
 }
 
 /// Undelivered passive digest lines for `coordinator`, oldest first.
 pub fn untold_coordinator_digest(db: &Connection, coordinator: &SessionKey) -> Vec<String> {
-    let _lock = DIGEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    read_lines(db, coordinator)
+    read_lines(db, coordinator).unwrap_or_default()
 }
 
 /// Removes `told` lines once their `<ghostex-system>` block has been delivered.
@@ -198,20 +235,26 @@ pub fn forget_coordinator_digest(db: &Connection, coordinator: &SessionKey, told
     if told.is_empty() {
         return;
     }
-    let _lock = DIGEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut lines = read_lines(db, coordinator);
-    let mut remaining_to_drop = told.to_vec();
-    lines.retain(|line| {
-        if let Some(pos) = remaining_to_drop.iter().position(|t| t == line) {
-            remaining_to_drop.remove(pos);
-            false
-        } else {
-            true
+    let _ = in_write_transaction(db, |db| {
+        let mut lines = read_lines(db, coordinator)?;
+        if lines.is_empty() {
+            return Ok(());
         }
+        let before = lines.len();
+        let mut remaining_to_drop = told.to_vec();
+        lines.retain(|line| {
+            if let Some(pos) = remaining_to_drop.iter().position(|t| t == line) {
+                remaining_to_drop.remove(pos);
+                false
+            } else {
+                true
+            }
+        });
+        if lines.len() != before {
+            write_lines(db, coordinator, &lines)?;
+        }
+        Ok(())
     });
-    write_lines(db, coordinator, &lines);
 }
 
 /// Maximum passive digest lines included on the first message right after compaction so up to 40
@@ -299,20 +342,29 @@ fn clip_safe_label(text: &str, max_chars: usize) -> String {
     out
 }
 
-fn read_unlinked_pages(db: &Connection, coordinator: &SessionKey) -> Vec<PendingPageLink> {
-    db.query_row(
-        "SELECT value FROM metadata WHERE key = ?1",
-        [unlinked_pages_key(coordinator)],
-        |row| row.get::<_, String>(0),
-    )
-    .ok()
-    .and_then(|text| serde_json::from_str::<Vec<PendingPageLink>>(&text).ok())
-    .unwrap_or_default()
+fn read_unlinked_pages(
+    db: &Connection,
+    coordinator: &SessionKey,
+) -> Result<Vec<PendingPageLink>, DomainStateError> {
+    Ok(db
+        .query_row(
+            "SELECT value FROM metadata WHERE key = ?1",
+            [unlinked_pages_key(coordinator)],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(sql_error)?
+        .and_then(|text| serde_json::from_str::<Vec<PendingPageLink>>(&text).ok())
+        .unwrap_or_default())
 }
 
-fn write_unlinked_pages(db: &Connection, coordinator: &SessionKey, entries: &[PendingPageLink]) {
+fn write_unlinked_pages(
+    db: &Connection,
+    coordinator: &SessionKey,
+    entries: &[PendingPageLink],
+) -> Result<(), DomainStateError> {
     let key = unlinked_pages_key(coordinator);
-    let _ = if entries.is_empty() {
+    if entries.is_empty() {
         db.execute("DELETE FROM metadata WHERE key = ?1", [key])
     } else {
         db.execute(
@@ -324,7 +376,9 @@ fn write_unlinked_pages(db: &Connection, coordinator: &SessionKey, entries: &[Pe
                 now_iso()
             ],
         )
-    };
+    }
+    .map(|_| ())
+    .map_err(sql_error)
 }
 
 /// Records a direct worker-published Live page as pending a `[Title](url)` link in `coordinator`'s
@@ -354,28 +408,27 @@ pub fn record_unlinked_coordinator_page(
     if entry.recorded_at.trim().is_empty() {
         entry.recorded_at = now_iso();
     }
-    let _lock = UNLINKED_PAGES_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut entries = read_unlinked_pages(db, coordinator);
-    entries.retain(|existing| {
-        if existing.id.eq_ignore_ascii_case(&id) {
-            return false;
-        }
-        if let (Some(new_src), Some(old_src)) =
-            (entry.source.as_deref(), existing.source.as_deref())
-        {
-            if old_src == new_src {
+    let _ = in_write_transaction(db, |db| {
+        let mut entries = read_unlinked_pages(db, coordinator)?;
+        entries.retain(|existing| {
+            if existing.id.eq_ignore_ascii_case(&id) {
                 return false;
             }
+            if let (Some(new_src), Some(old_src)) =
+                (entry.source.as_deref(), existing.source.as_deref())
+            {
+                if old_src == new_src {
+                    return false;
+                }
+            }
+            true
+        });
+        entries.push(entry);
+        if entries.len() > UNLINKED_PAGES_MAX {
+            entries.drain(..entries.len() - UNLINKED_PAGES_MAX);
         }
-        true
+        write_unlinked_pages(db, coordinator, &entries)
     });
-    entries.push(entry);
-    if entries.len() > UNLINKED_PAGES_MAX {
-        entries.drain(..entries.len() - UNLINKED_PAGES_MAX);
-    }
-    write_unlinked_pages(db, coordinator, &entries);
 }
 
 /// Removes `ids` from `coordinator`'s sticky unlinked Live pages list (called when a page is
@@ -396,18 +449,18 @@ pub fn forget_unlinked_coordinator_pages(
     if drop_set.is_empty() {
         return;
     }
-    let _lock = UNLINKED_PAGES_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut entries = read_unlinked_pages(db, coordinator);
-    if entries.is_empty() {
-        return;
-    }
-    let before = entries.len();
-    entries.retain(|entry| !drop_set.contains(&entry.id.to_ascii_lowercase()));
-    if entries.len() != before {
-        write_unlinked_pages(db, coordinator, &entries);
-    }
+    let _ = in_write_transaction(db, |db| {
+        let mut entries = read_unlinked_pages(db, coordinator)?;
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let before = entries.len();
+        entries.retain(|entry| !drop_set.contains(&entry.id.to_ascii_lowercase()));
+        if entries.len() != before {
+            write_unlinked_pages(db, coordinator, &entries)?;
+        }
+        Ok(())
+    });
 }
 
 fn unlinked_page_expired(recorded_at: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
@@ -436,12 +489,7 @@ fn prune_unlinked_pages_inner(
     session: Option<&Value>,
     incoming_text: Option<&str>,
 ) -> Vec<PendingPageLink> {
-    let entries = {
-        let _lock = UNLINKED_PAGES_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        read_unlinked_pages(db, coordinator)
-    };
+    let entries = read_unlinked_pages(db, coordinator).unwrap_or_default();
     if entries.is_empty() {
         return Vec::new();
     }
@@ -1062,5 +1110,390 @@ pub fn consume_forwarded_ask_echo(coordinator: &SessionKey, text: &str) -> bool 
         true
     } else {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coordinators::left_over_points::{
+        keep_left_over_points, untold_left_over_points, LeftOverPoint,
+    };
+    use crate::paths::get_gxserver_paths;
+    use crate::storage::{
+        open_gxserver_database, open_gxserver_database_with_busy_timeout, run_gxserver_migrations,
+    };
+    use std::sync::{Arc, Barrier};
+
+    fn make_file_db() -> (tempfile::TempDir, crate::paths::GxserverPaths) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+        crate::storage::initialize_gxserver_storage(&paths).expect("init file db storage");
+        (temp, paths)
+    }
+
+    fn pending_page(id: &str, title: &str) -> PendingPageLink {
+        PendingPageLink {
+            id: id.to_string(),
+            title: title.to_string(),
+            thread_title: "Worker".to_string(),
+            bucket: "Finished".to_string(),
+            url: format!("http://127.0.0.1:4311/visual/{id}"),
+            source: None,
+            requested: false,
+            recorded_at: now_iso(),
+        }
+    }
+
+    #[test]
+    fn concurrent_digest_record_and_forget_do_not_abba_with_handoff_transfer() {
+        let (_temp, paths) = make_file_db();
+        let src: SessionKey = ("P1".to_string(), "Gsrc".to_string());
+        let dst: SessionKey = ("P1".to_string(), "Gdst".to_string());
+        let bystander: SessionKey = ("P1".to_string(), "Gbystander".to_string());
+
+        let rounds = 8usize;
+        let busy_timeout = Duration::from_millis(250);
+        let simulated_handoff_work = Duration::from_millis(15);
+
+        let setup_db = open_gxserver_database(&paths).expect("setup db");
+        for round in 0..rounds {
+            record_coordinator_digest(&setup_db, &bystander, &format!("forget-me-{round}"));
+        }
+        drop(setup_db);
+
+        let started = Instant::now();
+        let mut max_round = Duration::ZERO;
+
+        for round in 0..rounds {
+            let setup = open_gxserver_database(&paths).expect("round setup db");
+            record_coordinator_digest(&setup, &src, &format!("handoff-line-{round}"));
+            drop(setup);
+
+            let tx_started = Arc::new(Barrier::new(2));
+            let tx_started_bg = tx_started.clone();
+            let paths_bg = paths.clone();
+            let bystander_bg = bystander.clone();
+            let record_line = format!("concurrent-record-{round}");
+            let forget_line = format!("forget-me-{round}");
+
+            let round_start = Instant::now();
+            let writer = std::thread::spawn(move || {
+                let db = open_gxserver_database_with_busy_timeout(&paths_bg, busy_timeout)
+                    .expect("writer db");
+                tx_started_bg.wait();
+                if round % 2 == 0 {
+                    record_coordinator_digest(&db, &bystander_bg, &record_line);
+                } else {
+                    forget_coordinator_digest(&db, &bystander_bg, &[forget_line]);
+                }
+            });
+
+            let handoff_db =
+                open_gxserver_database_with_busy_timeout(&paths, busy_timeout).expect("handoff db");
+            let tx = rusqlite::Transaction::new_unchecked(
+                &handoff_db,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .expect("begin immediate for handoff");
+            tx_started.wait();
+            // Simulate handoff work inside BEGIN IMMEDIATE before digest transfer so the
+            // concurrent writer reaches its digest operation while this transaction holds
+            // SQLite's write lock.
+            std::thread::sleep(simulated_handoff_work);
+            let (moved_lines, _) = transfer_coordinator_digests(&tx, &src, &dst, false);
+            assert_eq!(moved_lines, 1, "round {round} should move seeded line");
+            tx.commit().expect("commit handoff");
+            writer.join().expect("writer thread");
+
+            let elapsed = round_start.elapsed();
+            if elapsed > max_round {
+                max_round = elapsed;
+            }
+        }
+
+        let total = started.elapsed();
+        let verify_db = open_gxserver_database(&paths).expect("verify db");
+        let dst_lines = untold_coordinator_digest(&verify_db, &dst);
+        let src_lines = untold_coordinator_digest(&verify_db, &src);
+        let bystander_lines = untold_coordinator_digest(&verify_db, &bystander);
+
+        let recorded_present = (0..rounds)
+            .filter(|r| r % 2 == 0)
+            .filter(|r| bystander_lines.contains(&format!("concurrent-record-{r}")))
+            .count();
+        let forgotten_absent = (0..rounds)
+            .filter(|r| r % 2 == 1)
+            .filter(|r| !bystander_lines.contains(&format!("forget-me-{r}")))
+            .count();
+
+        eprintln!(
+            "[digest-lock-bench] rounds={rounds} total_ms={} max_round_ms={} dst_lines={} recorded_present={}/{} forgotten_absent={}/{}",
+            total.as_millis(),
+            max_round.as_millis(),
+            dst_lines.len(),
+            recorded_present,
+            rounds / 2,
+            forgotten_absent,
+            rounds / 2,
+        );
+
+        assert!(src_lines.is_empty(), "source digest should be drained");
+        assert_eq!(
+            dst_lines.len(),
+            rounds,
+            "all handoff lines must land on dest"
+        );
+        assert_eq!(
+            recorded_present,
+            rounds / 2,
+            "zero concurrent record_coordinator_digest writes may be lost to SQLITE_BUSY"
+        );
+        assert_eq!(
+            forgotten_absent,
+            rounds / 2,
+            "zero concurrent forget_coordinator_digest writes may be lost to SQLITE_BUSY"
+        );
+        assert!(
+            max_round < busy_timeout,
+            "max round latency ({max_round:?}) must stay well below busy_timeout ({busy_timeout:?}) — ABBA stall detected"
+        );
+    }
+
+    #[test]
+    fn concurrent_unlinked_pages_do_not_abba_with_handoff_transfer() {
+        let (_temp, paths) = make_file_db();
+        let src: SessionKey = ("P1".to_string(), "GsrcV1".to_string());
+        let dst: SessionKey = ("P1".to_string(), "GdstV1".to_string());
+        let bystander: SessionKey = ("P1".to_string(), "GbystanderV1".to_string());
+
+        let rounds = 6usize;
+        let busy_timeout = Duration::from_millis(250);
+        let simulated_handoff_work = Duration::from_millis(15);
+
+        let setup_db = open_gxserver_database(&paths).expect("setup db");
+        for round in 0..rounds {
+            record_unlinked_coordinator_page(
+                &setup_db,
+                &bystander,
+                pending_page(&format!("drop-{round}"), "Drop me"),
+            );
+        }
+        drop(setup_db);
+
+        let started = Instant::now();
+        let mut max_round = Duration::ZERO;
+
+        for round in 0..rounds {
+            let setup = open_gxserver_database(&paths).expect("round setup db");
+            record_unlinked_coordinator_page(
+                &setup,
+                &src,
+                pending_page(&format!("move-{round}"), "Move me"),
+            );
+            drop(setup);
+
+            let tx_started = Arc::new(Barrier::new(2));
+            let tx_started_bg = tx_started.clone();
+            let paths_bg = paths.clone();
+            let bystander_bg = bystander.clone();
+
+            let round_start = Instant::now();
+            let writer = std::thread::spawn(move || {
+                let db = open_gxserver_database_with_busy_timeout(&paths_bg, busy_timeout)
+                    .expect("writer db");
+                tx_started_bg.wait();
+                if round % 2 == 0 {
+                    record_unlinked_coordinator_page(
+                        &db,
+                        &bystander_bg,
+                        pending_page(&format!("add-{round}"), "Added"),
+                    );
+                } else {
+                    forget_unlinked_coordinator_pages(
+                        &db,
+                        &bystander_bg,
+                        &[format!("drop-{round}")],
+                    );
+                }
+            });
+
+            let handoff_db =
+                open_gxserver_database_with_busy_timeout(&paths, busy_timeout).expect("handoff db");
+            let tx = rusqlite::Transaction::new_unchecked(
+                &handoff_db,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .expect("begin immediate for handoff");
+            tx_started.wait();
+            std::thread::sleep(simulated_handoff_work);
+            let (_, moved_pages) = transfer_coordinator_digests(&tx, &src, &dst, false);
+            assert_eq!(moved_pages, 1, "round {round} should move seeded page");
+            tx.commit().expect("commit handoff");
+            writer.join().expect("writer thread");
+
+            let elapsed = round_start.elapsed();
+            if elapsed > max_round {
+                max_round = elapsed;
+            }
+        }
+
+        let total = started.elapsed();
+        let verify_db = open_gxserver_database(&paths).expect("verify db");
+        let dst_pages = read_unlinked_pages(&verify_db, &dst).expect("dst pages");
+        let bystander_pages = read_unlinked_pages(&verify_db, &bystander).expect("bystander pages");
+
+        let added_present = (0..rounds)
+            .filter(|r| r % 2 == 0)
+            .filter(|r| bystander_pages.iter().any(|p| p.id == format!("add-{r}")))
+            .count();
+        let dropped_absent = (0..rounds)
+            .filter(|r| r % 2 == 1)
+            .filter(|r| !bystander_pages.iter().any(|p| p.id == format!("drop-{r}")))
+            .count();
+
+        eprintln!(
+            "[unlinked-pages-lock-bench] rounds={rounds} total_ms={} max_round_ms={} dst_pages={} added_present={}/{} dropped_absent={}/{}",
+            total.as_millis(),
+            max_round.as_millis(),
+            dst_pages.len(),
+            added_present,
+            rounds / 2,
+            dropped_absent,
+            rounds / 2,
+        );
+
+        assert_eq!(dst_pages.len(), rounds);
+        assert_eq!(added_present, rounds / 2);
+        assert_eq!(dropped_absent, rounds / 2);
+        assert!(
+            max_round < busy_timeout,
+            "max round latency ({max_round:?}) must stay well below busy_timeout ({busy_timeout:?}) — ABBA stall detected"
+        );
+    }
+
+    #[test]
+    fn handoff_transfer_rollback_leaves_digest_points_and_pages_unchanged() {
+        let mut db = Connection::open_in_memory().expect("in-memory db");
+        run_gxserver_migrations(&mut db).expect("migrations");
+        let src: SessionKey = ("P1".to_string(), "Gsrc".to_string());
+        let dst: SessionKey = ("P1".to_string(), "Gdst".to_string());
+
+        record_coordinator_digest(&db, &src, "src-only-1");
+        record_coordinator_digest(&db, &src, "src-only-2");
+        record_coordinator_digest(&db, &dst, "dst-existing");
+        record_unlinked_coordinator_page(&db, &src, pending_page("p-src", "Source Page"));
+        record_unlinked_coordinator_page(&db, &dst, pending_page("p-dst", "Dest Page"));
+        let point = LeftOverPoint {
+            worker: "Worker".to_string(),
+            text: "Unasked follow-up".to_string(),
+            for_coordinator: false,
+            at: now_iso(),
+        };
+        assert!(keep_left_over_points(&db, &src, &[point.clone()]).expect("keep points"));
+
+        {
+            let tx =
+                rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
+                    .expect("begin immediate");
+            let (moved_lines, moved_pages) = transfer_coordinator_digests(&tx, &src, &dst, false);
+            assert_eq!(moved_lines, 2);
+            assert_eq!(moved_pages, 1);
+            assert!(untold_coordinator_digest(&tx, &src).is_empty());
+            assert_eq!(untold_coordinator_digest(&tx, &dst).len(), 3);
+            // Drop `tx` without committing to simulate a rolled-back handoff.
+        }
+
+        assert_eq!(
+            untold_coordinator_digest(&db, &src),
+            vec!["src-only-1".to_string(), "src-only-2".to_string()],
+            "rollback must restore source digest lines"
+        );
+        assert_eq!(
+            untold_coordinator_digest(&db, &dst),
+            vec!["dst-existing".to_string()],
+            "rollback must leave dest digest lines untouched"
+        );
+        let src_pages = read_unlinked_pages(&db, &src).expect("src pages");
+        let dst_pages = read_unlinked_pages(&db, &dst).expect("dst pages");
+        assert_eq!(src_pages.len(), 1);
+        assert_eq!(src_pages[0].id, "p-src");
+        assert_eq!(dst_pages.len(), 1);
+        assert_eq!(dst_pages[0].id, "p-dst");
+        let (src_points, _) = untold_left_over_points(&db, &src).expect("source points restored");
+        assert_eq!(src_points, vec![point]);
+        assert!(
+            untold_left_over_points(&db, &dst).is_none(),
+            "dest must not keep rolled-back left-over points"
+        );
+    }
+
+    #[test]
+    fn concurrent_digest_records_preserve_every_line_without_lost_updates() {
+        let (_temp, paths) = make_file_db();
+        let coord: SessionKey = ("P1".to_string(), "Gcoord".to_string());
+        let threads = 4usize;
+        let per_thread = 8usize;
+        let barrier = Arc::new(Barrier::new(threads));
+
+        let mut handles = Vec::new();
+        for t in 0..threads {
+            let paths = paths.clone();
+            let coord = coord.clone();
+            let barrier = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                let db = open_gxserver_database(&paths).expect("thread db");
+                barrier.wait();
+                for i in 0..per_thread {
+                    record_coordinator_digest(&db, &coord, &format!("t{t}-line-{i}"));
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("join writer");
+        }
+
+        let db = open_gxserver_database(&paths).expect("verify db");
+        let lines = untold_coordinator_digest(&db, &coord);
+        assert_eq!(
+            lines.len(),
+            threads * per_thread,
+            "every concurrent digest line must be preserved: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn dry_run_transfer_does_not_mutate_or_block_on_active_writer() {
+        let (_temp, paths) = make_file_db();
+        let src: SessionKey = ("P1".to_string(), "Gsrc".to_string());
+        let dst: SessionKey = ("P1".to_string(), "Gdst".to_string());
+
+        let setup_db = open_gxserver_database(&paths).expect("setup db");
+        record_coordinator_digest(&setup_db, &src, "preview-line");
+        record_unlinked_coordinator_page(&setup_db, &src, pending_page("preview-page", "Preview"));
+        drop(setup_db);
+
+        let writer_db = open_gxserver_database(&paths).expect("writer db");
+        let _tx = rusqlite::Transaction::new_unchecked(
+            &writer_db,
+            rusqlite::TransactionBehavior::Immediate,
+        )
+        .expect("hold write tx");
+
+        let reader_db =
+            open_gxserver_database_with_busy_timeout(&paths, Duration::from_millis(100))
+                .expect("reader db");
+        let started = Instant::now();
+        let (lines, pages) = transfer_coordinator_digests(&reader_db, &src, &dst, true);
+        assert_eq!((lines, pages), (1, 1));
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "dry-run transfer must remain read-only and never wait on a writer"
+        );
+        assert_eq!(
+            untold_coordinator_digest(&reader_db, &src),
+            vec!["preview-line".to_string()]
+        );
+        assert!(untold_coordinator_digest(&reader_db, &dst).is_empty());
     }
 }

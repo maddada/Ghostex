@@ -1344,3 +1344,119 @@ async fn failed_repoint_page_session_compensates_db_and_never_strands_page() {
         "retry must move linked section onto dest"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn handoff_transfer_does_not_abba_with_concurrent_digest_writes() {
+    let fixture = HandoffFixture::new();
+    fixture.seed_source_work();
+    let source_key = (fixture.project.clone(), fixture.source.clone());
+    let bystander_key = (fixture.project.clone(), fixture.bystander.clone());
+
+    let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+    crate::coordinators::record_coordinator_digest(&db, &source_key, "source-handoff-digest-1");
+    crate::coordinators::record_coordinator_digest(&db, &source_key, "source-handoff-digest-2");
+    crate::coordinators::record_coordinator_digest(&db, &bystander_key, "bystander-drop-0");
+    crate::coordinators::record_coordinator_digest(&db, &bystander_key, "bystander-drop-1");
+    drop(db);
+
+    let (status, prepared) = fixture
+        .call_handoff(
+            &fixture.state.auth_token,
+            json!({
+                "op": "prepare",
+                "fromProjectId": fixture.project,
+                "fromSessionId": fixture.source,
+                "title": "Digest Lock Order Target",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "prepare failed: {prepared}");
+    let handoff_id = prepared["result"]["handoffId"]
+        .as_str()
+        .expect("handoffId")
+        .to_string();
+    let target_session_id = prepared["result"]["target"]["sessionId"]
+        .as_str()
+        .expect("target sessionId")
+        .to_string();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = stop.clone();
+    let paths_bg = fixture.state.paths.clone();
+    let bystander_bg = bystander_key.clone();
+
+    // Continuously hammer digest record/forget on a separate connection with a short busy_timeout
+    // while `/api/roleHandoff` `transfer` runs inside `presentation_write` (`BEGIN IMMEDIATE`).
+    let digest_storm = tokio::task::spawn_blocking(move || {
+        let db = crate::storage::open_gxserver_database_with_busy_timeout(
+            &paths_bg,
+            Duration::from_millis(250),
+        )
+        .expect("storm db");
+        let mut recorded = Vec::new();
+        let mut max_op = Duration::ZERO;
+        let mut i = 0usize;
+        while !stop_bg.load(Ordering::Acquire) || i < 6 {
+            let op_start = std::time::Instant::now();
+            let line = format!("storm-digest-{i}");
+            crate::coordinators::record_coordinator_digest(&db, &bystander_bg, &line);
+            recorded.push(line);
+            if i < 2 {
+                crate::coordinators::forget_coordinator_digest(
+                    &db,
+                    &bystander_bg,
+                    &[format!("bystander-drop-{i}")],
+                );
+            }
+            let elapsed = op_start.elapsed();
+            if elapsed > max_op {
+                max_op = elapsed;
+            }
+            i += 1;
+            if i >= 24 {
+                break;
+            }
+        }
+        (recorded, max_op)
+    });
+
+    let (status, transferred) = fixture
+        .call_handoff(
+            &fixture.state.auth_token,
+            json!({
+                "op": "transfer",
+                "handoffId": handoff_id,
+            }),
+        )
+        .await;
+    stop.store(true, Ordering::Release);
+    let (recorded, max_op) = digest_storm.await.expect("digest storm join");
+
+    assert_eq!(status, StatusCode::OK, "transfer failed: {transferred}");
+    assert_eq!(transferred["result"]["state"], "transferred");
+    assert!(
+        max_op < Duration::from_millis(250),
+        "concurrent digest write stalled into busy_timeout ({max_op:?})"
+    );
+
+    let verify_db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("verify");
+    let dest_key = (fixture.project.clone(), target_session_id);
+    assert!(
+        crate::coordinators::untold_coordinator_digest(&verify_db, &source_key).is_empty(),
+        "source digest lines must be drained after transfer"
+    );
+    let dest_lines = crate::coordinators::untold_coordinator_digest(&verify_db, &dest_key);
+    assert!(dest_lines.contains(&"source-handoff-digest-1".to_string()));
+    assert!(dest_lines.contains(&"source-handoff-digest-2".to_string()));
+
+    let bystander_lines =
+        crate::coordinators::untold_coordinator_digest(&verify_db, &bystander_key);
+    assert!(!bystander_lines.contains(&"bystander-drop-0".to_string()));
+    assert!(!bystander_lines.contains(&"bystander-drop-1".to_string()));
+    for line in &recorded {
+        assert!(
+            bystander_lines.contains(line),
+            "concurrent digest line `{line}` was lost during handoff transfer"
+        );
+    }
+}
