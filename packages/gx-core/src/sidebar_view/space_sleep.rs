@@ -108,6 +108,7 @@ fn row_is_inactive(row: &super::view::SessionRow) -> bool {
         && row.activity != "attention"
         && !row.has_question()
         && !row.awaiting_approval
+        && !row.wait_snoozed
         && !row.has_background_work
 }
 

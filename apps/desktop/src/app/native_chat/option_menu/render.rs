@@ -666,8 +666,8 @@ impl Render for ChatOptionMenuPanel {
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
         let letters = self.letters();
-        // A menu with an arrow or a tick keeps their column in every row, so its keys line up.
-        let right_marks = self.rows.iter().any(super::geometry::has_right_mark);
+        // A menu with an arrow keeps its column in every row, so its keys line up.
+        let arrows = self.rows.iter().any(super::geometry::has_arrow);
         for (index, row) in self.rows.iter().enumerate() {
             if row["snoozePicker"].is_object() {
                 body = body.children(self.snooze_picker.clone());
@@ -1027,7 +1027,19 @@ impl Render for ChatOptionMenuPanel {
                         .child(value.to_owned()),
                 );
             }
-            if let Some(key) = menu_row_key(letter, super::geometry::row_hotkey(row)) {
+            let key = menu_row_key(letter, super::geometry::row_hotkey(row));
+            // In a menu without arrows the key ends the row, after the row's tick.
+            let tick_before_key = key.is_some() && !arrows && row["checked"] == true;
+            if tick_before_key && row["toggle"] != true {
+                item = item.child(
+                    svg()
+                        .path("titlebar/check.svg")
+                        .flex_shrink_0()
+                        .size(px(m.icon * scale))
+                        .text_color(foreground),
+                );
+            }
+            if let Some(key) = key {
                 item = item.child(menu_key_cell(key, foreground.into(), scale));
             }
             if row["toggle"] == true {
@@ -1055,7 +1067,7 @@ impl Render for ChatOptionMenuPanel {
                     )
                     .flex_shrink_0(),
                 );
-            } else if right_marks {
+            } else if arrows || row["checked"] == true && !tick_before_key {
                 item = item.child(div().flex_shrink_0().size(px(m.icon * scale)).when(
                     children || row["checked"] == true,
                     |item| {

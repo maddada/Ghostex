@@ -3,6 +3,7 @@
 //! (native_sidebar/actions.rs).
 
 use ghostex_gx_chat_core::extras::inbox_hints::PINGS_READ;
+use ghostex_gx_chat_core::extras::inbox_snooze_all;
 use ghostex_gx_chat_core::extras::page_menu::{self, PageAction};
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
 use gpui::prelude::FluentBuilder as _;
@@ -17,7 +18,7 @@ use super::parts::{icon_button, small_button};
 use super::rows::text;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{
-    InboxItemRef, InboxSweep, InboxWrite, can_read_pings, can_sweep, offered,
+    InboxItemRef, InboxSweep, InboxWrite, SnoozeSection, can_read_pings, can_sweep, offered,
 };
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
@@ -388,6 +389,37 @@ fn run_command(op: &str, key: &str, words: &str, command: &Value) -> Value {
     })
 }
 
+/// Snooze all's lengths for `section`, under what they apply to; empty with nothing to snooze.
+fn snooze_all_choices(list: &InboxList, section: &SnoozeSection) -> Vec<Value> {
+    let count = section.count(list);
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut command = json!({ "type": "inboxMenu", "op": "snoozeAll" });
+    if let SnoozeSection::Project(machine, project_id) = section {
+        command["machineId"] = json!(machine.remote_id());
+        command["projectId"] = json!(project_id);
+    }
+    let heading = json!({ "label": inbox_snooze_all::heading(count, "items"), "heading": true });
+    let rows = ghostex_gx_protocol::snooze::menu_rows(&command);
+    std::iter::once(heading)
+        .chain(rows.as_array().cloned().unwrap_or_default())
+        .collect()
+}
+
+/// Snooze all as a row of a ⋯, as in the chat's Inbox.
+fn snooze_all_row(choices: &[Value]) -> Option<Value> {
+    (!choices.is_empty())
+        .then(|| json!({ "label": inbox_snooze_all::LABEL, "icon": "moon", "children": choices }))
+}
+
+/// The ⋯ of Urgent.
+pub(super) fn urgent_menu(list: &InboxList) -> Vec<Value> {
+    snooze_all_row(&snooze_all_choices(list, &SnoozeSection::Urgent))
+        .into_iter()
+        .collect()
+}
+
 /// What goes for all rows of `projects` at once; `of` says which projects they are.
 fn sweep_rows<'a>(
     projects: impl Iterator<Item = &'a InboxProject> + Clone,
@@ -435,14 +467,16 @@ pub(super) fn all_menu(list: &InboxList) -> Vec<Value> {
     sweep_rows(shown.iter().copied(), json!({ "all": true }))
 }
 
-pub(super) fn project_menu(project: &InboxProject) -> Vec<Value> {
-    let mut rows = sweep_rows(
+pub(super) fn project_menu(list: &InboxList, project: &InboxProject) -> Vec<Value> {
+    let sweeps = sweep_rows(
         std::iter::once(project),
         json!({
             "machineId": project.machine.remote_id(),
             "projectId": project.project_id,
         }),
     );
+    let snooze = snooze_all_row(&snooze_all_choices(list, &section_of(project)));
+    let mut rows: Vec<Value> = snooze.into_iter().chain(sweeps).collect();
     let mute = json!({
         "label": "Mute project",
         "icon": "volume-off",
@@ -458,6 +492,11 @@ pub(super) fn project_menu(project: &InboxProject) -> Vec<Value> {
     }
     rows.push(mute);
     rows
+}
+
+/// What stands under a project's own heading.
+pub(super) fn section_of(project: &InboxProject) -> SnoozeSection {
+    SnoozeSection::Project(project.machine.clone(), project.project_id.clone())
 }
 
 /// The projects the Inbox can show, ticked when it does; the muted ones say so.
@@ -549,6 +588,33 @@ impl InboxPage {
             record,
         )
         .into_any_element()
+    }
+
+    /// Snooze all on a heading, folded or not: a clock that opens the lengths. `None` with nothing to
+    /// snooze (CDXC:Coordinators 2026-12-27 in gx-chat-core extras/inbox_snooze_all.rs).
+    pub(super) fn snooze_all_button(
+        &self,
+        id: gpui::SharedString,
+        section: &SnoozeSection,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let items = snooze_all_choices(&self.list(cx), section);
+        if items.is_empty() {
+            return None;
+        }
+        let owner = MenuOwner::default();
+        let record = record_menu_owner(&owner);
+        let button = icon_button(id.clone(), "titlebar/clock.svg", inbox_snooze_all::LABEL, p)
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let Some(bounds) = owner.get() else { return };
+                    let press = press_position(event);
+                    this.show_menu(id.to_string(), items.clone(), bounds, press, window, cx);
+                }),
+            );
+        Some(gpui_component::ElementExt::on_prepaint(button, record).into_any_element())
     }
 
     /// A small button that opens `items` under it.
@@ -683,6 +749,14 @@ impl GhostexGpuiApp {
                 } else if let Some(sweep) = InboxSweep::named(text(command, "sweep")) {
                     self.gx_store_sweep_inbox(sweep, project, cx);
                 }
+            }
+            "snoozeAll" => {
+                let section = if project_id.is_empty() {
+                    SnoozeSection::Urgent
+                } else {
+                    SnoozeSection::Project(machine, project_id)
+                };
+                self.gx_store_snooze_inbox(section, command, cx);
             }
             "mute" => self.gx_store_choose_inbox_project(
                 machine,

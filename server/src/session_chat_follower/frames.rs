@@ -268,6 +268,11 @@ pub(super) fn emit_state_frame(
                 &config.session_id,
                 true,
             );
+            crate::session_snoozed_waits::insert_snoozed_waits(
+                &mut frame,
+                &config.project_id,
+                &config.session_id,
+            );
             crate::owner_asks::insert_owner_asks(
                 &mut frame,
                 &config.project_id,
@@ -411,6 +416,11 @@ pub(super) fn emit_snapshot_frame(
                 &config.project_id,
                 &config.session_id,
                 true,
+            );
+            crate::session_snoozed_waits::insert_snoozed_waits(
+                &mut frame,
+                &config.project_id,
+                &config.session_id,
             );
             crate::owner_asks::insert_owner_asks(
                 &mut frame,
