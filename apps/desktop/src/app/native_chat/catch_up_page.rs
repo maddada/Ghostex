@@ -545,6 +545,20 @@ impl NativeChatView {
         (self.board.catch_up_page.surface.as_ref()).is_some_and(|page| page.read(cx).has_keyboard())
     }
 
+    /// Escape the page left alone closes Catch up. From a text field of the page it only gives
+    /// Catch up the keys, as in the Inbox's Reply box, so the next one closes it.
+    fn catch_up_page_escaped(&mut self, in_field: bool, cx: &mut Context<Self>) {
+        if self.board.catch_up_page.surface.is_none() || !self.inbox_catch_up().is_object() {
+            return;
+        }
+        if in_field {
+            self.ask_catch_up_keys_back(cx);
+        } else {
+            let close = self.inbox_catch_up()["close"].clone();
+            self.invoke(close, cx);
+        }
+    }
+
     /// Whether the find bar or the "Ask for changes" box over the page is being typed in.
     pub(super) fn catch_up_page_writes(&self, window: &Window, cx: &gpui::App) -> bool {
         let page = &self.board.catch_up_page;
@@ -614,8 +628,8 @@ impl NativeChatView {
     }
 }
 
-/// Ctrl+F in the page (Windows and Linux) and Chromium's counts, which reach the page's chat on
-/// the next turn of the loop: both are called from inside CEF's message pump.
+/// Ctrl+F in the page (Windows and Linux), Escape and Chromium's counts, which reach the page's chat on
+/// the next turn of the loop: all are called from inside CEF's message pump.
 fn catch_up_find_callbacks(cx: &mut Context<NativeChatView>) -> crate::cef::BrowserFindCallbacks {
     let requested = {
         let chat = cx.weak_entity();
@@ -656,5 +670,25 @@ fn catch_up_find_callbacks(cx: &mut Context<NativeChatView>) -> crate::cef::Brow
                 .detach();
         })
     };
-    crate::cef::BrowserFindCallbacks { requested, result }
+    let escaped = {
+        let chat = cx.weak_entity();
+        let async_cx = cx.to_async();
+        let foreground = cx.foreground_executor().clone();
+        Rc::new(move |in_field: bool| {
+            let chat = chat.clone();
+            let mut async_cx = async_cx.clone();
+            foreground
+                .spawn(async move {
+                    let _ = chat.update(&mut async_cx, |chat, cx| {
+                        chat.catch_up_page_escaped(in_field, cx);
+                    });
+                })
+                .detach();
+        })
+    };
+    crate::cef::BrowserFindCallbacks {
+        requested,
+        result,
+        escaped,
+    }
 }
