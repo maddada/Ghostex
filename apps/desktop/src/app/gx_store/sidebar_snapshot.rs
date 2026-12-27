@@ -140,6 +140,21 @@ struct MenuKey {
     context: u64,
 }
 
+/// Retired snapshot cache entries (`CachedRow` / `CachedGroupMenus` holding `Arc<GroupCore>` and
+/// menu JSON) drained by the host and dropped on a background thread when the menu key rotates.
+#[derive(Default)]
+pub(super) struct RetiredSnapshotCache {
+    rows: Vec<HashMap<String, CachedRow>>,
+    groups: Vec<HashMap<String, CachedGroupMenus>>,
+    collections: Vec<HashMap<String, CachedCollectionMenu>>,
+    more_menus: Vec<CachedMoreMenu>,
+}
+
+const _: fn() = || {
+    fn assert_send_static<T: Send + 'static>() {}
+    assert_send_static::<RetiredSnapshotCache>();
+};
+
 /// Keeps the built rows and menus between publishes.
 #[derive(Default)]
 pub(super) struct SnapshotCache {
@@ -152,6 +167,15 @@ pub(super) struct SnapshotCache {
     key: Option<MenuKey>,
     /// Where the newest install's time went, and how much of it the caches saved.
     pub(super) phases: InstallPhases,
+    /// Cleared caches waiting to be dropped off the UI main thread.
+    retired: Option<RetiredSnapshotCache>,
+}
+
+impl SnapshotCache {
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(super) fn take_retired(&mut self) -> Option<RetiredSnapshotCache> {
+        self.retired.take()
+    }
 }
 
 /// Per-phase microseconds and cache hits of one install, so a rise in `installUs` says which part
@@ -295,10 +319,29 @@ pub(super) fn snapshot_groups_from_view(
             host: input.host.clone(),
             context,
         });
-        cache.rows.clear();
-        cache.groups.clear();
-        cache.collections.clear();
-        cache.more_menu = None;
+        let old_rows = std::mem::take(&mut cache.rows);
+        let old_groups = std::mem::take(&mut cache.groups);
+        let old_collections = std::mem::take(&mut cache.collections);
+        let old_more = cache.more_menu.take();
+        if !old_rows.is_empty()
+            || !old_groups.is_empty()
+            || !old_collections.is_empty()
+            || old_more.is_some()
+        {
+            let retired = cache.retired.get_or_insert_with(Default::default);
+            if !old_rows.is_empty() {
+                retired.rows.push(old_rows);
+            }
+            if !old_groups.is_empty() {
+                retired.groups.push(old_groups);
+            }
+            if !old_collections.is_empty() {
+                retired.collections.push(old_collections);
+            }
+            if let Some(more) = old_more {
+                retired.more_menus.push(more);
+            }
+        }
     }
     cache.phases.key_us = started.elapsed().as_micros() as u64;
     let phase = web_time::Instant::now();
@@ -692,11 +735,11 @@ fn project_context(group: &GroupView) -> Option<Value> {
     let context = group.core.project_context.as_ref()?;
     let mut object = Map::new();
     object.insert("path".to_string(), Value::String(context.path.clone()));
-    insert_optional(&mut object, "iconDataUrl", context.icon_data_url.clone());
+    insert_optional(&mut object, "iconDataUrl", context.icon_data_url.as_deref());
     insert_optional(
         &mut object,
         "discoveredIconDataUrl",
-        context.discovered_icon_data_url.clone(),
+        context.discovered_icon_data_url.as_deref(),
     );
     if let Some(tile) = &context.icon_tile {
         object.insert("iconTile".to_string(), tile.to_icon());
