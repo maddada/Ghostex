@@ -472,11 +472,11 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "islands" | "islandsEnabled" => &[
             "ghostex flow",
             "flow",
+            "islands",
             "infinite canvas",
             "canvas",
             "strips",
             "swipe",
-            "islands",
             "side by side",
             "classic",
             "extension",
@@ -676,7 +676,6 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "zcode",
         ],
         "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
-        // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
         crate::pages::FLOW_BACK_FORWARD => &[
             "navigation",
             "history",
@@ -685,6 +684,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "go back",
             "go forward",
         ],
+        // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
         crate::swipe_keys::FLOW_KEY => &[
             "alt swipe",
             "option swipe",
@@ -712,6 +712,23 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "modifier keys",
             "trackpad gesture",
             "scroll wheel",
+        ],
+        "remoteScreenKeys" => &[
+            "remote screen",
+            "command key",
+            "windows key",
+            "super key",
+            "option key",
+            "modifier keys",
+            "map keys",
+            "swap ctrl and cmd",
+        ],
+        "remoteScreenShareClipboard" => &[
+            "remote screen",
+            "copy",
+            "paste",
+            "shared clipboard",
+            "universal clipboard",
         ],
         "remoteScreenReverseMouseScroll" => &[
             "remote screen",
@@ -749,6 +766,11 @@ pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
             "always listening",
             "hands free",
             "voice command",
+            "pill",
+            "screen edge",
+            "microphone icon",
+            "hide",
+            "close",
         ],
         _ => &[],
     }

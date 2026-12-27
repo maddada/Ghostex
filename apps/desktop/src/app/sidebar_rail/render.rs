@@ -70,8 +70,29 @@ pub(super) fn rail_button_artwork(face: &RailButtonFace, color: Hsla) -> AnyElem
     }
 }
 
+/// Whether a lit `key` has something open to get back to, so it stays in sight when it is tucked
+/// away. Hey Ghostex listens all the time, and its pill shows that already.
+fn has_page(key: &str) -> bool {
+    key != "heyGhostex"
+}
+
 /// The face of rail item `key`.
 fn rail_item_face(key: &'static str) -> RailButtonFace {
+    #[cfg(not(ghostex_web))]
+    if key == crate::app::hey_ghostex::rail::RAIL_KEY {
+        use crate::app::hey_ghostex::rail::{Now, now};
+        let now = now();
+        return RailButtonFace {
+            label: now.label().to_string(),
+            icon: gpui::SharedString::new_static(if now == Now::Listens {
+                "titlebar/microphone.svg"
+            } else {
+                "titlebar/microphone-off.svg"
+            }),
+            icon_size: RAIL_ICON,
+            image: None,
+        };
+    }
     RailButtonFace {
         label: rail_item(key).map_or(key, |item| item.label).to_string(),
         icon: gpui::SharedString::new_static(rail_item_icon(key)),
@@ -311,7 +332,7 @@ impl GhostexGpuiApp {
             };
             // One of Classic and Flow is always on, so a tucked away one stays behind the arrow (the
             // new user's Flow: CDXC:Sidebar 2026-12-27 in packages/settings-catalog/src/new_rail.rs).
-            let shows_itself = showing && !is_rail_window_item(key);
+            let shows_itself = showing && has_page(key) && !is_rail_window_item(key);
             let place = RailPlace::of(in_view, shows_itself && !draw_tucked);
             entries.push(RailEntry {
                 button: if place != RailPlace::Tucked || draw_tucked {
@@ -508,10 +529,13 @@ impl GhostexGpuiApp {
         let temporary: Vec<_> = RAIL_ITEMS
             .iter()
             .filter(|item| {
-                !layout.contains(item.key) && !is_rail_foot_item(item.key) && {
-                    let state = self.sidebar_rail_item_state(item.key, cx);
-                    state.available && state.showing
-                }
+                !layout.contains(item.key)
+                    && !is_rail_foot_item(item.key)
+                    && has_page(item.key)
+                    && {
+                        let state = self.sidebar_rail_item_state(item.key, cx);
+                        state.available && state.showing
+                    }
             })
             .collect();
         // Classic can be one of them beside a page that is open in it.
@@ -906,7 +930,12 @@ impl GhostexGpuiApp {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
             None => name,
         };
-        let color = if look.on {
+        let color = if key == "heyGhostex" {
+            // Off or paused: the microphone is closed.
+            appearance
+                .chrome_icon
+                .opacity(if look.on { 1.0 } else { 0.6 })
+        } else if look.on {
             appearance.foreground
         } else {
             appearance.chrome_icon

@@ -11,7 +11,8 @@
 //! - `card_scene.rs`: what the card shows for where the talk is; `card.rs` draws it with the springs
 //!   that carry it from one to the next (`card_motion.rs`), `card_words.rs` the words and
 //!   `card_list.rs` the chats to pick from; `card_window.rs` is its window.
-//! - `tab.rs`: the tab at the screen's edge that shows it is listening.
+//! - `tab.rs`: the pill at the screen's edge that shows it is listening, drawn by `tab_look.rs`;
+//!   `rail.rs` turns Hey Ghostex on and off with one click.
 //! - `send.rs`: which chat (gxserver's `/api/heyGhostexPick`), the time to undo it, and the
 //!   message; `chats.rs` has every chat there is, and `back.rs` undoes, brings back and moves.
 //! - `shortcut.rs`: the key that opens the card from any app, and `typing.rs` the card to type in.
@@ -40,6 +41,7 @@ mod front_window;
 mod listening;
 mod pen;
 mod picture;
+pub(crate) mod rail;
 mod said;
 mod saved;
 mod screens;
@@ -48,6 +50,7 @@ pub(crate) mod setup;
 pub(crate) mod shortcut;
 mod state;
 mod tab;
+mod tab_look;
 mod typing;
 
 pub(crate) use state::HeyGhostex;

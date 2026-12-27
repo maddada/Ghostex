@@ -2,7 +2,7 @@
 // top bar, so the page shows no toolbar over the screen and takes its commands from there
 // instead. The window calls `window.voxlHost(command)`; the page answers through the web view's
 // message channel (WKWebView's `webkit.messageHandlers.voxlHost`, WebView2's `ipc`).
-import { cmd } from '../protocol';
+import { Bin, cmd } from '../protocol';
 import type {
 	HealthMessage,
 	Hello,
@@ -15,7 +15,7 @@ import { el } from './app';
 import type { Audio } from './audio';
 import type { Clipboard } from './clipboard';
 import type { HostFrame } from './frame';
-import type { KeyboardController } from './keyboard';
+import type { KeyboardController, KeyMap } from './keyboard';
 import type { Mic } from './mic';
 import type {
 	PointerController,
@@ -53,11 +53,29 @@ type HostCommand =
 	/** Inform the page which on-screen modifiers are armed (for soft-key interception and pointer clicks). */
 	| { t: 'armedModifiers'; keysyms: number[]; oneShot?: number[] }
 	/** Write plain text to the remote computer's clipboard and acknowledge with `clipboardResult`. */
-	| { t: 'clipboardSet'; id: string; text: string }
+	| { t: 'clipboardSet'; id: string; text: string; html?: string }
+	/** Ghostex: write a PNG (base64) to the remote computer's clipboard; answered like `clipboardSet`. */
+	| { t: 'clipboardPicture'; id: string; png: string }
+	/** Ghostex: the desktop app keeps this computer's clipboard itself, so the page only reports copies. `shared` false: the person turned sharing off there. */
+	| { t: 'clipboardHost'; on: boolean; shared?: boolean }
 	/** Read the remote computer's latest clipboard text/image state via a `clipboard` reply. */
 	| { t: 'clipboardGet'; id: string }
 	/** Configure trackpad pointer speed (0.5..2.0) and zoomed-view cursor follow. */
 	| { t: 'pointer'; speed?: number; follow?: boolean }
+	/** A shortcut of the viewer's own system that the app around the page took for this desktop. */
+	| {
+			t: 'systemKey';
+			down: boolean;
+			repeat: boolean;
+			key: string;
+			code: string;
+			meta: boolean;
+			ctrl: boolean;
+			alt: boolean;
+			shift: boolean;
+	  }
+	/** Ghostex: what the viewer's own modifier keys are on the desktop. */
+	| ({ t: 'keyMap' } & KeyMap)
 	/** Send a mouse wheel's or a trackpad's scrolling the other way around. */
 	| { t: 'scrolling'; reverseMouse: boolean; reverseTrackpad: boolean }
 	/** What the wheel events that follow come from, where the app knows (macOS). */
@@ -147,9 +165,13 @@ type HostMessage =
 	| { t: 'decoderError'; codec: string | null; message: string; displayText: string }
 	/** Host refused a clipboard paste because Clipboard is off there. */
 	| { t: 'clipRefused' }
+	/** Ghostex: what was copied on the remote computer is too large to share. */
+	| { t: 'clipTooLarge' }
 	/** Latest remote computer clipboard text/image state (pushed reactively or answering `clipboardGet`). */
-	| { t: 'clipboard'; text: string | null; hasImage?: boolean; id?: string }
-	/** Acknowledgement for a `clipboardSet` request. */
+	| { t: 'clipboard'; text: string | null; html?: string; hasImage?: boolean; id?: string }
+	/** Ghostex: an image (PNG, base64) was copied on the remote computer; only after `clipboardHost`. */
+	| { t: 'clipboardCopied'; png: string }
+	/** Acknowledgement for a `clipboardSet` or `clipboardPicture` request. */
 	| {
 			t: 'clipboardResult';
 			id: string;
@@ -206,6 +228,24 @@ declare global {
 	}
 }
 
+function toBase64(bytes: Uint8Array): string {
+	let binary = '';
+	// In parts: one call takes only so many arguments.
+	for (let at = 0; at < bytes.length; at += 0x8000)
+		binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+	return btoa(binary);
+}
+function fromBase64(text: string): Uint8Array<ArrayBuffer> | null {
+	try {
+		const binary = atob(text);
+		const bytes = new Uint8Array(binary.length);
+		for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at);
+		return bytes;
+	} catch {
+		return null;
+	}
+}
+
 /** How far from the top edge the mouse has to go before the bar may leave again. */
 const EDGE_LEAVE = 8;
 
@@ -236,6 +276,10 @@ const HOST_CAPABILITIES = [
 	'mobileHostV2',
 	'keyboardBridgeV1',
 	'clipboardBridgeV1',
+	'clipboardHostV1',
+	'clipboardFormattedV1',
+	'keyMapV1',
+	'systemKeysV1',
 	'pointerSpeedV1',
 ] as const;
 
@@ -332,6 +376,7 @@ export function createHost(app: App, deps: HostDeps) {
 			clipRefused() {
 				postBridge({ t: 'clipRefused' });
 			},
+			clipTooLarge() {},
 			health: (m: HealthMessage) => postBridge(m),
 			decoderError: postDecoderError,
 			sourceState: (m: SourceStateMessage) => postBridge(formatSourceState(m)),
@@ -352,6 +397,8 @@ export function createHost(app: App, deps: HostDeps) {
 	let lastZoomSent = 1;
 	/** The server ended this viewer's session (`closed(true)`); a new hello clears it. */
 	let sessionEnded = false;
+	/** The desktop app keeps this computer's clipboard (`clipboardHost`). */
+	let clipboardWithHost = false;
 	/** An older desktop app's "View only" button is on (`viewOnly`). */
 	let ownInputOff = false;
 	document.documentElement.classList.add('host-bar');
@@ -401,8 +448,16 @@ export function createHost(app: App, deps: HostDeps) {
 	// forward updates to the native ClipboardSheet so the user explicitly taps Copy.
 	clipboard.setHostBridge({
 		suppressBrowserWrite: Boolean(window.ReactNativeWebView),
-		onRemoteChange: (snap) =>
-			post!({ t: 'clipboard', text: snap.text, hasImage: snap.hasImage }),
+		onRemoteChange: (snap) => {
+			post!({
+				t: 'clipboard',
+				text: snap.text,
+				hasImage: snap.hasImage,
+				...(clipboardWithHost && snap.html ? { html: snap.html } : {}),
+			});
+			if (snap.image && clipboardWithHost)
+				post!({ t: 'clipboardCopied', png: toBase64(snap.image) });
+		},
 	});
 
 	keyboard.onSoftChange((open) => post!({ t: 'keyboardState', open }));
@@ -559,6 +614,18 @@ export function createHost(app: App, deps: HostDeps) {
 			case 'armedModifiers':
 				keyboard.setArmedModifiers(c.keysyms, c.oneShot);
 				break;
+			case 'clipboardHost':
+				clipboardWithHost = c.on;
+				clipboard.leaveToHost(
+					c.on || Boolean(window.ReactNativeWebView),
+					c.on && c.shared !== false
+				);
+				app.clipboardUnshared = c.shared === false;
+				app.clipboardEnabled =
+					hello?.clipboard !== false && !app.clipboardUnshared;
+				if (!app.clipboardEnabled) clipboard.reset();
+				break;
+			case 'clipboardPicture':
 			case 'clipboardSet': {
 				const id = typeof c.id === 'string' ? c.id : '';
 				if (!app.desk.w) return replyClip(id, false, 'disconnected');
@@ -567,10 +634,30 @@ export function createHost(app: App, deps: HostDeps) {
 					post!({ t: 'clipRefused' });
 					return replyClip(id, false, 'clipboardOff');
 				}
-				if (app.inputPaused) return replyClip(id, false, 'inputPaused');
+				if (app.inputPaused && !clipboardWithHost)
+					return replyClip(id, false, 'inputPaused');
+				if (c.t === 'clipboardPicture') {
+					const png = fromBase64(c.png);
+					if (!png) return replyClip(id, false, 'failed');
+					clipboard.noteLocalImage();
+					const picture = new Uint8Array(png.length + 1);
+					picture[0] = Bin.ClipImageUp;
+					picture.set(png, 1);
+					app.post({ t: 'sendCopy', d: picture.buffer }, [picture.buffer]);
+					replyClip(id, true);
+					break;
+				}
 				if (typeof c.text !== 'string') return replyClip(id, false, 'failed');
 				clipboard.noteLocal(c.text);
-				app.send(cmd.clipboard(c.text));
+				if (clipboardWithHost)
+					app.post({
+						t: 'sendCopy',
+						d:
+							typeof c.html === 'string'
+								? cmd.formattedClipboard(c.text, c.html)
+								: cmd.clipboard(c.text),
+					});
+				else app.send(cmd.clipboard(c.text));
 				replyClip(id, true);
 				break;
 			}
@@ -588,6 +675,20 @@ export function createHost(app: App, deps: HostDeps) {
 			}
 			case 'pointer':
 				pointer.setPointer(c.speed, c.follow);
+				break;
+			case 'systemKey':
+				keyboard.systemKey(c.down, {
+					key: c.key,
+					code: c.code,
+					repeat: c.repeat,
+					metaKey: c.meta,
+					ctrlKey: c.ctrl,
+					altKey: c.alt,
+					shiftKey: c.shift,
+				});
+				break;
+			case 'keyMap':
+				keyboard.setKeyMap({ meta: c.meta, control: c.control, alt: c.alt });
 				break;
 			case 'scrolling':
 				pointer.setReverseScrolling(
@@ -755,6 +856,10 @@ export function createHost(app: App, deps: HostDeps) {
 		/** Host refused a clipboard transfer because Clipboard is off there. */
 		clipRefused() {
 			post!({ t: 'clipRefused' });
+		},
+		/** Ghostex: only the app that shares its clipboard has somewhere to say so. */
+		clipTooLarge() {
+			if (clipboardWithHost && app.clipboardEnabled) post!({ t: 'clipTooLarge' });
 		},
 		/** Live connection health & stale-frame state for desktop and phone wrappers. */
 		health: (m: HealthMessage) => postBridge(m),

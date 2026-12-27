@@ -83,6 +83,7 @@ pub fn rail_turn_off_hint(key: &str, running: bool) -> &'static str {
         "allAutomations" => "Click twice to turn it off. Your automations keep running.",
         RAIL_FLOW_ITEM => "Click twice to turn it off. Your chats stay, in Classic.",
         "autopilot" => "Click twice to hide it here. Autopilot keeps running.",
+        "heyGhostex" => "Click twice to hide it here. Hey Ghostex keeps listening while it is on.",
         _ if rail_switch(key).is_some() => "Click twice to turn it off. Nothing is deleted.",
         _ => "Click twice to hide it here. Nothing is deleted.",
     }

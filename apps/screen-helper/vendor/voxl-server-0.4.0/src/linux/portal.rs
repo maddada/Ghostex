@@ -44,6 +44,8 @@ pub struct PortalSession {
     pub streams: Vec<PortalStream>,
     /// Opened with the session for the first capture; see [`PortalSession::pipewire`].
     first_pipewire: Mutex<Option<OwnedFd>>,
+    /// Ghostex: the desktop shares its clipboard with the session (GNOME).
+    clipboard: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -93,6 +95,25 @@ fn watch_closed(conn: Connection, session_handle: OwnedObjectPath) -> Result<(),
         })
         .map_err(|e| format!("spawn portal-closed: {e}"))?;
     Ok(())
+}
+
+/// Ghostex: the clipboard of the open session, where the desktop shares one.
+pub fn spawn_clipboard(
+    hub: Arc<crate::hub::Hub>,
+    mode: crate::linux::desktop::ClipboardMode,
+) -> Option<ClipboardHandle> {
+    let session = active_session().ok().filter(|s| s.clipboard)?;
+    // zbus's blocking calls run a Tokio runtime of their own, which panics inside `serve`'s.
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                super::portal_clipboard::spawn(&session.conn, &session.session_handle, hub, mode)
+            })
+            .join()
+    })
+    .unwrap_or_else(|_| Err("its thread ended".into()))
+    .map_err(|e| log::warn!("portal clipboard: {e}"))
+    .ok()
 }
 
 static ACTIVE_SESSION: Mutex<Option<Arc<PortalSession>>> = Mutex::new(None);
@@ -261,6 +282,12 @@ fn open_session(token_file: Option<&Path>) -> Result<PortalSession, String> {
         return Err(format!("ScreenCast.SelectSources failed (code {code})"));
     }
 
+    // Ghostex: the clipboard, which has to be asked for before the session starts. Not where the
+    // desktop offers it directly (clipboard.rs): KDE's portal clipboard can crash its clipboard
+    // manager (KDE bug 515465).
+    let clipboard_asked =
+        !super::clipboard::offered() && super::portal_clipboard::request(&conn, &session_handle);
+
     // 4. RemoteDesktop.Start (shows native OS consent sheet once; silent when restore_token valid)
     let req_tok = next_token("start");
     let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
@@ -283,6 +310,12 @@ fn open_session(token_file: Option<&Path>) -> Result<PortalSession, String> {
         ));
     }
     log::info!("the desktop allowed screen sharing");
+
+    let clipboard = clipboard_asked
+        && res
+            .get("clipboard_enabled")
+            .and_then(|v| bool::try_from(v.clone()).ok())
+            == Some(true);
 
     // Parse streams: Vec<(u32, HashMap<String, OwnedValue>)>
     let mut streams = Vec::new();
@@ -323,6 +356,7 @@ fn open_session(token_file: Option<&Path>) -> Result<PortalSession, String> {
         session_handle,
         streams,
         first_pipewire: Mutex::new(Some(first_pipewire)),
+        clipboard,
     })
 }
 

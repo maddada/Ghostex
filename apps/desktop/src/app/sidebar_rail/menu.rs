@@ -379,6 +379,10 @@ impl GhostexGpuiApp {
             return Value::Array(rows);
         }
         let mut rows = Vec::new();
+        #[cfg(not(ghostex_web))]
+        if key == crate::app::hey_ghostex::rail::RAIL_KEY {
+            rows = crate::app::hey_ghostex::rail::menu_rows();
+        }
         if let Some(id) = rail_link_pin_id(key) {
             rows.push(json!({
                 "label": "Edit…",
@@ -704,7 +708,7 @@ impl GhostexGpuiApp {
     /// Both are saved together: until the user chooses, what stays in view follows the pins
     /// (gx-core `rail_kept`), so a change of the pins alone could bring another icon into view.
     #[cfg(not(ghostex_web))]
-    pub(super) fn save_sidebar_rail(
+    pub(crate) fn save_sidebar_rail(
         &mut self,
         layout: &RailLayout,
         kept: &RailKept,

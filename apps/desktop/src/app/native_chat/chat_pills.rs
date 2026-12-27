@@ -158,7 +158,7 @@ const AUTOPILOT_MENU_WIDTH: f32 = 280.0;
 const STASHED_PILL: &str = "stashed";
 
 /// The Side chats pill's id (gx-chat-core extras/side_chats.rs); its menu is side_chats.rs.
-const SIDE_CHATS_PILL: &str = ghostex_gx_chat_core::extras::side_chats::SIDE_CHATS_PILL;
+pub(super) const SIDE_CHATS_PILL: &str = ghostex_gx_chat_core::extras::side_chats::SIDE_CHATS_PILL;
 
 pub(super) const CONTROL_PANEL: &str = "coordinator-panel";
 
@@ -940,6 +940,9 @@ impl NativeChatView {
         if trigger == "chat-pill-tasks" {
             // The done list comes back in its short form the next time the menu opens.
             self.invoke(json!({"type":"toggleAgentTasksCompleted","step":0}), cx);
+        }
+        if trigger == super::relayed_approval::APPROVALS_TRIGGER {
+            self.approvals_fit.forget();
         }
         if trigger == "chat-pill-threads" {
             self.invoke(json!({"type":"toggleCoordinatorThreadsMore","step":0}), cx);
