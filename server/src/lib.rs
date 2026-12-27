@@ -78,7 +78,7 @@ pub(crate) mod dsh_chat_plugin;
 pub(crate) mod empty_session_cleanup;
 pub mod events;
 pub mod extensions;
-pub(crate) mod feedback;
+pub mod feedback;
 pub(crate) mod file_links;
 pub(crate) mod file_memo;
 pub mod flow_agent;
