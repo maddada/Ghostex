@@ -117,12 +117,13 @@ fn islands_available() -> bool {
 
 impl Islands {
     /// From the window's saved layout. A window left in Islands comes back in today's window when
-    /// Islands was turned off since; the strip stays saved. One that never showed them, a new
-    /// window too, opens in them with `opens_windows` (packages/settings-catalog/src/flow.rs).
+    /// Islands was turned off since; the strip stays saved. One that was saved and never showed
+    /// them (`null`) stays in today's window. A new one opens in them with `opens_windows`
+    /// (packages/settings-catalog/src/flow.rs).
     pub(crate) fn restored(saved: Option<&Value>, opens_windows: bool) -> Self {
-        let saved = saved.cloned().unwrap_or_default();
         let available = islands_available();
-        let was_on = available && saved::was_on(&saved).unwrap_or(opens_windows);
+        let was_on = available && saved.map_or(opens_windows, saved::was_on);
+        let saved = saved.cloned().unwrap_or_default();
         let kept_out = was_on && cef::flow_pages_gave_up();
         Self {
             available,
@@ -181,9 +182,13 @@ impl GhostexGpuiApp {
         self.islands.available && !self.is_side_panel_instance()
     }
 
-    /// Islands in the window's saved layout; `null` in a window that never used it.
-    pub(crate) fn islands_saved_json(&self) -> &Value {
-        &self.islands.saved
+    /// Islands in the window's saved layout; `null` in a window that never used it. One that opened
+    /// in them and has no strip to save yet still says so.
+    pub(crate) fn islands_saved_json(&self) -> Value {
+        match &self.islands.saved {
+            Value::Null if self.islands.on => serde_json::json!({ "on": true }),
+            saved => saved.clone(),
+        }
     }
 
     pub(crate) fn set_islands_on(&mut self, on: bool, cx: &mut Context<Self>) {

@@ -384,9 +384,9 @@ fn content_to(content: Content, now: &Strip) -> Option<Value> {
     Some(saved)
 }
 
-/// Whether the window was left in Islands; `None` for one that never showed them.
-pub(super) fn was_on(saved: &Value) -> Option<bool> {
-    saved.get("on")?.as_bool()
+/// Whether the window was left in Islands.
+pub(super) fn was_on(saved: &Value) -> bool {
+    saved.get("on") == Some(&Value::Bool(true))
 }
 
 fn number(value: &Value, name: &str) -> Option<f32> {
