@@ -18,6 +18,7 @@
 //! window), apps/gpui-web/src/app/web_host/merged_pr_popup.rs (the web build's),
 //! apps/mobile/app/src/components/sessions/SessionRow.tsx (the phone's sheet).
 
+use crate::app::window::menu_press::MenuClosed;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder;
@@ -41,8 +42,6 @@ use ghostex_gx_core::SessionLinkTone;
 pub(crate) const MERGED_PR_POPUP_WIDTH: f32 = 270.0;
 /// The gap between the sidebar's edge and the popup.
 pub(crate) const MERGED_PR_POPUP_GAP: f32 = 6.0;
-/// A click on the badge right after a click outside closed the popup is that same click.
-const REOPEN_GUARD: Duration = Duration::from_millis(300);
 
 /// A merged PR the row offers to clean up, as its badge and popup show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,7 +198,7 @@ impl GhostexGpuiApp {
             .native_sidebar
             .merged_popup_closed
             .as_ref()
-            .is_some_and(|(closed, at)| *closed == session_id && at.elapsed() < REOPEN_GUARD);
+            .is_some_and(|(closed, at)| *closed == session_id && at.by_this_press());
         if just_closed {
             return;
         }
@@ -221,7 +220,8 @@ impl GhostexGpuiApp {
     /// before it removes itself (a window can't be closed from inside its own update).
     pub(crate) fn forget_merged_pr_popup(&mut self, cx: &mut gpui::Context<Self>) {
         if let Some(open) = self.native_sidebar.merged_popup.take() {
-            self.native_sidebar.merged_popup_closed = Some((open.offer.session_id, Instant::now()));
+            self.native_sidebar.merged_popup_closed =
+                Some((open.offer.session_id, MenuClosed::now()));
         }
         self.native_sidebar.merged_popup_window = None;
         cx.notify();

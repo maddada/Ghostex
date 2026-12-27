@@ -281,7 +281,8 @@ impl NativeChatView {
                                 window,
                                 cx,
                             );
-                        } else if !chat.chat_menu_toggled_shut(MENU_TRIGGER, cx) {
+                        } else {
+                            chat.menu_toggle.arm(MENU_TRIGGER);
                             chat.show_page_card_menu(menu.clone(), event.position(), window, cx);
                         }
                     }),

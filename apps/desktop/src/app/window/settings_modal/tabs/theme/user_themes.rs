@@ -445,7 +445,10 @@ impl ThemeTab {
                 Some(format!("{} options", theme.name).into()),
                 false,
                 move |page: &mut Self, _window, cx| {
-                    page.user_themes.menu = if page.saved_menu_open(&toggle_id) {
+                    page.user_themes.menu = if page.saved_menu_open(&toggle_id)
+                        || crate::app::window::menu_press::closed_by_this_press(&format!(
+                            "saved-theme:{toggle_id}"
+                        )) {
                         None
                     } else {
                         Some(toggle_id.clone())
@@ -571,7 +574,11 @@ impl ThemeTab {
                                 .p(px(4.0))
                                 .on_mouse_down_out(cx.listener(
                                     |page, _: &gpui::MouseDownEvent, _window, cx| {
-                                        page.user_themes.menu = None;
+                                        if let Some(id) = page.user_themes.menu.take() {
+                                            crate::app::window::menu_press::note_menu_closed(
+                                                format!("saved-theme:{id}"),
+                                            );
+                                        }
                                         cx.notify();
                                     },
                                 ))
