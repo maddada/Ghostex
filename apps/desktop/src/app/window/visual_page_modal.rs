@@ -34,7 +34,7 @@ mod question_steps;
 mod send_bar;
 mod snooze_popover;
 mod source;
-mod window_fit;
+pub(crate) mod window_fit;
 
 pub(crate) use glass::{
     GLASS_LOOK_AGAIN, InWindowGlass, PAGE_TOP_DARK, PAGE_TOP_LIGHT, in_window_glass,
@@ -494,7 +494,7 @@ impl GpuiVisualPageModalWindow {
         // The window opens on its glass; the page, made on a later frame, appears on it.
         modal.sync_page_glass(false, window, cx);
         if !beside {
-            modal.follow_window_fit(window, cx);
+            modal.open_with_window_fit(window, cx);
         }
         modal
     }
@@ -951,9 +951,17 @@ impl GpuiVisualPageModalWindow {
         if self.hidden || self.beside() {
             return;
         }
-        // The size button's own frame is not one to remember.
+        // Windows parks a minimised window far off every screen, which is no move of the reader's.
+        if frame::minimized(window) {
+            return;
+        }
+        // The size button's own frame was kept when it was pressed (`window_fit.rs`).
+        let fit = self.window_fit_now();
         if self.follow_window_fit(window, cx) {
             return;
+        }
+        if let Some(fit) = fit {
+            self.left_window_fit(fit, window, cx);
         }
         if let Some(save) =
             frame::keep_moved_frame(&frame::PAGE_WINDOW, window, cx, |this: &Self| !this.hidden)

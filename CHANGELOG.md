@@ -4,6 +4,7 @@
 
 - **New users start with fewer views.** Storybook, Jira and Canvas are off on a new install. Turn them on in Settings > Extensions. If you already use Ghostex, nothing changes.
 - **New pane in Ghostex Flow opens a chat, a terminal or a web page too.** Its menu and an empty pane now offer the same list, and an entry that can't open says why.
+- **Live pages remember how you left them.** Maximize one and the next opens maximized. Center it and the next opens centered over Ghostex, now a little wider. Drag or resize a page and that is what the next one takes.
 - **Esc closes Catch up after you click in its Live page.** It did nothing until you clicked beside the page. While you type in the page, the first Esc only leaves the text box.
 - **Gx Air opens the chat you were in.** Coming from Ghostex Flow, it opened the chat Classic had last.
 

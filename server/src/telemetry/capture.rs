@@ -346,25 +346,73 @@ pub fn feature_used(feature: &'static str, action: &'static str, client: Option<
     }
 }
 
-/// `achievement.earned`: which one, and how many are earned now (server/src/achievements/).
-pub fn achievement_earned(achievement: &'static str, earned_count: usize) {
+/// `achievement.earned`: which one, its closed tier/group, whether it is a Getting started step,
+/// and how many total / main badges are earned now (`server/src/achievements/`).
+pub fn achievement_earned(
+    achievement: &'static str,
+    tier: &'static str,
+    group: &'static str,
+    is_getting_started: bool,
+    earned_count: usize,
+    main_earned_count: usize,
+) {
     note_active_usage();
     capture(
         taxonomy::EVENT_ACHIEVEMENT_EARNED,
         &[
             ("achievement", PropertyValue::Enum(achievement)),
+            ("tier", PropertyValue::Enum(tier)),
+            ("group", PropertyValue::Enum(group)),
+            (
+                "is_getting_started",
+                PropertyValue::Bool(is_getting_started),
+            ),
             ("earned_count", PropertyValue::Number(earned_count as f64)),
+            (
+                "main_earned_count",
+                PropertyValue::Number(main_earned_count as f64),
+            ),
         ],
     );
 }
 
-/// `getting_started.action`: what was done with the sidebar's Getting started card; `step` names
-/// the step that was pressed.
-pub fn getting_started(action: &'static str, step: Option<&'static str>, earned_count: usize) {
+/// `achievement.action`: user interaction with the Achievements UI (viewing a badge card,
+/// clicking a badge CTA, clicking a New badge toast, or sharing/exporting the full-set picture).
+pub fn achievement_action(
+    action: &'static str,
+    achievement: Option<&'static str>,
+    client: Option<&'static str>,
+) {
+    note_active_usage();
+    let mut properties = vec![("action", PropertyValue::Enum(action))];
+    if let Some(achievement) = achievement {
+        properties.push(("achievement", PropertyValue::Enum(achievement)));
+        if let Some(tier) = crate::achievements::achievement_tier(achievement) {
+            properties.push(("tier", PropertyValue::Enum(tier)));
+        }
+    }
+    if let Some(client) = client {
+        properties.push(("client", PropertyValue::Enum(client)));
+    }
+    capture(taxonomy::EVENT_ACHIEVEMENT_ACTION, &properties);
+}
+
+/// `getting_started.action`: what was done with (or completed on) the sidebar's Getting started
+/// card; `step` names the step that was pressed, `steps_done` is 0..=9, and `part` is
+/// `getting_started` or `going_further`.
+pub fn getting_started(
+    action: &'static str,
+    step: Option<&'static str>,
+    earned_count: usize,
+    steps_done: usize,
+    part: &'static str,
+) {
     note_active_usage();
     let mut properties = vec![
         ("action", PropertyValue::Enum(action)),
         ("earned_count", PropertyValue::Number(earned_count as f64)),
+        ("steps_done", PropertyValue::Number(steps_done as f64)),
+        ("part", PropertyValue::Enum(part)),
     ];
     if let Some(step) = step {
         properties.push(("step", PropertyValue::Enum(step)));

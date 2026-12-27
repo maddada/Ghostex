@@ -238,3 +238,17 @@ pub(crate) use session_deep_link::note_app_started_for_session_links;
 pub(crate) use space_switch::space_switch_restores;
 pub(crate) use workspace_groups::note_native_host_message_dropped;
 pub(crate) use workspace_return::WorkspacePlace;
+
+/// Drops large `Send + 'static` sidebar/store cache structures on a background thread so freeing
+/// hundreds of `CachedGroup` / `GroupCore` / `ProjectContextInput` trees never stalls the GPUI
+/// main thread under memory pressure.
+pub(in crate::app::gx_store) fn defer_background_drop<T: Send + 'static>(
+    value: T,
+    cx: &mut gpui::Context<crate::GhostexGpuiApp>,
+) {
+    cx.background_executor()
+        .spawn(async move {
+            drop(value);
+        })
+        .detach();
+}

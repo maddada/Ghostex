@@ -24,7 +24,9 @@ use ghostex_gx_core::{
 };
 use serde_json::Value;
 
-use super::sidebar_snapshot::{SnapshotCache, SnapshotInput, snapshot_groups_from_view};
+use super::sidebar_snapshot::{
+    RetiredSnapshotCache, SnapshotCache, SnapshotInput, snapshot_groups_from_view,
+};
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::OlderThreadsRow;
 use crate::app::native_sidebar::model::{NativeSidebarGroup, NativeSidebarSession};
@@ -190,9 +192,29 @@ pub(crate) fn flush_unified_sidebar_write() {
     persist_writer::flush();
 }
 
+/// Retired Unified sidebar lane models and caches dropped off the UI main thread.
+#[derive(Default)]
+struct RetiredUnifiedDrops {
+    lanes: Vec<MachineLane>,
+    caches: Vec<ghostex_gx_core::RetiredSidebarCache>,
+    snapshots: Vec<RetiredSnapshotCache>,
+}
+
+impl RetiredUnifiedDrops {
+    fn is_empty(&self) -> bool {
+        self.lanes.is_empty() && self.caches.is_empty() && self.snapshots.is_empty()
+    }
+}
+
+const _: fn() = || {
+    fn assert_send_static<T: Send + 'static>() {}
+    assert_send_static::<RetiredUnifiedDrops>();
+};
+
 #[derive(Default)]
 pub(crate) struct UnifiedSidebarHost {
     lanes: BTreeMap<MachineId, MachineLane>,
+    retired_drops: RetiredUnifiedDrops,
     /// A list in `lanes` changed in the update under way.
     moved: bool,
     /// This window shows Ghostex Flow, whose strips keep the chats of a computer out of reach.
@@ -580,17 +602,29 @@ impl UnifiedSidebarHost {
         now_ms: u64,
     ) {
         let known = self.lanes.len();
-        self.lanes
-            .retain(|machine, _| machines.iter().any(|(id, _)| id == machine));
+        let removed_keys: Vec<MachineId> = self
+            .lanes
+            .keys()
+            .filter(|machine| !machines.iter().any(|(id, _)| id == *machine))
+            .cloned()
+            .collect();
+        for key in removed_keys {
+            if let Some(lane) = self.lanes.remove(&key) {
+                self.retired_drops.lanes.push(lane);
+            }
+        }
         let mut moved = self.lanes.len() != known;
 
         for (machine, _) in machines {
             let lane = self.lanes.entry(machine.clone()).or_default();
             lane.inputs = unified_lane_inputs(list_inputs, machine);
             let machine_changes = changes.for_machine(machine);
-            let model_changed = lane
-                .model
-                .update(core, &lane.inputs, &machine_changes, now_ms);
+            let (model_changed, retired) =
+                lane.model
+                    .update_deferring_drops(core, &lane.inputs, &machine_changes, now_ms);
+            if !retired.is_empty() {
+                self.retired_drops.caches.push(retired);
+            }
             // What nothing lists still has its strips.
             if lane.left_out != lane.model.left_out() {
                 lane.left_out = lane.model.left_out().to_vec();
@@ -607,7 +641,7 @@ impl UnifiedSidebarHost {
             }
             moved = true;
             let menus = SidebarMenus::new(core, lane.model.view(), &lane.inputs, menu_host, now_ms);
-            let snapshot_groups = snapshot_groups_from_view(
+            let (snapshot_groups, retired_snapshot) = snapshot_groups_from_view(
                 lane.model.view(),
                 &SnapshotInput {
                     menus: &menus,
@@ -626,6 +660,9 @@ impl UnifiedSidebarHost {
                 },
                 &mut lane.cache,
             );
+            if let Some(retired) = retired_snapshot {
+                self.retired_drops.snapshots.push(retired);
+            }
             lane.cached_groups.clear();
             lane.cached_sessions.clear();
             lane.cached_session_groups.clear();
@@ -1359,7 +1396,7 @@ impl GhostexGpuiApp {
         self.gx_store_rebuild_unified_sidebar(changes, cx);
         #[cfg(not(ghostex_web))]
         {
-            self.gx_store_read_machine_lists(changes);
+            self.gx_store_read_machine_lists(changes, cx);
             let moved = self.gx_store.unified_sidebar.moved;
             self.gx_store_flow_strips_changed(moved, changes, cx);
             self.gx_air_list_changed(cx);
@@ -1369,18 +1406,22 @@ impl GhostexGpuiApp {
     /// Brings the lists of the computers up to date for Ghostex Flow and Gx Air while the Unified sidebar,
     /// which does that itself, is not the one selected.
     #[cfg(not(ghostex_web))]
-    fn gx_store_read_machine_lists(&mut self, changes: &ChangeSummary) {
+    fn gx_store_read_machine_lists(
+        &mut self,
+        changes: &ChangeSummary,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let settings = &self.gx_store.sidebar_list.last_inputs.settings;
         if settings.unified_sidebar {
             return;
         }
         if !(self.islands_on() || self.gx_air_on()) {
             // Nobody reads them now, so they would miss what changes until somebody does again.
-            self.gx_store.unified_sidebar.lanes.clear();
+            self.gx_store_clear_unified_lanes(cx);
             return;
         }
         let Some(hud) = self.gx_store_sidebar_hud() else {
-            self.gx_store.unified_sidebar.lanes.clear();
+            self.gx_store_clear_unified_lanes(cx);
             return;
         };
         let menu_host = self.gx_store_menu_host();
@@ -1396,6 +1437,31 @@ impl GhostexGpuiApp {
             &hud,
             super::host::now_ms(),
         );
+        self.gx_store_flush_unified_retired_drops(cx);
+    }
+
+    fn gx_store_clear_unified_lanes(&mut self, cx: &mut gpui::Context<Self>) {
+        if !self.gx_store.unified_sidebar.lanes.is_empty() {
+            let old_lanes = std::mem::take(&mut self.gx_store.unified_sidebar.lanes);
+            self.gx_store
+                .unified_sidebar
+                .retired_drops
+                .lanes
+                .extend(old_lanes.into_values());
+        }
+        self.gx_store_flush_unified_retired_drops(cx);
+    }
+
+    fn gx_store_flush_unified_retired_drops(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.gx_store.unified_sidebar.retired_drops.is_empty() {
+            return;
+        }
+        let retired = std::mem::take(&mut self.gx_store.unified_sidebar.retired_drops);
+        cx.background_executor()
+            .spawn(async move {
+                drop(retired);
+            })
+            .detach();
     }
 
     /// Rebuilds the Unified sidebar when it is the one selected, or lets it go when it is not.
@@ -1418,8 +1484,15 @@ impl GhostexGpuiApp {
             self.gx_store.unified_sidebar.pending_reveal_key = None;
             self.gx_store.unified_sidebar.reveal_watch = None;
             if self.native_sidebar.unified.is_some() {
-                self.gx_store.unified_sidebar.lanes.clear();
-                self.native_sidebar.unified = None;
+                self.gx_store_clear_unified_lanes(cx);
+                let old_snapshot = self.native_sidebar.unified.take();
+                if let Some(old_snapshot) = old_snapshot {
+                    cx.background_executor()
+                        .spawn(async move {
+                            drop(old_snapshot);
+                        })
+                        .detach();
+                }
                 cx.notify();
             }
             return;
@@ -1427,7 +1500,7 @@ impl GhostexGpuiApp {
         // Without the HUD nothing can be drawn, and the lanes would miss this change: they start
         // over once it is back.
         let Some(hud) = self.gx_store_sidebar_hud() else {
-            self.gx_store.unified_sidebar.lanes.clear();
+            self.gx_store_clear_unified_lanes(cx);
             return;
         };
         let menu_host = self.gx_store_menu_host();
@@ -1444,8 +1517,15 @@ impl GhostexGpuiApp {
             &hud,
             now_ms,
         );
+        self.gx_store_flush_unified_retired_drops(cx);
         let deadline = snapshot.deadline_ms;
-        self.native_sidebar.unified = Some(Arc::new(snapshot));
+        if let Some(old_snapshot) = self.native_sidebar.unified.replace(Arc::new(snapshot)) {
+            cx.background_executor()
+                .spawn(async move {
+                    drop(old_snapshot);
+                })
+                .detach();
+        }
         self.track_native_unified_folds();
         self.gx_store_book_unified_deadline(deadline, cx);
         if let Some(pending) = self.gx_store.unified_sidebar.pending_reveal.take() {
