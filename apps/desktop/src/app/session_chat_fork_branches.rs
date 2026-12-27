@@ -104,9 +104,8 @@ impl GhostexGpuiApp {
             }
             None => gpui_combined_presentation_session_id(&project_id, &branch_session_id),
         };
-        if message["inPlace"] == true
-            && !self.islands_go_on_in_place(session_id, &sidebar_session_id, cx)
-        {
+        if message["inPlace"] == true {
+            self.chat_goes_on_in_its_worktree(session_id, sidebar_session_id, cx);
             return;
         }
         if field("lifecycleState").as_deref() != Some("stopped") {
@@ -191,10 +190,36 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if self.remote_session_row_not_listed_yet(sidebar_session_id) {
-            self.focus_remote_session_once_listed(sidebar_session_id.to_string(), terminal, cx);
+            self.focus_remote_session_once_listed(
+                sidebar_session_id.to_string(),
+                terminal,
+                None,
+                cx,
+            );
             return;
         }
         self.focus_listed_session_chat_fork_branch(sidebar_session_id, terminal, cx);
+    }
+
+    /// The first message of the new chat in `draft` made a worktree, and the chat goes on there. The
+    /// window goes along only while the user is on that chat (CDXC:FocusRouting 2026-12-28 in
+    /// gx_store/create/asked_from.rs).
+    fn chat_goes_on_in_its_worktree(
+        &mut self,
+        draft: TerminalSessionId,
+        sidebar_session_id: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let on_it = self.gx_store_user_is_on_chat(draft, cx);
+        if !self.islands_go_on_in_place(draft, &sidebar_session_id, cx) || !on_it {
+            return;
+        }
+        if self.remote_session_row_not_listed_yet(&sidebar_session_id) {
+            let asked = self.gx_store_asked_from().in_its_place();
+            self.focus_remote_session_once_listed(sidebar_session_id, false, Some(asked), cx);
+            return;
+        }
+        self.focus_listed_session_chat_fork_branch(&sidebar_session_id, false, cx);
     }
 
     /// Whether `sidebar_session_id` is a session on a connected remote computer whose live rows
@@ -211,10 +236,12 @@ impl GhostexGpuiApp {
     }
 
     /// Opens the remote session once its row has arrived, or after `REMOTE_ROW_WAIT` as before.
+    /// With `asked` only for a user who is still there by then.
     fn focus_remote_session_once_listed(
         &mut self,
         sidebar_session_id: String,
         terminal: bool,
+        asked: Option<crate::app::gx_store::AskedFrom>,
         cx: &mut gpui::Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
@@ -230,6 +257,14 @@ impl GhostexGpuiApp {
                 };
                 if !waiting || started.elapsed() >= REMOTE_ROW_WAIT {
                     let _ = this.update(cx, |this, cx| {
+                        let session = ghostex_gx_core::SessionKey::parse_sidebar_session_id(
+                            &sidebar_session_id,
+                        );
+                        if let (Some(asked), Some(session)) = (&asked, &session)
+                            && !this.gx_store_still_where_asked(asked, session)
+                        {
+                            return;
+                        }
                         this.focus_listed_session_chat_fork_branch(
                             &sidebar_session_id,
                             terminal,

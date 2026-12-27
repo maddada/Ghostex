@@ -259,6 +259,7 @@ impl GhostexGpuiApp {
             return;
         }
         let old_shell_id = send.from_shell_session_id;
+        let user_is_on_it = self.gx_store_user_is_on_chat(old_shell_id, cx);
         let old_title = self
             .agents_workspace
             .session(old_shell_id)
@@ -301,6 +302,17 @@ impl GhostexGpuiApp {
         let view = detached_view.unwrap_or(view);
 
         let is_local = target_machine_id == ghostex_gx_core::LOCAL_MACHINE_ID;
+        if !user_is_on_it {
+            self.moved_draft_goes_on_unseen(
+                view,
+                send,
+                target_machine_id,
+                target_project_id,
+                target_session_id,
+                cx,
+            );
+            return;
+        }
         let sidebar_session_id = if is_local {
             gpui_combined_presentation_session_id(&target_project_id, &target_session_id)
         } else {
@@ -546,6 +558,55 @@ impl GhostexGpuiApp {
             Some("chat"),
         );
         self.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
+        cx.notify();
+    }
+
+    /// The user went elsewhere before the draft reached its project: its message still goes out from
+    /// the view that has it, and the window stays where it is (CDXC:FocusRouting 2026-12-28 in
+    /// gx_store/create/asked_from.rs).
+    fn moved_draft_goes_on_unseen(
+        &mut self,
+        view: Entity<NativeChatView>,
+        send: super::state::PendingDraftSend,
+        machine_id: String,
+        project_id: String,
+        session_id: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let session = match machine_id == ghostex_gx_core::LOCAL_MACHINE_ID {
+            true => ghostex_gx_core::SessionKey::local(&project_id, &session_id),
+            false => ghostex_gx_core::SessionKey::remote(&machine_id, &project_id, &session_id),
+        };
+        let remote = self.gpui_remote_gxserver_request_target(&machine_id);
+        let config = NativeChatConfig {
+            machine_id,
+            project_id,
+            session_id,
+            sidebar_session_id: session.to_sidebar_session_id(),
+            shell_session_id: send.from_shell_session_id,
+            app: Some(cx.weak_entity()),
+            parent_native_view: self.parent_ns_view,
+            client_id: format!("native-desktop-{}", std::process::id()),
+            remote,
+            initial_snapshot: None,
+            initial_presentation: None,
+            in_flow: false,
+            page_box: None,
+        };
+        view.update(cx, |chat, cx| {
+            chat.rebind_moved_session(config, Some(send.submission), cx);
+        });
+        cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                if !view.read_with(cx, |chat, _| chat.has_work_on_its_way()) {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.notify();
     }
 

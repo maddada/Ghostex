@@ -53,6 +53,12 @@ fn typed_recently(last_typed: u64, now: u64) -> bool {
     last_typed != 0 && now.saturating_sub(last_typed - 1) < USER_TYPING_WINDOW.as_millis() as u64
 }
 
+/// Whether the user typed after `at`. The same keys as `user_is_typing`.
+pub(crate) fn typed_since(at: Instant) -> bool {
+    let last = LAST_TYPED.load(Ordering::Relaxed);
+    last != 0 && last > millis_since_start(at) + 1
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn composing_text() -> bool {
     unsafe extern "C" {

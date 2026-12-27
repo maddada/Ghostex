@@ -31,6 +31,26 @@ impl GhostexGpuiApp {
         self.agents_workspace_project_id.as_deref() == Some(placeholder.project_id.as_str())
     }
 
+    /// The tab in front is the one that waits for `created`, or its own already.
+    pub(crate) fn agent_launch_placeholder_in_front(
+        &self,
+        created: &ghostex_gx_core::SessionKey,
+    ) -> bool {
+        let workspace = &self.agents_workspace;
+        let Some(front) = workspace.active_session_in_pane(workspace.focused_pane) else {
+            return false;
+        };
+        let project = created.project_key().to_workspace_project_id();
+        let waits = |placeholder: &AgentLaunchPlaceholder| {
+            placeholder.shell_session_id == front
+                && placeholder.project_id == project
+                && self.agent_launch_placeholder_shown(placeholder)
+        };
+        self.agent_launch_placeholders.iter().any(waits)
+            || self.workspace_terminal_key_for_shell_session(front)
+                == Some(crate::app::islands::workspace_key(created))
+    }
+
     /// CDXC:AgentLauncher 2026-09-22 WHY:
     /// The sidebar publishes its session list before the create operation's focus message. Reconciling that list first deleted the unmapped composer and allocated a different tab for the new server ID, losing text typed during launch. Keep the local tab until the focus message binds its identity.
     pub(crate) fn has_unbound_agent_chat_launch(&self) -> bool {

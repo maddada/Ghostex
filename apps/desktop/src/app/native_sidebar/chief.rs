@@ -1139,6 +1139,7 @@ impl GhostexGpuiApp {
         } else {
             "Ghostex AI didn't start"
         };
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             // A chat that changes its agent answers once the new one is up.
             let answer = crate::app::gx_store::gx_rpc_with_timeout(
@@ -1186,9 +1187,9 @@ impl GhostexGpuiApp {
                         ) {
                             return;
                         }
-                        app.gx_store_focus_created_session(
-                            project_id,
-                            session_id,
+                        app.gx_store_open_created_session(
+                            &asked,
+                            &ghostex_gx_core::SessionKey::local(project_id, session_id),
                             false,
                             Some("chat"),
                             cx,
@@ -1210,13 +1211,11 @@ impl GhostexGpuiApp {
                             project_id.to_string(),
                             session_id.to_string(),
                         );
-                        let payload = ghostex_gx_core::open_remote_session_terminal(
-                            &session.to_sidebar_session_id(),
+                        app.gx_store_open_created_session(
+                            &asked,
+                            &session,
                             false,
                             Some("chat"),
-                        );
-                        app.receive_sidebar_native_project_path_action_payload(
-                            &payload.to_string(),
                             cx,
                         );
                     }

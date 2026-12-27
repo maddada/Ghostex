@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use super::calls::{self, Remote};
 use super::scope::GitScope;
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::GxRpcError;
+use crate::app::gx_store::{AskedFrom, GxRpcError};
 
 /// A configured agent from the sidebar HUD.
 #[derive(Clone, Debug, Default)]
@@ -158,12 +158,13 @@ impl GhostexGpuiApp {
     }
 
     /// Creates `agent`'s session in `scope`'s project, starts it with the launch's prompt, and
-    /// selects it. The task answers the created session, or the failure the caller toasts.
+    /// selects it for a user who is still where they `asked`. The task answers the created session, or the failure the caller toasts.
     pub(crate) fn git_start_prompt_agent(
         &mut self,
         scope: &GitScope,
         agent: HudAgent,
         launch: PromptAgentLaunch,
+        asked: AskedFrom,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<Result<SessionKey, String>> {
         let has_prompt = !launch.prompt.trim().is_empty();
@@ -251,7 +252,7 @@ impl GhostexGpuiApp {
             if key.machine.is_local() {
                 let focused = session.clone();
                 let _ = this.update(cx, |this, cx| {
-                    this.git_select_created_session(&focused, open_in_chat, cx);
+                    this.git_select_created_session(&asked, &focused, open_in_chat, cx);
                 });
                 // A promptless local create leaves the provider to the attach, as the old runtime
                 // did; a page has no attach.
@@ -274,7 +275,7 @@ impl GhostexGpuiApp {
                             cx,
                         );
                     }
-                    this.git_select_created_session(&focused, open_in_chat, cx);
+                    this.git_select_created_session(&asked, &focused, open_in_chat, cx);
                 });
             }
             Ok(session)
@@ -284,33 +285,17 @@ impl GhostexGpuiApp {
     /// Selects a session a workflow just created, the way a fork selects its new session.
     fn git_select_created_session(
         &mut self,
+        asked: &AskedFrom,
         session: &SessionKey,
         open_in_chat: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        match session.machine.remote_id() {
-            // A create's own open: the attach counts as the create's and the store's focus holds
-            // the new session until its row arrives (create/focus_created.rs).
-            None => self.gx_store_focus_created_session(
-                &session.project_id,
-                &session.session_id,
-                false,
-                Some(match open_in_chat {
-                    true => "chat",
-                    false => "terminal",
-                }),
-                cx,
-            ),
-            Some(_) => {
-                // The same open a remote row's click performs, through the same entry point.
-                let payload = ghostex_gx_core::open_created_remote_session_terminal(
-                    &session.to_sidebar_session_id(),
-                    false,
-                    open_in_chat.then_some("chat"),
-                );
-                self.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
-            }
-        }
+        let view = match (open_in_chat, session.machine.is_local()) {
+            (true, _) => Some("chat"),
+            (false, true) => Some("terminal"),
+            (false, false) => None,
+        };
+        self.gx_store_open_created_session(asked, session, false, view, cx);
     }
 }
 
