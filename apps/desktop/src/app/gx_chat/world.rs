@@ -1309,6 +1309,12 @@ pub(super) fn publish(world: &mut World, key: &str, requests: Vec<HostRequest>) 
                 .core
                 .frame_for(&mut view.sent, view.sink.last_revision, now_millis() as f64);
         let revision = drained.revision;
+        for splice in [&drained.items_splice, &drained.subagent_splice]
+            .into_iter()
+            .flatten()
+        {
+            platform::prepare_code(splice);
+        }
         let envelope = frame::envelope(drained, view_requests);
         let carries = frame::envelope_carries_change(&envelope);
         view.sink.last_revision = revision;
