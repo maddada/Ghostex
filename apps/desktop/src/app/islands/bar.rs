@@ -16,7 +16,7 @@ use super::back_forward::BackForwardPlace;
 use super::bar_buttons::{self, SlotLook};
 use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
-use super::tabs::{BETWEEN, readable};
+use super::tabs::{BETWEEN, FROM_EDGE, readable};
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_MAXIMIZE, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
@@ -41,6 +41,8 @@ const LEAST: f32 = 0.2;
 /// What a chat's title or an island's tabs keep beside the header's controls, and the tabs beside a
 /// page's Annotate.
 const NAME_LEAST: f32 = 120.0;
+/// Kept free beside an island's tabs, to pick the island up by.
+const GRIP: f32 = 20.0;
 const BAR_GROUP: &str = "island-bar";
 /// keys.rs's.
 pub(super) const FILL_KEYS: &str = "cmd+alt+enter";
@@ -103,6 +105,14 @@ pub(super) fn face_icon(face: &Face, size: f32) -> Option<AnyElement> {
         }
     };
     Some(div().flex_none().child(icon).into_any_element())
+}
+
+/// The same in a bar, where a chat without an agent yet has one too.
+pub(super) fn tab_icon(face: &Face, size: f32) -> AnyElement {
+    face_icon(face, size).unwrap_or_else(|| {
+        let path = "titlebar/message-circle.svg";
+        titlebar_svg_icon(path, size, titlebar_icon_color()).into_any_element()
+    })
 }
 
 /// What a page's speaker says, while it has one.
@@ -236,10 +246,10 @@ impl IslandsStage {
             };
             self.app.update(cx, buttons).ok()
         });
-        let start = if alone && back_forward.is_none() {
-            14.0
-        } else {
-            8.0
+        let start = match back_forward {
+            Some(_) => 8.0,
+            None if alone => 14.0,
+            None => FROM_EDGE,
         };
         // The space a title or the tabs begin with stays right of the two buttons.
         let before = if back_forward.is_some() {
@@ -311,11 +321,7 @@ impl IslandsStage {
                     let Some(face) = self.face(content) else {
                         return what;
                     };
-                    // A chat without an agent yet has none.
-                    let icon = face_icon(face, ICON).unwrap_or_else(|| {
-                        let path = "titlebar/message-circle.svg";
-                        titlebar_svg_icon(path, ICON, titlebar_icon_color()).into_any_element()
-                    });
+                    let icon = tab_icon(face, ICON);
                     let shows = page.is_none_or(|page| {
                         // It has the space left of a page's buttons and address, which are in the
                         // middle, and a fifth of the bar at least.
@@ -335,9 +341,9 @@ impl IslandsStage {
                 } else {
                     let page =
                         page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
-                    let room = (room - buttons - GAP - page - add_tab_room).max(0.0);
+                    let room = (room - buttons - GAP - page - add_tab_room - GRIP).max(0.0);
                     what.gap(px(BETWEEN))
-                        .children(self.tabs(tile, room, window, cx))
+                        .child(self.tabs(tile, room, window, cx))
                         .children(add_tab_btn)
                 }
             });

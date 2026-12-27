@@ -55,7 +55,7 @@ impl Render for BrowserTabDragPreview {
         drag_ghost_surface(div(), 1.0)
             .flex()
             .h(px(BROWSER_TAB_BAR_HEIGHT))
-            .w(px(BROWSER_TAB_MAX_WIDTH))
+            .w(px(self.width))
             .items_center()
             .overflow_hidden()
             .pl(px(8.0))
