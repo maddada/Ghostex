@@ -47,6 +47,7 @@ pub mod settings;
 pub mod standing_role;
 pub mod subworker_links;
 pub mod switch_account;
+pub(crate) mod terminal_only;
 pub mod terminal_title;
 #[cfg(test)]
 mod tests;

@@ -347,9 +347,7 @@ pub(crate) fn gpui_is_probably_ghostex_command(path: &Path, command: &str) -> bo
 pub(crate) fn gpui_preferred_agent_interface_from_settings(
     settings: &serde_json::Map<String, serde_json::Value>,
 ) -> GpuiPreferredAgentInterface {
-    settings
-        .get("preferredAgentInterface")
-        .and_then(serde_json::Value::as_str)
+    ghostex_settings_catalog::agents_in_terminal::default_view(settings)
         .and_then(GpuiPreferredAgentInterface::from_str)
         .unwrap_or(GpuiPreferredAgentInterface::Chat)
 }
@@ -362,9 +360,7 @@ pub(crate) fn gpui_preferred_agent_interface_override_from_settings(
     settings: &serde_json::Map<String, serde_json::Value>,
     agent_id: &str,
 ) -> Option<GpuiPreferredAgentInterface> {
-    settings
-        .get("preferredAgentInterfaceOverrides")
-        .and_then(serde_json::Value::as_object)?
+    ghostex_settings_catalog::agents_in_terminal::view_overrides(settings)?
         .get(agent_id)
         .and_then(serde_json::Value::as_str)
         .and_then(GpuiPreferredAgentInterface::from_str)

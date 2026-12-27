@@ -242,3 +242,25 @@ pub(crate) fn gpui_titlebar_mode_hidden_from_settings(mode: TitlebarMode) -> boo
         .is_some_and(|key| hidden(key) != Some(false));
     required_off || hidden(settings_key).unwrap_or_else(|| titlebar_mode_hidden_by_default(mode))
 }
+
+/// Whether `Open a view` and the `+` menu show the view at once, not under More views.
+///
+/// CDXC:Workarea 2026-12-27 DECISION:
+/// User, on "Four views at first": "disable vs code by default in views i dont think ppl would use it much show automations instead and let's make it 6 views by default add linear and github in the views too as links". The six are Files, Changes, Browser, Automate, Linear and GitHub (on a GitHub project). A view the user turned on by hand, one they added and an extension's stand with them; the others are one click away under More views.
+pub(crate) fn view_shown_at_once(mode: TitlebarMode) -> bool {
+    if let Some(provider) = mode.website_provider()
+        && matches!(provider.id.as_str(), "linear" | "github")
+    {
+        return true;
+    }
+    matches!(
+        mode,
+        TitlebarMode::Manage
+            | TitlebarMode::Changes
+            | TitlebarMode::Browser
+            | TitlebarMode::Automate
+            | TitlebarMode::SideChat
+    ) || mode.is_addon_view()
+        // Off until the user turns it on, so listed only then.
+        || titlebar_mode_hidden_by_default(mode)
+}

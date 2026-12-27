@@ -769,6 +769,15 @@ fn error_row(error: &StepError) -> Value {
     })
 }
 
+/// Context tokens used by an Antigravity `PLANNER_RESPONSE` step (same formula as
+/// `session_chat_antigravity_status.rs`), returning `(input_plus_cache, total_with_output)`.
+fn step_token_counts(record: &Map<String, Value>) -> Option<(u64, u64)> {
+    let count = |key: &str| record.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let input = count("input_tokens") + count("cache_read_tokens");
+    let total = input + count("output_tokens");
+    (total > 0).then_some((input, total))
+}
+
 /// The whole mirror for a raw log and the error steps it leaves out. Only complete lines are
 /// read: the CLI appends a step in one write, but a torn tail would otherwise be mirrored as a
 /// parse failure and never revisited.
@@ -778,7 +787,9 @@ fn build_mirror(raw: &[u8], errors: &[StepError]) -> Vec<u8> {
         None => &[][..],
     };
     let text = String::from_utf8_lossy(complete);
-    let mut out = Vec::with_capacity(complete.len());
+    let mut out_rows: Vec<Value> = Vec::new();
+    let mut pending_compactions: Vec<usize> = Vec::new();
+    let mut last_total_tokens: Option<u64> = None;
     let mut background_tasks = BackgroundTasks::default();
     // A `/compact` waiting for its compaction: no model step has answered it yet.
     let mut compact_pending = false;
@@ -787,12 +798,6 @@ fn build_mirror(raw: &[u8], errors: &[StepError]) -> Vec<u8> {
     // child's first tool call with no task. A conversation whose first step is such a message is a
     // sub-agent; that sender's messages are its prompts and become user rows.
     let mut parent: Option<String> = None;
-    let push = |out: &mut Vec<u8>, row: &Value| {
-        if let Ok(serialized) = serde_json::to_vec(row) {
-            out.extend_from_slice(&serialized);
-            out.push(b'\n');
-        }
-    };
     let mut errors = errors.iter().peekable();
     for line in text.lines() {
         if line.trim().is_empty() {
@@ -801,6 +806,24 @@ fn build_mirror(raw: &[u8], errors: &[StepError]) -> Vec<u8> {
         let Some(record) = parse_json_object(line) else {
             continue;
         };
+        // Track pre-compaction context size and backfill `tokensAfter` on any preceding
+        // CHECKPOINT compaction row once the next model step reports its real post-compact input
+        // size (CDXC:Coordinators 2026-12-27 Q1135 RT-5).
+        if let Some((input_tokens, total_tokens)) = step_token_counts(&record) {
+            if !pending_compactions.is_empty() {
+                let after = if input_tokens > 0 {
+                    input_tokens
+                } else {
+                    total_tokens
+                };
+                for idx in pending_compactions.drain(..) {
+                    if let Some(obj) = out_rows.get_mut(idx).and_then(Value::as_object_mut) {
+                        obj.insert("tokensAfter".into(), Value::from(after));
+                    }
+                }
+            }
+            last_total_tokens = Some(total_tokens);
+        }
         let step_index = record.get("step_index").and_then(Value::as_u64);
         // An error the model went on from did not end the turn, so it is no row of the chat.
         let model_went_on = record.get("source").and_then(Value::as_str) == Some("MODEL");
@@ -808,7 +831,7 @@ fn build_mirror(raw: &[u8], errors: &[StepError]) -> Vec<u8> {
             errors.next_if(|error| step_index.is_some_and(|at| error.step_index < at))
         {
             if !model_went_on {
-                push(&mut out, &error_row(error));
+                out_rows.push(error_row(error));
             }
         }
         // A task that ended in this step no longer holds the step's own prose open.
@@ -825,6 +848,8 @@ fn build_mirror(raw: &[u8], errors: &[StepError]) -> Vec<u8> {
                 ));
             }
         }
+        let is_checkpoint = record.get("source").and_then(Value::as_str) == Some("SYSTEM")
+            && record.get("type").and_then(Value::as_str) == Some("CHECKPOINT");
         rows.extend(mirror_rows_for_step(
             &record,
             background_tasks.any_running(),
@@ -841,12 +866,27 @@ fn build_mirror(raw: &[u8], errors: &[StepError]) -> Vec<u8> {
             (Some("MODEL"), _) | (Some("SYSTEM"), Some("CHECKPOINT")) => compact_pending = false,
             _ => {}
         }
-        for row in rows {
-            push(&mut out, &row);
+        for mut row in rows {
+            if is_checkpoint && row.get("part").and_then(Value::as_str) == Some("compaction") {
+                if let Some(before) = last_total_tokens.take() {
+                    if let Some(obj) = row.as_object_mut() {
+                        obj.insert("tokensBefore".into(), Value::from(before));
+                    }
+                }
+                pending_compactions.push(out_rows.len());
+            }
+            out_rows.push(row);
         }
     }
     for error in errors {
-        push(&mut out, &error_row(error));
+        out_rows.push(error_row(error));
+    }
+    let mut out = Vec::with_capacity(complete.len());
+    for row in &out_rows {
+        if let Ok(serialized) = serde_json::to_vec(row) {
+            out.extend_from_slice(&serialized);
+            out.push(b'\n');
+        }
     }
     out
 }

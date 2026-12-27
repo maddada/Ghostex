@@ -6,7 +6,7 @@
 //! (`Ask`, `Auto-edits`, `Auto`, `Full permissions`) plus `--read-only`, supports interactive
 //! questions (`select`, `input`, `editor` including custom follow-up prompts), `/compact`,
 //! local image attachments, models and thinking levels, live streaming/thinking/tool/compaction
-//! progress, token usage, rewind (`fork`), `gxserver` reload survival inside `zmx`, and Switch
+//! progress, token usage, rewind (`fork`), Fork and side chats (`--fork`), `gxserver` reload survival inside `zmx`, and Switch
 //! to Terminal (`pi --session <file>`).
 
 mod events;
@@ -89,7 +89,7 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
         .map(super::child_lifetime::ChildRecordTarget::from_endpoint);
 
     let (initial_session_args, used_existing_session_flag) =
-        resolve_pi_launch_session_args(parsed.resume_session_id.as_deref());
+        resolve_pi_launch_session_args(parsed.resume_session_id.as_deref(), parsed.fork_session);
 
     // Keep default (no `--approval-level`): Pi has no approvals of its own, so it runs every
     // tool as it does in Terminal-based (CDXC:NativeApprovals 2026-11-25 in `acp/cli_default.rs`).
