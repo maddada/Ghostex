@@ -162,7 +162,7 @@ pub(crate) struct PanelMotion {
     /// the narrow column for the sidebar).
     closed_extent: f32,
     spring: Option<Spring>,
-    /// When the spring was last stepped; nothing on the frame it was sent on its way.
+    /// When the spring was last stepped; nothing on the frame it was sent on its way from rest.
     sampled: Option<web_time::Instant>,
     frame: PanelFrame,
 }
@@ -170,6 +170,22 @@ pub(crate) struct PanelMotion {
 /// The first step is a frame long however long that frame took: laying the content out for its new
 /// size is not part of the way.
 const FIRST_STEP: f32 = 1.0 / 60.0;
+
+/// The time the next frame of a slide shows, in seconds: `shown` is the last frame's and `real` the
+/// clock's.
+///
+/// CDXC:Workarea 2026-12-27 WHY:
+/// A frame is on screen for whole refreshes of the display, but the moment it is drawn at wanders by a few milliseconds, and a slide that steps by that moment moves unevenly at an even frame rate. So it steps by the refreshes that passed, however many a frame took, and only leans toward the real time. Always stepping by one refresh, as Flow did, fell behind and leapt whenever frames took two.
+#[cfg(not(ghostex_web))]
+pub(crate) fn even_time(shown: f64, real: f64, refresh: f64) -> f64 {
+    let refreshes = ((real - shown) / refresh).round().max(1.0);
+    let next = shown + refreshes * refresh;
+    if next - real > refresh * 1.5 {
+        // Frames come faster than the display says it refreshes.
+        return real.max(shown);
+    }
+    (next + (real - next) * 0.1).max(shown)
+}
 
 impl PanelMotion {
     pub(crate) fn frame(&self) -> PanelFrame {
@@ -201,6 +217,7 @@ impl PanelMotion {
             .take()
             .filter(|_| !still)
             .unwrap_or_else(|| Spring::new(self.frame.extent, panel_spring()));
+        let moved = !spring.settled();
         if still || self.open.is_none() {
             spring.snap(target);
         } else if turned {
@@ -216,8 +233,18 @@ impl PanelMotion {
                 None => FIRST_STEP,
             });
         }
-        self.sampled = (!turned).then_some(now);
+        self.sampled = (!turned || moved).then_some(now);
         self.finish(open, spring)
+    }
+
+    /// Moves it on to `now` before `sample`, so a panel that turns around keeps going in that frame
+    /// instead of standing still for it.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn catch_up(&mut self, now: web_time::Instant) {
+        if let (Some(spring), Some(last)) = (&mut self.spring, self.sampled) {
+            spring.step(now.saturating_duration_since(last).as_secs_f32());
+            self.sampled = Some(now);
+        }
     }
 
     /// The same for a panel whose spring somebody else runs, together with what moves beside it

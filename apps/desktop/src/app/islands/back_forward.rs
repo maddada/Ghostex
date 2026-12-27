@@ -36,15 +36,22 @@ fn switched_on() -> bool {
 }
 
 impl GhostexGpuiApp {
+    pub(crate) fn flow_back_forward_on(&self) -> bool {
+        self.islands_on() && switched_on()
+    }
+
     /// Where Flow has the two buttons; `None` while it does not show them.
     pub(crate) fn flow_back_forward_place(&self) -> Option<BackForwardPlace> {
-        if !self.islands_on() || !switched_on() {
+        if !self.flow_back_forward_on() {
             return None;
         }
-        Some(match self.docked_top_row_has_room_for_back_forward() {
-            true => BackForwardPlace::Sidebar,
-            false => BackForwardPlace::Pane,
-        })
+        let docked = !self.sidebar_layout_collapsed();
+        Some(
+            match docked && self.docked_top_row_has_room_for_back_forward() {
+                true => BackForwardPlace::Sidebar,
+                false => BackForwardPlace::Pane,
+            },
+        )
     }
 
     /// The pane with the focus as a stop. A page or view is named by the id the saved layout keeps
