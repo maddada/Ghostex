@@ -68,6 +68,16 @@ pub(crate) fn list_row_tooltip(
         .build(window, cx)
 }
 
+/// The width of a header dropdown whose longest row's parts and gaps take `content` side by side
+/// (CDXC:ContextMenus 2026-12-27 in native_sidebar/menu_state.rs `fitted_width`).
+pub(crate) fn titlebar_popup_menu_width_for_rows(content: f32) -> f32 {
+    use crate::app::native_sidebar::{MENU_MAX_WIDTH, MENU_MIN_WIDTH};
+    // Outer padding 6+6, border 1+1, row inset 10+10, and 2px for rounding.
+    (content + 36.0)
+        .ceil()
+        .clamp(MENU_MIN_WIDTH, MENU_MAX_WIDTH)
+}
+
 pub(crate) fn titlebar_popup_menu_width(kind: GpuiTitlebarPopupKind) -> f32 {
     match kind {
         GpuiTitlebarPopupKind::AccountUsage(_) => 380.0,
@@ -84,7 +94,8 @@ pub(crate) fn titlebar_popup_menu_width(kind: GpuiTitlebarPopupKind) -> f32 {
         | GpuiTitlebarPopupKind::BrowserActions(_)
         | GpuiTitlebarPopupKind::OpenTargets => TITLEBAR_POPUP_COMPACT_WIDTH,
         GpuiTitlebarPopupKind::Broadcast => 320.0,
-        GpuiTitlebarPopupKind::HeaderMore => 268.0,
+        // Set by its rows (`header_more_popup_width`).
+        GpuiTitlebarPopupKind::HeaderMore => TITLEBAR_POPUP_COMPACT_WIDTH,
         GpuiTitlebarPopupKind::BrowserDeviceView(_) => TITLEBAR_POPUP_BROWSER_DEVICE_VIEW_WIDTH,
         GpuiTitlebarPopupKind::Extensions => TITLEBAR_POPUP_EXTENSIONS_WIDTH,
         GpuiTitlebarPopupKind::Git => TITLEBAR_POPUP_GIT_WIDTH,

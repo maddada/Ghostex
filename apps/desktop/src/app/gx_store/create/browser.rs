@@ -19,8 +19,8 @@ use std::time::Duration;
 use web_time::Instant;
 
 use ghostex_gx_core::{
-    ActiveGroup, BrowserPaneOpen, DEFAULT_BROWSER_LAUNCH_URL, Event, Intent, MachineId, ProjectKey,
-    SessionKey, plan_browser_pane_open,
+    ActiveGroup, BrowserPaneOpen, Event, Intent, MachineId, NEW_BROWSER_PAGE, ProjectKey,
+    SessionKey, new_browser_page_url, plan_browser_pane_open,
 };
 use gpui::Window;
 use serde_json::json;
@@ -102,7 +102,7 @@ impl GhostexGpuiApp {
                     return;
                 }
                 let message = GpuiSidebarOpenBrowserUrlMessage {
-                    url: DEFAULT_BROWSER_LAUNCH_URL.to_string(),
+                    url: NEW_BROWSER_PAGE.to_string(),
                     reuse: GpuiBrowserRendererOpenReuse::None,
                     from_quick_header: false,
                     project_id: Some(project_id.clone()),
@@ -242,12 +242,34 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The address `message` opens: its own, or where a new page of its project starts.
+    pub(crate) fn browser_open_address(
+        &self,
+        message: &GpuiSidebarOpenBrowserUrlMessage,
+    ) -> String {
+        if !message.is_new_browser_tab() {
+            return message.url.clone();
+        }
+        // The menu's Browser row and Quick Access name no project; their page opens in the Browser
+        // of the project on screen.
+        let project = message.project_id.as_deref().or_else(|| {
+            gpui_active_project_id_from_snapshot(self.latest_sidebar_project_snapshot.as_ref())
+        });
+        self.new_browser_page_url(project)
+    }
+
+    /// Where a new browser page of the project `project_id` (its workspace id) opens.
+    pub(crate) fn new_browser_page_url(&self, project_id: Option<&str>) -> String {
+        let project = project_id.and_then(ProjectKey::parse_workspace_project_id);
+        new_browser_page_url(self.gx_store.core.presentation(), project.as_ref())
+    }
+
     /// `openQuickBrowserTab`: the projectless Quick header's browser launch.
     pub(super) fn gx_store_open_quick_browser_tab(&mut self, cx: &mut gpui::Context<Self>) {
         self.gx_store.create.counters.quick_browser_opens += 1;
         self.gx_store_open_browser_url(
             GpuiSidebarOpenBrowserUrlMessage {
-                url: DEFAULT_BROWSER_LAUNCH_URL.to_string(),
+                url: NEW_BROWSER_PAGE.to_string(),
                 reuse: GpuiBrowserRendererOpenReuse::None,
                 from_quick_header: true,
                 project_id: None,
