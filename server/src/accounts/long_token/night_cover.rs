@@ -419,6 +419,13 @@ pub(crate) fn note_login_error(db: &Connection, id: &str) {
     }
 }
 
+/// The user switched it on again: the next ended sign-in is checked at once.
+pub(super) fn lift_pause(state: &AppState, id: &str) {
+    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+        let _ = change(&db, |saved| saved.not_before.remove(id));
+    }
+}
+
 /// The account signed in through Ghostex: its slot holds the new sign-in now.
 pub(crate) fn signed_in(db: &Connection, id: &str) {
     let _ = change(db, |saved| {
@@ -815,8 +822,20 @@ fn start_chats(
 fn attention(reason: &str) -> Value {
     json!({
         "status": "needsAttention", "trigger": "loginExpired", "attempt": 0,
-        "reason": reason, "updatedAt": Utc::now().to_rfc3339()
+        "reason": reason, "updatedAt": Utc::now().to_rfc3339(), "signInChecked": true
     })
+}
+
+/// A Native chat the check stopped, whose account still needs a sign-in: its new agent has no
+/// failed answer to show, so the "is signed out" card comes from here.
+pub(crate) fn still_signed_out(session: &Value) -> bool {
+    let runtime = &session["runtimeSettings"];
+    let recovery = &runtime["accountRecovery"];
+    recovery["signInChecked"] == true
+        && recovery["status"] == "needsAttention"
+        && runtime["accountSlot"]
+            .as_str()
+            .is_some_and(|slot| store::login_expired(Provider::Claude, slot).is_some())
 }
 
 fn start_chat(
@@ -835,6 +854,10 @@ fn start_chat(
     if !matches!(row["lifecycleState"].as_str(), Some("sleeping" | "running"))
         || disabled::current_account(state, &store::read(repo.db)?, &row).as_deref() != Some(id)
     {
+        // Reopened later, it must not wait for a check that is over.
+        if row["runtimeSettings"]["accountRecovery"]["trigger"] == TRIGGER {
+            return recovery::save(state, repo, &row, Value::Null);
+        }
         return Ok(());
     }
     let mut runtime = row["runtimeSettings"]

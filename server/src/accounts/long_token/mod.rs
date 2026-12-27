@@ -139,6 +139,9 @@ pub(super) fn dispatch(
             if !allowed && night_cover::owns_slot(id) {
                 night_cover::end(state, id);
             }
+            if allowed {
+                night_cover::lift_pause(state, id);
+            }
             night_cover::wake();
         }
         "longTokenEnd" => {

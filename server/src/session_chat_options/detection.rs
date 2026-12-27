@@ -438,6 +438,23 @@ fn acp_terminal_notice(
         }
     }
 
+    if session.is_some_and(crate::accounts::long_token::night_cover::still_signed_out) {
+        let agent_label = crate::acp::startup_error::agent_label("claude");
+        return Some(
+            SessionChatTerminalNotice::new(
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+                SessionChatTerminalNoticeSeverity::Error,
+                SessionChatTerminalNoticeSource::Watchdog,
+                crate::acp::startup_error::signed_out_title(agent_label),
+            )
+            .with_detail(crate::acp::startup_error::signed_out_detail(agent_label))
+            .with_actions(vec![SessionChatTerminalNoticeAction::switch_to_terminal(
+                "Terminal view",
+            )])
+            .with_input_blocking(false),
+        );
+    }
+
     if let Some(ext_url) = acp_state
         .and_then(|s| s.get("externalFormUrl"))
         .and_then(Value::as_str)
