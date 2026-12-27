@@ -111,7 +111,14 @@ pub(super) fn width_for_details(
 /// How wide a `wrap` row's line may make the menu before it wraps (the Inbox header's Clear Inbox).
 const WRAP_LINE_MAX: f32 = 280.0;
 
-/// Whether a row ends in an arrow or a tick, whose column every row of its menu then keeps.
+/// Whether a row opens a submenu: its arrow's column is then kept in every row of its menu, so the
+/// keys line up. Without an arrow they end at the right edge, and a ticked row's tick stands before
+/// its key (helpers/menu_letters.rs `menu_key_cell`).
+pub(super) fn has_arrow(row: &Value) -> bool {
+    row["heading"] != true && row["toggle"] != true && row["children"].is_array()
+}
+
+/// Whether a row ends in an arrow or a tick.
 pub(super) fn has_right_mark(row: &Value) -> bool {
     row["heading"] != true
         && row["toggle"] != true
@@ -152,12 +159,12 @@ pub(super) fn letters_width(rows: &[Value]) -> f32 {
     if lettered.peek().is_none() {
         return 0.0;
     }
-    let arrow = rows.iter().any(has_right_mark) && lettered.any(|row| !has_right_mark(row));
+    let arrow = rows.iter().any(has_arrow) && lettered.any(|row| !has_right_mark(row));
     LETTER + KEY_GAP + m.row_gap + if arrow { m.icon + m.row_gap } else { 0.0 }
 }
 
 /// The width that shows every row of `rows` unclipped, with no floor or ceiling. `right_marks`:
-/// the menu has the arrow and tick column (`has_right_mark`).
+/// a row of the menu ends in an arrow or a tick (`has_right_mark`).
 fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance, cx: &App) -> f32 {
     let letters = MenuRowLetters::new(rows, str::to_owned);
     let m = MenuMetrics::CONTEXT;
@@ -254,7 +261,7 @@ pub(super) fn measure_rows(
         ) / scale
     };
     let letters = MenuRowLetters::new(rows, str::to_owned);
-    let right_marks = rows.iter().any(has_right_mark);
+    let arrows = rows.iter().any(has_arrow);
     rows.iter()
         .enumerate()
         .map(|(index, row)| {
@@ -335,7 +342,7 @@ pub(super) fn measure_rows(
             let heading = row["heading"] == true;
             let accessory = if row["toggle"] == true {
                 SWITCH_WIDTH + m.row_gap
-            } else if !heading && right_marks {
+            } else if !heading && (arrows || has_right_mark(row)) {
                 m.icon + m.row_gap
             } else {
                 0.0

@@ -1,6 +1,6 @@
 //! The rail's fold: the pinned icons that stay tucked away behind the rail's arrow until it is
-//! clicked. When it opens and closes by itself, and the arrow, the pin and the second column it
-//! draws. Which icons stay in view is gx-core's (`RAIL_KEPT_SETTINGS_KEY`, with the decision).
+//! clicked. When it opens and closes by itself, and the arrow, which is its pin while it is open,
+//! and the second column it draws. Which icons stay in view is gx-core's (`RAIL_KEPT_SETTINGS_KEY`, with the decision).
 
 use std::time::Duration;
 
@@ -28,11 +28,12 @@ const RAIL_FOLD_DRAG_DWELL: Duration = Duration::from_millis(400);
 /// Around the icons of the second column.
 const RAIL_SPILL_PAD: f32 = 4.0;
 
-/// The fold's state, for this window and until it closes.
+/// The fold's state in this window.
 #[derive(Default)]
 pub(crate) struct RailFold {
     pub(super) open: bool,
-    /// The pin at the end of the opened icons: they stay open until the arrow closes them.
+    /// They stay open until the button is pressed again, after a restart too (`sidebarRailPinnedOpen`
+    /// in the window's saved layout).
     pub(super) pinned: bool,
     motion: PanelMotion,
     /// The pointer is on the rail, or on the second column beside it.
@@ -48,6 +49,16 @@ pub(crate) struct RailFold {
 }
 
 impl RailFold {
+    /// As the window's saved layout left it.
+    #[cfg(not(ghostex_web))]
+    pub(super) fn restored(pinned: bool) -> Self {
+        Self {
+            open: pinned,
+            pinned,
+            ..Self::default()
+        }
+    }
+
     /// This frame's slide, from 0 (closed) to 1 (open).
     pub(super) fn sample(&mut self, reduce_motion: bool) -> PanelFrame {
         self.motion
@@ -95,9 +106,12 @@ impl GhostexGpuiApp {
             return;
         }
         fold.open = false;
-        fold.pinned = false;
+        let was_pinned = std::mem::take(&mut fold.pinned);
         fold.spill_hovered = false;
         fold.watch += 1;
+        if was_pinned {
+            self.persist_shell_layout_state();
+        }
         // The Account usage switch may leave under the pointer, which then never leaves it.
         self.set_sidebar_rail_usage_hovered(false, cx);
         cx.notify();
@@ -144,15 +158,19 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    fn toggle_sidebar_rail_fold_pin(&mut self, cx: &mut Context<Self>) {
-        let pinned = !self.sidebar_rail.fold.pinned;
-        self.sidebar_rail.fold.pinned = pinned;
-        if pinned {
-            self.sidebar_rail.fold.watch += 1;
+    /// The button's press: opens the icons, then pins them open, then folds them.
+    fn press_sidebar_rail_fold(&mut self, cx: &mut Context<Self>) {
+        let fold = &mut self.sidebar_rail.fold;
+        if !fold.open {
+            self.open_sidebar_rail_fold(cx);
+        } else if fold.pinned {
+            self.close_sidebar_rail_fold(cx);
         } else {
-            self.watch_sidebar_rail_fold(cx);
+            fold.pinned = true;
+            fold.watch += 1;
+            self.persist_shell_layout_state();
+            cx.notify();
         }
-        cx.notify();
     }
 
     /// The dragged icon was dropped, so a wait it left on the arrow opens nothing.
@@ -188,47 +206,74 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// The arrow between the icons that stay and the tucked away ones: `hidden` of them, `dot`
-    /// while one of those needs the user. A pin dropped on it goes last among the ones that stay.
+    /// The button between the icons that stay and the tucked away ones: `hidden` of them, `dot`
+    /// while one of those needs the user. The arrow while they are tucked away, the pin while they
+    /// are open. A rail pin dropped on it goes last among the ones that stay.
+    ///
+    /// CDXC:Sidebar 2026-12-27 DECISION:
+    /// User: "pls for the rail, let's make the "Show X more" turn into pin when it's clicked on again when they are expanded / and remove the pin button pls". One button in one place: the first click opens the icons, the second pins them open, the next folds them, and its tooltip names what the next click does. It is no menu, so a second click does not close it. Supersedes the 2026-12-22 pin at the end of the opened icons.
     pub(super) fn render_sidebar_rail_arrow(
         &self,
         hidden: usize,
         dot: bool,
+        slide: PanelFrame,
         drop_target: RailDropTarget,
         appearance: &SidebarAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open = self.sidebar_rail.fold.open;
-        let label = if open {
+        let RailFold { open, pinned, .. } = self.sidebar_rail.fold;
+        let label = if pinned {
             ghostex_i18n::tr("Show fewer").to_string()
+        } else if open {
+            ghostex_i18n::tr("Keep open").to_string()
         } else if hidden == 0 {
             ghostex_i18n::tr("Show more").to_string()
         } else {
             ghostex_i18n::tr_args("Show {count} more", &[("count", &hidden.to_string())])
         };
-        let hover = appearance.hover;
+        let selected = appearance.selected;
+        let hover = if pinned { selected } else { appearance.hover };
         let tooltip = label.clone();
+        // The arrow fades into the pin, and back, as the icons slide.
+        let opened = slide.extent.clamp(0.0, 1.0);
+        let icon = |path: &'static str, opacity: f32| {
+            (opacity > 0.0).then(|| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(opacity)
+                    .child(titlebar_svg_icon(path, RAIL_ICON, appearance.chrome_icon))
+            })
+        };
         let arrow = rail_plain_button("ghostex-gpui-sidebar-rail-arrow", appearance)
             .role(gpui::Role::Button)
             .aria_label(label)
             .aria_expanded(open)
+            .when(pinned, |button| button.bg(selected))
             .hover(move |button| button.bg(hover))
-            .child(titlebar_svg_icon(
-                if open {
-                    "titlebar/chevron-up.svg"
+            .children(icon("titlebar/chevron-down.svg", 1.0 - opened))
+            .children(icon(
+                if pinned {
+                    "titlebar/pin-filled.svg"
                 } else {
-                    "titlebar/chevron-down.svg"
+                    "titlebar/pin-outline.svg"
                 },
-                RAIL_ICON,
-                appearance.chrome_icon,
+                opened,
             ))
             .when(dot && !open, |button| button.child(rail_attention_dot()))
             .on_click(cx.listener(|app, _, _, cx| {
                 cx.stop_propagation();
-                if app.sidebar_rail.fold.open {
+                app.press_sidebar_rail_fold(cx);
+            }))
+            // Escape folds what is only open for a while; pinned, the press does.
+            .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
+                let fold = &app.sidebar_rail.fold;
+                if event.keystroke.key == "escape" && fold.open && !fold.pinned {
+                    cx.stop_propagation();
                     app.close_sidebar_rail_fold(cx);
-                } else {
-                    app.open_sidebar_rail_fold(cx);
                 }
             }))
             .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -252,55 +297,6 @@ impl GhostexGpuiApp {
             )
             .into_any_element();
         rail_drop_slot(arrow, Some(drop_target), cx)
-    }
-
-    /// The pin at the end of the opened icons, which keeps them open.
-    pub(super) fn render_sidebar_rail_fold_pin(
-        &self,
-        appearance: &SidebarAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let pinned = self.sidebar_rail.fold.pinned;
-        let label = if pinned {
-            ghostex_i18n::tr("Close by itself again").to_string()
-        } else {
-            ghostex_i18n::tr("Keep open").to_string()
-        };
-        let tooltip = label.clone();
-        let selected = appearance.selected;
-        let hover = if pinned { selected } else { appearance.hover };
-        let pin = rail_plain_button("ghostex-gpui-sidebar-rail-keep-open", appearance)
-            .role(gpui::Role::Button)
-            .aria_label(label)
-            .aria_selected(pinned)
-            .when(pinned, |button| button.bg(selected))
-            .hover(move |button| button.bg(hover))
-            .child(titlebar_svg_icon(
-                if pinned {
-                    "titlebar/pin-filled.svg"
-                } else {
-                    "titlebar/pin-outline.svg"
-                },
-                RAIL_ICON,
-                appearance.chrome_icon,
-            ))
-            .on_click(cx.listener(|app, _, _, cx| {
-                cx.stop_propagation();
-                app.toggle_sidebar_rail_fold_pin(cx);
-            }))
-            .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .rail_tooltip(
-                move |window, cx| {
-                    crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
-                        tooltip.clone(),
-                        window,
-                        cx,
-                    )
-                },
-                cx,
-            )
-            .into_any_element();
-        rail_drop_slot(pin, None, cx)
     }
 
     /// The opened icons a short window has no room for in the rail, in columns beside it, level

@@ -15,6 +15,7 @@ use gpui_component::{h_flex, tooltip::Tooltip};
 
 use crate::GhostexGpuiApp;
 use crate::app::consts::*;
+use crate::app::helpers::even_tabs::TabStrip;
 use crate::app::helpers::*;
 use crate::app::model::{
     GpuiAppModalKind, ShellFocusTarget, TitlebarMode, TitlebarModeSwitcherItem,
@@ -320,19 +321,22 @@ impl GhostexGpuiApp {
         active: Option<TitlebarMode>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut tabs: Vec<AnyElement> = self
-            .web_side_panel()
-            .map(|panel| panel.tabs.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .copied()
-            .filter(|mode| view_offered(*mode))
+        let strip = self.view_tabs.clone();
+        let shown = |mode: &TitlebarMode| view_offered(*mode);
+        let modes = self.web_side_panel().map(|panel| panel.tabs.as_slice());
+        let modes = modes.unwrap_or_default().iter().copied().filter(shown);
+        let last_mode = modes
+            .clone()
+            .last()
+            .filter(|_| self.side_chat_open.is_none());
+        let mut tabs: Vec<AnyElement> = modes
             .map(|mode| {
                 strip_tab(
                     &mode.element_slug(),
                     mode.tab_label().into(),
                     mode.tab_icon(),
                     active == Some(mode),
+                    (&strip, last_mode == Some(mode)),
                     cx,
                     move |app, window, cx| {
                         app.open_view_tab(mode, window, cx);
@@ -347,12 +351,14 @@ impl GhostexGpuiApp {
                 self.web_side_chat_title(session).into(),
                 "titlebar/message-circle.svg",
                 self.web_side_chat_shown().is_some(),
+                (&strip, true),
                 cx,
                 |app, _, cx| app.web_show_side_chat_tab(cx),
                 |app, cx| app.web_close_side_chat(None, cx),
             ));
         }
         let no_tabs = tabs.is_empty();
+        strip.begin(tabs.len());
         let expanded = self.web_side_panel_expanded();
         h_flex()
             .id("ghostex-gpui-view-tab-strip")
@@ -370,6 +376,12 @@ impl GhostexGpuiApp {
             .font_family(crate::ui_fonts::UI_FONT)
             .child(
                 h_flex()
+                    .id("ghostex-gpui-view-tab-strip-row")
+                    .on_hover(cx.listener(|app, over: &bool, _, cx| {
+                        if !over && app.view_tabs.left() {
+                            cx.notify();
+                        }
+                    }))
                     .flex_shrink(1.0)
                     .min_w_0()
                     .items_center()
@@ -454,20 +466,39 @@ fn strip_tab(
     label: gpui::SharedString,
     icon: &'static str,
     active: bool,
+    (strip, last): (&TabStrip, bool),
     cx: &mut Context<GhostexGpuiApp>,
     open: impl Fn(&mut GhostexGpuiApp, &mut Window, &mut Context<GhostexGpuiApp>) + 'static,
     close: impl Fn(&mut GhostexGpuiApp, &mut Context<GhostexGpuiApp>) + Clone + 'static,
 ) -> AnyElement {
+    let cut = strip.cuts(
+        &label,
+        WORKAREA_HEADER_TITLE_TEXT_SIZE,
+        2.0 + 2.0 * WORKAREA_VIEW_TAB_HORIZONTAL_PADDING
+            + WORKAREA_VIEW_TAB_ICON_SIZE
+            + 2.0 * 6.0
+            + WORKAREA_VIEW_TAB_CLOSE_SIZE,
+        cx,
+    );
+    let whole = label.clone();
+    let closing = strip.clone();
+    let close = move |app: &mut GhostexGpuiApp, cx: &mut Context<GhostexGpuiApp>| {
+        closing.closing(last);
+        close(app, cx);
+    };
     div()
         .id(format!("ghostex-gpui-view-tab-{slug}"))
         .role(gpui::Role::Tab)
         .aria_label(label.clone())
         .aria_selected(active)
         .group("ghostex-gpui-view-tab")
+        .relative()
         .flex()
-        .flex_shrink_0()
         .h(px(WORKAREA_VIEW_TAB_HEIGHT))
-        .w(px(WORKAREA_VIEW_TAB_WIDTH))
+        .map(|tab| strip.sized(tab, 1.0))
+        .when(cut, |tab| {
+            tab.tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+        })
         .items_center()
         .gap(px(6.0))
         .rounded(px(WORKAREA_VIEW_TAB_RADIUS))

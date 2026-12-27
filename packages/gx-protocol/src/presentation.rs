@@ -1256,6 +1256,15 @@ pub struct PresentationSession {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub awaiting_approval: bool,
+    /// Everything the session waits for the user on is snoozed in the Inbox, so clients draw no
+    /// needs-you dot for it ([`PresentationSession::quieted`]) while the fields beside it still say
+    /// what it waits on. Absent (false) otherwise and on older daemons.
+    #[serde(
+        default,
+        deserialize_with = "crate::de::null_as_default",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub wait_snoozed: bool,
     /// Since when a working session has shown no output, present only while that has lasted long
     /// enough to count as stuck (gxserver's coordinators/stall.rs); clients draw the red
     /// not-moving dot and play the not-moving sound when it appears.
@@ -1592,6 +1601,31 @@ pub fn session_has_question(pending_question_count: u64, awaiting_answer: bool) 
 impl PresentationSession {
     pub fn has_question(&self) -> bool {
         session_has_question(self.pending_question_count, self.awaiting_answer)
+    }
+
+    /// The session as its dots and counts read it: while all it waits on is snoozed
+    /// ([`Self::wait_snoozed`]) it looks like one that waits on nothing. What decides whether a
+    /// session may be slept or closed reads the session itself, never this.
+    pub fn quieted(&self) -> std::borrow::Cow<'_, Self> {
+        if !self.wait_snoozed {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut quiet = self.clone();
+        quiet.awaiting_approval = false;
+        quiet.awaiting_answer = false;
+        quiet.blocked_since = None;
+        quiet.blocked_reason = None;
+        // The countdown stays, without the red.
+        if quiet.quota_wait_state.as_deref() == Some("blocked") {
+            quiet.quota_wait_state = Some("waiting".to_string());
+        }
+        let finished = (quiet.attention.as_ref())
+            .is_some_and(|attention| attention.kind == Some(AttentionKind::Finished));
+        if quiet.activity == SessionActivity::Attention && !finished {
+            quiet.activity = SessionActivity::Idle;
+            quiet.attention = None;
+        }
+        std::borrow::Cow::Owned(quiet)
     }
 
     /// Whether the session is a row of the session lists: a workspace session the daemon shows by

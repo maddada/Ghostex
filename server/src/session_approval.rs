@@ -37,6 +37,31 @@ pub fn session_holds_permission_card(session: &Value) -> bool {
             .is_some_and(|prompt| crate::connectors::is_connector_card(&prompt))
 }
 
+/// The stored card a session's agent is stopped on (an approval, a permission card, a question),
+/// named by its content; `None` while it holds none that waits.
+pub(crate) fn stored_card_wait(session: &Value, generated_at: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if !(session_holds_approval_card(session, generated_at)
+        || session_holds_permission_card(session)
+        || session_awaits_answer(session))
+    {
+        return None;
+    }
+    let stored = session_chat_prompt_setting(session)?;
+    let hash = hex::encode(Sha256::digest(stored.as_bytes()));
+    Some(hash[..16].to_string())
+}
+
+/// When the approval the session's screen shows was first read.
+pub(crate) fn screen_approval_detected_at(session: &Value) -> Option<&str> {
+    session
+        .pointer(&format!(
+            "/runtimeSettings/{SESSION_CHAT_SCREEN_APPROVAL_DETECTED_AT_KEY}"
+        ))
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+}
+
 fn session_awaits_secret(session: &Value) -> bool {
     let (Some(pid), Some(sid)) = (
         session.get("projectId").and_then(Value::as_str),
@@ -86,12 +111,7 @@ pub(crate) const SESSION_CHAT_SCREEN_APPROVAL_DETECTED_AT_KEY: &str =
 /// CDXC:SessionStatus 2026-11-21 WHY:
 /// OMP asks for an eval cell's tool calls (`commit`, any prelude helper) with the same "Allow tool" dialog, but that path raises no `tool_approval_requested` (so in OMP 18.21.0 and 19.0.1; their ordinary tool approval does raise it), so Ghostex's OMP extension sends no PermissionRequest; its hooks stay at the eval call's working and a standalone session kept its orange working dot while the chat's notice read "Allow this? (permissionPrompt)" (Ghostex 11.13.0; the report named no OMP version). Only coordinator threads had a screen record, so the screen reading now leaves a marker on any session, set and cleared by the one funnel every capture passes through, like the compaction marker; a marker only the screen can clear is read again by the stall tick until a capture shows the prompt gone.
 pub(crate) fn screen_shows_approval(session: &Value) -> bool {
-    session
-        .pointer(&format!(
-            "/runtimeSettings/{SESSION_CHAT_SCREEN_APPROVAL_DETECTED_AT_KEY}"
-        ))
-        .and_then(Value::as_str)
-        .is_some_and(|value| !value.trim().is_empty())
+    screen_approval_detected_at(session).is_some()
 }
 
 /// What one capture does to the screen marker: `(projected, write)`. `projected` is the cache's new
