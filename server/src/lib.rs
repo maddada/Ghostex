@@ -356,6 +356,7 @@ pub mod session_chat_subagent;
 pub mod session_chat_successor;
 pub mod session_chat_tail;
 pub(crate) mod session_chat_tail_cache;
+pub(crate) mod session_chat_tail_growth;
 pub mod session_chat_terminal_activity;
 pub mod session_chat_terminal_dialog;
 #[cfg(test)]
