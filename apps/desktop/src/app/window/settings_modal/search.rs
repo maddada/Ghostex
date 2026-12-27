@@ -75,10 +75,9 @@ pub(crate) fn grouped_search(
 /// `showAdvancedSettings` key are gone. This supersedes Q6 ("keep mode") of the same day.
 /// CDXC:Settings 2026-11-27 DECISION: that fold is now "Power User Flags" and holds only the rows
 /// the user picked (`ghostex_settings_catalog::power_user_flags` has their words). They render in a
-/// second pass into the collapsed fold at the bottom of their page (tabs/general/mod.rs), which
-/// shows only on Experience > Advanced or while one of the page's flags is changed; otherwise the
-/// store hides them (`hidden_keys`), from the page and from search alike. A search shows every
-/// matching row that is not hidden in its own section, and the fold stays out.
+/// second pass into the collapsed fold at the bottom of their page (tabs/general/mod.rs), for
+/// everyone since 2026-12-27. A search shows every matching row in its own section, and the fold
+/// stays out.
 /// The fold's row is plain muted text with a chevron (CDXC:Settings 2026-12-07 DECISION in
 /// fields/advanced.rs), so it doesn't invite a click.
 ///
@@ -490,7 +489,7 @@ mod tests {
     fn the_monospace_font_is_found_by_its_name_and_its_old_one() {
         for query in ["monospace", "monospace font", "font family", "ghostty font"] {
             assert!(
-                finds_row(query, "textFonts", "terminalFontFamily"),
+                finds_row(query, "terminal", "terminalFontFamily"),
                 "{query}"
             );
         }

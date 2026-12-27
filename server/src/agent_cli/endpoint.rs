@@ -672,25 +672,20 @@ async fn install_chat_hooks(
     let paths = paths.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         let settings = crate::session_lifecycle::read_sidebar_settings(&paths);
-        let interface = |value: Option<&Value>| {
+        use ghostex_settings_catalog::agents_in_terminal;
+        let interface = |value: Option<&str>| {
             value
-                .and_then(Value::as_str)
                 .filter(|value| matches!(*value, "chat" | "terminal"))
                 .map(str::to_string)
         };
+        let saved = settings.as_ref().and_then(Value::as_object);
         let chat = interface(
-            settings
-                .as_ref()
-                .and_then(|settings| settings.pointer("/preferredAgentInterfaceOverrides"))
-                .and_then(|overrides| overrides.get(&agent_id)),
+            saved
+                .and_then(agents_in_terminal::view_overrides)
+                .and_then(|overrides| overrides.get(&agent_id))
+                .and_then(Value::as_str),
         )
-        .or_else(|| {
-            interface(
-                settings
-                    .as_ref()
-                    .and_then(|s| s.get("preferredAgentInterface")),
-            )
-        })
+        .or_else(|| interface(saved.and_then(agents_in_terminal::default_view)))
         .is_none_or(|view| view == "chat");
         // Claude, Codex and OpenCode need no hook while Use agent hooks is off (agent_hooks/hook_free.rs).
         if !chat || crate::agent_hooks::hook_free::hook_free(&paths, &agent_id) {

@@ -100,7 +100,8 @@ impl ConversationCommand {
 /// goes idle (Fable review of 6d5889f7f, finding 6).
 pub(crate) const INPUT_BOX_NOT_READY: &str = "inputBoxNotReady";
 
-const WRITES_PENDING: &str = "Another write to its terminal (typed keys or a message) is still waiting or running. Try again once it is done.";
+const WRITES_PENDING: &str =
+    "Another message to it is still waiting or being sent. Try again once it is done.";
 
 fn refused(code: &'static str, message: impl Into<String>) -> DomainStateError {
     DomainStateError {
@@ -197,9 +198,7 @@ fn busy_refusal(
     )
     .is_some_and(|notice| notice.blocks_queued_delivery() && !is_delivery_verdict(&notice))
     {
-        return Some(
-            "A dialog or notice is open in its terminal. Answer or close it first.".into(),
-        );
+        return Some("A question or notice is open in its chat. Answer or close it first.".into());
     }
     None
 }

@@ -321,6 +321,7 @@ impl GhostexGpuiApp {
                     shell_layout_state.sidebar_rail_pinned_open,
                 ),
                 view_picker_scroll: ScrollHandle::new(),
+                view_picker_more_open: false,
                 view_strip_drop_index: None,
                 browser_page_row_drop_index: None,
                 view_strip_layout: shell_layout_state.view_strip_layout,

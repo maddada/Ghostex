@@ -175,6 +175,9 @@ impl GhostexGpuiApp {
                 self.gx_store_perform_attention_effect(effect, cx)
             }
             Effect::MachineLive { machine } => {
+                self.gx_store
+                    .notifications
+                    .mark_awaiting_live_feed(machine.clone());
                 self.gx_store_refresh_notification_feed(machine.clone(), cx);
                 self.gx_store_refresh_inbox(machine.clone(), cx);
                 self.owner_security_show_pending_requests(

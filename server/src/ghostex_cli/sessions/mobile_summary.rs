@@ -598,12 +598,20 @@ pub(super) fn insert_built_in_features(map: &mut Map<String, Value>) {
     ) {
         features.push(ghostex_settings_catalog::built_in_extensions::BEADS);
     }
+    let mut features_off = crate::ghostex_cli::built_in_extensions::disabled_built_in_features();
+    /*
+    CDXC:Experience 2026-12-27 DECISION:
+    The user put the question "How often do you use agents in the terminal?" on the phone too, and "the phone follows the answer on each computer". `agentsInTerminal` is a setting, not a built-in feature, so its id joins one of the two lists here: `builtInFeatures` while this computer's answer shows agents in the terminal (Daily), `builtInFeaturesOff` while it hides them (Rarely or Sometimes). A computer too old to know the question is in neither, which the phone reads as shown and leaves the question out of its Settings; an older phone ignores the id.
+    SEE-ALSO: apps/mobile/app/src/sessions/agentsInTerminalSwitch.ts, packages/settings-catalog/src/agents_in_terminal.rs.
+    */
+    if crate::ghostex_cli::built_in_extensions::agents_in_terminal_shown() {
+        features.push(ghostex_settings_catalog::agents_in_terminal::KEY);
+    } else {
+        features_off.push(ghostex_settings_catalog::agents_in_terminal::KEY);
+    }
     map.insert("builtInFeatures".to_string(), json!(features));
     // CDXC:VoiceMode 2026-10-25 WHY: a feature that is on by default (the voice agent) cannot be read from `builtInFeatures`, where a computer too old to know its switch leaves it out; `builtInFeaturesOff` names it only when this computer has it switched off (`disabled_features_with`).
-    map.insert(
-        "builtInFeaturesOff".to_string(),
-        json!(crate::ghostex_cli::built_in_extensions::disabled_built_in_features()),
-    );
+    map.insert("builtInFeaturesOff".to_string(), json!(features_off));
 }
 
 fn mobile_sort_order(session: &Value) -> f64 {
