@@ -768,7 +768,7 @@ pub(super) async fn route_chat_http(
                         value,
                     )
                 })
-                .unwrap_or("more_menu");
+                .unwrap_or("unknown");
             let telemetry_client = params
                 .get("client")
                 .and_then(Value::as_str)
@@ -778,7 +778,7 @@ pub(super) async fn route_chat_http(
                         value,
                     )
                 })
-                .unwrap_or("server");
+                .unwrap_or("unknown");
             match crate::acp::channel::switch_to_cli(
                 &state,
                 &project_id,
@@ -845,7 +845,7 @@ pub(super) async fn route_chat_http(
                         value,
                     )
                 })
-                .unwrap_or("server");
+                .unwrap_or("unknown");
             let outcome = if cancel {
                 crate::acp::channel::cancel_switch_to_acp(&state, &project_id, &session_id).await
             } else {
@@ -890,7 +890,7 @@ pub(super) async fn route_chat_http(
                         value,
                     )
                 })
-                .unwrap_or("bulk_modal");
+                .unwrap_or("unknown");
             let telemetry_client = params
                 .get("client")
                 .and_then(Value::as_str)
@@ -900,7 +900,7 @@ pub(super) async fn route_chat_http(
                         value,
                     )
                 })
-                .unwrap_or("server");
+                .unwrap_or("unknown");
             match crate::acp::channel::switch_eligible_sessions_to_acp(
                 &state,
                 caller.is_user_device(),

@@ -718,7 +718,7 @@ impl<'a> DomainRepository<'a> {
                     lifecycle_state: row.get(0)?,
                     agent_id: row.get(1)?,
                     agent_command: row.get(2)?,
-                    is_non_cli: row.get::<_, bool>(3)?,
+                    is_non_cli: row.get::<_, Option<bool>>(3)?.unwrap_or(false),
                 })
             })
             .map_err(sql_error)?
