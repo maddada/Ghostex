@@ -192,8 +192,8 @@ impl GhostexGpuiApp {
     /// Goes to the strip of the project `group` is in the sidebar, as it was left. Returns whether
     /// there was anything to do: something of it is open, and another strip is in view.
     ///
-    /// CDXC:Islands 2026-12-25 WHY:
-    /// A click on a project folds it in Classic. The page the user approved for one strip per project (Q135) said "Pick a project and its strip comes back the way you left it", so in Flow the click goes there first, and folds like Classic's once it is there or when nothing of it is open.
+    /// CDXC:Islands 2026-12-27 DECISION:
+    /// User: "pleas ein flow we need to change click on a project in the sidebar to be just like it works in classic or ppl will complain". So a click on a project never comes here, it only folds and unfolds the project's list, by Classic's own code (native_sidebar/project_header.rs). The keys for project 1 to 9 do come here. Supersedes 2026-12-25, when a click went to the project's strip first, for the page of Q135 said "Pick a project and its strip comes back the way you left it".
     pub(crate) fn islands_go_to_project(&mut self, group: &str, cx: &mut Context<Self>) -> bool {
         let project = ProjectKey::parse_sidebar_group_id(group).filter(|_| self.islands_on());
         let lane = project.and_then(|project| self.gx_store_flow_lane_of_project(&project));
