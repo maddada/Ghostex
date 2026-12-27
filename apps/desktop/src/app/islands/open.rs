@@ -315,6 +315,15 @@ impl GhostexGpuiApp {
     ) {
         let stage = self.islands_stage(cx);
         let closing = stage.read(cx).closing(close);
+        if closing
+            .iter()
+            .any(|content| self.island_is_failed_start(content.id))
+        {
+            if self.islands_close_failed_starts(&closing, cx) {
+                self.islands_close(close, source, cx);
+            }
+            return;
+        }
         let pages = closing
             .iter()
             .filter_map(|content| {

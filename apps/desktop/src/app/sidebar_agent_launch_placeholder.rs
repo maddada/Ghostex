@@ -572,6 +572,53 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    fn newest_open_agent_launch(&self, project: &ghostex_gx_core::ProjectKey) -> Option<usize> {
+        let project = project.to_workspace_project_id();
+        self.agent_launch_placeholders.iter().rposition(|launch| {
+            !launch.closed_by_user
+                && launch.project_id == project
+                && !self.launch_has_session(launch)
+        })
+    }
+
+    fn launch_has_session(&self, launch: &AgentLaunchPlaceholder) -> bool {
+        let tab = launch.shell_session_id;
+        self.agent_launch_placeholder_shown(launch)
+            && self.workspace_terminal_key_for_shell_session(tab).is_some()
+    }
+
+    /// The tab that was put up for an agent that did not start becomes that of its card
+    /// (start_failure_panes.rs).
+    pub(crate) fn take_agent_launch_placeholder(
+        &mut self,
+        start: &crate::app::gx_store::Start,
+    ) -> Option<TerminalSessionId> {
+        if start.is_terminal() || self.islands_on() {
+            return None;
+        }
+        let at = self.newest_open_agent_launch(start.project())?;
+        let launch = self.agent_launch_placeholders.remove(at)?;
+        Some(launch.shell_session_id)
+    }
+
+    /// The message box that was put up for the newest agent on its way in `project`.
+    pub(crate) fn box_of_launch(
+        &self,
+        project: &ghostex_gx_core::ProjectKey,
+    ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
+        if self.islands_on() {
+            return None;
+        }
+        let launch = &self.agent_launch_placeholders[self.newest_open_agent_launch(project)?];
+        let views = if self.agent_launch_placeholder_shown(launch) {
+            &self.native_chat_views
+        } else {
+            let parked = &self.parked_agents_chat_runtimes_by_project;
+            &parked.get(&launch.project_id)?.native_views
+        };
+        views.get(&launch.shell_session_id).cloned()
+    }
+
     /// Cancels an unbound placeholder staged for a sidebar `group_id`.
     pub(crate) fn cancel_agent_launch_placeholder_for_group(
         &mut self,

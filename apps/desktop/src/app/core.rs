@@ -518,6 +518,11 @@ pub struct GhostexGpuiApp {
     /// Pending attaches whose early chat (the `attachSessionMetadata` preview) has started, so a
     /// Chat intent armed while one runs starts it once (workspace_events.rs).
     pub(crate) local_workspace_attach_chat_previewed: HashSet<GpuiLocalWorkspaceSessionKey>,
+    /// The terminals that could not be attached, by the card in their tab (start_failure_panes.rs).
+    pub(crate) terminals_not_attached: HashMap<
+        GpuiWorkspaceTerminalSessionKey,
+        crate::app::native_chat::start_failure_card::StartFailurePane,
+    >,
     /// Sessions whose attach gxserver refused because of their account (`accountUnavailable`),
     /// with the account id they were on then. See `local_workspace_attach_refused_still` in
     /// workspace_events.rs.

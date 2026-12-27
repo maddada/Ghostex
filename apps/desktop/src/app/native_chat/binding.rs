@@ -40,6 +40,14 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> Option<Entity<NativeChatView>> {
         let existing = self.native_chat_views.get(&session_id).cloned();
+        // Its tab has the key of its row, for which there is no session.
+        #[cfg(not(ghostex_web))]
+        if self
+            .workspace_terminal_session_key(session_id)
+            .is_some_and(|key| self.failed_start(&key).is_some())
+        {
+            return existing;
+        }
         if let Some(view) = &existing
             && (!view.read(cx).config.session_id.is_empty()
                 || self

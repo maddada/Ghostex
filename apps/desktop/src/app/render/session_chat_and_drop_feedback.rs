@@ -321,7 +321,8 @@ impl GhostexGpuiApp {
                         return;
                     }
                     this.focus_agents_pane(pane_id, cx);
-                    if !this.claude_cloud_chat_page_expected(session_id)
+                    if this.start_failure_in_tab(session_id).is_none()
+                        && !this.claude_cloud_chat_page_expected(session_id)
                         && this
                             .native_chat_view_for_shell_session(session_id)
                             .is_none()

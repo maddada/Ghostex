@@ -22,10 +22,17 @@ use ghostex_gx_core::{
 use serde_json::{Value, json};
 
 use super::super::host::now_ms;
+use super::start::Landed;
 use crate::GhostexGpuiApp;
 
-/// Safety TTL for an optimistically staged pending sidebar row if its create RPC never settles.
-const PENDING_SESSION_TTL_MS: u64 = 30_000;
+/// Safety TTL for an optimistically staged pending sidebar row if its create RPC never settles. It
+/// outlasts the two calls of a launch, which give up after a minute each: the row says that it
+/// failed then (failed_start.rs).
+const PENDING_SESSION_TTL_MS: u64 = 150_000;
+
+pub(super) fn pending_row_expires() -> u64 {
+    now_ms().saturating_add(PENDING_SESSION_TTL_MS)
+}
 
 /// One optimistically staged pending sidebar row whose create RPC is still in flight.
 #[derive(Clone, Debug)]
@@ -55,6 +62,14 @@ pub(crate) struct CreateHost {
     pub(super) pending_seq: u64,
     /// In-flight optimistic sidebar rows, oldest first.
     pub(super) pending_creates: Vec<PendingCreate>,
+    /// The chats and terminals that did not start, oldest first (failed_start.rs).
+    #[cfg(not(ghostex_web))]
+    pub(super) failed_starts: Vec<super::failed_start::FailedStart>,
+    /// The ids of all of this window's that were ever in the file.
+    #[cfg(not(ghostex_web))]
+    pub(super) failed_starts_saved: std::collections::HashSet<String>,
+    #[cfg(not(ghostex_web))]
+    pub(super) failed_starts_due: Option<gpui::Task<()>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -232,8 +247,9 @@ impl GhostexGpuiApp {
             .pending_creates
             .retain(|entry| entry.expires_at_ms > now);
         self.gx_store.create.pending_seq = self.gx_store.create.pending_seq.saturating_add(1);
+        // One that does not start keeps its id over a restart, where the count begins again.
         let session_id = format!(
-            "{PENDING_SESSION_ID_PREFIX}{}",
+            "{PENDING_SESSION_ID_PREFIX}{now}_{}",
             self.gx_store.create.pending_seq
         );
         let key = SessionKey {
@@ -280,19 +296,19 @@ impl GhostexGpuiApp {
         Some(key)
     }
 
-    /// Promotes a staged pending row to the real session key returned by gxserver, or returns
-    /// `true` when the user already closed that pending row before the create RPC returned (in
-    /// which case the real session is hidden immediately and closed in the background).
+    /// Promotes a staged pending row to the real session key returned by gxserver. When the user
+    /// already closed that pending row before the create RPC returned, the real session is hidden
+    /// immediately and closed in the background.
     pub(crate) fn gx_store_finish_pending_create(
         &mut self,
         pending: Option<&SessionKey>,
         real: &SessionKey,
         cx: &mut gpui::Context<Self>,
-    ) -> bool {
+    ) -> Landed {
         #[cfg(not(ghostex_web))]
         self.gx_store_flow_chat_made();
         let Some(pending) = pending else {
-            return false;
+            return Landed::InFront;
         };
         let unified = &mut self.gx_store.unified_sidebar;
         unified.new_session_landed(pending, real);
@@ -334,8 +350,10 @@ impl GhostexGpuiApp {
                 self.gx_store_update_sidebar_list(cx);
             }
             self.gx_store_close_discarded_session_in_background(real, cx);
-            return true;
+            return Landed::Closed;
         }
+        #[cfg(not(ghostex_web))]
+        let landed = self.failed_start_was_made(pending, real, cx);
         let output = self.gx_store.core.handle(
             Event::Intent(Intent::PromotePendingSession {
                 from: pending.clone(),
@@ -347,7 +365,11 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_list.note_changes(&output.changes);
             self.gx_store_update_sidebar_list(cx);
         }
-        false
+        #[cfg(not(ghostex_web))]
+        let landed = landed.unwrap_or(Landed::InFront);
+        #[cfg(ghostex_web)]
+        let landed = Landed::InFront;
+        landed
     }
 
     /// Removes a staged pending row when its create RPC fails or is refused.
@@ -363,6 +385,16 @@ impl GhostexGpuiApp {
             .create
             .pending_creates
             .retain(|entry| &entry.key != pending);
+        #[cfg(not(ghostex_web))]
+        self.forget_failed_start(pending, cx);
+        self.gx_store_remove_pending_row(pending, cx);
+    }
+
+    pub(super) fn gx_store_remove_pending_row(
+        &mut self,
+        pending: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let output = self.gx_store.core.handle(
             Event::Intent(Intent::RemovePendingSession {
                 session: pending.clone(),
@@ -383,6 +415,11 @@ impl GhostexGpuiApp {
         pending: &SessionKey,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        if self.failed_start(pending).is_some() {
+            self.close_failed_start(pending, cx);
+            return;
+        }
         if let Some(entry) = self
             .gx_store
             .create
@@ -419,7 +456,12 @@ impl GhostexGpuiApp {
             .pending_creates
             .iter_mut()
             .rev()
-            .find(|entry| !entry.cancelled_by_user && entry.key.project_key() == *project)
+            .find(|entry| {
+                // One that is tried again has its own tab, which says so itself (failed_start.rs).
+                !entry.cancelled_by_user
+                    && entry.key.project_key() == *project
+                    && entry.expires_at_ms != ghostex_gx_core::PENDING_SESSION_KEPT
+            })
             .map(|entry| {
                 entry.cancelled_by_user = true;
                 entry.key.clone()
@@ -435,6 +477,27 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_list.note_changes(&output.changes);
             self.gx_store_update_sidebar_list(cx);
         }
+    }
+
+    /// A terminal that was made and could not be started leaves nothing behind.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn gx_store_discard_made_terminal(
+        &mut self,
+        made: &crate::app::model::GpuiLocalWorkspaceSessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let made = SessionKey::local(made.project_id.as_str(), made.session_id.as_str());
+        let hide = self.gx_store.core.handle(
+            Event::Intent(Intent::HideSession {
+                session: made.clone(),
+            }),
+            now_ms(),
+        );
+        if !hide.changes.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&hide.changes);
+            self.gx_store_update_sidebar_list(cx);
+        }
+        self.gx_store_close_discarded_session_in_background(&made, cx);
     }
 
     fn gx_store_close_discarded_session_in_background(

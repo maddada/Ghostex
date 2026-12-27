@@ -979,6 +979,11 @@ impl GhostexGpuiApp {
             authoritative project path, configured command, launch policy,
             and attach metadata.
             */
+            let start = self.gx_store_start_of_agent(
+                &message.project_id,
+                &message.agent_id,
+                message.account_id.as_deref(),
+            );
             let account_id = message.account_id;
             let agent_id = message.agent_id;
             let preferred_interface = message.preferred_interface;
@@ -1034,13 +1039,13 @@ impl GhostexGpuiApp {
                             );
                         }
                     }
-                    Err(message) => {
-                        this.show_agent_launch_failure(message.as_str(), cx);
+                    Err(error) => {
+                        this.gx_store_native_start_failed(start, &error, cx);
                         if let Some(request_id) = request_id.as_deref() {
                             this.dispatch_gpui_first_launch_create_project_session_result(
                                 request_id,
                                 false,
-                                Some(message.as_str()),
+                                Some(error.message.as_str()),
                                 cx,
                             );
                         }
@@ -1077,6 +1082,10 @@ impl GhostexGpuiApp {
             PowerShell process, or route creation back through CEF.
             */
             let project_id = message.project_id;
+            let start = crate::app::gx_store::Start::terminal(
+                ghostex_gx_core::ProjectKey::local(project_id.as_str()),
+                None,
+            );
             let request_id = message.request_id;
             let background = _cx.background_executor().clone();
             _cx.spawn(async move |this, cx| {
@@ -1114,18 +1123,13 @@ impl GhostexGpuiApp {
                             );
                         }
                     }
-                    Err(message) => {
-                        this.dispatch_gpui_app_modal_toast(
-                            "warning",
-                            "Terminal unavailable",
-                            message.as_str(),
-                            cx,
-                        );
+                    Err(error) => {
+                        this.gx_store_native_start_failed(start, &error, cx);
                         if let Some(request_id) = request_id.as_deref() {
                             this.dispatch_gpui_first_launch_create_project_session_result(
                                 request_id,
                                 false,
-                                Some(message.as_str()),
+                                Some(error.message.as_str()),
                                 cx,
                             );
                         }
@@ -1244,6 +1248,10 @@ impl GhostexGpuiApp {
         origin: GpuiLocalWorkspaceAttachOrigin,
         cx: &mut gpui::Context<Self>,
     ) {
+        // One that was never made (start_failure_panes.rs).
+        if ghostex_gx_core::is_pending_session_id(&key.session_id) {
+            return;
+        }
         // A restore pass runs on every sidebar snapshot; it does not ask again for a session whose
         // account gxserver refused, while that account is unchanged. A click, fork or wake asks.
         if origin == GpuiLocalWorkspaceAttachOrigin::SurfacedRestore {
@@ -1320,6 +1328,10 @@ impl GhostexGpuiApp {
                     }
                     Ok(_) => {
                         this.local_workspace_attach_refused.remove(&key);
+                        let of = GpuiWorkspaceTerminalSessionKey::Local(key.clone());
+                        if this.terminals_not_attached.remove(&of).is_some() {
+                            cx.notify();
+                        }
                     }
                     Err(_) => {}
                 }
@@ -1447,6 +1459,7 @@ impl GhostexGpuiApp {
                             GpuiLocalWorkspaceAttachOrigin::SurfacedRestore
                                 | GpuiLocalWorkspaceAttachOrigin::BackgroundSelect
                         ) {
+                            this.say_surfaced_terminal_not_attached(&key, &error, cx);
                             return;
                         }
                         this.cancel_sidebar_focus_border_handoff();

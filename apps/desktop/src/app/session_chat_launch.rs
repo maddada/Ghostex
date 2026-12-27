@@ -21,6 +21,11 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let background = cx.background_executor().clone();
+        let start = self.gx_store_start_of_agent(
+            &message.project_id,
+            &message.agent_id,
+            message.account_id.as_deref(),
+        );
         cx.spawn(async move |this, cx| {
             let request_id = message.request_id;
             let created = background.spawn(async move {
@@ -38,7 +43,7 @@ impl GhostexGpuiApp {
                     // The agent CLI's own startup is the longest wait before a new chat's composer can show its model and status line, so the provider start (inside the attach plan) runs beside the read that mounts the chat instead of after it.
                     let plan_key = key.clone();
                     let plan = background.spawn(async move {
-                        gpui_prepare_local_workspace_attach_terminal_plan(&plan_key, GpuiLocalWorkspaceAttachIntent::Attach).map(|plan| (plan_key, plan))
+                        gpui_prepare_local_workspace_attach_terminal_plan(&plan_key, GpuiLocalWorkspaceAttachIntent::Attach).map(|plan| (plan_key, plan)).map_err(GpuiGxserverRpcError::from)
                     });
                     let preview_key = key.clone();
                     let metadata = background.spawn(async move {
@@ -73,16 +78,19 @@ impl GhostexGpuiApp {
                         if opened {
                             Ok(())
                         } else {
-                            Err("Ghostex could not open the new agent session.".to_string())
+                            Err("Ghostex could not open the new agent session.".to_string().into())
                         }
                     }
                     Err(error) => Err(error),
                 };
-                if let Err(error) = &outcome {
-                    this.show_agent_launch_failure(error, cx);
+                match &outcome {
+                    // It was made, and its chat is there to say so.
+                    Err(error) if attach_key.is_some() => this.show_agent_launch_failure(&start, &error.message, cx),
+                    Err(error) => this.gx_store_native_start_failed(start, error, cx),
+                    Ok(()) => {}
                 }
                 if let Some(request_id) = request_id.as_deref() {
-                    this.dispatch_gpui_first_launch_create_project_session_result(request_id, outcome.is_ok(), outcome.as_ref().err().map(String::as_str), cx);
+                    this.dispatch_gpui_first_launch_create_project_session_result(request_id, outcome.is_ok(), outcome.as_ref().err().map(|error| error.message.as_str()), cx);
                 }
             });
         }).detach();

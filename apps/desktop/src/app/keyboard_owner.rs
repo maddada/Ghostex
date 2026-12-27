@@ -348,6 +348,9 @@ impl GhostexGpuiApp {
         session_id: TerminalSessionId,
         mount: Option<FocusedTerminalTextMountTarget>,
     ) -> ShellKeyboardOwner {
+        if let Some(pane) = self.start_failure_in_tab(session_id) {
+            return ShellKeyboardOwner::StartFailure(pane.focus.clone());
+        }
         if self.agents_chat_mode_sessions.contains(&session_id) {
             return ShellKeyboardOwner::ChatComposer(session_id);
         }
@@ -587,6 +590,14 @@ impl GhostexGpuiApp {
                 let focus_handle = surface.read(cx).focus_handle.clone();
                 focus_handle.focus(window, cx);
                 surface.update(cx, |surface, _| surface.focus());
+            }
+            ShellKeyboardOwner::StartFailure(card) => {
+                self.pending_keyboard_handoff = None;
+                self.reclaim_gpui_root_for_chrome_input_focus();
+                // One of its buttons may have it.
+                if !card.contains_focused(window, cx) {
+                    window.focus(&card, cx);
+                }
             }
             ShellKeyboardOwner::GpuiViewPanelSurface => {
                 self.pending_keyboard_handoff = None;

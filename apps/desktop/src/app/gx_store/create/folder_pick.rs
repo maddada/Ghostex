@@ -189,7 +189,17 @@ impl GhostexGpuiApp {
                         );
                     }
                 }
-                Err(error) => this.gx_store_add_project_failed(request_id.as_deref(), &error, cx),
+                // The project is there. What did not start says so in its own place.
+                Err(error) => {
+                    if let Some(request_id) = request_id.as_deref() {
+                        this.dispatch_gpui_first_launch_create_project_session_result(
+                            request_id,
+                            false,
+                            Some(&error),
+                            cx,
+                        );
+                    }
+                }
             });
         })
         .detach();

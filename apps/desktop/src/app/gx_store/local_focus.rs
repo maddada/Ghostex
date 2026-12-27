@@ -695,6 +695,10 @@ impl GhostexGpuiApp {
         tab_lists_changed: bool,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        #[cfg(not(ghostex_web))]
+        if tab_lists_changed {
+            self.stand_failed_rows(cx);
+        }
         // A selection held for a row that had not arrived is placed once the row is there.
         self.gx_store_place_unplaced_selection(cx);
         // A focus the core applied on a machine it held no rows for (startup restore, a remote

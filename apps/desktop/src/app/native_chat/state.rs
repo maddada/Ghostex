@@ -200,6 +200,9 @@ pub(crate) struct NativeChatView {
     /// The open subagent transcript's items, projected and spliced on their own channel.
     pub(crate) subagent_items: Arc<Vec<TranscriptItem>>,
     pub(crate) error: Option<String>,
+    /// The chat did not start: the card that says so, over the box with what was typed
+    /// (gx_store/create/failed_start.rs).
+    pub(crate) start_failure: Option<Entity<super::start_failure_card::StartFailureCard>>,
     pub(crate) input: Option<Entity<TextareaState>>,
     input_enter_sends: bool,
     /// Send was pressed in a page box (page_box.rs), which happens once in its life.
@@ -959,6 +962,7 @@ impl NativeChatView {
             config,
             runtime,
             error,
+            start_failure: None,
             snapshot: Arc::new(json!({
                 "composerPlaceholder": placeholder,
                 "composerActions": {"summary": true, "note": false, "stash": true, "attach": true, "terminal": true},

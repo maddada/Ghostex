@@ -10,6 +10,15 @@
 use crate::{language, tr, tr_args, Language};
 
 const SENT: &[&str] = &[
+    // The card of a chat or terminal that did not start (gx-core/src/start_failure.rs).
+    "Couldn't start {agent}",
+    "Terminal didn't start",
+    "{computer} isn't connected",
+    "Connect it, then try again.",
+    "{who} didn't answer. Try again in a moment.",
+    "Ghostex couldn't start it. Try again.",
+    "Ghostex couldn't open it in {project}. Try again.",
+    "Ghostex couldn't open it. Try again.",
     // The selection can be a model, an effort level, or both.
     "The chat option change failed: {message}",
     "The change to {selection} failed: {message}",

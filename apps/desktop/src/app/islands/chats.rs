@@ -435,6 +435,9 @@ impl GhostexGpuiApp {
     }
 
     fn ensure_island_chat(&mut self, id: ContentId, cx: &mut Context<Self>) {
+        if self.island_is_failed_start(id) {
+            return;
+        }
         if let Some(chat) = self.islands.finishing.take(id) {
             self.islands.chats.insert(id, chat);
         }
@@ -675,6 +678,10 @@ impl GhostexGpuiApp {
             let Some(key) = self.islands.contents.key(id).cloned() else {
                 continue;
             };
+            // No list has it. It stays until its card is closed.
+            if self.failed_start(&key).is_some() {
+                continue;
+            }
             // A computer that is not connected says nothing about its sessions.
             let Some(loaded) = store.loaded_live(&key.machine) else {
                 continue;
@@ -768,9 +775,13 @@ impl GhostexGpuiApp {
                     return Some((id, self.island_view_face(id, view)));
                 }
                 let key = self.islands.contents.key(id)?;
+                let failed = self.failed_start(key);
+                let failed = failed.map(|failed| Body::Failed(failed.card().clone()));
                 let chat = self.islands.chats.get(&id);
                 let chat = chat.map(|chat| Body::Chat(chat.view.clone()));
-                let body = chat.or_else(|| self.island_terminal_pane(id).map(Body::Terminal));
+                let body = failed
+                    .or(chat)
+                    .or_else(|| self.island_terminal_pane(id).map(Body::Terminal));
                 // The popup draws it, also while its island still fades.
                 let body = body.filter(|_| !self.is_popped_out(id));
                 Some((id, self.island_face(key, body)))
@@ -836,6 +847,7 @@ impl GhostexGpuiApp {
             dot: state.map(|(color, _)| color),
             doing: state.map(|(_, doing)| doing),
             both: !row.is_draft
+                && !matches!(body, Some(Body::Failed(_)))
                 && self.session_chat_agent(key).is_some()
                 && (!row.non_cli_mode
                     || agents_in_terminal::shown(
@@ -855,7 +867,7 @@ pub(super) fn workspace_project_id(key: &SessionKey) -> String {
 }
 
 /// The desktop's key for a session.
-pub(super) fn workspace_key(key: &SessionKey) -> GpuiWorkspaceTerminalSessionKey {
+pub(crate) fn workspace_key(key: &SessionKey) -> GpuiWorkspaceTerminalSessionKey {
     match &key.machine {
         MachineId::Local => GpuiWorkspaceTerminalSessionKey::Local(GpuiLocalWorkspaceSessionKey {
             project_id: key.project_id.clone(),
