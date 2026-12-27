@@ -143,7 +143,10 @@ impl IslandsStage {
         let slots = slots.filter(|slot| current || *slot == HeaderSlot::NewPane);
         let slots = slots.filter_map(|slot| {
             let state = app.island_slot_state(content, slot, cx);
+            // Without its number yet, as in a new chat, the context % would only be a gap.
+            let empty = slot == HeaderSlot::SessionDetails && state.status.is_none();
             let there = state.available && (state.in_use || app.header_slot_pinned(slot));
+            let there = there && !empty;
             there.then(|| (slot, state, app.project_button_words(slot)))
         });
         slots.collect()
