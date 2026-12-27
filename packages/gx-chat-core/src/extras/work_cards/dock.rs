@@ -811,8 +811,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     });
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
-    // The suggestions the user queued, on their way to the agent (`suggestion_queue`).
-    let queued = crate::extras::suggestion_queue::dock_value(state);
+    // The suggestions in the queue at the chat box, which Catch up can take back.
+    let queued = crate::extras::suggestion_queue::rows(state);
     // What Catch up goes through after the pings: everything under Review, then Finished, pages and
     // to-do style statuses alike (`inbox_catch_up::caught_up_statuses`).
     let catch_up_statuses = super::inbox_catch_up::caught_up_statuses(&statuses);
@@ -824,7 +824,6 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         && snoozed_rows.is_empty()
         && undo_toast.is_null()
         && being_built.is_null()
-        && queued.is_null()
         // A Catch up run keeps the dock to show its end card (inbox_catch_up.rs).
         && !state.extras.panels.inbox_catch_up.open
     {
@@ -952,7 +951,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "catchUpButton": super::inbox_catch_up::button(&rows, &catch_up_statuses),
         // The same as two Catch ups, for a client that keeps what finished apart.
         "catchUpParts": super::inbox_catch_up::parts(&rows, &catch_up_statuses, suggestion_asks.len()),
-        "catchUp": super::inbox_catch_up::value(state, context, &catch_up_rows(), &catch_up_statuses, &super::inbox_catch_up::Past { recent: &recent_rows, snoozed: &snoozed_rows, queued: queued["rows"].as_array().map_or(&[], Vec::as_slice) }),
+        "catchUp": super::inbox_catch_up::value(state, context, &catch_up_rows(), &catch_up_statuses, &super::inbox_catch_up::Past { recent: &recent_rows, snoozed: &snoozed_rows, queued: &queued }),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
         // How many are for review, which the bar says while the Inbox is closed (`inbox_review`).
@@ -968,9 +967,6 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // The Being built row and the list it opens, `null` when nothing is coming
         // (`being_built::dock_value`); a renderer from before it draws nothing for it.
         "beingBuilt": being_built,
-        // "4 queued" over the list, `null` with nothing queued; a renderer from before it
-        // draws nothing for it.
-        "queued": queued,
         // Every renderer reads `recent` (the answered rows were its copy, read only when `recent`
         // was missing); left empty so a day of answers is not carried twice.
         "answered": [],
