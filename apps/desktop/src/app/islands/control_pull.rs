@@ -137,6 +137,7 @@ pub(super) async fn run(
 
     gpui::measure::start();
     let start = Instant::now();
+    let clock = clock();
     let (sender, mut moves) = unbounded::<(Instant, (f32, f32))>();
     let hand = plan.clone();
     std::thread::Builder::new()
@@ -216,8 +217,26 @@ pub(super) async fn run(
         "heard": heard.iter().map(|h| json!([h.sent, h.began, h.took, h.at.0, h.at.1])).collect::<Vec<_>>(),
         "stats": stats.borrow().clone(),
         "note": gpui::measure::note(),
+        "clock": clock,
     });
     Ok(answer)
+}
+
+/// The computer's clock at the start in ms, which the X server's own notes of when a picture was
+/// shown go by.
+#[cfg(target_os = "linux")]
+fn clock() -> Option<f64> {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let read = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
+    (read == 0).then(|| now.tv_sec as f64 * 1000.0 + now.tv_nsec as f64 / 1e6)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn clock() -> Option<f64> {
+    None
 }
 
 async fn pause(ms: f32, cx: &mut AsyncApp) {
