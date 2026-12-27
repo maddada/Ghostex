@@ -61,10 +61,12 @@ pub fn start_failure_words(failure: &StartFailure) -> StartFailureWords {
     let timed_out =
         failure.code == Some("timeout") || message.to_ascii_lowercase().contains("timed out");
     // gxserver refuses an agent in a sentence for the user, as with an account that needs signing
-    // in; a failure inside it is for Details.
+    // in; a failure inside it is for Details. Another computer's answer comes without its code, and
+    // then only the words tell the two apart.
     let refusal = matches!(failure.starting, Starting::Agent(_))
         && failure.code.is_some_and(|code| code != "internalError")
-        && !message.is_empty()
+        && message.starts_with(|first: char| first.is_uppercase())
+        && message.ends_with(['.', '!', '?'])
         && !message.contains('\n')
         && message.chars().count() <= LONGEST_SENTENCE;
     let sentence = if failure.unanswered || timed_out {

@@ -267,6 +267,7 @@ impl GhostexGpuiApp {
         let Some(row) = self.failed_start(key).map(Self::row_of_failed_start) else {
             return;
         };
+        self.gx_store.refresh_row_focus_cache();
         self.put_pending_row(key, row, PENDING_SESSION_KEPT, cx);
     }
 
