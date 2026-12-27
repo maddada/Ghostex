@@ -163,6 +163,8 @@ impl StoragePage {
             .flex_shrink_1()
             .gap(px(5.0))
             .items_center()
+            // Too long for a narrow window, the path loses its start, not the folder on screen.
+            .justify_end()
             .overflow_hidden()
             .whitespace_nowrap()
             .text_size(px(13.0));
