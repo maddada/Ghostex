@@ -26,8 +26,6 @@
 //! "times"                             when each frame since the last "times" was drawn, in ms
 
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
-use std::os::unix::net::UnixListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{LazyLock, Mutex};
@@ -144,6 +142,14 @@ enum Command {
     Wait(u64),
     State,
     Times,
+    Scroll(super::control_scroll::Scroll),
+    InWindow(usize, Box<Command>),
+    Windows,
+    /// A file with every computer's made-up list, or "" for the real ones.
+    Inbox(String),
+    /// Changes a made-up row every so many ms, so many times.
+    InboxChurn(u64, u32),
+    ShowInbox,
 }
 
 struct Request {
@@ -161,12 +167,10 @@ pub(crate) fn listen(window: &Window, cx: &mut Context<GhostexGpuiApp>) {
         return;
     }
     let (sender, mut requests) = unbounded::<Request>();
-    let _ = std::fs::remove_file(&path);
-    let bound = UnixListener::bind(&path).and_then(|listener| {
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    let bound = bind(std::path::Path::new(&path)).and_then(|(listener, code)| {
         std::thread::Builder::new()
             .name("islands-control".into())
-            .spawn(move || serve(listener, sender))
+            .spawn(move || serve(listener, code, sender))
     });
     if let Err(error) = bound {
         log::error!("the Islands test socket did not open: {error}");
@@ -183,14 +187,42 @@ pub(crate) fn listen(window: &Window, cx: &mut Context<GhostexGpuiApp>) {
     .detach();
 }
 
-fn serve(listener: UnixListener, sender: UnboundedSender<Request>) {
+/// On Windows a port of this computer in the socket's place. The file holds the port and a code, which
+/// has to be the first line sent: anything on the computer, a web page too, can reach a port.
+#[cfg(windows)]
+type Listener = std::net::TcpListener;
+#[cfg(unix)]
+type Listener = std::os::unix::net::UnixListener;
+
+#[cfg(windows)]
+fn bind(path: &std::path::Path) -> std::io::Result<(Listener, Option<String>)> {
+    let listener = Listener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+    let code = uuid::Uuid::new_v4().simple().to_string();
+    std::fs::write(path, format!("{} {code}", listener.local_addr()?.port()))?;
+    Ok((listener, Some(code)))
+}
+
+#[cfg(unix)]
+fn bind(path: &std::path::Path) -> std::io::Result<(Listener, Option<String>)> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = std::fs::remove_file(path);
+    let listener = Listener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok((listener, None))
+}
+
+fn serve(listener: Listener, code: Option<String>, sender: UnboundedSender<Request>) {
     for stream in listener.incoming().flatten() {
-        let sender = sender.clone();
+        let (sender, code) = (sender.clone(), code.clone());
         std::thread::spawn(move || {
             let Ok(mut out) = stream.try_clone() else {
                 return;
             };
-            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            let mut lines = BufReader::new(stream).lines().map_while(Result::ok);
+            if code.is_some() && lines.next() != code {
+                return;
+            }
+            for line in lines {
                 if line.trim().is_empty() {
                     continue;
                 }
@@ -488,6 +520,58 @@ async fn run(
                 .unwrap_or_default()
         )),
         Command::State => app.update(cx, |app, cx| app.islands_state(cx)),
+        Command::Scroll(plan) => {
+            let plan = plan.clone();
+            let (wait, result) = window.update(cx, |_, window, cx| {
+                super::control_scroll::start(plan, window, cx)
+            })?;
+            let _ = wait.await;
+            // The last frame's own numbers.
+            pause(60.0, cx).await;
+            Ok(result())
+        }
+        Command::Windows => cx.update(|cx| {
+            Ok(json!(
+                cx.windows()
+                    .iter()
+                    .map(|own| {
+                        let size = own.update(cx, |_, window, _| {
+                            let size = window.viewport_size();
+                            json!([size.width.as_f32(), size.height.as_f32()])
+                        });
+                        json!({ "size": size.unwrap_or_default(), "main": *own == window })
+                    })
+                    .collect::<Vec<_>>()
+            ))
+        }),
+        Command::InWindow(index, command) => {
+            let own = cx.update(|cx| cx.windows().get(*index).copied());
+            let own = own.ok_or_else(|| anyhow::anyhow!("no such window"))?;
+            Box::pin(run(command, app, own, cx)).await
+        }
+        Command::Inbox(path) => {
+            let lists = match path.as_str() {
+                "" => None,
+                path => Some(serde_json::from_slice(&std::fs::read(path)?)?),
+            };
+            app.update(cx, |app, cx| app.gx_store_fake_inbox(lists, cx))?;
+            Ok(did)
+        }
+        Command::InboxChurn(every, times) => {
+            let (every, times, app) = (*every, *times, app.clone());
+            cx.spawn(async move |cx| {
+                for turn in 0..times {
+                    pause(every as f32, cx).await;
+                    let _ = app.update(cx, |app, cx| app.gx_store_churn_fake_inbox(turn, cx));
+                }
+            })
+            .detach();
+            Ok(did)
+        }
+        Command::ShowInbox => {
+            app.update(cx, |app, cx| app.show_inbox_page(cx))?;
+            Ok(did)
+        }
         gesture => {
             // By the clock, so a gesture lasts its time however busy the app is.
             let started = Instant::now();

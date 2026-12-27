@@ -257,6 +257,9 @@ impl GhostexGpuiApp {
         fresh: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        if machines::fake_on() {
+            return;
+        }
         let Some(route) = self.gx_store_inbox_route(&machine) else {
             return;
         };
