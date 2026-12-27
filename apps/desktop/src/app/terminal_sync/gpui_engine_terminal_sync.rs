@@ -79,7 +79,6 @@ pub(crate) fn gpui_terminal_engine_config(
     engine_config.apply_bold_text_setting(settings);
     engine_config.view.background_image =
         terminal_gpui_engine::terminal_background_image_from_settings(settings);
-    engine_config.view.background_alpha = terminal_default_background_alpha();
     Some(engine_config)
 }
 

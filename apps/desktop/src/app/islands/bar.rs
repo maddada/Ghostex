@@ -462,7 +462,7 @@ impl IslandsStage {
                     .child({
                         // What the keys do too: of several tabs the one in front.
                         let (label, front) =
-                            (if alone { "Close" } else { "Close tab" }, tile.active);
+                            (if alone { "Close" } else { "Close tab" }, tile.tab().id);
                         // The keys close in the pane the user is in.
                         let keys = if current { "cmd+w" } else { "" };
                         button("close", "titlebar/x.svg", 15.0, BUTTON, label, keys).on_click(

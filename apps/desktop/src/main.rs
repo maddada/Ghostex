@@ -448,6 +448,11 @@ fn main() {
         // The look settings that were one value for both appearances get a Light setup twin holding the
         // same value, once, after the steps above filled in old defaults (shared_settings/setups_split.rs).
         shared_settings::setups_split::split_setups_once();
+        // The dark terminal palette Ghostex saved as the light one by mistake is taken back once
+        // (shared_settings/light_palette_repair.rs). After the split, before the first settings read.
+        shared_settings::light_palette_repair::repair_light_palette_once(
+            terminal_gpui_engine::terminal_palette_is_dark,
+        );
         // Fresh installs whose preferred view is Chat default Native mode for Antigravity, Claude Code
         // and Codex; existing installs and Terminal-preferred installs keep what they have.
         shared_settings::native_mode_intro::seed_fresh_install_native_mode_once();

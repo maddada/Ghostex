@@ -32,7 +32,13 @@ impl Scene {
                 }
                 self.focus_tile(id)
             }
-            CloseTab(id, i) => self.close(id, Some(i)),
+            CloseTab(id, tab) => {
+                let tile = self.lanes.tile(id);
+                let Some(at) = tile.and_then(|t| t.tabs.iter().position(|t| t.id == tab)) else {
+                    return false;
+                };
+                self.close(id, Some(at))
+            }
             Close => {
                 let Some(t) = self.lanes.current().and_then(|l| l.focused()) else {
                     return false;
@@ -374,10 +380,6 @@ impl Scene {
         let Some(tile) = self.lanes.tile_mut(id) else {
             return false;
         };
-        // A second click can come before the bar is drawn without the tab the first one closed.
-        if tab.is_some_and(|i| i >= tile.tabs.len()) {
-            return false;
-        }
         if let Some(i) = tab.filter(|_| tile.tabs.len() > 1) {
             tile.remove(i);
             self.relayout(true);
