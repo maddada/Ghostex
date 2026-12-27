@@ -667,6 +667,10 @@ impl GhostexGpuiApp {
         }
         self.native_app_modal = None;
         #[cfg(not(ghostex_web))]
+        if kind == GpuiAppModalKind::Onboarding {
+            self.put_message_box_after_setup(cx);
+        }
+        #[cfg(not(ghostex_web))]
         if kind == GpuiAppModalKind::MainComputer {
             self.main_card_closed(cx);
         }
@@ -717,6 +721,16 @@ impl GhostexGpuiApp {
         true
     }
 
+    /// The setup is gone: an empty Ghostex Flow gets its message box, unless the setup opens a chat
+    /// itself (`islands_put_message_box`).
+    #[cfg(not(ghostex_web))]
+    fn put_message_box_after_setup(&mut self, cx: &mut gpui::Context<Self>) {
+        let app = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| app.islands_put_message_box(cx));
+        });
+    }
+
     /// Removes the open native modal window (another modal is opening, or the
     /// same modal is reopened with a new request).
     pub(crate) fn remove_native_app_modal_window(&mut self, cx: &mut gpui::Context<Self>) -> bool {
@@ -725,6 +739,8 @@ impl GhostexGpuiApp {
         };
         if modal.kind == GpuiAppModalKind::Onboarding {
             crate::app::onboarding_wrap_up::forget_onboarding_hidden_for_settings();
+            #[cfg(not(ghostex_web))]
+            self.put_message_box_after_setup(cx);
         }
         self.sync_app_modal_over_chat(cx);
         self.app_modal_command_return_focus_target = None;
