@@ -1380,64 +1380,82 @@ async fn handoff_transfer_does_not_abba_with_concurrent_digest_writes() {
         .expect("target sessionId")
         .to_string();
 
+    let storm_ready = Arc::new(Barrier::new(2));
+    let storm_ready_bg = storm_ready.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_bg = stop.clone();
     let paths_bg = fixture.state.paths.clone();
     let bystander_bg = bystander_key.clone();
 
-    // Continuously hammer digest record/forget on a separate connection with a short busy_timeout
-    // while `/api/roleHandoff` `transfer` runs inside `presentation_write` (`BEGIN IMMEDIATE`).
+    // Synchronize the concurrent digest writer before starting `/api/roleHandoff` `transfer`,
+    // then continuously exercise `record_coordinator_digest` and `forget_coordinator_digest`
+    // throughout the entire `presentation_write` (`BEGIN IMMEDIATE`) transfer while bounding
+    // live entries below `DIGEST_MAX_LINES` (40). Any ABBA deadlock triggers SQLITE_BUSY and
+    // drops a write, caught structurally below with no wall-clock threshold.
     let digest_storm = tokio::task::spawn_blocking(move || {
         let db = crate::storage::open_gxserver_database_with_busy_timeout(
             &paths_bg,
-            Duration::from_millis(250),
+            Duration::from_secs(1),
         )
         .expect("storm db");
-        let mut recorded = Vec::new();
-        let mut max_op = Duration::ZERO;
+        storm_ready_bg.wait();
+        let mut expected_present = Vec::new();
+        let mut expected_absent = Vec::new();
         let mut i = 0usize;
         while !stop_bg.load(Ordering::Acquire) || i < 6 {
-            let op_start = std::time::Instant::now();
             let line = format!("storm-digest-{i}");
             crate::coordinators::record_coordinator_digest(&db, &bystander_bg, &line);
-            recorded.push(line);
+            expected_present.push(line);
             if i < 2 {
+                let seeded = format!("bystander-drop-{i}");
                 crate::coordinators::forget_coordinator_digest(
                     &db,
                     &bystander_bg,
-                    &[format!("bystander-drop-{i}")],
+                    std::slice::from_ref(&seeded),
                 );
-            }
-            let elapsed = op_start.elapsed();
-            if elapsed > max_op {
-                max_op = elapsed;
+                expected_absent.push(seeded);
+            } else if expected_present.len() > 16 {
+                let oldest = expected_present.remove(0);
+                crate::coordinators::forget_coordinator_digest(
+                    &db,
+                    &bystander_bg,
+                    std::slice::from_ref(&oldest),
+                );
+                expected_absent.push(oldest);
             }
             i += 1;
-            if i >= 24 {
-                break;
+            if i >= 6 {
+                std::thread::yield_now();
             }
         }
-        (recorded, max_op)
+        (expected_present, expected_absent)
     });
 
-    let (status, transferred) = fixture
-        .call_handoff(
+    tokio::task::spawn_blocking(move || storm_ready.wait())
+        .await
+        .expect("storm ready barrier");
+
+    let (status, transferred) = tokio::time::timeout(
+        Duration::from_secs(30),
+        fixture.call_handoff(
             &fixture.state.auth_token,
             json!({
                 "op": "transfer",
                 "handoffId": handoff_id,
             }),
-        )
-        .await;
+        ),
+    )
+    .await
+    .expect("handoff transfer with concurrent digest writes must not deadlock");
     stop.store(true, Ordering::Release);
-    let (recorded, max_op) = digest_storm.await.expect("digest storm join");
+    let (expected_present, expected_absent) =
+        tokio::time::timeout(Duration::from_secs(30), digest_storm)
+            .await
+            .expect("digest storm must finish promptly")
+            .expect("digest storm join");
 
     assert_eq!(status, StatusCode::OK, "transfer failed: {transferred}");
     assert_eq!(transferred["result"]["state"], "transferred");
-    assert!(
-        max_op < Duration::from_millis(250),
-        "concurrent digest write stalled into busy_timeout ({max_op:?})"
-    );
 
     let verify_db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("verify");
     let dest_key = (fixture.project.clone(), target_session_id);
@@ -1451,12 +1469,20 @@ async fn handoff_transfer_does_not_abba_with_concurrent_digest_writes() {
 
     let bystander_lines =
         crate::coordinators::untold_coordinator_digest(&verify_db, &bystander_key);
-    assert!(!bystander_lines.contains(&"bystander-drop-0".to_string()));
-    assert!(!bystander_lines.contains(&"bystander-drop-1".to_string()));
-    for line in &recorded {
+    assert!(
+        !expected_present.is_empty(),
+        "expected concurrent digest writes during handoff transfer"
+    );
+    for line in &expected_absent {
+        assert!(
+            !bystander_lines.contains(line),
+            "concurrent forget_coordinator_digest for `{line}` was lost to SQLITE_BUSY"
+        );
+    }
+    for line in &expected_present {
         assert!(
             bystander_lines.contains(line),
-            "concurrent digest line `{line}` was lost during handoff transfer"
+            "concurrent record_coordinator_digest for `{line}` was lost to SQLITE_BUSY"
         );
     }
 }

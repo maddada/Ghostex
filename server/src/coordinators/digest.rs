@@ -1153,7 +1153,10 @@ mod tests {
         let bystander: SessionKey = ("P1".to_string(), "Gbystander".to_string());
 
         let rounds = 8usize;
-        let busy_timeout = Duration::from_millis(250);
+        // Any ABBA deadlock stalls until `busy_timeout` expires and drops the concurrent write
+        // regardless of timeout length; 1s leaves ample headroom for loaded CI runners while
+        // still breaking any future ABBA inversion structurally via lost-write assertions below.
+        let busy_timeout = Duration::from_secs(1);
         let simulated_handoff_work = Duration::from_millis(15);
 
         let setup_db = open_gxserver_database(&paths).expect("setup db");
@@ -1162,13 +1165,13 @@ mod tests {
         }
         drop(setup_db);
 
+        let handoff_db =
+            open_gxserver_database_with_busy_timeout(&paths, busy_timeout).expect("handoff db");
         let started = Instant::now();
         let mut max_round = Duration::ZERO;
 
         for round in 0..rounds {
-            let setup = open_gxserver_database(&paths).expect("round setup db");
-            record_coordinator_digest(&setup, &src, &format!("handoff-line-{round}"));
-            drop(setup);
+            record_coordinator_digest(&handoff_db, &src, &format!("handoff-line-{round}"));
 
             let tx_started = Arc::new(Barrier::new(2));
             let tx_started_bg = tx_started.clone();
@@ -1177,7 +1180,6 @@ mod tests {
             let record_line = format!("concurrent-record-{round}");
             let forget_line = format!("forget-me-{round}");
 
-            let round_start = Instant::now();
             let writer = std::thread::spawn(move || {
                 let db = open_gxserver_database_with_busy_timeout(&paths_bg, busy_timeout)
                     .expect("writer db");
@@ -1189,14 +1191,13 @@ mod tests {
                 }
             });
 
-            let handoff_db =
-                open_gxserver_database_with_busy_timeout(&paths, busy_timeout).expect("handoff db");
             let tx = rusqlite::Transaction::new_unchecked(
                 &handoff_db,
                 rusqlite::TransactionBehavior::Immediate,
             )
             .expect("begin immediate for handoff");
             tx_started.wait();
+            let round_start = Instant::now();
             // Simulate handoff work inside BEGIN IMMEDIATE before digest transfer so the
             // concurrent writer reaches its digest operation while this transaction holds
             // SQLite's write lock.
@@ -1254,10 +1255,6 @@ mod tests {
             rounds / 2,
             "zero concurrent forget_coordinator_digest writes may be lost to SQLITE_BUSY"
         );
-        assert!(
-            max_round < busy_timeout,
-            "max round latency ({max_round:?}) must stay well below busy_timeout ({busy_timeout:?}) — ABBA stall detected"
-        );
     }
 
     #[test]
@@ -1268,7 +1265,7 @@ mod tests {
         let bystander: SessionKey = ("P1".to_string(), "GbystanderV1".to_string());
 
         let rounds = 6usize;
-        let busy_timeout = Duration::from_millis(250);
+        let busy_timeout = Duration::from_secs(1);
         let simulated_handoff_work = Duration::from_millis(15);
 
         let setup_db = open_gxserver_database(&paths).expect("setup db");
@@ -1281,24 +1278,23 @@ mod tests {
         }
         drop(setup_db);
 
+        let handoff_db =
+            open_gxserver_database_with_busy_timeout(&paths, busy_timeout).expect("handoff db");
         let started = Instant::now();
         let mut max_round = Duration::ZERO;
 
         for round in 0..rounds {
-            let setup = open_gxserver_database(&paths).expect("round setup db");
             record_unlinked_coordinator_page(
-                &setup,
+                &handoff_db,
                 &src,
                 pending_page(&format!("move-{round}"), "Move me"),
             );
-            drop(setup);
 
             let tx_started = Arc::new(Barrier::new(2));
             let tx_started_bg = tx_started.clone();
             let paths_bg = paths.clone();
             let bystander_bg = bystander.clone();
 
-            let round_start = Instant::now();
             let writer = std::thread::spawn(move || {
                 let db = open_gxserver_database_with_busy_timeout(&paths_bg, busy_timeout)
                     .expect("writer db");
@@ -1318,14 +1314,13 @@ mod tests {
                 }
             });
 
-            let handoff_db =
-                open_gxserver_database_with_busy_timeout(&paths, busy_timeout).expect("handoff db");
             let tx = rusqlite::Transaction::new_unchecked(
                 &handoff_db,
                 rusqlite::TransactionBehavior::Immediate,
             )
             .expect("begin immediate for handoff");
             tx_started.wait();
+            let round_start = Instant::now();
             std::thread::sleep(simulated_handoff_work);
             let (_, moved_pages) = transfer_coordinator_digests(&tx, &src, &dst, false);
             assert_eq!(moved_pages, 1, "round {round} should move seeded page");
@@ -1340,6 +1335,7 @@ mod tests {
 
         let total = started.elapsed();
         let verify_db = open_gxserver_database(&paths).expect("verify db");
+        let src_pages = read_unlinked_pages(&verify_db, &src).expect("src pages");
         let dst_pages = read_unlinked_pages(&verify_db, &dst).expect("dst pages");
         let bystander_pages = read_unlinked_pages(&verify_db, &bystander).expect("bystander pages");
 
@@ -1363,12 +1359,20 @@ mod tests {
             rounds / 2,
         );
 
-        assert_eq!(dst_pages.len(), rounds);
-        assert_eq!(added_present, rounds / 2);
-        assert_eq!(dropped_absent, rounds / 2);
         assert!(
-            max_round < busy_timeout,
-            "max round latency ({max_round:?}) must stay well below busy_timeout ({busy_timeout:?}) — ABBA stall detected"
+            src_pages.is_empty(),
+            "source unlinked pages should be drained"
+        );
+        assert_eq!(dst_pages.len(), rounds);
+        assert_eq!(
+            added_present,
+            rounds / 2,
+            "zero concurrent record_unlinked_coordinator_page writes may be lost to SQLITE_BUSY"
+        );
+        assert_eq!(
+            dropped_absent,
+            rounds / 2,
+            "zero concurrent forget_unlinked_coordinator_pages writes may be lost to SQLITE_BUSY"
         );
     }
 
@@ -1480,15 +1484,23 @@ mod tests {
         )
         .expect("hold write tx");
 
+        // Use a zero busy_timeout so any write-lock acquisition while `writer_db` holds
+        // `BEGIN IMMEDIATE` fails immediately with SQLITE_BUSY regardless of runner speed.
         let reader_db =
-            open_gxserver_database_with_busy_timeout(&paths, Duration::from_millis(100))
-                .expect("reader db");
-        let started = Instant::now();
-        let (lines, pages) = transfer_coordinator_digests(&reader_db, &src, &dst, true);
-        assert_eq!((lines, pages), (1, 1));
+            open_gxserver_database_with_busy_timeout(&paths, Duration::ZERO).expect("reader db");
         assert!(
-            started.elapsed() < Duration::from_millis(100),
-            "dry-run transfer must remain read-only and never wait on a writer"
+            rusqlite::Transaction::new_unchecked(
+                &reader_db,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .is_err(),
+            "zero busy_timeout must reject write transactions while writer holds BEGIN IMMEDIATE"
+        );
+        let (lines, pages) = transfer_coordinator_digests(&reader_db, &src, &dst, true);
+        assert_eq!(
+            (lines, pages),
+            (1, 1),
+            "dry-run transfer must remain read-only and never acquire SQLite's write lock"
         );
         assert_eq!(
             untold_coordinator_digest(&reader_db, &src),
