@@ -115,11 +115,14 @@ export function namesFor(platform) {
   return parts.filter((part) => platformOf(part, platform)).map((part) => part.name);
 }
 
+/** What a build leaves in the source folders (`.build` is Swift's): with it, a part would have another name after it was built than before. */
+const NOT_INPUTS = new Set(['target', 'node_modules', '.build', '.swiftpm', '.DS_Store']);
+
 function files(path) {
   const full = join(root, path);
   if (!statSync(full).isDirectory()) return [path];
   return readdirSync(full)
-    .filter((name) => name !== 'target' && name !== 'node_modules' && name !== '.DS_Store')
+    .filter((name) => !NOT_INPUTS.has(name))
     .sort()
     .flatMap((name) => files(join(path, name)));
 }
