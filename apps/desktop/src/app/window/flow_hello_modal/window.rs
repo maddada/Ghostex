@@ -7,7 +7,7 @@
 
 use super::super::native_modal_kit::*;
 use super::picture::{Colors, picture};
-use super::{pair, story};
+use super::story;
 use gpui::{
     AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Render, Styled as _, Task, Window, div, px,
@@ -70,17 +70,9 @@ pub(crate) enum FlowHelloCommand {
 
 pub(crate) type FlowHelloHost = Rc<dyn Fn(FlowHelloCommand, &mut App)>;
 
-/// Which picture explains it.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum FlowHelloPicture {
-    OpensOut,
-    Pair,
-}
-
 pub(crate) struct FlowHelloModalConfig {
     pub(crate) palette: ModalPalette,
     pub(crate) kind: FlowHelloKind,
-    pub(crate) picture: FlowHelloPicture,
     pub(crate) motion: bool,
 }
 
@@ -127,7 +119,7 @@ impl GpuiFlowHelloModalWindow {
         }
     }
 
-    /// The preview draws one moment at a time, for a film.
+    /// The preview can stand at one moment.
     #[allow(dead_code)]
     pub(crate) fn hold_at(&mut self, seconds: f32, cx: &mut Context<Self>) {
         self.clock = Clock::Held(seconds);
@@ -181,13 +173,6 @@ impl GpuiFlowHelloModalWindow {
     fn render_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let played = self.played();
         let c = self.colors;
-        if self.config.picture == FlowHelloPicture::Pair {
-            let t = played.map_or(pair::LENGTH - 0.5, |played| played % pair::LENGTH);
-            if played.is_some() {
-                self.draw_again(0.0, window, cx);
-            }
-            return vec![pair::picture(&c, t)];
-        }
         let (moment, next) = match played {
             Some(played) => story::playing(played),
             None => (story::still(), None),

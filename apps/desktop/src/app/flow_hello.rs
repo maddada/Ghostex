@@ -11,7 +11,7 @@ use crate::GhostexGpuiApp;
 use crate::app::model::GpuiAppModalKind;
 use crate::app::window::{
     FLOW_HELLO_MODAL_INITIAL_HEIGHT, FLOW_HELLO_MODAL_WIDTH, FlowHelloCommand, FlowHelloHost,
-    FlowHelloKind, FlowHelloModalConfig, FlowHelloPicture, GpuiFlowHelloModalWindow,
+    FlowHelloKind, FlowHelloModalConfig, GpuiFlowHelloModalWindow,
 };
 use crate::shared_settings::flow_hello;
 
@@ -108,7 +108,6 @@ impl GhostexGpuiApp {
         let config = FlowHelloModalConfig {
             palette: self.gpui_native_dialog_palette(),
             kind,
-            picture: FlowHelloPicture::OpensOut,
             motion: !cx.reduce_motion()
                 && !crate::app::panel_motion::panel_motion_duration().is_zero(),
         };
