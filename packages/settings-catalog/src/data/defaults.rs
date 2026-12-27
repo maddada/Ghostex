@@ -611,6 +611,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "sidebarRailPins",
         J::Arr(&[
+            J::Str("flow"),
             J::Str("search"),
             J::Str("mainHub"),
             J::Str("agentsHub"),
@@ -630,6 +631,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "sidebarRailKept",
         J::Arr(&[
+            J::Str("flow"),
             J::Str("search"),
             J::Str("mainHub"),
             J::Str("agentsHub"),
@@ -1017,8 +1019,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("terminalCursorStyleBlink", J::Bool(true)),
     // macOS Metal terminal effect; ordinary rendering remains the default.
     ("terminalShadersEnabled", J::Bool(false)),
-    // Ghostex Flow and its two rail buttons (macOS).
-    ("islandsEnabled", J::Bool(false)),
+    // Ghostex Flow (macOS). A new install there saves it on: flow.rs, which says why this stays off.
+    (crate::flow::SWITCH_KEY, J::Bool(false)),
+    (crate::flow::OPENS_WINDOWS_KEY, J::Bool(false)),
+    (crate::flow::WAY_BACK_SHOWN_KEY, J::Bool(false)),
     // Flow's Back and Forward buttons (pages/flow.rs).
     (crate::pages::FLOW_BACK_FORWARD, J::Bool(false)),
     ("gxAirEnabled", J::Bool(false)),

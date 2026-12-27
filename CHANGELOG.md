@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **New on macOS? You start in Ghostex Flow.** Your chats, terminals and web pages sit side by side, and you swipe through them. If you used Ghostex before, your window stays as it is. Flow is no longer a beta.
+- **Classic is in the rail's three dots.** With Ghostex Flow on, Flow is at the top of the rail and Classic is behind the three dots there. You can pin, unpin and drag both like the other icons. New windows open in the one you picked last.
 - **Turn features off right from the three dots on the left.** Point at a row in that menu and click its x, then click the red x again. The menu stays open, so you can go through many quickly. Nothing is deleted: Undo shows for a moment, and **Extensions** at the end of the menu opens Settings, where each one can be turned on again.
 - **Ghostex Flow has its own page in Settings.** Settings > Interface > Flow turns Flow on, as Settings > Extensions does, and has the keys that move around it, which were under Hotkeys. Under Power User Flags you can show the Back and Forward buttons in Flow. They go through every pane you were in, web pages and Files too, across projects.
 - **Allow and Deny work from the Inbox again.** In the full Inbox and on the phone, answering an agent that wanted to run a command said "Your answer didn't go through" in 14.2.0. In the chat it worked.

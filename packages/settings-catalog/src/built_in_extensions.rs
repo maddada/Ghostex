@@ -112,8 +112,8 @@ pub const CLI_PROXY_API: &str = "cliProxyApi";
 /// Floating Capture (the floating button over every app, its capture hotkeys, the Floating Capture
 /// section of Settings > Integrations). Experimental; its switch is `ghostexCaptureEnabled`.
 pub const FLOATING_CAPTURE: &str = "floatingCapture";
-/// Ghostex Flow (the rail's two window buttons and the strips of chats, terminals and web pages the second one shows); its
-/// switch is `islandsEnabled`. Beta, macOS only, off by default.
+/// Ghostex Flow (the rail's Flow and Classic, and the strips of chats, terminals and web pages Flow
+/// shows); its switch is `islandsEnabled`. macOS only; on for new installs (flow.rs).
 pub const ISLANDS: &str = "islands";
 /// Gx Air (the simple window over the same chats: apps/desktop/src/app/gx_air/); its switch is
 /// `gxAirEnabled`. Beta, off by default.

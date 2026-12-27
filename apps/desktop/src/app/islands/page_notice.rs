@@ -154,7 +154,7 @@ impl GhostexGpuiApp {
             level: GpuiAppToastLevel::Warning,
             title: "Opened in Ghostex Classic".to_string(),
             description: Some(
-                "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow (beta) at the top of the rail.".to_string(),
+                "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow at the top of the rail.".to_string(),
             ),
             copy_text: None,
             action: None,

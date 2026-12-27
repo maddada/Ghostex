@@ -70,6 +70,20 @@ pub fn is_rail_foot_item(key: &str) -> bool {
     key == RAIL_FOOT_ITEM
 }
 
+/// Classic and Flow, the two kinds of window: a click shows that one, and the one on screen is lit.
+/// Drawn only where Flow is on (macOS). While they stand first on the rail a line sets them apart
+/// (apps/desktop/src/app/sidebar_rail/render.rs).
+///
+/// CDXC:Islands 2026-12-27 DECISION:
+/// User: "let's please move classic to be unpinned in the rail (under the 3 dots)". Both are ordinary icons: pinned, unpinned, dragged and tucked away like the others. Flow starts first, Classic in ⋯; in a window that shows Classic its icon is under the dashed line, as any unpinned one that is on screen. For whoever had both buttons too, once (`pin_flow_on_saved_rail_pins` in packages/settings-catalog). Supersedes the two fixed buttons at the rail's top (2026-12-23).
+pub const RAIL_CLASSIC_ITEM: &str = "classic";
+pub const RAIL_FLOW_ITEM: &str = "flow";
+
+/// Whether `key` is one of the two kinds of window.
+pub fn is_rail_window_item(key: &str) -> bool {
+    key == RAIL_CLASSIC_ITEM || key == RAIL_FLOW_ITEM
+}
+
 /// Every item, in ⋯ menu order.
 ///
 /// CDXC:Sidebar 2026-11-21 DECISION:
@@ -83,6 +97,8 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // Opens Ask Ghostex AI's chat (CDXC:Chief 2026-11-21 in server/src/chief/mod.rs); the key stays.
     item("mainHub", "Ask Ghostex AI", "General"),
     item("agentsHub", "Agents Hub", "General"),
+    item(RAIL_CLASSIC_ITEM, "Classic", "General"),
+    item(RAIL_FLOW_ITEM, "Flow", "General"),
     item("allAutomations", "All Automations", "General"),
     item("commands", "Commands", "General"),
     // CDXC:RemoteMachines 2026-12-14 DECISION:
@@ -200,6 +216,7 @@ pub fn rail_place_line(settings: &Map<String, Value>, key: &str) -> &'static str
 /// CDXC:Sidebar 2026-11-20 DECISION:
 /// User (Q4318 B): with the rail on, the notifications bell sits in the sidebar's top bar at its top left, the corner Toggle sidebar left for the rail's foot. So the bell is no longer pinned by default; it stays in ⋯ for anyone who wants it on the rail too, and a saved `sidebarRailPins` that has it keeps it (coordinator's call).
 pub const RAIL_DEFAULT_PINS: &[&str] = &[
+    RAIL_FLOW_ITEM,
     "search",
     "mainHub",
     "gbots",
@@ -234,9 +251,11 @@ pub const RAIL_KEPT_SETTINGS_KEY: &str = "sidebarRailKept";
 
 /// What stays in view until the user chooses (`RAIL_KEPT_SETTINGS_KEY`). The same list is the
 /// setting's default in packages/settings-catalog/src/data/defaults.rs.
-pub const RAIL_DEFAULT_KEPT: &[&str] = &["search", "mainHub", "agentsHub", "settings"];
+pub const RAIL_DEFAULT_KEPT: &[&str] =
+    &[RAIL_FLOW_ITEM, "search", "mainHub", "agentsHub", "settings"];
 
-/// How many top icons stay in view until the user chooses.
+/// How many top icons stay in view until the user chooses, Classic and Flow not counted: most
+/// computers don't draw them.
 const RAIL_DEFAULT_KEPT_TOP: usize = 3;
 
 /// The item with `key`.
@@ -581,7 +600,9 @@ pub fn rail_kept(settings: &Map<String, Value>, layout: &RailLayout) -> RailKept
         layout
             .top
             .iter()
-            .filter(|key| kept.contains(key) && !is_rail_foot_item(key))
+            .filter(|key| {
+                kept.contains(key) && !is_rail_foot_item(key) && !is_rail_window_item(key)
+            })
             .count()
     };
     for key in &layout.top {

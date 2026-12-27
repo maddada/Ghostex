@@ -1087,7 +1087,6 @@
  "Fixing…": "Düzeltiliyor…",
  "Flaky test hunt": "Kararsız test avı",
  "Floating Editor": "Yüzen Düzenleyici",
- "Flow (beta)": "Flow (beta)",
  "Flow is looking": "Flow bakıyor",
  "Flow puts a new chat that has no lane in the lane it clearly belongs to, and now and then suggests lanes that belong together. It reads the names of your lanes and projects, chat titles and the start of a new chat's first message. Every move is in the lanes' history with Undo.": "Flow, şeridi olmayan yeni bir sohbeti açıkça ait olduğu şeride koyar ve ara sıra birbirine ait şeritleri önerir. Şeritlerinizin ve projelerinizin adlarını, sohbet başlıklarını ve yeni bir sohbetin ilk mesajının başını okur. Her taşıma, Geri al ile birlikte şeritlerin geçmişindedir.",
  "Flow, the agent that keeps your lanes organized": "Flow, şeritlerinizi düzenli tutan ajan",
@@ -1187,7 +1186,7 @@
  "Ghostex opens Hex by itself when you dictate.": "Dikte ettiğinizde Ghostex, Hex'i kendiliğinden açar.",
  "Ghostex opens a new issue on GitHub with this theme’s colours filled in. Once it is accepted, everyone sees it under Community themes.": "Ghostex, GitHub'da bu temanın renkleri doldurulmuş yeni bir issue açar. Kabul edildiğinde herkes onu Topluluk temaları altında görür.",
  "Ghostex options": "Ghostex seçenekleri",
- "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow (beta) at the top of the rail.": "Flow'da bir web sayfası açıkken Ghostex iki kez beklenmedik şekilde kapandı. Geri dönmek için rayın üstündeki Flow (beta) seçeneğine tıklayın.",
+ "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow at the top of the rail.": "Flow'da bir web sayfası açıkken Ghostex iki kez beklenmedik şekilde kapandı. Geri dönmek için rayın üstündeki Flow seçeneğine tıklayın.",
  "Ghostex restarts and opens your pages again.": "Ghostex yeniden başlar ve sayfalarınızı tekrar açar.",
  "Ghostex status updates": "Ghostex durum güncellemeleri",
  "Ghostex uses": "Ghostex'in kullandığı",
@@ -4269,7 +4268,7 @@
  "Every session in one list, the ones that need you on top.": "Her oturum tek listede, sizi bekleyenler en üstte.",
  "Every session, coordinators and threads included. A project's right-click menu (Advanced > Autopilot) or a session's Autopilot pill takes it out; what is left out is listed below.": "Her oturum, koordinatörler ve iş parçacıkları dahil. Bir projenin sağ tık menüsü (Gelişmiş > Otomatik pilot) veya bir oturumun Otomatik pilot rozeti onu dışarıda bırakır; dışarıda bırakılanlar aşağıda listelenir.",
  "Every session, only the projects you pick (and their worktrees), or only sessions you pick one by one. A session's Autopilot pill in its chat takes it out or puts it back; a project's right-click menu, More > Autopilot, does the same for the project and its worktrees. The projects and sessions left out are listed here, each with a switch to put it back.": "Her oturum, yalnızca seçtiğiniz projeler (ve worktree'leri) veya yalnızca tek tek seçtiğiniz oturumlar. Bir oturumun sohbetindeki Otomatik pilot rozeti onu dışarı çıkarır veya geri koyar; bir projenin sağ tık menüsü, Diğer > Otomatik pilot, proje ve worktree'leri için aynısını yapar. Dışarıda bırakılan projeler ve oturumlar burada, her biri geri koymak için bir anahtarla listelenir.",
- "Every setting and the app icon go back to their defaults. Your saved remote machines and your analytics choice are kept. This can't be undone.": "Her ayar ve uygulama simgesi varsayılanlarına döner. Kayıtlı uzak makineleriniz ve analiz tercihiniz korunur. Bu geri alınamaz.",
+ "Every setting and the app icon go back to their defaults. Your saved remote machines, your analytics choice and Ghostex Flow are kept. This can't be undone.": "Her ayar ve uygulama simgesi varsayılanlarına döner. Kayıtlı uzak makineleriniz, analiz tercihiniz ve Ghostex Flow korunur. Bu geri alınamaz.",
  "Every shared skill gets its own link inside it, so the agent sees the same skills as before.": "Her paylaşılan beceri içinde kendi bağlantısını alır, böylece ajan öncekiyle aynı becerileri görür.",
  "Every thread it starts from now on gets the goal and these instructions with its task.": "Bundan sonra başlattığı her iş parçacığı, görevinin yanında hedefi ve bu talimatları alır.",
  "Everything": "Her şey",
@@ -9279,5 +9278,8 @@
  "Moving around": "Gezinme",
  "Show Back and Forward in Flow, as in Classic. They go to the pane you were in before, in any project. They are at the top of the sidebar, or of the pane you are in while the sidebar is closed.": "Classic'te olduğu gibi Flow'da Geri ve İleri'yi gösterir. Herhangi bir projede, daha önce bulunduğun bölmeye götürürler. Kenar çubuğunun üstünde, kenar çubuğu kapalıyken bulunduğun bölmenin üstünde dururlar.",
  "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "Sohbetlerini, terminallerini ve web sayfalarını yan yana gösteren Ghostex Flow'u aç ve içinde nasıl gezineceğini seç.",
- "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version.": "Yeni bir çalışma biçimi: sohbetler, terminaller ve web sayfaları yan yana durur, aralarında kaydırarak gezersin. Kenar çubuğundaki her projenin kendi şeridi vardır. Rayın üstüne iki düğme ekler: bildiğin pencere için Classic, yenisi için Flow. Erken bir sürüm."
+ "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Flow is at the top of the sidebar's rail. Classic, the window with one chat and its tabs, is in the rail's three dots.": "Sohbetlerin, terminallerin ve web sayfaların yan yana durur, aralarında kaydırarak gezersin. Kenar çubuğundaki her projenin kendi şeridi vardır. Flow, kenar çubuğu rayının en üstündedir. Tek sohbet ve sekmelerini gösteren Klasik penceresi raydaki üç noktadadır.",
+ "You are in Flow": "Flow'dasın",
+ "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail.": "Geri dönmek için raydaki üç noktayı aç ve Klasik'i seç. İğnesi onu raya koyar.",
+ "Click twice to turn it off. Your chats stay, in Classic.": "Kapatmak için iki kez tıkla. Sohbetlerin Klasik'te kalır."
 }

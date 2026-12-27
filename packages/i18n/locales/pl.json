@@ -1098,7 +1098,6 @@
  "Fixing…": "Naprawianie…",
  "Flaky test hunt": "Szukanie niestabilnych testów",
  "Floating Editor": "Pływający edytor",
- "Flow (beta)": "Flow (beta)",
  "Flow is looking": "Flow szuka",
  "Flow puts a new chat that has no lane in the lane it clearly belongs to, and now and then suggests lanes that belong together. It reads the names of your lanes and projects, chat titles and the start of a new chat's first message. Every move is in the lanes' history with Undo.": "Flow umieszcza nowy czat bez toru w torze, do którego wyraźnie należy, a czasem proponuje połączenie torów, które do siebie pasują. Czyta nazwy Twoich torów i projektów, tytuły czatów i początek pierwszej wiadomości nowego czatu. Każde przeniesienie jest w historii torów z opcją Cofnij.",
  "Flow, the agent that keeps your lanes organized": "Flow, agent, który utrzymuje porządek w Twoich torach",
@@ -1199,7 +1198,7 @@
  "Ghostex opens Hex by itself when you dictate.": "Ghostex sam otwiera Hex, gdy dyktujesz.",
  "Ghostex opens a new issue on GitHub with this theme’s colours filled in. Once it is accepted, everyone sees it under Community themes.": "Ghostex otwiera na GitHubie nowe zgłoszenie z wypełnionymi kolorami tego motywu. Gdy zostanie przyjęte, wszyscy zobaczą go w Motywach społeczności.",
  "Ghostex options": "Opcje Ghostex",
- "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow (beta) at the top of the rail.": "Ghostex dwa razy nieoczekiwanie zakończył działanie, gdy w Flow była otwarta strona internetowa. Aby do niego wrócić, kliknij Flow (beta) na górze paska ikon.",
+ "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow at the top of the rail.": "Ghostex dwa razy nieoczekiwanie zakończył działanie, gdy w Flow była otwarta strona internetowa. Aby do niego wrócić, kliknij Flow na górze paska ikon.",
  "Ghostex restarts and opens your pages again.": "Ghostex uruchomi się ponownie i znów otworzy Twoje strony.",
  "Ghostex status updates": "Aktualizacje statusu dla Ghostex",
  "Ghostex uses": "Ghostex używa",
@@ -4270,7 +4269,7 @@
  "Every session in one list, the ones that need you on top.": "Każda sesja na jednej liście, te, które czekają na Ciebie, na górze.",
  "Every session, coordinators and threads included. A project's right-click menu (Advanced > Autopilot) or a session's Autopilot pill takes it out; what is left out is listed below.": "Każda sesja, także koordynatorzy i wątki. Menu kontekstowe projektu (Zaawansowane > Autopilot) lub plakietka Autopilota sesji wyłącza ją; to, co zostało pominięte, jest wyświetlone poniżej.",
  "Every session, only the projects you pick (and their worktrees), or only sessions you pick one by one. A session's Autopilot pill in its chat takes it out or puts it back; a project's right-click menu, More > Autopilot, does the same for the project and its worktrees. The projects and sessions left out are listed here, each with a switch to put it back.": "Każda sesja, tylko wybrane projekty (i ich worktree) lub tylko sesje wybrane pojedynczo. Plakietka Autopilota sesji w jej czacie wyłącza ją lub przywraca; menu kontekstowe projektu, Więcej > Autopilot, robi to samo dla projektu i jego worktree. Pominięte projekty i sesje są wyświetlone tutaj, każdy z przełącznikiem, aby go przywrócić.",
- "Every setting and the app icon go back to their defaults. Your saved remote machines and your analytics choice are kept. This can't be undone.": "Każde ustawienie i ikona aplikacji wracają do wartości domyślnych. Zapisane maszyny zdalne i wybór dotyczący analityki są zachowane. Tej operacji nie można cofnąć.",
+ "Every setting and the app icon go back to their defaults. Your saved remote machines, your analytics choice and Ghostex Flow are kept. This can't be undone.": "Każde ustawienie i ikona aplikacji wracają do wartości domyślnych. Zapisane maszyny zdalne, wybór dotyczący analityki i Ghostex Flow są zachowane. Tej operacji nie można cofnąć.",
  "Every shared skill gets its own link inside it, so the agent sees the same skills as before.": "Każda udostępniona umiejętność dostaje w nim własny link, więc agent widzi te same umiejętności co wcześniej.",
  "Every thread it starts from now on gets the goal and these instructions with its task.": "Każdy wątek, który od teraz uruchamia, dostaje cel i te instrukcje wraz z zadaniem.",
  "Everything": "Wszystko",
@@ -9279,5 +9278,8 @@
  "Moving around": "Poruszanie się",
  "Show Back and Forward in Flow, as in Classic. They go to the pane you were in before, in any project. They are at the top of the sidebar, or of the pane you are in while the sidebar is closed.": "Pokazuje Wstecz i Dalej we Flow, tak jak w Classic. Prowadzą do panelu, w którym byłeś wcześniej, w dowolnym projekcie. Są u góry paska bocznego, a gdy jest zamknięty, u góry panelu, w którym jesteś.",
  "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "Włącz Ghostex Flow, z czatami, terminalami i stronami obok siebie, i wybierz, jak się po nim poruszać.",
- "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version.": "Nowy sposób pracy: czaty, terminale i strony są obok siebie, a ty przesuwasz się między nimi. Każdy projekt na pasku bocznym ma własny pas. Dodaje dwa przyciski u góry szyny: Classic dla znanego okna i Flow dla nowego. Wczesna wersja."
+ "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Flow is at the top of the sidebar's rail. Classic, the window with one chat and its tabs, is in the rail's three dots.": "Twoje czaty, terminale i strony są obok siebie, a ty przesuwasz się między nimi. Każdy projekt na pasku bocznym ma własny pas. Flow jest na górze paska ikon. Klasyczny, okno z jednym czatem i jego kartami, jest w trzech kropkach paska ikon.",
+ "You are in Flow": "Jesteś we Flow",
+ "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail.": "Aby wrócić, otwórz trzy kropki na pasku ikon i wybierz Klasyczny. Jego pinezka umieszcza go na pasku.",
+ "Click twice to turn it off. Your chats stay, in Classic.": "Kliknij dwa razy, aby wyłączyć. Twoje czaty zostają w oknie Klasyczny."
 }

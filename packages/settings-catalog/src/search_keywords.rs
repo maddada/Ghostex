@@ -477,6 +477,10 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "canvas",
             "strips",
             "swipe",
+            "islands",
+            "side by side",
+            "classic",
+            "extension",
         ],
         "claudeWeb" | "claudeWebHidden" => &["claude.ai", "claude web", "browser claude"],
         "codexWeb" | "codexWebHidden" => &["chatgpt.com", "codex web", "chatgpt codex"],
@@ -643,14 +647,6 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         ],
         "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
         // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
-        "islandsEnabled" => &[
-            "islands",
-            "canvas",
-            "side by side",
-            "classic",
-            "beta",
-            "extension",
-        ],
         crate::pages::FLOW_BACK_FORWARD => &[
             "navigation",
             "history",

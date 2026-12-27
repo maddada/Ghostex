@@ -20,6 +20,7 @@ pub mod default_agent;
 pub mod download_proxy;
 pub mod experience;
 pub mod file_opening;
+pub mod flow;
 pub mod folder_trust;
 mod general;
 pub mod header_pins;
@@ -604,6 +605,27 @@ pub fn pin_docs_on_saved_rail_pins(
     }
     pins.push(serde_json::Value::String("docs".to_string()));
     true
+}
+
+/// Pins Flow first on the rail's saved pins (`sidebarRailPins`), once, and keeps it in view
+/// (`sidebarRailKept`). Returns whether it changed anything. Until 2026-12-27 the rail drew Classic
+/// and Flow above its pins; both are ordinary icons since (gx-core `RAIL_FLOW_ITEM`), and Classic
+/// starts behind the three dots. The desktop runs this behind its own marker file
+/// (`migrate_sidebar_rail_flow_once`), so unpinning or moving Flow afterwards sticks.
+pub fn pin_flow_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let mut changed = false;
+    for key in ["sidebarRailPins", "sidebarRailKept"] {
+        let Some(serde_json::Value::Array(keys)) = settings.get_mut(key) else {
+            continue;
+        };
+        if !keys.iter().any(|saved| saved == "flow") {
+            keys.insert(0, serde_json::Value::from("flow"));
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Moves Docs and Usage, where they are pinned, to the end of the rail's upper icons, in that order.
