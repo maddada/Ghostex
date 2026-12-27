@@ -33,6 +33,7 @@ mod notification_failures;
 mod omp_screen_approval;
 mod omp_subagent_viewer;
 mod omp_waits;
+mod presentation_snapshot_cache;
 mod project_chat;
 mod project_directories;
 mod protocol_and_routes;

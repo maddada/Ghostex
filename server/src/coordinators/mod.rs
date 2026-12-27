@@ -155,6 +155,7 @@ pub use import::{
 };
 #[cfg(test)]
 pub(crate) use import::{is_summary_reservation_in_flight, run_coordinator_import_in_transaction};
+pub(crate) use last_line::gx_air_on;
 pub use later_hygiene::*;
 pub use launch_env::*;
 pub use left_over_points::*;
