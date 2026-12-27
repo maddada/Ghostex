@@ -308,7 +308,8 @@ pub(super) fn computers_remote_accounts(params: &Value) -> Value {
 }
 
 /// `accounts-token` (made, with one computer of each kind), `accounts-token-none`,
-/// `accounts-token-waiting`, `accounts-token-ending`, `accounts-token-cover` (the token took over)
+/// `accounts-token-paste` (its form open), `accounts-token-paste-refused`, `accounts-token-no-day`
+/// (pasted without its day), `accounts-token-waiting`, `accounts-token-ending`, `accounts-token-cover` (the token took over)
 /// and `accounts-token-cover-list` (the same in the account list): gxserver's `longTokens` answer.
 fn long_tokens(state: &str) -> Value {
     let computer = |id: &str, name: &str, allowed: bool, state: &str, detail: &str| {
@@ -318,13 +319,18 @@ fn long_tokens(state: &str) -> Value {
         })
     };
     let token = match state {
-        "accounts-token-none" => json!({
+        "accounts-token-none" | "accounts-token-paste" | "accounts-token-paste-refused" => json!({
             "state": "none",
             "computers": [computer("S2a", "home-server", false, "off", "")],
         }),
         "accounts-token-waiting" => json!({
             "state": "waiting",
             "authUrl": "https://claude.ai/oauth/authorize",
+            "computers": [computer("S2a", "home-server", false, "off", "")],
+        }),
+        "accounts-token-no-day" => json!({
+            "state": "ready",
+            "addedAt": "2026-12-27T09:00:00Z",
             "computers": [computer("S2a", "home-server", false, "off", "")],
         }),
         _ => json!({

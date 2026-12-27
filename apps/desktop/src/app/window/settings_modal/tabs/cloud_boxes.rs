@@ -319,9 +319,15 @@ impl CloudBoxesTab {
 }
 
 impl super::HoldsUnsavedInput for CloudBoxesTab {
-    /// The Add Server form, a Connect form, or a Destroy or Delete confirmation is open.
-    fn holds_unsaved_input(&self, _cx: &gpui::App) -> bool {
+    /// The Add Server form, a Connect form, a pasted token, or a Destroy or Delete confirmation is
+    /// open.
+    fn holds_unsaved_input(&self, cx: &gpui::App) -> bool {
         self.adding_server
+            || self
+                .cloud
+                .token_paste
+                .as_ref()
+                .is_some_and(|paste| !paste.is_empty(cx))
             || self.confirm_destroy.is_some()
             || self.cloud.connect.is_some()
             || self.cloud.confirm_delete.is_some()
@@ -816,7 +822,7 @@ impl Render for CloudBoxesTab {
                 CloudSection::Spending => self.cloud_spending_section(&p, show, window, cx),
                 CloudSection::Lifetime => self.cloud_lifetime_section(&p, show, window, cx),
                 CloudSection::Boxes => self.cloud_box_list_section(&p, show, cx),
-                CloudSection::Logins => self.cloud_logins_section(&p, show, cx),
+                CloudSection::Logins => self.cloud_logins_section(&p, show, window, cx),
             };
             blocks.extend(element.map(|element| PageBlock::section(id, element)));
         }

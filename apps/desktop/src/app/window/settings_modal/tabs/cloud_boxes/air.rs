@@ -247,7 +247,7 @@ impl CloudBoxesTab {
         let logins = self.cloud.logins.clone().unwrap_or_default();
         let logins: Vec<_> = logins
             .iter()
-            .map(|login| self.air_login(p, login, cx))
+            .map(|login| self.air_login(p, login, window, cx))
             .collect();
         let mut page = vec![
             air_card(p, services).into_any_element(),
@@ -391,6 +391,7 @@ impl CloudBoxesTab {
         &mut self,
         p: &SettingsPalette,
         login: &CloudAgentLogin,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         div()
@@ -404,6 +405,6 @@ impl CloudBoxesTab {
             .when(self.cloud.busy.contains(&login.account_id), |row| {
                 row.opacity(0.6)
             })
-            .child(self.cloud_login_row(p, login, cx))
+            .child(self.cloud_login_row(p, login, window, cx))
     }
 }
