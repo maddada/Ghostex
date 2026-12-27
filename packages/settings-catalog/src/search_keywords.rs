@@ -472,13 +472,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "islands" | "islandsEnabled" => &[
             "ghostex flow",
             "flow",
+            "islands",
             "infinite canvas",
             "canvas",
             "strips",
             "swipe",
-            "islands",
             "side by side",
             "classic",
+            "beta",
             "extension",
         ],
         "claudeWeb" | "claudeWebHidden" => &["claude.ai", "claude web", "browser claude"],
@@ -676,7 +677,6 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "zcode",
         ],
         "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
-        // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
         crate::pages::FLOW_BACK_FORWARD => &[
             "navigation",
             "history",
@@ -685,6 +685,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "go back",
             "go forward",
         ],
+        // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
         crate::swipe_keys::FLOW_KEY => &[
             "alt swipe",
             "option swipe",
