@@ -106,6 +106,10 @@ pub(crate) struct IslandsStage {
     pub(super) place: Place,
     pub(super) driver: Driver,
     pub(super) held: Option<Hold>,
+    /// The pane whose bar the middle button went down on.
+    pub(super) middle_pressed: Option<TileId>,
+    /// Where the middle button closed a tab, until the pointer moves away.
+    pub(super) middle_closed_tab: Option<gpui::Point<Pixels>>,
     /// The last swipe or turn of the wheel was for a bar's tabs.
     pub(super) tabs_scrolled: bool,
     /// The sidebar's row that is over the strip.
@@ -173,6 +177,8 @@ impl IslandsStage {
             place: Place::default(),
             driver: Driver::new(),
             held: None,
+            middle_pressed: None,
+            middle_closed_tab: None,
             tabs_scrolled: false,
             carried: None,
             escape_used: false,
