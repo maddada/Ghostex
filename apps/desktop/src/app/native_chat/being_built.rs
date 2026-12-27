@@ -126,8 +126,8 @@ impl NativeChatView {
         out
     }
 
-    /// One row under the open group: its state dot, title and short age, the worker's progress
-    /// line, and Restart and Drop on a stopped one. A click on the row opens the message in the
+    /// One row under the open group: its state dot, title and short age, with the worker's progress
+    /// in the title's tooltip, and Restart and Drop on a stopped one. A click opens the message in the
     /// floating panel.
     fn being_built_entry(
         &self,
@@ -137,7 +137,6 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let indent = px((ICON + DOCK_GAP) * s);
         // Every line is one line, so the rows keep one height; a cut title or description shows
         // its whole text on hover (CDXC:Coordinators 2026-12-09 in work_cards/sizes.rs `dock_text_cut`).
         let lines_room = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - ICON - DOCK_GAP;
@@ -160,6 +159,8 @@ impl NativeChatView {
         if !age.is_empty() || !text(entry, "agent").is_empty() {
             title_room -= DOCK_GAP + 17.0 + dock_text_width(&age, 12.0, p, cx);
         }
+        // How far the work is, or what it asked, is in the title's tooltip: the row is one line.
+        let ask = text(entry, "ask").to_string();
         let title_cut = dock_text_cut(&title, PROSE_SIZE, FontWeight::NORMAL, title_room, p, cx);
         let top = div()
             .w_full()
@@ -195,9 +196,14 @@ impl NativeChatView {
                             .truncate()
                             .text_color(p.foreground)
                             .child(title.clone())
-                            .when(title_cut, |line| {
+                            .when(title_cut || !ask.is_empty(), |line| {
+                                let tip = match (title_cut, ask.is_empty()) {
+                                    (true, true) => title.clone(),
+                                    (true, false) => format!("{title}\n\n{ask}"),
+                                    (false, _) => ask.clone(),
+                                };
                                 line.tooltip(move |window, cx| {
-                                    crate::app::screenshot_mode::tooltip(title.clone())
+                                    crate::app::screenshot_mode::tooltip(tip.clone())
                                         .build(window, cx)
                                 })
                             }),
@@ -264,8 +270,6 @@ impl NativeChatView {
                     }),
             )
         });
-        let ask = text(entry, "ask");
-        let waiting = text(entry, "dot") == "waiting";
         // Restart and Drop on a stopped page; the row itself opens the message (core `open`).
         let buttons: Vec<Value> = entry["buttons"].as_array().cloned().unwrap_or_default();
         let open = entry["open"].clone();
@@ -322,30 +326,6 @@ impl NativeChatView {
             .py(px(6.0 * s))
             .rounded(px(8.0 * s))
             .child(top)
-            .when(!ask.is_empty(), |column| {
-                let ask_cut = dock_text_cut(&ask, 13.0, FontWeight::NORMAL, lines_room, p, cx);
-                let full = ask.clone();
-                column.child(
-                    div()
-                        .id(("being-built-ask", index))
-                        .pl(indent)
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(13.0 * s))
-                        // User: the progress line under an In progress row "more dimmed".
-                        .text_color(if waiting {
-                            waiting_pink(p)
-                        } else {
-                            p.card_muted.opacity(0.7)
-                        })
-                        .child(ask.to_string())
-                        .when(ask_cut, |line| {
-                            line.tooltip(move |window, cx| {
-                                crate::app::screenshot_mode::tooltip(full.clone()).build(window, cx)
-                            })
-                        }),
-                )
-            })
             .when(open.is_object() || thread.is_object(), |row| {
                 row.role(gpui::Role::Button)
                     .chat_cursor_pointer()

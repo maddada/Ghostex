@@ -1,7 +1,7 @@
 //! What an Inbox row asks for, in the one quiet word it shows while nothing points at it.
 //!
 //! CDXC:Inbox 2026-12-27 DECISION:
-//! User, of the full Inbox: "here we're showing too many things while not hovered over the item pls fix", then picked "The quiet word says what it asks" ("just hide") for the rows and "All of them hide" for the section headers. A row at rest is its icon, its title and one word at the right: what it asks, or its time when it asks nothing. Pointed at, or reached with the keyboard, its buttons and ⋯ take that place, and nothing grows. A header's buttons show the same way. Supersedes the 2026-11-24 rule that answer buttons are always visible on a row, the 2026-12-26 one that a suggestion's Queue it and Dismiss show without hovering, and the always visible clock of earlier the same day.
+//! User, of the full Inbox: "here we're showing too many things while not hovered over the item pls fix", then picked "The quiet word says what it asks" ("just hide") for the rows and "All of them hide" for the section headers. A row at rest is its icon, its title and one word at the right: what it asks, or its time when it asks nothing. Pointed at, or reached with the keyboard, its buttons and ⋯ take that place, and nothing grows. A header's buttons show the same way. Supersedes the 2026-11-24 rule that answer buttons are always visible on a row, the 2026-12-26 one that a suggestion's Queue it and Dismiss show without hovering, the line under an In progress row (now in its tooltip), and the always visible clock of earlier the same day.
 //! SEE-ALSO: apps/desktop/src/app/native_inbox/rows.rs and native_chat/work_cards/row.rs.
 
 use serde_json::Value;
