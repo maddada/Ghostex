@@ -127,6 +127,10 @@ pub fn seed_fresh_install_native_mode_once() {
                             &mut object,
                             ran_before,
                         );
+                        ghostex_settings_catalog::new_views::seed_new_install(
+                            &mut object,
+                            ran_before,
+                        );
                     }
                     let saved = serde_json::to_vec_pretty(&Value::Object(object))
                         .map_err(std::io::Error::other)

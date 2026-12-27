@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **New users start with fewer views.** Storybook, Jira and Canvas are off on a new install. Turn them on in Settings > Extensions. If you already use Ghostex, nothing changes.
+
 ## 14.3.0 - 2026-12-27
 
 **Ghostex 14.3.0 is out.** Ghostex Flow puts your chats, terminals and pages side by side and is where new users start, one search finds everything on all your computers, the Inbox and Catch up are much quicker to work through, and there are new iPhone and Android apps.
