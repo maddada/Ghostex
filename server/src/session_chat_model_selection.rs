@@ -220,6 +220,10 @@ pub struct PendingModelSelection {
     pub error_message: Option<String>,
     #[serde(skip)]
     pub retry_at: i64,
+    /// Epoch milliseconds when this selection first failed a retryable attempt, persisted so the
+    /// 30-second limit holds across gxserver restarts. Zero until the first failure.
+    #[serde(skip)]
+    pub failing_since: i64,
 }
 
 impl PendingModelSelection {
@@ -266,10 +270,43 @@ pub(crate) fn read_pending_checked(
     session: &str,
 ) -> rusqlite::Result<Option<PendingModelSelection>> {
     db.query_row(
-        "SELECT selectionId, model, effort, state, errorMessage, retryAt, options, scope FROM session_chat_model_selections WHERE projectId = ?1 AND sessionId = ?2",
+        "SELECT selectionId, model, effort, state, errorMessage, retryAt, options, scope, failingSince FROM session_chat_model_selections WHERE projectId = ?1 AND sessionId = ?2",
         params![project, session],
-        |row| Ok(PendingModelSelection { id: row.get(0)?, model: row.get(1)?, effort: row.get(2)?, state: row.get(3)?, error_message: row.get(4)?, retry_at: row.get(5)?, options: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|error| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(error)))?, scope: row.get(7)? }),
-    ).optional()
+        |row| {
+            Ok(PendingModelSelection {
+                id: row.get(0)?,
+                model: row.get(1)?,
+                effort: row.get(2)?,
+                state: row.get(3)?,
+                error_message: row.get(4)?,
+                retry_at: row.get(5)?,
+                options: serde_json::from_str(&row.get::<_, String>(6)?).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        6,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?,
+                scope: row.get(7)?,
+                failing_since: row.get(8)?,
+            })
+        },
+    )
+    .optional()
+}
+
+/// Resets `failingSince` for a selection held behind a legitimately running turn (Codex / Command
+/// Code) so the turn's duration does not consume the 30-second failure limit.
+pub(crate) fn reset_failing_since(
+    db: &Connection,
+    project: &str,
+    session: &str,
+    selection_id: &str,
+) {
+    let _ = db.execute(
+        "UPDATE session_chat_model_selections SET failingSince = 0 WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3 AND failingSince != 0",
+        params![project, session, selection_id],
+    );
 }
 
 /// Read the session's pending or failed model selection, if any.
@@ -596,7 +633,7 @@ fn enqueue_selection(
     };
     let id = uuid::Uuid::new_v4().to_string();
     transaction.execute(
-        "INSERT INTO session_chat_model_selections (projectId, sessionId, selectionId, model, effort, state, retryAt, options, scope) VALUES (?1, ?2, ?3, ?4, ?5, 'queued', 0, ?6, ?7) ON CONFLICT(projectId, sessionId) DO UPDATE SET selectionId = excluded.selectionId, model = excluded.model, effort = excluded.effort, options = excluded.options, scope = excluded.scope, state = 'queued', errorMessage = NULL, retryAt = 0",
+        "INSERT INTO session_chat_model_selections (projectId, sessionId, selectionId, model, effort, state, retryAt, options, scope, failingSince) VALUES (?1, ?2, ?3, ?4, ?5, 'queued', 0, ?6, ?7, 0) ON CONFLICT(projectId, sessionId) DO UPDATE SET selectionId = excluded.selectionId, model = excluded.model, effort = excluded.effort, options = excluded.options, scope = excluded.scope, state = 'queued', errorMessage = NULL, retryAt = 0, failingSince = 0",
         params![project, session_id, id, model, effort, serde_json::to_string(&options).map_err(storage_error)?, scope],
     ).map_err(storage_error)?;
     crate::session_chat_queue::bump_queue_version(&transaction, project, session_id)?;
@@ -820,63 +857,24 @@ fn waiting_behind(snapshot: &crate::session_chat_queue::SessionChatQueueSnapshot
     }
 }
 
-/// CDXC:SessionChat 2026-10-24 WHY:
-/// A pick that keeps finding no input box at all (a blank screen, a CLI that never came up, a shell prompt) types nothing, but it retried every ~6 seconds for minutes with nothing in the chat to say why (GitHub #290, a Codex that never drew its input box). After this long without the agent's input box it fails with the reason, which the chat and the sidebar's red dot show; picking the model again retries it. A dialog standing in front of the input box is not counted: answering it lets the pick through.
-const MISSING_INPUT_BOX_LIMIT_MS: i64 = 120_000;
-
-/// CDXC:SessionChat 2026-11-18 WHY:
-/// A pick that meets a ready agent whose current setting Ghostex cannot read, or whose terminal it
-/// cannot reach (`STATE_UNREADABLE_CODE`, `TERMINAL_UNREACHABLE_CODE` in
-/// session_chat_codex_picker.rs), fails with the reason after this long, as one without an input box
-/// does: waiting does not change those states, and a pending pick holds every later message.
-const UNAPPLIABLE_LIMIT_MS: i64 = 120_000;
-
-/// Each pick's run of unreadable settings or unreachable terminals, until it meets something else:
-/// the time counted so far and the last try.
-fn unappliable_since() -> &'static Mutex<HashMap<String, (i64, i64)>> {
-    static SINCE: OnceLock<Mutex<HashMap<String, (i64, i64)>>> = OnceLock::new();
-    SINCE.get_or_init(|| Mutex::new(HashMap::new()))
+/// Whether a pick that started failing at `failing_since` has reached the 30-second limit by
+/// `now_ms`.
+pub(crate) fn failure_deadline_reached(failing_since: i64, now_ms: i64) -> bool {
+    failing_since > 0
+        && now_ms.saturating_sub(failing_since)
+            >= crate::session_chat_model_selection_alert::STUCK_AFTER_MS
 }
 
-fn unappliable_exhausted(selection_id: &str, error: &DomainStateError, now_ms: i64) -> bool {
-    let Ok(mut since) = unappliable_since().lock() else {
-        return false;
-    };
-    if ![
-        crate::session_chat_codex_picker::STATE_UNREADABLE_CODE,
-        crate::session_chat_codex_picker::TERMINAL_UNREACHABLE_CODE,
-    ]
-    .contains(&error.code)
-    {
-        since.remove(selection_id);
-        return false;
-    }
-    // As in `busy_retry`, each gap counts at most the planned retry plus as much slack, so a
-    // computer asleep between two tries cannot use up the limit (it takes at least 12 tries).
-    let (counted, last) = since.entry(selection_id.to_string()).or_insert((0, now_ms));
-    *counted += (now_ms - *last).clamp(0, 2 * RETRY_MS);
-    *last = now_ms;
-    *counted >= UNAPPLIABLE_LIMIT_MS
-}
-
-/// When each pick first found no input box, until it finds one.
-fn missing_input_box_since() -> &'static Mutex<HashMap<String, i64>> {
-    static SINCE: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
-    SINCE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Notes this failure and answers whether the pick has now gone `MISSING_INPUT_BOX_LIMIT_MS`
-/// without seeing the agent's input box.
-fn missing_input_box_exhausted(selection_id: &str, error: &DomainStateError, now_ms: i64) -> bool {
-    let Ok(mut since) = missing_input_box_since().lock() else {
-        return false;
-    };
-    if error.code != crate::session_chat_codex_picker::INPUT_BOX_MISSING_CODE {
-        since.remove(selection_id);
-        return false;
-    }
-    let first = *since.entry(selection_id.to_string()).or_insert(now_ms);
-    now_ms - first >= MISSING_INPUT_BOX_LIMIT_MS
+/// Whether `error` is a final refusal that retrying cannot solve on its own.
+fn is_immediate_final_error(error: &DomainStateError) -> bool {
+    matches!(
+        error.code,
+        crate::session_chat_codex_picker::UNSUPPORTED_SELECTION_CODE
+            | "forbidden"
+            | "invalidParams"
+            | "unsupportedAgent"
+            | "notFound"
+    ) || crate::session_chat_model_selection_errors::is_permanent_error_message(&error.message)
 }
 
 /// The names each pick has tried after Claude refused one, so a refused name is never typed again.
@@ -1046,9 +1044,11 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
                         rusqlite::TransactionBehavior::Immediate,
                     )
                     .ok()?;
+                    // Keep any recorded `errorMessage` and `failingSince` while trying so a crash
+                    // or restart mid-attempt never loses the 30-second failure clock.
                     let count = tx
                         .execute(
-                            "UPDATE session_chat_model_selections SET state = 'applying', errorMessage = NULL WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3 AND state != 'failed'",
+                            "UPDATE session_chat_model_selections SET state = 'applying' WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3 AND state != 'failed'",
                             params![project, session, pending.id],
                         )
                         .ok()?;
@@ -1068,6 +1068,7 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
             crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
                 &state, &project, &session,
             );
+            let attempt_started_ms = chrono::Utc::now().timestamp_millis();
             let params = json!({ "projectId": project, "sessionId": session, "model": pending.model, "effort": pending.effort, "options": pending.options, "scope": pending.scope });
             // A new coordinator's first message waiting in the agent's box is taken out while the
             // agent's picker runs and typed back after it (Q3951, session_chat_first_message.rs).
@@ -1093,6 +1094,11 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
                 Err(error) if error.code == crate::session_chat_codex_picker::MODEL_NOT_FOUND_CODE => {
                     match next_model_form(&pending.id, &pending.model) {
                         Some(next) => {
+                            let failing_since = if pending.failing_since > 0 {
+                                pending.failing_since
+                            } else {
+                                attempt_started_ms
+                            };
                             if let Ok(db) = open_gxserver_database(&state.paths) {
                                 if let Ok(tx) = rusqlite::Transaction::new_unchecked(
                                     &db,
@@ -1100,8 +1106,8 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
                                 ) {
                                     let bumped = if tx
                                         .execute(
-                                            "UPDATE session_chat_model_selections SET model = ?4, state = 'queued', errorMessage = ?5, retryAt = 0 WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3",
-                                            params![project, session, pending.id, next, error.message],
+                                            "UPDATE session_chat_model_selections SET model = ?4, state = 'queued', errorMessage = ?5, retryAt = 0, failingSince = ?6 WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3",
+                                            params![project, session, pending.id, next, error.message, failing_since],
                                         )
                                         .is_ok_and(|count| count > 0)
                                     {
@@ -1133,15 +1139,16 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
                 }
                 other => other,
             };
-            if result.is_ok()
-                || result.as_ref().is_err_and(|error| {
-                    error.code == crate::session_chat_codex_picker::UNSUPPORTED_SELECTION_CODE
-                })
-            {
-                if let Ok(mut tried) = tried_model_forms().lock() {
-                    tried.remove(&pending.id);
-                }
-            }
+            let is_turn_running = result.as_ref().is_err_and(|error| {
+                error.code == crate::session_chat_codex_picker::TURN_RUNNING_CODE
+            });
+            let failing_since = if result.is_ok() || is_turn_running {
+                0
+            } else if pending.failing_since > 0 {
+                pending.failing_since
+            } else {
+                attempt_started_ms
+            };
             let busy_wait = result.as_ref().err().and_then(|error| {
                 if !is_busy(error) {
                     return busy_retry(&pending.id, error, now_ms, Waiting::default());
@@ -1161,53 +1168,44 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
                 );
                 busy_retry(&pending.id, error, now_ms, waiting)
             });
-            let result = result.map_err(|error| {
+            let result = result.map_err(|mut error| {
                 if unconfirmed_attempts_exhausted(&state, &project, &session, &pending, &error) {
                     crate::session_chat_codex_picker::unsupported_selection(format!(
                         "The agent never confirmed this change after {MAX_UNCONFIRMED_ATTEMPTS} tries, so Ghostex stopped retrying it. {}",
                         error.message
                     ))
-                } else if unappliable_exhausted(&pending.id, &error, now_ms) {
-                    crate::session_chat_codex_picker::unsupported_selection(format!(
-                        "For {} minutes Ghostex could not read or change the agent's setting, so it stopped trying. {} Check what the agent is doing, then pick the change again.",
-                        UNAPPLIABLE_LIMIT_MS / 60_000,
-                        error.message
-                    ))
-                } else if missing_input_box_exhausted(&pending.id, &error, now_ms) {
-                    crate::session_chat_codex_picker::unsupported_selection(format!(
-                        "The agent has not shown its input box or taken typed keys for {} minutes, so Ghostex stopped trying to change the model. Open the terminal to see what it is showing, then pick the model again.",
-                        MISSING_INPUT_BOX_LIMIT_MS / 60_000
-                    ))
+                } else if !is_turn_running && failure_deadline_reached(failing_since, now_ms) {
+                    error.message =
+                        crate::session_chat_model_selection_errors::plain_reason(&error.message);
+                    error
                 } else {
                     error
                 }
             });
-            let final_failure = result.as_ref().is_err_and(|error| {
-                error.code == crate::session_chat_codex_picker::UNSUPPORTED_SELECTION_CODE
-                    || error.code == "forbidden"
-            });
+            let deadline_final = !is_turn_running
+                && result.is_err()
+                && failure_deadline_reached(failing_since, now_ms);
+            let final_failure =
+                deadline_final || result.as_ref().is_err_and(is_immediate_final_error);
             if result.is_ok() || final_failure {
+                if let Ok(mut tried) = tried_model_forms().lock() {
+                    tried.remove(&pending.id);
+                }
                 if let Ok(mut attempts) = unconfirmed_attempts().lock() {
                     attempts.remove(&pending.id);
-                }
-                if let Ok(mut since) = missing_input_box_since().lock() {
-                    since.remove(&pending.id);
-                }
-                if let Ok(mut since) = unappliable_since().lock() {
-                    since.remove(&pending.id);
                 }
                 forget_busy_run(&pending.id);
             }
             let refused_mode = result.as_ref().err().is_some_and(mode_was_refused);
             // A forbidden pick (e.g. non-owner approval raise) or an options-only final failure
-            // (no model change requested) must never stay in `state = 'failed'` blocking later
-            // messages in the queue.
+            // (no model or effort change requested) must never stay in `state = 'failed'` blocking
+            // later messages in the queue.
             let drop_failed_without_hold = refused_mode
                 || result
                     .as_ref()
                     .err()
                     .is_some_and(|error| error.code == "forbidden")
-                || (final_failure && pending.model.is_empty());
+                || (final_failure && pending.model.is_empty() && pending.effort.is_empty());
             if let Ok(db) = open_gxserver_database(&state.paths) {
                 if let Ok(tx) = rusqlite::Transaction::new_unchecked(
                     &db,
@@ -1227,15 +1225,27 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
                         // one model the CLI does not list for an account retyped `/model` into the
                         // user's pane 181 times. The row stays to carry its reason to the chat, and
                         // `failed` keeps it out of delivery, wake-keeping and the desired model.
+                        // CDXC:SessionChat 2026-12-27 WHY:
+                        // Issue #2774: any change still failing at the 30-second limit also moves
+                        // to `state = 'failed'` here so the "Model change failed" row and red dot
+                        // appear and waiting messages go out on the running model.
                         Err(error) if final_failure => tx.execute(
-                            "UPDATE session_chat_model_selections SET state = 'failed', errorMessage = ?4, retryAt = 0 WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3",
-                            params![project, session, pending.id, error.message],
+                            "UPDATE session_chat_model_selections SET state = 'failed', errorMessage = ?4, retryAt = 0, failingSince = ?5 WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3",
+                            params![project, session, pending.id, error.message, failing_since],
                         ),
                         Err(error) => {
                             let delay = busy_wait.unwrap_or(RETRY_MS);
+                            let retry_at = if failing_since > 0 {
+                                (now_ms + delay).min(
+                                    failing_since
+                                        + crate::session_chat_model_selection_alert::STUCK_AFTER_MS,
+                                )
+                            } else {
+                                now_ms + delay
+                            };
                             tx.execute(
-                                "UPDATE session_chat_model_selections SET state = 'queued', errorMessage = ?4, retryAt = ?5 WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3",
-                                params![project, session, pending.id, error.message, chrono::Utc::now().timestamp_millis() + delay],
+                                "UPDATE session_chat_model_selections SET state = 'queued', errorMessage = ?4, retryAt = ?5, failingSince = ?6 WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3",
+                                params![project, session, pending.id, error.message, retry_at, failing_since],
                             )
                         }
                     };
@@ -1286,6 +1296,7 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
                         &pending,
                         error,
                         final_failure,
+                        failing_since,
                     )
                     .await
                 }
@@ -1377,46 +1388,11 @@ mod tests {
         assert_eq!(foreign_model_refusal("codex", "gpt-6.1-sol"), None);
     }
 
-    fn missing() -> DomainStateError {
-        DomainStateError {
-            code: crate::session_chat_codex_picker::INPUT_BOX_MISSING_CODE,
-            message: "Codex is not showing its input box, so the model was not changed.".into(),
-        }
-    }
-
     #[test]
-    fn a_pick_without_an_input_box_gives_up_after_the_limit() {
-        let id = "missing-input-box-limit";
-        assert!(!missing_input_box_exhausted(id, &missing(), 1_000));
-        assert!(!missing_input_box_exhausted(
-            id,
-            &missing(),
-            1_000 + MISSING_INPUT_BOX_LIMIT_MS - 1
-        ));
-        assert!(missing_input_box_exhausted(
-            id,
-            &missing(),
-            1_000 + MISSING_INPUT_BOX_LIMIT_MS
-        ));
-    }
-
-    #[test]
-    fn a_dialog_in_front_of_the_input_box_restarts_the_count() {
-        let id = "missing-input-box-dialog";
-        let busy = DomainStateError {
-            code: "agentBusy",
-            message: "Codex is not showing its input box, so the model was not changed.".into(),
-        };
-        assert!(!missing_input_box_exhausted(id, &missing(), 0));
-        assert!(!missing_input_box_exhausted(
-            id,
-            &busy,
-            MISSING_INPUT_BOX_LIMIT_MS / 2
-        ));
-        assert!(!missing_input_box_exhausted(
-            id,
-            &missing(),
-            MISSING_INPUT_BOX_LIMIT_MS + 1
-        ));
+    fn failure_deadline_expires_at_thirty_seconds() {
+        let limit = crate::session_chat_model_selection_alert::STUCK_AFTER_MS;
+        assert!(!failure_deadline_reached(0, 100_000));
+        assert!(!failure_deadline_reached(1_000, 1_000 + limit - 1));
+        assert!(failure_deadline_reached(1_000, 1_000 + limit));
     }
 }

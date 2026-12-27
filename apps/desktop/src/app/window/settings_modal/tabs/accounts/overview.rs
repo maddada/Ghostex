@@ -771,7 +771,11 @@ impl AccountsTab {
             }
             parts.join(" · ")
         };
-        let sign_in_ends = account.sign_in_ends();
+        let on_token = account.on_token_since();
+        let sign_in_ends = match &on_token {
+            Some(since) => Some(format!("On its long-lasting token since {since}")),
+            None => account.sign_in_ends(),
+        };
         let ends_soon = account.sign_in_ends_soon();
         let identity = v_flex()
             .flex_1()
@@ -831,7 +835,7 @@ impl AccountsTab {
                 flow.starting || flow.job.as_ref().is_some_and(super::connect::job_active)
             })
             || self.usage_sign_in_active_for(&id);
-        if (needs_sign_in || ends_soon)
+        if (needs_sign_in || ends_soon || on_token.is_some())
             && !signing_in
             && self.helper_setup_needed(&provider, cx).is_none()
         {
@@ -839,7 +843,7 @@ impl AccountsTab {
             actions.push(settings_sized_button(
                 p,
                 SharedString::from(format!("account-{id}-overview-reconnect")),
-                if ends_soon {
+                if ends_soon || on_token.is_some() {
                     "Sign in again"
                 } else if account.synced_from().is_some() {
                     "Sign in here"

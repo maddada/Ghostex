@@ -281,7 +281,7 @@ pub(super) fn apply_grok_model_and_effort(
             find_thought_level_config_option_id(&s.config_options)
         };
         if let Some(cfg_id) = cfg_id {
-            let _ = transport.call(
+            transport.call(
                 "session/set_config_option",
                 json!({
                     "sessionId": sid,
@@ -289,7 +289,7 @@ pub(super) fn apply_grok_model_and_effort(
                     "value": eff,
                 }),
                 GROK_RPC_TIMEOUT,
-            );
+            )?;
         }
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         s.current_effort = Some(eff);

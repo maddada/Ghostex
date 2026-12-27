@@ -637,9 +637,12 @@ pub(crate) async fn set_model(
         Duration::from_secs(15),
     )
     .await
-    .map_err(|error| DomainStateError {
-        code: "invalidParams",
-        message: format!("Native model change failed: {error}"),
+    .map_err(|error| {
+        crate::session_chat_model_selection_errors::domain_error_from_channel(
+            error,
+            "The Native host is not connected yet.",
+            "The agent did not answer the model change in time.",
+        )
     })
 }
 
@@ -709,9 +712,12 @@ pub(crate) async fn set_codex_turn_options(
         Duration::from_secs(15),
     )
     .await
-    .map_err(|error| DomainStateError {
-        code: "invalidParams",
-        message: format!("Native option change failed: {error}"),
+    .map_err(|error| {
+        crate::session_chat_model_selection_errors::domain_error_from_channel(
+            error,
+            "The Native host is not connected yet.",
+            "The agent did not answer the option change in time.",
+        )
     })
 }
 
@@ -735,9 +741,12 @@ pub(crate) async fn set_agent(
         Duration::from_secs(15),
     )
     .await
-    .map_err(|error| DomainStateError {
-        code: "invalidParams",
-        message: format!("Could not switch the Kiro agent: {error}"),
+    .map_err(|error| {
+        crate::session_chat_model_selection_errors::domain_error_from_channel(
+            error,
+            "The Native host is not connected yet.",
+            "The agent did not answer the Kiro agent switch in time.",
+        )
     })
 }
 
