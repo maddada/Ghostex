@@ -383,6 +383,7 @@ fn item_row(
         row["threadWait"] = json!(true);
         row["waitKind"] = json!(wait_kind_str);
         row["openLabel"] = json!(open_label);
+        row["waitThread"] = json!(waiting_thread);
     }
     for key in [
         "reason",
@@ -563,6 +564,7 @@ fn thread_row(item: &Value, group: &str, now_ms: i64) -> Value {
         row["threadWait"] = json!(true);
         row["waitKind"] = json!(wait_kind_str);
         row["openLabel"] = json!(open_label);
+        row["waitThread"] = thread.clone();
     } else if !matches!(group, "done" | "needs") && text(&thread, "waitKind") == "usageLimit" {
         let (label, tone, tip) = crate::extras::work_cards::usage_limit_pill(&thread, now_ms);
         row["workChips"] = json!([{

@@ -7,6 +7,7 @@ pub mod prompts_appdata;
 mod prompts_sessions;
 pub mod resource_sessions;
 pub mod session;
+mod session_columns;
 pub mod session_find;
 pub(crate) mod session_identity;
 mod session_manual_order;

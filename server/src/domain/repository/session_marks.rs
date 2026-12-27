@@ -2,8 +2,9 @@
 //!
 //! CDXC:ServerDaemon 2026-12-27 WHY:
 //! Several loops looked through the settings of every chat once a minute, to find a handful: 20 MB each
-//! time with 2,300 chats, and more with every chat a person ever had (issue #2587). SQLite still
-//! decides what a chat is marked with (the expressions below), but only for the chats written since.
+//! time with 2,300 chats, and more with every chat a person ever had. Others went through the names
+//! and states of all chats up to a hundred times a minute, 30 MB (issue #2587). SQLite still decides
+//! what a chat is marked with (the expressions below), but only for the chats written since.
 
 use std::sync::Arc;
 
@@ -16,6 +17,12 @@ pub(crate) struct SessionMarks {
     pub(crate) project_id: String,
     pub(crate) session_id: String,
     pub(crate) updated_at: String,
+    pub(crate) lifecycle: String,
+    pub(crate) agent_id: Option<String>,
+    /// An agent's chat, not a plain terminal.
+    pub(crate) is_agent: bool,
+    /// Imported from outside Ghostex.
+    pub(crate) from_outside: bool,
     /// Running or pinned.
     pub(crate) in_use: bool,
     /// Its settings name a coordinator on another computer.
@@ -34,7 +41,10 @@ impl KeptTable for KeptSessionMarks {
     type Row = SessionMarks;
     const TABLE: FollowedTable = FollowedTable::Sessions;
     const NAME: &'static str = "sessions";
-    const COLUMNS: &'static str = "projectId, sessionId, updatedAt,
+    const COLUMNS: &'static str = "projectId, sessionId, updatedAt, lifecycleState, agentId,
+        kind = 'agent' AS isAgent,
+        CASE WHEN json_valid(runtimeSettingsJson)
+             THEN json_type(runtimeSettingsJson, '$.externalSession') = 'true' END AS fromOutside,
         lifecycleState = 'running' OR isPinned = 1 AS inUse,
         runtimeSettingsJson LIKE '%remoteCoordinatorThreadOf%' AS remoteThread,
         runtimeSettingsJson LIKE '%\"pullRequests\"%' AS pullRequests,
@@ -56,6 +66,10 @@ impl KeptTable for KeptSessionMarks {
             project_id: row.get("projectId")?,
             session_id: row.get("sessionId")?,
             updated_at: row.get("updatedAt")?,
+            lifecycle: row.get("lifecycleState")?,
+            agent_id: row.get("agentId")?,
+            is_agent: mark("isAgent")?,
+            from_outside: mark("fromOutside")?,
             in_use: mark("inUse")?,
             remote_thread: mark("remoteThread")?,
             pull_requests: mark("pullRequests")?,

@@ -44,7 +44,7 @@ use std::{
 use rusqlite::{Connection, Row, TransactionState};
 
 /// How often a kept table is read whole although no write was seen.
-const RECHECK_EVERY: Duration = Duration::from_secs(300);
+pub(crate) const RECHECK_EVERY: Duration = Duration::from_secs(300);
 /// Databases kept at once per table (parallel tests open many in one process).
 const MAX_DATABASES: usize = 4;
 /// More changed rows than this are read with one query over the table.
@@ -59,9 +59,12 @@ pub(crate) enum FollowedTable {
     Sessions,
     SessionChatResources,
     RemoteThreads,
+    /// What is waiting in each chat (`session_chat_queue_stored`): nine small tables followed as
+    /// one, with every row as row 0.
+    ChatQueues,
 }
 
-const TABLES: [(&str, FollowedTable); 6] = [
+const TABLES: [(&str, FollowedTable); 15] = [
     ("coordinator_threads", FollowedTable::CoordinatorThreads),
     (
         "coordinator_work_items",
@@ -74,6 +77,15 @@ const TABLES: [(&str, FollowedTable); 6] = [
         FollowedTable::SessionChatResources,
     ),
     ("coordinator_remote_threads", FollowedTable::RemoteThreads),
+    ("session_chat_queued_prompts", FollowedTable::ChatQueues),
+    ("session_chat_queue_versions", FollowedTable::ChatQueues),
+    ("session_chat_model_selections", FollowedTable::ChatQueues),
+    ("session_chat_drafts", FollowedTable::ChatQueues),
+    ("session_chat_draft_versions", FollowedTable::ChatQueues),
+    ("session_chat_delivered_drafts", FollowedTable::ChatQueues),
+    ("session_agent_restarts", FollowedTable::ChatQueues),
+    ("session_secret_lines", FollowedTable::ChatQueues),
+    ("session_chat_first_messages", FollowedTable::ChatQueues),
 ];
 
 #[derive(Default)]
@@ -132,6 +144,32 @@ impl FollowedTable {
     pub(crate) fn mark(self) -> Option<Mark> {
         let changes = changes(self);
         (!changes.renumbering).then_some(Mark(changes.at))
+    }
+
+    /// The moment a read transaction on `db` is about to begin, for `still_holds` inside it. `None`
+    /// when a read is already going on, which fixed an earlier moment.
+    pub(crate) fn before_read_transaction(self, db: &Connection) -> Option<Mark> {
+        (view(db) == Some(View::Latest))
+            .then(|| self.mark())
+            .flatten()
+    }
+
+    /// Whether `row`, read after `mark`, is what a connection with this `view` would read now.
+    /// `begun` is from `before_read_transaction`, for the transaction it is in.
+    pub(crate) fn still_holds(
+        self,
+        row: i64,
+        mark: Mark,
+        view: Option<View>,
+        begun: Option<Mark>,
+    ) -> bool {
+        let since = match view {
+            Some(View::Latest | View::Writing) => Some(mark),
+            // Unchanged up to now since both moments: the same in between, where this read is.
+            Some(View::Fixed) => begun.map(|begun| begun.min(mark)),
+            None => None,
+        };
+        since.is_some_and(|since| self.unchanged(row, since))
     }
 
     /// Whether nobody wrote `row` since `mark`, and nobody is writing it now.
@@ -221,6 +259,10 @@ impl RowWrites {
     pub(super) fn note(&self, table: &str, row: i64) {
         let Some((_, table)) = TABLES.iter().find(|(name, _)| *name == table) else {
             return;
+        };
+        let row = match table {
+            FollowedTable::ChatQueues => 0,
+            _ => row,
         };
         let mut rows = self
             .rows
