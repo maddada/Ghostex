@@ -327,7 +327,7 @@ impl GhostexGpuiApp {
         h_flex()
             .flex_1()
             .min_w_0()
-            .gap(px(3.0 * scale))
+            .gap(px(1.0 * scale))
             .when(phone, |row| {
                 row.child(
                     last_row_button(
@@ -536,14 +536,15 @@ fn last_row_button(
         .flex_auto()
         .min_w_0()
         .h(px(26.0 * scale))
-        .px(px(4.0 * scale))
-        .gap(px(5.0 * scale))
+        .px(px(1.0 * scale))
+        .gap(px(4.0 * scale))
         .justify_center()
         .rounded(px(6.0 * scale))
-        .text_size(px(12.0 * scale))
+        // Both labels fit side by side at the sidebar's usual width.
+        .text_size(px(11.5 * scale))
         .text_color(appearance.muted)
         .cursor_pointer()
         .hover(move |button| button.bg(hover))
-        .child(titlebar_svg_icon(icon, 13.0 * scale, appearance.muted))
+        .child(titlebar_svg_icon(icon, 12.0 * scale, appearance.muted))
         .child(div().min_w_0().truncate().child(label))
 }

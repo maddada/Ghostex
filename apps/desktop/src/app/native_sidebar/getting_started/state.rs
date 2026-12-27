@@ -60,7 +60,7 @@ impl Board {
         let (_, part) = self.part();
         let total = part.len();
         let done = self.earned[part].iter().filter(|earned| **earned).count();
-        (done * 100 / total) as u8
+        ((done * 100 + total / 2) / total) as u8
     }
 }
 
