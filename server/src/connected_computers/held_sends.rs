@@ -7,10 +7,10 @@
 //! SEE-ALSO: packages/gx-chat-core/src/session/computer.rs (the chat's half: when a send is held,
 //! the held rows and Cancel), registry.rs (`register` wakes the delivery when a computer is back).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,9 @@ pub(crate) const HELD_SEND_ENDPOINTS: &[&str] = &[
 const HOLD_LIMIT_MS: i64 = 24 * 60 * 60 * 1000;
 /// How often the waiting messages are looked at besides a computer registering again.
 const SWEEP_EVERY: Duration = Duration::from_secs(15);
+/// Base and maximum exponential retry backoff when a computer holding messages is offline.
+const RETRY_BACKOFF_BASE: Duration = Duration::from_secs(15);
+const RETRY_BACKOFF_CAP: Duration = Duration::from_secs(5 * 60);
 /// A computer that does not answer its health check this fast is not back yet; the send itself
 /// may then wait as long as any chat send does.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -90,12 +93,42 @@ struct KnownComputer {
 /// How stale the stored "last seen" of a connected computer may get before it is written again.
 const KNOWN_WRITE_EVERY_MS: i64 = 5 * 60 * 1000;
 
+#[derive(Clone, Debug)]
+struct RetryBackoff {
+    failures: u32,
+    retry_at: Instant,
+    recovery_epoch: u64,
+}
+
+/// Capped exponential backoff with ±20% jitter (`15s -> 30s -> 60s -> 120s -> 240s -> cap 300s`),
+/// clamped within `[RETRY_BACKOFF_BASE, RETRY_BACKOFF_CAP]`.
+fn retry_backoff_delay(failures: u32, jitter_unit: f64) -> Duration {
+    if failures == 0 {
+        return Duration::ZERO;
+    }
+    let shift = failures.saturating_sub(1).min(5);
+    let base_ms = RETRY_BACKOFF_BASE
+        .saturating_mul(1u32 << shift)
+        .min(RETRY_BACKOFF_CAP)
+        .as_millis() as f64;
+    let clamped_unit = jitter_unit.clamp(0.0, 1.0);
+    let factor = 0.8 + 0.4 * clamped_unit;
+    let jittered_ms = (base_ms * factor).round().clamp(
+        RETRY_BACKOFF_BASE.as_millis() as f64,
+        RETRY_BACKOFF_CAP.as_millis() as f64,
+    ) as u64;
+    Duration::from_millis(jittered_ms)
+}
+
 #[derive(Default)]
 struct Store {
     path: Option<PathBuf>,
     file: HeldFile,
     /// Messages whose delivery is running now; Cancel waits for it.
     sending: HashSet<String>,
+    /// Per-computer capped exponential backoff while offline; cleared immediately on registration
+    /// or reachability recovery.
+    backoff: HashMap<String, RetryBackoff>,
 }
 
 fn store() -> MutexGuard<'static, Store> {
@@ -111,9 +144,11 @@ fn wake() -> &'static Notify {
     WAKE.get_or_init(Notify::new)
 }
 
-/// A computer registered: remember it (for `knowsComputer`), and look at its waiting messages.
+/// A computer registered: remember it (for `knowsComputer`), reset any offline retry backoff
+/// immediately, and look at its waiting messages.
 pub(crate) fn note_registered(server_id: &str, name: &str) {
     let mut store = store();
+    store.backoff.remove(server_id);
     if store.path.is_some() {
         let now = now_ms();
         let stale = store.file.known.get(server_id).is_none_or(|known| {
@@ -332,6 +367,9 @@ fn hold(state_dir: &Path, params: &Map<String, Value>) -> Result<Value, (&'stati
         returned: None,
     };
     let answer = json!({ "held": view(&send, false) });
+    if !send.server_id.is_empty() {
+        store.backoff.remove(&send.server_id);
+    }
     store.file.sends.push(send);
     save(&store);
     drop(store);
@@ -408,18 +446,23 @@ fn due() -> Vec<(ConnectedComputer, Vec<HeldSend>)> {
     if store.path.is_none() {
         return Vec::new();
     }
+    let Store {
+        ref mut file,
+        ref mut sending,
+        ref mut backoff,
+        ..
+    } = *store;
     let now = now_ms();
     let mut changed = false;
     let mut groups: BTreeMap<(String, String, String), (ConnectedComputer, Vec<HeldSend>)> =
         BTreeMap::new();
-    let busy: HashSet<(String, String)> = store
-        .file
+    let busy: HashSet<(String, String)> = file
         .sends
         .iter()
-        .filter(|send| store.sending.contains(&send.id))
+        .filter(|send| sending.contains(&send.id))
         .map(|send| (send.project_id.clone(), send.session_id.clone()))
         .collect();
-    for send in store.file.sends.iter_mut() {
+    for send in file.sends.iter_mut() {
         if send.returned.is_some() {
             continue;
         }
@@ -452,6 +495,17 @@ fn due() -> Vec<(ConnectedComputer, Vec<HeldSend>)> {
             send.server_id = computer.server_id.clone();
             changed = true;
         }
+        let current_epoch = super::reachability::route_recovery_epoch(
+            &computer.server_id,
+            super::reachability::Route::Direct,
+        );
+        if let Some(wait) = backoff.get(&computer.server_id) {
+            if wait.recovery_epoch != current_epoch {
+                backoff.remove(&computer.server_id);
+            } else if Instant::now() < wait.retry_at {
+                continue;
+            }
+        }
         groups
             .entry((
                 computer.server_id.clone(),
@@ -462,9 +516,16 @@ fn due() -> Vec<(ConnectedComputer, Vec<HeldSend>)> {
             .1
             .push(send.clone());
     }
+    if !backoff.is_empty() {
+        backoff.retain(|sid, _| {
+            file.sends
+                .iter()
+                .any(|send| send.returned.is_none() && send.server_id == *sid)
+        });
+    }
     for (_, sends) in groups.values() {
         for send in sends {
-            store.sending.insert(send.id.clone());
+            sending.insert(send.id.clone());
         }
     }
     if changed {
@@ -475,7 +536,11 @@ fn due() -> Vec<(ConnectedComputer, Vec<HeldSend>)> {
 
 enum Delivery {
     Sent,
-    /// The computer is not answering yet; the message keeps waiting.
+    /// The computer is unreachable at the transport/health layer; back off exponentially and
+    /// record a transport failure on `reachability`.
+    Unreachable,
+    /// The computer answered over HTTP (e.g. `401` token rotation or `serverStarting`), so it is
+    /// reachable; wait for the next sweep without poisoning `reachability`.
     Wait,
     /// The computer answered with a refusal (the chat was closed there, for one); the message
     /// goes back to the chat box with it.
@@ -483,7 +548,13 @@ enum Delivery {
 }
 
 fn deliver_in_order(computer: &ConnectedComputer, sends: Vec<HeldSend>) {
+    let started_epoch = super::reachability::route_recovery_epoch(
+        &computer.server_id,
+        super::reachability::Route::Direct,
+    );
     let mut stopped = false;
+    let mut transport_failed = false;
+    let mut any_sent = false;
     for send in sends {
         let outcome = if stopped {
             Delivery::Wait
@@ -493,15 +564,124 @@ fn deliver_in_order(computer: &ConnectedComputer, sends: Vec<HeldSend>) {
         let mut store = store();
         store.sending.remove(&send.id);
         match outcome {
-            Delivery::Sent => store.file.sends.retain(|held| held.id != send.id),
+            Delivery::Sent => {
+                any_sent = true;
+                store.backoff.remove(&computer.server_id);
+                store.file.sends.retain(|held| held.id != send.id);
+            }
             Delivery::Refused(reason) => {
+                store.backoff.remove(&computer.server_id);
                 if let Some(held) = store.file.sends.iter_mut().find(|held| held.id == send.id) {
                     held.returned = Some(format!("Not sent: {reason}"));
                 }
             }
-            Delivery::Wait => stopped = true,
+            Delivery::Unreachable => {
+                if !stopped {
+                    transport_failed = true;
+                }
+                stopped = true;
+            }
+            Delivery::Wait => {
+                stopped = true;
+            }
         }
         save(&store);
+    }
+    if any_sent {
+        super::reachability::record_success(
+            &computer.server_id,
+            super::reachability::Route::Direct,
+        );
+    } else if transport_failed {
+        let current_epoch = super::reachability::route_recovery_epoch(
+            &computer.server_id,
+            super::reachability::Route::Direct,
+        );
+        if current_epoch == started_epoch {
+            super::reachability::record_transport_failure(
+                &computer.server_id,
+                super::reachability::Route::Direct,
+                started_epoch,
+            );
+            let mut store = store();
+            let now = Instant::now();
+            let entry = store
+                .backoff
+                .entry(computer.server_id.clone())
+                .or_insert(RetryBackoff {
+                    failures: 0,
+                    retry_at: now,
+                    recovery_epoch: started_epoch,
+                });
+            if entry.recovery_epoch != started_epoch {
+                entry.failures = 0;
+                entry.recovery_epoch = started_epoch;
+            }
+            entry.failures = entry.failures.saturating_add(1);
+            entry.retry_at = now + retry_backoff_delay(entry.failures, rand::random::<f64>());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_backoff_grows_exponentially_with_bounded_jitter_and_cap() {
+        assert_eq!(retry_backoff_delay(0, 0.5), Duration::ZERO);
+        // Midpoint jitter (0.5 => 1.0x) matches exact powers of two capped at 300s.
+        assert_eq!(retry_backoff_delay(1, 0.5), Duration::from_secs(15));
+        assert_eq!(retry_backoff_delay(2, 0.5), Duration::from_secs(30));
+        assert_eq!(retry_backoff_delay(3, 0.5), Duration::from_secs(60));
+        assert_eq!(retry_backoff_delay(4, 0.5), Duration::from_secs(120));
+        assert_eq!(retry_backoff_delay(5, 0.5), Duration::from_secs(240));
+        assert_eq!(retry_backoff_delay(6, 0.5), Duration::from_secs(300));
+        assert_eq!(retry_backoff_delay(20, 0.5), Duration::from_secs(300));
+
+        // Jitter bounds stay within ±20% and clamped to [15s, 300s].
+        assert_eq!(retry_backoff_delay(1, 0.0), Duration::from_secs(15));
+        assert_eq!(retry_backoff_delay(1, 1.0), Duration::from_secs(18));
+        assert_eq!(retry_backoff_delay(3, 0.0), Duration::from_secs(48));
+        assert_eq!(retry_backoff_delay(3, 1.0), Duration::from_secs(72));
+        assert_eq!(retry_backoff_delay(10, 0.0), Duration::from_secs(240));
+        assert_eq!(retry_backoff_delay(10, 1.0), Duration::from_secs(300));
+    }
+
+    #[test]
+    fn offline_backoff_cuts_attempts_and_resets_immediately_on_registration() {
+        // Simulate 600s of offline sweeps (before: 40 attempts at flat 15s; after: <= 6 attempts).
+        let mut elapsed = Duration::ZERO;
+        let mut attempts_60s = 0u32;
+        let mut attempts_600s = 0u32;
+        let mut failures = 0u32;
+        while elapsed <= Duration::from_secs(600) {
+            if elapsed <= Duration::from_secs(60) {
+                attempts_60s += 1;
+            }
+            attempts_600s += 1;
+            failures += 1;
+            elapsed += retry_backoff_delay(failures, 0.5);
+        }
+        assert_eq!(attempts_60s, 3);
+        assert_eq!(attempts_600s, 6);
+
+        // Verify note_registered clears active backoff immediately.
+        let sid = format!("S-held-backoff-test-{}", rand::random::<u32>());
+        {
+            let mut s = store();
+            s.backoff.insert(
+                sid.clone(),
+                RetryBackoff {
+                    failures: 5,
+                    retry_at: Instant::now() + Duration::from_secs(240),
+                    recovery_epoch: 0,
+                },
+            );
+        }
+        assert!(store().backoff.contains_key(&sid));
+        note_registered(&sid, "Peer");
+        assert!(!store().backoff.contains_key(&sid));
     }
 }
 
@@ -509,7 +689,7 @@ fn deliver(computer: &ConnectedComputer, send: &HeldSend) -> Delivery {
     let base = &computer.base_url;
     // The token goes only to a listener of this account (ghostex_paths::loopback_owner).
     if computer.check_listener(base).is_err() {
-        return Delivery::Wait;
+        return Delivery::Unreachable;
     }
     let agent = crate::http_agent::answering_agent();
     let authorization = format!("Bearer {}", computer.token());
@@ -526,7 +706,7 @@ fn deliver(computer: &ConnectedComputer, send: &HeldSend) -> Delivery {
         .call()
         .is_ok_and(|response| response.status().is_success());
     if !healthy {
-        return Delivery::Wait;
+        return Delivery::Unreachable;
     }
     let mut body = json!({
         "projectId": send.project_id,
@@ -553,28 +733,26 @@ fn deliver(computer: &ConnectedComputer, send: &HeldSend) -> Delivery {
         .build()
         .send(json!({ "params": body }).to_string().as_bytes());
     let Ok(response) = response else {
-        return Delivery::Wait;
+        return Delivery::Unreachable;
     };
     let status = response.status().as_u16();
     let mut bytes = Vec::new();
     if std::io::Read::read_to_end(&mut response.into_body().into_reader(), &mut bytes).is_err() {
-        return Delivery::Wait;
+        return Delivery::Unreachable;
     }
     let answer: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if (200..300).contains(&status) && answer.get("ok") == Some(&Value::Bool(true)) {
         return Delivery::Sent;
     }
     let code = answer.get("error").and_then(Value::as_str).unwrap_or("");
+    if matches!(code, "computerUnreachable" | "unreachable") {
+        return Delivery::Unreachable;
+    }
     // Still starting, a link that dropped mid-call, or a token the desktop app has not renewed
-    // yet (a grant lasts three minutes between renewals): try again on the next round. Any other
-    // refusal the computer named (the chat was closed there, its agent is not running) is final.
-    if status == 401
-        || code.is_empty()
-        || matches!(
-            code,
-            "computerUnreachable" | "unreachable" | "serverStarting"
-        )
-    {
+    // yet (a grant lasts three minutes between renewals): try again on the next round without
+    // poisoning reachability cooldown. Any other refusal the computer named (the chat was closed
+    // there, its agent is not running) is final.
+    if status == 401 || code.is_empty() || code == "serverStarting" {
         return Delivery::Wait;
     }
     Delivery::Refused(

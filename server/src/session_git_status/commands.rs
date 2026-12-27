@@ -1,11 +1,348 @@
 use super::*;
 use crate::platform::process::COMMAND_READER_GRACE;
+use std::hash::Hash;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Condvar};
 
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const GH_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 const COMMAND_POLL_INITIAL: Duration = Duration::from_micros(500);
 const COMMAND_POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// Short-TTL coalescing window for working-tree `git diff --numstat` calls whose pre/post
+/// repository stat-stamp covered the entire worktree (`walked_all == true`).
+const NUMSTAT_WORKTREE_COALESCE_TTL: Duration = Duration::from_secs(1);
+/// Longer coalescing window for commit-to-commit `git diff --numstat <oid1> <oid2>` calls.
+const NUMSTAT_COMMIT_PAIR_COALESCE_TTL: Duration = Duration::from_secs(30);
+const MAX_NUMSTAT_COALESCE_ENTRIES: usize = 256;
+
+#[cfg(test)]
+pub(crate) static GIT_DIFF_NUMSTAT_SPAWNS: AtomicUsize = AtomicUsize::new(0);
+
+enum FlightSlotState<V> {
+    Running,
+    Done(V),
+    Aborted,
+}
+
+struct FlightSlot<V> {
+    state: Mutex<FlightSlotState<V>>,
+    ready: Condvar,
+}
+
+/// Panic-safe synchronous single-flight deduplicator. Concurrent callers sharing a key block on
+/// the leader's `Condvar` and receive a clone of its result instead of spawning duplicate work.
+pub(super) struct SingleFlight<K, V> {
+    in_flight: Mutex<HashMap<K, Arc<FlightSlot<V>>>>,
+}
+
+impl<K, V> Default for SingleFlight<K, V> {
+    fn default() -> Self {
+        Self {
+            in_flight: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+struct FlightLeaderGuard<'a, K: Eq + Hash, V> {
+    flight: &'a SingleFlight<K, V>,
+    key: Option<K>,
+    slot: Arc<FlightSlot<V>>,
+    completed: bool,
+}
+
+impl<K: Eq + Hash, V> Drop for FlightLeaderGuard<'_, K, V> {
+    fn drop(&mut self) {
+        if !self.completed {
+            if let Some(key) = self.key.take() {
+                let mut map = self
+                    .flight
+                    .in_flight
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                map.remove(&key);
+            }
+            let mut state = self
+                .slot
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *state = FlightSlotState::Aborted;
+            self.slot.ready.notify_all();
+        }
+    }
+}
+
+impl<K: Eq + Hash + Clone, V: Clone> SingleFlight<K, V> {
+    pub(super) fn call<F: FnOnce() -> V>(&self, key: K, compute: F) -> V {
+        let mut compute = Some(compute);
+        loop {
+            let existing = {
+                let mut map = self
+                    .in_flight
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Some(slot) = map.get(&key) {
+                    Ok(Arc::clone(slot))
+                } else {
+                    let slot = Arc::new(FlightSlot {
+                        state: Mutex::new(FlightSlotState::Running),
+                        ready: Condvar::new(),
+                    });
+                    map.insert(key.clone(), Arc::clone(&slot));
+                    Err(slot)
+                }
+            };
+            match existing {
+                Ok(slot) => {
+                    let mut state = slot
+                        .state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    loop {
+                        match &*state {
+                            FlightSlotState::Running => {
+                                state = slot
+                                    .ready
+                                    .wait(state)
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            }
+                            FlightSlotState::Done(value) => return value.clone(),
+                            FlightSlotState::Aborted => break,
+                        }
+                    }
+                    // Leader panicked before publishing; retry as leader or join next leader.
+                    continue;
+                }
+                Err(slot) => {
+                    let mut guard = FlightLeaderGuard {
+                        flight: self,
+                        key: Some(key.clone()),
+                        slot: Arc::clone(&slot),
+                        completed: false,
+                    };
+                    let value = (compute.take().expect("compute called once"))();
+                    {
+                        let mut map = self
+                            .in_flight
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if let Some(k) = guard.key.take() {
+                            map.remove(&k);
+                        }
+                    }
+                    {
+                        let mut state = slot
+                            .state
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        *state = FlightSlotState::Done(value.clone());
+                        slot.ready.notify_all();
+                    }
+                    guard.completed = true;
+                    return value;
+                }
+            }
+        }
+    }
+}
+
+type NumstatKey = (std::path::PathBuf, Vec<String>);
+
+#[derive(Clone)]
+enum CachedNumstatValidation {
+    ImmutableCommitPair,
+    WorktreeStamp {
+        layout: git_stamp::RepoLayout,
+        invalidation_gen: u64,
+        stamp: u64,
+        dirty_paths: Vec<String>,
+    },
+}
+
+#[derive(Clone)]
+struct CachedNumstatEntry {
+    output: String,
+    probed_at: Instant,
+    validation: CachedNumstatValidation,
+}
+
+fn numstat_flight() -> &'static SingleFlight<NumstatKey, Option<String>> {
+    static FLIGHT: OnceLock<SingleFlight<NumstatKey, Option<String>>> = OnceLock::new();
+    FLIGHT.get_or_init(Default::default)
+}
+
+fn numstat_coalesce_cache() -> &'static Mutex<HashMap<NumstatKey, CachedNumstatEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<NumstatKey, CachedNumstatEntry>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn is_git_diff_numstat_args(args: &[&str]) -> bool {
+    let mut saw_diff = false;
+    let mut saw_numstat = false;
+    for arg in args {
+        if *arg == "--" {
+            break;
+        }
+        if !saw_diff {
+            if *arg == "diff" {
+                saw_diff = true;
+            } else if !arg.starts_with('-') {
+                return false;
+            }
+        } else if *arg == "--numstat" {
+            saw_numstat = true;
+        }
+    }
+    saw_diff && saw_numstat
+}
+
+fn is_full_hex_oid(token: &str) -> bool {
+    (token.len() == 40 || token.len() == 64) && token.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_immutable_commit_pair_numstat(args: &[&str]) -> bool {
+    let mut positional = Vec::new();
+    let mut after_diff = false;
+    for arg in args {
+        if *arg == "--" {
+            break;
+        }
+        if !after_diff {
+            if *arg == "diff" {
+                after_diff = true;
+            }
+            continue;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        positional.push(*arg);
+    }
+    positional.len() == 2 && positional.iter().all(|p| is_full_hex_oid(p))
+}
+
+fn lookup_numstat_coalesced(key: &NumstatKey) -> Option<String> {
+    let entry = numstat_coalesce_cache().lock().ok()?.get(key).cloned()?;
+    match &entry.validation {
+        CachedNumstatValidation::ImmutableCommitPair => {
+            if entry.probed_at.elapsed() < NUMSTAT_COMMIT_PAIR_COALESCE_TTL {
+                return Some(entry.output);
+            }
+        }
+        CachedNumstatValidation::WorktreeStamp {
+            layout,
+            invalidation_gen,
+            stamp,
+            dirty_paths,
+        } => {
+            if entry.probed_at.elapsed() < NUMSTAT_WORKTREE_COALESCE_TTL
+                && git_stamp::invalidation_generation(layout) == *invalidation_gen
+            {
+                let current = git_stamp::compute_repo_stamp(layout, dirty_paths);
+                if current.walked_all && current.full == *stamp {
+                    return Some(entry.output);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn store_numstat_coalesced(key: NumstatKey, entry: CachedNumstatEntry) {
+    let Ok(mut map) = numstat_coalesce_cache().lock() else {
+        return;
+    };
+    if map.len() >= MAX_NUMSTAT_COALESCE_ENTRIES && !map.contains_key(&key) {
+        map.retain(|_, v| match v.validation {
+            CachedNumstatValidation::ImmutableCommitPair => {
+                v.probed_at.elapsed() < NUMSTAT_COMMIT_PAIR_COALESCE_TTL
+            }
+            CachedNumstatValidation::WorktreeStamp { .. } => {
+                v.probed_at.elapsed() < NUMSTAT_WORKTREE_COALESCE_TTL
+            }
+        });
+        if map.len() >= MAX_NUMSTAT_COALESCE_ENTRIES {
+            map.clear();
+        }
+    }
+    map.insert(key, entry);
+}
+
+fn run_git_diff_numstat_single_flight(
+    cwd: &str,
+    args: &[&str],
+    abandoned_readers: &'static AtomicUsize,
+) -> Option<String> {
+    let canonical_cwd = git_stamp::canonical_path_buf(std::path::Path::new(cwd));
+    let key: NumstatKey = (
+        canonical_cwd.clone(),
+        args.iter().map(|arg| (*arg).to_string()).collect(),
+    );
+    if let Some(cached) = lookup_numstat_coalesced(&key) {
+        return Some(cached);
+    }
+    let commit_pair = is_immutable_commit_pair_numstat(args);
+    let cwd_owned = cwd.to_string();
+    let args_owned: Vec<String> = key.1.clone();
+    let cache_key = key.clone();
+    numstat_flight().call(key, move || {
+        // Re-check after winning leadership in case a previous leader just populated it.
+        if let Some(cached) = lookup_numstat_coalesced(&cache_key) {
+            return Some(cached);
+        }
+        let pre_layout_stamp = if commit_pair {
+            None
+        } else {
+            match git_stamp::probe_repo_layout(&canonical_cwd) {
+                git_stamp::RepoLayoutProbe::Found(layout) => {
+                    let pre = git_stamp::capture_pre_read_stamp(&layout);
+                    Some((layout, pre))
+                }
+                _ => None,
+            }
+        };
+        #[cfg(test)]
+        GIT_DIFF_NUMSTAT_SPAWNS.fetch_add(1, Ordering::SeqCst);
+        let arg_refs: Vec<&str> = args_owned.iter().map(String::as_str).collect();
+        let output = run_git_probe_command_counted(&cwd_owned, &arg_refs, abandoned_readers)?;
+        if commit_pair {
+            store_numstat_coalesced(
+                cache_key,
+                CachedNumstatEntry {
+                    output: output.clone(),
+                    probed_at: Instant::now(),
+                    validation: CachedNumstatValidation::ImmutableCommitPair,
+                },
+            );
+        } else if let Some((layout, pre)) = pre_layout_stamp {
+            let observed_paths = if args_owned.iter().any(|a| a == "-z") {
+                Some(parse_git_numstat_z(&output).paths)
+            } else {
+                None
+            };
+            if let Some((validated, validated_paths)) =
+                git_stamp::validate_post_read_stamp(&layout, &pre, observed_paths)
+            {
+                if validated.walked_all {
+                    store_numstat_coalesced(
+                        cache_key,
+                        CachedNumstatEntry {
+                            output: output.clone(),
+                            probed_at: Instant::now(),
+                            validation: CachedNumstatValidation::WorktreeStamp {
+                                layout,
+                                invalidation_gen: pre.invalidation_gen,
+                                stamp: validated.full,
+                                dirty_paths: validated_paths,
+                            },
+                        },
+                    );
+                }
+            }
+        }
+        Some(output)
+    })
+}
 
 /// Draining threads abandoned because their pipe outlived the command that
 /// owned it. See `run_command_bounded`.
@@ -234,6 +571,9 @@ each passes its own, so a stranded pipe is reported under the pass that caused
 it instead of under whichever pass happened to own the counter.
 */
 pub fn run_git_probe_command(cwd: &str, args: &[&str]) -> Option<String> {
+    if is_git_diff_numstat_args(args) {
+        return run_git_diff_numstat_single_flight(cwd, args, &ABANDONED_COMMAND_READERS);
+    }
     run_git_probe_command_counted(cwd, args, &ABANDONED_COMMAND_READERS)
 }
 
@@ -734,12 +1074,10 @@ fn probe_one_git_folder_with_meta(cwd: &str) -> Option<(SessionGitProbe, bool)> 
             .ok()
             .and_then(|map| map.get(&canonical_cwd_buf).cloned());
 
-        let mut stamp_matched = false;
         if let Some(entry) = &previous {
             if entry.invalidation_gen == invalidation_gen {
                 let current = git_stamp::compute_repo_stamp(&layout, &entry.dirty_paths);
                 if current.full == entry.stamp {
-                    stamp_matched = true;
                     let ttl = if current.walked_all || entry.walked_all {
                         Duration::from_secs(300)
                     } else if git_stamp::repo_has_working_session(&layout.worktree_root) {
@@ -763,66 +1101,106 @@ fn probe_one_git_folder_with_meta(cwd: &str) -> Option<(SessionGitProbe, bool)> 
             }
         }
 
-        let mut pre_watched = git_stamp::known_dirty_paths(&layout.worktree_root);
-        if let Some(prev) = &previous {
-            pre_watched.extend(prev.dirty_paths.iter().cloned());
-        }
-        let pre = git_stamp::capture_pre_read_stamp_with_paths(&layout, pre_watched);
-
-        let outcome = run_probe(
-            &layout,
-            &canonical_cwd,
-            pre.invalidation_gen,
-            is_worktree_root,
-        )?;
-        let reused_partial_observed_at = outcome.reused_partial_observed_at;
-        let partial_expires_at = reused_partial_observed_at
-            .map(|observed_at| observed_at + git_stamp::PARTIAL_WORKTREE_FACT_MAX_AGE);
-        let can_cache_partial = partial_expires_at.is_none_or(|exp| Instant::now() < exp);
-        let observed_paths = normalize_dirty_paths_for_worktree(
-            &layout.worktree_root,
-            &canonical_cwd_buf,
-            outcome.dirty_paths,
-        );
-        if can_cache_partial {
-            if let Some((validated_stamp, validated_paths)) =
-                git_stamp::validate_post_read_stamp(&layout, &pre, Some(observed_paths))
-            {
-                let unchanged_streak = match &previous {
-                    Some(prev)
-                        if partial_expires_at.is_none()
-                            && stamp_matched
-                            && prev.expires_at.is_none()
-                            && prev.probe == outcome.probe =>
-                    {
-                        prev.unchanged_streak.saturating_add(1)
-                    }
-                    _ => 0,
-                };
-                let probed_at = reused_partial_observed_at.unwrap_or_else(Instant::now);
-                if let Ok(mut map) = cache.lock() {
-                    if map.len() >= MAX_ENTRIES && !map.contains_key(&canonical_cwd_buf) {
-                        map.retain(|_, entry| entry.probed_at.elapsed() < UNUSED_EVICT);
-                        if map.len() >= MAX_ENTRIES {
-                            map.clear();
+        static FLIGHT: OnceLock<SingleFlight<std::path::PathBuf, Option<(SessionGitProbe, bool)>>> =
+            OnceLock::new();
+        let flight = FLIGHT.get_or_init(Default::default);
+        flight.call(canonical_cwd_buf.clone(), || {
+            // Re-check cache after becoming leader in case a previous leader just populated it.
+            let inv_gen = git_stamp::invalidation_generation(&layout);
+            let previous = cache
+                .lock()
+                .ok()
+                .and_then(|map| map.get(&canonical_cwd_buf).cloned());
+            let mut stamp_matched = false;
+            if let Some(entry) = &previous {
+                if entry.invalidation_gen == inv_gen {
+                    let current = git_stamp::compute_repo_stamp(&layout, &entry.dirty_paths);
+                    if current.full == entry.stamp {
+                        stamp_matched = true;
+                        let ttl = if current.walked_all || entry.walked_all {
+                            Duration::from_secs(300)
+                        } else if git_stamp::repo_has_working_session(&layout.worktree_root) {
+                            Duration::from_secs(45)
+                        } else {
+                            let secs = match entry.unchanged_streak {
+                                0 => 120,
+                                1 => 240,
+                                _ => 300,
+                            };
+                            Duration::from_secs(secs)
+                        };
+                        let within_ttl = entry.probed_at.elapsed() < ttl
+                            && entry
+                                .expires_at
+                                .is_none_or(|expires_at| Instant::now() < expires_at);
+                        if within_ttl {
+                            return Some((entry.probe.clone(), entry.expires_at.is_some()));
                         }
                     }
-                    map.insert(
-                        canonical_cwd_buf,
-                        LinuxCachedProbe {
-                            stamp: validated_stamp.full,
-                            walked_all: validated_stamp.walked_all,
-                            invalidation_gen: pre.invalidation_gen,
-                            dirty_paths: validated_paths,
-                            probe: outcome.probe.clone(),
-                            probed_at,
-                            expires_at: partial_expires_at,
-                            unchanged_streak,
-                        },
-                    );
                 }
             }
-        }
-        Some((outcome.probe, reused_partial_observed_at.is_some()))
+
+            let mut pre_watched = git_stamp::known_dirty_paths(&layout.worktree_root);
+            if let Some(prev) = &previous {
+                pre_watched.extend(prev.dirty_paths.iter().cloned());
+            }
+            let pre = git_stamp::capture_pre_read_stamp_with_paths(&layout, pre_watched);
+
+            let outcome = run_probe(
+                &layout,
+                &canonical_cwd,
+                pre.invalidation_gen,
+                is_worktree_root,
+            )?;
+            let reused_partial_observed_at = outcome.reused_partial_observed_at;
+            let partial_expires_at = reused_partial_observed_at
+                .map(|observed_at| observed_at + git_stamp::PARTIAL_WORKTREE_FACT_MAX_AGE);
+            let can_cache_partial = partial_expires_at.is_none_or(|exp| Instant::now() < exp);
+            let observed_paths = normalize_dirty_paths_for_worktree(
+                &layout.worktree_root,
+                &canonical_cwd_buf,
+                outcome.dirty_paths,
+            );
+            if can_cache_partial {
+                if let Some((validated_stamp, validated_paths)) =
+                    git_stamp::validate_post_read_stamp(&layout, &pre, Some(observed_paths))
+                {
+                    let unchanged_streak = match &previous {
+                        Some(prev)
+                            if partial_expires_at.is_none()
+                                && stamp_matched
+                                && prev.expires_at.is_none()
+                                && prev.probe == outcome.probe =>
+                        {
+                            prev.unchanged_streak.saturating_add(1)
+                        }
+                        _ => 0,
+                    };
+                    let probed_at = reused_partial_observed_at.unwrap_or_else(Instant::now);
+                    if let Ok(mut map) = cache.lock() {
+                        if map.len() >= MAX_ENTRIES && !map.contains_key(&canonical_cwd_buf) {
+                            map.retain(|_, entry| entry.probed_at.elapsed() < UNUSED_EVICT);
+                            if map.len() >= MAX_ENTRIES {
+                                map.clear();
+                            }
+                        }
+                        map.insert(
+                            canonical_cwd_buf.clone(),
+                            LinuxCachedProbe {
+                                stamp: validated_stamp.full,
+                                walked_all: validated_stamp.walked_all,
+                                invalidation_gen: pre.invalidation_gen,
+                                dirty_paths: validated_paths,
+                                probe: outcome.probe.clone(),
+                                probed_at,
+                                expires_at: partial_expires_at,
+                                unchanged_streak,
+                            },
+                        );
+                    }
+                }
+            }
+            Some((outcome.probe, reused_partial_observed_at.is_some()))
+        })
     }
 }
