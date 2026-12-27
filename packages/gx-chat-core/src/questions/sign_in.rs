@@ -218,6 +218,24 @@ pub fn decorate(object: &mut Map<String, Value>, touch: bool, remote: bool, code
     }
 }
 
+/// Sign in on the card of an agent Ghostex can't sign in itself
+/// (server/src/session_chat_agent_sign_in.rs `ACTION_OPEN_TERMINAL`).
+const ACTION_OPEN_TERMINAL: &str = "agentSignInOpenTerminal";
+
+/// The command `answer` asks to run in a terminal when it is that Sign in: the host opens the
+/// terminal in front of the person, as it does for Run in terminal on a code block, instead of
+/// gxserver making one they would have to find.
+pub fn terminal_command(state: &ChatState, answer: &Value) -> Option<String> {
+    if answer["kind"] != "restartAgent" || answer["actionId"] != ACTION_OPEN_TERMINAL {
+        return None;
+    }
+    state.session.terminal_notice.as_ref()?["signIn"]["command"]
+        .as_str()
+        .map(str::trim)
+        .filter(|command| !command.is_empty())
+        .map(str::to_string)
+}
+
 /// Says on Sign in's (and Try again's) answer that it was pressed on another device than the
 /// computer, so gxserver runs a sign-in this device's browser can finish.
 fn mark_from_another_device(object: &mut Map<String, Value>) {

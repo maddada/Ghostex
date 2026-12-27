@@ -153,7 +153,8 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "mode",
         "state",
         "switch_to_cli",
-        "rewind"
+        "rewind",
+        "dismiss_notice"
     ]);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -555,6 +556,16 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
                     }
                 }
+                // The note about a tool's declined question is the one Claude's host keeps.
+                "dismiss_notice" => {
+                    let snap = {
+                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        s.declined_elicitation = None;
+                        s.snapshot_json()
+                    };
+                    activity.sync();
+                    ep.ack(id, true, snap, None);
+                }
                 "answer_question" => {
                     let selections = params
                         .get("selections")
@@ -592,31 +603,49 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         ep.ack(id, false, Value::Null, Some("NO_PENDING_QUESTION"));
                         continue;
                     };
-                    let res =
-                        if model_switch_question::is_model_switch_id(req.tool_use_id.as_deref()) {
-                            let picked = model_switch_question::picked(&req.raw_input, &selections);
-                            if picked == model_switch_question::cancelled() {
-                                let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                                s.safety_stop_taken_back = s.working;
-                            }
-                            proc.transport
-                                .control_respond_dialog(&req.request_id, picked)
-                        } else if let Some(updated_input) =
-                            build_ask_user_answers(&req.raw_input, &selections)
-                        {
-                            proc.transport.control_respond_allow(
-                                &req.request_id,
-                                updated_input,
-                                req.tool_use_id.as_deref(),
-                            )
-                        } else {
-                            proc.transport.control_respond_deny(
-                                &req.request_id,
-                                "User dismissed the question.",
-                                false,
-                                req.tool_use_id.as_deref(),
-                            )
-                        };
+                    let asked = req.elicitation.as_ref();
+                    let asked = match asked.map(|asked| asked.answer(&selections)).transpose() {
+                        Ok(answer) => answer,
+                        // The card comes back with what is still needed.
+                        Err(needed) => {
+                            state
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .pending_requests
+                                .push_front(req);
+                            activity.sync();
+                            ep.ack(id, false, Value::Null, Some(&needed));
+                            continue;
+                        }
+                    };
+                    let res = if let Some(answer) = asked {
+                        proc.transport
+                            .control_respond_dialog(&req.request_id, answer)
+                    } else if model_switch_question::is_model_switch_id(req.tool_use_id.as_deref())
+                    {
+                        let picked = model_switch_question::picked(&req.raw_input, &selections);
+                        if picked == model_switch_question::cancelled() {
+                            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                            s.safety_stop_taken_back = s.working;
+                        }
+                        proc.transport
+                            .control_respond_dialog(&req.request_id, picked)
+                    } else if let Some(updated_input) =
+                        build_ask_user_answers(&req.raw_input, &selections)
+                    {
+                        proc.transport.control_respond_allow(
+                            &req.request_id,
+                            updated_input,
+                            req.tool_use_id.as_deref(),
+                        )
+                    } else {
+                        proc.transport.control_respond_deny(
+                            &req.request_id,
+                            "User dismissed the question.",
+                            false,
+                            req.tool_use_id.as_deref(),
+                        )
+                    };
                     match res {
                         Ok(()) => {
                             activity.sync();

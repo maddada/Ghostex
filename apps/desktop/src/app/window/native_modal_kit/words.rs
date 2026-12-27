@@ -1,4 +1,4 @@
-//! Ghostex's own words in the language picked in Settings > Experience (`ghostex_i18n`).
+//! Ghostex's own words in the language picked in Settings > General (`ghostex_i18n`).
 //!
 //! CDXC:Languages 2026-12-03 WHY:
 //! The shared pieces that draw Ghostex's own words (Settings rows, sections, buttons and notes,

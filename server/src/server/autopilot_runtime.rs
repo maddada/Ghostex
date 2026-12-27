@@ -916,7 +916,7 @@ fn decide(
         pilot.gave_up_seen = Some(gave_up_at);
         return plan(
             "ended",
-            "Its terminal ended and Ghostex's restarts didn't keep it running.".to_string(),
+            "Its agent stopped and Ghostex's restarts didn't keep it running.".to_string(),
             Act::Reload,
         );
     }

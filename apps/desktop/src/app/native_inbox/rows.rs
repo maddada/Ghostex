@@ -25,7 +25,7 @@ use super::parts::{
     COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
 };
 use crate::app::native_chat::fonts::label_width;
-use crate::app::native_chat::{DISMISS_ICON, QUEUE_ICON};
+use crate::app::native_chat::{DISMISS_ICON, QUEUE_ICON, rest_word};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_hover_wash};
@@ -34,8 +34,6 @@ use crate::ui_fonts::UI_FONT;
 /// A command longer than this shows its start and says there is more.
 const SHORT_LINES: usize = 3;
 const SHORT_CHARS: usize = 240;
-/// The least width the ages take ([`ages_width`]).
-const AGE_WIDTH: f32 = 40.0;
 /// The least a one-line row's icon and title take; past it the project's name is cut.
 const TITLE_LEAST: f32 = 45.0;
 
@@ -131,17 +129,6 @@ fn short(code: &str) -> (String, bool) {
     (out, cut)
 }
 
-/// The width the ages of `rows`, the list's rows on screen, take: the widest one's, so what stands
-/// before them lines up from row to row.
-pub(super) fn ages_width<'a>(rows: impl Iterator<Item = &'a Value>, cx: &gpui::App) -> Pixels {
-    let size = f32::from(at(ROW_TEXT));
-    rows.map(|row| {
-        let age = age(row["at"].as_i64());
-        px(label_width(&age, UI_FONT, FontWeight::NORMAL, size, cx).ceil())
-    })
-    .fold(at(AGE_WIDTH), Pixels::max)
-}
-
 /// How wide Allow and Deny both are on a row: as the wider one, so they stand under each other from
 /// row to row in every language.
 fn answer_width(cx: &gpui::App) -> Pixels {
@@ -203,6 +190,10 @@ impl InboxPage {
             "" => text(row, "detail"),
             what => what,
         };
+        // Its time, where a word stands in its place.
+        let since = (row["at"].as_i64())
+            .filter(|_| ghostex_gx_chat_core::extras::row_asks::asks(row).is_some())
+            .map(|since| age(Some(since)));
         let tip = match (from.is_empty(), detail) {
             (true, "") => title.clone(),
             (true, detail) => masked_string(detail),
@@ -215,16 +206,22 @@ impl InboxPage {
             true => format!("{}\n\n{tip}", masked_string(text(row, "command"))),
             false => tip,
         };
+        let tip = match since {
+            None => tip,
+            Some(since) => format!("{tip}\n\n{since}"),
+        };
         let wash = ui_hover_wash(p.foreground);
         let open_key = key.clone();
         let menu = item_menu(&session, row, &key, false, false, false);
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
         let (press_name, press_menu) = (menu_name.clone(), menu.clone());
-        let group = SharedString::from(format!("inbox-row-group-{key}"));
-        let line = v_flex()
-            .id(SharedString::from(format!("inbox-row-{key}")))
-            .group(group.clone())
+        // At rest one word; its buttons and ⋯ take that place under the pointer or the keyboard.
+        let at_rest = self.at_rest(&key, cx);
+        let busy = row["busy"] == true;
+        let line = v_flex().id(SharedString::from(format!("inbox-row-{key}")));
+        let line = self
+            .rests(line, &key, cx)
             .w_full()
             .rounded(at(8.0))
             .hover(move |row| row.bg(hsla(wash)))
@@ -315,7 +312,7 @@ impl InboxPage {
                             .min_h(at(36.0))
                             .gap_x(at(10.0))
                             .gap_y(at(4.0))
-                            .when(!pill.is_empty(), |line| {
+                            .when(!at_rest && !pill.is_empty(), |line| {
                                 line.child(
                                     div()
                                         .flex_shrink_0()
@@ -328,7 +325,7 @@ impl InboxPage {
                                         .child(pill),
                                 )
                             })
-                            .when(named, |line| {
+                            .when(!at_rest && named, |line| {
                                 line.child(
                                     div()
                                         .min_w_0()
@@ -339,31 +336,29 @@ impl InboxPage {
                                         .child(masked_string(project.name.clone())),
                                 )
                             })
-                            // Before the buttons, so nothing stands between them and the ⋯.
-                            .when_some(row["at"].as_i64(), |line, since| {
+                            .when(at_rest && !busy, |line| {
+                                let age = row["at"].as_i64().map(|since| age(Some(since)));
                                 line.child(
-                                    h_flex()
+                                    div()
                                         .flex_shrink_0()
-                                        .w(self.ages_width)
-                                        .justify_end()
                                         .whitespace_nowrap()
                                         .text_size(at(ROW_TEXT))
                                         .text_color(hsla(p.muted))
-                                        .child(age(Some(since))),
+                                        .child(rest_word(row, age.unwrap_or_default())),
                                 )
                             })
-                            .children(self.row_buttons(project, row, &key, p, cx))
-                            .child(
-                                // Last on every row, and always seen on one that waits for you
-                                // (CDXC:Inbox 2026-12-26 in gx-chat-core extras/notice_rows.rs).
-                                self.more_button(
+                            .when(!at_rest || busy, |line| {
+                                line.children(self.row_buttons(project, row, &key, p, cx))
+                            })
+                            .when(!at_rest, |line| {
+                                line.child(self.more_button(
                                     SharedString::from(format!("inbox-more-{key}")),
-                                    (row["finished"] == true).then_some(group),
+                                    None,
                                     more,
                                     p,
                                     cx,
-                                ),
-                            ),
+                                ))
+                            }),
                     ),
             );
         rows.row(row_name(&key), TITLE_AT, line)
@@ -577,21 +572,21 @@ impl InboxPage {
         // native_chat/suggestion_queue.rs). Reply and the rest of it are on its card.
         if let Some(queue_it) = queue_it {
             let dismiss = super::run::run_dismiss(row).unwrap_or_default();
-            let words = format!("Dismissed: {title}");
+            let queued = crate::app::gx_store::queued_in(row);
             for (name, icon, label, command, words) in [
                 (
                     "queue",
                     QUEUE_ICON,
                     suggestion_types::QUEUE_IT,
                     &queue_it["command"],
-                    None,
+                    format!("{queued}: {title}"),
                 ),
                 (
                     "dismiss",
                     DISMISS_ICON,
                     suggestion_types::DISMISS,
                     &dismiss,
-                    Some(words),
+                    format!("Dismissed: {title}"),
                 ),
             ] {
                 if !command.is_object() {
@@ -605,7 +600,7 @@ impl InboxPage {
                                 session.clone(),
                                 &row,
                                 command.clone(),
-                                words.clone(),
+                                Some(words.clone()),
                                 cx,
                             )
                         }))

@@ -86,12 +86,12 @@ pub(crate) fn read_options(
                 "ask-for-approval" => "ask",
                 "approve-for-me" => "auto",
                 "full-access" | "danger-full-access" => "full-access",
-                _ => {
-                    return Err(DomainStateError {
-                        code: "invalidParams",
-                        message: "Native chats take Ask, Auto-edits, Auto or Full permissions; Read-only needs Terminal-based mode.".into(),
-                    })
-                }
+                _ => return Err(DomainStateError {
+                    code: "invalidParams",
+                    message:
+                        "This chat takes Ask, Auto-edits, Auto or Full permissions, not Read-only."
+                            .into(),
+                }),
             };
             if options.mode.is_none() {
                 options.mode = Some(level.to_string());
@@ -1169,7 +1169,7 @@ pub(crate) fn sender(state: &Arc<AppState>) -> ModelSelectionSender {
                     ))
                 } else if unappliable_exhausted(&pending.id, &error, now_ms) {
                     crate::session_chat_codex_picker::unsupported_selection(format!(
-                        "For {} minutes Ghostex could not read the agent's current setting or reach its terminal, so it stopped trying to apply this change. {} Open the terminal to see what the agent shows, then pick the change again.",
+                        "For {} minutes Ghostex could not read or change the agent's setting, so it stopped trying. {} Check what the agent is doing, then pick the change again.",
                         UNAPPLIABLE_LIMIT_MS / 60_000,
                         error.message
                     ))

@@ -1,9 +1,8 @@
-//! The Commands pane row of Settings > Terminal: Auto-minimize. Its height on double-click and its
-//! side are on Size & Zoom and Window & Layout since CDXC:Settings 2026-11-19 (the settings
-//! catalog's general/theme.rs, `theme/panels.rs`).
+//! The Auto-minimize row of Settings > Terminal's Commands pane. The pane's side and height, the
+//! section's first rows, are drawn by theme/panels.rs (`commands_pane_look_rows`).
 //!
 //! CDXC:Settings 2026-11-11 DECISION:
-//! User: "move settings around so things make full sense"; Q2511 ("Move all five"): the Commands pane rows moved here from Sidebar & Sessions, because the pane is a terminal under or beside the work area, not part of the sidebar. Each row keeps its name, its key and its place in the Advanced fold (Commands pane side is an everyday row).
+//! User: "move settings around so things make full sense"; Q2511 ("Move all five"): the Commands pane rows moved here from Sidebar & Sessions, because the pane is a terminal under or beside the work area, not part of the sidebar. Each row keeps its name, and its key.
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{PageAction, select_field};
 use super::{GeneralCx, GeneralTab};

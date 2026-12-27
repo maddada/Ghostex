@@ -1,59 +1,6 @@
-use super::{error, invalidate, safe_id, snapshot, Client, Snapshot};
+use super::{error, form_prompt, invalidate, safe_id, snapshot, Client, Snapshot};
 use crate::{domain::DomainStateError, session_chat::*};
 use serde_json::{json, Map, Value};
-
-/// The form fields the chat asks. A `hidden` field is left out (OpenCode answers it with its
-/// default unless one is supplied); a field with a `when` condition is asked like the others, says
-/// when it applies, and is sent only when its condition holds for the earlier answers. An
-/// `external` field (a sign-in step in the browser) still sends the whole form to the terminal.
-fn asked_fields(form: &Value) -> Option<Vec<&Value>> {
-    let fields = form["fields"].as_array()?;
-    if fields.iter().any(|field| field["type"] == "external") {
-        return None;
-    }
-    Some(
-        fields
-            .iter()
-            .filter(|field| field["hidden"] != true)
-            .collect(),
-    )
-}
-
-/// Whether a `when` field applies given the answers so far (`{key, op: eq|neq, value}`); a
-/// multiselect answer matches when it holds the value.
-fn condition_holds(field: &Value, answers: &Map<String, Value>) -> bool {
-    let Some(when) = field.get("when").filter(|when| when.is_object()) else {
-        return true;
-    };
-    let Some(answer) = when["key"].as_str().and_then(|key| answers.get(key)) else {
-        return false;
-    };
-    let equal = match answer {
-        Value::Array(values) => values.contains(&when["value"]),
-        other => other == &when["value"],
-    };
-    if when["op"] == "neq" {
-        !equal
-    } else {
-        equal
-    }
-}
-
-fn condition_label(field: &Value, fields: &[&Value]) -> Option<String> {
-    let when = field.get("when").filter(|when| when.is_object())?;
-    let key = when["key"].as_str()?;
-    let name = fields
-        .iter()
-        .find(|other| other["key"] == key)
-        .and_then(|other| other["title"].as_str())
-        .unwrap_or(key);
-    let value = when["value"]
-        .as_str()
-        .map(str::to_string)
-        .unwrap_or_else(|| when["value"].to_string());
-    let verb = if when["op"] == "neq" { "is not" } else { "is" };
-    Some(format!("only when \u{201c}{name}\u{201d} {verb} {value}"))
-}
 
 pub(crate) fn interactive_prompt(snapshot: &Snapshot) -> Option<SessionChatInteractivePrompt> {
     if let Some(permission) = snapshot.permissions.first() {
@@ -95,61 +42,6 @@ pub(crate) fn approval_prompt(permission: &Value) -> SessionChatInteractivePromp
     }
 }
 
-/// The card for one OpenCode form (a `/form` row, or the form a `form.created` event carries);
-/// `None` for a form the chat cannot ask (a browser sign-in step).
-pub(crate) fn form_prompt(form: &Value) -> Option<SessionChatInteractivePrompt> {
-    let fields = asked_fields(form)?;
-    let mut questions = Vec::new();
-    for field in fields.iter().copied() {
-        let mut options = field["options"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|option| SessionChatQuestionOption {
-                label: option["label"].as_str().unwrap_or("").into(),
-                description: option["description"].as_str().map(str::to_string),
-                preview: None,
-            })
-            .collect::<Vec<_>>();
-        if field["type"] == "boolean" {
-            options = vec![
-                SessionChatQuestionOption {
-                    label: "Yes".into(),
-                    description: None,
-                    preview: None,
-                },
-                SessionChatQuestionOption {
-                    label: "No".into(),
-                    description: None,
-                    preview: None,
-                },
-            ];
-        }
-        let question = field["title"]
-            .as_str()
-            .or(field["description"].as_str())
-            .or(field["key"].as_str())
-            .unwrap_or("");
-        questions.push(SessionChatQuestion {
-            question: match condition_label(field, &fields) {
-                Some(condition) => format!("{question} ({condition})"),
-                None => question.into(),
-            },
-            header: Some(form["title"].as_str().unwrap_or("OpenCode question").into()),
-            multi_select: field["type"] == "multiselect",
-            allow_custom: Some(options.is_empty() || field["custom"] == true),
-            tool_name: Some("opencode_form".into()),
-            recommended: None,
-            preview_layout: false,
-            options,
-        });
-    }
-    Some(SessionChatInteractivePrompt::Question {
-        questions,
-        tool_use_id: form["id"].as_str().map(str::to_string),
-    })
-}
-
 pub(crate) fn answer(id: &str, params: &Map<String, Value>) -> Result<(), DomainStateError> {
     invalidate(id);
     let current = snapshot(id)?;
@@ -161,7 +53,7 @@ pub(crate) fn answer(id: &str, params: &Map<String, Value>) -> Result<(), Domain
         false => error(message),
     };
     let prompt = interactive_prompt(&current)
-        .ok_or_else(|| changed("OpenCode has no supported pending prompt. Check its terminal."))?;
+        .ok_or_else(|| changed("OpenCode isn't waiting for this answer any more."))?;
     if let Some(expected) = params.get("toolUseId").and_then(Value::as_str) {
         if prompt.tool_use_id() != Some(expected) {
             return Err(changed(
@@ -204,69 +96,20 @@ pub(crate) fn answer(id: &str, params: &Map<String, Value>) -> Result<(), Domain
             let selections: Vec<SessionChatQuestionSelection> =
                 serde_json::from_value(params.get("selections").cloned().unwrap_or(Value::Null))
                     .map_err(|_| error("Invalid question selections."))?;
-            let fields =
-                asked_fields(&current.forms[0]).ok_or_else(|| error("Invalid OpenCode form."))?;
-            if fields.len() != selections.len() {
-                return Err(error("Answer every OpenCode question."));
-            }
-            let mut answers = Map::new();
-            for (field, selection) in fields.iter().copied().zip(&selections) {
-                let key = field["key"]
-                    .as_str()
-                    .ok_or_else(|| error("Invalid OpenCode question key."))?;
-                // A conditional field the earlier answers rule out is not part of the reply.
-                if !condition_holds(field, &answers) {
-                    continue;
-                }
-                let mut values = Vec::new();
-                for index in selection
-                    .indices
-                    .iter()
-                    .filter(|_| field["type"] != "boolean")
-                {
-                    values.push(
-                        field["options"]
-                            .get(*index)
-                            .and_then(|o| o["value"].as_str())
-                            .ok_or_else(|| error("A selected option no longer exists."))?
-                            .to_string(),
-                    );
-                }
-                if let Some(other) = selection
-                    .other
-                    .as_ref()
-                    .filter(|text| !text.trim().is_empty())
-                {
-                    values.push(other.clone());
-                }
-                let value = if field["type"] == "boolean" {
-                    match selection.indices.as_slice() {
-                        [0] => json!(true),
-                        [1] => json!(false),
-                        _ => return Err(error("Choose Yes or No.")),
-                    }
-                } else if field["type"] == "multiselect" {
-                    json!(values)
-                } else {
-                    if values.len() != 1 {
-                        return Err(error("Provide one answer for each question."));
-                    }
-                    if matches!(field["type"].as_str(), Some("number" | "integer")) {
-                        serde_json::from_str::<Value>(&values[0])
-                            .ok()
-                            .filter(|v| v.is_number())
-                            .ok_or_else(|| error("This question needs a number."))?
-                    } else {
-                        json!(values[0])
-                    }
-                };
-                answers.insert(key.into(), value);
-            }
-            if let Err(failure) = client.try_request(
-                "POST",
-                &format!("/api/session/{id}/form/{request_id}/reply"),
-                Some(json!({"answer":answers})),
-            ) {
+            let reply = super::form_reply(&current.forms[0], &selections).map_err(error)?;
+            let sent = match reply {
+                super::FormReply::Answer(body) => client.try_request(
+                    "POST",
+                    &format!("/api/session/{id}/form/{request_id}/reply"),
+                    Some(body),
+                ),
+                super::FormReply::Cancel => client.try_request(
+                    "DELETE",
+                    &format!("/api/session/{id}/form/{request_id}"),
+                    None,
+                ),
+            };
+            if let Err(failure) = sent {
                 // Only a 4xx says the answer was not taken; after any other failure it may have been.
                 let refused = failure.status.is_some_and(|s| (400..500).contains(&s));
                 if bound && refused && !form_may_wait(&client, id, &request_id) {

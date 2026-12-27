@@ -209,7 +209,7 @@ pub(crate) use added_project::{NewProjectChoice, NewProjectStart, read_new_proje
 pub(crate) use agentbox::{
     AGENTBOX_STATUS_ON_OPEN, cached_agentbox_locations, invalidate_agentbox_status,
 };
-pub(crate) use attention::attention_sound;
+pub(crate) use attention::{AlertSoundKind, attention_sound_choice, play_alert_sound};
 pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
@@ -221,7 +221,7 @@ pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
 pub(crate) use inbox::{
     InboxItemRef, InboxSweep, InboxWrite, PageAsk, SnoozeSection, can_read_pings, can_sweep,
-    offered,
+    offered, queued_in,
 };
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,

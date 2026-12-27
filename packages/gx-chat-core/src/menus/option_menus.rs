@@ -6,7 +6,9 @@
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use crate::menus::option_catalog::{OptionDescriptor, SessionOptionCatalog, CODEX_PERMISSIONS_ID};
+use crate::menus::option_catalog::{
+    OptionDescriptor, OptionDispatch, SessionOptionCatalog, CODEX_PERMISSIONS_ID,
+};
 use crate::menus::option_menu::{
     is_mode_button, option_menu_sections, option_rows, visible_options, OptionCaps, OptionRows,
 };
@@ -286,6 +288,11 @@ pub fn native_option_menus(
         separator.separator = Some(true);
         model.push(separator);
     }
+    // A Native chat has no terminal to pick the model in (Hermes, until its lineup is read).
+    let catalog = catalog.filter(|catalog| {
+        !params.switch_to_terminal_hidden
+            || !matches!(catalog.model.dispatch, OptionDispatch::TerminalHandoff)
+    });
     let Some(catalog) = catalog else {
         /*
         CDXC:SessionChat 2026-10-04 DECISION:

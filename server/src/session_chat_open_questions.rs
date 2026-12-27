@@ -47,11 +47,13 @@ use crate::session_status::TURN_COMPLETE_ATTENTION_SOURCE;
 use crate::storage::open_gxserver_database;
 
 mod answers_sent;
+mod stored;
 mod tag_question;
 pub(crate) use answers_sent::{
     mark as mark_answers_sent, refresh_soon, sent_ids as read_answers_sent_ids,
     take_back as take_back_answers_sent, SENT_KEY as ANSWERS_SENT_KEY,
 };
+use stored::read_setting;
 pub(crate) use tag_question::chat_question;
 
 /// Where a session's open questions are kept.
@@ -545,20 +547,7 @@ pub(crate) fn read_later_until(
 
 /// The snoozes' ends (`LATER_UNTIL_KEY`), an object.
 fn read_until(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> Value {
-    let value: Option<String> = db
-        .query_row(
-            &format!(
-                "SELECT json_extract(runtimeSettingsJson, '$.{LATER_UNTIL_KEY}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-            ),
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    value
-        .and_then(|text| serde_json::from_str(&text).ok())
+    read_setting(db, project_id, session_id, LATER_UNTIL_KEY)
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}))
 }
@@ -594,21 +583,8 @@ fn read_id_list(
     session_id: &str,
     key: &str,
 ) -> Vec<String> {
-    let sql = format!(
-        "SELECT json_extract(runtimeSettingsJson, '$.{key}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-    );
-    let value: Option<String> = db
-        .prepare_cached(&sql)
-        .ok()
-        .and_then(|mut stmt| {
-            stmt.query_row(rusqlite::params![project_id, session_id], |row| row.get(0))
-                .optional()
-                .ok()
-        })
-        .flatten()
-        .flatten();
-    value
-        .and_then(|text| serde_json::from_str(&text).ok())
+    read_setting(db, project_id, session_id, key)
+        .and_then(|list| serde_json::from_value(list).ok())
         .unwrap_or_default()
 }
 
@@ -1073,20 +1049,7 @@ pub(crate) fn read_withdrawn_tags(
     project_id: &str,
     session_id: &str,
 ) -> HashMap<String, i64> {
-    let value: Option<String> = db
-        .query_row(
-            &format!(
-                "SELECT json_extract(runtimeSettingsJson, '$.{WITHDRAWN_TAGS_KEY}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-            ),
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    value
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    read_setting(db, project_id, session_id, WITHDRAWN_TAGS_KEY)
         .and_then(|val| val.as_object().cloned())
         .map(|map| {
             map.into_iter()
@@ -1310,20 +1273,7 @@ fn read_timestamp_map(
     session_id: &str,
     key: &str,
 ) -> HashMap<String, i64> {
-    let value: Option<String> = db
-        .query_row(
-            &format!(
-                "SELECT json_extract(runtimeSettingsJson, '$.{key}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-            ),
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    value
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    read_setting(db, project_id, session_id, key)
         .and_then(|val| val.as_object().cloned())
         .map(|map| {
             map.into_iter()

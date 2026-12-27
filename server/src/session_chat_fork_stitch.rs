@@ -99,7 +99,10 @@ pub(crate) fn row_cursors(messages: &[SessionChatMessage], end_hop: usize) -> Ve
                 return offset;
             }
             let cursor = encode_stitched_cursor(hop, offset);
-            if message.id.starts_with(FORK_BOUNDARY_MESSAGE_ID_PREFIX) {
+            // The line of a chat that left the terminal stands inside one file, not between two.
+            if message.id.starts_with(FORK_BOUNDARY_MESSAGE_ID_PREFIX)
+                && !crate::joined_chat::dividers::is_moved_to_chat(&message.id)
+            {
                 hop += 1;
             }
             cursor

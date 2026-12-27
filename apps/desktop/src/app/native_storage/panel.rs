@@ -1,21 +1,21 @@
-//! The panel beside the map: the disk's free space (and what the marks would add), Ghostex's own
+//! The panel beside the map: the disk's free space (and what removing the selection would add), Ghostex's own
 //! space first (worktrees, build output in them, test copies, agent temp folders), disktree's
-//! "Worth a look", and the Review button.
+//! "Worth a look". A row is ticked by a click, a stretch of rows with Shift; right click has the rest.
+
+use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
-    relative,
+    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, div, px, relative,
 };
 use gpui_component::{h_flex, v_flex};
 
 use super::format;
-use super::model::{ComputerData, Mark, StoragePage};
-use crate::app::window::native_modal_kit::{
-    ModalButtonTone, ModalPalette, hsla, modal_action_button, modal_icon,
-};
-use ghostex_gx_protocol::storage_component::SpaceKind;
+use super::model::{ComputerData, Pick, StoragePage};
+use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon};
+use ghostex_gx_protocol::storage_component::{SpaceItem, SpaceKind};
 
 const PANEL_WIDTH: f32 = 300.0;
 
@@ -27,23 +27,7 @@ impl StoragePage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = self.computer_name(&self.selected);
-        let marked = data.marked_bytes();
-        let count = data.counted_marks().len();
-        let review_label = if count == 0 {
-            "Review marked".to_string()
-        } else {
-            format!("Review {count} marked \u{b7} {}", format::bytes(marked))
-        };
-        let review = modal_action_button(
-            p,
-            "storage-review",
-            review_label,
-            None,
-            ModalButtonTone::Primary,
-            count == 0,
-            |this: &mut Self, _window, cx| this.open_review(cx),
-            cx,
-        );
+        let picked = data.picked_bytes();
         v_flex()
             .w(px(PANEL_WIDTH))
             .flex_shrink_0()
@@ -59,7 +43,7 @@ impl StoragePage {
                     .px(px(14.0))
                     .py(px(12.0))
                     .gap(px(12.0))
-                    .child(disk_section(p, data, &name, marked))
+                    .child(disk_section(p, data, &name, picked))
                     .child(rule(p))
                     .child(self.space_section(p, data, cx))
                     .when(
@@ -68,7 +52,6 @@ impl StoragePage {
                         |this| this.child(rule(p)).child(self.worth_section(p, data, cx)),
                     ),
             )
-            .child(div().px(px(14.0)).pb(px(12.0)).pt(px(4.0)).child(review))
             .into_any_element()
     }
 
@@ -139,43 +122,21 @@ impl StoragePage {
                     )),
             );
             if open {
-                for item in &group.items {
-                    let path = item.path.clone();
-                    let checked = data.marks.contains_key(&item.path);
-                    let mark = Mark {
-                        title: item.title.clone(),
-                        detail: item.detail.clone(),
-                        bytes: item.bytes,
-                        space_item: true,
-                        worktree: matches!(
-                            item.kind,
-                            SpaceKind::MergedWorktree
-                                | SpaceKind::IdleWorktree
-                                | SpaceKind::KeptWorktree
-                        ),
-                        live_pages: item.kind == SpaceKind::LivePages,
-                        removable: item.removable,
-                    };
+                let picks: Rc<Vec<_>> = Rc::new(group.items.iter().map(space_pick).collect());
+                for (index, item) in group.items.iter().enumerate() {
                     let row = h_flex()
                         .id(SharedString::from(format!("storage-item-{}", item.path)))
                         .pl(px(20.0))
                         .gap(px(8.0))
                         .items_start()
-                        .child(check(p, checked, !item.removable))
+                        .child(check(p, data.covered(&item.path), !item.removable))
                         .child(two_lines(p, item.title.clone(), item.detail.clone()))
                         .child(size_text(
                             p,
                             sized(space.sized || item.kind == SpaceKind::LivePages, item.bytes),
-                        ));
-                    list = list.child(if item.removable {
-                        row.cursor_pointer()
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.toggle_path_mark(path.clone(), mark.clone(), cx)
-                            }))
-                            .into_any_element()
-                    } else {
-                        row.opacity(0.7).into_any_element()
-                    });
+                        ))
+                        .when(!item.removable, |row| row.opacity(0.7));
+                    list = list.child(pressable(row, picks.clone(), index, cx));
                 }
             }
         }
@@ -199,40 +160,39 @@ impl StoragePage {
         let separator = data.separator();
         let mut list = v_flex().gap(px(8.0));
         if let Some(scan) = data.scan() {
-            for finding in scan.worth_a_look.iter().take(8) {
-                let shown = finding
-                    .path
-                    .strip_prefix(home.trim_end_matches(separator))
-                    .map(|rest| rest.trim_start_matches(separator).to_string())
-                    .filter(|rest| !rest.is_empty())
-                    .unwrap_or_else(|| finding.path.clone());
-                let checked = data.marks.contains_key(&finding.path);
-                let path = finding.path.clone();
-                let mark = Mark {
-                    title: shown.clone(),
-                    detail: finding.detail.clone(),
-                    bytes: finding.bytes,
-                    space_item: false,
-                    worktree: false,
-                    live_pages: false,
-                    removable: true,
-                };
-                list = list.child(
-                    h_flex()
-                        .id(SharedString::from(format!(
-                            "storage-finding-{}",
-                            finding.path
-                        )))
-                        .gap(px(8.0))
-                        .items_start()
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.toggle_path_mark(path.clone(), mark.clone(), cx)
-                        }))
-                        .child(check(p, checked, false))
-                        .child(two_lines(p, shown, finding.detail.clone()))
-                        .child(size_text(p, format::bytes(finding.bytes))),
-                );
+            let picks: Rc<Vec<_>> = Rc::new(
+                scan.worth_a_look
+                    .iter()
+                    .take(8)
+                    .map(|finding| {
+                        let title = finding
+                            .path
+                            .strip_prefix(home.trim_end_matches(separator))
+                            .map(|rest| rest.trim_start_matches(separator).to_string())
+                            .filter(|rest| !rest.is_empty())
+                            .unwrap_or_else(|| finding.path.clone());
+                        let pick = Pick {
+                            title,
+                            detail: finding.detail.clone(),
+                            bytes: finding.bytes,
+                            space_item: false,
+                            worktree: false,
+                            live_pages: false,
+                            removable: true,
+                        };
+                        (finding.path.clone(), pick)
+                    })
+                    .collect(),
+            );
+            for (index, (path, pick)) in picks.iter().enumerate() {
+                let row = h_flex()
+                    .id(SharedString::from(format!("storage-finding-{path}")))
+                    .gap(px(8.0))
+                    .items_start()
+                    .child(check(p, data.covered(path), false))
+                    .child(two_lines(p, pick.title.clone(), pick.detail.clone()))
+                    .child(size_text(p, format::bytes(pick.bytes)));
+                list = list.child(pressable(row, picks.clone(), index, cx));
             }
         }
         v_flex()
@@ -243,7 +203,49 @@ impl StoragePage {
     }
 }
 
-fn disk_section(p: &ModalPalette, data: &ComputerData, name: &str, marked: u64) -> AnyElement {
+/// A Ghostex space item as something to select.
+fn space_pick(item: &SpaceItem) -> (String, Pick) {
+    let pick = Pick {
+        title: item.title.clone(),
+        detail: item.detail.clone(),
+        bytes: item.bytes,
+        space_item: true,
+        worktree: matches!(
+            item.kind,
+            SpaceKind::MergedWorktree | SpaceKind::IdleWorktree | SpaceKind::KeptWorktree
+        ),
+        live_pages: item.kind == SpaceKind::LivePages,
+        removable: item.removable,
+    };
+    (item.path.clone(), pick)
+}
+
+/// `row` as line `index` of the panel list `picks`: a click ticks it, right click opens its menu.
+fn pressable(
+    row: Stateful<Div>,
+    picks: Rc<Vec<(String, Pick)>>,
+    index: usize,
+    cx: &mut Context<StoragePage>,
+) -> AnyElement {
+    let clicked = picks.clone();
+    row.when(picks[index].1.removable, |row| {
+        row.cursor_pointer()
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.press_row(&clicked[index].0, &clicked, event.modifiers(), cx)
+            }))
+    })
+    .on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            let (path, pick) = picks[index].clone();
+            this.row_menu(path, pick, event.position, window, cx);
+        }),
+    )
+    .into_any_element()
+}
+
+fn disk_section(p: &ModalPalette, data: &ComputerData, name: &str, picked: u64) -> AnyElement {
     let volume = data
         .scan()
         .map(|scan| scan.volume.clone())
@@ -254,7 +256,7 @@ fn disk_section(p: &ModalPalette, data: &ComputerData, name: &str, marked: u64) 
         .unwrap_or_default();
     let total = volume.total_bytes.max(1);
     let used = total.saturating_sub(volume.free_bytes);
-    let gain = marked.min(used);
+    let gain = picked.min(used);
     let used_share = (used - gain) as f32 / total as f32;
     let gain_share = gain as f32 / total as f32;
     let free = format::bytes(volume.free_bytes);
@@ -292,26 +294,31 @@ fn disk_section(p: &ModalPalette, data: &ComputerData, name: &str, marked: u64) 
                 .rounded(px(3.0))
                 .overflow_hidden()
                 .bg(hsla(p.raised))
-                .child(div().h_full().w(relative(used_share)).bg(hsla(p.muted)))
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(used_share))
+                        .bg(hsla(p.muted).opacity(0.7)),
+                )
                 .child(
                     div()
                         .h_full()
                         .w(relative(gain_share))
-                        .bg(hsla(p.destructive).opacity(0.85)),
+                        .bg(hsla(p.foreground)),
                 ),
         )
-        // Always there, so the first mark doesn't push the panel's rows down under the pointer.
+        // Always there, so the first selected folder doesn't push the panel's rows down under the pointer.
         .child(
             h_flex()
                 .justify_between()
                 .text_size(px(12.0))
                 .text_color(hsla(p.muted))
-                .child(if marked > 0 {
-                    "After marks"
+                .child(if picked > 0 {
+                    "After removing them"
                 } else {
-                    "Mark folders to see what you'd get back"
+                    "Select folders to see what you'd get back"
                 })
-                .when(marked > 0, |this| {
+                .when(picked > 0, |this| {
                     this.child(format!(
                         "{} free",
                         format::bytes(volume.free_bytes.saturating_add(gain))
@@ -393,10 +400,10 @@ fn size_text(p: &ModalPalette, text: String) -> AnyElement {
         .into_any_element()
 }
 
-/// The marked box beside a panel row: filled red with a tick while marked, empty and faint when
-/// the row can't be marked.
+/// The box beside a panel row: filled with a tick while selected, empty and faint when the row
+/// can't be.
 pub(super) fn check(p: &ModalPalette, checked: bool, disabled: bool) -> AnyElement {
-    let on = hsla(p.destructive);
+    let on = hsla(p.foreground);
     div()
         .mt(px(2.0))
         .flex_shrink_0()
