@@ -262,9 +262,13 @@ mod os {
             let _ = cx.update(|window, _| window.zoom_window());
             cx.background_executor().timer(RESTORING).await;
         }
-        if crate::linux_hyprland::running_on_hyprland() {
-            cx.background_spawn(async move { usable_areas::take_active_window_to(frame) })
-                .await;
+        if crate::linux_hyprland::running_on_hyprland()
+            && let Ok(Some(native)) = cx.update(|window, _| native(window))
+        {
+            cx.background_spawn(async move {
+                usable_areas::take_active_window_to(native as u32, frame);
+            })
+            .await;
         }
         let _ = cx.update(|window, cx| {
             // A new Display scale may not have reached the window yet.

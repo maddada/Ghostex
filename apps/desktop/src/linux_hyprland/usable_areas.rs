@@ -73,12 +73,12 @@ impl Panels {
     }
 }
 
-/// Gives the active window, when it is one of ours, to the monitor `frame` is on, before it is asked
-/// to take that frame.
+/// Gives the window `native`, the active one, to the monitor `frame` is on and that frame with it.
+/// Nothing on a monitor with the same scale.
 ///
 /// CDXC:PlatformSupport 2026-12-27 WHY:
 /// Hyprland divides the size an X11 window asks for by the scale of the monitor it counts the window on, and a window that moves itself to another monitor stays counted on the first one (0.57.2). So a window told to fill a monitor with a scale of 1.5 came out half as large again as the monitor, its right edge out of sight. Only Hyprland's own move to a workspace of that monitor changes the count.
-pub(crate) fn take_active_window_to(frame: Bounds<Pixels>) {
+pub(crate) fn take_active_window_to(native: u32, frame: Bounds<Pixels>) {
     let moved = || {
         let shown = |whole: Bounds<Pixels>| {
             let shown = whole.intersect(&frame).size;
@@ -108,6 +108,8 @@ pub(crate) fn take_active_window_to(frame: Bounds<Pixels>) {
             move_to_workspace(address, from["activeWorkspace"]["id"].as_i64()?);
         }
         move_to_workspace(address, to["activeWorkspace"]["id"].as_i64()?);
+        // At once from here: until it has the frame, the window is off the monitor's edge.
+        crate::app::ghostex_capture::platform::set_window_frame(native as usize, frame, 1.0);
         Some(())
     };
     moved();
