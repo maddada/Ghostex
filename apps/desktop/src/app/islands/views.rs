@@ -107,6 +107,11 @@ impl GhostexGpuiApp {
             TitlebarMode::Terminal => self.islands_new_terminal(cx),
             _ => return self.island_view_picked(id, mode, None, cx),
         }
+        // A chat or a terminal comes once gxserver has answered. Where the picker was all there is,
+        // the strip is empty until then and would put a message box of its own beside it.
+        if mode != TitlebarMode::Browser {
+            self.islands_expect_chat();
+        }
         let stage = self.islands_stage(cx);
         stage.update(cx, |stage, cx| stage.remove_contents(&[id], cx));
         self.islands_reconcile(cx);
