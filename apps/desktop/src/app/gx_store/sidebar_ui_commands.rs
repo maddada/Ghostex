@@ -306,6 +306,14 @@ impl GhostexGpuiApp {
             .collect()
     }
 
+    /// The selected rows the list draws, in its order.
+    pub(crate) fn gx_store_selected_sidebar_rows(&self) -> Vec<String> {
+        let selected = &self.gx_store.sidebar_ui.state().selected_session_ids;
+        let mut rows = self.sidebar_rendered_session_ids();
+        rows.retain(|row| selected.iter().any(|id| id == row));
+        rows
+    }
+
     fn sidebar_focused_row_id(&self) -> Option<String> {
         self.gx_store
             .core

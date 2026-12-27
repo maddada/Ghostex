@@ -149,6 +149,9 @@ impl IslandsStage {
         if !here && !self.scene.swiping() {
             return false;
         }
+        if self.scroll_tabs(event.position, (dx, dy), phase, cx) {
+            return true;
+        }
         self.catch_up();
         let keys = event.modifiers;
         let pos = on_stage(event.position, self.origin);

@@ -108,6 +108,8 @@ pub(crate) struct BrowserTabDragPreview {
     pub(crate) runtime_favicon_fetch: Option<BrowserFaviconFetchSource>,
     pub(crate) state: BrowserTabState,
     pub(crate) chrome_status: BrowserTabChromeStatus,
+    /// As wide as the tab is in its strip.
+    pub(crate) width: f32,
 }
 
 /// What a tab's speaker says.

@@ -16,10 +16,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use ghostex_gx_core::ProjectKey;
-use ghostex_islands_core::{Action, ContentId, Tile, TileId};
+use ghostex_islands_core::{Action, ContentId, TabId, Tile, TileId};
 use gpui::{
     AnyElement, App, Bounds, Context, InteractiveElement as _, IntoElement as _, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, SharedString, Styled as _, Window, div,
+    MouseDownEvent, ParentElement as _, Pixels, ScrollHandle, SharedString, Styled as _, Window,
+    div,
 };
 use serde_json::Value;
 
@@ -29,7 +30,7 @@ use super::middle_click::BarButton;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_BUTTON_HORIZONTAL_PADDING, WORKAREA_HEADER_COMPACT_WIDTH};
-use crate::app::helpers::{HEADER_ICON_BOX, HeaderSlot};
+use crate::app::helpers::{HEADER_ICON_BOX, HeaderSlot, TabStrip};
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::render::workarea_header::header_pins::HeaderSlotState;
 
@@ -70,6 +71,10 @@ pub(super) struct DrawnBar {
     /// Where it is itself, and what in it a middle click leaves alone (middle_click.rs).
     pub(super) place: MenuOwner,
     pub(super) buttons: Rc<RefCell<Vec<BarButton>>>,
+    pub(super) strip: TabStrip,
+    pub(super) scroll: ScrollHandle,
+    /// The tab the strip was last scrolled to, its place, and the room the tabs had.
+    pub(super) revealed: Option<(TabId, usize, f32)>,
 }
 
 /// A row that waits for its pane to stand still, for what it opens hangs from the pane's bar.
