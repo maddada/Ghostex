@@ -448,16 +448,38 @@ pub(crate) fn start_session_provider_with_observed_state(
                 crate::acp::acp_approval_level_from_launch_command(&startup_text),
             )
         });
-        // The host's channel hands it the saved level as soon as it connects, so a chat that
-        // follows the level settings has its saved level brought in line before it starts
-        // (CDXC:NativeApprovals 2026-12-18 in acp/approval.rs `saved_level_counts`).
-        if let Some((_, level)) = launched_acp.as_ref() {
+        // Pre-launch `runtimeSettings` adjustments must commit to SQLite (and refresh
+        // `probed_session` so the post-start update cannot restore stale keys) BEFORE zmx starts:
+        // 1. The host's channel hands it the saved level as soon as it connects, so a chat that
+        //    follows the level settings has its saved level brought in line before it starts
+        //    (CDXC:NativeApprovals 2026-12-18 in acp/approval.rs `saved_level_counts`).
+        // 2. A fresh Codex launch that discards an earlier unwritten thread id clears that stale
+        //    id first so the new Codex's hooks are accepted at once instead of rejected as a
+        //    passive identity conflict (CDXC:SessionIdentity 2026-12-27 in agents/resume_plan.rs).
+        let clear_unwritten_codex_identity =
+            crate::agents::codex_launch_discards_unwritten_identity(
+                &project,
+                &probed_session,
+                agent_settings,
+                &startup_text,
+            );
+        if launched_acp.is_some() || clear_unwritten_codex_identity {
             let mut runtime_settings = probed_session
                 .get("runtimeSettings")
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default();
-            if crate::acp::approval::follow_settings_level(&mut runtime_settings, *level) {
+            let mut runtime_changed = false;
+            if let Some((_, level)) = launched_acp.as_ref() {
+                runtime_changed |=
+                    crate::acp::approval::follow_settings_level(&mut runtime_settings, *level);
+            }
+            if clear_unwritten_codex_identity {
+                runtime_changed |= runtime_settings.remove("agentSessionId").is_some();
+                runtime_changed |= runtime_settings.remove("agentSessionPath").is_some();
+                runtime_changed |= runtime_settings.remove("codexRewindProcessId").is_some();
+            }
+            if runtime_changed {
                 let mut update = Map::new();
                 update.insert("projectId".to_string(), json!(lifecycle.project_id));
                 update.insert("sessionId".to_string(), json!(lifecycle.session_id));
@@ -465,9 +487,12 @@ pub(crate) fn start_session_provider_with_observed_state(
                     "runtimeSettings".to_string(),
                     Value::Object(runtime_settings.clone()),
                 );
-                repository.update_session(&update)?;
+                repository.update_session_for_lifecycle(&update)?;
                 if let Some(slot) = probed_session.get_mut("runtimeSettings") {
                     *slot = Value::Object(runtime_settings);
+                }
+                if clear_unwritten_codex_identity {
+                    super::invalidate_zmx_process_identity_cache();
                 }
             }
         }
