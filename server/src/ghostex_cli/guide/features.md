@@ -40,9 +40,10 @@ Project-scoped side panel beside your agent sessions. Each project remembers its
 
 Always-visible narrow icon column at the left edge for app-wide tools, hubs, bots, saved links, Docs, Usage, and Settings (even while the sidebar is hidden).
 
-- **Open / enable**: Always on. Default 6 icons: **Toggle sidebar**, **Search**, **Ask Ghostex AI**, **Agents Hub**, expand **arrow**, and **Settings**. Click the arrow to reveal tucked icons (GBots, All Automations, Remote screen, Hermes bots, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web, Freefall, Storage, Media Gen, Docs, Usage, and account usage switch) plus `⋯` (Theme Floating Editor, Commands, Devices, Extensions, Dev servers, Resources, Storage installer, custom **Links**). Right-click icons to **Keep in rail**, **Tuck away**, or **Unpin**.
+- **Open / enable**: Always on. Default 7 icons: **Toggle sidebar**, **Search**, **Ask Ghostex AI**, **Agents Hub**, expand **arrow**, and at the foot the **account usage switch** and **Settings**. Click the arrow (**Show X more**) to reveal tucked icons (GBots, All Automations, Remote screen, Hermes bots, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web, Freefall, Storage, Media Gen, Docs, and Usage) plus `⋯` (Theme Floating Editor, Commands, Devices, Extensions, Dev servers, Resources, Storage installer, custom **Links**). Right-click icons to **Keep in rail**, **Tuck away**, or **Unpin**; drag them to reorder.
+- **Keep the tucked icons open**: The arrow becomes a pin once they are open: click it again to keep them open (also after a restart), and once more to fold them. Unpinned, they fold after a pick or 8 seconds after the pointer leaves the rail.
 - **CLI & settings**: `sidebarRailKept`, `sidebarRailPins` (per computer, not synced).
-- **Gotchas**: A red dot on the expand arrow means a tucked icon needs attention. On macOS (non-fullscreen), traffic lights occupy the top row. Side-panel views and the Notifications bell never go on the rail.
+- **Gotchas**: A red dot on the expand arrow means a tucked icon needs attention. On macOS (non-fullscreen), traffic lights occupy the top row. Side-panel views and the Notifications bell never go on the rail. The account usage switch and Settings are always there and can't be unpinned, tucked away or moved; with no account to show, the switch opens **Settings > Accounts**.
 
 ### The Inbox of every project
 
