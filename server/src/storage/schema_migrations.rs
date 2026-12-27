@@ -1513,7 +1513,11 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0115_session_chat_queued_suggestions.sql"),
     },
     Migration {
-        id: "0116_achievements",
-        sql: include_str!("migrations/0116_achievements.sql"),
+        id: "0116_session_link_scans",
+        sql: include_str!("migrations/0116_session_link_scans.sql"),
+    },
+    Migration {
+        id: "0117_achievements",
+        sql: include_str!("migrations/0117_achievements.sql"),
     },
 ];

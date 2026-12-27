@@ -149,6 +149,12 @@ pub(super) struct ToneCardParts {
     pub(super) footer_end: Vec<AnyElement>,
 }
 
+/// A card whose body says so when it goes on below (More), and what draws it again then.
+pub(super) struct ToneReadOn {
+    pub(super) on: super::inbox_catch_up::low_room::ReadOn,
+    pub(super) redraw: Box<dyn Fn(&mut gpui::App)>,
+}
+
 /// How a tone card's body opens and closes (a notice whose choices fold).
 pub(super) struct ToneBodyMotion<'a> {
     pub(super) key: &'a str,
@@ -170,7 +176,7 @@ impl NativeChatView {
         header: Option<Box<dyn FnOnce(Div) -> Stateful<Div>>>,
         p: &ChatAppearance,
     ) -> AnyElement {
-        self.tone_card_with_displays(parts, None, None, motion, header, p)
+        self.tone_card_with_displays(parts, None, None, motion, header, None, p)
     }
 
     /// [`tone_card`] with optional `ApprovalDisplay` objects for its title and detail lines so
@@ -183,6 +189,7 @@ impl NativeChatView {
         detail_display: Option<&serde_json::Value>,
         motion: Option<ToneBodyMotion>,
         header: Option<Box<dyn FnOnce(Div) -> Stateful<Div>>>,
+        read_on: Option<ToneReadOn>,
         p: &ChatAppearance,
     ) -> AnyElement {
         let s = p.scale;
@@ -297,12 +304,16 @@ impl NativeChatView {
         // needs (the transcript, the chat box's dock) lays out exactly as before: the body is a
         // block box as tall as its content, and the scroll has nothing to move.
         // SEE-ALSO: apps/mobile/app/src/chat/native/cards/RelayedApprovalCard.tsx (`RelayedApprovalsMenu`).
-        let body = body.map(|body| {
-            div()
+        let body = body.map(|body| match read_on {
+            Some(ToneReadOn { on, redraw }) => on
+                .in_menu("tone-card-body", div().child(body), v.pad_x, p, redraw)
+                .into_any_element(),
+            None => div()
                 .id("tone-card-body")
                 .min_h_0()
                 .overflow_y_scroll()
                 .child(body)
+                .into_any_element(),
         });
         div()
             .relative()

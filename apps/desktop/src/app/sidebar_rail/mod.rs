@@ -20,6 +20,8 @@ mod tooltip;
 #[cfg(not(ghostex_web))]
 mod window_modes;
 
+#[cfg(not(ghostex_web))]
+pub(crate) use menu::sidebar_rail_layout_now;
 pub(crate) use model::*;
 pub(crate) use off::rail_item_off;
 #[cfg(not(ghostex_web))]
