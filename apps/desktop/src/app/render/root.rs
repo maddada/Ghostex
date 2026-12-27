@@ -702,15 +702,20 @@ impl Render for GhostexGpuiApp {
                                 .child(self.render_sidebar_resize_divider(cx))
                                 .into_any_element(),
                         ))
-                        // The glass ring starts at the moving edge: the divider in the clip is
-                        // where it comes to rest.
+                        // The glass ring starts at the moving edge, or at the sidebar's own while
+                        // that is further left: the divider in the clip has no tint of its own.
                         .child(
-                            div()
-                                .relative()
-                                .flex_none()
-                                .w_0()
-                                .h_full()
-                                .child(crate::app::element::work_area_frame_sidebar_edge_marker()),
+                            div().relative().flex_none().w_0().h_full().child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .right_0()
+                                    .h_full()
+                                    .w(px((sidebar_frame.extent - self.sidebar_width).max(0.0)))
+                                    .child(
+                                        crate::app::element::work_area_frame_sidebar_edge_marker(),
+                                    ),
+                            ),
                         )
                     })
                     .when(sidebar_chrome_visible && !sidebar_frame.animating, |this| {
