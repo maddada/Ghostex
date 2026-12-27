@@ -42,7 +42,7 @@ pub(super) const LINES: [(&str, &str); 4] = [
         "One chat at a time, the others wait behind tabs.",
     ),
     ("Flow", "The same chats, side by side."),
-    ("Flow", "Swipe sideways to get to the next one."),
+    ("Flow", "Swipe or scroll sideways to get to the next one."),
     (
         "Flow",
         "Click a chat in the sidebar and it takes this place.",
