@@ -489,7 +489,7 @@ impl IslandsStage {
     /// User: "please put the maximize button here to the left of the x button exactly". So fill is a button right before the close button, with nothing ever between the two, and it stays in a narrow bar and can't be unpinned, like the three dots and the close button. Supersedes 2026-12-26, when it was a row of the three dots.
     ///
     /// CDXC:Islands 2026-12-27 DECISION:
-    /// User: "i don't like that the maximise button isn't shown in ur screenshot i see empty space there" and "maximize (faded/disabled if not usable)". So every pane has it, and it is faded and does nothing where the pane has the window anyway. Supersedes the same day's button that only showed beside another pane.
+    /// User: "i don't like that the maximise button isn't shown in ur screenshot i see empty space there" and "maximize (faded/disabled if not usable)". So every pane has it, and it is faded and does nothing where the pane is as wide as the window anyway, alone or with others only above or below it. Supersedes the same day's button that only showed beside another pane.
     fn fill_button(
         &self,
         id: TileId,
@@ -498,7 +498,7 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let Some(filled) = filled else {
-            let label = "Already fills the window";
+            let label = "Already as wide as the window";
             return still_button("fill", TITLEBAR_ICON_MAXIMIZE, 15.0, BUTTON, label, "")
                 .opacity(FAINT);
         };
