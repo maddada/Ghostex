@@ -13,6 +13,7 @@
 use serde_json::{json, Value};
 
 use crate::keys::ProjectKey;
+use crate::presentation_store::PresentationStore;
 use crate::sidebar_actions::{
     NATIVE_PROJECT_PATH_ACTION_MESSAGE_TYPE, NATIVE_PROJECT_PATH_ACTION_MESSAGE_VERSION,
 };
