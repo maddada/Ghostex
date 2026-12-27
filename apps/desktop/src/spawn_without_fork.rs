@@ -51,6 +51,7 @@ mod macos {
 
     const POSIX_SPAWN_SETSID: libc::c_int = 0x0400;
     /// The exception types Breakpad registers for (`s_exception_mask` in its exception_handler.cc).
+    /// SEE-ALSO: apps/desktop/src/bin/ghostex_gpui_cef_helper.rs (`restore_default_exception_ports`).
     const BREAKPAD_EXCEPTION_MASK: u32 = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 6);
     const EXCEPTION_DEFAULT: libc::c_int = 1;
     #[cfg(target_arch = "aarch64")]
