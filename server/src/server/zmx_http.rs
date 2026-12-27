@@ -1078,6 +1078,19 @@ pub(crate) async fn save_settings_patch(
         .dispatch_renderer_command("updateSettingsPatch".to_string(), payload, timeout_ms)
         .await
     {
+        Ok(result) if result.get("ok").and_then(Value::as_bool) == Some(false) => {
+            let message = result
+                .get("error")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|message| !message.is_empty())
+                .unwrap_or("Ghostex rejected the settings change.");
+            Err(SettingsSaveError {
+                status: StatusCode::BAD_REQUEST,
+                code: "invalidSettingsPatch".to_string(),
+                message: message.to_string(),
+            })
+        }
         Ok(result) => Ok(result),
         Err(error) if error.code == "dependencyUnavailable" && settings_patch.is_some() => {
             let paths = state.paths.clone();
