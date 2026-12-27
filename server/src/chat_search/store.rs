@@ -45,7 +45,7 @@ pub(super) fn open(file: &Path) -> rusqlite::Result<Connection> {
     Ok(db)
 }
 
-fn version(db: &Connection) -> rusqlite::Result<i64> {
+pub(super) fn version(db: &Connection) -> rusqlite::Result<i64> {
     db.query_row("PRAGMA user_version", [], |row| row.get(0))
 }
 
@@ -189,15 +189,20 @@ pub(super) fn needs_rebuild(db: &Connection) -> bool {
 /// Incrementally reclaims freed pages (when `auto_vacuum = INCREMENTAL` is active) and refreshes
 /// SQLite planner statistics.
 pub(super) fn reclaim_and_optimize(db: &Connection) {
-    let free_pages: i64 = db
-        .query_row("PRAGMA freelist_count", [], |row| row.get(0))
+    let auto_vacuum: i64 = db
+        .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
         .unwrap_or(0);
-    if free_pages >= INCREMENTAL_VACUUM_MIN_FREE_PAGES {
-        if let Ok(mut stmt) = db.prepare(&format!(
-            "PRAGMA incremental_vacuum({INCREMENTAL_VACUUM_PAGES})"
-        )) {
-            if let Ok(mut rows) = stmt.query([]) {
-                while let Ok(Some(_)) = rows.next() {}
+    if auto_vacuum == 2 {
+        let free_pages: i64 = db
+            .query_row("PRAGMA freelist_count", [], |row| row.get(0))
+            .unwrap_or(0);
+        if free_pages >= INCREMENTAL_VACUUM_MIN_FREE_PAGES {
+            if let Ok(mut stmt) = db.prepare(&format!(
+                "PRAGMA incremental_vacuum({INCREMENTAL_VACUUM_PAGES})"
+            )) {
+                if let Ok(mut rows) = stmt.query([]) {
+                    while let Ok(Some(_)) = rows.next() {}
+                }
             }
         }
     }

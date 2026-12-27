@@ -121,14 +121,14 @@ fn scan_cache_uses_dedicated_cache_db_with_incremental_vacuum_and_prunes_deleted
 
     let file_live = temp.path().join("live.jsonl");
     let file_dead = temp.path().join("dead.jsonl");
-    let backup_dir = temp.path().join(".claude-swap-backup");
-    fs::create_dir_all(&backup_dir).unwrap();
-    let file_backup = backup_dir.join("old.jsonl");
+    let unmounted_dir = temp.path().join("external-drive");
+    fs::create_dir_all(&unmounted_dir).unwrap();
+    let file_on_unmounted = unmounted_dir.join("remote.jsonl");
     fs::write(&file_live, "live").unwrap();
     fs::write(&file_dead, "dead").unwrap();
-    fs::write(&file_backup, "backup").unwrap();
+    fs::write(&file_on_unmounted, "remote").unwrap();
 
-    // First pass caches live + dead, skips backup path.
+    // First pass caches all three files (including live Claude Swap account paths).
     {
         let mut cache = ScanCache::load(Some(&paths.app_cache_dir), &db).unwrap();
         let _ = cache
@@ -138,7 +138,7 @@ fn scan_cache_uses_dedicated_cache_db_with_incremental_vacuum_and_prunes_deleted
             .read(&file_dead, || Ok(Some("dead_val".to_string())))
             .unwrap();
         let _ = cache
-            .read(&file_backup, || Ok(Some("backup_val".to_string())))
+            .read(&file_on_unmounted, || Ok(Some("remote_val".to_string())))
             .unwrap();
         cache.save(true).unwrap();
     }
@@ -173,11 +173,13 @@ fn scan_cache_uses_dedicated_cache_db_with_incremental_vacuum_and_prunes_deleted
             av, 2,
             "external scan cache must use INCREMENTAL auto_vacuum"
         );
-        assert_eq!(count, 2, "backup path must not be cached");
+        assert_eq!(count, 3);
     }
 
-    // Delete dead file and run a second pass -> dead row is pruned, live row stays.
+    // Delete `file_dead` on a still-mounted parent, and remove `unmounted_dir` to simulate an
+    // unmounted drive. Only `file_dead` should be pruned; `file_on_unmounted` must be kept.
     fs::remove_file(&file_dead).unwrap();
+    fs::remove_dir_all(&unmounted_dir).unwrap();
     {
         let mut cache = ScanCache::load(Some(&paths.app_cache_dir), &db).unwrap();
         let mut called = false;
@@ -200,15 +202,17 @@ fn scan_cache_uses_dedicated_cache_db_with_incremental_vacuum_and_prunes_deleted
         )
         .unwrap();
     assert_eq!(
-        count_after, 1,
-        "missing file must be pruned from scan cache"
+        count_after, 2,
+        "deleted file on mounted parent must be pruned while unmounted-parent entry stays"
     );
     assert_eq!(clear_legacy_state_db_scan_cache(&db), 0);
 }
 
 #[test]
 fn scan_cache_seeds_live_rows_from_legacy_state_db_and_preserves_table_for_go_back() {
-    use super::scan_cache::{clear_legacy_state_db_scan_cache, ScanCache};
+    use super::scan_cache::{
+        clear_legacy_state_db_scan_cache, migrate_and_clear_legacy_state_db_scan_cache, ScanCache,
+    };
 
     let temp = tempfile::tempdir().unwrap();
     let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
@@ -217,11 +221,16 @@ fn scan_cache_seeds_live_rows_from_legacy_state_db_and_preserves_table_for_go_ba
 
     let file_live = temp.path().join("live.jsonl");
     let file_missing = temp.path().join("missing.jsonl");
-    let backup_dir = temp.path().join(".claude-swap-backup");
-    fs::create_dir_all(&backup_dir).unwrap();
-    let file_backup = backup_dir.join("archived.jsonl");
+    // Private Claude Swap account folder must still be cached (macOS/Windows live root).
+    let swap_dir = temp
+        .path()
+        .join(".claude-swap-backup")
+        .join("sessions")
+        .join("2-work");
+    fs::create_dir_all(&swap_dir).unwrap();
+    let file_swap = swap_dir.join("chat.jsonl");
     fs::write(&file_live, "live").unwrap();
-    fs::write(&file_backup, "backup").unwrap();
+    fs::write(&file_swap, "swap").unwrap();
 
     let meta = fs::metadata(&file_live).unwrap();
     let modified: chrono::DateTime<chrono::Utc> = meta.modified().unwrap().into();
@@ -239,7 +248,7 @@ fn scan_cache_seeds_live_rows_from_legacy_state_db_and_preserves_table_for_go_ba
     for (path, payload) in [
         (&file_live, "\"seeded_live\""),
         (&file_missing, "\"stale_missing\""),
-        (&file_backup, "\"stale_backup\""),
+        (&file_swap, "\"seeded_swap\""),
     ] {
         db.execute(
             "INSERT INTO external_session_scan_cache (path, modified, size, payload) VALUES (?1, ?2, ?3, ?4)",
@@ -253,26 +262,12 @@ fn scan_cache_seeds_live_rows_from_legacy_state_db_and_preserves_table_for_go_ba
         .unwrap();
     }
 
-    // Upgrade load seeds live row without re-reading disk, skips missing & backup rows.
-    {
-        let mut cache = ScanCache::load(Some(&paths.app_cache_dir), &db).unwrap();
-        let mut called = false;
-        let val = cache
-            .read(&file_live, || {
-                called = true;
-                Ok(Some("disk_read".to_string()))
-            })
-            .unwrap();
-        assert!(
-            !called,
-            "live entry seeded from legacy table must hit cache"
-        );
-        assert_eq!(val.as_deref(), Some("seeded_live"));
-        cache.save(true).unwrap();
-    }
+    // Background sweep helper must seed dedicated cache FIRST before clearing legacy state.db.
+    assert_eq!(
+        migrate_and_clear_legacy_state_db_scan_cache(&paths.app_cache_dir, &db),
+        3
+    );
 
-    // Clear legacy state.db rows: rows are gone, table stays intact so going back works.
-    assert_eq!(clear_legacy_state_db_scan_cache(&db), 3);
     let table_still_exists: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'external_session_scan_cache')",
@@ -302,9 +297,24 @@ fn scan_cache_seeds_live_rows_from_legacy_state_db_and_preserves_table_for_go_ba
         )
         .unwrap();
     assert_eq!(
-        new_cache_rows, 1,
-        "only live non-backup row should be seeded into dedicated cache DB"
+        new_cache_rows, 2,
+        "both live default and live Claude Swap rows must be seeded while missing row is skipped"
     );
+
+    // Subsequent ScanCache::load hits seeded live entry without re-reading disk.
+    {
+        let canonical_live = fs::canonicalize(&file_live).unwrap();
+        let mut cache = ScanCache::load(Some(&paths.app_cache_dir), &db).unwrap();
+        let mut called = false;
+        let val = cache
+            .read(&canonical_live, || {
+                called = true;
+                Ok(Some("disk_read".to_string()))
+            })
+            .unwrap();
+        assert!(!called, "seeded live entry must hit dedicated cache");
+        assert_eq!(val.as_deref(), Some("seeded_live"));
+    }
 
     // Simulate going back: older binary inserts back into state.db's intact table cleanly.
     db.execute(
@@ -318,4 +328,83 @@ fn scan_cache_seeds_live_rows_from_legacy_state_db_and_preserves_table_for_go_ba
     )
     .unwrap();
     assert_eq!(clear_legacy_state_db_scan_cache(&db), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn scan_roots_deduplicates_symlinked_shared_history_projects() {
+    use super::scan_claude_conversations;
+
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    initialize_gxserver_storage(&paths).unwrap();
+    let db = open_gxserver_database(&paths).unwrap();
+
+    let default_projects = temp.path().join(".claude").join("projects").join("proj-a");
+    fs::create_dir_all(&default_projects).unwrap();
+    let transcript = default_projects.join("conv1.jsonl");
+    let shared_uuid = "11111111-2222-3333-4444-555555555555";
+    fs::write(
+        &transcript,
+        format!(
+            r#"{{"sessionId":"{shared_uuid}","cwd":"/tmp/work","type":"user","message":{{"role":"user","content":"Hello shared history"}}}}"#
+        ),
+    )
+    .unwrap();
+
+    // Symlink a Claude Swap account's `projects` folder to `~/.claude/projects` (as `cswap --share-history` does).
+    let swap_shared = temp
+        .path()
+        .join(".claude-swap-backup")
+        .join("sessions")
+        .join("1-alice");
+    fs::create_dir_all(&swap_shared).unwrap();
+    std::os::unix::fs::symlink(
+        temp.path().join(".claude").join("projects"),
+        swap_shared.join("projects"),
+    )
+    .unwrap();
+
+    // Also create a private (non-symlinked) Claude Swap account under `.claude-swap-backup`.
+    let swap_private = temp
+        .path()
+        .join(".claude-swap-backup")
+        .join("sessions")
+        .join("2-bob");
+    let private_projects = swap_private.join("projects").join("proj-b");
+    fs::create_dir_all(&private_projects).unwrap();
+    let private_uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    fs::write(
+        private_projects.join("conv2.jsonl"),
+        format!(
+            r#"{{"sessionId":"{private_uuid}","cwd":"/tmp/work2","type":"user","message":{{"role":"user","content":"Hello private account"}}}}"#
+        ),
+    )
+    .unwrap();
+
+    let convs = scan_claude_conversations(
+        &db,
+        Some(&paths.app_cache_dir),
+        temp.path(),
+        false,
+        vec![swap_shared, swap_private],
+    )
+    .unwrap();
+    assert_eq!(convs.len(), 2);
+
+    let cache_db_path = paths
+        .app_cache_dir
+        .join("external-session-scan-cache.sqlite3");
+    let conn = Connection::open(&cache_db_path).unwrap();
+    let cached_rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM external_session_scan_cache",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        cached_rows, 2,
+        "symlinked shared-history folder must be cached once while private Claude Swap account stays cached"
+    );
 }

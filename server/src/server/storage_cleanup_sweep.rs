@@ -95,7 +95,12 @@ fn run_sweep(state: &AppState) {
         .unwrap_or_default();
     let sessions = remove_expired_closed_sessions(state);
     let legacy_scan_cache_rows = open_gxserver_database(paths)
-        .map(|db| crate::external_sessions::clear_legacy_state_db_scan_cache(&db))
+        .map(|db| {
+            crate::external_sessions::migrate_and_clear_legacy_state_db_scan_cache(
+                &paths.app_cache_dir,
+                &db,
+            )
+        })
         .unwrap_or(0);
     let packages =
         crate::storage_cleanup::prune_server_packages(&paths.app_data_dir.join("gxserver"), now);

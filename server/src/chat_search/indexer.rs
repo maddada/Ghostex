@@ -206,6 +206,7 @@ fn rebuilt_if_needed(
     if !rebuild::build(&file, &db, &mut || stop.requested())? {
         return Ok(db);
     }
+    let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
     drop(db);
     let swapped = super::while_no_search_reads(state, || rebuild::swap(&file));
     if let Err(error) = swapped {
@@ -224,7 +225,11 @@ impl Indexer {
             shutdown: state.shutdown_tx.subscribe(),
             stopped: false,
         };
-        let db = store::open(&store::database_file(&state.paths))?;
+        let file = store::database_file(&state.paths);
+        let db = store::open(&file)?;
+        let already_current_schema =
+            store::version(&db).is_ok_and(|version| version == store::SCHEMA_VERSION);
+        let mut renumber_failed = false;
         let db = match rebuilt_if_needed(&state, db, &mut stop) {
             Err(rusqlite::Error::SqliteFailure(error, _))
                 if matches!(
@@ -233,8 +238,16 @@ impl Indexer {
                 ) =>
             {
                 // Nothing to rebuild from: every chat is read again.
-                let file = store::database_file(&state.paths);
                 super::while_no_search_reads(&state, || store::remove(&file));
+                store::open(&file)?
+            }
+            Err(error) if already_current_schema => {
+                // Full disk or transient I/O error during an optional compaction/renumber rebuild:
+                // keep serving and indexing on the healthy existing v3 DB instead of killing the
+                // indexer thread.
+                eprintln!("[chat-search] skipping rebuild on existing index: {error}");
+                rebuild::remove_unfinished(&file);
+                renumber_failed = true;
                 store::open(&file)?
             }
             opened => opened?,
@@ -280,7 +293,7 @@ impl Indexer {
             .collect();
         Ok(Self {
             newest_at: store::newest_message_at(&db)?,
-            renumber_failed: false,
+            renumber_failed,
             words: IndexedWords::default(),
             db,
             sessions,

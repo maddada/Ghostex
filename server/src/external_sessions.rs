@@ -26,8 +26,10 @@ mod opencode;
 mod own_folders;
 pub(crate) use own_folders::{is_scratch_folder, remove_scratch_projects_at_startup};
 mod scan_cache;
-pub(crate) use scan_cache::clear_legacy_state_db_scan_cache;
 use scan_cache::ScanCache;
+pub(crate) use scan_cache::{
+    clear_legacy_state_db_scan_cache, migrate_and_clear_legacy_state_db_scan_cache,
+};
 #[cfg(test)]
 mod tests;
 
@@ -119,8 +121,9 @@ pub(crate) fn discover(
         })
         .collect();
     if conversations.is_empty() {
-        cache.save(true)?;
-        let _ = clear_legacy_state_db_scan_cache(db);
+        if cache.save(true).is_ok() {
+            let _ = clear_legacy_state_db_scan_cache(db);
+        }
         scanned.insert(paths.state_db_file.clone());
         return Ok(());
     }
@@ -236,8 +239,9 @@ pub(crate) fn discover(
         repository.import_external_session(imported.as_object().unwrap())?;
     }
     transaction.commit().map_err(error)?;
-    cache.save(true)?;
-    let _ = clear_legacy_state_db_scan_cache(db);
+    if cache.save(true).is_ok() {
+        let _ = clear_legacy_state_db_scan_cache(db);
+    }
     scanned.insert(paths.state_db_file.clone());
     Ok(())
 }
@@ -394,7 +398,9 @@ fn scan_agent_conversations(
     let mut conversations = HashMap::new();
     let mut visited = HashSet::new();
     scan_roots(agent, roots, &mut cache, &mut conversations, &mut visited)?;
-    cache.save(true)?;
+    // Single-agent import scans must never fail because the cache disk is full, and must not
+    // cross-stat/prune entries belonging to other agents.
+    let _ = cache.save(false);
     Ok(conversations.into_values().flatten().collect())
 }
 
@@ -443,10 +449,16 @@ fn scan_roots(
         }
         let mut files = Vec::new();
         let mut titles = HashMap::new();
-        // Account folders often link these to the default agent folder, so each is checked too.
-        let readable = |name: &str| {
-            Some(root.join(name))
-                .filter(|folder| !crate::accounts::test_server_home::outside_test_copy(folder))
+        // Account folders often symlink `projects`/`sessions` to the default agent folder (e.g.
+        // `cswap --share-history` under `~/.claude-swap-backup/sessions/*`). Canonicalizing each
+        // subfolder and deduplicating via `visited` avoids scanning and caching the same shared
+        // directory once per account while still caching genuinely separate account folders.
+        let mut readable_unique = |name: &str| -> Option<PathBuf> {
+            let folder = fs::canonicalize(root.join(name)).ok()?;
+            if crate::accounts::test_server_home::outside_test_copy(&folder) {
+                return None;
+            }
+            visited.insert((agent, folder.clone())).then_some(folder)
         };
         if agent == "codex" {
             let index = root.join("session_index.jsonl");
@@ -456,13 +468,15 @@ fn scan_roots(
         }
         if agent == "claude" {
             for base in ["projects", "projects2"] {
-                for project in readable(base).iter().flat_map(|base| directories(base)) {
-                    collect_files(&project, 0, &mut files);
+                if let Some(base_dir) = readable_unique(base) {
+                    for project in directories(&base_dir) {
+                        collect_files(&project, 0, &mut files);
+                    }
                 }
             }
         } else {
             for folder in ["sessions", "archived_sessions"] {
-                if let Some(folder) = readable(folder) {
+                if let Some(folder) = readable_unique(folder) {
                     collect_files(&folder, 3, &mut files);
                 }
             }

@@ -9,14 +9,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{params, Connection, ErrorCode, TransactionBehavior};
 
 use crate::agent::Agent;
 
 use super::Record;
 
 const SCAN_CACHE_FILE_NAME: &str = "scan_cache.sqlite3";
-const SCAN_CACHE_SCHEMA_VERSION: i64 = 2;
+const SCAN_CACHE_SCHEMA_VERSION: i64 = 1;
 const SCAN_CACHE_VACUUM_MIN_FREE_PAGES: i64 = 64;
 const SCAN_CACHE_VACUUM_PAGES: i64 = 256;
 
@@ -30,6 +30,35 @@ CREATE TABLE IF NOT EXISTS file_records (
     PRIMARY KEY (agent, path)
 );
 "#;
+
+enum CacheInitError {
+    Recreate,
+    Transient,
+}
+
+fn is_corruption_error(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(e, _)
+            if matches!(e.code, ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+    )
+}
+
+impl From<rusqlite::Error> for CacheInitError {
+    fn from(err: rusqlite::Error) -> Self {
+        if is_corruption_error(&err) {
+            Self::Recreate
+        } else {
+            Self::Transient
+        }
+    }
+}
+
+fn remove_db_files(path: &Path) {
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(PathBuf::from(format!("{}-wal", path.display())));
+    let _ = fs::remove_file(PathBuf::from(format!("{}-shm", path.display())));
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct CachedEntry {
@@ -112,25 +141,32 @@ impl ScanCacheDb {
         Some(Self { conn })
     }
 
+    /// Opens the scan cache, recreating it only on database corruption or schema mismatch.
+    /// Never unlinks the cache on transient lock (`SQLITE_BUSY`) or full-disk (`SQLITE_FULL`) errors.
     fn open_or_recreate(db_path: &Path) -> Option<Connection> {
-        if let Ok(mut conn) = Connection::open(db_path) {
-            if Self::init(&mut conn).is_ok() {
-                return Some(conn);
-            }
+        let should_recreate = match Connection::open(db_path) {
+            Ok(mut conn) => match Self::init(&mut conn) {
+                Ok(()) => return Some(conn),
+                Err(CacheInitError::Recreate) => true,
+                Err(CacheInitError::Transient) => return None,
+            },
+            Err(err) if is_corruption_error(&err) => true,
+            Err(_) => return None,
+        };
+        if !should_recreate {
+            return None;
         }
-        let _ = fs::remove_file(db_path);
-        let _ = fs::remove_file(PathBuf::from(format!("{}-wal", db_path.display())));
-        let _ = fs::remove_file(PathBuf::from(format!("{}-shm", db_path.display())));
+        remove_db_files(db_path);
         let mut conn = Connection::open(db_path).ok()?;
         Self::init(&mut conn).ok()?;
         Some(conn)
     }
 
-    fn init(conn: &mut Connection) -> rusqlite::Result<()> {
+    fn init(conn: &mut Connection) -> Result<(), CacheInitError> {
         conn.busy_timeout(Duration::from_secs(5))?;
         let ver: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if ver != 0 && ver != SCAN_CACHE_SCHEMA_VERSION {
-            return Err(rusqlite::Error::InvalidQuery);
+            return Err(CacheInitError::Recreate);
         }
         // `PRAGMA auto_vacuum = INCREMENTAL` must precede `journal_mode = WAL` on a fresh file.
         if ver == 0 {
@@ -152,6 +188,8 @@ impl ScanCacheDb {
         if tx_ver == 0 {
             tx.execute_batch(SCAN_CACHE_SCHEMA_SQL)?;
             tx.pragma_update(None, "user_version", SCAN_CACHE_SCHEMA_VERSION)?;
+        } else if tx_ver != SCAN_CACHE_SCHEMA_VERSION {
+            return Err(CacheInitError::Recreate);
         }
         tx.commit()?;
         Ok(())
@@ -236,16 +274,22 @@ impl ScanCacheDb {
             }
         }
         if tx.commit().is_ok() {
-            let free_pages: i64 = self
+            let auto_vacuum: i64 = self
                 .conn
-                .pragma_query_value(None, "freelist_count", |row| row.get(0))
+                .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
                 .unwrap_or(0);
-            if free_pages >= SCAN_CACHE_VACUUM_MIN_FREE_PAGES {
-                if let Ok(mut stmt) = self.conn.prepare(&format!(
-                    "PRAGMA incremental_vacuum({SCAN_CACHE_VACUUM_PAGES})"
-                )) {
-                    if let Ok(mut rows) = stmt.query([]) {
-                        while let Ok(Some(_)) = rows.next() {}
+            if auto_vacuum == 2 {
+                let free_pages: i64 = self
+                    .conn
+                    .pragma_query_value(None, "freelist_count", |row| row.get(0))
+                    .unwrap_or(0);
+                if free_pages >= SCAN_CACHE_VACUUM_MIN_FREE_PAGES {
+                    if let Ok(mut stmt) = self.conn.prepare(&format!(
+                        "PRAGMA incremental_vacuum({SCAN_CACHE_VACUUM_PAGES})"
+                    )) {
+                        if let Ok(mut rows) = stmt.query([]) {
+                            while let Ok(Some(_)) = rows.next() {}
+                        }
                     }
                 }
             }
@@ -259,20 +303,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fresh_and_upgraded_scan_cache_use_incremental_vacuum_and_reclaim_deleted_pages() {
+    fn fresh_scan_cache_uses_incremental_vacuum_and_reclaims_deleted_pages() {
         let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join(SCAN_CACHE_FILE_NAME);
-        {
-            let conn = Connection::open(&db_path).unwrap();
-            conn.execute_batch(
-                "PRAGMA journal_mode = WAL;
-                 CREATE TABLE legacy_v1 (id INTEGER PRIMARY KEY);
-                 PRAGMA user_version = 1;",
-            )
-            .unwrap();
-        }
 
-        let mut cache = ScanCacheDb::open(dir.path()).expect("recreate v1 -> v2");
+        let mut cache = ScanCacheDb::open(dir.path()).expect("open fresh v1 scan cache");
         let av: i64 = cache
             .conn
             .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
@@ -326,5 +360,31 @@ mod tests {
             pages_after * 2 < pages_before && free_after == 0,
             "expected incremental_vacuum to reclaim all deleted pages: before={pages_before}, after={pages_after}, free_after={free_after}"
         );
+    }
+
+    #[test]
+    fn existing_v1_scan_cache_is_reused_without_unlinking() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(SCAN_CACHE_FILE_NAME);
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 CREATE TABLE file_records (
+                     agent TEXT NOT NULL,
+                     path TEXT NOT NULL,
+                     size INTEGER NOT NULL,
+                     mtime_ns INTEGER NOT NULL,
+                     payload TEXT NOT NULL,
+                     PRIMARY KEY (agent, path)
+                 );
+                 INSERT INTO file_records VALUES ('claude', '/tmp/a.jsonl', 42, 99, '[]');
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        }
+        let cache = ScanCacheDb::open(dir.path()).expect("reuse existing v1 scan cache");
+        let loaded = cache.load_all();
+        assert_eq!(loaded.get("claude").map(|m| m.len()), Some(1));
     }
 }
