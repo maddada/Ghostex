@@ -94,12 +94,17 @@ pub(crate) struct HeldInboxAnswer {
     id: String,
     /// Each answer's own id, and its item.
     answers: Vec<(String, InboxItemRef)>,
-    /// "Allow: Send the test order".
+    /// What was done, and on the next line what it was done to (`done_words`).
     pub(crate) words: String,
     until: Instant,
     /// The word of a computer's list that says it can bring these back after their wait too:
     /// `restores` for what was only seen, `restoresClosed` for snoozed and dismissed.
     way_back: Option<&'static str>,
+}
+
+/// The two lines of an Undo notice, "Sent: The street" and the item's title.
+pub(crate) fn done_words(what: &str, title: &str) -> String {
+    format!("{what}\n{title}")
 }
 
 /// How many presses the page can go back through.

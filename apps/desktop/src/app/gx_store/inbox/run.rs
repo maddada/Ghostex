@@ -353,12 +353,7 @@ impl GhostexGpuiApp {
         let alone = (floats && undo)
             .then(|| run.taken())
             .flatten()
-            .map(|entry| {
-                format!(
-                    "{label}: {}",
-                    entry.row["title"].as_str().unwrap_or_default()
-                )
-            });
+            .map(|entry| super::done_words(label, entry.row["title"].as_str().unwrap_or_default()));
         let sent = (!answers.is_empty()).then(|| uuid::Uuid::new_v4().to_string());
         self.with_inbox_run(
             |run| {
@@ -393,7 +388,7 @@ impl GhostexGpuiApp {
         let words = (self.inbox_run())
             .and_then(|run| run.undoable().cloned())
             .filter(|done| done.sent.as_ref() == Some(&sent))
-            .map(|done| format!("{}: {}", done.what, done.title));
+            .map(|done| super::done_words(&done.what, &done.title));
         if words.is_some() {
             self.watch_inbox_run_undo(sent.clone(), undo_for(&answers), cx);
         }
