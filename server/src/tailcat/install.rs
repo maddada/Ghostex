@@ -444,11 +444,20 @@ fn build(directory: &Path) -> Step<PathBuf> {
     Ok(built)
 }
 
-/// A copy of `built` in `parent` under a hidden name, ready to be renamed into place.
+/// A copy of `built` in `parent` under a hidden name, flushed and ready to be renamed into place.
 fn stage_beside(built: &Path, parent: &Path) -> Step<PathBuf> {
     fs::create_dir_all(parent).map_err(|error| save_failure(&error))?;
     let staged = parent.join(format!(".tailcat-{}", uuid::Uuid::new_v4()));
-    if let Err(error) = fs::copy(built, &staged) {
+    let copied = (|| -> std::io::Result<()> {
+        let mut src = File::open(built)?;
+        let permissions = src.metadata()?.permissions();
+        let mut dst = File::create(&staged)?;
+        std::io::copy(&mut src, &mut dst)?;
+        dst.sync_all()?;
+        fs::set_permissions(&staged, permissions)?;
+        Ok(())
+    })();
+    if let Err(error) = copied {
         let _ = fs::remove_file(&staged);
         return Err(save_failure(&error));
     }

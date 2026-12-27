@@ -9,6 +9,7 @@
 - **A mistake in a theme file costs only its own line,** not the whole theme, and colours can be written every way Ghostty takes them, names included.
 - **Terminal shaders are gone** (Mac). They were off unless you turned them on.
 - **A few rare picture kinds no longer open in Files:** DDS, EXR, farbfeld, HDR, QOI and TGA.
+- **New pane in Ghostex Flow opens a chat, a terminal or a web page too.** Its menu and an empty pane now offer the same list, and an entry that can't open says why.
 
 ## 14.3.0 - 2026-12-27
 

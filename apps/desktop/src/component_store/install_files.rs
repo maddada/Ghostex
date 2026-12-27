@@ -64,14 +64,12 @@ pub(crate) fn write_install_marker(
         "platform": platform,
         "sha256": sha256,
     });
-    fs::write(
-        path.join(".ghostex-component.json"),
-        format!(
-            "{}\n",
-            serde_json::to_string_pretty(&marker).map_err(|error| error.to_string())?
-        ),
-    )
-    .map_err(|error| format!("Could not write component install marker: {error}"))
+    let encoded = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&marker).map_err(|error| error.to_string())?
+    );
+    write_and_sync(&path.join(".ghostex-component.json"), encoded.as_bytes())
+        .map_err(|error| format!("Could not write component install marker: {error}"))
 }
 
 /// What an install's `.ghostex-component.json` says it holds.
@@ -101,6 +99,14 @@ pub(crate) fn read_install_marker(path: &Path) -> Option<InstallMarker> {
     })
 }
 
+pub(crate) fn marker_is_malformed(path: &Path) -> bool {
+    let marker_path = path.join(".ghostex-component.json");
+    match retry_transient_io(|| fs::read_to_string(&marker_path)) {
+        Ok(data) => serde_json::from_str::<serde_json::Value>(&data).is_err(),
+        Err(_) => false,
+    }
+}
+
 pub(crate) fn installed_marker_matches(
     path: &Path,
     name: &str,
@@ -108,11 +114,19 @@ pub(crate) fn installed_marker_matches(
     platform: &str,
     expected_sha256: Option<&str>,
 ) -> Result<bool, String> {
-    if !path.is_dir() {
-        return Ok(false);
+    match retry_transient_io(|| path.symlink_metadata()) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "Could not inspect component directory {}: {error}",
+                path.display()
+            ));
+        }
     }
     let marker_path = path.join(".ghostex-component.json");
-    let data = match fs::read_to_string(&marker_path) {
+    let data = match retry_transient_io(|| fs::read_to_string(&marker_path)) {
         Ok(data) => data,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => {
@@ -122,12 +136,16 @@ pub(crate) fn installed_marker_matches(
             ));
         }
     };
-    let marker = serde_json::from_str::<serde_json::Value>(&data).map_err(|error| {
-        format!(
-            "Malformed component marker {}: {error}",
-            marker_path.display()
-        )
-    })?;
+    let marker = match serde_json::from_str::<serde_json::Value>(&data) {
+        Ok(marker) => marker,
+        Err(error) => {
+            log::warn!(
+                "Malformed component marker {} (treating component as damaged): {error}",
+                marker_path.display()
+            );
+            return Ok(false);
+        }
+    };
     Ok(
         marker.get("name").and_then(serde_json::Value::as_str) == Some(name)
             && marker.get("version").and_then(serde_json::Value::as_str) == Some(version)
@@ -167,13 +185,15 @@ pub(crate) fn prune_temporary_install_artifacts(version_root: &Path) {
     let Ok(entries) = fs::read_dir(version_root) else {
         return;
     };
+    let own = format!("{}-", std::process::id());
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !name.starts_with(".download-")
-            && !name.starts_with(".install-")
-            && !name.starts_with(".previous-")
-        {
+        let leftover = [".download-", ".install-", ".previous-"]
+            .iter()
+            .filter_map(|prefix| name.strip_prefix(prefix))
+            .any(|stamp| !stamp.starts_with(&own));
+        if !leftover {
             continue;
         }
         let path = entry.path();

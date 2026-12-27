@@ -18,7 +18,14 @@ version="$(node "$root/tooling/code-grammars/component-identity.mjs")"
 tag="code-grammars-$version"
 asset="code-grammars-$version-$platform.tar.xz"
 repo="$(node "$root/tooling/release-gpui/components-repo.mjs")"
-wait_seconds="${GHOSTEX_CODE_GRAMMARS_WAIT_SECONDS:-1800}"
+# CDXC:Release 2026-12-27 WHY:
+# A build-only run passes publish: false and sets GHOSTEX_CODE_GRAMMARS_OPTIONAL=1, so
+# unpublished tags never appear during the run; waiting 1800s per component
+# added 30-90 minutes of pure sleep (run 52119867116). Check once when optional;
+# real releases keep the 1800s wait.
+default_wait=1800
+[ "${GHOSTEX_CODE_GRAMMARS_OPTIONAL:-0}" = 1 ] && default_wait=0
+wait_seconds="${GHOSTEX_CODE_GRAMMARS_WAIT_SECONDS:-$default_wait}"
 deadline=$((SECONDS + wait_seconds))
 while true; do
   if gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$asset.sha256"; then
