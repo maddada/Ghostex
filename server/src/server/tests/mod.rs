@@ -24,6 +24,7 @@ pub(crate) mod helpers;
 mod inbox_after_start;
 mod limit_carry_on;
 mod limit_hold;
+mod live_page_gone;
 mod live_page_linked_rows;
 mod live_page_pings;
 mod moved_chat_asks;

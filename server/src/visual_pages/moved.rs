@@ -133,7 +133,7 @@ pub(crate) fn carry_to_restored_chat(
         if entry.kind != "page" {
             continue;
         }
-        edit_record(state_dir, &entry.id, |record| {
+        let point_at_restored = |record: &mut Value| {
             let mut moved = false;
             for key in ["sessionRef", "replyToSessionRef"] {
                 let chat = record[key]
@@ -145,7 +145,9 @@ pub(crate) fn carry_to_restored_chat(
                 }
             }
             moved
-        });
+        };
+        edit_record(state_dir, &entry.id, point_at_restored);
+        super::gone::edit(state_dir, &entry.id, point_at_restored);
     }
 }
 
