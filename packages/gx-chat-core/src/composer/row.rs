@@ -1,4 +1,4 @@
-//! Which controls the chat box's row shows (Settings > Experience): the terminal
+//! Which controls the chat box's row shows (Settings > Chat Box): the terminal
 //! button, the context ring and the computer's Maximize. Each host sends its own switches (the
 //! desktop and the web build from the computer's settings file, the phone from its own settings),
 //! and the core says what the row leaves out, so both renderers draw the same row.
@@ -24,9 +24,9 @@ pub struct ComposerRowSettings {
     /// `chatComposerMaximize` (the computer's only).
     #[serde(default = "on")]
     pub maximize: bool,
-    /// Whether a Native chat offers Switch to Terminal-based: off while the host's whole
-    /// Experience is on Regular (`experience::offers_switch_to_terminal_based` in
-    /// packages/settings-catalog, the phone's `composerRowSettings`). A host that does not send it
+    /// Whether a Native chat offers Switch to Terminal-based: off while the computer
+    /// hides agents in the terminal (`agents_in_terminal::shown` in packages/settings-catalog, the
+    /// phone's `composerRowSettings`). A host that does not send it
     /// keeps today's offer.
     #[serde(default = "on")]
     pub switch_to_terminal_based: bool,

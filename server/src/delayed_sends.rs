@@ -875,7 +875,7 @@ fn require_target(
         Some("terminal" | "agent")
     ) {
         return Err(DomainStateError::bad_request(
-            "Delayed Send requires a terminal or agent session.",
+            "Delayed Send works only on chats and terminals.",
         ));
     }
     Ok((project_id, session_id))

@@ -56,6 +56,7 @@ mod model_switch;
 mod rewind;
 
 mod approval_level;
+mod elicitation;
 mod launch;
 mod messages;
 mod requests;

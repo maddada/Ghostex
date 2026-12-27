@@ -961,6 +961,21 @@ impl AgentsTab {
         }
     }
 
+    /// The last install or update of `agent_id`'s CLI from its panel failed, or could not start.
+    pub(super) fn cli_job_failed(&self, agent_id: &str) -> bool {
+        self.cli
+            .jobs
+            .get(&(CliSlot::Panel, agent_id.to_string()))
+            .is_some_and(|job| {
+                job.action_error.is_some()
+                    || job
+                        .state
+                        .as_ref()
+                        .and_then(|state| state.job.as_ref())
+                        .is_some_and(|job| job.status == "failed")
+            })
+    }
+
     /// `AgentCliControls` of an expanded row.
     pub(super) fn render_cli_controls(
         &mut self,

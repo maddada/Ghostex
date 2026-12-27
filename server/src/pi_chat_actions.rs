@@ -80,6 +80,32 @@ async fn request(
     }
 }
 
+/// The text in Pi's or OMP's input box, left where it is. `None` for another agent, and when only
+/// the screen can tell.
+pub(crate) async fn input_box_text(
+    target: &SessionChatSendTarget,
+) -> Option<Result<String, String>> {
+    if !is_pi_family(&target.session) {
+        return None;
+    }
+    let read = request(
+        target,
+        "readInputBox",
+        "editor",
+        "editor",
+        json!({ "action": "read" }),
+        Duration::from_secs(5),
+    )
+    .await?;
+    Some(read.map_err(|error| error.to_string()).and_then(|answer| {
+        answer
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "The input box came back without its text.".to_string())
+    }))
+}
+
 /// Terminal to Chat: the text in Pi's input box moves into the chat, read and cleared through
 /// `ctx.ui.getEditorText` / `setEditorText` instead of the Ctrl+G prompt-editor handshake. The text
 /// is saved to Saved Prompts before the box is cleared, and only that same text is cleared.

@@ -1,9 +1,6 @@
-//! The terminal's background rows of Themes' Terminal colours: Terminal background and its custom
+//! The terminal's background rows of Settings > Terminal's Colors: Terminal background and its custom
 //! colour, Background opacity while the window's Transparency is on, and the background image
-//! with its opacity. They were rows of the Terminal page, which this group linked to, until
-//! CDXC:Settings 2026-11-19 in the settings catalog's general/theme.rs. The Terminal page's own
-//! Transparency switch (a second copy of `windowGlass`) went with them: Transparency is this page's
-//! Glass group.
+//! with its opacity.
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     PageAction, SliderBinding, color_field, reset_key, select_field, slider_number_field,
@@ -95,8 +92,8 @@ impl ThemeTab {
                 cx,
             ));
         }
-        // The opacity acts on the window's glass, so it shows only while Transparency (the Glass
-        // group above) is on; the rule is on `TERMINAL_GLASS_PERCENT` in app/helpers/terminal_glass.rs.
+        // The opacity acts on the window's glass, so it shows only while Transparency (Themes)
+        // is on; the rule is on `TERMINAL_GLASS_PERCENT` in app/helpers/terminal_glass.rs.
         let glass = values.string("windowGlass");
         if glass != "opaque" && t.visible(OPACITY_KEY) {
             let description = format!(
