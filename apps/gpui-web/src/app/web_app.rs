@@ -56,7 +56,7 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The hidden sidebar floating over the work area (app/floating_reveal/).
     pub(crate) web_reveal: crate::app::floating_reveal::WebFloatingReveal,
-    pub(crate) session_details_dismissed_at: Option<web_time::Instant>,
+    pub(crate) session_details_dismissed_at: Option<crate::app::window::menu_press::MenuClosed>,
     pub(crate) sidebar_usage_visible: bool,
     pub(crate) gpui_reduce_motion_enabled: bool,
     pub(crate) app_modal_window: Option<WindowHandle<GpuiAppModalHostWindow>>,

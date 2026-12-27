@@ -21,6 +21,7 @@ pub(crate) mod gbot_settings_modal;
 pub(crate) mod gbot_team_modal;
 pub(crate) mod hex_setup_modal;
 pub(crate) mod hey_ghostex_setup_modal;
+pub(crate) mod menu_press;
 pub(crate) mod modal_popover_host;
 pub(crate) mod modal_window_frame;
 pub(crate) mod native_modal_kit;
