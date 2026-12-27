@@ -259,4 +259,5 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0112_cloud_runs",
     "0113_session_identity_index",
     "0114_suggestion_lines",
+    "0115_session_chat_queued_suggestions",
 ];

@@ -310,10 +310,11 @@ pub(super) fn restore(state: &mut ChatState, context: &ChatContext, id: &str) ->
     let dock = super::super::work_cards::dock(state, context);
     let list = |name: &str| dock[name].as_array().cloned().unwrap_or_default();
     let (recent, snoozed) = (list("recent"), list("snoozed"));
+    let queued = crate::extras::suggestion_queue::rows(state);
     let past = Past {
         recent: &recent,
         snoozed: &snoozed,
-        queued: crate::extras::suggestion_queue::rows_of(&dock),
+        queued: &queued,
     };
     // An answer goes back at gxserver first, which can refuse; the item is open again here when the
     // page says so (`reopened`).

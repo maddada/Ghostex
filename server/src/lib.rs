@@ -326,6 +326,7 @@ pub mod session_chat_queue_attachments;
 pub mod session_chat_queue_runtime;
 pub(crate) mod session_chat_queue_stored;
 pub(crate) mod session_chat_queue_stranded;
+pub mod session_chat_queue_suggestions;
 pub mod session_chat_queue_undelivered;
 pub mod session_chat_read;
 pub(crate) mod session_chat_report;

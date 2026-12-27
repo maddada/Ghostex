@@ -690,6 +690,7 @@ const WINDOWS_RUNTIME_OUTPUTS = [
   { literal: '"apps/editor/dist/web"', upload: ['apps/editor/dist/web/'] },
 ];
 
+/** @returns {{ problem?: any, build?: any, runtime?: any }} */
 function windowsRuntimeJobs(document) {
   const build = jobSteps(document, 'build');
   const runtime = jobSteps(document, 'runtime');
@@ -798,9 +799,9 @@ export function windowsNativeRuntimeAssertions() {
           return problem;
         }
         let runtimeWindow = 0;
-        for (const [name, job, phase] of [
-          ['jobs.build', build, 'compile-app'],
-          ['jobs.runtime', runtime, 'compile-runtime'],
+        for (const { name, job, phase } of [
+          { name: 'jobs.build', job: build, phase: 'compile-app' },
+          { name: 'jobs.runtime', job: runtime, phase: 'compile-runtime' },
         ]) {
           const step = job.steps.find((candidate) => runsPhase(candidate, phase));
           if (!step) {

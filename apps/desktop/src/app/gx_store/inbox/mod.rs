@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
 pub(crate) use asked::PageAsk;
-pub(crate) use clear_all::{InboxSweep, can_read_pings, can_sweep, offered};
+pub(crate) use clear_all::{InboxSweep, can_read_pings, can_sweep, offered, queued_in};
 pub(crate) use run::InboxWrite;
 pub(crate) use snooze_all::SnoozeSection;
 
@@ -195,7 +195,7 @@ impl InboxHost {
         for project in list["projects"].as_array_mut().into_iter().flatten() {
             let project_id = project["projectId"].clone();
             let mut unread = 0;
-            for field in ["pings", "finished", "snoozed", "suggestions", "queued"] {
+            for field in ["pings", "finished", "snoozed", "suggestions"] {
                 let Some(rows) = project[field].as_array_mut() else {
                     continue;
                 };
