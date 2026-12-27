@@ -342,7 +342,6 @@ impl GhostexGpuiApp {
         self.read_easy_for_connecting(cx);
     }
 
-    /// Runs `update` on the open Connect a phone window, if it is open.
     /// Request `approval_id` ended here with nothing paired (cancelled on the phone, or it ran out).
     pub(crate) fn connect_device_request_ended(
         &mut self,
@@ -352,6 +351,7 @@ impl GhostexGpuiApp {
         self.update_connect_device_window(cx, |modal, cx| modal.request_ended(approval_id, cx));
     }
 
+    /// Runs `update` on the open Connect a phone window, if it is open.
     fn update_connect_device_window<R>(
         &mut self,
         cx: &mut gpui::Context<Self>,

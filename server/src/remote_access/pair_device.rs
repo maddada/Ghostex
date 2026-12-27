@@ -1182,9 +1182,10 @@ fn check_signed_ask(
 
 /// `/api/cancelPairing`: a pending phone, signing with its device key, takes its request back
 /// (Cancel on the phone): its card goes and nothing pairs, also when the owner's Approve came first
-/// and the phone hasn't picked it up. False when the pairing is being written or done: then the
+/// and the phone hasn't picked it up. False when the pairing is being written or just done: then the
 /// phone asks for its answer and pairs, so both sides say the same. Undoing it instead would take
-/// an older pairing of the same phone with it, which the new one replaced.
+/// an older pairing of the same phone with it, which the new one replaced. A request not known here
+/// (any more) has nothing left to take back, which is true.
 pub fn cancel_pairing(
     pairing_runtime: &RemotePairingRuntime,
     security: &SecurityState,
