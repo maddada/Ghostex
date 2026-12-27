@@ -810,9 +810,14 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         })
     });
     let marked = mark_all_toast.map(|undo| {
+        let detail = match undo.status_ids.as_slice() {
+            [one] => crate::extras::inbox_statuses::title_of(state, one),
+            _ => None,
+        };
         json!({
             "id": undo.id,
             "label": undo.label,
+            "detail": detail.unwrap_or_default(),
             "undoLabel": "Undo",
             "remainingMs": undo.expires_at_ms - now_ms,
             "command": { "type": "undoMarkAllInboxRead", "id": undo.id },
