@@ -787,7 +787,7 @@ impl GhostexGpuiApp {
             cx.notify();
             return;
         }
-        let Some(items) = items else {
+        let Some(mut items) = items else {
             return;
         };
         truncate_panels(menu, panel_index + 1);
@@ -795,6 +795,12 @@ impl GhostexGpuiApp {
         let Some(panel) = menu.panels.get_mut(panel_index) else {
             return;
         };
+        // A menu without letters opens one without them.
+        if panel.items[item_index]["noLetters"] == true {
+            for item in &mut items {
+                item["noLetters"] = Value::Bool(true);
+            }
+        }
         panel.child_item = Some(item_index);
         panel.armed = None;
         let from = match pointer_x {

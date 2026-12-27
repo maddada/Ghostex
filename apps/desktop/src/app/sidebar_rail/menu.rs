@@ -178,6 +178,10 @@ impl GhostexGpuiApp {
                 "disabled": false,
             }));
         }
+        // No letters here (CDXC:ContextMenus 2026-12-27 on `SidebarMenuPanel::letters`).
+        for row in &mut rows {
+            row["noLetters"] = json!(true);
+        }
         Value::Array(rows)
     }
 

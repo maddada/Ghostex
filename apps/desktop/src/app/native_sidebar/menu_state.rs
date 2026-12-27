@@ -462,8 +462,15 @@ impl SidebarMenuPanel {
     /// The letters its common actions are picked with (gx-core menu_letters.rs), read from the
     /// rows as they are now. A panel that narrows as the user types has none, nor has the Agent
     /// Launcher, whose rows are agents.
+    ///
+    /// CDXC:ContextMenus 2026-12-27 DECISION:
+    /// User, pointing at the V beside Voice Call in the rail's ⋯ menu: "remove the v or hotkeys here pls in the 3 dots". That menu, and the menu of a link's row in it, shows no letters and picks nothing by one (`noLetters` on its rows). Every other menu keeps its letters.
     pub(crate) fn letters(&self) -> MenuRowLetters {
-        if self.search.is_some() || self.picker.is_some() || self.is_agent_launcher() {
+        if self.search.is_some()
+            || self.picker.is_some()
+            || self.is_agent_launcher()
+            || self.items.iter().any(|row| row["noLetters"] == true)
+        {
             return MenuRowLetters::default();
         }
         MenuRowLetters::new(&self.items, super::menus::menu_text)

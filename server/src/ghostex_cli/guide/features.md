@@ -5,7 +5,7 @@ Compact companion to `ghostex guide settings` (generated), `ghostex guide hotkey
 - **Turning features on/off**: Many optional features and views live in **Settings > Extensions** and are off by default. Turn them on there or with `ghostex features on <name>` (asks the user to approve) / `ghostex features off <name>` (immediate).
 - **Power User Flags**: Less-common rows live in **Power User Flags** at the bottom of a Settings page and appear only when **Settings > Experience** is **Advanced** (or when changed/searched).
 - **Settings writes**: `ghostex settings set <key> <value>` saves through the running desktop app (or directly via `gxserver` on headless computers).
-- **Menus & hotkeys**: Right-click and `⋯` menus show single-letter mnemonics on the right (`S` Snooze, `D` Dismiss, `A` Approve, `R` Rename, `C` Copy); they never skip confirmations. Hotkeys render side-by-side without `+`.
+- **Menus & hotkeys**: Right-click and `⋯` menus (not the rail's `⋯`) show single-letter mnemonics on the right (`S` Snooze, `D` Dismiss, `A` Approve, `R` Rename, `C` Copy); they never skip confirmations. Hotkeys render side-by-side without `+`.
 
 ---
 
