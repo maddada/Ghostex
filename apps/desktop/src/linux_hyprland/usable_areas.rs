@@ -91,7 +91,10 @@ pub(crate) fn take_active_window_to(native: u32, frame: Bounds<Pixels>) {
             .into_iter()
             .max_by(|a, b| shown(bounds(a)).total_cmp(&shown(bounds(b))))?;
         let window = ask_hyprland("j/activewindow")?;
-        if window["pid"].as_u64() != Some(std::process::id().into()) {
+        // Asked after Hyprland was: once the window closes, the active one is the main window.
+        if window["pid"].as_u64() != Some(std::process::id().into())
+            || active_window() != Some(native)
+        {
             return None;
         }
         let known = ask_hyprland("j/monitors")?;
@@ -218,6 +221,15 @@ pub(crate) fn window_frame(native: u32) -> Option<Bounds<Pixels>> {
         point(px(at.dst_x.into()), px(at.dst_y.into())),
         size(px(geometry.width.into()), px(geometry.height.into())),
     ))
+}
+
+/// The window the window manager says is active.
+fn active_window() -> Option<u32> {
+    let (connection, screen) = x11rb::connect(None).ok()?;
+    let root = connection.setup().roots.get(screen)?.root;
+    numbers(&connection, root, "_NET_ACTIVE_WINDOW")?
+        .first()
+        .copied()
 }
 
 /// Whether the X server shows the window.

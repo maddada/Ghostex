@@ -304,7 +304,13 @@ mod os {
         if screens.is_empty() {
             screens.push(last);
         }
-        let unit = screens[0].unit;
+        // The scale follows the screen the app is on, so it may be another one than back then.
+        let unit = crate::linux_x11_scale::detected_scale()
+            .and_then(|scale| scale.fixed.or(scale.automatic))
+            .unwrap_or(screens[0].unit);
+        for screen in &mut screens {
+            screen.unit = unit;
+        }
         Desktop {
             screens,
             main_put_away: false,
