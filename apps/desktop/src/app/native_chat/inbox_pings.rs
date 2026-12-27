@@ -118,7 +118,12 @@ impl NativeChatView {
                         cx,
                     ));
                 }
-                let buttons = header_buttons(buttons, "work-dock-pings".into(), p);
+                let buttons = header_buttons(
+                    buttons,
+                    "work-dock-pings".into(),
+                    self.header_menu_open("work-dock-pings"),
+                    p,
+                );
                 super::work_cards::dock_header_end(buttons, turn, p)
             })
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -272,8 +277,10 @@ fn dock_header_menu_button(
     cx: &mut Context<NativeChatView>,
 ) -> AnyElement {
     let s = p.scale;
+    let id: gpui::SharedString = id.into();
+    let name = id.to_string();
     div()
-        .id(id.into())
+        .id(id)
         .role(gpui::Role::Button)
         .aria_label(label)
         .flex_shrink_0()
@@ -304,6 +311,12 @@ fn dock_header_menu_button(
                         cx,
                     );
                 }
+                // The header keeps its buttons while this menu is open.
+                this.board.dock_menu_row = this
+                    .option_menu
+                    .as_ref()
+                    .map(|menu| (name.clone(), menu.entity_id()));
+                cx.notify();
             }),
         )
         .into_any_element()

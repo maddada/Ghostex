@@ -670,7 +670,8 @@ impl InboxPage {
         if event.is_held {
             return false;
         }
-        let on_page = self.focus.is_focused(window);
+        let on_page = self.focus.is_focused(window)
+            || (self.row_focus.borrow().values()).any(|row| row.is_focused(window));
         if bound("catchUpUndo", keys) && run.undoable().is_some() {
             self.undo_run(cx);
             return true;

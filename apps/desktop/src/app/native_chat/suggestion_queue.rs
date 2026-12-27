@@ -165,6 +165,7 @@ impl NativeChatView {
                 super::row_rest::header_buttons(
                     vec![send_now.into_any_element()],
                     "work-dock-queued".into(),
+                    false,
                     p,
                 ),
                 turn,
@@ -254,6 +255,7 @@ impl NativeChatView {
                         .into_any_element(),
                 ],
                 format!("dock-queued:{id}").into(),
+                false,
                 p,
             ))
             .into_any_element()

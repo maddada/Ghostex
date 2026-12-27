@@ -329,7 +329,12 @@ impl NativeChatView {
                         cx,
                     );
                     let buttons = catch_up.into_iter().chain(snooze).chain([button]).collect();
-                    super::row_rest::header_buttons(buttons, kind.element.into(), p)
+                    super::row_rest::header_buttons(
+                        buttons,
+                        kind.element.into(),
+                        self.header_menu_open(kind.element),
+                        p,
+                    )
                 } else {
                     Vec::new()
                 },

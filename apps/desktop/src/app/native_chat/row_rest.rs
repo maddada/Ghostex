@@ -35,14 +35,15 @@ pub(crate) fn pointer_can_hover() -> bool {
     true
 }
 
-/// A header's `buttons`, seen while the pointer is on the header (`group`). Their room stays, so its
-/// name never moves.
+/// A header's `buttons`, seen while the pointer is on the header (`group`) or one of their menus is
+/// open (`pinned`). Their room stays, so its name never moves.
 pub(super) fn header_buttons(
     buttons: Vec<AnyElement>,
     group: SharedString,
+    pinned: bool,
     p: &ChatAppearance,
 ) -> Vec<AnyElement> {
-    if buttons.is_empty() || !pointer_can_hover() {
+    if pinned || buttons.is_empty() || !pointer_can_hover() {
         return buttons;
     }
     vec![
@@ -62,6 +63,12 @@ impl NativeChatView {
     /// Whether the row named `name` shows its buttons: the pointer is on it.
     pub(super) fn row_pointed_at(&self, name: &str) -> bool {
         self.board.done_hovered.as_deref() == Some(name)
+    }
+
+    /// Whether a menu of the header `element` is open: its buttons' ids start with its own.
+    pub(super) fn header_menu_open(&self, element: &str) -> bool {
+        (self.board.dock_menu_row.as_ref())
+            .is_some_and(|(name, _)| name.starts_with(element) && self.dock_row_menu_open(name))
     }
 
     /// An `on_hover` for the row named `name`, which [`Self::row_pointed_at`] answers by.

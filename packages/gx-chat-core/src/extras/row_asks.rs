@@ -34,7 +34,7 @@ pub fn asks(row: &Value) -> Option<Asks> {
     if kind == "approval" || row["waitKind"] == "approval" {
         return Some(Asks::Allow);
     }
-    if kind == "secret" {
+    if kind == "secret" || row["waitKind"] == "secret" {
         return Some(Asks::Secret);
     }
     let answers = (row["answers"].as_array())
@@ -44,8 +44,8 @@ pub fn asks(row: &Value) -> Option<Asks> {
         [only] if only["label"] == "Done" => Some(Asks::ToDo),
         [_, _, ..] => Some(Asks::Choices(answers.len())),
         [_] => Some(Asks::Answer),
-        // Work that stands still or waits has nothing to answer here.
-        [] if matches!(kind, "blocked" | "wait") => None,
+        // A thread that waits, a blocked item and a page taken back have nothing to answer here.
+        [] if matches!(kind, "threadWait" | "blocked" | "item" | "withdrawnPage") => None,
         [] => Some(Asks::Answer),
     }
 }
