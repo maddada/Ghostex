@@ -20,6 +20,9 @@ use ghostex_settings_catalog::swipe_keys::{self, HeldKeys};
 
 /// A wheel's notches move on by one each, this far apart at least. A pause this long ends a spin.
 const STEP_APART: Duration = Duration::from_millis(160);
+/// The parts of one notch add up over pauses shorter than this: a wheel with fine steps can be
+/// turned slowly.
+const PARTS_APART: Duration = Duration::from_millis(500);
 /// A spin without a pause goes no further than this.
 const MOST_STEPS: u8 = 3;
 /// A wheel that scrolls smoothly has moved a notch after so many points, the first one sooner.
@@ -201,10 +204,18 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> bool {
         let now = Instant::now();
-        if passed(self.swipe_keys.spun_at.replace(now), now) {
+        let before = self.swipe_keys.spun_at.replace(now);
+        if passed(before, now) {
+            let owner = self.swipe_owner(event, true, window, cx);
+            let last = &self.swipe_keys.spin;
+            let notch_goes_on = last.owner == owner
+                && last.steps == 0
+                && before.is_some_and(|before| now.duration_since(before) < PARTS_APART);
             self.swipe_keys.spin = Spin {
-                owner: self.swipe_owner(event, true, window, cx),
-                ..Spin::default()
+                owner,
+                way: last.way,
+                turned: if notch_goes_on { last.turned } else { 0.0 },
+                steps: 0,
             };
         }
         let owner = self.swipe_keys.spin.owner;
