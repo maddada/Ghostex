@@ -268,6 +268,12 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether [`Self::render_native_sidebar_phone_notice`] has a card to show.
+    pub(super) fn phone_notice_due(&self, cx: &mut gpui::Context<Self>) -> bool {
+        self.current_phone_card(cx)
+            .is_some_and(|card| card != PhoneCard::Connect)
+    }
+
     /// The slim Connect a Phone entry, while no phone is paired: after the star card.
     pub(crate) fn render_native_sidebar_connect_phone_entry(
         &self,

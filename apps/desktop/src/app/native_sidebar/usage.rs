@@ -504,7 +504,7 @@ impl GhostexGpuiApp {
             // CDXC:Sidebar 2026-12-27 DECISION: User, picking "One hint at a time": the sidebar shows
             // one card, never three. The most important one that applies shows, and the slim
             // feedback row takes the spot only when no other card wants it. The import card of an
-            // empty list (import_card.rs) goes before all of these.
+            // empty list (import_card.rs) waits for the first two and goes before the rest.
             // The one card above the meters: the update's notice about agents in the terminal
             // (agents_in_terminal_card.rs), a phone's update or away card, else the star request (github_star.rs), else the slim Connect a Phone
             // entry (phone_card.rs), else Report a bug or send feedback, until its × hides it

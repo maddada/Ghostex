@@ -12,7 +12,7 @@ use std::sync::Mutex;
 /// Whether the notice waits, read once per app run.
 static PENDING: Mutex<Option<bool>> = Mutex::new(None);
 
-fn pending() -> bool {
+pub(super) fn pending() -> bool {
     *PENDING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
