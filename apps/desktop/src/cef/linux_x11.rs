@@ -597,10 +597,8 @@ fn create_embed_host_window(parent: X11Window, bounds: &cef::Rect) -> X11Window 
         screen.root_visual,
         &values,
     );
-    // Mapped immediately to match the macOS adapter, where the CEF child
-    // NSView starts visible; the shared shell hides collapsed surfaces
-    // through set_native_view_visible.
-    let _ = connection.map_window(host);
+    // CDXC:CefRuntime 2026-12-28 WHY:
+    // Not mapped here: whoever makes a browser says right after whether its view shows (`set_native_view_visible`). It used to be mapped at once, and on a busy computer Chromium filled it with GTK's light window colour for up to seconds before the shell got to hide it, a white box over a window that had not drawn itself yet.
     // CEF creates its browser window on a separate X connection with this
     // host as the parent. A flush only hands the requests to the socket, so
     // the server can still process CEF's CreateWindow first and fail it with
@@ -920,6 +918,13 @@ pub(super) fn browser_native_close_finished(native_view: *mut c_void) {
     };
     pointer_focus::forget(cef_window);
     forget_corner_shape(cef_window);
+    if let Some(views) = PAINT_HELD
+        .lock()
+        .expect("CEF paint-hold mutex should not be poisoned")
+        .as_mut()
+    {
+        views.remove(&cef_window);
+    }
     let host = EMBED_HOST_BY_CEF_WINDOW
         .lock()
         .expect("CEF embed-host registry mutex should not be poisoned")
@@ -1195,11 +1200,44 @@ pub(super) fn set_native_view_motion_hidden(
     set_native_view_visible(native_view, !hidden);
 }
 
-/// A child X window cannot be made see-through, and an unmapped one is one Chromium may stop
-/// drawing, so a page is never held out of sight until it paints here (CDXC:CefRuntime 2026-12-03
-/// in cef/shell/page_first_paint.rs).
-pub(super) fn set_native_view_paint_held(_native_view: *mut c_void, _held: bool) -> bool {
-    false
+/// The CEF windows held out of sight until their page paints, each with whether it is to be shown
+/// (`set_native_view_visible`) once it did.
+static PAINT_HELD: Mutex<Option<HashMap<X11Window, bool>>> = Mutex::new(None);
+
+/// Keeps a page's embed host unmapped until the page painted its first frame.
+///
+/// CDXC:CefRuntime 2026-12-28 WHY:
+/// A child X window cannot be made see-through as on macOS and Windows, so a Live page went on screen as soon as its HTML was in, and Chromium filled it with GTK's light window colour until the first frame: a white flash in the dark theme. An unmapped host hides that, and Chromium does not notice it and draws on (CDXC:CefRuntime 2026-12-26 on `set_native_view_asleep`).
+pub(super) fn set_native_view_paint_held(native_view: *mut c_void, held: bool) -> bool {
+    let Some(window) = x11_window(native_view) else {
+        return false;
+    };
+    let shows = {
+        let mut views = PAINT_HELD
+            .lock()
+            .expect("CEF paint-hold mutex should not be poisoned");
+        let views = views.get_or_insert_with(HashMap::new);
+        if held {
+            views.insert(window, false);
+            return true;
+        }
+        views.remove(&window)
+    };
+    if shows == Some(true) {
+        set_native_view_visible(native_view, true);
+    }
+    true
+}
+
+/// Notes what a held view is to be once its page painted; returns whether it is held.
+fn note_held_view(window: X11Window, visible: bool) -> bool {
+    PAINT_HELD
+        .lock()
+        .expect("CEF paint-hold mutex should not be poisoned")
+        .as_mut()
+        .and_then(|views| views.get_mut(&window))
+        .map(|shows| *shows = visible)
+        .is_some()
 }
 
 pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
@@ -1211,6 +1249,7 @@ pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
     // keyboard focus; the shared shell's blur() handles focus release.
     // With an embed host the host is the mapped/unmapped unit so the CEF
     // window's own mapped state (owned by CefWindowX11) stays untouched.
+    let visible = !note_held_view(window, visible) && visible;
     let (connection, _) = x11_connection();
     let target = embed_host_for_cef_window(window).unwrap_or(window);
     if visible {

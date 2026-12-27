@@ -72,6 +72,7 @@ pub(crate) fn working_since_ms(session: &Value) -> Option<i64> {
 }
 
 fn refresh(state: &AppState, reported: &mut HashMap<String, String>) {
+    let _off = crate::server::mark_off_worker();
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return;
     };
@@ -124,12 +125,15 @@ fn refresh(state: &AppState, reported: &mut HashMap<String, String>) {
         if ended_at < working_since || reported.get(&key) == Some(&turn_id) {
             continue;
         }
-        reported.insert(key, turn_id);
         let mut params = Map::new();
         params.insert("projectId".to_string(), json!(project_id));
         params.insert("sessionId".to_string(), json!(session_id));
         params.insert("agentName".to_string(), json!("zcode"));
         params.insert("eventName".to_string(), json!("StopFailure"));
+        params.insert(
+            "statusUpdatedAt".to_string(),
+            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        );
         let Ok(output) = dispatch_agent_endpoint_with_presence(
             &repository,
             &db,
@@ -141,6 +145,7 @@ fn refresh(state: &AppState, reported: &mut HashMap<String, String>) {
         ) else {
             continue;
         };
+        reported.insert(key, turn_id);
         if let Some((project_id, session_id)) = output.presentation_session {
             let _ = crate::server::schedule_presentation_session_delta(
                 state,

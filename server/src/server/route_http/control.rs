@@ -338,6 +338,7 @@ pub(super) async fn route_control_http(
         | "/api/pairDevice"
         | "/api/pairOverSsh"
         | "/api/pairingStatus"
+        | "/api/cancelPairing"
         | "/api/renewDeviceToken"
         | "/api/pairComputer"
         | "/api/computerPairingStatus"

@@ -102,6 +102,7 @@ pub fn settle(state: &mut ChatState, context: &ChatContext) {
             state: "failed".to_string(),
             error_message: Some(WORDS.to_string()),
             wait_reason: None,
+            slow_start: None,
         });
         state.messages.new_composition_identity();
     }

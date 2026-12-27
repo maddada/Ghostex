@@ -125,6 +125,7 @@ pub(crate) fn runs_opencode(agent_id: &str) -> bool {
 }
 
 fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
+    let _off = crate::server::mark_off_worker();
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return;
     };
@@ -185,8 +186,8 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
                     fresh.active && !fresh.waiting_on_user
                 })
             };
-            if still_running {
-                report(
+            if still_running
+                && !report(
                     state,
                     &db,
                     &repository,
@@ -194,7 +195,9 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
                     &session_id,
                     &conversation,
                     "SessionBusy",
-                );
+                )
+            {
+                seen.insert(key.clone(), Seen::Running);
             }
             continue;
         };
@@ -230,8 +233,8 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
             // Not sent, so the next passes count again.
             seen.remove(&key);
         }
-        if still_done {
-            report(
+        if still_done
+            && !report(
                 state,
                 &db,
                 &repository,
@@ -239,7 +242,16 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
                 &session_id,
                 &conversation,
                 "Stop",
-            );
+            )
+        {
+            match ended {
+                Some(ended) => {
+                    seen.insert(key.clone(), Seen::Ended(ended));
+                }
+                None => {
+                    seen.remove(&key);
+                }
+            }
         }
     }
     seen.retain(|key, _| watched.contains(key));
@@ -254,13 +266,17 @@ fn report(
     session_id: &str,
     conversation: &str,
     event: &str,
-) {
+) -> bool {
     let mut params = Map::new();
     params.insert("projectId".to_string(), json!(project_id));
     params.insert("sessionId".to_string(), json!(session_id));
     params.insert("agentName".to_string(), json!("opencode"));
     params.insert("agentSessionId".to_string(), json!(conversation));
     params.insert("eventName".to_string(), json!(event));
+    params.insert(
+        "statusUpdatedAt".to_string(),
+        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+    );
     let Ok(output) = dispatch_agent_endpoint_with_presence(
         repository,
         db,
@@ -270,7 +286,7 @@ fn report(
         None,
         Some(&state.client_presence),
     ) else {
-        return;
+        return false;
     };
     if let Some((project_id, session_id)) = output.presentation_session {
         let _ = crate::server::schedule_presentation_session_delta(
@@ -281,6 +297,7 @@ fn report(
             &session_id,
         );
     }
+    true
 }
 
 #[cfg(test)]

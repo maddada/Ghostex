@@ -1,5 +1,5 @@
 //! Computer Use's one line about its macOS permissions: whether macOS lets the installed tools see
-//! the screen, click and type, and the button to Settings > macOS Permissions, where that is
+//! the screen, click and type, and the button to Settings > System > Permissions, where that is
 //! allowed (CDXC:MacPermissions 2026-12-24 in packages/gx-protocol/src/mac_permissions.rs).
 
 use super::super::super::fields::settings_list_item;
@@ -74,7 +74,7 @@ impl IntegrationsTab {
             p,
             None,
             None,
-            ghostex_i18n::tr("macOS permissions"),
+            ghostex_i18n::tr("Permissions"),
             Some(ghostex_i18n::tr(&detail).to_string().into_any_element()),
             Some(end.into_any_element()),
         );
@@ -112,14 +112,14 @@ fn line(list: &MacPermissions) -> Option<(MacPermissionRow, String)> {
     if let Some(first) = restart.first() {
         return Some((
             **first,
-            format!("Allowed. Restart {} to use it.", names(&restart)),
+            format!("macOS allows it. Restart {} to use it.", names(&restart)),
         ));
     }
     let unknown = named(|row| row.state == MacPermissionState::Unknown);
     let shown = unknown.first().or(tools.first())?;
     Some((
         **shown,
-        "Lets agents see, click and type in apps.".to_string(),
+        "macOS lets agents see, click and type in apps.".to_string(),
     ))
 }
 

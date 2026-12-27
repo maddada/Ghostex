@@ -131,7 +131,7 @@ pub use machine_tab_layout::{
     machine_tab_layout, machine_tab_reveal_offset, machine_tabs_out_of_view, MachineTabLayout,
 };
 pub use merged_order::MergedProjectRow;
-pub use model::{SidebarUpdateWork, SidebarViewModel};
+pub use model::{RetiredSidebarCache, SidebarUpdateWork, SidebarViewModel};
 pub use narrow_column::{
     column_entries, column_last_chat_at_home, column_space_at_home, column_status_of_home,
     inputs_in_space, ColumnEntry,
