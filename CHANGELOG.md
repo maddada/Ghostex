@@ -170,6 +170,7 @@
 - **One clipboard for both computers.** When you open a remote screen, what you copied is there, and every new copy follows, both ways, between Mac, Windows and Linux: text with its formatting, and pictures. What a password manager copied stays where it is. Turn off **Share the clipboard** in Settings > Devices > Remote screen on either computer if you don't want it.
 - **Letters such as é and € arrive in a remote screen of Hyprland.** They were lost before.
 - **Settings > Devices looks like the rest of Settings.** One card per group, one line per setting, and each explanation behind its info icon. **Remote screen** starts with its main switch, then has what counts when this screen is shared apart from what counts when you control another computer.
+- **Sign in again works for threads on your other computers.**
 
 ## 14.2.0 - 2026-12-25
 
