@@ -424,7 +424,11 @@ impl IslandsStage {
                     let under = self.place.caption > 0.0 && rect.y < HEADER_H;
                     let under = if under { rect.right() - caption } else { 0.0 };
                     let room = (rect.w - past - under.max(0.0)).max(0.0);
-                    let bar = bar.left(px(slid + past)).w(px(room));
+                    // Nothing of a bar shows past its end, under the window's buttons.
+                    let bar = bar
+                        .left(px(slid + past))
+                        .w(px(room))
+                        .when(under > 0.0, |bar| bar.overflow_hidden());
                     body.child(self.bar(bar, room, tile, window, cx))
                 } else {
                     let w = content.w * scale;
