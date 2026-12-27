@@ -27,6 +27,8 @@
 //! with the switch off), `remote-screen-mic-install` / `remote-screen-mic-ready`
 //! / `remote-screen-mic-update` / `remote-screen-mic-reinstall` / `remote-screen-mic-linux` /
 //! `remote-screen-mic-windows` (each virtual microphone driver state in one command),
+//! `remote-screen-part-waiting` / `-downloading` / `-installing` / `-failed` (the part that shares
+//! the screen, still to come),
 //! and `remote-screen-machine` (the connected machine's dialog with Open screen),
 //! `remote-screen-mac` / `remote-screen-mac-control` (a Mac where GhostexScreen has neither
 //! permission / only Screen Recording) and `remote-screen-machine-permission` (the dialog of a Mac
@@ -221,10 +223,17 @@ fn fixture_for(state: &str) -> RemoteFixture {
         _ if platform == "macos" => json!({ "screenRecording": true, "accessibility": true }),
         _ => Value::Null,
     };
+    let part = state.strip_prefix("remote-screen-part-");
+    let helper_download = part.map(|phase| match phase {
+        "downloading" => json!({ "phase": phase, "percent": 42, "sizeBytes": 4_504_860 }),
+        "failed" => json!({ "phase": phase, "reason": "offline" }),
+        _ => json!({ "phase": phase }),
+    });
     RemoteFixture {
         screen: json!({
             "enabled": state != "remote-screen-off",
-            "helperInstalled": true,
+            "helperInstalled": part.is_none(),
+            "helperDownload": helper_download,
             "running": state == "remote-screen",
             "locked": false,
             "viewerDeviceId": "dev-1",
