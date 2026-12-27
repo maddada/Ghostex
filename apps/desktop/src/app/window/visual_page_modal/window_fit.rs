@@ -113,8 +113,7 @@ impl GpuiVisualPageModalWindow {
         if self.hidden {
             return None;
         }
-        let now = desktop::frame(window);
-        let main = desktop::main_frame(cx);
+        let (now, main) = (desktop.page, desktop.main);
         let was_maximized = cfg!(target_os = "linux") && window.is_maximized();
         let fills = self.window_fit.fills_screen
             || was_maximized

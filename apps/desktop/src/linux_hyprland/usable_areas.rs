@@ -73,6 +73,63 @@ impl Panels {
     }
 }
 
+/// Gives the active window, when it is one of ours, to the monitor `frame` is on, before it is asked
+/// to take that frame.
+///
+/// CDXC:PlatformSupport 2026-12-27 WHY:
+/// Hyprland divides the size an X11 window asks for by the scale of the monitor it counts the window on, and a window that moves itself to another monitor stays counted on the first one (0.57.2). So a window told to fill a monitor with a scale of 1.5 came out half as large again as the monitor, its right edge out of sight. Only Hyprland's own move to a workspace of that monitor changes the count.
+pub(crate) fn take_active_window_to(frame: Bounds<Pixels>) {
+    let moved = || {
+        let shown = |whole: Bounds<Pixels>| {
+            let shown = whole.intersect(&frame).size;
+            f32::from(shown.width).max(0.0) * f32::from(shown.height).max(0.0)
+        };
+        let to = monitors()
+            .into_iter()
+            .max_by(|a, b| shown(bounds(a)).total_cmp(&shown(bounds(b))))?;
+        let window = ask_hyprland("j/activewindow")?;
+        if window["pid"].as_u64() != Some(std::process::id().into()) {
+            return None;
+        }
+        let known = ask_hyprland("j/monitors")?;
+        let known = known.as_array()?;
+        let to = known
+            .iter()
+            .find(|known| known["name"] == to.name.as_str())?;
+        let from = known
+            .iter()
+            .find(|known| known["id"] == window["monitor"])?;
+        if to["scale"] == from["scale"] {
+            return None;
+        }
+        let address = window["address"].as_str()?;
+        // Shown on the monitor's workspace but not counted there, it has to leave it first.
+        if window["workspace"]["id"] == to["activeWorkspace"]["id"] {
+            move_to_workspace(address, from["activeWorkspace"]["id"].as_i64()?);
+        }
+        move_to_workspace(address, to["activeWorkspace"]["id"].as_i64()?);
+        Some(())
+    };
+    moved();
+}
+
+/// Moves the window there and keeps it the active one. Hyprland takes the mouse along, so it is put
+/// back in the same request (0.56 and later).
+fn move_to_workspace(address: &str, workspace: i64) {
+    let Some(directory) = super::instance_directory() else {
+        return;
+    };
+    let lua = format!(
+        r#"eval local at = hl.get_cursor_pos(); hl.dispatch(hl.dsp.window.move({{ workspace = "{workspace}", follow = true, window = "address:{address}" }})); hl.dispatch(hl.dsp.cursor.move({{ x = at.x, y = at.y }}))"#
+    );
+    if !super::send_request(&directory, &lua).is_ok_and(|answer| answer.trim() == "ok") {
+        let _ = super::send_request(
+            &directory,
+            &format!("dispatch movetoworkspace {workspace},address:{address}"),
+        );
+    }
+}
+
 fn ask_hyprland(request: &str) -> Option<serde_json::Value> {
     let answer = super::send_request(&super::instance_directory()?, request).ok()?;
     serde_json::from_str(answer.trim()).ok()
@@ -143,6 +200,19 @@ fn work_areas() -> Option<Vec<Bounds<Pixels>>> {
         .or_else(|| around_all.chunks(4).next())
         .and_then(read)?;
     Some(vec![shown])
+}
+
+/// The window's frame on the X screen.
+pub(crate) fn window_frame(native: u32) -> Option<Bounds<Pixels>> {
+    let (connection, screen) = x11rb::connect(None).ok()?;
+    let root = connection.setup().roots.get(screen)?.root;
+    let size_of = connection.get_geometry(native).ok()?;
+    let place_of = connection.translate_coordinates(native, root, 0, 0).ok()?;
+    let (geometry, at) = (size_of.reply().ok()?, place_of.reply().ok()?);
+    Some(Bounds::new(
+        point(px(at.dst_x.into()), px(at.dst_y.into())),
+        size(px(geometry.width.into()), px(geometry.height.into())),
+    ))
 }
 
 /// Whether the window is minimised: by the window manager, or to Omarchy's dock, which keeps it on

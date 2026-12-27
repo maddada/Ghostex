@@ -21,6 +21,10 @@ pub(super) struct Desktop {
     pub(super) screens: Vec<Screen>,
     /// The main window is minimised.
     pub(super) main_put_away: bool,
+    /// The main window's frame, whether or not it shows; `None` once it is closed.
+    pub(super) main: Option<Bounds<Pixels>>,
+    /// The page window's.
+    pub(super) page: Bounds<Pixels>,
 }
 
 fn native(window: &Window) -> Option<usize> {
@@ -50,7 +54,8 @@ mod os {
         super::super::frame::shared_frame(window)
     }
 
-    pub(in super::super) fn look(_: &Window, cx: &mut App) -> Task<Desktop> {
+    pub(in super::super) fn look(window: &Window, cx: &mut App) -> Task<Desktop> {
+        let (main, page) = (main_frame(cx), super::frame(window));
         let screens = cx
             .displays()
             .into_iter()
@@ -65,6 +70,8 @@ mod os {
         Task::ready(Desktop {
             screens,
             main_put_away,
+            main,
+            page,
         })
     }
 
@@ -162,7 +169,8 @@ mod os {
         1
     }
 
-    pub(in super::super) fn look(_: &Window, cx: &mut App) -> Task<Desktop> {
+    pub(in super::super) fn look(window: &Window, cx: &mut App) -> Task<Desktop> {
+        let (main, page) = (main_frame(cx), super::frame(window));
         let mut screens: Vec<Screen> = Vec::new();
         unsafe {
             EnumDisplayMonitors(
@@ -178,6 +186,8 @@ mod os {
         Task::ready(Desktop {
             screens,
             main_put_away,
+            main,
+            page,
         })
     }
 
@@ -208,8 +218,6 @@ mod os {
     /// Hyprland, and any window manager after a restore, takes a moment to let go of the maximized
     /// size; a frame asked for before that is dropped.
     const RESTORING: std::time::Duration = std::time::Duration::from_millis(150);
-    /// Hyprland takes the window to its new screen at once.
-    const ARRIVING: std::time::Duration = std::time::Duration::from_millis(40);
 
     pub(in super::super) fn frame(window: &Window, _: bool) -> Bounds<Pixels> {
         let scale = window.scale_factor();
@@ -224,7 +232,10 @@ mod os {
             let native = main.update(cx, |_, window, _| native(window)).ok()??;
             Some((main.window_id().as_u64(), native))
         });
-        // The X server and Hyprland answer over sockets, which the main thread never waits for.
+        let page = (native(window), frame(window, false));
+        // The X server and Hyprland answer over sockets, which the main thread never waits for. The
+        // frames are the X server's too: right after a new Display scale, a window's own numbers can
+        // still be in the old one.
         cx.background_spawn(async move {
             Desktop {
                 screens: usable_areas::screens()
@@ -233,6 +244,11 @@ mod os {
                     .collect(),
                 main_put_away: main
                     .is_some_and(|(id, native)| usable_areas::window_put_away(id, native as u32)),
+                main: main.and_then(|(_, native)| usable_areas::window_frame(native as u32)),
+                page: page
+                    .0
+                    .and_then(|native| usable_areas::window_frame(native as u32))
+                    .unwrap_or(page.1),
             }
         })
     }
@@ -246,16 +262,15 @@ mod os {
             let _ = cx.update(|window, _| window.zoom_window());
             cx.background_executor().timer(RESTORING).await;
         }
-        let set_frame = |window: &mut Window, _: &mut App| {
+        if crate::linux_hyprland::running_on_hyprland() {
+            cx.background_spawn(async move { usable_areas::take_active_window_to(frame) })
+                .await;
+        }
+        let _ = cx.update(|window, cx| {
+            // A new Display scale may not have reached the window yet.
+            window.bounds_changed(cx);
             let scale = window.scale_factor();
             window.set_x11_frame(frame.map(|side| side / scale));
-        };
-        let _ = cx.update(set_frame);
-        // Hyprland reads the size in the scaling of the screen the window comes from. Asked again
-        // once it is there, it reads it in the new screen's; on the same screen nothing changes.
-        if crate::linux_hyprland::running_on_hyprland() {
-            cx.background_executor().timer(ARRIVING).await;
-            let _ = cx.update(set_frame);
-        }
+        });
     }
 }
