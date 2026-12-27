@@ -38,8 +38,12 @@ mod code_runtimes;
 mod comeback;
 // Never in a published app: the freeze detector's feature is what sets a local start's build apart
 // from a release's (freeze_detector/heartbeat.rs).
-#[cfg(all(unix, any(debug_assertions, feature = "freeze-detector")))]
+#[cfg(not(ghostex_web))]
 pub(crate) mod control;
+#[cfg(unix)]
+mod control_sample;
+#[cfg(not(ghostex_web))]
+mod control_scroll;
 mod doorstep;
 mod driver;
 mod element;
