@@ -48,7 +48,7 @@ use crate::shared_settings;
 pub(crate) use crate::app::helpers::{
     CustomizeWorkareaHeaderButtons, HEADER_ICON_BOX, HeaderMoreRow, HeaderSlot,
     PinWorkareaHeaderSlot, RunWorkareaHeaderSlot, header_icon, header_icon_button,
-    header_more_customize_row, header_more_row,
+    header_more_customize_row, header_more_customize_width, header_more_row, header_more_row_width,
 };
 
 /// Whether `slot` is pinned in `settings` (the shared settings object).
@@ -387,6 +387,20 @@ impl GhostexGpuiApp {
         heights.push(TITLEBAR_POPUP_MENU_SEPARATOR_HEIGHT);
         heights.push(TITLEBAR_POPUP_MENU_ROW_HEIGHT);
         titlebar_popup_menu_height_for_rows(&heights)
+    }
+
+    /// The ⋯ menu's width: its longest row's icon, name, state and letter (or its pin).
+    pub(crate) fn header_more_popup_width(&self, window: &Window) -> f32 {
+        let text = |text: &str, size| {
+            crate::app::native_sidebar::link_chips::ui_text_width(window.text_system(), text, size)
+        };
+        let sections = self.header_pins.more_rows.borrow();
+        let widest = header_more_letters(&sections)
+            .into_iter()
+            .zip(sections.iter().flatten())
+            .map(|(letter, row)| header_more_row_width(row, letter, text))
+            .fold(header_more_customize_width(text), f32::max);
+        titlebar_popup_menu_width_for_rows(widest)
     }
 
     pub(crate) fn build_gpui_header_more_popup_menu(
