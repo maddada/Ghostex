@@ -306,6 +306,7 @@ windows-sys = { version = "0.61", features = [
 [build-dependencies]
 cc = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
 # Packs the terminal font faces into one frame at build time (build.rs); none of it ships in the app.
 zstd = { version = "0.14", default-features = false }
 

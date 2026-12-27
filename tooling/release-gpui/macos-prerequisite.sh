@@ -88,15 +88,9 @@ runtime)
 		build/on-demand-components
 	;;
 rust)
-	export CEF_PATH="$REPO_ROOT/apps/desktop/build/cef-cache"
-	# cef-dll-sys uses CEF_PATH/<CEF build>/ only when that folder exists (see
-	# apps/desktop/scripts/cef-distribution.sh); stage from exactly that build.
-	CEF_BUILD="$(sed -n 's/^version = "[^"+]*+\([^"]*\)"$/\1/p' "$REPO_ROOT/.dependencies/cef-rs/Cargo.toml" | head -n 1)"
-	[[ -n "$CEF_BUILD" ]] || {
-		echo "Could not read the pinned CEF build from .dependencies/cef-rs/Cargo.toml" >&2
-		exit 1
-	}
-	mkdir -p "$CEF_PATH/$CEF_BUILD"
+	# shellcheck source=../../apps/desktop/scripts/cef-distribution.sh
+	source "$REPO_ROOT/apps/desktop/scripts/cef-distribution.sh"
+	ghostex_prepare_cef "$REPO_ROOT/apps/desktop/build/cef-cache" aarch64-apple-darwin
 	(
 		cd "$REPO_ROOT/apps/desktop"
 		cargo build --release --bins
@@ -111,7 +105,7 @@ rust)
 			exit 1
 		}
 	done
-	CEF_FRAMEWORK="$CEF_PATH/$CEF_BUILD/cef_macos_aarch64/Chromium Embedded Framework.framework"
+	CEF_FRAMEWORK="$CEF_DISTRIBUTION_DIR/Chromium Embedded Framework.framework"
 	[[ -d "$CEF_FRAMEWORK" ]] || {
 		echo "Rust build did not produce the CEF framework" >&2
 		exit 1
