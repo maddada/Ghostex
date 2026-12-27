@@ -179,7 +179,7 @@
 - **Letters such as é and € arrive in a remote screen of Hyprland.** They were lost before.
 - **Settings > Devices looks like the rest of Settings.** One card per group, one line per setting, and each explanation behind its info icon. **Remote screen** starts with its main switch, then has what counts when this screen is shared apart from what counts when you control another computer.
 - **Sign in again works for threads on your other computers.**
-- **Hotkeys with Shift and a number work on Linux.** Ctrl+Alt+Shift+2 for Jump to Project 2, and others like it, did nothing there.
+- **Hotkeys with Shift and a number work on Linux.** Ctrl+Alt+Shift+1 to 9 for Jump to Project did nothing there, nor did Ctrl+Shift+1 to 5, which start your project's actions 1 to 5.
 - **A touchpad scrolls evenly on Wayland.** On Linux desktops with Wayland, two fingers counted as a mouse wheel.
 
 ## 14.2.0 - 2026-12-25
