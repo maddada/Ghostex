@@ -8,7 +8,8 @@
 //!
 //! CDXC:RemoteScreen 2026-11-27 WHY: not CEF. The viewer decodes H.264 with WebCodecs and
 //! Ghostex's CEF has no H.264 (VideoDecoder.isConfigSupported false for every avc1 profile in a
-//! test copy, 2026-11-27); WKWebView and WebView2 both decode it in hardware. The view stays on the
+//! test copy, 2026-11-27; it has since 2026-12-27, not yet tried here); WKWebView and WebView2 both
+//! decode it in hardware. The view stays on the
 //! viewer's own address and opens no other windows.
 use gpui::{Bounds, Pixels, Window};
 use std::cell::Cell;
