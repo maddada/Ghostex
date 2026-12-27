@@ -221,6 +221,8 @@ mod os {
     /// Hyprland, and any window manager after a restore, takes a moment to let go of the maximized
     /// size; a frame asked for before that is dropped.
     const RESTORING: std::time::Duration = std::time::Duration::from_millis(150);
+    /// The page has drawn itself at its new size by then.
+    const DRAWN: std::time::Duration = std::time::Duration::from_millis(700);
 
     pub(in super::super) fn frame(window: &Window, _: bool) -> Bounds<Pixels> {
         let scale = window.scale_factor();
@@ -266,14 +268,15 @@ mod os {
             let _ = cx.update(|window, _| window.zoom_window());
             cx.background_executor().timer(RESTORING).await;
         }
-        if let Ok(Some(native)) = cx.update(|window, _| native(window)) {
+        let native = cx.update(|window, _| native(window)).ok().flatten();
+        if let Some(native) = native {
             let page_top = if light {
                 glass::PAGE_TOP_LIGHT
             } else {
                 glass::PAGE_TOP_DARK
             };
             cx.background_spawn(async move {
-                usable_areas::fill_until_drawn(native as u32, page_top);
+                usable_areas::fill_while_growing(native as u32, Some(page_top));
                 if crate::linux_hyprland::running_on_hyprland() {
                     usable_areas::take_active_window_to(native as u32, frame);
                 }
@@ -286,5 +289,12 @@ mod os {
             let scale = window.scale_factor();
             window.set_x11_frame(frame.map(|side| side / scale));
         });
+        cx.background_executor().timer(DRAWN).await;
+        if let Some(native) = native {
+            cx.background_spawn(async move {
+                usable_areas::fill_while_growing(native as u32, None);
+            })
+            .await;
+        }
     }
 }

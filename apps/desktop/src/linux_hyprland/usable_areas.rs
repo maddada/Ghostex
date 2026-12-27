@@ -219,17 +219,20 @@ pub(crate) fn window_frame(native: u32) -> Option<Bounds<Pixels>> {
 }
 
 /// What a window that grows shows until it is drawn at its new size: what it showed, and `color`
-/// (0xRRGGBB) around that.
+/// (0xRRGGBB) around that. `None` once it is drawn.
 ///
 /// CDXC:PlatformSupport 2026-12-27 WHY:
-/// An X11 window that grows is empty until its next frame, and Xwayland shows that black: a Live page filling the screen flashed black for up to half a second in a development build. The web view's windows inside flash on their own, so they take the color too; one that only takes input refuses it, which changes nothing.
-pub(crate) fn fill_until_drawn(native: u32, color: u32) {
+/// An X11 window that grows is empty until its next frame, and Xwayland shows that black: a Live page filling the screen flashed black for up to half a second in a development build. The web view's windows inside flash on their own, so they take the color too; one that only takes input refuses it, which changes nothing. The color can't stay: when the web view hides behind its picture (a tooltip over the page), X11 paints it over the page at once, and the page was blank until the picture was drawn.
+pub(crate) fn fill_while_growing(native: u32, color: Option<u32>) {
     let Ok((connection, _)) = x11rb::connect(None) else {
         return;
     };
-    let fill = ChangeWindowAttributesAux::new()
-        .background_pixel(0xff00_0000 | color)
-        .bit_gravity(Gravity::NORTH_WEST);
+    let fill = match color {
+        Some(color) => ChangeWindowAttributesAux::new()
+            .background_pixel(0xff00_0000 | color)
+            .bit_gravity(Gravity::NORTH_WEST),
+        None => ChangeWindowAttributesAux::new().background_pixmap(x11rb::NONE),
+    };
     let mut windows = vec![native];
     while let Some(window) = windows.pop() {
         if let Ok(request) = connection.change_window_attributes(window, &fill) {
