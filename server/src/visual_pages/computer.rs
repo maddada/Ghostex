@@ -178,7 +178,9 @@ pub(crate) async fn relay(
             return None;
         }
         // The peer cannot set cookies or relax the sandbox on the local gxserver origin.
-        let mime = if policy.is_some() && status.is_success() {
+        // A page that is gone says so in a page too (gone.rs).
+        let shows_page = status.is_success() || status == StatusCode::NOT_FOUND;
+        let mime = if policy.is_some() && shows_page {
             "text/html; charset=utf-8"
         } else {
             match crate::http_agent::header(&answer, "content-type")

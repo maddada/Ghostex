@@ -17,10 +17,7 @@ pub(super) fn quote(state_dir: &Path, db: &rusqlite::Connection, id: &str) -> Qu
     let Some(page) = crate::visual_pages::page_overview(state_dir, id) else {
         return QuotedItem {
             heading: format!("Live page {id}"),
-            lines: Some(vec![
-                "Ghostex has no Live page with this id (pages are deleted 90 days after they are sent)."
-                    .to_string(),
-            ]),
+            lines: Some(crate::visual_pages::gone_lines(state_dir, id)),
         };
     };
     let heading = match page.created_at.as_deref().and_then(local_time) {
