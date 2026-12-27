@@ -5,7 +5,7 @@
 //! CDXC:Browser 2026-12-12 DECISION:
 //! User (Live pages Q1413, "thumb-pill"): the thumbnail with a "Play · 3:12 ↗" pill in its bottom-left corner that stands in for a video a Live page can't play (server/src/visual_pages/videos/tile.rs) also replaces a stuck `<video>` on websites in the Browser view. A video counts as stuck when the browser says it can't play its file (`MEDIA_ERR_SRC_NOT_SUPPORTED`, or no source it can use); the tile shows the page's own poster, else the file's name, since no frame of a file the browser can't decode is available. Clicking opens the file in the system player through the popup path (`system_player_media_url`), whose `#gx-player` mark sends an address without a video file name there too. A video from a `blob:` stream (a site's own player) is left alone.
 //! CDXC:Browser 2026-12-27 WHY:
-//! Chromium has no HEVC decoder of its own and uses the computer's; without one an HEVC MP4 raises no error: its sound plays over a black picture, with metadata loaded and `videoWidth` 0. A sound-only MP4 looks the same, so `videoWidth` counts only for a video file on a computer that says it can't play HEVC.
+//! Chromium has no HEVC decoder of its own and uses the computer's; without one an HEVC MP4 raises no error: its sound plays over a black picture, with metadata loaded and `videoWidth` 0. A sound file in a `<video>` looks the same, so `videoWidth` counts only for a file with a video name, on a computer that says it can't play HEVC.
 //! SEE-ALSO: site_requests.rs (`system_player_media_url`), app/browser_system_player.rs (the opening).
 
 use cef::{CefString, Frame, ImplFrame};
