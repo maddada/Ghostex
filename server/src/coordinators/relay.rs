@@ -540,6 +540,10 @@ pub fn track_approvals(rows: &mut [Value]) -> Value {
             if let (Some(card), Some(identity)) = (card.as_object_mut(), identity.as_object()) {
                 card.extend(identity.clone());
             }
+            // A computer that isn't connected now has no name to look up: the card keeps its own.
+            if card["computer"] == "" && live.card["computer"].is_string() {
+                card["computer"] = live.card["computer"].clone();
+            }
             card["status"] = json!("open");
             card["askedAt"] = json!(iso(live.asked_ms));
             // Autopilot's line on the thread's card, shown on the relayed one too; older chat
