@@ -243,7 +243,8 @@ MAIN COORDINATOR
   Each project has one main coordinator on each computer: the one to contact by
   default when an agent (or Ghostex AI) wants something from that project.
   The first coordinator created in a project gets it; make-main gives it to
-  another coordinator there (right-click > Make main coordinator does the same).
+  another coordinator there (right-click > Coordinator > Make Main Coordinator
+  does the same).
   Closing or deleting the main one passes it to the oldest coordinator left in
   that project. list marks it with "main" (`isMainCoordinator` with --json).
   To reach it without its session ref:

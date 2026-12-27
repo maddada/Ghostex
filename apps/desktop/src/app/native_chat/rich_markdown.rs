@@ -1164,9 +1164,7 @@ fn table_actions(
                 .on_click(
                     cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        if chat.chat_menu_toggled_shut(TABLE_MENU_TRIGGER, cx) {
-                            return;
-                        }
+                        chat.menu_toggle.arm(TABLE_MENU_TRIGGER);
                         chat.table_menu = Some(key.clone());
                         let rows = table_menu_rows(&menu_source, menu_real.as_deref());
                         let at = event.position();

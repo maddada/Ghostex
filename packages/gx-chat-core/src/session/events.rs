@@ -821,7 +821,10 @@ fn rpc_settled(
                 return Vec::new();
             }
             match request.kind {
-                ReadKind::Seed if request.light => light_seed_settled(state, &read, context),
+                ReadKind::Seed if request.light => {
+                    let took_ms = context.now_ms - request.started_at_ms;
+                    light_seed_settled(state, &read, took_ms, context)
+                }
                 ReadKind::Seed => seed_read_settled(state, &read, context),
                 ReadKind::Resync => resync_read_settled(state, &read, context),
                 ReadKind::Page => page_read_settled(state, &read, &request, context),
@@ -903,6 +906,7 @@ fn seed_read_settled(
 fn light_seed_settled(
     state: &mut ChatState,
     read: &ghostex_gx_protocol::ReadSessionChatResult,
+    took_ms: f64,
     context: &ChatContext,
 ) -> Vec<Effect> {
     if state.messages.position.frame_arrived
@@ -919,6 +923,18 @@ fn light_seed_settled(
     if state.messages.position.epoch == Some(read.epoch) && state.messages.position.seq == read.seq
     {
         crate::extras::saved_copy::confirmed(state);
+    }
+    // Only brings the full seed forward: once its timer fired, it is on its way already.
+    let fallback = crate::session::constants::TIMER_LIGHT_SEED_FALLBACK;
+    if read.epoch == 0
+        && !state.messages.position.frame_arrived
+        && state.core.timers.is_armed(fallback)
+    {
+        let grace_ms = (took_ms * 2.0).clamp(
+            crate::session::constants::LIGHT_SEED_UNFOLLOWED_GRACE_MS as f64,
+            crate::session::constants::LIGHT_SEED_GRACE_MS as f64,
+        );
+        state.core.timers.arm(fallback, context.now_ms, grace_ms);
     }
     let before = FrameIdentity::capture(state);
     let moved = carries_new_agents(read);
@@ -1255,6 +1271,7 @@ mod restart_switch_tests {
         light_seed_settled(
             &mut state,
             &read_with(settled.clone()),
+            0.0,
             &ChatContext::default(),
         );
         assert_eq!(state.session.claude_chrome, settled);
@@ -1278,6 +1295,7 @@ mod restart_switch_tests {
                 offered: true,
                 ..Default::default()
             }),
+            0.0,
             &ChatContext::default(),
         );
         assert_eq!(state.session.claude_chrome, live);
