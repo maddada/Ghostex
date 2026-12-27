@@ -31,6 +31,9 @@ pub(super) struct Coming {
     pub(super) keyboard: bool,
 }
 
+/// Whether the overview has pictures of what the islands show.
+pub(super) const PICTURED: bool = false;
+
 #[derive(Default)]
 pub(super) struct Pictures;
 

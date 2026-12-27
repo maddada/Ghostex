@@ -45,6 +45,9 @@ const FRESH: Duration = Duration::from_millis(100);
 /// The same for a chat in the overview, where it is worth another picture.
 const FRESH_SMALL: Duration = Duration::from_millis(250);
 
+/// Whether the overview has pictures of what the islands show.
+pub(super) const PICTURED: bool = true;
+
 struct Picture {
     /// Empty until the frame it is recorded in has.
     group: Rc<RefCell<Option<PaintedGroup>>>,

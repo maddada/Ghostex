@@ -27,6 +27,7 @@ use crate::app::consts::{
 };
 use crate::app::element::cef_surface::CefSurface;
 use crate::app::helpers::*;
+use crate::app::hotkeys::gpui_platform_hotkey_for_action;
 use crate::app::model::{BrowserTab, GpuiFocusedSurfaceZoomCommand, TabSound};
 use crate::app::page_find_bar::PageFindCommand;
 use crate::app::titlebar::browser_toolbar_buttons::show_address_field_menu;
@@ -224,7 +225,7 @@ impl IslandsStage {
                 "back",
                 back,
                 "Back",
-                "cmd+[",
+                gpui_platform_hotkey_for_action("navigateHistoryBack", "cmd+["),
                 PageWish::Back,
                 face.back,
             ))
@@ -232,7 +233,7 @@ impl IslandsStage {
                 "forward",
                 forward,
                 "Forward",
-                "cmd+]",
+                gpui_platform_hotkey_for_action("navigateHistoryForward", "cmd+]"),
                 PageWish::Forward,
                 face.forward,
             ))
