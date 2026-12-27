@@ -298,6 +298,7 @@ impl IslandsStage {
                 if event.button == MouseButton::Middle
                     && let Some(tab) = self.tab_at(tile, event.position)
                 {
+                    self.middle_closed_tab = Some(event.position);
                     // It closes, and its island doesn't come forward first. The tabs of one that is
                     // only partly in view hear nothing themselves, under its veil.
                     if !whole {
@@ -305,9 +306,7 @@ impl IslandsStage {
                     }
                     return !whole;
                 }
-                if event.button == MouseButton::Middle
-                    && self.middle_press(tile, whole, event.position)
-                {
+                if event.button == MouseButton::Middle && self.middle_press(tile, whole, event) {
                     return true;
                 }
                 let focused = |stage: &Self| stage.scene.focused().map(|tile| tile.id);
@@ -390,6 +389,7 @@ impl IslandsStage {
             self.scene.finish_pinch();
             self.wake(window, cx);
         }
+        self.middle_moved(event.position);
         if self.held.is_none() {
             return false;
         }

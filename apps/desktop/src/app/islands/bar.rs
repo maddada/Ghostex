@@ -359,7 +359,14 @@ impl IslandsStage {
                     let page =
                         page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
                     let room = (room - buttons - GAP - page - add_tab_room - GRIP).max(0.0);
+                    let spare = spare_it(false);
                     what.gap(px(BETWEEN))
+                        .on_children_prepainted(move |at, _, _| {
+                            // With what is between two tabs.
+                            if let Some(at) = at.into_iter().reduce(|all, at| all.union(&at)) {
+                                spare(at);
+                            }
+                        })
                         .child(self.tabs(tile, room, window, cx))
                         .children(add_tab_btn)
                 }
