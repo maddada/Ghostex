@@ -103,9 +103,10 @@ pub fn handle_coordinator_endpoint(
                 });
             }
             let mut result = coordinator_view(db, repository, &coordinator)?;
+            let coord_key = coordinator.key();
             result["compactionPolicy"] =
-                super::compaction_policy::compaction_handoff_status(db, repository, &key);
-            if let Ok(roles) = super::role_addresses::roles_pointing_at_target(db, &key) {
+                super::compaction_policy::compaction_handoff_status(db, repository, &coord_key);
+            if let Ok(roles) = super::role_addresses::roles_pointing_at_target(db, &coord_key) {
                 if !roles.is_empty() {
                     result["roleAddresses"] = json!(roles
                         .iter()
@@ -117,7 +118,7 @@ pub fn handle_coordinator_endpoint(
             // (settings.rs `take_first_reply_line`).
             if params.get("firstReply").and_then(Value::as_bool) == Some(true) {
                 result["firstReplyLine"] =
-                    json!(super::take_first_reply_line(db, repository, &key)?);
+                    json!(super::take_first_reply_line(db, repository, &coord_key)?);
             }
             Ok(CoordinatorEndpointOutput {
                 result,

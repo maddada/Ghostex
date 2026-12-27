@@ -146,10 +146,11 @@ pub fn slugify_role(raw: &str) -> String {
             prev_dash = true;
         }
     }
-    while out.ends_with('-') {
-        out.pop();
+    let mut slug: String = out.chars().take(64).collect();
+    while slug.ends_with('-') {
+        slug.pop();
     }
-    out.chars().take(64).collect()
+    slug
 }
 
 pub fn is_role_address_ref(raw: &str) -> bool {
@@ -340,6 +341,79 @@ fn carry_send_receipts(
         ON CONFLICT(projectId,sessionId,sendRequestId) DO NOTHING",
         params![old.0,old.1,new.0,new.1]).map_err(sql_error)?;
     Ok(())
+}
+
+fn is_placeholder_coordinator_title(title: &str) -> bool {
+    let lower = title.trim().to_ascii_lowercase();
+    lower.is_empty()
+        || matches!(
+            lower.as_str(),
+            "coordinator"
+                | "new coordinator"
+                | "new session"
+                | "untitled"
+                | "session"
+                | "claude session"
+                | "codex session"
+                | "antigravity session"
+                | "opencode session"
+                | "copilot session"
+                | "grok session"
+        )
+}
+
+/// Best-effort auto-registration of a lightweight project-scoped role alias
+/// (`role:project:<projectId>:<slug>`) for a newly created or promoted named coordinator when it
+/// does not already hold a role address and its title slug is free in that project
+/// (CDXC:Coordinators 2026-12-27 Q1135 RT-6). Never overwrites existing slugs or fails creation.
+pub fn ensure_default_coordinator_role_address(
+    db: &Connection,
+    server_id: &str,
+    key: &SessionKey,
+    title: &str,
+) -> Result<Option<RoleAddressRecord>, DomainStateError> {
+    let clean_title = title.trim();
+    if server_id.trim().is_empty()
+        || key.0.trim().is_empty()
+        || key.1.trim().is_empty()
+        || is_placeholder_coordinator_title(clean_title)
+    {
+        return Ok(None);
+    }
+    if !roles_pointing_at_target(db, key)?.is_empty() {
+        return Ok(None);
+    }
+    let slug = slugify_role(clean_title);
+    if slug.is_empty() {
+        return Ok(None);
+    }
+    if read_role_by_scope_slug(db, "project", &key.0, &slug)?.is_some() {
+        return Ok(None);
+    }
+    let now = now_iso();
+    let record = RoleAddressRecord {
+        role_id: Uuid::new_v4().to_string(),
+        scope: "project".to_string(),
+        scope_id: key.0.clone(),
+        slug,
+        display_name: clean_title.to_string(),
+        role_kind: "coordinator".to_string(),
+        target_server_id: server_id.to_string(),
+        target_project_id: key.0.clone(),
+        target_session_id: key.1.clone(),
+        target_global_ref: create_global_session_ref(server_id, &key.0, &key.1),
+        previous_targets: Vec::new(),
+        policy: RolePolicy {
+            max_compactions: None,
+            quiet_handoff: true,
+        },
+        version: 1,
+        created_by: Some("auto-coordinator".to_string()),
+        created_at: now.clone(),
+        updated_at: now,
+    };
+    write_role_record(db, &record)?;
+    Ok(Some(record))
 }
 
 /// Ensures the built-in `role:chief` address stays synchronized with `chief::read_record` during

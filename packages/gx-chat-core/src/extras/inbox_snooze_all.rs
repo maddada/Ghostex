@@ -6,7 +6,7 @@
 //! User: "please sir snooze has to be a button (just icon button) on the header of the ping and
 //! review and the urgent/blocker or whatever we call it / so i can quickly stop having a sidebar
 //! filled with ping dots when i dont care", then "i saw it's thre under 3 dots for pings but not
-//! there for review". A clock on those three headers, always shown, folded or not, and Snooze all in
+//! there for review". A clock on those three headers, folded or not, shown when the header is pointed at as its other buttons are (`row_asks`), and Snooze all in
 //! their ⋯ with the same words. Finished and Suggestions have none. Supersedes the 2026-12-07 rules
 //! that Snooze all shows only while Pings is unfolded and keeps no "Snoozed N · Undo", and the
 //! 2026-12-10 one that it sits only in the ⋯.

@@ -157,6 +157,7 @@ impl GhostexGpuiApp {
                         || this.extension_projects != projects
                         || this.extension_session_details != session_details;
                     this.extensions_snapshot = snapshot;
+                    this.sidebar_rail_extensions_answered(None, cx);
                     this.forget_stopped_extension_view_runtimes(cx);
                     if seen_before {
                         this.pin_newly_enabled_extension_views(&views_before, &views_now, cx);
