@@ -14,6 +14,12 @@ use super::stage::{CloseAsked, IslandsStage, on_stage};
 use crate::app::consts::WORKAREA_VIEW_TAB_GAP;
 use crate::app::helpers::*;
 
+/// The second click of a double-click on a close button. The next tab's button is under the pointer
+/// by then, and a double-click closes one tab, not two.
+pub(super) fn second_of_two(event: &ClickEvent) -> bool {
+    event.click_count() % 2 == 0
+}
+
 const HEIGHT: f32 = 26.0;
 /// From the island's edge to its tabs, above them and left of the first.
 ///
@@ -190,7 +196,10 @@ impl IslandsStage {
             }))
             .when(closes, |end| {
                 let close = button("tab-close", "titlebar/x.svg", 11.0, CLOSE, "Close tab", "")
-                    .on_click(cx.listener(move |_, _, _, cx| {
+                    .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                        if second_of_two(event) {
+                            return;
+                        }
                         strip.closing(last);
                         cx.emit(CloseAsked(Action::CloseTab(island, id)));
                     }));

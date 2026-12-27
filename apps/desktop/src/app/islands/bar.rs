@@ -17,7 +17,7 @@ use super::bar_buttons::{self, SlotLook};
 use super::middle_click::BarButton;
 use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
-use super::tabs::{BETWEEN, FROM_EDGE, readable};
+use super::tabs::{BETWEEN, FROM_EDGE, readable, second_of_two};
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_MAXIMIZE, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
@@ -466,8 +466,10 @@ impl IslandsStage {
                         // The keys close in the pane the user is in.
                         let keys = if current { "cmd+w" } else { "" };
                         button("close", "titlebar/x.svg", 15.0, BUTTON, label, keys).on_click(
-                            cx.listener(move |_, _, _, cx| {
-                                cx.emit(CloseAsked(Action::CloseTab(id, front)));
+                            cx.listener(move |_, event: &ClickEvent, _, cx| {
+                                if !second_of_two(event) {
+                                    cx.emit(CloseAsked(Action::CloseTab(id, front)));
+                                }
                             }),
                         )
                     }),
