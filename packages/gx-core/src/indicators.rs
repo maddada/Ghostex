@@ -171,6 +171,9 @@ pub fn indicator_candidates(
             if candidates.len() >= MAX_CANDIDATES {
                 return candidates;
             }
+            if core_group.sessions.is_empty() {
+                continue;
+            }
             let group_project = core_group.project_context.as_ref().map(|context| {
                 ProjectKey {
                     machine: machine.clone(),
@@ -181,11 +184,12 @@ pub fn indicator_candidates(
             let icon_data_url = core_group
                 .project_context
                 .as_ref()
-                .and_then(|context| context.icon_data_url.clone())
+                .and_then(|context| context.icon_data_url.as_deref())
                 .filter(|url| {
                     url.starts_with("data:image/png;base64,")
                         || url.starts_with("data:image/svg+xml;base64,")
-                });
+                })
+                .map(str::to_string);
             for session in &core_group.sessions {
                 if candidates.len() >= MAX_CANDIDATES {
                     return candidates;

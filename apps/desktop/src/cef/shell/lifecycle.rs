@@ -995,6 +995,13 @@ wrap_keyboard_handler! {
                     .as_ref()
                     .and_then(|sink| sink.borrow().clone());
                 if let Some(callbacks) = callbacks {
+                    // A video (or another part of the page) that fills the page gives it back first.
+                    if let Some(host) = browser.as_deref().and_then(|browser| browser.host())
+                        && host.is_fullscreen() != 0
+                    {
+                        host.exit_fullscreen(0);
+                        return 1;
+                    }
                     (callbacks.escaped)(event.focus_on_editable_field != 0);
                     return 1;
                 }

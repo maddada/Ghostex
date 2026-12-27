@@ -6,10 +6,10 @@
 
 use gpui::{App, AsyncWindowContext, Bounds, Pixels, Task, Window};
 
-#[cfg(not(target_os = "linux"))]
 use crate::app::ghostex_capture::platform;
 use crate::app::helpers::{cef_parent_native_view, main_window_handle};
 
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Screen {
     /// The screen without its menu bar, Dock, taskbar or panels.
     pub(super) usable: Bounds<Pixels>,
@@ -44,6 +44,20 @@ pub(super) fn frame(window: &Window) -> Bounds<Pixels> {
     os::frame(window, false)
 }
 
+/// The desktop before a page window opens, for one that would stand at `page` (in points, in the
+/// space all displays share) over the main window `main_native` at `main`. `last` is the screen the last page window was on.
+pub(super) fn before_opening(
+    main_native: usize,
+    main: Bounds<Pixels>,
+    page: Bounds<Pixels>,
+    last: Screen,
+    cx: &App,
+) -> Desktop {
+    os::before_opening(main_native, main, page, last, cx)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) use os::{ask_again, shown_on_screen};
 pub(super) use os::{look, place};
 
 #[cfg(target_os = "macos")]
@@ -54,16 +68,34 @@ mod os {
         super::super::frame::shared_frame(window)
     }
 
-    pub(in super::super) fn look(window: &Window, cx: &mut App) -> Task<Desktop> {
-        let (main, page) = (main_frame(cx), super::frame(window));
-        let screens = cx
-            .displays()
+    fn screens(cx: &App) -> Vec<Screen> {
+        cx.displays()
             .into_iter()
             .map(|display| Screen {
                 usable: crate::app::window::popup_frame::global_display_frames(&*display).1,
                 unit: 1.0,
             })
-            .collect();
+            .collect()
+    }
+
+    pub(super) fn before_opening(
+        main_native: usize,
+        main: Bounds<Pixels>,
+        page: Bounds<Pixels>,
+        _: Screen,
+        cx: &App,
+    ) -> Desktop {
+        Desktop {
+            screens: screens(cx),
+            main_put_away: platform::window_minimized(main_native),
+            main: Some(main),
+            page,
+        }
+    }
+
+    pub(in super::super) fn look(window: &Window, cx: &mut App) -> Task<Desktop> {
+        let (main, page) = (main_frame(cx), super::frame(window));
+        let screens = screens(cx);
         let main_put_away = main_window_handle(cx)
             .and_then(|main| main.update(cx, |_, window, _| native(window)).ok()?)
             .is_some_and(platform::window_minimized);
@@ -127,10 +159,11 @@ mod os {
 
     /// `drawn`: without the invisible borders Windows puts around a window with a sizing frame.
     pub(in super::super) fn frame(window: &Window, drawn: bool) -> Bounds<Pixels> {
-        let mut rect = NOWHERE;
-        let Some(hwnd) = native(window).map(|native| native as HWND) else {
-            return bounds(rect);
-        };
+        native(window).map_or(bounds(NOWHERE), |native| native_frame(native, drawn))
+    }
+
+    fn native_frame(native: usize, drawn: bool) -> Bounds<Pixels> {
+        let (mut rect, hwnd) = (NOWHERE, native as HWND);
         let read = drawn
             && unsafe {
                 DwmGetWindowAttribute(
@@ -170,8 +203,7 @@ mod os {
         1
     }
 
-    pub(in super::super) fn look(window: &Window, cx: &mut App) -> Task<Desktop> {
-        let (main, page) = (main_frame(cx), super::frame(window));
+    fn screens() -> Vec<Screen> {
         let mut screens: Vec<Screen> = Vec::new();
         unsafe {
             EnumDisplayMonitors(
@@ -181,6 +213,27 @@ mod os {
                 &mut screens as *mut Vec<Screen> as LPARAM,
             )
         };
+        screens
+    }
+
+    pub(super) fn before_opening(
+        main_native: usize,
+        _: Bounds<Pixels>,
+        page: Bounds<Pixels>,
+        last: Screen,
+        _: &App,
+    ) -> Desktop {
+        Desktop {
+            screens: screens(),
+            main_put_away: platform::window_minimized(main_native),
+            main: Some(native_frame(main_native, true)),
+            page: page.map(|side| side * last.unit),
+        }
+    }
+
+    pub(in super::super) fn look(window: &Window, cx: &mut App) -> Task<Desktop> {
+        let (main, page) = (main_frame(cx), super::frame(window));
+        let screens = screens();
         let main_put_away = main_window_handle(cx)
             .and_then(|main| main.update(cx, |_, window, _| native(window)).ok()?)
             .is_some_and(platform::window_minimized);
@@ -224,11 +277,46 @@ mod os {
     /// The page has drawn itself at its new size by then.
     const DRAWN: std::time::Duration = std::time::Duration::from_millis(700);
 
+    /// How long a window may take to show on a busy computer.
+    const SHOWS_WITHIN: std::time::Duration = std::time::Duration::from_secs(8);
+
     pub(in super::super) fn frame(window: &Window, _: bool) -> Bounds<Pixels> {
         let scale = window.scale_factor();
         window
             .bounds()
             .map(|side| gpui::px((f32::from(side) * scale).round()))
+    }
+
+    /// The screens as last read, for a page window about to open: reading them takes a moment the
+    /// main thread doesn't have.
+    static LAST_READ: std::sync::Mutex<Vec<Screen>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn before_opening(
+        _: usize,
+        main: Bounds<Pixels>,
+        page: Bounds<Pixels>,
+        last: Screen,
+        _: &App,
+    ) -> Desktop {
+        let mut screens = LAST_READ
+            .lock()
+            .map_or_else(|_| Vec::new(), |read| read.clone());
+        if screens.is_empty() {
+            screens.push(last);
+        }
+        // The scale follows the screen the app is on, so it may be another one than back then.
+        let unit = crate::linux_x11_scale::detected_scale()
+            .and_then(|scale| scale.fixed.or(scale.automatic))
+            .unwrap_or(screens[0].unit);
+        for screen in &mut screens {
+            screen.unit = unit;
+        }
+        Desktop {
+            screens,
+            main_put_away: false,
+            main: Some(main.map(|side| side * unit)),
+            page: page.map(|side| side * unit),
+        }
     }
 
     pub(in super::super) fn look(window: &Window, cx: &mut App) -> Task<Desktop> {
@@ -242,11 +330,15 @@ mod os {
         // frames are the X server's too: right after a new Display scale, a window's own numbers can
         // still be in the old one.
         cx.background_spawn(async move {
+            let screens: Vec<Screen> = usable_areas::screens()
+                .into_iter()
+                .map(|usable| Screen { usable, unit })
+                .collect();
+            if let Ok(mut read) = LAST_READ.lock() {
+                read.clone_from(&screens);
+            }
             Desktop {
-                screens: usable_areas::screens()
-                    .into_iter()
-                    .map(|usable| Screen { usable, unit })
-                    .collect(),
+                screens,
                 main_put_away: main
                     .is_some_and(|(id, native)| usable_areas::window_put_away(id, native as u32)),
                 main: main.and_then(|(_, native)| usable_areas::window_frame(native as u32)),
@@ -256,6 +348,38 @@ mod os {
                     .unwrap_or(page.1),
             }
         })
+    }
+
+    /// Asks for the frame the window should already have.
+    pub(in super::super) async fn ask_again(frame: Bounds<Pixels>, cx: &mut AsyncWindowContext) {
+        let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
+            return;
+        };
+        cx.background_spawn(async move {
+            if crate::linux_hyprland::running_on_hyprland() {
+                usable_areas::take_active_window_to(native as u32, frame);
+            }
+            platform::set_window_frame(native, frame, 1.0);
+        })
+        .await;
+    }
+
+    /// Waits until the window is on screen, or can't be expected to be any more.
+    pub(in super::super) async fn shown_on_screen(cx: &mut AsyncWindowContext) {
+        let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
+            return;
+        };
+        let start = std::time::Instant::now();
+        while start.elapsed() < SHOWS_WITHIN {
+            let shows =
+                cx.background_spawn(async move { usable_areas::window_shows(native as u32) });
+            if shows.await {
+                return;
+            }
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(60))
+                .await;
+        }
     }
 
     pub(in super::super) async fn place(

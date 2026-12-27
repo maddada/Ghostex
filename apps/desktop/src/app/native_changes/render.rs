@@ -842,52 +842,18 @@ impl ChangesView {
             .child(div().flex_1())
             .child(stat(s, data.additions(), data.deletions()));
         let top = self.jump_anchor.bottom() - self.view_origin.y + px(4.0);
-        let rows: Vec<_> = data
-            .files
-            .iter()
-            .map(|file| {
-                let path = file.path.clone();
-                let scroll_path = path.clone();
-                h_flex()
-                    .id(SharedString::from(format!("changes-jump-{path}")))
-                    .flex_none()
-                    .w_full()
-                    .h(px(FILE_HEADER_HEIGHT - 6.0))
-                    .px(px(8.0))
-                    .gap(px(8.0))
-                    .rounded(px(5.0))
-                    .text_size(px(CODE_SIZE))
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .when(current.as_deref() == Some(path.as_str()), |this| {
-                        this.bg(hsla(s.selected))
-                    })
-                    .hover(|this| this.bg(hsla(s.hover)))
-                    .when(self.viewed.contains_key(&path), |this| this.opacity(0.55))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.jump_open = false;
-                        this.jump_to_file(&scroll_path, cx);
-                    }))
-                    .child(status_badge(s, file.status))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(hsla(s.text))
-                            .child(file.file_name().to_string()),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_shrink(1.0)
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .text_color(hsla(s.muted))
-                            .child(file.folder().trim_end_matches('/').to_string()),
-                    )
-                    .child(div().flex_1())
-                    .child(stat(s, file.additions, file.deletions))
+        let count = data.files.len();
+        let view = cx.entity();
+        let style = *s;
+        // Made only while they are in view: a big change has hundreds of files.
+        let rows = (0..count).map(|index| {
+            let (view, current) = (view.clone(), current.clone());
+            crate::app::element::on_screen(px(FILE_HEADER_HEIGHT - 6.0), move |_, cx| {
+                view.read(cx)
+                    .jump_menu_row(&style, index, current.as_deref(), &view)
+                    .unwrap_or_else(|| div().into_any_element())
             })
-            .collect();
+        });
         Some(
             v_flex()
                 .id("changes-jump-menu")
@@ -910,6 +876,58 @@ impl ChangesView {
                 .children(rows)
                 .into_any_element(),
         )
+    }
+
+    fn jump_menu_row(
+        &self,
+        s: &ChangesStyle,
+        index: usize,
+        current: Option<&str>,
+        view: &gpui::Entity<Self>,
+    ) -> Option<AnyElement> {
+        let file = self.data.as_ref()?.files.get(index)?;
+        let path = file.path.clone();
+        let view = view.downgrade();
+        let row = h_flex()
+            .id(SharedString::from(format!("changes-jump-{path}")))
+            .w_full()
+            .h_full()
+            .px(px(8.0))
+            .gap(px(8.0))
+            .rounded(px(5.0))
+            .text_size(px(CODE_SIZE))
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .when(current == Some(path.as_str()), |this| {
+                this.bg(hsla(s.selected))
+            })
+            .hover(|this| this.bg(hsla(s.hover)))
+            .when(self.viewed.contains_key(&path), |this| this.opacity(0.55))
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.jump_open = false;
+                    this.jump_to_file(&path, cx);
+                });
+            })
+            .child(status_badge(s, file.status))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(hsla(s.text))
+                    .child(file.file_name().to_string()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_shrink(1.0)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_color(hsla(s.muted))
+                    .child(file.folder().trim_end_matches('/').to_string()),
+            )
+            .child(div().flex_1())
+            .child(stat(s, file.additions, file.deletions));
+        Some(row.into_any_element())
     }
 
     fn render_stream(&mut self, s: &ChangesStyle, cx: &mut Context<Self>) -> AnyElement {

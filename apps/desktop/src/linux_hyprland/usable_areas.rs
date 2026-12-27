@@ -3,7 +3,9 @@
 
 use gpui::{Bounds, Pixels, point, px, size};
 use x11rb::connection::Connection as _;
-use x11rb::protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, Gravity};
+use x11rb::protocol::xproto::{
+    AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, Gravity, MapState,
+};
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -89,7 +91,10 @@ pub(crate) fn take_active_window_to(native: u32, frame: Bounds<Pixels>) {
             .into_iter()
             .max_by(|a, b| shown(bounds(a)).total_cmp(&shown(bounds(b))))?;
         let window = ask_hyprland("j/activewindow")?;
-        if window["pid"].as_u64() != Some(std::process::id().into()) {
+        // Asked after Hyprland was: once the window closes, the active one is the main window.
+        if window["pid"].as_u64() != Some(std::process::id().into())
+            || active_window() != Some(native)
+        {
             return None;
         }
         let known = ask_hyprland("j/monitors")?;
@@ -116,14 +121,17 @@ pub(crate) fn take_active_window_to(native: u32, frame: Bounds<Pixels>) {
     moved();
 }
 
-/// Moves the window there and keeps it the active one. Hyprland takes the mouse along, so it is put
-/// back in the same request (0.56 and later).
+/// Moves the window there and keeps it the active one, with the mouse left where it is (0.56 and
+/// later).
+///
+/// CDXC:PlatformSupport 2026-12-28 WHY:
+/// Hyprland takes the mouse along to the window it moves. Putting the mouse back afterwards gave the keyboard to the window under it: a Live page that opened on the other screen lost it to the main window, and Escape and typing missed the page. So the mouse must not move at all, which only `cursor.no_warps` does. It is set and put back within one request, which Hyprland runs in one go.
 fn move_to_workspace(address: &str, workspace: i64) {
     let Some(directory) = super::instance_directory() else {
         return;
     };
     let lua = format!(
-        r#"eval local at = hl.get_cursor_pos(); hl.dispatch(hl.dsp.window.move({{ workspace = "{workspace}", follow = true, window = "address:{address}" }})); hl.dispatch(hl.dsp.cursor.move({{ x = at.x, y = at.y }}))"#
+        r#"eval local kept = hl.get_config("cursor.no_warps"); hl.config({{ cursor = {{ no_warps = true }} }}); local moved, problem = pcall(function() hl.dispatch(hl.dsp.window.move({{ workspace = "{workspace}", follow = true, window = "address:{address}" }})) end); hl.config({{ cursor = {{ no_warps = kept }} }}); if not moved then error(problem) end"#
     );
     if !super::send_request(&directory, &lua).is_ok_and(|answer| answer.trim() == "ok") {
         let _ = super::send_request(
@@ -216,6 +224,25 @@ pub(crate) fn window_frame(native: u32) -> Option<Bounds<Pixels>> {
         point(px(at.dst_x.into()), px(at.dst_y.into())),
         size(px(geometry.width.into()), px(geometry.height.into())),
     ))
+}
+
+/// The window the window manager says is active.
+fn active_window() -> Option<u32> {
+    let (connection, screen) = x11rb::connect(None).ok()?;
+    let root = connection.setup().roots.get(screen)?.root;
+    numbers(&connection, root, "_NET_ACTIVE_WINDOW")?
+        .first()
+        .copied()
+}
+
+/// Whether the X server shows the window.
+pub(crate) fn window_shows(native: u32) -> bool {
+    let attributes = || {
+        let (connection, _) = x11rb::connect(None).ok()?;
+        let asked = connection.get_window_attributes(native).ok()?;
+        asked.reply().ok()
+    };
+    attributes().is_some_and(|window| window.map_state == MapState::VIEWABLE)
 }
 
 /// What a window that grows shows until it is drawn at its new size: what it showed, and `color`
