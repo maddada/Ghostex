@@ -79,7 +79,8 @@ pub(super) fn fit_width(rows: &[Value], max: f32, appearance: &ChatAppearance, c
     } else {
         178.0_f32
     };
-    natural_width(rows, rows.iter().any(has_right_mark), appearance, cx).clamp(floor.min(max), max)
+    let (resting, lit) = natural_width(rows, rows.iter().any(has_right_mark), appearance, cx);
+    width_with_hidden_hotkeys(resting.clamp(floor.min(max), max), lit).min(max)
 }
 
 /// The width of a panel that is Snooze's Custom… picker, whatever its rows asked for.
@@ -108,12 +109,9 @@ pub(super) fn width_for_details(
     if detailed.is_empty() {
         return width;
     }
-    width.max(natural_width(
-        &detailed,
-        rows.iter().any(has_right_mark),
-        appearance,
-        cx,
-    ))
+    let marks = rows.iter().any(has_right_mark);
+    let (resting, lit) = natural_width(&detailed, marks, appearance, cx);
+    width_with_hidden_hotkeys(width.max(resting), lit)
 }
 
 /// An answer's star after its name: 10px after a 6px gap.
@@ -234,8 +232,14 @@ pub(super) fn letters_width(rows: &[Value]) -> f32 {
 }
 
 /// The width that shows every row of `rows` unclipped, with no floor or ceiling. `right_marks`:
-/// a row of the menu ends in an arrow or a tick (`has_right_mark`).
-fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance, cx: &App) -> f32 {
+/// a row of the menu ends in an arrow or a tick (`has_right_mark`). The second width is the one that
+/// also shows the hotkeys that wait for the pointer.
+fn natural_width(
+    rows: &[Value],
+    right_marks: bool,
+    appearance: &ChatAppearance,
+    cx: &App,
+) -> (f32, f32) {
     let letters = MenuRowLetters::new(rows, str::to_owned);
     let m = MenuMetrics::CONTEXT;
     let text_system = WindowTextSystem::new(cx.text_system().clone());
@@ -315,7 +319,8 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
         })
         .fold(0.0, f32::max);
     // Room for a trailing glyph's rounding, so the label never ellipsizes at its own width.
-    width_with_hidden_hotkeys(widest, lit).ceil() + 2.0 + m.chrome()
+    let whole = |width: f32| width.ceil() + 2.0 + m.chrome();
+    (whole(widest), whole(lit))
 }
 
 pub(super) fn measure_rows(

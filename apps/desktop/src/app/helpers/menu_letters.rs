@@ -33,9 +33,10 @@ pub(crate) fn hotkey_waits_for_pointer(hotkey: Option<&str>) -> bool {
 }
 
 /// The most a menu widens for hotkeys that are not in view.
-const HIDDEN_HOTKEY_ROOM: f32 = 32.0;
+const HIDDEN_HOTKEY_ROOM: f32 = 24.0;
 
-/// The width of a menu whose rows need `resting`, and `lit` with their hidden hotkeys in view.
+/// The width of a menu that is `resting` wide without its hidden hotkeys, and whose rows need `lit`
+/// with them in view.
 pub(crate) fn width_with_hidden_hotkeys(resting: f32, lit: f32) -> f32 {
     lit.clamp(resting, resting + HIDDEN_HOTKEY_ROOM)
 }

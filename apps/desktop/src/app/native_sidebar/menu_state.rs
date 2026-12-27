@@ -752,11 +752,13 @@ impl SidebarMenuPanel {
         if self.picker.is_some() {
             return crate::app::window::snooze_picker::SNOOZE_PICKER_WIDTH + QUICK_ROW_INSET;
         }
-        let rows = self.rows_width().min(MENU_MAX_WIDTH);
+        let (rows, lit) = self.rows_width();
+        let rows = rows.min(MENU_MAX_WIDTH);
+        let lit = lit.min(MENU_MAX_WIDTH);
         // As wide as the button that opened it, and wider only for a text that needs it.
         if let Some(button) = self.button_width() {
             return if self.whole_rows {
-                rows.max(button)
+                width_with_hidden_hotkeys(rows.max(button), lit)
             } else {
                 button
             };
@@ -769,7 +771,8 @@ impl SidebarMenuPanel {
         };
         // Rows that change under the pointer keep the width they had.
         let held = self.hold.map_or(0.0, |hold| hold.width);
-        rows.max(self.tiles_width()).max(min).max(held).ceil()
+        let resting = rows.max(self.tiles_width()).max(min);
+        width_with_hidden_hotkeys(resting, lit).max(held).ceil()
     }
 
     /// The width its quick row needs: its tiles side by side, 4px apart, each wide enough for the
@@ -796,8 +799,9 @@ impl SidebarMenuPanel {
         QUICK_ROW_INSET + tiles * tile_width + (tiles - 1.0) * 4.0
     }
 
-    /// The width that shows the longest row whole.
-    fn rows_width(&self) -> f32 {
+    /// The width that shows the longest row whole, and the one that also shows the hotkeys that wait
+    /// for the pointer.
+    fn rows_width(&self) -> (f32, f32) {
         // Panel padding 6+6, border 1+1, row inset 10+10, and 2px for rounding.
         const CHROME: f32 = 36.0;
         let mut widest: f32 = 0.0;
@@ -825,7 +829,7 @@ impl SidebarMenuPanel {
                 widest = widest.max(self.row_width(item, key.as_deref(), end_column));
             }
         }
-        (width_with_hidden_hotkeys(widest, lit) + CHROME).ceil()
+        ((widest + CHROME).ceil(), (lit + CHROME).ceil())
     }
 
     /// What one row's parts take side by side, as menus/panels.rs draws them.
