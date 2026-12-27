@@ -286,6 +286,24 @@ pub(crate) fn stderr_head_text(stderr_head: &Mutex<Vec<String>>) -> String {
 pub(crate) const STOPPED: &str = " stopped before it started ";
 pub(crate) const INITIALIZE_FAILED: &str = " initialize failed: ";
 
+/// How the agent of a failed start ended, `None` while it still runs.
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// An agent's output closes a moment before its process is gone, most of all on Windows, where `claude.cmd` runs under `cmd`. One look right then said "still running", and the card read "Claude couldn't start" for a Claude that had closed with an error. An agent that timed out is still there, so it gets no wait.
+pub(crate) fn exit_of_failed_start(
+    child: &mut std::process::Child,
+    init_error: &str,
+) -> Option<std::process::ExitStatus> {
+    let until = Instant::now() + Duration::from_secs(1);
+    loop {
+        let exited = child.try_wait().ok().flatten();
+        if exited.is_some() || init_error.ends_with("timed out.") || Instant::now() >= until {
+            return exited;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Why a Native agent did not start, for the failed-start card and log: what the agent printed
 /// on stderr first (so the first line is its own words), then whether it exited or why
 /// `initialize` failed.
