@@ -645,7 +645,8 @@ impl GpuiOnboardingWindow {
     // Host replies ---------------------------------------------------------------------------
 
     pub(crate) fn receive_has_projects(&mut self, has_projects: bool, cx: &mut Context<Self>) {
-        self.has_projects = has_projects;
+        // An older answer can come in last.
+        self.has_projects |= has_projects;
         cx.notify();
     }
 

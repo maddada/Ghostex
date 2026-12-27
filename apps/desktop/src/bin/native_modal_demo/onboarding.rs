@@ -302,6 +302,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     });
                 });
             }
+            OnboardingCommand::ReadProjects => {}
             OnboardingCommand::RescanAgents => {
                 let first = host.borrow().view.is_none();
                 let delay = Duration::from_millis(if first { 0 } else { 1400 });
