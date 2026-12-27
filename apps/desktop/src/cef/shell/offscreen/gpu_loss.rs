@@ -36,10 +36,12 @@ pub(crate) fn note_child_process_launch(command_line: &cef::CommandLine) {
         return;
     }
     // The first one replaces none.
-    if GPU_PROCESS_STARTS.fetch_add(1, Ordering::AcqRel) > 0
-        && let Some(losses) = LOSSES.get()
-    {
-        let _ = losses.unbounded_send(());
+    let starts = GPU_PROCESS_STARTS.fetch_add(1, Ordering::AcqRel);
+    if starts > 0 {
+        crate::crash_report::record_gpu_helper_crash("gpuProcessRestarted", starts);
+        if let Some(losses) = LOSSES.get() {
+            let _ = losses.unbounded_send(());
+        }
     }
 }
 
@@ -59,6 +61,10 @@ pub(crate) fn watch_for_repeated_losses(cx: &mut gpui::App, on_repeated: fn(&mut
             recent.push_back(Instant::now());
             recent.retain(|at| at.elapsed() < LOSS_WINDOW);
             if recent.len() >= TOO_MANY_LOSSES {
+                crate::crash_report::record_gpu_helper_crash(
+                    "gpuRepeatedLossFallback",
+                    GPU_PROCESS_STARTS.load(Ordering::Acquire).saturating_sub(1),
+                );
                 eprintln!(
                     "Ghostex: Chromium's GPU process keeps crashing; switching web pages back"
                 );
