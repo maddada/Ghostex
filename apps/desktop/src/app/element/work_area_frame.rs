@@ -743,19 +743,25 @@ fn paint_glass_ground(
     // What a card's rounded corners leave free: the inner edge of a border around the
     // card has the card's shape, and the mask leaves only the corners of the border. The border is
     // whole screen pixels wide: a width and an outer edge that are each rounded on their own move the
-    // inner edge off the card, which left untinted pixels between the two.
+    // inner edge off the card. Its corner is two pixels rounder than the card's, so the tint reaches
+    // under the card's edge: an edge pixel which both only partly cover shows what is behind the
+    // tint, a dark line around the corner in a light look.
     let below = Bounds::from_corners(point(bounds.left(), top), bounds.bottom_right());
     let scale = window.scale_factor();
     for (card, radius) in cards {
         let card = window.pixel_snap_bounds(*card);
         let width = px((radius.as_f32() * scale).ceil() / scale);
+        let inner = match *radius > px(0.0) {
+            true => *radius + px(2.0 / scale),
+            false => px(0.0),
+        };
         let corners = gpui::ContentMask {
             bounds: card.intersect(&below),
         };
         window.with_content_mask(Some(corners), |window| {
             window.paint_quad(gpui::quad(
                 card.dilate(width),
-                *radius + width,
+                inner + width,
                 gpui::transparent_black(),
                 width,
                 tint,
