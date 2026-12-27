@@ -699,7 +699,36 @@ impl GhostexGpuiApp {
             if let Some(account_id) = account_id {
                 payload["accountId"] = json!(account_id);
             }
-            self.receive_sidebar_create_project_agent_payload(&payload.to_string(), cx);
+            let carried_draft = first_input_draft
+                .filter(|draft| !draft.trim().is_empty())
+                .or_else(|| {
+                    draft_move
+                        .as_ref()
+                        .map(|moved| moved.text.as_str())
+                        .filter(|draft| !draft.trim().is_empty())
+                });
+            if let Some(draft) = carried_draft {
+                payload["firstInputDraft"] = json!(draft);
+            }
+            if let Some(model) = draft_move
+                .as_ref()
+                .and_then(|moved| moved.agent_model.as_deref())
+                .filter(|value| !value.trim().is_empty())
+            {
+                payload["agentModel"] = json!(model);
+            }
+            if let Some(effort) = draft_move
+                .as_ref()
+                .and_then(|moved| moved.agent_effort.as_deref())
+                .filter(|value| !value.trim().is_empty())
+            {
+                payload["agentEffort"] = json!(effort);
+            }
+            self.receive_sidebar_create_project_agent_payload_with_draft_move(
+                &payload.to_string(),
+                draft_move,
+                cx,
+            );
             return gpui::Task::ready(Ok(()));
         }
         let hud = self.gx_store_launch_hud();
