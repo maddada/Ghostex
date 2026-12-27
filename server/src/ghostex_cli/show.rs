@@ -769,7 +769,7 @@ fn remote_page(flags: &Flags, computer: &str, file: &str) -> CliResult<ShowPage>
     })
 }
 
-/// What the publishing agent is told when its page did not fit a phone (visual_page_check.rs): fix
+/// What the publishing agent is told when its page did not fit a phone (visual_page_check/): fix
 /// the page and publish it again before replying, since the reader only sees the card once the
 /// block is in the reply.
 ///
@@ -794,7 +794,7 @@ fn phone_note(findings: &[String], file: &str) -> String {
 }
 
 /// What the publishing agent is told when a question sits under mockups that have no Pick button
-/// (visual_page_check.rs `pick_findings`). A warning: the page is published and still works.
+/// (visual_page_check/pick_findings.rs `pick_findings`). A warning: the page is published and still works.
 fn picks_note(findings: &[String], file: &str) -> String {
     let mut note = format!(
         "Pick buttons: the reader cannot pick on the cards (or at all). Fix it, look with `ghostex visual check {file}`, then run ghostex show again and reply with the new block."
