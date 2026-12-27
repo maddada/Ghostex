@@ -18,6 +18,7 @@ use ghostex_gx_chat_core::transcript::prose::prose_markdown;
 use rusqlite::{params, Connection};
 use serde_json::Value;
 
+use super::pass::Pass;
 use super::rebuild;
 use super::session_rows::{listed_sessions, SessionRow};
 use super::store::{self, IndexedWords, NewMessage, TranscriptRow};
@@ -60,15 +61,15 @@ const MAX_FILE_PAUSE: Duration = Duration::from_millis(500);
 const LATE_AFTER_MS: i64 = 24 * 60 * 60 * 1_000;
 
 /// What the index knows about a session row, so an unchanged row is never read again.
-struct KnownSession {
-    updated_at: String,
-    transcript: Option<(i64, PathBuf, SessionChatTranscriptAgent)>,
+pub(super) struct KnownSession {
+    pub(super) updated_at: String,
+    pub(super) transcript: Option<(i64, PathBuf, SessionChatTranscriptAgent)>,
 }
 
 /// Change-detection stamp for `state.db`'s agent session list: when unchanged, sweeps skip
 /// opening `state.db`, scanning/JSON-filtering `sessions`, resolving rows, and pruning deletions.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct SessionRowsStamp {
+pub(super) struct SessionRowsStamp {
     db_path: String,
     db_stamp: DbFileStamp,
     sessions_write_gen: u64,
@@ -77,7 +78,7 @@ struct SessionRowsStamp {
 
 /// Cached progress for one transcript id so unchanged `catch_up` checks avoid querying
 /// `chat-search.sqlite3` or formatting identity strings on Unix.
-struct CachedTranscript {
+pub(super) struct CachedTranscript {
     row: TranscriptRow,
     #[cfg(unix)]
     unix_dev_ino: Option<(u64, u64)>,
@@ -135,13 +136,13 @@ struct SweepOutcome {
 
 pub(super) struct Indexer {
     state: Arc<AppState>,
-    db: Connection,
+    pub(super) db: Connection,
     /// Known sessions indexed by `project_id -> session_id` so lookups borrow `&str` without cloning.
-    sessions: HashMap<String, HashMap<String, KnownSession>>,
+    pub(super) sessions: HashMap<String, HashMap<String, KnownSession>>,
     /// Cached `transcripts` table rows by transcript id (sole writer is this thread).
-    transcripts: HashMap<i64, CachedTranscript>,
+    pub(super) transcripts: HashMap<i64, CachedTranscript>,
     /// Last `state.db` session list stamp and rows, avoiding full `sessions` scans while unchanged.
-    rows_stamp: Option<SessionRowsStamp>,
+    pub(super) rows_stamp: Option<SessionRowsStamp>,
     rows_checked_at: Option<Instant>,
     cached_rows: Vec<SessionRow>,
     /// Indices into `cached_rows` whose `live` flag is true (running or sleeping/Native chats).
@@ -153,13 +154,15 @@ pub(super) struct Indexer {
     missing_transcripts: HashMap<i64, MissingTranscript>,
     /// Open readers of recently active transcripts, keyed by transcript id with last-used instant
     /// so idle readers are evicted instead of accumulating indefinitely.
-    readers: HashMap<i64, (SessionChatIncrementalState, Instant)>,
+    pub(super) readers: HashMap<i64, (SessionChatIncrementalState, Instant)>,
     /// Transcripts whose stored read position was checked against the file this run.
-    verified: HashSet<i64>,
+    pub(super) verified: HashSet<i64>,
+    /// Set while several chats are read in one transaction (pass.rs).
+    pub(super) pass: Option<Pass>,
     last_full: Option<Instant>,
     /// The time of the newest message in the index: ones a day older than it that arrive now are
     /// out of order (store.rs `create`).
-    newest_at: i64,
+    pub(super) newest_at: i64,
     /// Numbering the rows again failed (a full disk, a locked file): not tried again this run.
     renumber_failed: bool,
     words: IndexedWords,
@@ -289,6 +292,7 @@ impl Indexer {
             missing_transcripts: HashMap::new(),
             readers: HashMap::new(),
             verified: HashSet::new(),
+            pass: None,
             last_full: None,
             stop,
             state,
@@ -488,6 +492,7 @@ impl Indexer {
             let mut visited: Vec<usize> = Vec::with_capacity(candidate_count);
             visited.extend(changed_indices);
             visited.extend(self.live_indices.iter().copied());
+            let mut chats = Vec::with_capacity(visited.len());
             for idx in visited {
                 let Some(transcript) = self.cached_rows.get(idx).and_then(|row| {
                     self.known_session(&row.project_id, &row.session_id)
@@ -495,14 +500,11 @@ impl Indexer {
                 }) else {
                     continue;
                 };
-                let (id, path, agent) = transcript;
-                if !done.insert(id) {
-                    continue;
-                }
-                if self.catch_up(id, &path, agent) {
-                    outcome.indexed_any = true;
+                if done.insert(transcript.0) {
+                    chats.push(transcript);
                 }
             }
+            outcome.indexed_any = self.catch_up_together(chats);
             outcome.completed = true;
             return outcome;
         }
@@ -547,20 +549,17 @@ impl Indexer {
 
     /// Reads what the live sessions' transcripts gained.
     fn catch_up_live(&mut self) -> bool {
-        let mut indexed_any = false;
-        let live_indices = self.live_indices.clone();
-        for idx in live_indices {
-            let Some((id, path, agent)) = self.cached_rows.get(idx).and_then(|row| {
-                self.known_session(&row.project_id, &row.session_id)
-                    .and_then(|known| known.transcript.clone())
-            }) else {
-                continue;
-            };
-            if self.catch_up(id, &path, agent) {
-                indexed_any = true;
-            }
-        }
-        indexed_any
+        let chats = self
+            .live_indices
+            .iter()
+            .filter_map(|&idx| {
+                let row = self.cached_rows.get(idx)?;
+                self.known_session(&row.project_id, &row.session_id)?
+                    .transcript
+                    .clone()
+            })
+            .collect();
+        self.catch_up_together(chats)
     }
 
     /// Resolves every row in `self.cached_rows` that is new or changed since the last sweep and
@@ -763,7 +762,12 @@ impl Indexer {
     }
 
     /// Indexes what `path` gained since the last read. Returns whether it read anything.
-    fn catch_up(&mut self, id: i64, path: &Path, agent: SessionChatTranscriptAgent) -> bool {
+    pub(super) fn catch_up(
+        &mut self,
+        id: i64,
+        path: &Path,
+        agent: SessionChatTranscriptAgent,
+    ) -> bool {
         if let Some(missing) = self.missing_transcripts.get(&id) {
             if missing.checked_at.elapsed() < MISSING_RECHECK_INTERVAL
                 && dir_mtime(&missing.parent) == missing.parent_mtime
@@ -848,13 +852,15 @@ impl Indexer {
         // One transaction per stretch of rows: committing often is what a background thread's
         // throttled disk writes make slow. A crash mid-way leaves rows a later read writes again
         // under the same ids.
-        let db = &self.db;
-        if db.execute_batch("BEGIN").is_err() {
+        let gained = version
+            .size
+            .saturating_sub(if rewritten { 0 } else { row.read_to });
+        if !self.begin(id, gained, agent) {
             return false;
         }
         if rewritten {
-            if store::clear_messages(db, id).is_err() {
-                let _ = db.execute_batch("ROLLBACK");
+            if store::clear_messages(&self.db, id).is_err() {
+                self.roll_back();
                 return false;
             }
             self.readers.remove(&id);
@@ -869,12 +875,18 @@ impl Indexer {
         if agent == SessionChatTranscriptAgent::OpenCode {
             crate::session_chat_opencode::refresh_for_path(path);
         }
+        let db = &self.db;
         let mut last_at = 0i64;
         let mut late = 0i64;
         let late_before = self.newest_at - LATE_AFTER_MS;
         let words = &mut self.words;
         let mut pending = 0usize;
+        // A full disk ends the transaction: nothing may be written outside of one, least of all how
+        // far the transcript was read.
         let mut write = |messages: Vec<SessionChatMessage>| {
+            if db.is_autocommit() {
+                return;
+            }
             for message in &messages {
                 if let Some((role, text)) = indexed_text(message) {
                     let at = message.timestamp.unwrap_or(0);
@@ -890,12 +902,20 @@ impl Indexer {
                             text: &text,
                         },
                     );
+                    // Without this message, how far the transcript was read must not be stored.
+                    if new.as_ref().is_err_and(could_not_be_written) {
+                        let _ = db.execute_batch("ROLLBACK");
+                        return;
+                    }
                     late += i64::from(at < late_before && matches!(new, Ok(true)));
                     pending += 1;
                 }
             }
             if pending >= COMMIT_EVERY {
-                let _ = db.execute_batch("COMMIT");
+                if db.execute_batch("COMMIT").is_err() {
+                    let _ = db.execute_batch("ROLLBACK");
+                    return;
+                }
                 std::thread::sleep(BATCH_PAUSE);
                 let _ = db.execute_batch("BEGIN");
                 pending = 0;
@@ -916,7 +936,7 @@ impl Indexer {
                 if rewritten {
                     self.verified.remove(&id);
                 }
-                let _ = db.execute_batch("COMMIT");
+                let _ = self.commit();
                 return false;
             }
         }
@@ -932,20 +952,30 @@ impl Indexer {
             size: version.size,
             mtime_ms,
         };
-        let saved_ok = store::save_progress(db, id, &saved, last_at).is_ok()
+        let saved_ok = !db.is_autocommit()
+            && store::save_progress(db, id, &saved, last_at).is_ok()
             && (late == 0 || store::add_late_messages(db, late).is_ok());
-        let commit_ok = db.execute_batch("COMMIT").is_ok();
+        let commit_ok = self.commit();
         if saved_ok && commit_ok {
             self.newest_at = self.newest_at.max(last_at);
             self.transcripts
                 .insert(id, CachedTranscript::from_row(saved));
+            self.readers.insert(id, (reader, Instant::now()));
         } else {
             self.transcripts.remove(&id);
             self.verified.remove(&id);
         }
-        self.readers.insert(id, (reader, Instant::now()));
         true
     }
+}
+
+/// A full or failing disk, not something about the message.
+fn could_not_be_written(error: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DiskFull, OutOfMemory, SystemIoFailure};
+    matches!(
+        error.sqlite_error_code(),
+        Some(DiskFull | SystemIoFailure | OutOfMemory)
+    )
 }
 
 /// The transcript a session's chat reads, as the open-questions ledger finds it.
