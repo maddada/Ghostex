@@ -66,6 +66,7 @@ fn build_narrow_title_sync_session(
     provider_json: Option<String>,
     launch_json: Option<String>,
     runtime_json: Option<String>,
+    agent_activity_json: Option<String>,
 ) -> Value {
     let provider = provider_json
         .as_deref()
@@ -154,7 +155,15 @@ fn build_narrow_title_sync_session(
     if let Some(v) = runtime.title_source {
         runtime_map.insert("titleSource".to_string(), Value::String(v));
     }
-    if let Some(v) = runtime.agent_activity {
+    let activity = runtime.agent_activity.or_else(|| {
+        agent_activity_json
+            .as_deref()
+            .map(str::trim)
+            .filter(|raw| !raw.is_empty())
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .filter(|value| !value.is_null())
+    });
+    if let Some(v) = activity {
         runtime_map.insert("agentActivity".to_string(), v);
     }
     if let Some(v) = runtime.session_chat_fleet_detected_at {
@@ -197,7 +206,7 @@ fn load_title_sync_candidates(
     let mut statement = db
         .prepare_cached(
             "SELECT projectId, sessionId, title, agentId, lifecycleState, \
-                    providerStateJson, launchSettingsJson, runtimeSettingsJson \
+                    providerStateJson, launchSettingsJson, runtimeSettingsJson, agentActivityJson \
              FROM sessions \
              WHERE lifecycleState = 'running' \
              ORDER BY updatedAt DESC, projectId ASC, sessionId ASC",
@@ -217,6 +226,7 @@ fn load_title_sync_candidates(
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(6)?,
                 row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
             ))
         })
         .map_err(|error| DomainStateError {
@@ -238,6 +248,7 @@ fn load_title_sync_candidates(
         provider_json,
         launch_json,
         runtime_json,
+        agent_activity_json,
     ) in rows
     {
         let project_id = project_id.trim().to_string();
@@ -254,6 +265,7 @@ fn load_title_sync_candidates(
             provider_json,
             launch_json,
             runtime_json,
+            agent_activity_json,
         );
         let fork_retry = fork_initial_rename_retry_target(&session);
         let key = session_observer_key(&project_id, &session_id);

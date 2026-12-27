@@ -109,3 +109,98 @@ fn the_closed_list_answers_when_an_outside_store_cannot_be_read() {
     assert_eq!(result["projects"][0]["projectId"], project["projectId"]);
     assert_eq!(result["projects"][0]["name"], Value::from("Ghostex"));
 }
+
+#[test]
+fn scan_cache_uses_dedicated_cache_db_with_incremental_vacuum_and_prunes_deleted_files() {
+    use super::scan_cache::ScanCache;
+
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    initialize_gxserver_storage(&paths).unwrap();
+    let db = open_gxserver_database(&paths).unwrap();
+
+    let file_live = temp.path().join("live.jsonl");
+    let file_dead = temp.path().join("dead.jsonl");
+    let backup_dir = temp.path().join(".claude-swap-backup");
+    fs::create_dir_all(&backup_dir).unwrap();
+    let file_backup = backup_dir.join("old.jsonl");
+    fs::write(&file_live, "live").unwrap();
+    fs::write(&file_dead, "dead").unwrap();
+    fs::write(&file_backup, "backup").unwrap();
+
+    // First pass caches live + dead, skips backup path.
+    {
+        let mut cache = ScanCache::load(Some(&paths.app_cache_dir), &db).unwrap();
+        let _ = cache
+            .read(&file_live, || Ok(Some("live_val".to_string())))
+            .unwrap();
+        let _ = cache
+            .read(&file_dead, || Ok(Some("dead_val".to_string())))
+            .unwrap();
+        let _ = cache
+            .read(&file_backup, || Ok(Some("backup_val".to_string())))
+            .unwrap();
+        cache.save(true).unwrap();
+    }
+
+    // state.db must NOT have external_session_scan_cache created inside it.
+    let in_state_db: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'external_session_scan_cache')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!in_state_db, "scan cache must live outside state.db");
+
+    let cache_db_path = paths
+        .app_cache_dir
+        .join("external-session-scan-cache.sqlite3");
+    assert!(cache_db_path.is_file());
+    {
+        let conn = Connection::open(&cache_db_path).unwrap();
+        let av: i64 = conn
+            .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
+            .unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM external_session_scan_cache",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            av, 2,
+            "external scan cache must use INCREMENTAL auto_vacuum"
+        );
+        assert_eq!(count, 2, "backup path must not be cached");
+    }
+
+    // Delete dead file and run a second pass -> dead row is pruned, live row stays.
+    fs::remove_file(&file_dead).unwrap();
+    {
+        let mut cache = ScanCache::load(Some(&paths.app_cache_dir), &db).unwrap();
+        let mut called = false;
+        let cached = cache
+            .read(&file_live, || {
+                called = true;
+                Ok(Some("recomputed".to_string()))
+            })
+            .unwrap();
+        assert!(!called, "live unchanged file must hit cache");
+        assert_eq!(cached.as_deref(), Some("live_val"));
+        cache.save(true).unwrap();
+    }
+    let conn = Connection::open(&cache_db_path).unwrap();
+    let count_after: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM external_session_scan_cache",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        count_after, 1,
+        "missing file must be pruned from scan cache"
+    );
+}

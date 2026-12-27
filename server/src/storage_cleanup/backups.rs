@@ -17,6 +17,7 @@ const DATABASE_BACKUP_PREFIXES: &[&str] = &["state.db.bak", "state.db.before-"];
 pub(crate) fn prune_backups(
     gxserver_state_dir: &Path,
     app_state_dir: &Path,
+    app_data_dir: &Path,
     now: SystemTime,
 ) -> Tally {
     let mut tally = prune_tree(
@@ -27,6 +28,12 @@ pub(crate) fn prune_backups(
     );
     tally.add(prune_tree(
         &app_state_dir.join("backups"),
+        Since::Modified,
+        BACKUP_MAX_AGE,
+        now,
+    ));
+    tally.add(prune_tree(
+        &app_data_dir.join("backups"),
         Since::Modified,
         BACKUP_MAX_AGE,
         now,

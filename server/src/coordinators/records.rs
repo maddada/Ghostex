@@ -677,6 +677,72 @@ pub fn unlink_thread(
     Ok(removed > 0)
 }
 
+/// Removes resolved local and remote coordinator thread records older than `max_age_days` whose
+/// local session is either closed (`stopped`) or already gone. Keeps `coordinator_threads` and
+/// `kept_rows`'s in-memory cache bounded over long-lived installations. Checks `EXISTS` before
+/// taking a write lock so quiet passes never contend on `state.db`.
+pub fn prune_old_resolved_threads(db: &Connection, max_age_days: i64) -> usize {
+    let cutoff = (chrono::Utc::now() - chrono::Duration::days(max_age_days.max(1)))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mut removed = 0usize;
+    let has_local: bool = db
+        .query_row(
+            "SELECT EXISTS( \
+               SELECT 1 FROM coordinator_threads t \
+               WHERE t.resolvedAt IS NOT NULL AND t.resolvedAt < ?1 \
+                 AND NOT EXISTS ( \
+                   SELECT 1 FROM sessions s \
+                   WHERE s.projectId = t.projectId AND s.sessionId = t.sessionId \
+                     AND s.lifecycleState <> 'stopped' \
+                 ) \
+             )",
+            [&cutoff],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+    if has_local {
+        if let Ok(deleted) = db.execute(
+            "DELETE FROM coordinator_threads \
+             WHERE resolvedAt IS NOT NULL AND resolvedAt < ?1 \
+               AND NOT EXISTS ( \
+                 SELECT 1 FROM sessions s \
+                 WHERE s.projectId = coordinator_threads.projectId \
+                   AND s.sessionId = coordinator_threads.sessionId \
+                   AND s.lifecycleState <> 'stopped' \
+               )",
+            [&cutoff],
+        ) {
+            if deleted > 0 {
+                note_coordinator_threads_written();
+                removed += deleted;
+            }
+        }
+    }
+    let has_remote: bool = db
+        .query_row(
+            "SELECT EXISTS( \
+               SELECT 1 FROM coordinator_remote_threads \
+               WHERE resolvedAt IS NOT NULL AND resolvedAt < ?1 \
+             )",
+            [&cutoff],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+    if has_remote {
+        if let Ok(deleted) = db.execute(
+            "DELETE FROM coordinator_remote_threads \
+             WHERE resolvedAt IS NOT NULL AND resolvedAt < ?1",
+            [&cutoff],
+        ) {
+            if deleted > 0 {
+                super::remote_threads::note_remote_threads_written();
+                removed += deleted;
+            }
+        }
+    }
+    removed
+}
+
 pub fn set_thread_resolved(
     db: &Connection,
     project_id: &str,

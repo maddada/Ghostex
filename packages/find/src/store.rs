@@ -28,9 +28,13 @@ use crate::scan::{Meta, Record, RecordKind, SessionScope};
 use crate::wyhash::Wyhash;
 
 const SEARCH_DB_FILE_NAME: &str = "search_index.sqlite3";
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const BUSY_TIMEOUT_SECS: u64 = 10;
 const USER_SYNC_BATCH_SIZE: usize = 500;
+const MAX_MISSING_PRUNE_PER_PASS: usize = 500;
+const INCREMENTAL_VACUUM_MIN_FREE_PAGES: i64 = 128;
+const INCREMENTAL_VACUUM_PAGES: i64 = 256;
+const TRIGRAMS_PER_TOKEN: usize = 8;
 const MAX_SUBSEQUENCE_LIKE_CHARS: usize = 8;
 const MAX_ACRONYM_SUPPLEMENT_CHARS: usize = 5;
 const MAX_SUBSEQUENCE_FALLBACK_ROWS: usize = 1_000;
@@ -111,7 +115,7 @@ CREATE INDEX IF NOT EXISTS idx_search_items_kind_ts
 CREATE INDEX IF NOT EXISTS idx_search_items_agent_kind_ts
     ON search_items(agent, kind, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_search_items_source_path
-    ON search_items(source_path);
+    ON search_items(source_path) WHERE source_path <> '';
 CREATE INDEX IF NOT EXISTS idx_search_items_kind_project_ts
     ON search_items(kind, project, ts DESC, agent);
 CREATE INDEX IF NOT EXISTS idx_search_items_ts_doc
@@ -122,6 +126,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_items_fts USING fts5(
     title,
     content='search_items',
     content_rowid='doc_id',
+    detail=none,
     tokenize='trigram'
 );
 
@@ -135,7 +140,7 @@ CREATE TRIGGER IF NOT EXISTS search_items_ad AFTER DELETE ON search_items BEGIN
     VALUES ('delete', old.doc_id, old.text, old.title);
 END;
 
-CREATE TRIGGER IF NOT EXISTS search_items_au AFTER UPDATE ON search_items BEGIN
+CREATE TRIGGER IF NOT EXISTS search_items_au AFTER UPDATE OF text, title ON search_items BEGIN
     INSERT INTO search_items_fts(search_items_fts, rowid, text, title)
     VALUES ('delete', old.doc_id, old.text, old.title);
     INSERT INTO search_items_fts(rowid, text, title)
@@ -219,6 +224,15 @@ fn remove_db_files(path: &Path) {
 
 fn configure_and_init(conn: &mut Connection) -> Result<(), InitError> {
     conn.busy_timeout(Duration::from_secs(BUSY_TIMEOUT_SECS))?;
+    let user_version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if user_version != 0 && user_version != SCHEMA_VERSION {
+        return Err(InitError::SchemaVersionMismatch);
+    }
+    // `PRAGMA auto_vacuum = INCREMENTAL` only takes effect before page 1 is written;
+    // switching `journal_mode = WAL` writes page 1, so `auto_vacuum` must come first on a fresh DB.
+    if user_version == 0 {
+        let _ = conn.pragma_update(None, "auto_vacuum", "INCREMENTAL");
+    }
     let journal_mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
     if !journal_mode.eq_ignore_ascii_case("wal") {
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -227,15 +241,10 @@ fn configure_and_init(conn: &mut Connection) -> Result<(), InitError> {
     conn.pragma_update(None, "journal_size_limit", 524_288)?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
     let _ = conn.pragma_update(None, "cache_size", -16000);
-    let user_version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if user_version == SCHEMA_VERSION {
         ensure_extra_indexes(conn)?;
         return Ok(());
     }
-    if user_version != 0 {
-        return Err(InitError::SchemaVersionMismatch);
-    }
-    let _ = conn.pragma_update(None, "auto_vacuum", "INCREMENTAL");
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let tx_version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if tx_version == 0 {
@@ -423,7 +432,6 @@ impl SearchStore {
             stamps = self.load_user_row_stamps();
         }
         let default_meta = Meta::default();
-        let default_json = default_meta_json();
 
         let dirty: Vec<(u64, &Record)> = records
             .iter()
@@ -509,7 +517,7 @@ impl SearchStore {
                     } else {
                         Some(serde_json::to_string(&rec.meta).unwrap_or_else(|_| "{}".to_string()))
                     };
-                    let meta_json = owned_meta_json.as_deref().unwrap_or(default_json);
+                    let meta_json = owned_meta_json.as_deref().unwrap_or("");
                     match stmt.execute(params![
                         item_key,
                         rec.agent.label(),
@@ -685,9 +693,14 @@ impl SearchStore {
             ) else {
                 return None;
             };
+            let default_meta = Meta::default();
             for (item_key, rec) in &prepared_answers {
-                let meta_json =
-                    serde_json::to_string(&rec.meta).unwrap_or_else(|_| "{}".to_string());
+                let owned_meta_json = if rec.meta == default_meta {
+                    None
+                } else {
+                    Some(serde_json::to_string(&rec.meta).unwrap_or_else(|_| "{}".to_string()))
+                };
+                let meta_json = owned_meta_json.as_deref().unwrap_or("");
                 if let Ok(changed) = stmt.execute(params![
                     item_key,
                     rec.agent.label(),
@@ -752,6 +765,74 @@ impl SearchStore {
         out
     }
 
+    /// Removes indexed transcript files that no longer exist on disk along with their answer rows.
+    pub fn prune_missing_files(&mut self, max_files: usize) -> usize {
+        if max_files == 0 {
+            return 0;
+        }
+        let paths: Vec<String> = {
+            let Ok(mut stmt) = self.conn.prepare("SELECT path FROM indexed_files") else {
+                return 0;
+            };
+            let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) else {
+                return 0;
+            };
+            rows.flatten()
+                .filter(|path| !Path::new(path).exists())
+                .take(max_files)
+                .collect()
+        };
+        if paths.is_empty() {
+            return 0;
+        }
+        let _guard = write_lock();
+        let Ok(tx) = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+        else {
+            return 0;
+        };
+        let mut removed = 0usize;
+        {
+            let Ok(mut del_items) = tx.prepare_cached(
+                "DELETE FROM search_items WHERE source_path = ?1 AND kind = 'agent_answer'",
+            ) else {
+                return 0;
+            };
+            let Ok(mut del_file) = tx.prepare_cached("DELETE FROM indexed_files WHERE path = ?1")
+            else {
+                return 0;
+            };
+            for path in &paths {
+                let _ = del_items.execute([path]);
+                if del_file.execute([path]).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        if tx.commit().is_ok() && removed > 0 {
+            self.write_gen = self.write_gen.wrapping_add(1);
+            removed
+        } else {
+            0
+        }
+    }
+
+    /// Reclaims excess freelist pages incrementally and updates SQLite query planner statistics.
+    pub fn maintain(&mut self) {
+        let _guard = write_lock();
+        let free_pages: i64 = self
+            .conn
+            .pragma_query_value(None, "freelist_count", |row| row.get(0))
+            .unwrap_or(0);
+        if free_pages >= INCREMENTAL_VACUUM_MIN_FREE_PAGES {
+            let _ = self.conn.execute_batch(&format!(
+                "PRAGMA incremental_vacuum({INCREMENTAL_VACUUM_PAGES});"
+            ));
+        }
+        let _ = self.conn.execute_batch("PRAGMA optimize;");
+    }
+
     /// Incrementally index newest changed transcript files within `max_files` and `max_duration`.
     pub fn sync_answer_sources_budgeted(
         &mut self,
@@ -779,6 +860,14 @@ impl SearchStore {
             let answers = extract_answers_from_file(&source);
             stats.answers_written += self.write_source_answers(&source, &answers);
             stats.files_indexed += 1;
+        }
+        let pruned = if pending_seen == 0 && started.elapsed() < max_duration {
+            self.prune_missing_files(MAX_MISSING_PRUNE_PER_PASS)
+        } else {
+            0
+        };
+        if stats.files_indexed > 0 || pruned > 0 {
+            self.maintain();
         }
         stats.remaining_files = pending_seen;
         stats
@@ -855,17 +944,47 @@ impl SearchStore {
         Some(written)
     }
 
+    /// Spread trigrams across `token` (first and last always included, up to `TRIGRAMS_PER_TOKEN`)
+    /// so `detail=none` trigram FTS5 can match without positional phrase queries.
+    fn token_trigrams(token: &str) -> Vec<String> {
+        let chars: Vec<char> = token.chars().collect();
+        if chars.len() < 3 {
+            return Vec::new();
+        }
+        let total = chars.len() - 2;
+        let indices: Vec<usize> = if total <= TRIGRAMS_PER_TOKEN {
+            (0..total).collect()
+        } else {
+            (0..TRIGRAMS_PER_TOKEN)
+                .map(|i| i * (total - 1) / (TRIGRAMS_PER_TOKEN - 1))
+                .collect()
+        };
+        let mut out = Vec::with_capacity(indices.len());
+        let mut seen = HashSet::with_capacity(indices.len());
+        for start in indices {
+            let tri: String = chars[start..start + 3].iter().collect();
+            if seen.insert(tri.clone()) {
+                out.push(tri);
+            }
+        }
+        out
+    }
+
     /// Build a safe FTS5 trigram query expression for queries that contain at least one >= 3-char token.
     fn fts5_trigram_query(raw: &str) -> Option<String> {
-        let tokens: Vec<String> = raw
-            .split_whitespace()
-            .filter(|t| t.chars().count() >= 3)
-            .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-            .collect();
-        if tokens.is_empty() {
+        let mut seen = HashSet::new();
+        let mut trigrams = Vec::new();
+        for token in raw.split_whitespace().filter(|t| t.chars().count() >= 3) {
+            for tri in Self::token_trigrams(token) {
+                if seen.insert(tri.clone()) {
+                    trigrams.push(format!("\"{}\"", tri.replace('"', "\"\"")));
+                }
+            }
+        }
+        if trigrams.is_empty() {
             None
         } else {
-            Some(tokens.join(" "))
+            Some(trigrams.join(" "))
         }
     }
 
@@ -1321,5 +1440,201 @@ impl SearchStore {
 
     pub fn load_recent_records(&self, kinds: &[RecordKind], limit: usize) -> Vec<Record> {
         self.query_empty_page(kinds, &[], None, 0, limit).records
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_record(agent: Agent, kind: RecordKind, text: &str, ts: i64) -> Record {
+        Record {
+            agent,
+            kind,
+            interrupted: false,
+            title: "Sample title".to_string(),
+            text: text.to_string(),
+            project: "/tmp/project".to_string(),
+            session: "sess-1".to_string(),
+            ts,
+            meta: Meta::default(),
+        }
+    }
+
+    #[test]
+    fn fresh_store_sets_incremental_auto_vacuum_detail_none_and_empty_default_meta() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = SearchStore::open(dir.path()).expect("open search store");
+
+        let auto_vacuum: i64 = store
+            .conn
+            .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
+            .unwrap();
+        let user_version: i64 = store
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        let journal_mode: String = store
+            .conn
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(auto_vacuum, 2, "auto_vacuum must be INCREMENTAL (2)");
+        assert_eq!(user_version, SCHEMA_VERSION);
+        assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
+
+        let fts_sql: String = store
+            .conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'search_items_fts'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            fts_sql.contains("detail=none"),
+            "expected detail=none: {fts_sql}"
+        );
+
+        let trigger_sql: String = store
+            .conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'search_items_au'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            trigger_sql.contains("AFTER UPDATE OF text, title"),
+            "expected scoped update trigger: {trigger_sql}"
+        );
+
+        let rec = sample_record(
+            Agent::Claude,
+            RecordKind::User,
+            "refactor sqlite migration pipeline cleanly",
+            1_700_000_000,
+        );
+        let stats = store.sync_user_records(&[rec.clone()]);
+        assert_eq!(stats.written, 1);
+        assert!(stats.complete);
+
+        let stored_meta: String = store
+            .conn
+            .query_row("SELECT meta_json FROM search_items LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            stored_meta, "",
+            "default meta should not repeat 184-byte JSON"
+        );
+
+        // Multi-word and long-token queries must work under detail=none trigram FTS5.
+        let hits = store.query_candidates("refactor migration", &[], &[], None, 50);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].text, rec.text);
+        assert_eq!(hits[0].meta, Meta::default());
+
+        let short_hits = store.query_candidates("sq", &[], &[], None, 50);
+        assert_eq!(short_hits.len(), 1);
+
+        // Updating non-text metadata must keep FTS index intact.
+        let mut updated = rec.clone();
+        updated.ts += 100;
+        updated.project = "/tmp/other".to_string();
+        assert_eq!(store.sync_user_records(&[updated]).written, 1);
+        let hits_after = store.query_candidates("pipeline", &[], &[], None, 50);
+        assert_eq!(hits_after.len(), 1);
+        assert_eq!(hits_after[0].project, "/tmp/other");
+    }
+
+    #[test]
+    fn v1_store_is_cleanly_recreated_at_v2_and_prunes_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = SearchStore::db_path_for(dir.path());
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 CREATE TABLE legacy_marker (id INTEGER PRIMARY KEY);
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        }
+        let mut store = SearchStore::open(dir.path()).expect("recreate v1 -> v2");
+        let version: i64 = store
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        let auto_vacuum: i64 = store
+            .conn
+            .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        assert_eq!(auto_vacuum, 2);
+
+        // Seed one existing file and one missing file in indexed_files + search_items.
+        let live_file = dir.path().join("live.jsonl");
+        fs::write(&live_file, "hello").unwrap();
+        let missing_file = dir.path().join("deleted.jsonl");
+
+        let live_src = TranscriptSource {
+            agent: Agent::Claude,
+            path: live_file.clone(),
+            session_id: "s-live".to_string(),
+            project: "/p".to_string(),
+            title: "Live".to_string(),
+            size: 5,
+            mtime_ns: 1,
+            mtime_sec: 1,
+        };
+        let missing_src = TranscriptSource {
+            agent: Agent::Claude,
+            path: missing_file.clone(),
+            session_id: "s-dead".to_string(),
+            project: "/p".to_string(),
+            title: "Dead".to_string(),
+            size: 5,
+            mtime_ns: 1,
+            mtime_sec: 1,
+        };
+        store.write_source_answers(
+            &live_src,
+            &[sample_record(
+                Agent::Claude,
+                RecordKind::AgentAnswer,
+                "live answer text",
+                10,
+            )],
+        );
+        store.write_source_answers(
+            &missing_src,
+            &[sample_record(
+                Agent::Claude,
+                RecordKind::AgentAnswer,
+                "deleted answer text",
+                20,
+            )],
+        );
+        assert_eq!(store.prune_missing_files(100), 1);
+        store.maintain();
+
+        let remaining_files: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM indexed_files", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(remaining_files, 1);
+        assert_eq!(
+            store
+                .query_candidates("deleted answer", &[], &[], None, 10)
+                .len(),
+            0
+        );
+        assert_eq!(
+            store
+                .query_candidates("live answer", &[], &[], None, 10)
+                .len(),
+            1
+        );
     }
 }

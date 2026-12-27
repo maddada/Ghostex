@@ -46,7 +46,7 @@ pub struct StorageInitReport {
 }
 
 /// Free-page floor for `VACUUM` on client-storage (512 × 4 KiB = 2 MiB; catches ~4-5 MiB freelist
-/// bloat once free pages make up at least a quarter of the file; Q1709, 2026-12-16).
+/// bloat once free pages make up at least 15% of the file; Q1709, 2026-12-16).
 const VACUUM_MIN_FREE_PAGES: i64 = 512;
 /// Truncate an oversized `-wal` file on startup (above 1 MiB, twice `journal_size_limit`).
 const WAL_CHECKPOINT_OVER_BYTES: u64 = 1024 * 1024;
@@ -58,16 +58,18 @@ fn wal_path_for(database: &Path) -> std::path::PathBuf {
 }
 
 /// Best-effort startup space reclamation: runs `VACUUM` when free pages are at least
-/// [`VACUUM_MIN_FREE_PAGES`] and a quarter of the file, and checkpoints/truncates an oversized WAL.
+/// [`VACUUM_MIN_FREE_PAGES`] and at least 15% of the file, refreshes planner statistics via
+/// `PRAGMA optimize`, and checkpoints/truncates an oversized WAL.
 fn reclaim_free_pages_and_wal(connection: &Connection, database: &Path) -> bool {
     let should_vacuum = (|| -> rusqlite::Result<bool> {
         let free_pages: i64 =
             connection.query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
         let total_pages: i64 = connection.query_row("PRAGMA page_count", [], |row| row.get(0))?;
-        Ok(free_pages >= VACUUM_MIN_FREE_PAGES && free_pages * 4 >= total_pages)
+        Ok(free_pages >= VACUUM_MIN_FREE_PAGES && free_pages * 20 >= total_pages * 3)
     })()
     .unwrap_or(false);
     let vacuumed = should_vacuum && connection.execute_batch("VACUUM").is_ok();
+    let _ = connection.execute_batch("PRAGMA optimize;");
     let wal_oversized = std::fs::metadata(wal_path_for(database))
         .is_ok_and(|meta| meta.len() > WAL_CHECKPOINT_OVER_BYTES);
     if vacuumed || wal_oversized {

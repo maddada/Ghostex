@@ -2798,7 +2798,7 @@ fn read_prompt_state(
 // Params + helpers
 // ---------------------------------------------------------------------------
 
-fn snapshot_value(snapshot: &SessionChatQueueSnapshot) -> Value {
+pub(crate) fn snapshot_value(snapshot: &SessionChatQueueSnapshot) -> Value {
     let mut value = Map::new();
     snapshot.insert_into(&mut value);
     Value::Object(value)

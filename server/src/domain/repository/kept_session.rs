@@ -172,17 +172,32 @@ pub(crate) fn read_frame_session(
             .unwrap_or(Value::Null)
     };
     db.prepare_cached(
-        "SELECT agentId, createdAt, launchSettingsJson, runtimeSettingsJson FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+        "SELECT agentId, createdAt, launchSettingsJson, runtimeSettingsJson, agentActivityJson FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
     )
     .and_then(|mut statement| {
         statement.query_row(params![project_id, session_id], |row| {
+            let mut runtime = json(row, 3);
+            if let Some(object) = runtime.as_object_mut() {
+                if !object.contains_key("agentActivity") {
+                    if let Some(activity) = row
+                        .get::<_, Option<String>>(4)?
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|raw| !raw.is_empty())
+                        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                        .filter(|value| !value.is_null())
+                    {
+                        object.insert("agentActivity".to_string(), activity);
+                    }
+                }
+            }
             Ok(Arc::new(serde_json::json!({
                 "projectId": project_id,
                 "sessionId": session_id,
                 "agentId": row.get::<_, Option<String>>(0)?,
                 "createdAt": row.get::<_, String>(1)?,
                 "launchSettings": json(row, 2),
-                "runtimeSettings": json(row, 3),
+                "runtimeSettings": runtime,
             })))
         })
     })

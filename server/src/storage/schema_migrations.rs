@@ -1512,4 +1512,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0115_session_chat_queued_suggestions",
         sql: include_str!("migrations/0115_session_chat_queued_suggestions.sql"),
     },
+    Migration {
+        id: "0116_sqlite_perf_optimizations",
+        sql: include_str!("migrations/0116_sqlite_perf_optimizations.sql"),
+    },
 ];

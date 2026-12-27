@@ -40,3 +40,103 @@ pub(crate) fn expired_closed_sessions(
     }
     Ok(expired)
 }
+
+/// Non-FK side tables whose rows belong strictly to one `(projectId, sessionId)` row in `sessions`.
+const ORPHAN_SESSION_TABLES: &[&str] = &[
+    "session_chat_draft_versions",
+    "session_chat_drafts",
+    "session_chat_draft_handoffs",
+    "session_chat_draft_recovery",
+    "session_chat_delivered_drafts",
+    "session_chat_first_messages",
+    "session_chat_resources",
+    "session_chat_model_selections",
+    "session_agent_notes",
+];
+
+/// Drops side-table rows for a session that has just been removed from `sessions`.
+/// `session_chat_queue_versions` is removed only when no stranded user-answer prompts remain in
+/// `session_chat_queued_prompts` for that session.
+pub(crate) fn forget_session_side_tables(db: &Connection, project_id: &str, session_id: &str) {
+    for table in ORPHAN_SESSION_TABLES {
+        let sql = format!("DELETE FROM {table} WHERE projectId = ?1 AND sessionId = ?2");
+        let _ = db.execute(&sql, params![project_id, session_id]);
+    }
+    let _ = db.execute(
+        "DELETE FROM session_chat_queue_versions \
+         WHERE projectId = ?1 AND sessionId = ?2 \
+           AND NOT EXISTS ( \
+             SELECT 1 FROM session_chat_queued_prompts q \
+             WHERE q.projectId = session_chat_queue_versions.projectId \
+               AND q.sessionId = session_chat_queue_versions.sessionId \
+           )",
+        params![project_id, session_id],
+    );
+}
+
+/// Removes orphaned rows from non-FK session side tables whose `(projectId, sessionId)` no longer
+/// exists in `sessions`. Each table checks `EXISTS` before taking a write lock.
+pub(crate) fn prune_orphaned_session_rows(db: &Connection) -> usize {
+    let mut removed = 0usize;
+    for table in ORPHAN_SESSION_TABLES {
+        let check_sql = format!(
+            "SELECT EXISTS( \
+               SELECT 1 FROM {table} t \
+               WHERE NOT EXISTS ( \
+                 SELECT 1 FROM sessions s \
+                 WHERE s.projectId = t.projectId AND s.sessionId = t.sessionId \
+               ) \
+             )"
+        );
+        let has_orphans: bool = db
+            .query_row(&check_sql, [], |row| row.get(0))
+            .unwrap_or(false);
+        if !has_orphans {
+            continue;
+        }
+        let delete_sql = format!(
+            "DELETE FROM {table} \
+             WHERE NOT EXISTS ( \
+               SELECT 1 FROM sessions s \
+               WHERE s.projectId = {table}.projectId AND s.sessionId = {table}.sessionId \
+             )"
+        );
+        removed += db.execute(&delete_sql, []).unwrap_or(0);
+    }
+    let has_queue_ver_orphans: bool = db
+        .query_row(
+            "SELECT EXISTS( \
+               SELECT 1 FROM session_chat_queue_versions v \
+               WHERE NOT EXISTS ( \
+                 SELECT 1 FROM sessions s \
+                 WHERE s.projectId = v.projectId AND s.sessionId = v.sessionId \
+               ) \
+               AND NOT EXISTS ( \
+                 SELECT 1 FROM session_chat_queued_prompts q \
+                 WHERE q.projectId = v.projectId AND q.sessionId = v.sessionId \
+               ) \
+             )",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+    if has_queue_ver_orphans {
+        removed += db
+            .execute(
+                "DELETE FROM session_chat_queue_versions \
+                 WHERE NOT EXISTS ( \
+                   SELECT 1 FROM sessions s \
+                   WHERE s.projectId = session_chat_queue_versions.projectId \
+                     AND s.sessionId = session_chat_queue_versions.sessionId \
+                 ) \
+                 AND NOT EXISTS ( \
+                   SELECT 1 FROM session_chat_queued_prompts q \
+                   WHERE q.projectId = session_chat_queue_versions.projectId \
+                     AND q.sessionId = session_chat_queue_versions.sessionId \
+                 )",
+                [],
+            )
+            .unwrap_or(0);
+    }
+    removed
+}

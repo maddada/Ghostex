@@ -115,8 +115,57 @@ pub(crate) fn submitted_nothing(code: &str) -> bool {
 /// leaves the row `sending`, which the next attempt treats as interrupted.
 pub(crate) struct Attempt {
     key: SendRequestKey,
+    endpoint: String,
     paths: GxserverPaths,
     done: watch::Sender<bool>,
+}
+
+/// Drops bulky live-snapshot fields (`queue`, `draft`) before persisting a
+/// `/api/queueSessionChatPrompt` idempotency receipt so repeated enqueues do not store O(N^2)
+/// copies of every queued prompt in `session_chat_send_requests`. Replays re-hydrate those fields
+/// from the live queue snapshot.
+fn compact_stored_response(endpoint: &str, result: &Value) -> String {
+    if endpoint != "/api/queueSessionChatPrompt" {
+        return result.to_string();
+    }
+    let Some(object) = result.as_object() else {
+        return result.to_string();
+    };
+    let mut compact = object.clone();
+    compact.remove("queue");
+    compact.remove("draft");
+    Value::Object(compact).to_string()
+}
+
+fn hydrate_stored_response(
+    db: &Connection,
+    key: &SendRequestKey,
+    endpoint: &str,
+    mut value: Value,
+) -> Value {
+    if endpoint == "/api/queueSessionChatPrompt" {
+        if let Some(object) = value.as_object_mut() {
+            if !object.contains_key("queue") {
+                if let Ok(snapshot) =
+                    crate::session_chat_queue::read_snapshot(db, &key.project_id, &key.session_id)
+                {
+                    if let Value::Object(snap_map) =
+                        crate::session_chat_queue::snapshot_value(&snapshot)
+                    {
+                        if let Some(queue) = snap_map.get("queue") {
+                            object.insert("queue".to_string(), queue.clone());
+                        }
+                        if let Some(draft) = snap_map.get("draft") {
+                            object
+                                .entry("draft".to_string())
+                                .or_insert_with(|| draft.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    value
 }
 
 impl Attempt {
@@ -143,7 +192,7 @@ impl Attempt {
                     } else {
                         STATE_REFUSED
                     },
-                    result.map(Value::to_string),
+                    result.map(|value| compact_stored_response(&self.endpoint, value)),
                     now_ms(),
                 ],
             );
@@ -174,7 +223,7 @@ pub(crate) fn begin(
     endpoint: &str,
     needles: &[String],
 ) -> Result<Begin, DomainStateError> {
-    let attempt = match reserve_attempt(paths, key) {
+    let attempt = match reserve_attempt(paths, key, endpoint) {
         Ok(a) => a,
         Err(waiting) => return Ok(Begin::InFlight(waiting)),
     };
@@ -183,7 +232,7 @@ pub(crate) fn begin(
     let row = db
         .query_row(
             r#"
-            SELECT state, response, needles, createdAtMs FROM session_chat_send_requests
+            SELECT state, response, needles, createdAtMs, endpoint FROM session_chat_send_requests
             WHERE projectId = ?1 AND sessionId = ?2 AND sendRequestId = ?3
             "#,
             params![key.project_id, key.session_id, key.send_request_id],
@@ -193,18 +242,25 @@ pub(crate) fn begin(
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, i64>(3)?,
+                    row.get::<_, String>(4)?,
                 ))
             },
         )
         .optional()
         .map_err(sql_error)?;
     match row {
-        Some((state, response, _, _)) if state == STATE_SENT => Ok(Begin::Sent(
-            response
+        Some((state, response, _, _, stored_endpoint)) if state == STATE_SENT => {
+            let parsed = response
                 .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_else(|| json!({})),
-        )),
-        Some((state, _, stored_needles, since_ms)) if state == STATE_SENDING => {
+                .unwrap_or_else(|| json!({}));
+            Ok(Begin::Sent(hydrate_stored_response(
+                &db,
+                key,
+                &stored_endpoint,
+                parsed,
+            )))
+        }
+        Some((state, _, stored_needles, since_ms, _)) if state == STATE_SENDING => {
             Ok(Begin::Interrupted {
                 since_ms,
                 needles: serde_json::from_str(&stored_needles).unwrap_or_default(),
@@ -222,7 +278,7 @@ pub(crate) fn begin_again(
     endpoint: &str,
     needles: &[String],
 ) -> Result<Begin, DomainStateError> {
-    let attempt = match reserve_attempt(paths, key) {
+    let attempt = match reserve_attempt(paths, key, endpoint) {
         Ok(a) => a,
         Err(waiting) => return Ok(Begin::InFlight(waiting)),
     };
@@ -278,6 +334,7 @@ fn start_attempt(
 fn reserve_attempt(
     paths: &GxserverPaths,
     key: &SendRequestKey,
+    endpoint: &str,
 ) -> Result<Attempt, watch::Receiver<bool>> {
     let mut in_flight = in_flight_sends()
         .lock()
@@ -289,6 +346,7 @@ fn reserve_attempt(
     in_flight.insert(key.clone(), waiting);
     Ok(Attempt {
         key: key.clone(),
+        endpoint: endpoint.to_string(),
         paths: paths.clone(),
         done,
     })
@@ -351,21 +409,21 @@ pub(crate) fn stored_send_result(
     key: &SendRequestKey,
 ) -> Option<Map<String, Value>> {
     let db = open_gxserver_database(paths).ok()?;
-    let text: String = db
+    let (endpoint, text): (String, String) = db
         .query_row(
             r#"
-            SELECT response FROM session_chat_send_requests
+            SELECT endpoint, response FROM session_chat_send_requests
             WHERE projectId = ?1 AND sessionId = ?2 AND sendRequestId = ?3 AND state = 'sent'
             "#,
             params![key.project_id, key.session_id, key.send_request_id],
-            |row| row.get::<_, Option<String>>(0),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
         )
         .optional()
         .ok()
         .flatten()
-        .flatten()?;
-    serde_json::from_str::<Value>(&text)
-        .ok()?
+        .and_then(|(endpoint, response)| response.map(|text| (endpoint, text)))?;
+    let parsed = serde_json::from_str::<Value>(&text).ok()?;
+    hydrate_stored_response(&db, key, &endpoint, parsed)
         .as_object()
         .cloned()
 }

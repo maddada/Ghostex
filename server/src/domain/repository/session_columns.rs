@@ -7,7 +7,7 @@ use rusqlite::{
 };
 
 /// The columns of `session_column_values` after the project's and the chat's id, in its order.
-const COLUMNS: [&str; 29] = [
+const COLUMNS: [&str; 30] = [
     "kind",
     "title",
     "lifecycleState",
@@ -37,6 +37,7 @@ const COLUMNS: [&str; 29] = [
     "snoozedAt",
     "snoozedUntil",
     "isParked",
+    "agentActivityJson",
 ];
 
 /// Sets the columns of the chat in `values` (`session_column_values`) that are not stored like that
@@ -112,6 +113,16 @@ mod tests {
             "title" | "zmxName" | "createdAt" | "updatedAt" => {
                 text(["", "a", "b", "ü 'x'"][number])
             }
+            "agentActivityJson" => match number {
+                0 => Value::Null,
+                _ => text(
+                    [
+                        r#"{"activity":"working","updatedAt":"1"}"#,
+                        r#"{"activity":"idle","updatedAt":"2"}"#,
+                        r#"{"activity":"attention","reason":"prompt"}"#,
+                    ][number - 1],
+                ),
+            },
             column if column.ends_with("Json") => text(
                 [
                     "{}",

@@ -322,6 +322,7 @@ pub(crate) fn recent_project_from_project(
 
 #[derive(Debug)]
 pub(crate) struct SessionRow {
+    agent_activity_json: Option<String>,
     agent_id: Option<String>,
     attention_rules_json: String,
     command_id: Option<String>,
@@ -388,6 +389,9 @@ pub(crate) fn session_row_from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<
         settled_override_at: row.get("settledOverrideAt")?,
         snoozed_at: row.get("snoozedAt")?,
         snoozed_until: row.get("snoozedUntil")?,
+        agent_activity_json: row
+            .get::<_, Option<String>>("agentActivityJson")
+            .unwrap_or(None),
     })
 }
 
@@ -407,12 +411,28 @@ pub(crate) fn session_from_row(server_id: &str, row: SessionRow) -> DomainResult
         "session",
         &row_id,
     )?;
-    let runtime_settings = parse_object_map(
+    let mut runtime_settings = parse_object_map(
         &row.runtime_settings_json,
         "runtimeSettingsJson",
         "session",
         &row_id,
     )?;
+    // Prefer an explicit `agentActivity` inside `runtimeSettingsJson` when present (pre-0116 rows,
+    // direct SQL `json_set` writers, or a newer write left by a rolled-back older gxserver);
+    // normal writes strip `agentActivity` out of `runtimeSettingsJson` and store it in
+    // `agentActivityJson`.
+    if !runtime_settings.contains_key("agentActivity") {
+        if let Some(activity) = row
+            .agent_activity_json
+            .as_deref()
+            .map(str::trim)
+            .filter(|raw| !raw.is_empty())
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .filter(|value| !value.is_null())
+        {
+            runtime_settings.insert("agentActivity".to_string(), activity);
+        }
+    }
     let worktree = parse_object_map(&row.worktree_json, "worktreeJson", "session", &row_id)?;
     /*
     CDXC:Sessions 2026-06-22-05:58:
@@ -647,6 +667,10 @@ pub(crate) fn session_column_values(session: &Value) -> DomainResult<Vec<rusqlit
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    let empty_runtime = json!({});
+    let raw_runtime = object.get("runtimeSettings").unwrap_or(&empty_runtime);
+    let (runtime_without_activity, agent_activity_json) =
+        split_runtime_agent_activity(raw_runtime)?;
     let values = vec![
         sql_text(required_string(object, "projectId")?),
         sql_text(required_string(object, "sessionId")?),
@@ -672,7 +696,7 @@ pub(crate) fn session_column_values(session: &Value) -> DomainResult<Vec<rusqlit
         )?),
         sql_text(stringify_domain_json_field(
             "runtimeSettings",
-            object.get("runtimeSettings").unwrap_or(&json!({})),
+            &runtime_without_activity,
         )?),
         sql_text(stringify_domain_json_field(
             "completionRules",
@@ -709,8 +733,32 @@ pub(crate) fn session_column_values(session: &Value) -> DomainResult<Vec<rusqlit
         sql_optional_text(optional_string(object, "snoozedAt")),
         sql_optional_text(optional_string(object, "snoozedUntil")),
         sql_i64(bool_field(object, "isParked") as i64),
+        sql_optional_text(agent_activity_json),
     ];
     Ok(values)
+}
+
+/// Extracts `agentActivity` out of `runtimeSettings` into its dedicated column so frequent
+/// activity transitions never rewrite the cold `runtimeSettingsJson` blob or re-evaluate its
+/// JSON indexes and triggers.
+fn split_runtime_agent_activity(runtime: &Value) -> DomainResult<(Value, Option<String>)> {
+    let Some(map) = runtime.as_object() else {
+        return Ok((runtime.clone(), None));
+    };
+    let Some(activity) = map.get("agentActivity") else {
+        return Ok((runtime.clone(), None));
+    };
+    let mut trimmed = map.clone();
+    trimmed.remove("agentActivity");
+    let activity_json =
+        if activity.is_null() {
+            None
+        } else {
+            Some(serde_json::to_string(activity).map_err(|_| {
+                DomainStateError::bad_request("Invalid runtimeSettings.agentActivity.")
+            })?)
+        };
+    Ok((Value::Object(trimmed), activity_json))
 }
 
 fn sql_text(value: String) -> rusqlite::types::Value {

@@ -39,15 +39,18 @@ pub fn prune(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> 
             return Err(error);
         }
     }
-    if let Ok(mut stmt) = db.prepare_cached(
-        "SELECT number FROM coordinator_work_items \
-         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
-    ) {
-        if let Ok(rows) = stmt.query_map(params![key.0, key.1], |row| row.get::<_, i64>(0)) {
-            let live: std::collections::HashSet<i64> = rows.flatten().collect();
-            super::active_pipeline::prune_item_outcomes(db, key, &live);
-        }
-    }
+    let mut stmt = db
+        .prepare_cached(
+            "SELECT itemNumber FROM coordinator_work_items \
+             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
+        )
+        .map_err(sql_error)?;
+    let live: std::collections::HashSet<i64> = stmt
+        .query_map(params![key.0, key.1], |row| row.get::<_, i64>(0))
+        .map_err(sql_error)?
+        .collect::<Result<_, _>>()
+        .map_err(sql_error)?;
+    super::active_pipeline::prune_item_outcomes(db, key, &live);
     Ok(())
 }
 
@@ -260,5 +263,51 @@ mod tests {
         add_request(&db, 5, 0);
         prune(&db, &key()).unwrap();
         assert_eq!(named(&db), vec![3, 5]);
+    }
+
+    /// Regression test: `work_prune.rs` previously queried `SELECT number` instead of
+    /// `SELECT itemNumber`, silently skipping `prune_item_outcomes` on every hourly sweep.
+    #[test]
+    fn prune_removes_stale_item_outcomes_for_archived_and_dropped_items() {
+        let db = db();
+        write_work_item(&db, &key(), &item(1, 1)).unwrap();
+        write_work_item(&db, &key(), &finished(2, 2, 8)).unwrap();
+        super::super::active_pipeline::upsert_item_outcome(
+            &db,
+            &key(),
+            1,
+            Some("2026-12-20T00:00:00.000Z"),
+            Some("active target"),
+            Some("done"),
+        );
+        super::super::active_pipeline::upsert_item_outcome(
+            &db,
+            &key(),
+            2,
+            Some("2026-12-10T00:00:00.000Z"),
+            Some("old target"),
+            Some("done"),
+        );
+        super::super::active_pipeline::upsert_item_outcome(
+            &db,
+            &key(),
+            99,
+            Some("2026-12-10T00:00:00.000Z"),
+            Some("orphan target"),
+            Some("done"),
+        );
+
+        prune(&db, &key()).unwrap();
+
+        let outcomes = super::super::active_pipeline::read_item_outcomes(&db, &key());
+        assert!(outcomes.contains_key(&1), "live item outcome must be kept");
+        assert!(
+            !outcomes.contains_key(&2),
+            "archived item outcome must be pruned"
+        );
+        assert!(
+            !outcomes.contains_key(&99),
+            "missing item outcome must be pruned"
+        );
     }
 }

@@ -30,7 +30,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
     let journal_mode: String = db
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .expect("journal_mode");
-    assert_eq!(user_version, 115);
+    assert_eq!(user_version, 116);
     assert_eq!(foreign_keys, 1);
     assert_eq!(journal_mode, "wal");
     assert_eq!(
@@ -56,6 +56,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_cleanup_scope_grants_active".to_string(),
             "idx_coordinator_coming_pages_open".to_string(),
             "idx_coordinator_remote_threads_coordinator".to_string(),
+            "idx_coordinator_thread_rule_assignments_hash".to_string(),
             "idx_coordinator_threads_coordinator".to_string(),
             "idx_delayed_sends_due".to_string(),
             "idx_gbots_api_messages_key".to_string(),
@@ -81,6 +82,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_role_handoffs_target".to_string(),
             "idx_session_agent_restarts_session".to_string(),
             "idx_session_chat_queued_prompts_session".to_string(),
+            "idx_session_chat_send_requests_updated".to_string(),
             "idx_session_handovers_from".to_string(),
             "idx_session_handovers_to".to_string(),
             "idx_session_secret_lines_session".to_string(),
@@ -167,6 +169,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "snoozedUntil",
             "isParked",
             "sessionTag",
+            "agentActivityJson",
         ]
     );
     assert_eq!(
@@ -998,4 +1001,366 @@ fn query_project_names_and_paths(db: &Connection) -> Vec<(String, String)> {
         .expect("project rows")
         .collect::<std::result::Result<Vec<_>, _>>()
         .expect("project row values")
+}
+
+/// End-to-end upgrade (0115 -> 0116) + simulated rollback + hot-path `agentActivityJson` split.
+#[test]
+fn migration_0116_upgrades_from_0115_splits_agent_activity_and_stays_go_back_safe() {
+    use crate::domain::DomainRepository;
+    use serde_json::{json, Value};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    ensure_gxserver_storage_layout(&paths).expect("layout");
+
+    // 1. Apply migrations 0001..=0115 only (simulating a live 14.3.0 state.db before upgrade).
+    {
+        let mut db = open_gxserver_database(&paths).expect("open db");
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, appliedAt TEXT NOT NULL);",
+        )
+        .unwrap();
+        for migration in GXSERVER_STORAGE_MIGRATIONS {
+            if migration.id == "0116_sqlite_perf_optimizations" {
+                break;
+            }
+            let tx = db.transaction().unwrap();
+            tx.execute_batch(migration.sql).unwrap();
+            tx.execute(
+                "INSERT INTO schema_migrations (id, appliedAt) VALUES (?1, '2026-12-26T00:00:00.000Z')",
+                [migration.id],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        // Seed a pre-0116 session with agentActivity inside runtimeSettingsJson + big cold payload.
+        db.execute(
+            "INSERT INTO projects (projectId, name, path, createdAt, updatedAt) VALUES ('P1', 'App', '/tmp/app', '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+        let big_payload = "x".repeat(8192);
+        db.execute(
+            "INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, runtimeSettingsJson, createdAt, updatedAt)
+             VALUES ('P1', 'Gpre', 'agent', 'Legacy Chat', 'running', '{}', 'S1-P1-Gpre', ?1, '2026-12-26T00:00:00.000Z', '2026-12-26T00:00:00.000Z')",
+            [json!({
+                "agentSessionId": "claude-legacy-1",
+                "firstUserMessage": big_payload,
+                "agentActivity": { "activity": "working", "updatedAt": "2026-12-26T00:00:00.000Z" }
+            })
+            .to_string()],
+        )
+        .unwrap();
+        // Seed legacy external_session_scan_cache rows inside state.db.
+        db.execute_batch(
+            "CREATE TABLE external_session_scan_cache (path TEXT PRIMARY KEY, modified TEXT NOT NULL, size INTEGER NOT NULL, payload TEXT NOT NULL);
+             INSERT INTO external_session_scan_cache VALUES ('/gone/transcript.jsonl', '2026-01-01T00:00:00Z', 100, 'null');",
+        )
+        .unwrap();
+    }
+
+    // 2. Run full storage initialization -> applies 0116 cleanly.
+    let init = initialize_gxserver_storage(&paths).expect("upgrade to 0116");
+    assert_eq!(
+        init.applied_migrations,
+        vec!["0116_sqlite_perf_optimizations"]
+    );
+
+    let db = open_gxserver_database(&paths).expect("open upgraded db");
+    let repo = DomainRepository::new(&db, "S1");
+
+    // Pre-existing row still hydrates legacy agentActivity even while agentActivityJson is NULL.
+    let hydrated = repo.get_session("P1", "Gpre").unwrap().unwrap();
+    assert_eq!(
+        hydrated.pointer("/runtimeSettings/agentActivity/activity"),
+        Some(&json!("working"))
+    );
+
+    // Updating agentActivity extracts it into agentActivityJson and strips it from runtimeSettingsJson.
+    repo.update_session(
+        json!({
+            "projectId": "P1",
+            "sessionId": "Gpre",
+            "runtimeSettings": {
+                "agentActivity": { "activity": "idle", "updatedAt": "2026-12-27T00:01:00.000Z" }
+            }
+        })
+        .as_object()
+        .unwrap(),
+    )
+    .unwrap();
+    let (rt_after_first, act_after_first): (String, Option<String>) = db
+        .query_row(
+            "SELECT runtimeSettingsJson, agentActivityJson FROM sessions WHERE projectId = 'P1' AND sessionId = 'Gpre'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert!(
+        !rt_after_first.contains("agentActivity"),
+        "agentActivity should be split out of runtimeSettingsJson"
+    );
+    assert!(act_after_first
+        .as_deref()
+        .unwrap_or_default()
+        .contains("\"idle\""));
+
+    // Subsequent agentActivity transitions leave runtimeSettingsJson AND sessionForkRevision untouched!
+    let fork_rev_before: String = db
+        .query_row(
+            "SELECT value FROM metadata WHERE key = 'sessionForkRevision'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    repo.update_session(
+        json!({
+            "projectId": "P1",
+            "sessionId": "Gpre",
+            "runtimeSettings": {
+                "agentActivity": { "activity": "working", "updatedAt": "2026-12-27T00:02:00.000Z" }
+            }
+        })
+        .as_object()
+        .unwrap(),
+    )
+    .unwrap();
+    let (rt_after_second, act_after_second): (String, Option<String>) = db
+        .query_row(
+            "SELECT runtimeSettingsJson, agentActivityJson FROM sessions WHERE projectId = 'P1' AND sessionId = 'Gpre'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let fork_rev_after: String = db
+        .query_row(
+            "SELECT value FROM metadata WHERE key = 'sessionForkRevision'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        rt_after_first, rt_after_second,
+        "cold runtimeSettingsJson must not rewrite on activity tick"
+    );
+    assert_eq!(
+        fork_rev_before, fork_rev_after,
+        "fork trigger must not fire on activity tick"
+    );
+    assert!(act_after_second
+        .as_deref()
+        .unwrap_or_default()
+        .contains("\"working\""));
+
+    // Hydrated session still exposes runtimeSettings.agentActivity identically to callers.
+    let reloaded = repo.get_session("P1", "Gpre").unwrap().unwrap();
+    assert_eq!(
+        reloaded.pointer("/runtimeSettings/agentActivity/activity"),
+        Some(&json!("working"))
+    );
+
+    // 3. Simulated go-back + re-upgrade: an older gxserver (14.3.0) inserts a session without
+    //    naming `agentActivityJson` AND updates an already-migrated row's `runtimeSettingsJson`
+    //    directly with a newer `agentActivity` while stale `agentActivityJson` remains on disk.
+    db.execute(
+        "INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, runtimeSettingsJson, createdAt, updatedAt)
+         VALUES ('P1', 'Gback', 'agent', 'Rolled Back', 'running', '{}', 'S1-P1-Gback', '{\"agentActivity\":{\"activity\":\"attention\"}}', '2026-12-27T00:03:00.000Z', '2026-12-27T00:03:00.000Z')",
+        [],
+    )
+    .expect("older gxserver insert without agentActivityJson must succeed");
+    let rolled_back = repo.get_session("P1", "Gback").unwrap().unwrap();
+    assert_eq!(
+        rolled_back.pointer("/runtimeSettings/agentActivity/activity"),
+        Some(&Value::String("attention".to_string()))
+    );
+    db.execute(
+        "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.agentActivity', json('{\"activity\":\"attention\"}')) WHERE projectId = 'P1' AND sessionId = 'Gpre'",
+        [],
+    )
+    .unwrap();
+    let reupgraded = repo.get_session("P1", "Gpre").unwrap().unwrap();
+    assert_eq!(
+        reupgraded.pointer("/runtimeSettings/agentActivity/activity"),
+        Some(&Value::String("attention".to_string())),
+        "a newer runtimeSettingsJson.agentActivity written after rollback must win over stale agentActivityJson"
+    );
+
+    // 4. Clearing legacy external_session_scan_cache deletes rows without dropping the table.
+    let cleared = crate::external_sessions::clear_legacy_state_db_scan_cache(&db);
+    assert_eq!(cleared, 1);
+    let table_still_exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'external_session_scan_cache')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        table_still_exists,
+        "legacy table must stay for go-back safety"
+    );
+}
+
+#[test]
+fn send_requests_compacts_queue_response_hydrates_on_replay_and_uses_updated_index() {
+    use crate::session_chat_send_requests::{begin, Begin, Outcome, SendRequestKey};
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    initialize_gxserver_storage(&paths).expect("storage init");
+    let db = open_gxserver_database(&paths).expect("open db");
+
+    // Verify prune query uses the new updatedAtMs index instead of a full table scan.
+    let plan: String = db
+        .query_row(
+            "EXPLAIN QUERY PLAN DELETE FROM session_chat_send_requests WHERE updatedAtMs < 1000",
+            [],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert!(
+        plan.contains("idx_session_chat_send_requests_updated"),
+        "expected index scan, got: {plan}"
+    );
+
+    // Seed a queued prompt in the live queue table.
+    db.execute_batch(
+        "INSERT INTO projects (projectId, name, createdAt, updatedAt) VALUES ('P1', 'App', '1', '1');
+         INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, createdAt, updatedAt)
+         VALUES ('P1', 'G1', 'agent', 'Chat', 'running', '{}', 'S1-P1-G1', '1', '1');
+         INSERT INTO session_chat_queued_prompts (promptId, projectId, sessionId, position, text, state, createdAt, updatedAt, startupSend, version, paused)
+         VALUES ('pr-1', 'P1', 'G1', 0, 'hello queue', 'queued', '1', '1', 0, 1, 0);",
+    )
+    .unwrap();
+
+    let key = SendRequestKey::new("P1", "G1", "req-queue-1");
+    let attempt = match begin(&paths, &key, "/api/queueSessionChatPrompt", &[]).unwrap() {
+        Begin::Send(attempt) => attempt,
+        _ => panic!("expected Begin::Send"),
+    };
+    let bulky_queue = vec![json!({ "id": "pr-1", "text": "B".repeat(4096) }); 5];
+    attempt.settle(Outcome::Sent(json!({
+        "prompt": { "id": "pr-1", "text": "hello queue" },
+        "queue": bulky_queue,
+        "draft": "large unsent draft text",
+        "version": 1,
+        "queued": true
+    })));
+
+    let stored_raw: String = db
+        .query_row(
+            "SELECT response FROM session_chat_send_requests WHERE sendRequestId = 'req-queue-1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(
+        !stored_raw.contains("\"queue\""),
+        "bulky queue array must be omitted on disk"
+    );
+    assert!(
+        !stored_raw.contains("\"draft\""),
+        "draft must be omitted on disk"
+    );
+    assert!(stored_raw.contains("\"pr-1\""));
+
+    // Replay must transparently re-hydrate live `queue` and `draft` fields.
+    match begin(&paths, &key, "/api/queueSessionChatPrompt", &[]).unwrap() {
+        Begin::Sent(replayed) => {
+            assert_eq!(replayed["prompt"]["id"], json!("pr-1"));
+            assert_eq!(
+                replayed["queue"].as_array().map(Vec::len),
+                Some(1),
+                "replayed response should re-hydrate live queue snapshot"
+            );
+        }
+        _ => panic!("expected Begin::Sent"),
+    }
+}
+
+#[test]
+fn orphan_session_and_resolved_coordinator_thread_pruning_preserves_live_and_stranded_rows() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    initialize_gxserver_storage(&paths).expect("storage init");
+    let db = open_gxserver_database(&paths).expect("open db");
+
+    db.execute_batch(
+        "INSERT INTO projects (projectId, name, createdAt, updatedAt) VALUES ('P1', 'App', '1', '1');
+         INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, createdAt, updatedAt)
+         VALUES
+           ('P1', 'Glive', 'agent', 'Live', 'running', '{}', 'S1-P1-Glive', '2026-12-27T00:00:00.000Z', '2026-12-27T00:00:00.000Z'),
+           ('P1', 'Gstop', 'agent', 'Stopped', 'stopped', '{}', 'S1-P1-Gstop', '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z');
+         -- Side-table rows for live session, deleted orphan session, and deleted session with stranded prompt
+         INSERT INTO session_chat_drafts (projectId, sessionId, content, originClientId, updatedAt) VALUES
+           ('P1', 'Glive', 'keep me', 'c1', '2026-12-27T00:00:00.000Z'),
+           ('P1', 'Ggone', 'orphan draft', 'c1', '2026-10-01T00:00:00.000Z');
+         INSERT INTO session_chat_resources (projectId, sessionId, entriesJson, pagesJson, entryCount, updatedAt) VALUES
+           ('P1', 'Glive', '[]', '[]', 0, '2026-12-27T00:00:00.000Z'),
+           ('P1', 'Ggone', '[]', '[]', 0, '2026-10-01T00:00:00.000Z');
+         INSERT INTO session_chat_queue_versions (projectId, sessionId, version) VALUES
+           ('P1', 'Glive', 1),
+           ('P1', 'Ggone', 1),
+           ('P1', 'Gstranded', 2);
+         INSERT INTO session_chat_queued_prompts (promptId, projectId, sessionId, position, text, state, createdAt, updatedAt, startupSend, version, paused)
+         VALUES ('p-strand', 'P1', 'Gstranded', 0, 'user answer kept', 'queued', '1', '1', 0, 2, 1);
+         -- Coordinator threads: old resolved stopped, old resolved still-running, recent resolved, old remote
+         INSERT INTO coordinator_threads (projectId, sessionId, coordinatorProjectId, coordinatorSessionId, task, resolvedAt, createdAt, updatedAt) VALUES
+           ('P1', 'Gstop', 'P1', 'Glive', 'old stopped', '2026-10-01T00:00:00.000Z', '2026-09-20T00:00:00.000Z', '2026-10-01T00:00:00.000Z'),
+           ('P1', 'Glive', 'P1', 'Glive', 'old but running', '2026-10-01T00:00:00.000Z', '2026-09-20T00:00:00.000Z', '2026-10-01T00:00:00.000Z'),
+           ('P1', 'Grecent', 'P1', 'Glive', 'recent', '2026-12-26T00:00:00.000Z', '2026-12-25T00:00:00.000Z', '2026-12-26T00:00:00.000Z');
+         INSERT INTO coordinator_remote_threads (serverId, projectId, sessionId, coordinatorProjectId, coordinatorSessionId, task, title, resolvedAt, createdAt, updatedAt) VALUES
+           ('S90', 'P1', 'GremOld', 'P1', 'Glive', 'old remote', 'Old', '2026-10-01T00:00:00.000Z', '2026-09-20T00:00:00.000Z', '2026-10-01T00:00:00.000Z'),
+           ('S90', 'P1', 'GremNew', 'P1', 'Glive', 'new remote', 'New', '2026-12-26T00:00:00.000Z', '2026-12-25T00:00:00.000Z', '2026-12-26T00:00:00.000Z');",
+    )
+    .unwrap();
+
+    let pruned_orphans = crate::storage_cleanup::prune_orphaned_session_rows(&db);
+    assert_eq!(
+        pruned_orphans, 3,
+        "Ggone draft + resource + queue_version must be pruned"
+    );
+
+    let remaining_drafts: i64 = db
+        .query_row("SELECT COUNT(*) FROM session_chat_drafts", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let remaining_qvers: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM session_chat_queue_versions",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining_drafts, 1, "Glive draft must remain");
+    assert_eq!(
+        remaining_qvers, 2,
+        "Glive and Gstranded queue versions must remain"
+    );
+
+    let pruned_threads = crate::coordinators::prune_old_resolved_threads(&db, 30);
+    assert_eq!(
+        pruned_threads, 2,
+        "Gstop local thread + GremOld remote thread must be pruned"
+    );
+
+    let local_left: i64 = db
+        .query_row("SELECT COUNT(*) FROM coordinator_threads", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let remote_left: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM coordinator_remote_threads",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        local_left, 2,
+        "still-running and recent resolved threads must remain"
+    );
+    assert_eq!(remote_left, 1, "recent resolved remote thread must remain");
 }

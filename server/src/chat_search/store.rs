@@ -62,6 +62,12 @@ pub(super) fn open_raw(file: &Path) -> rusqlite::Result<Connection> {
     }
     let db = Connection::open(file)?;
     db.busy_timeout(Duration::from_secs(5))?;
+    // `PRAGMA auto_vacuum = INCREMENTAL` only takes effect before page 1 is written (which
+    // switching `journal_mode = WAL` does), so set it first on a brand-new database.
+    let ver: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if ver == 0 {
+        let _ = db.pragma_update(None, "auto_vacuum", "INCREMENTAL");
+    }
     db.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -148,19 +154,45 @@ pub(super) const INDEXES: &str = "
     CREATE INDEX IF NOT EXISTS sessions_transcript ON sessions(transcriptId);
     CREATE INDEX IF NOT EXISTS messages_transcript ON messages(transcriptId, messageId);";
 
-/// Whether the index holds the rows of an older version, or too many out of the order of their
-/// time.
+/// Free-page floor for triggering an atomic background compaction rebuild (2,048 × 4 KiB = 8 MiB
+/// and at least 20% of total pages).
+const REBUILD_MIN_FREE_PAGES: i64 = 2_048;
+const INCREMENTAL_VACUUM_MIN_FREE_PAGES: i64 = 128;
+const INCREMENTAL_VACUUM_PAGES: i64 = 256;
+
+/// Whether the index holds the rows of an older version, too many out of the order of their
+/// time, or substantial unreclaimed freelist space.
 pub(super) fn needs_rebuild(db: &Connection) -> bool {
     let of_older_version = version(db).is_ok_and(|version| version == REBUILT_FROM);
-    of_older_version
-        || db
-            .query_row(
-                "SELECT lateMessages > ?1 AND lateMessages > (SELECT max(rowid) FROM messages) / ?2
-                 FROM ordering",
-                [LATE_MESSAGES_KEPT, LATE_SHARE_KEPT],
-                |row| row.get::<_, Option<bool>>(0),
-            )
-            .is_ok_and(|late| late == Some(true))
+    let too_late = db
+        .query_row(
+            "SELECT lateMessages > ?1 AND lateMessages > (SELECT max(rowid) FROM messages) / ?2
+             FROM ordering",
+            [LATE_MESSAGES_KEPT, LATE_SHARE_KEPT],
+            |row| row.get::<_, Option<bool>>(0),
+        )
+        .is_ok_and(|late| late == Some(true));
+    let fragmented = (|| -> rusqlite::Result<bool> {
+        let free_pages: i64 = db.query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
+        let total_pages: i64 = db.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+        Ok(free_pages >= REBUILD_MIN_FREE_PAGES && free_pages * 5 >= total_pages)
+    })()
+    .unwrap_or(false);
+    of_older_version || too_late || fragmented
+}
+
+/// Incrementally reclaims freed pages (when `auto_vacuum = INCREMENTAL` is active) and refreshes
+/// SQLite planner statistics.
+pub(super) fn reclaim_and_optimize(db: &Connection) {
+    let free_pages: i64 = db
+        .query_row("PRAGMA freelist_count", [], |row| row.get(0))
+        .unwrap_or(0);
+    if free_pages >= INCREMENTAL_VACUUM_MIN_FREE_PAGES {
+        let _ = db.execute_batch(&format!(
+            "PRAGMA incremental_vacuum({INCREMENTAL_VACUUM_PAGES});"
+        ));
+    }
+    let _ = db.execute_batch("PRAGMA optimize;");
 }
 
 /// Up to this many late messages, or up to one in [`LATE_SHARE_KEPT`], stay where they are: a

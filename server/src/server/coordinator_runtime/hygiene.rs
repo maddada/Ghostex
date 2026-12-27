@@ -56,6 +56,8 @@ pub(super) fn run_coordinator_hygiene_sweep(db: &rusqlite::Connection) {
     }
     coordinators::prune_orphaned_item_outcome_rows(db);
     coordinators::prune_stale_read_grants(db, 7);
+    let _ = coordinators::prune_thread_rules(db);
+    let _ = coordinators::prune_old_resolved_threads(db, 30);
 }
 
 /// Heuristic + explicit opt-in guard so long-lived reusable threads (installers, rebuilds, CI

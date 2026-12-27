@@ -16,7 +16,9 @@ use crate::agent::Agent;
 use super::Record;
 
 const SCAN_CACHE_FILE_NAME: &str = "scan_cache.sqlite3";
-const SCAN_CACHE_SCHEMA_VERSION: i64 = 1;
+const SCAN_CACHE_SCHEMA_VERSION: i64 = 2;
+const SCAN_CACHE_VACUUM_MIN_FREE_PAGES: i64 = 64;
+const SCAN_CACHE_VACUUM_PAGES: i64 = 256;
 
 const SCAN_CACHE_SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS file_records (
@@ -126,6 +128,14 @@ impl ScanCacheDb {
 
     fn init(conn: &mut Connection) -> rusqlite::Result<()> {
         conn.busy_timeout(Duration::from_secs(5))?;
+        let ver: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if ver != 0 && ver != SCAN_CACHE_SCHEMA_VERSION {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        // `PRAGMA auto_vacuum = INCREMENTAL` must precede `journal_mode = WAL` on a fresh file.
+        if ver == 0 {
+            let _ = conn.pragma_update(None, "auto_vacuum", "INCREMENTAL");
+        }
         let journal_mode: String =
             conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
         if !journal_mode.eq_ignore_ascii_case("wal") {
@@ -134,12 +144,8 @@ impl ScanCacheDb {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "journal_size_limit", 524_288)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
-        let ver: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if ver == SCAN_CACHE_SCHEMA_VERSION {
             return Ok(());
-        }
-        if ver != 0 {
-            return Err(rusqlite::Error::InvalidQuery);
         }
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let tx_ver: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -229,6 +235,17 @@ impl ScanCacheDb {
                 }
             }
         }
-        let _ = tx.commit();
+        if tx.commit().is_ok() {
+            let free_pages: i64 = self
+                .conn
+                .pragma_query_value(None, "freelist_count", |row| row.get(0))
+                .unwrap_or(0);
+            if free_pages >= SCAN_CACHE_VACUUM_MIN_FREE_PAGES {
+                let _ = self.conn.execute_batch(&format!(
+                    "PRAGMA incremental_vacuum({SCAN_CACHE_VACUUM_PAGES});"
+                ));
+            }
+            let _ = self.conn.execute_batch("PRAGMA optimize;");
+        }
     }
 }

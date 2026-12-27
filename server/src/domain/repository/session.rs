@@ -280,13 +280,15 @@ impl<'a> DomainRepository<'a> {
                   agentId, commandId, isPinned, isFavorite, sessionTag, restoredFromSessionId, restoredFromHistoryId,
                   launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson,
                   notificationRulesJson, worktreeJson, createdAt, updatedAt, lastActiveAt, sidebarOrder,
-                  settledAt, settledOverride, settledOverrideAt, snoozedAt, snoozedUntil, isParked
+                  settledAt, settledOverride, settledOverrideAt, snoozedAt, snoozedUntil, isParked,
+                  agentActivityJson
                 ) VALUES (
                   ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                   ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                   ?16, ?17, ?18, ?19,
                   ?20, ?21, ?22, ?23, ?24, ?25,
-                  ?26, ?27, ?28, ?29, ?30, ?31
+                  ?26, ?27, ?28, ?29, ?30, ?31,
+                  ?32
                 )
                 "#,
                 session_insert_params(&session)?,

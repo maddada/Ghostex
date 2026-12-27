@@ -34,6 +34,7 @@ pub(crate) fn remove_session_row(
         &project_id,
         &session_id,
     )?;
+    crate::storage_cleanup::forget_session_side_tables(db, &project_id, &session_id);
     crate::chat_message_numbers::forget(db, &project_id, Some(&session_id));
     crate::chat_compactions::forget(db, &project_id, Some(&session_id));
     let _ = crate::agents::standing_role::clear_standing_role(db, &project_id, &session_id);

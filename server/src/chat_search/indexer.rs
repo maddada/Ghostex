@@ -709,6 +709,7 @@ impl Indexer {
                 return false;
             }
         }
+        store::reclaim_and_optimize(&self.db);
         for (project_id, session_id) in &gone {
             if let Some(by_session) = self.sessions.get_mut(project_id) {
                 by_session.remove(session_id);
