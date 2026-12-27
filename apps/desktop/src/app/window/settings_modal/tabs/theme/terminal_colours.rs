@@ -57,7 +57,7 @@ impl ThemeTab {
                 t.spec(
                     "terminalGhosttyTheme",
                     "Terminal palette",
-                    "Uses the dark theme set in Ghostex's terminal config, or Ghostex Kanagawa Dragon when none is set.",
+                    "Uses the dark theme set in Ghostex's terminal config, or Ghostex Nord when none is set.",
                 ),
                 Some(reset_key::<Self>("terminalGhosttyTheme")),
                 &options,
@@ -88,7 +88,7 @@ impl ThemeTab {
                 t.spec(
                     "terminalGhosttyLightTheme",
                     "Terminal palette",
-                    "Uses the light theme set in Ghostex's terminal config, or GitHub Light when none is set.",
+                    "Uses the light theme set in Ghostex's terminal config, or Ghostex Everforest Light when none is set.",
                 ),
                 Some(reset_key::<Self>("terminalGhosttyLightTheme")),
                 &options,

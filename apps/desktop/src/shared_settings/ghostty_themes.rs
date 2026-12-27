@@ -4,88 +4,121 @@ use serde_json::{Map, Value};
 
 /// CDXC:Theming 2026-10-14 DECISION:
 /// User: separate Ghostex's Ghostty config from the Ghostty app's, importing "fonts and a few things like that from Ghostty itself, but not the theme". Supersedes the 2026-09-14 decision to show the Ghostty app's theme: the palette selectors now follow the theme set in Ghostex's own terminal config, and the catalog defaults apply when it sets none (Ghostex Kanagawa Dragon in dark mode since 2026-11-20, GitHub Light Default in light mode).
-/// The config's theme owns the dark palette setting; an explicit app light palette overrides its light selection.
+///
+/// CDXC:Theming 2026-12-27 WHY:
+/// Settings writes the dark palette as one plain `theme = <name>` line, which Ghostty reads as the theme of both looks. Taking that line for the light palette too put Ghostex Nord's pale text on the light look's background, and the next save kept it. What tells the two apart is where the line stands: between Ghostex's own markers a plain line is only the dark palette, and any other line is the user's and names the palette of both looks. A palette the user wrote stays theirs, and one that does not suit the look keeps its own background (`palette_kept_background` in terminal_gpui_engine.rs).
+/// The dark palette setting always follows the config; a light palette saved in Settings wins over the config's.
 pub(super) fn hydrate_ghostty_theme_selections(object: &mut Map<String, Value>) {
-    let path = super::ghostex_terminal_config_path();
-    let Some(theme) =
-        configured_theme(&path, &mut HashSet::new()).filter(|theme| !theme.is_empty())
-    else {
-        return;
-    };
-    let mut light = None;
-    let mut dark = None;
-    for part in theme.split(',') {
-        let part = part.trim();
-        if let Some(name) = part.strip_prefix("light:") {
-            light = Some(name.trim());
-        } else if let Some(name) = part.strip_prefix("dark:") {
-            dark = Some(name.trim());
-        }
-    }
-    if light.is_none() && dark.is_none() {
-        light = Some(theme.as_str());
-        dark = Some(theme.as_str());
-    }
-    if let Some(dark) = dark.filter(|name| !name.is_empty()) {
-        object.insert("terminalGhosttyTheme".into(), Value::String(dark.into()));
+    let configured = configured_palettes();
+    if let Some(dark) = configured.dark {
+        object.insert("terminalGhosttyTheme".into(), Value::String(dark));
     }
     if object
         .get("terminalGhosttyLightTheme")
         .and_then(Value::as_str)
         .is_none_or(|name| name.is_empty())
-        && let Some(light) = light.filter(|name| !name.is_empty())
+        && let Some(light) = configured.light
     {
-        object.insert(
-            "terminalGhosttyLightTheme".into(),
-            Value::String(light.into()),
-        );
+        object.insert("terminalGhosttyLightTheme".into(), Value::String(light));
     }
 }
 
-fn configured_theme(path: &Path, visiting: &mut HashSet<std::path::PathBuf>) -> Option<String> {
-    let path = fs::canonicalize(path).ok()?;
-    if !visiting.insert(path.clone()) {
-        return None;
+/// The palettes Ghostex's terminal config names for each look.
+#[derive(Default)]
+pub(super) struct ConfiguredPalettes {
+    pub(super) dark: Option<String>,
+    pub(super) light: Option<String>,
+}
+
+pub(super) fn configured_palettes() -> ConfiguredPalettes {
+    let mut palettes = ConfiguredPalettes::default();
+    read_configured_palettes(
+        &super::ghostex_terminal_config_path(),
+        &mut HashSet::new(),
+        &mut palettes,
+    );
+    palettes
+}
+
+impl ConfiguredPalettes {
+    /// Takes one `theme` line; a later line replaces what an earlier one named.
+    fn take_line(&mut self, theme: &str, managed: bool) {
+        if theme.is_empty() {
+            *self = Self::default();
+            return;
+        }
+        let named = |look: &str| {
+            theme
+                .split(',')
+                .filter_map(|part| part.trim().strip_prefix(look))
+                .map(|name| name.trim().to_string())
+                .rfind(|name| !name.is_empty())
+        };
+        let (dark, light) = (named("dark:"), named("light:"));
+        if dark.is_none() && light.is_none() {
+            self.dark = Some(theme.to_string());
+            if !managed {
+                self.light = Some(theme.to_string());
+            }
+            return;
+        }
+        self.dark = dark.or(self.dark.take());
+        self.light = light.or(self.light.take());
     }
-    let result = (|| {
-        let source = fs::read_to_string(&path).ok()?;
-        let mut theme = None;
-        let mut includes = Vec::new();
-        for line in source.lines().map(str::trim) {
-            if line.starts_with('#') {
-                continue;
-            }
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            let value = value.trim();
-            let value = value
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .unwrap_or(value);
-            match key.trim() {
-                "theme" => theme = Some(value.to_string()),
-                "config-file" if value.is_empty() => includes.clear(),
-                "config-file" => {
-                    let value = value.strip_prefix('?').unwrap_or(value);
-                    let include = if let Some(relative) = value.strip_prefix("~/") {
-                        std::path::PathBuf::from(super::user_home_dir()?).join(relative)
-                    } else {
-                        path.parent()?.join(value)
-                    };
-                    includes.push(include);
-                }
-                _ => {}
-            }
+}
+
+fn read_configured_palettes(
+    path: &Path,
+    visiting: &mut HashSet<std::path::PathBuf>,
+    palettes: &mut ConfiguredPalettes,
+) {
+    let Ok(path) = fs::canonicalize(path) else {
+        return;
+    };
+    if !visiting.insert(path.clone()) {
+        return;
+    }
+    let mut includes = Vec::new();
+    let mut managed = false;
+    for line in fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+    {
+        if line == super::GHOSTEX_GHOSTTY_CONFIG_BLOCK_START {
+            managed = true;
+        } else if line == super::GHOSTEX_GHOSTTY_CONFIG_BLOCK_END {
+            managed = false;
         }
-        // Ghostty loads recursive config files after the containing file.
-        for include in includes {
-            if let Some(included) = configured_theme(&include, visiting) {
-                theme = Some(included);
-            }
+        if line.starts_with('#') {
+            continue;
         }
-        theme
-    })();
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .unwrap_or(value);
+        match key.trim() {
+            "theme" => palettes.take_line(value, managed),
+            "config-file" if value.is_empty() => includes.clear(),
+            "config-file" => {
+                let value = value.strip_prefix('?').unwrap_or(value);
+                let include = if let Some(relative) = value.strip_prefix("~/") {
+                    super::user_home_dir().map(|home| std::path::PathBuf::from(home).join(relative))
+                } else {
+                    path.parent().map(|folder| folder.join(value))
+                };
+                includes.extend(include);
+            }
+            _ => {}
+        }
+    }
+    // Ghostty loads recursive config files after the containing file.
+    for include in includes {
+        read_configured_palettes(&include, visiting, palettes);
+    }
     visiting.remove(&path);
-    result
 }
