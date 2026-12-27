@@ -328,6 +328,10 @@ function localStartCargoArgs(config) {
     return [];
   }
   const args = ['--config', path.join(gxserverRoot, 'local-start', 'incremental.toml')];
+  // `cargo xtask start --debug-info` sets this to keep the symbols.
+  if (process.env.CARGO_PROFILE_RELEASE_STRIP !== 'none') {
+    args.push('--config', path.join(gxserverRoot, 'local-start', 'stripped.toml'));
+  }
   if (process.env.GHOSTEX_START_OPTIMIZED !== '1') {
     args.push('--config', path.join(gxserverRoot, 'local-start', 'opt0.toml'));
   }

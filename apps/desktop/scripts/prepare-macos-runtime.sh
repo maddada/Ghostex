@@ -436,6 +436,10 @@ EOF
 	local -a cargo_profile_args=()
 	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
 		cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/local-start/incremental.toml")
+		# `cargo xtask start --debug-info` sets this to keep the symbols.
+		if [[ "${CARGO_PROFILE_RELEASE_STRIP:-}" != "none" ]]; then
+			cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/local-start/stripped.toml")
+		fi
 		# CDXC:Build 2026-09-23 DECISION: local starts build the gxserver crate at opt-level 0 unless `cargo xtask start --optimized`; dependencies keep release optimization. SEE-ALSO: build-macos-rust.sh.
 		if [[ "${GHOSTEX_START_OPTIMIZED:-0}" != "1" ]]; then
 			cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/local-start/opt0.toml")
