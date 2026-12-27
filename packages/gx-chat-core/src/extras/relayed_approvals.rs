@@ -355,7 +355,7 @@ fn open_on_its_computer(card: &Value, notice: &Value, choice: &mut Choice) {
         .find(|action| action["id"] == RECONNECT_ACCOUNT)
         .map(|action| text(action, "accountId"))
         .unwrap_or_default();
-    choice.tooltip = format!("Opens Settings > Accounts of {computer}, where you sign in.");
+    choice.tooltip = format!("Opens the accounts of {computer}, where you sign in.");
     choice.answer = json!({ "kind": OPEN_ACCOUNTS, "accountId": account });
 }
 
