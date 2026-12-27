@@ -595,8 +595,9 @@ body>.gx-send>.gx-send-info{width:22px;height:26px;margin-right:6px;cursor:point
 body>.gx-send>.gx-bar-more{display:none;width:26px;padding:0;align-items:center;justify-content:center;cursor:pointer}
 body>.gx-send.gx-has-more>.gx-bar-more{display:inline-flex}
 body>.gx-send:not([data-gx-fold="0"])>.gx-send-info,body>.gx-send:not([data-gx-fold="0"],[data-gx-fold="1"])>.gx-ask-changes,html[data-gx-ask-menu]:not([data-gx-ask-bar]) body>.gx-send>.gx-ask-changes{display:none}
-/* The count at the left edge, the buttons in the middle whatever it says: what happened to a send breaks into lines beside them (its full words stand above the bar), and on the narrowest phones the count is plain text (kit/question_list.css). */
-html[data-gx-bar=bottom] body>.gx-send{display:grid;grid-template-columns:minmax(min-content,1fr) repeat(3,auto) minmax(0,1fr);gap:0}
+/* The count at the left edge, the buttons at the right end, or in the middle on a phone held on its side (`sideways` in kit/send_bar.js), whatever the count says: what happened to a send breaks into lines beside them (its full words stand above the bar). */
+html[data-gx-bar=bottom] body>.gx-send{display:grid;grid-template-columns:minmax(min-content,1fr) repeat(3,auto);gap:0}
+html[data-gx-bar=bottom][data-gx-sideways] body>.gx-send{grid-template-columns:minmax(min-content,1fr) repeat(3,auto) minmax(0,1fr)}
 html[data-gx-bar=bottom] body>.gx-send>*{grid-row:1;margin-right:6px}
 html[data-gx-bar=bottom] body>.gx-send>:is(.gx-send-count,.gx-send-status,.gx-send-info){grid-column:1;justify-self:start;font-size:13px}
 html[data-gx-bar=bottom] body>.gx-send>.gx-send-status{padding:0;line-height:13px;white-space:normal}
