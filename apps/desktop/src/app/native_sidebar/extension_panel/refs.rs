@@ -81,7 +81,6 @@ impl GhostexGpuiApp {
             .filter(|session| session.project_id == project_id)
             .filter(|session| session.listed_in_sidebar())
         {
-            facts.sessions += 1;
             match session.activity.as_str() {
                 "working" => facts.working += 1,
                 "attention" => facts.attention += 1,
@@ -91,6 +90,16 @@ impl GhostexGpuiApp {
                 usize::from(session.awaiting_answer || session.pending_question_count > 0);
             facts.approvals += usize::from(session.awaiting_approval);
         }
+        // A worker of another project's coordinator is under that one, so every session is asked.
+        let listed: Vec<_> = loaded
+            .server_sessions()
+            .filter(|session| session.listed_in_sidebar())
+            .map(ghostex_gx_core::ListedSession::of)
+            .collect();
+        facts.sessions = ghostex_gx_core::own_rows_by_project(&listed)
+            .get(project_id.as_str())
+            .copied()
+            .unwrap_or_default();
         Some(facts)
     }
 

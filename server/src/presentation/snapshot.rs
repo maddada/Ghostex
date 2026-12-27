@@ -1103,6 +1103,16 @@ pub(crate) fn open_project_inventory(
             by_project.entry(id).or_default().push(session);
         }
     }
+    let mut listed: Vec<(String, String)> = Vec::new();
+    for (project_id, sessions) in by_project {
+        for session in select_presentation_sessions(sessions) {
+            if let Some(session_id) = string_field(&session, "sessionId") {
+                listed.push((project_id.clone(), session_id));
+            }
+        }
+    }
+    let counts = crate::coordinators::own_session_counts(repository.connection(), &listed)
+        .map_err(crate::domain::sql_error)?;
     repository.with_project_metadata(|projects| {
         let mut visible: Vec<_> = projects
             .iter()
@@ -1115,10 +1125,7 @@ pub(crate) fn open_project_inventory(
             .map(|p| {
                 let mut row = project_presentation_project_with_mounts(p, mounts.as_deref());
                 let id = string_field(p, "projectId").unwrap_or_default();
-                row["sessionCount"] = json!(by_project
-                    .remove(&id)
-                    .map(select_presentation_sessions)
-                    .map_or(0, |sessions| sessions.len()));
+                row["sessionCount"] = json!(counts.get(&id).copied().unwrap_or(0));
                 row
             })
             .collect();
