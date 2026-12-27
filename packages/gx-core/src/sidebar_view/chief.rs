@@ -67,7 +67,7 @@ pub struct HomeHeaderView {
     pub machine_id: String,
     /// The computer's name, which the header shows with the computers combined.
     pub machine_label: String,
-    /// Its short name (computer_short_names.rs), which its "Start here" row reads before the
+    /// Its short name (computer_short_names.rs), which its "Ask anything" row reads before the
     /// Chief's first open, the full name in the tooltip.
     pub machine_short_label: String,
     pub is_local: bool,
@@ -123,7 +123,7 @@ pub(crate) fn home_headers(
 /// Ghostex AI header): every computer's agent is a row under Ghostex AI, named by the computer.
 /// This list was read from `chiefs`, which has no entry for a computer whose Chief was never
 /// opened, so before the first open that computer drew the old row under the Spaces bar as well
-/// as the "Start here" row under its home header.
+/// as the "Ask anything" row under its home header.
 pub(crate) fn machines_with_home(
     store: &PresentationStore,
     inputs: &SidebarInputs,

@@ -38,7 +38,6 @@ pub(crate) struct InboxPage {
     pub(super) whole: HashSet<String>,
     /// The width of every row's age ([`super::rows::ages_width`]), measured before the rows are drawn.
     pub(super) ages_width: gpui::Pixels,
-    pub(super) queued_open: bool,
     pub(super) snoozed_open: bool,
     pub(super) muted_open: bool,
     /// The rows as last drawn, and when they last moved.
@@ -103,7 +102,6 @@ impl InboxPage {
             finished: HashSet::new(),
             whole: HashSet::new(),
             ages_width: gpui::px(0.0),
-            queued_open: false,
             snoozed_open: false,
             muted_open: false,
             drawn: Vec::new(),
@@ -209,8 +207,7 @@ impl InboxPage {
     }
 
     /// Queue it or Dismiss on a suggestion's row: the next one takes its place under the pointer
-    /// and answers at once, so many can be pressed in a row. Queue it has no Undo (`words`): Take
-    /// back is on the Queued line.
+    /// and answers at once, so many can be pressed in a row.
     pub(super) fn answer_on(
         &mut self,
         session: SessionKey,
