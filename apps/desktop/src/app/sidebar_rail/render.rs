@@ -413,7 +413,7 @@ pub(super) struct SidebarRailKey {
     settings_rev: u64,
     theme_roles_rev: u64,
     has_snapshot: bool,
-    sidebar_collapsed: bool,
+    line: bool,
     lights_in_rail: bool,
     fullscreen: bool,
     window_active: bool,
@@ -447,16 +447,12 @@ impl GhostexGpuiApp {
             settings_rev: crate::shared_settings::shared_sidebar_settings_snapshot().revision(),
             theme_roles_rev: crate::app::helpers::theme_roles_revision(),
             has_snapshot: self.native_sidebar.snapshot.is_some(),
-            sidebar_collapsed: self.sidebar_layout_collapsed(),
+            line: self.sidebar_rail_line_shown(),
             lights_in_rail: self.window_lights_in_rail(),
             fullscreen: window.is_fullscreen(),
             window_active: window.is_window_active(),
             getting_started: self.getting_started_rail_percent(cx),
         };
-        #[cfg(not(ghostex_web))]
-        let sidebar_animating = self.panel_motion.sidebar.frame().animating;
-        #[cfg(ghostex_web)]
-        let sidebar_animating = false;
 
         let app = cx.weak_entity();
         let host = self
@@ -464,9 +460,7 @@ impl GhostexGpuiApp {
             .host
             .get_or_insert_with(|| cx.new(|_| SidebarRailHost { app }))
             .clone();
-        if window.view_was_notified(cx.entity_id())
-            || sidebar_animating
-            || self.sidebar_rail.host_key.get() != Some(key)
+        if window.view_was_notified(cx.entity_id()) || self.sidebar_rail.host_key.get() != Some(key)
         {
             self.sidebar_rail.host_key.set(Some(key));
             window.render_view_this_frame(host.entity_id());
@@ -479,6 +473,14 @@ impl GhostexGpuiApp {
                     .flex_shrink_0(),
             )
             .into_any_element()
+    }
+
+    /// Whether the line between the rail and the docked sidebar is drawn.
+    ///
+    /// CDXC:Sidebar 2026-12-27 DECISION:
+    /// User: "im seeing the rail's right border line disappear when the animation begins (i think no need for this)". It stays for as long as the sidebar beside it is in sight, so it goes once a closing sidebar has slid away; hidden or floating there is still no line (CDXC:Sidebar 2026-11-21 below).
+    fn sidebar_rail_line_shown(&self) -> bool {
+        !self.sidebar_layout_collapsed() || self.docked_sidebar_sliding()
     }
 
     fn render_sidebar_rail_inner(
@@ -873,7 +875,7 @@ impl GhostexGpuiApp {
                         .bg(rail_glass_gutter_tint(sidebar_glass_tint())),
                 )
             })
-            .when(!self.sidebar_layout_collapsed(), |rail| {
+            .when(self.sidebar_rail_line_shown(), |rail| {
                 rail.child(
                     div()
                         .id("ghostex-gpui-sidebar-rail-divider")

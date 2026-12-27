@@ -115,8 +115,8 @@ impl GhostexGpuiApp {
         // padding passes it.
         // At rest beside the rail: on its way there the card's edge padding holds until the step
         // comes in, and beside the narrow column it is all there is.
-        let beside_rail =
-            self.sidebar_extent_at_rest() == 0.0 && !self.panel_motion.sidebar.frame().animating;
+        let sidebar = self.panel_motion.sidebar.frame();
+        let beside_rail = self.sidebar_extent_at_rest() == 0.0 && !sidebar.animating;
         let leading_inset = match self.work_area_card_notch() {
             Some(notch) => (mac_lights_tab_button_x()
                 - self.sidebar_rail_width()
@@ -158,19 +158,30 @@ impl GhostexGpuiApp {
             // (the rail has no bell by default; CDXC:Sidebar 2026-11-20 in
             // native_sidebar/navigation.rs), and Toggle sidebar is the rail's top button instead
             // (CDXC:Sidebar 2026-11-21 in app/sidebar_rail/render.rs).
-            .when(self.sidebar_layout_collapsed(), |this| {
-                let bell = self.workarea_header_rail_bell(window, cx);
-                // The window's traffic lights show here through the floating sidebar, so the
-                // toggles under them draw nothing meanwhile (`window_lights_over_header`).
-                let under_lights = self.window_lights_over_header();
-                this.children(bell.into_iter().map(|button| {
-                    div()
-                        .relative()
-                        .top(px(0.5))
-                        .when(under_lights, |button| button.invisible())
-                        .child(button)
-                }))
-            })
+            // It makes its room as the sidebar goes, so the title beside it slides instead of
+            // jumping on the first frame.
+            .when(
+                self.sidebar_layout_collapsed() || sidebar.animating,
+                |this| {
+                    let bell = self.workarea_header_rail_bell(window, cx);
+                    // The window's traffic lights show here through the floating sidebar, so the
+                    // toggles under them draw nothing meanwhile (`window_lights_over_header`).
+                    let under_lights = self.window_lights_over_header();
+                    this.children(bell.into_iter().map(|button| {
+                        div()
+                            .relative()
+                            .top(px(0.5))
+                            .when(under_lights, |button| button.invisible())
+                            .when(sidebar.animating, |slot| {
+                                slot.flex_none()
+                                    .overflow_hidden()
+                                    .w(px(TITLEBAR_CONTROL_HEIGHT * (1.0 - sidebar.opened)))
+                                    .opacity(1.0 - sidebar.opened)
+                            })
+                            .child(button)
+                    }))
+                },
+            )
             /*
             CDXC:Navigation 2026-08-19:
             Back/Forward sit LEFT of the project name, next to the sidebar
