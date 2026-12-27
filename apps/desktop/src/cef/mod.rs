@@ -66,7 +66,13 @@ pub(crate) use platform::{
 };
 
 /// Seconds since the scroll being handled now happened; 0 where that is not known.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub(crate) fn current_scroll_age() -> f64 {
+    gpui_platform::current_event_age()
+}
+
+/// Seconds since the scroll being handled now happened; 0 where that is not known.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn current_scroll_age() -> f64 {
     0.0
 }
