@@ -644,7 +644,7 @@ Pops one or more chat/terminal sessions into a standalone tabbed/splittable mini
 
 ---
 
-## Ghostex Flow (macOS)
+## Ghostex Flow (macOS and Linux)
 
 Spatial workspace where chats, terminals, views, and web pages sit side-by-side as scrollable "islands" in one horizontal strip per project, with a pinch-out overview and per-Space account/connector/browser scoping.
 

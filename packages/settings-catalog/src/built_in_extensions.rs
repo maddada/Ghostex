@@ -175,7 +175,7 @@ pub fn availability_note(id: &str) -> Option<String> {
         .filter(|platform| available_on(id, *platform))
         .map(crate::availability::platform_name)
         .collect();
-    Some(format!("Only on {}.", names.join(" and ")))
+    (names.len() < 3).then(|| format!("Only on {}.", names.join(" and ")))
 }
 
 /// The built-in extension whose switch is setting `key`, if any.

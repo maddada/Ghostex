@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **New on macOS? You start in Ghostex Flow.** Your chats, terminals and web pages sit side by side, and you swipe through them. If you used Ghostex before, your window stays as it is. Flow is no longer a beta.
+- **New on macOS or Linux? You start in Ghostex Flow.** Your chats, terminals and web pages sit side by side, and you swipe through them. If you used Ghostex before, your window stays as it is. Flow is no longer a beta.
 - **Say hello to Ghostex Flow.** If you used Ghostex before, a message shows you once how Flow differs from Classic, with a short moving picture. **Try Flow** switches to it, **Stay in Classic** leaves everything as it is.
 - **Classic is in the rail's three dots.** With Ghostex Flow on, Flow is at the top of the rail and Classic is behind the three dots there. You can pin, unpin and drag both like the other icons. New windows open in the one you picked last.
 - **New here? You start with a shorter rail.** Search and Devices are on it, Flow, Media Gen, Docs and Usage are behind the arrow, and the rest is in the three dots. If you used Ghostex before, your rail stays as it is.

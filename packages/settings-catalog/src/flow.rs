@@ -24,7 +24,7 @@ const _: () = assert!(!EVERYWHERE || option_env!("GITHUB_ACTIONS").is_none());
 pub const READY_ON: J = if EVERYWHERE {
     J::Arr(&[J::Str("macos"), J::Str("linux"), J::Str("windows")])
 } else {
-    J::Arr(&[J::Str("macos")])
+    J::Arr(&[J::Str("macos"), J::Str("linux")])
 };
 
 /// Flow's switch.
