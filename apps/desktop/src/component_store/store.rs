@@ -135,7 +135,8 @@ impl Drop for AtomicPathReplacement {
             let _ = remove_component_store_path(&self.destination);
         }
         if self.previous_moved {
-            let _ = integrity::retry_transient_rename(|| fs::rename(&self.backup, &self.destination));
+            let _ =
+                integrity::retry_transient_rename(|| fs::rename(&self.backup, &self.destination));
         }
     }
 }
