@@ -57,6 +57,14 @@ Cross-project, cross-computer queue of everything waiting for you: approvals, qu
 - **CLI & settings**: `ghostex notifications clear [--before today|30d]`, `ghostex open-page inbox`.
 - **Gotchas**: Coordinator worker items roll up into their coordinator's Inbox rather than listing separately. On mobile, swiping left skips locally without dismissing; `✕` dismisses everywhere except approvals.
 
+### Getting started (the card at the sidebar's bottom)
+
+Six steps that show how Ghostex works best: start a coordinator, ask it for a Live page, open it from your Inbox, reply on it, ask for changes, and get your first review. Three more follow under **Going further**: 10 worker threads (counted in total), a cloud machine (costs money at the provider you choose) and two agent makers in one project. Each earns a badge.
+
+- **Open / enable**: At the bottom of the sidebar. A click on a step opens where you do it. The arrow folds the card to one line with the percent; with the sidebar hidden, the percent is a ring at the bottom of the rail. The `✕` removes the steps after asking.
+- **Key capabilities**: The last row has **Connect phone** (until a phone is paired) and **Feedback or Bug**. It stays when the steps are done or removed, and has its own `✕` then; both are also in the `☰` menu.
+- **Gotchas**: Steps you did before the card existed are ticked already. Each computer counts its own. The phone app has no such card.
+
 ### Project and Unified sidebars
 
 Manages projects, workspaces, Spaces, connected computers, session groups, and session states (Drafts, Pinned, Working, Parked, Snoozed).
@@ -773,7 +781,7 @@ Minimal, anonymous usage telemetry sent only by local `gxserver` to PostHog usin
 
 File public GitHub bug reports or feedback directly from Ghostex—optionally with an AI agent that gathers redacted logs/settings and reproduces the issue first.
 
-- **Open / enable**: `☰ > Send Bug / Feedback with AI` (phone: `☰ > More > Send Bug / Feedback with AI`), or the bottom sidebar feedback bar. Requires your GitHub username (remembered) and supports up to 5 screenshots (≤5 MB each).
+- **Open / enable**: `☰ > Send Bug / Feedback with AI` (phone: `☰ > More > Send Bug / Feedback with AI`), or **Feedback or Bug** at the bottom of the sidebar. Requires your GitHub username (remembered) and supports up to 5 screenshots (≤5 MB each).
 - **Key capabilities**: **Collect details with AI to help the developer** (on by default) starts a chosen agent in `~/.config/ghostex` (or on the active remote computer), investigates read-only, strips secrets/paths, shows you the draft, and files it only after you confirm. Includes **Copy Report** on "Message not sent" cards, browser fallback if `gxserver` is down, and automatic redacted crash-report prompts (desktop & mobile; iOS keeps the last 5 in **Settings > Devices > Troubleshooting > Crash reports**).
 - **CLI & settings**: `ghostex feedback send --title <t> --body-file <f> --github-user <u> [--image <f>] [--attach <f>] [--dry-run]`, `ghostex feedback comment --issue <n> --body-file <f>`, `ghostex feedback brief`.
 - **Gotchas**: Reports are public on Ghostex's GitHub—always review the draft before sending.
