@@ -101,11 +101,18 @@ impl NativeChatView {
     /// moved the ones above it down: after Queue it the pointer was on the row before it, or on
     /// the section's header. With the height kept the rows below move up under the pointer. What
     /// was queued makes the queue under the list taller, which the list gives up for the same
-    /// reason ([`Self::inbox_queue_growth`]).
+    /// reason ([`Self::inbox_queue_growth`]), also when more rows wait to fill it.
     pub(super) fn keep_inbox_height(&mut self) {
         let now = (self.board.inbox_list_height.get(), self.queue_height());
         if let Some(hold) = &mut self.board.inbox_hold {
             hold.height.get_or_insert(now);
+        }
+    }
+
+    /// The user opened or folded something in the list, which takes the room it needs.
+    pub(in crate::app::native_chat) fn free_inbox_height(&mut self) {
+        if let Some(hold) = &mut self.board.inbox_hold {
+            hold.height = None;
         }
     }
 

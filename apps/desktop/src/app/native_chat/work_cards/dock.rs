@@ -264,14 +264,19 @@ impl NativeChatView {
             let hidden = rows.len().saturating_sub(limit);
             let all = hidden > 0 && self.expanded.contains(DOCK_ALL_ROWS);
             let most = (DOCK_MAX_HEIGHT * s).min(window_height * DOCK_WINDOW_SHARE);
-            let list_height = most - self.inbox_queue_growth();
+            let queued = self.inbox_queue_growth();
+            let kept = self.kept_inbox_height();
+            // Another row fills the place of the one that was queued, so the list would stay as
+            // tall and the taller queue would push it up: then what is kept is also the most.
+            let list_height = match kept {
+                Some(height) if queued > 0.0 => height.min(most - queued),
+                _ => most - queued,
+            };
             let mut list = div()
                 .id("work-dock-rows")
                 .w_full()
                 .min_w_0()
-                .when_some(self.kept_inbox_height(), |list, height| {
-                    list.min_h(px(height.min(list_height)))
-                })
+                .when_some(kept, |list, height| list.min_h(px(height.min(list_height))))
                 .max_h(px(list_height))
                 .overflow_y_scroll()
                 .track_scroll(&self.board.dock_scroll)
@@ -366,6 +371,7 @@ impl NativeChatView {
                                     )
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.free_inbox_height();
                                     if !this.expanded.remove(DOCK_ALL_ROWS) {
                                         this.expanded.insert(DOCK_ALL_ROWS.to_string());
                                     }
@@ -600,6 +606,7 @@ impl NativeChatView {
             .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
             .on_click(cx.listener(|this, _, _, cx| {
+                this.free_inbox_height();
                 if !this.expanded.remove(DOCK_SNOOZED_ROWS) {
                     this.expanded.insert(DOCK_SNOOZED_ROWS.to_string());
                 }

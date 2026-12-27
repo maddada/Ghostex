@@ -220,6 +220,7 @@ impl NativeChatView {
         core_open: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.free_inbox_height();
         let next_open = !self.effective_dock_section_open(section, core_open);
         match self.board.dock_section_overrides.get_mut(section) {
             Some(ov) => ov.flip(next_open),
