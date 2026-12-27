@@ -158,7 +158,7 @@ Embedded Ghostty terminal surfaces with independent config, Kitty inline images,
 
 Configures built-in, custom, and ACP agents, Native vs. Terminal-based mode, CLI updates/hooks, saved Actions, Agents Hub & Agent Sync, subworkers, and cross-agent CLI messaging.
 
-- **Open / enable**: **Settings > Agents** (`Option+A` picks agent in a new chat). Built-in agents show only when their CLI is on this computer; the others are under **More agents**, where turning one on offers to install it. An agent's row opens to its permission mode and default model; its name, command, memory, hooks and the rest are under **More settings** there.
+- **Open / enable**: **Settings > Agents** (`Option+A` picks agent in a new chat). Built-in agents show only when their CLI is on this computer; the others are under **More agents**, where turning one on offers to install it. An agent's row opens to its permission mode and default model; its name, command, memory, hooks and the rest are under **More settings** there. On the phone: **Settings > Agents** > an agent > **Default model**, for the computer picked at the top (needs Ghostex 14.3.0 or newer on that computer).
   - **Actions**: Off by default (**Settings > Extensions > Built-in** or `ghostex features on Actions`, `actionsHidden`).
   - **Lean Codex workers**: Off by default (**Settings > Agents > Power User Flags**, `leanCodexWorkers`).
   - **Claude in Chrome**: On by default for Claude chats (`claudeInChrome`; user-only to turn back on).

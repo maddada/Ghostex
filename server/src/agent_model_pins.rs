@@ -355,10 +355,20 @@ fn explicit_settings_default_effort(
         .and_then(|map| read_explicit_effort_from_map(map, family))
 }
 
-/// Whether the catalog row of a model lists `effort` among its levels.
-fn model_offers_effort(entry: Option<&Value>, effort: &str) -> bool {
-    entry
-        .and_then(|row| row.get("efforts"))
+/// Whether the catalog row of a model lists `effort` among its levels. A row that names none
+/// (Claude's) has its agent's.
+pub(crate) fn model_offers_effort(family: &str, entry: Option<&Value>, effort: &str) -> bool {
+    let Some(row) = entry else {
+        return false;
+    };
+    row.get("efforts")
+        .cloned()
+        .or_else(|| {
+            crate::agent_model_catalog::catalog_agent(family)?
+                .get("efforts")
+                .cloned()
+        })
+        .as_ref()
         .and_then(Value::as_array)
         .is_some_and(|efforts| {
             efforts.iter().any(|level| {
@@ -454,7 +464,9 @@ pub(crate) fn launch_default_and_saved_pick(
             .map(|_| crate::agent_model_follow::saved_pick(&saved, saved_effort.as_deref()));
         let explicit_effort = match &followed {
             Some(newer) => newer.effort.clone(),
-            None => saved_effort.filter(|effort| model_offers_effort(entry.as_ref(), effort)),
+            None => {
+                saved_effort.filter(|effort| model_offers_effort(family, entry.as_ref(), effort))
+            }
         };
         let effort = explicit_effort
             .or_else(|| {

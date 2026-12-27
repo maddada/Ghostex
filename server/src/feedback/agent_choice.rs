@@ -14,7 +14,7 @@ use ghostex_gx_chat_core::menus::option_catalog::session_option_catalog;
 use ghostex_gx_chat_core::menus::picker::model_picker::model_picker_provider;
 use serde_json::{json, Map, Value};
 
-use crate::agent_model_pins::{pin_family, resolve_launch_default};
+use crate::agent_model_pins::{model_offers_effort, pin_family, resolve_launch_default};
 use crate::agents::read_agent_settings;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
@@ -98,16 +98,28 @@ fn agent_models(icon: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The model a new session of this agent starts on when the report names none, as its label;
-/// `None` when the agent picks its own.
-fn usual_model_label(
+/// The model a new session of this agent starts on when the report names none, as its label, and
+/// its effort as `{ value, label }`; `None` when the agent picks its own.
+fn usual_start(
     icon: &str,
     models: &[Value],
     settings: &Map<String, Value>,
-) -> Option<String> {
+) -> Option<(String, Option<Value>)> {
     let family = pin_family(icon)?;
     let pin = resolve_launch_default(family, Some(settings))?;
-    pin.model_label
+    let effort = pin
+        .effort
+        .as_deref()
+        .filter(|effort| {
+            let entry = crate::agent_model_catalog::catalog_model(family, &pin.model);
+            model_offers_effort(family, entry.as_ref(), effort)
+        })
+        .and_then(|effort| {
+            let catalog = parse_agent_model_catalog(&crate::agent_model_catalog::current())?;
+            Some(json!({ "value": effort, "label": catalog.effort_label(effort) }))
+        });
+    let label = pin
+        .model_label
         .clone()
         .or_else(|| {
             models
@@ -115,7 +127,8 @@ fn usual_model_label(
                 .find(|row| row["value"] == pin.model.as_str())
                 .and_then(|row| row["label"].as_str().map(str::to_string))
         })
-        .or(Some(pin.model))
+        .unwrap_or(pin.model);
+    Some((label, effort))
 }
 
 /// The model the report asked for, when this agent offers it.
@@ -145,12 +158,13 @@ fn feedback_agent_options(state: &AppState) -> Result<Value, DomainStateError> {
         .map(|agent| {
             let icon = field(agent, "icon");
             let models = agent_models(icon);
-            let usual = usual_model_label(icon, &models, &settings);
+            let (usual, effort) = usual_start(icon, &models, &settings).unzip();
             json!({
                 "agentId": field(agent, "agentId"),
                 "name": agent.get("name").and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty()).unwrap_or(field(agent, "agentId")),
                 "icon": icon,
                 "usualModel": usual,
+                "usualEffort": effort.flatten(),
                 "models": models,
             })
         })
@@ -159,7 +173,7 @@ fn feedback_agent_options(state: &AppState) -> Result<Value, DomainStateError> {
 }
 
 /// `feedbackAgentOptions {}` answers `{ defaultAgentId, agents: [{ agentId, name, icon,
-/// usualModel, models: [{ value, label }] }] }`.
+/// usualModel, usualEffort: { value, label }, models: [{ value, label }] }] }`.
 pub(crate) async fn handle_feedback_agent_options_http(
     state: &AppState,
     endpoint_path: String,
