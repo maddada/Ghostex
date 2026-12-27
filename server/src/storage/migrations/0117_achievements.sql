@@ -16,4 +16,4 @@ CREATE TABLE IF NOT EXISTS achievement_state (
   value TEXT NOT NULL
 );
 
-PRAGMA user_version = 115;
+PRAGMA user_version = 117;
