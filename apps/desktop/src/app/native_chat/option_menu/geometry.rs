@@ -72,8 +72,14 @@ pub(super) fn fit_width(rows: &[Value], max: f32, appearance: &ChatAppearance, c
     {
         return max;
     }
-    natural_width(rows, rows.iter().any(has_right_mark), appearance, cx)
-        .clamp(178.0_f32.min(max), max)
+    // An ask's answers are as narrow as their words, down to the button they open from
+    // (`MenuSide::Under`).
+    let floor = if rows.iter().any(|row| row["answer"] == true) {
+        0.0
+    } else {
+        178.0_f32
+    };
+    natural_width(rows, rows.iter().any(has_right_mark), appearance, cx).clamp(floor.min(max), max)
 }
 
 /// The width of a panel that is Snooze's Custom… picker, whatever its rows asked for.
@@ -108,6 +114,58 @@ pub(super) fn width_for_details(
         appearance,
         cx,
     ))
+}
+
+/// An answer's star after its name: 10px after a 6px gap.
+const STAR_ROOM: f32 = 16.0;
+
+/// Whether a row's name ends in the recommended star (an ask's answers, work_actions.rs).
+pub(super) fn starred(row: &Value) -> bool {
+    row["recommended"] == true && (row["pick"] == true || row["answer"] == true)
+}
+
+/// The height (unscaled) of `text` wrapped at `room` (unscaled), at the menu's zoom.
+fn wrapped_height(
+    text: &str,
+    text_size: f32,
+    line_height: f32,
+    room: f32,
+    appearance: &ChatAppearance,
+    cx: &App,
+) -> anyhow::Result<f32> {
+    let scale = appearance.scale;
+    let run = TextRun {
+        len: text.len(),
+        font: gpui::font(appearance.font.clone()),
+        ..Default::default()
+    };
+    let lines = WindowTextSystem::new(cx.text_system().clone()).shape_text(
+        text.to_owned().into(),
+        px(text_size * scale),
+        &[run],
+        Some(px(room.max(1.0) * scale)),
+        None,
+    )?;
+    Ok(lines
+        .iter()
+        .map(|line| f32::from(line.size(px(line_height * scale)).height) / scale)
+        .sum())
+}
+
+/// How many lines an answer's `description` takes under its name in a menu `width` wide
+/// (unscaled), with or without a tick box before it.
+pub(in crate::app::native_chat) fn answer_description_lines(
+    description: &str,
+    width: f32,
+    pick: bool,
+    appearance: &ChatAppearance,
+    cx: &App,
+) -> usize {
+    let m = MenuMetrics::CONTEXT;
+    let icon = if pick { PICK_BOX + m.row_gap } else { 0.0 };
+    let room = width - m.chrome() - m.row_x * 2.0 - icon;
+    wrapped_height(description, 12.0, 16.0, room, appearance, cx)
+        .map_or(1, |height| (height / 16.0).round() as usize)
 }
 
 /// How wide a `wrap` row's line may make the menu before it wraps (the Inbox header's Clear Inbox).
@@ -216,9 +274,8 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
                 + row_value(row).map_or(0.0, |value| text_width(value) + m.row_gap);
             let badge = if row["badge"].is_string() {
                 super::render::BADGE_SIZE + 6.0
-            } else if row["pick"] == true && row["recommended"] == true {
-                // Its star, 10px after a 6px gap.
-                16.0
+            } else if starred(row) {
+                STAR_ROOM
             } else {
                 0.0
             };
@@ -233,6 +290,9 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
             // row's line wraps too, past `WRAP_LINE_MAX`, so it widens the menu only up to there.
             let description = if row["toggle"] == true {
                 0.0
+            } else if row["answer"] == true {
+                // Drawn at 12px, one under the label's size it was measured at.
+                (description * 12.0 / m.text).min(WRAP_LINE_MAX)
             } else if row["wrap"] == true {
                 description.min(WRAP_LINE_MAX)
             } else {
@@ -417,10 +477,30 @@ pub(super) fn measure_rows(
             } else {
                 0.0
             };
+            // An answer's name is read whole too, on more lines when it is long.
+            let label_height = if row["answer"] == true {
+                let star = if starred(row) { STAR_ROOM } else { 0.0 };
+                let info = if row["info"].is_string() {
+                    super::render::INFO_ICON + 4.0 + m.row_gap
+                } else {
+                    0.0
+                };
+                wrapped_height(
+                    row["label"].as_str().unwrap_or_default(),
+                    m.text,
+                    m.line,
+                    content_width / scale - star - info,
+                    appearance,
+                    cx,
+                )?
+                .max(m.line)
+            } else {
+                m.line
+            };
             Ok(if heading {
                 (m.line + 6.0 + description_height).max(m.heading_min)
             } else {
-                m.line + m.row_y * 2.0 + description_height
+                label_height + m.row_y * 2.0 + description_height
             })
         })
         .collect()

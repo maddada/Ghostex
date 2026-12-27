@@ -69,6 +69,12 @@ pub(super) fn row_hint_height(
     Ok(height + HINT_PAD_Y * 2.0)
 }
 
+/// The words behind a row's "i" when they open in the card beside the menu (an ask's answers,
+/// answers_menu.rs).
+fn beside_info(row: &serde_json::Value) -> Option<&str> {
+    row["info"].as_str().filter(|_| row["infoCard"] == "beside")
+}
+
 impl ChatOptionMenuPanel {
     /// The pointer came to the row `index` or left it, which shows or hides its hotkey.
     pub(super) fn hover_row_key(&mut self, index: usize, hovered: bool, cx: &mut Context<Self>) {
@@ -78,6 +84,21 @@ impl ChatOptionMenuPanel {
             self.hovered = None;
         }
         cx.notify();
+    }
+
+    /// The arrow keys reached row `index`: the words behind its "i" show beside the menu at once,
+    /// since the keyboard has no pointer to rest on it.
+    pub(super) fn key_row_hint(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.row_hint_wait = None;
+        self.row_hint = None;
+        if self.rows.get(index).and_then(beside_info).is_some() {
+            self.show_row_hint(index, window, cx);
+        }
     }
 
     /// The pointer went onto (or off) row `index`, which has a `tooltip`: its card opens beside
@@ -128,7 +149,7 @@ impl ChatOptionMenuPanel {
         let Some(text) = self
             .rows
             .get(index)
-            .and_then(|row| row["tooltip"].as_str())
+            .and_then(|row| row["tooltip"].as_str().or_else(|| beside_info(row)))
             .map(str::to_owned)
         else {
             return;
@@ -140,7 +161,8 @@ impl ChatOptionMenuPanel {
         let scale = menu.appearance.scale;
         let m = menu.metrics();
         // Level with the row, as a submenu opens level with its parent row (`activate`).
-        let mut anchor = window.bounds();
+        let panel = window.bounds();
+        let mut anchor = panel;
         anchor.origin.y += px((m.chrome() / 2.0
             + self.heights[..index].iter().sum::<f32>()
             + index as f32 * m.gap)
@@ -150,9 +172,10 @@ impl ChatOptionMenuPanel {
         anchor.size.height = px(row_height * scale);
         self.row_hint = Some(index);
         self.menu.update(cx, |menu, cx| {
-            menu.open_side_panel(
+            menu.open_row_hint(
                 vec![json!({ "rowHint": { "text": text } })],
                 anchor,
+                panel,
                 ROW_HINT_WIDTH,
                 cx,
             );

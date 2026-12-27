@@ -67,10 +67,10 @@ impl GhostexGpuiApp {
                 );
             }
             Some(super::place::TakeoverPage::Storage) => {
-                let storage = self.storage_takeover_view(window, cx);
+                let storage = self.render_storage_page(window, cx);
                 return self.render_takeover_native_column(
                     "ghostex-gpui-storage-takeover",
-                    gpui::AnyView::from(storage).into_any_element(),
+                    storage,
                     layout,
                     window,
                 );

@@ -34,6 +34,7 @@ struct SnoozePopover {
 impl SnoozePopover {
     /// A click away: the picker goes, the page stays.
     fn dismiss(&mut self, cx: &mut Context<Self>) {
+        crate::app::window::menu_press::note_menu_closed(super::more_menu::MORE_BUTTON);
         let page = self.page.clone();
         cx.defer(move |cx| {
             let _ = page.update(cx, |page, cx| page.close_snooze_popover(cx));
