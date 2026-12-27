@@ -1394,10 +1394,16 @@ pub fn detect_session_chat_terminal_state(
             let mut detection = SessionChatTerminalDetection::default();
             detection.options = options;
             let mut startup_failed = false;
+            let message_waits = || {
+                crate::session_chat_start_failure::message_waits(repository, project_id, session_id)
+            };
             let mut notice =
                 if let Some(err) = crate::acp::startup_error::get(project_id, session_id) {
                     startup_failed = true;
-                    Some(crate::acp::startup_error::startup_error_notice(&err))
+                    Some(crate::acp::startup_error::startup_error_notice(
+                        &err,
+                        message_waits(),
+                    ))
                 } else {
                     acp_terminal_notice(None, Some(&session)).or_else(|| {
                         // CDXC:AgentProviders 2026-12-04 WHY: GitHub #1145: this read
@@ -1420,8 +1426,14 @@ pub fn detect_session_chat_terminal_state(
                             )
                         });
                         let found = on_screen.or_else(|| {
-                            crate::acp::startup_error::never_started(project_id, session_id)
-                                .map(|err| crate::acp::startup_error::startup_error_notice(&err))
+                            crate::acp::startup_error::never_started(project_id, session_id).map(
+                                |err| {
+                                    crate::acp::startup_error::startup_error_notice(
+                                        &err,
+                                        message_waits(),
+                                    )
+                                },
+                            )
                         })?;
                         startup_failed = true;
                         Some(found)
