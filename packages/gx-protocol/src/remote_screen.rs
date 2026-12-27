@@ -283,16 +283,16 @@ impl RemoteScreenHelperDownload {
     pub fn line(&self, computer: &str) -> String {
         match self.phase.as_str() {
             "downloading" => format!(
-                "GhostexScreen is downloading on {computer} ({}%).",
+                "The screen sharing part is downloading on {computer} ({}%).",
                 self.percent.unwrap_or(0)
             ),
-            "installing" => format!("GhostexScreen is being installed on {computer}."),
+            "installing" => format!("The screen sharing part is being installed on {computer}."),
             "failed" => format!(
-                "GhostexScreen didn't download on {computer}. {}",
+                "The screen sharing part didn't download on {computer}. {}",
                 DownloadFailureReason::from_code(self.reason.as_deref()).sentence_without_details()
             ),
             _ => format!(
-                "GhostexScreen downloads on {computer} the first time its screen is opened."
+                "The screen sharing part downloads on {computer} the first time its screen is opened."
             ),
         }
     }
