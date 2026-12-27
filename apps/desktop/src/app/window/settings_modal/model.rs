@@ -685,7 +685,7 @@ impl SettingsTabId {
             SettingsTabId::SidebarLook => "titlebar/layout-sidebar-left-expand.svg",
             SettingsTabId::Sidebar => "modals/settings/layout-sidebar.svg",
             SettingsTabId::Terminal => "modals/settings/terminal-2.svg",
-            SettingsTabId::MacPermissions => "modals/settings/hand-stop.svg",
+            SettingsTabId::MacPermissions => match std::env::var("W1285_ICON").as_deref() { Ok("shield") => "modals/settings/shield-lock.svg", Ok("lock") => "modals/settings/lock-open.svg", _ => "modals/settings/hand-stop.svg" },
             SettingsTabId::Notifications => "modals/settings/bell.svg",
             SettingsTabId::FilesLinks => "modals/settings/file-text.svg",
             // browser.svg is Window & Layout's.

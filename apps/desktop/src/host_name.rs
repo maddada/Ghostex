@@ -42,6 +42,7 @@ pub(crate) fn set_served_computer_name(name: &str) {
 /// The logo (an id in gx-core computer_icons.rs) of the system the app runs on, a Linux
 /// distribution's own where there is one; in the web build the serving computer's, once known.
 pub(crate) fn system_logo() -> Option<&'static str> {
+    if let Ok(v) = std::env::var("W1285_SYSTEM") { return Some(Box::leak(v.into_boxed_str())); }
     #[cfg(ghostex_web)]
     {
         *SERVED_LOGO

@@ -93,7 +93,7 @@ pub(crate) fn mac_permissions_listed(store: &SettingsStore) -> bool {
 
 /// The preview binary's scenes show this Mac's list anywhere, except the one about another Mac.
 fn this_is_a_mac(store: &SettingsStore) -> bool {
-    cfg!(target_os = "macos")
+    cfg!(target_os = "macos") || std::env::var("W1285_SYSTEM").as_deref() == Ok("apple")
         || store
             .request()
             .preview_state
