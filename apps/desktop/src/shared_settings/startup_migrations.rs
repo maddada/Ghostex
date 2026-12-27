@@ -105,6 +105,7 @@ fn all_startup_migration_markers_present() -> bool {
         paths.default_theme_accent_marker_file(),
         paths.see_through_chat_fills_marker_file(),
         paths.theme_setups_split_marker_file(),
+        paths.light_palette_repair_marker_file(),
         paths.native_mode_fresh_default_marker_file(),
         paths.heavy_views_default_marker_file(),
         paths.agents_in_terminal_default_marker_file(),

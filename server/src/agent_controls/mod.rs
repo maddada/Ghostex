@@ -17,9 +17,13 @@ use axum::http::StatusCode;
 use ghostex_gx_protocol::approval::{SensitiveAction, APPROVAL_ID_PARAM};
 use serde_json::{json, Map, Value};
 
+use crate::agent_model_pins::{
+    AGENT_DEFAULT_EFFORTS_SETTING_KEY, AGENT_DEFAULT_MODELS_SETTING_KEY,
+};
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
 use crate::security::{ActionRequest, Principal};
+use crate::server::zmx_http::{save_settings_patch, SettingsSaveError};
 use crate::server::{
     domain_error_response, internal_rpc, require_owner_presence, routed_json, AppState,
     RoutedResponse,
@@ -150,6 +154,49 @@ async fn read_changed(state: &Arc<AppState>, target: &Target, old: &Value) -> Re
         }
         tokio::time::sleep(LOOK_AGAIN_AFTER).await;
     }
+}
+
+/// Saves the model and effort new chats of one agent start on, leaving the other agents' picks as
+/// they are, for a device of the user's (server/agent_default_model_menu.rs). An empty effort is
+/// the model's own.
+pub(crate) async fn save_agent_default(
+    state: &Arc<AppState>,
+    family: &str,
+    model: &str,
+    effort: &str,
+) -> std::result::Result<(), SettingsSaveError> {
+    let keys = [
+        AGENT_DEFAULT_MODELS_SETTING_KEY,
+        AGENT_DEFAULT_EFFORTS_SETTING_KEY,
+    ]
+    .map(str::to_string);
+    let _changing = CHANGING.lock().await;
+    let before = target::saved_settings(state, &keys);
+    let mut patch = Map::new();
+    for (key, value) in keys.iter().zip([model, effort]) {
+        let mut picks = before[key].as_object().cloned().unwrap_or_default();
+        if value.is_empty() {
+            picks.remove(family);
+        } else {
+            picks.insert(family.to_string(), json!(value));
+        }
+        if before[key].as_object().cloned().unwrap_or_default() != picks {
+            patch.insert(key.clone(), Value::Object(picks));
+        }
+    }
+    if patch.is_empty() {
+        return Ok(());
+    }
+    let mut payload = Map::new();
+    payload.insert("patch".to_string(), Value::Object(patch));
+    payload.insert("source".to_string(), json!("agentDefaultModel"));
+    save_settings_patch(state, payload, APP_TIMEOUT_MS).await?;
+    // The next change starts from this one, and the caller reads its own pick back.
+    let target = Target::Settings {
+        keys: keys.to_vec(),
+    };
+    let _ = read_changed(state, &target, &before).await;
+    Ok(())
 }
 
 /// The settings an agent is about to save through the ordinary settings save, as they were.

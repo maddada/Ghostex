@@ -186,6 +186,12 @@ impl GhostexPaths {
         self.state_dir.join("theme-setups-2026-12-03-split")
     }
 
+    /// Written once a dark terminal palette saved as the light one by mistake has been looked for
+    /// (`repair_light_palette_once` in the desktop app).
+    pub fn light_palette_repair_marker_file(&self) -> PathBuf {
+        self.state_dir.join("light-palette-2026-12-27-repaired")
+    }
+
     /// Written once the Native mode first-launch announcement check has run over an existing
     /// settings file (`migrate_native_mode_intro_once` in the desktop app).
     pub fn native_mode_intro_marker_file(&self) -> PathBuf {
