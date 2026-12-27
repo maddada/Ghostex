@@ -29,8 +29,8 @@ const PAGE_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(90 * crate::storage_cleanup::DAY.as_secs());
 /// CDXC:ServerDaemon 2026-12-16 DECISION (Q1711):
 /// Retired/superseded pages (`retiredAt` present in `<id>.json`) are deleted 7 days after
-/// retirement, and card preview thumbnails expire after 14 days (regenerated if the page is
-/// reopened).
+/// retirement, and card preview thumbnails expire after 14 days (made again when the
+/// page is reopened or its card is on screen, picture_maker.rs).
 const RETIRED_PAGE_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(7 * crate::storage_cleanup::DAY.as_secs());
 const THUMBNAIL_MAX_AGE: std::time::Duration =

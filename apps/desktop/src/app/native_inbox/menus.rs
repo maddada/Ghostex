@@ -564,20 +564,9 @@ impl InboxPage {
     ) -> AnyElement {
         let owner = MenuOwner::default();
         let record = record_menu_owner(&owner);
-        let (raised, ring) = (p.raised, p.focus_border);
         gpui_component::ElementExt::on_prepaint(
             icon_button(id.clone(), "titlebar/dots.svg", "More", p)
-                .when_some(group, |button, group| {
-                    button
-                        .invisible()
-                        .group_hover(group, |button| button.visible())
-                })
-                .focus_visible(move |button| {
-                    button
-                        .visible()
-                        .bg(hsla(raised))
-                        .shadow(ui_focus_ring_inset(ring))
-                })
+                .map(|button| self.header_button(button, &id, group, p, cx))
                 .on_click(
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         let Some(bounds) = owner.get() else { return };
@@ -590,12 +579,43 @@ impl InboxPage {
         .into_any_element()
     }
 
+    /// `button` as one of a header's (`group`): seen while the pointer is on the header, the keyboard
+    /// on the button, or its menu (`id`) open. Its room stays, so nothing moves. Without a `group`,
+    /// or on a touch screen, it is always there.
+    pub(super) fn header_button(
+        &self,
+        button: gpui::Stateful<gpui::Div>,
+        id: &str,
+        group: Option<gpui::SharedString>,
+        p: &ModalPalette,
+        cx: &gpui::App,
+    ) -> gpui::Stateful<gpui::Div> {
+        let (raised, ring) = (p.raised, p.focus_border);
+        let group = group.filter(|_| {
+            crate::app::native_chat::pointer_can_hover()
+                && self.open_menu(cx).as_deref() != Some(id)
+        });
+        button
+            .when_some(group, |button, group| {
+                button
+                    .invisible()
+                    .group_hover(group, |button| button.visible())
+            })
+            .focus_visible(move |button| {
+                button
+                    .visible()
+                    .bg(hsla(raised))
+                    .shadow(ui_focus_ring_inset(ring))
+            })
+    }
+
     /// Snooze all on a heading, folded or not: a clock that opens the lengths. `None` with nothing to
     /// snooze (CDXC:Coordinators 2026-12-27 in gx-chat-core extras/inbox_snooze_all.rs).
     pub(super) fn snooze_all_button(
         &self,
         id: gpui::SharedString,
         section: &SnoozeSection,
+        group: gpui::SharedString,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -606,6 +626,7 @@ impl InboxPage {
         let owner = MenuOwner::default();
         let record = record_menu_owner(&owner);
         let button = icon_button(id.clone(), "titlebar/clock.svg", inbox_snooze_all::LABEL, p)
+            .map(|button| self.header_button(button, &id, Some(group), p, cx))
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();

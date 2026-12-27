@@ -578,7 +578,10 @@ pub(super) fn spawn_and_init_claude(
                                 // A subagent's own compaction names the call that started it.
                                 if msg.get("parent_tool_use_id").is_none_or(Value::is_null) {
                                     s.resumed_size = None;
-                                    let used = s.usage_used_tokens;
+                                    // Clear the stale pre-compact context size so
+                                    // `context_tokens_in` does not re-read it and trigger a second
+                                    // compaction minutes later (CDXC:Coordinators 2026-12-27 Q1135 RT-2).
+                                    let used = s.usage_used_tokens.take();
                                     background::report_compaction(
                                         s.background.compacted(used),
                                         &msg["compact_metadata"],
