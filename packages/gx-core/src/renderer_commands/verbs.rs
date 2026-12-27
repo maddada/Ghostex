@@ -61,6 +61,11 @@ pub const APP_PAGES: [(&str, &str); 13] = [
     ("ask-ghostex", "Ask Ghostex AI"),
 ];
 
+/// Whether `ghostex open-page <page>` offers `page` in this version.
+pub fn app_page_ready(page: &str) -> bool {
+    page != "automations" || crate::sidebar_rail::rail_item_ready("allAutomations")
+}
+
 const RENAME_TITLE_MAX_UTF16: usize = 120;
 const OPEN_BROWSER_URL_MAX_UTF16: usize = 16 * 1024;
 const SETTINGS_SEARCH_MAX_UTF16: usize = 200;

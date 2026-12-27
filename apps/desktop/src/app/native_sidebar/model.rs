@@ -107,8 +107,8 @@ pub(crate) struct NativeSidebarGroup {
     /// The home project (Main Hub).
     #[serde(default)]
     pub(crate) is_home: bool,
-    /// No project (gxserver `isNoProject`): its "Sessions" section reads "Chats" and it always
-    /// shows.
+    /// No project (gxserver `isNoProject`): its "Sessions" section reads "Chats", and it
+    /// shows only while it holds a session.
     #[serde(default)]
     pub(crate) is_no_project: bool,
     #[serde(default)]
