@@ -4,7 +4,7 @@
 //!
 //! CDXC:Terminal 2026-12-26 SEE-ALSO: the rules are Ghostty's own, so a Ghostty upgrade
 //! (tooling/sync-ghostty.sh) that changes one of them changes it here too: lines in
-//! `src/cli/args.zig` (`LineIterator`, `parseIntoField`), files, themes and defaults in
+//! `src/cli/args.zig` (`LineIterator`, `parseIntoField`, `parseAutoStruct`), files, themes and defaults in
 //! `src/config/Config.zig`, paths in `src/config/path.zig`, cell sizes in `src/font/Metrics.zig`.
 //!
 //! CDXC:Terminal 2026-12-26 DECISION: User, on the custom shaders Ghostex's terminals could run on a
@@ -15,6 +15,7 @@ use std::{
     collections::{BTreeSet, HashSet},
     env, fs, io,
     path::{Component, Path, PathBuf},
+    str::FromStr,
 };
 
 use crate::{ghostty_vt, terminal_model::Rgb};
@@ -348,8 +349,8 @@ impl GhosttyConfigFile {
                 return Some(());
             }
             Kind::Text => value.to_string(),
-            Kind::Number32 => value.parse::<f32>().ok()?.to_string(),
-            Kind::Number64 => value.parse::<f64>().ok()?.to_string(),
+            Kind::Number32 => number::<f32>(value)?.to_string(),
+            Kind::Number64 => number::<f64>(value)?.to_string(),
             Kind::CellSize => cell_size(value)?,
             Kind::Color => color(value)?,
             Kind::ColorOr(words) if words.contains(&value) => value.to_string(),
@@ -468,41 +469,37 @@ fn copy_on_select(value: &str) -> Option<&str> {
 /// `20%` stays a percentage, never below taking the whole size away; anything else is pixels.
 fn cell_size(value: &str) -> Option<String> {
     let Some(percent) = value.strip_suffix('%') else {
-        return value.parse::<i32>().ok().map(|pixels| pixels.to_string());
+        return number::<i32>(value).map(|pixels| pixels.to_string());
     };
-    let scale = (1.0 + percent.parse::<f64>().ok()? / 100.0).max(0.0);
+    let scale = (1.0 + number::<f64>(percent)? / 100.0).max(0.0);
     Some(format!("{}%", (scale - 1.0) * 100.0))
 }
 
 fn font_axis(value: &str) -> Option<String> {
     let (axis, amount) = value.split_once('=')?;
     let axis = blank_trimmed(axis);
-    let amount = blank_trimmed(amount).parse::<f64>().ok()?;
+    let amount = number::<f64>(blank_trimmed(amount))?;
     (axis.len() == 4).then(|| format!("{axis}={amount}"))
 }
 
 /// `precision:1,discrete:3`, one of the two, or one number for both.
 fn scroll_speed(value: &str, current: &str) -> Option<String> {
-    let (precision, discrete) = match value.parse::<f64>() {
-        Ok(both) => (both, both),
-        Err(_) => {
-            let mut speeds = [
-                part(current, "precision")?.parse::<f64>().ok()?,
-                part(current, "discrete")?.parse::<f64>().ok()?,
-            ];
-            for entry in value.split(',') {
-                let (name, speed) = entry.split_once(':')?;
-                let (slot, default) = match blank_trimmed(name) {
+    let [precision, discrete] = match number::<f64>(value) {
+        Some(both) => [both, both],
+        None => {
+            let mut speeds = [1.0, 3.0];
+            for (name, speed) in fields(current)?.into_iter().chain(fields(value)?) {
+                let (slot, default) = match name.as_str() {
                     "precision" => (0, 1.0),
                     "discrete" => (1, 3.0),
                     _ => return None,
                 };
-                speeds[slot] = match unquoted(blank_trimmed(speed)) {
+                speeds[slot] = match speed.as_str() {
                     "" => default,
-                    speed => speed.parse().ok()?,
+                    speed => number(speed)?,
                 };
             }
-            (speeds[0], speeds[1])
+            speeds
         }
     };
     Some(format!(
@@ -512,12 +509,59 @@ fn scroll_speed(value: &str, current: &str) -> Option<String> {
     ))
 }
 
-/// The value of `name` in `name:value,name:value`.
-fn part<'a>(value: &'a str, name: &str) -> Option<&'a str> {
-    value.split(',').rev().find_map(|entry| {
-        let (candidate, value) = entry.split_once(':')?;
-        (blank_trimmed(candidate) == name).then(|| unquoted(blank_trimmed(value)))
-    })
+/// The fields of `name:value,name:value`. A comma in quotes is part of its value, and one may end
+/// the line; a field with no name makes the whole line a mistake.
+fn fields(text: &str) -> Option<Vec<(String, String)>> {
+    let mut fields = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (field, after) = rest.split_at(field_end(rest)?);
+        rest = after.strip_prefix(',').unwrap_or(after);
+        let (name, value) = field.split_once(':')?;
+        let value = blank_trimmed(value);
+        let value = match value
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+        {
+            Some(quoted) => unescaped(quoted)?,
+            None => value.to_string(),
+        };
+        fields.push((blank_trimmed(name).to_string(), value));
+    }
+    Some(fields)
+}
+
+/// Where the first field ends; `None` when a quote in it is never closed.
+fn field_end(text: &str) -> Option<usize> {
+    let (mut quoted, mut escaped) = (false, false);
+    for (index, character) in text.char_indices() {
+        match character {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => quoted = !quoted,
+            ',' if !quoted => return Some(index),
+            _ => {}
+        }
+    }
+    (!quoted && !escaped).then_some(text.len())
+}
+
+/// A number as Zig reads one, where `_` may sit between two digits. Zig's hexadecimal numbers are
+/// not read.
+fn number<T: FromStr>(value: &str) -> Option<T> {
+    let bytes = value.as_bytes();
+    let between_digits = |index: usize| {
+        index > 0
+            && bytes[index - 1].is_ascii_digit()
+            && bytes.get(index + 1).is_some_and(u8::is_ascii_digit)
+    };
+    if !value
+        .match_indices('_')
+        .all(|(index, _)| between_digits(index))
+    {
+        return None;
+    }
+    value.replace('_', "").parse().ok()
 }
 
 /// The theme's name, or its light one when it names a light and a dark one. Ghostty starts out
@@ -527,8 +571,15 @@ fn light_theme(value: &str) -> Option<String> {
     if !value.contains([',', '=', ':']) {
         return Some(blank_trimmed(value).to_string());
     }
-    part(value, "dark")?;
-    part(value, "light").map(str::to_string)
+    let (mut light, mut dark) = (None, None);
+    for (name, theme) in fields(value)? {
+        match name.as_str() {
+            "light" => light = Some(theme),
+            "dark" => dark = Some(theme),
+            _ => return None,
+        }
+    }
+    dark.and(light)
 }
 
 /// A theme file, by its path or by its name in the Ghostty app's own themes folder.
