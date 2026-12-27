@@ -11278,6 +11278,18 @@
       "agentWritable": false
     },
     {
+      "key": "newChatTipsOpen",
+      "title": "newChatTipsOpen",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "compactBeforeSendingChoice",
       "title": "compactBeforeSendingChoice",
       "subtitle": "App-managed state saved with the settings; not a user preference.",

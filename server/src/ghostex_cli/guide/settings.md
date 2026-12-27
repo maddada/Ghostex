@@ -471,6 +471,7 @@ How to use this file:
 - **nativeModeIntro** `nativeModeIntro` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **unifiedProjectOrder** `unifiedProjectOrder` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **experienceLevel** `experienceLevel` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
+- **newChatTipsOpen** `newChatTipsOpen` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **compactBeforeSendingChoice** `compactBeforeSendingChoice` (text, default send) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatPageKeepOpen** `chatPageKeepOpen` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatPageZoomLevel** `chatPageZoomLevel` (number default 0) [not agent-writable]: App-managed state saved with the settings; not a user preference.
