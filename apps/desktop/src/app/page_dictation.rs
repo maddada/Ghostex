@@ -200,7 +200,7 @@ impl PageDictation {
                     }
                     DictateEvent::MicrophoneNotAllowed => json!({
                         "error": "Allow the microphone first",
-                        "message": "macOS blocks it. Allow it in Settings > macOS Permissions.",
+                        "message": "macOS blocks it. Allow it in Settings > System > Permissions.",
                     }),
                 };
                 tell_page(&page, &detail, cx);

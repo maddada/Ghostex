@@ -1,13 +1,13 @@
 use crate::rows::{row, section, Page, Section};
 
-/// Settings > macOS Permissions: everything macOS has to allow before Ghostex can do it, named by
+/// Settings > System > Permissions: everything macOS has to allow before Ghostex can do it, named by
 /// what it is for. The titles are the page's own (`MacPermissionId::title` in
 /// packages/gx-protocol/src/mac_permissions.rs, where the user's decisions are); the desktop's
 /// tabs/mac_permissions.rs tests that the two agree.
 pub(crate) fn page() -> Page {
     Page {
         id: "macPermissions",
-        title: "macOS Permissions",
+        title: "Permissions",
         sections: vec![
             screen_and_apps(),
             voice_and_alerts(),

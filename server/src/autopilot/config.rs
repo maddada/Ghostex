@@ -610,6 +610,7 @@ pub fn update_config(
             .to_string()
     })?;
     *cache = Some(next.clone());
+    super::bump_presentation_generation();
     Ok(next)
 }
 

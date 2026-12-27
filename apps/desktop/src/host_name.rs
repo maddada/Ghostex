@@ -1,6 +1,7 @@
-//! This computer's own name, the one it goes by everywhere in Ghostex: its computer tab in the
-//! sidebar, the chat's where pill and Session details, menus, Settings and messages. Its own file so
-//! the app, the web build and the modal preview binary can all include it.
+//! This computer's own name and its system's logo. The name is the one it goes by everywhere in
+//! Ghostex: its computer tab in the sidebar, the chat's where pill and Session details, menus,
+//! Settings and messages. Its own file so the app, the web build and the modal preview binary can
+//! all include it.
 //!
 //! CDXC:RemoteMachines 2026-11-19 DECISION:
 //! User: "use the computer's own chosen display name wherever one exists ..., falling back to the
@@ -36,6 +37,60 @@ pub(crate) fn set_served_computer_name(name: &str) {
     *SERVED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = name.trim().to_string();
+}
+
+/// The logo (an id in gx-core computer_icons.rs) of the system the app runs on, a Linux
+/// distribution's own where there is one; in the web build the serving computer's, once known.
+pub(crate) fn system_logo() -> Option<&'static str> {
+    #[cfg(ghostex_web)]
+    {
+        *SERVED_LOGO
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+    #[cfg(target_os = "macos")]
+    #[cfg(not(ghostex_web))]
+    {
+        Some("apple")
+    }
+    #[cfg(target_os = "windows")]
+    #[cfg(not(ghostex_web))]
+    {
+        Some("windows")
+    }
+    #[cfg(not(any(ghostex_web, target_os = "macos", target_os = "windows")))]
+    {
+        static LOGO: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+        Some(LOGO.get_or_init(|| {
+            let release = std::fs::read_to_string("/etc/os-release")
+                .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
+                .unwrap_or_default();
+            ghostex_gx_core::computer_icons::linux_distribution_logo_from_os_release(&release)
+        }))
+    }
+}
+
+/// [`system_logo`]'s drawing; a plain screen while the web page doesn't know it.
+pub(crate) fn system_icon() -> &'static str {
+    system_logo()
+        .and_then(ghostex_gx_core::computer_icons::system_logo_asset)
+        .unwrap_or("modals/settings/device-desktop.svg")
+}
+
+#[cfg(ghostex_web)]
+static SERVED_LOGO: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// The web page's computer, from its gxserver's `/api/computerIcon` (`logo`; an older one says only
+/// its `platform`).
+#[cfg(ghostex_web)]
+pub(crate) fn set_served_system_logo(logo: Option<&str>, platform: Option<&str>) {
+    use ghostex_gx_core::computer_icons::{computer_icon, system_logo};
+    *SERVED_LOGO
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = logo
+        .and_then(computer_icon)
+        .map(|icon| icon.id)
+        .or_else(|| system_logo(platform, None));
 }
 
 /// A host name without its domain: "studio.local" and "studio.example.com" are "studio".
