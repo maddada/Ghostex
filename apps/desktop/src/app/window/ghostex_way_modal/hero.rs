@@ -158,7 +158,7 @@ impl GpuiGhostexWayModalWindow {
             .text_size(px(17.))
             .line_height(px(26.))
             .child(tr_text(
-                "Start one coordinator and tell it your goal. It hands the work to other agents, and brings what needs you to your Inbox.",
+                "Give all your work to one coordinator. It runs ten tasks at the same time, each with its own agent, and you only talk to one chat.",
             ));
         let example = &EXAMPLES[self.example];
         let complete = self.shown == self.prompt.len();

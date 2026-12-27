@@ -1,7 +1,7 @@
 //! One task from start to finish with a coordinator, then what else a coordinator can do.
 //!
 //! CDXC:Onboarding 2026-12-27 DECISION:
-//! User: "focus on 1 flow, coordinator -> ask for live page -> get page in inbox -> answer it -> get live page to review. can ask coordintoat for man things and it can use multiple subs and spawn wrokers on many machines and with many subs". Supersedes the 2026-12-12 guide's "Your first chat, step by step" and its six unrelated examples.
+//! User: "focus on 1 flow, coordinator -> ask for live page -> get page in inbox -> answer it -> get live page to review. can ask coordintoat for man things and it can use multiple subs and spawn wrokers on many machines and with many subs". Then, on a heading that said "One task, start to finish": "coordinator isn't about 1 task it's about doing 10 tasks at the same time with the same agent thread as opposed to each task or piece of work needing a thread". So the comparison comes first, and every step speaks of many tasks. Supersedes the 2026-12-12 guide's "Your first chat, step by step" and its six unrelated examples.
 use super::super::native_modal_kit::{css_mix, hsla, modal_icon, words::tr_text};
 use super::hero::margin;
 use super::window::GpuiGhostexWayModalWindow;
@@ -14,8 +14,8 @@ use gpui::{
 const MORE: [(&str, &str, &str); 3] = [
     (
         "titlebar/git-branch.svg",
-        "Many agents at once",
-        "Claude, Codex and others work side by side, each on its own part.",
+        "With any agent",
+        "Claude can lead and hand work to Codex, or the other way around.",
     ),
     (
         "titlebar/browser.svg",
@@ -48,35 +48,47 @@ struct Lesson {
 
 const GUIDE: [Lesson; 5] = [
     Lesson {
-        title: "Start a coordinator",
-        prompt: Some("Get Juniper 3.0 ready for Friday."),
-        explanation: "Turn on Coordinator above the chat box and say your goal. It gives each part to an agent of its own.",
+        title: "Tell it everything",
+        prompt: Some(
+            "Juniper 3.0 goes out Friday: shared budgets, bank sync, offline mode and a setup guide.",
+        ),
+        explanation: "Turn on Coordinator above the chat box and write down all of it. It starts an agent for each piece, and they work at the same time.",
         picture: Picture::Threads,
     },
     Lesson {
-        title: "Ask for a Live page",
-        prompt: Some("How should linking a bank look? Show me options on a Live page."),
-        explanation: "Ask for one any time you would rather look than read.",
+        title: "Keep adding work",
+        prompt: Some("Also, how should linking a bank look? Show me options on a Live page."),
+        explanation: "Don’t wait for the others to finish. A Live page shows you designs, plans or numbers to look at, right in the chat.",
         picture: Picture::Ask,
     },
     Lesson {
-        title: "It comes to your Inbox",
+        title: "What needs you is in one place",
         prompt: None,
-        explanation: "Pages, questions and to-dos wait there for you. The other agents keep working.",
+        explanation: "Questions and pages from all the tasks come to your Inbox. While one waits for you, the rest keep going.",
         picture: Picture::Inbox,
     },
     Lesson {
         title: "Answer on the page",
         prompt: Some("Search first, please."),
-        explanation: "Pick a design, add a note and send. The right agent gets your answer.",
+        explanation: "Pick one, add a note and send. The coordinator passes it to the right agent.",
         picture: Picture::Designs,
     },
     Lesson {
-        title: "Review the result",
+        title: "Review what’s done",
         prompt: Some("Looks good, ship it."),
-        explanation: "When it’s built, a new page shows you how it looks. Say yes, or ask for changes.",
+        explanation: "Finished work comes back as a page too. Say yes, or ask for changes, and go on with the next one.",
         picture: Picture::Review,
     },
+];
+
+/// The work in the comparison: what the coordinator in the pictures below was asked for.
+const TASKS: [&str; 6] = [
+    "Shared budgets",
+    "Bank sync",
+    "Offline mode",
+    "Fix the CSV import",
+    "Setup guide",
+    "Release notes",
 ];
 
 impl GpuiGhostexWayModalWindow {
@@ -156,7 +168,8 @@ impl GpuiGhostexWayModalWindow {
             .pt(px(30.))
             .flex()
             .flex_col()
-            .child(self.heading(0, "With a coordinator", "One task, start to finish"))
+            .child(self.heading(0, "With a coordinator", "One chat, ten tasks at once"))
+            .child(self.comparison(available, narrow))
             .children(
                 GUIDE
                     .iter()
@@ -166,7 +179,7 @@ impl GpuiGhostexWayModalWindow {
             .child(div().mt(px(40.)).child(self.heading(
                 1,
                 "The same coordinator",
-                "Ask it for much more",
+                "It uses everything you have",
             )))
             .child(
                 div()
@@ -175,6 +188,108 @@ impl GpuiGhostexWayModalWindow {
                     .gap(px(24.))
                     .children(steps),
             )
+    }
+
+    /// A chat for every task beside one chat for all of them.
+    fn comparison(&self, available: f32, narrow: bool) -> Div {
+        let p = self.colors;
+        let side = if narrow {
+            available
+        } else {
+            (available - 24.) / 2.
+        };
+        let panel = |title: &'static str, about: &'static str| {
+            div()
+                .w(px(side))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .rounded(px(14.))
+                .border_1()
+                .border_color(hsla(p.line))
+                .p(px(20.))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(18.))
+                        .line_height(px(24.))
+                        .child(tr_text(title)),
+                )
+                .child(
+                    div()
+                        .mt(px(4.))
+                        .mb(px(16.))
+                        .text_size(px(14.))
+                        .line_height(px(21.))
+                        .text_color(hsla(p.muted))
+                        .child(tr_text(about)),
+                )
+        };
+        let chip = |task: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(9.))
+                .bg(hsla(p.card))
+                .px(px(12.))
+                .h(px(36.))
+                .text_size(px(13.))
+                .child(modal_icon("titlebar/message-circle.svg", 15., p.muted))
+                .child(tr_text(task))
+        };
+        let pairs = || {
+            TASKS.chunks(2).map(|pair| {
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .children(pair.iter().map(|task| chip(task).flex_1().min_w_0()))
+            })
+        };
+        let many = panel(
+            "Without: a chat for every task",
+            "You open each one, explain it, and go around checking them all.",
+        )
+        .child(div().flex().flex_col().gap(px(8.)).children(pairs()));
+        let one = panel(
+            "With: one chat for all of them",
+            "You talk to the coordinator. It starts the agents and follows them.",
+        )
+        .border_color(hsla(p.accent))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(9.))
+                .bg(hsla(p.accent))
+                .text_color(hsla(p.ink))
+                .font_weight(FontWeight::SEMIBOLD)
+                .px(px(12.))
+                .h(px(36.))
+                .text_size(px(13.))
+                .child(modal_icon("titlebar/crown-filled.svg", 16., p.ink))
+                .child(tr_text("You and your coordinator")),
+        )
+        .child(
+            div()
+                .mt(px(8.))
+                .ml(px(17.))
+                .pl(px(15.))
+                .border_l_1()
+                .border_color(hsla(p.accent))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .children(pairs()),
+        );
+        div()
+            .flex()
+            .when(narrow, |row| row.flex_col())
+            .gap(px(24.))
+            .pb(px(36.))
+            .child(self.enter(("way-many", 0), 1, many))
+            .child(self.enter(("way-one", 0), 2, one))
     }
 
     fn explanation(&self, text: &'static str) -> Div {
