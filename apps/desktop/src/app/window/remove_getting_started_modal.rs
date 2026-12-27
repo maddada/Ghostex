@@ -27,7 +27,7 @@ const CAPTAIN: &[u8] = ghost!("captain-on-deck");
 /// What a new user should remember.
 ///
 /// CDXC:Achievements 2026-12-28 DECISION:
-/// User (Q3227): "One coordinator for everything" is wrong, it reads as one coordinator for all projects: "You can run one to a few coordinators per project to do all of the work, so you don't need to have a lot of threads ... It should be per project or per area of a project". And the worker threads are left to the coordinator to manage, not "Leave its chats to it".
+/// User (Q3227): "One coordinator for everything" is wrong, it reads as one coordinator for all projects: "You can run one to a few coordinators per project to do all of the work, so you don't need to have a lot of threads ... It should be per project or per area of a project". And the worker threads are left to the coordinator to manage, not "Leave its chats to it". On the model tip (Q3260): "Sol, Opus, or Neon <- better".
 const TIPS: [(&[u8], &str, &str); 5] = [
     (
         ghost!("chain-of-command"),
@@ -52,7 +52,7 @@ const TIPS: [(&[u8], &str, &str); 5] = [
     (
         ghost!("ship-it"),
         "Use a strong model for coordinators",
-        "Sol or Opus, for example.",
+        "Sol, Opus, or Neon, for example.",
     ),
 ];
 

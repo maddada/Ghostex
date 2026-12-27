@@ -1338,7 +1338,7 @@
  "Give Ghostex the Orchid Dusk art theme: muted plum surfaces, soft white text, dusty rose accents and a dusk orchid artwork drawn in dither dots behind a solid window.": "Тема с иллюстрацией Orchid Dusk для Ghostex: приглушённые сливовые поверхности, мягкий белый текст, пыльно-розовые акценты и иллюстрация с сумеречной орхидеей, нарисованная точками растра позади сплошного окна.",
  "Give a project its own level.": "Задайте проекту собственный уровень.",
  "Give a project its own level; its worktrees follow it. Projects without one use this computer's level.": "Задайте проекту собственный уровень; его рабочие деревья следуют ему. Проекты без своего уровня используют уровень этого компьютера.",
- "Give all your work to one coordinator. It runs ten tasks at the same time, each with its own agent, and you only talk to one chat.": "Отдайте всю работу одному координатору. Он ведёт десять задач одновременно, каждую со своим агентом, а вы общаетесь в одном чате.",
+ "Run one or a few coordinators per project. Each runs many tasks at the same time, each with its own agent, so you don’t need a lot of threads.": "Держите одного или нескольких координаторов на проект. Каждый ведёт много задач одновременно, у каждой задачи свой агент, поэтому много потоков не нужно.",
  "Give it a name, or start from one of these. It says hello in its own chat, and you can change the rest in GBot Settings.": "Дайте ему имя или начните с одного из этих. Он поздоровается в своём чате, а остальное можно изменить в «Настройках GBot».",
  "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour.": "Слегка подкрашивать боковую панель, верх окна и выбранные строки цветом выбранной зоны, чтобы сразу было видно, в какой зоне вы находитесь. Цвет текста не меняется.",
  "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on.": "Слегка подкрашивать боковую панель, верх окна и выбранные строки цветом выбранной зоны, чтобы сразу было видно, в какой зоне вы находитесь. Цвет текста не меняется. Показывается, пока включены «Зоны».",
@@ -10047,5 +10047,5 @@
  "Ask for a Live page": "Попросите страницу Live",
  "It shows you a plan, a design or a result.": "Она покажет план, дизайн или результат.",
  "Use a strong model for coordinators": "Берите для координаторов сильную модель",
- "Sol or Opus, for example.": "Например, Sol или Opus."
+ "Sol, Opus, or Neon, for example.": "Например, Sol, Opus или Neon."
 }

@@ -321,6 +321,8 @@ impl GhostexGpuiApp {
         h_flex()
             .flex_1()
             .min_w_0()
+            // Longer words go on a second line instead of being cut off.
+            .flex_wrap()
             .gap(px(1.0 * scale))
             .when(phone, |row| {
                 row.child(
@@ -383,6 +385,8 @@ impl GhostexGpuiApp {
                         "Hide (still in the ☰ menu)",
                         appearance,
                     )
+                    // Narrow, so both labels fit beside it at the sidebar's usual width.
+                    .w(px(16.0 * scale))
                     .on_click(cx.listener(
                         move |app, event: &gpui::ClickEvent, window, cx| {
                             cx.stop_propagation();

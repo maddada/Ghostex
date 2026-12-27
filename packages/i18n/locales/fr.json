@@ -1377,7 +1377,7 @@
  "Give Ghostex the Orchid Dusk art theme: muted plum surfaces, soft white text, dusty rose accents and a dusk orchid artwork drawn in dither dots behind a solid window.": "Donnez à Ghostex le thème d'illustration Orchid Dusk : des surfaces prune atténuées, un texte blanc doux, des accents rose poudré et une illustration d'orchidée au crépuscule dessinée en points Dither derrière une fenêtre opaque.",
  "Give a project its own level.": "Donnez à un projet son propre niveau.",
  "Give a project its own level; its worktrees follow it. Projects without one use this computer's level.": "Donnez à un projet son propre niveau ; ses worktrees le suivent. Les projets sans niveau utilisent celui de cet ordinateur.",
- "Give all your work to one coordinator. It runs ten tasks at the same time, each with its own agent, and you only talk to one chat.": "Confiez tout votre travail à un coordinateur. Il mène dix tâches en même temps, chacune avec son agent, et vous ne parlez qu'à un seul chat.",
+ "Run one or a few coordinators per project. Each runs many tasks at the same time, each with its own agent, so you don’t need a lot of threads.": "Lancez un ou quelques coordinateurs par projet. Chacun mène plusieurs tâches à la fois, chacune avec son propre agent, vous n'avez donc pas besoin de beaucoup de fils.",
  "Give it a name, or start from one of these. It says hello in its own chat, and you can change the rest in GBot Settings.": "Donnez-lui un nom, ou partez de l'un de ceux-ci. Il dit bonjour dans son propre chat, et vous pouvez changer le reste dans les réglages du GBot.",
  "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour.": "Donne à la barre latérale, au haut de la fenêtre et aux lignes sélectionnées une légère teinte de la couleur du Space sélectionné, pour voir d'un coup d'œil dans quel Space vous êtes. Le texte garde sa couleur.",
  "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on.": "Donne à la barre latérale, au haut de la fenêtre et aux lignes sélectionnées une légère teinte de la couleur du Space sélectionné, pour voir d'un coup d'œil dans quel Space vous êtes. Le texte garde sa couleur. Affiché quand Spaces est activé.",
@@ -10044,5 +10044,5 @@
  "Ask for a Live page": "Demandez une page Live",
  "It shows you a plan, a design or a result.": "Elle vous montre un plan, une maquette ou un résultat.",
  "Use a strong model for coordinators": "Un modèle puissant pour les coordinateurs",
- "Sol or Opus, for example.": "Sol ou Opus, par exemple."
+ "Sol, Opus, or Neon, for example.": "Sol, Opus ou Neon, par exemple."
 }

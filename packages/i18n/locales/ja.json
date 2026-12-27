@@ -1329,7 +1329,7 @@
  "Give Ghostex the Orchid Dusk art theme: muted plum surfaces, soft white text, dusty rose accents and a dusk orchid artwork drawn in dither dots behind a solid window.": "Ghostex に Orchid Dusk アートテーマを与えます: 落ち着いた紫がかった面、やわらかな白のテキスト、くすんだバラ色のアクセントに、Dither のドットで描いた夕暮れの蘭のアートワークを、単色のウィンドウの背後に描きます。",
  "Give a project its own level.": "プロジェクトに独自のレベルを設定します。",
  "Give a project its own level; its worktrees follow it. Projects without one use this computer's level.": "プロジェクトに独自のレベルを設定します。そのワークツリーもこれに従います。設定のないプロジェクトは、このコンピューターのレベルを使います。",
- "Give all your work to one coordinator. It runs ten tasks at the same time, each with its own agent, and you only talk to one chat.": "仕事はすべて1人のコーディネーターに任せましょう。10個のタスクをそれぞれのエージェントで同時に進め、あなたは1つのチャットで話すだけです。",
+ "Run one or a few coordinators per project. Each runs many tasks at the same time, each with its own agent, so you don’t need a lot of threads.": "プロジェクトごとに1人か数人のコーディネーターを動かしましょう。それぞれが多くのタスクを専用のエージェントで同時に進めるので、たくさんのスレッドは要りません。",
  "Give it a name, or start from one of these. It says hello in its own chat, and you can change the rest in GBot Settings.": "名前を付けるか、下のどれかから始めてください。専用のチャットであいさつします。残りは GBot の設定で変更できます。",
  "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour.": "サイドバー、ウィンドウの上部、選択中の行に、選択中のスペースの色を淡く付け、どのスペースにいるかがひと目でわかるようにします。テキストの色は変わりません。",
  "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on.": "サイドバー、ウィンドウの上部、選択中の行に、選択中のスペースの色を淡く付け、どのスペースにいるかがひと目でわかるようにします。テキストの色は変わりません。スペースがオンの間に表示されます。",
@@ -10048,5 +10048,5 @@
  "Ask for a Live page": "Live ページを頼む",
  "It shows you a plan, a design or a result.": "計画、デザイン、結果を見せてくれます。",
  "Use a strong model for coordinators": "コーディネーターには高性能モデルを",
- "Sol or Opus, for example.": "たとえば Sol や Opus。"
+ "Sol, Opus, or Neon, for example.": "たとえば Sol、Opus、Neon。"
 }

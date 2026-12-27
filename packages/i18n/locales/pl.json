@@ -1344,7 +1344,7 @@
  "Give Ghostex the Orchid Dusk art theme: muted plum surfaces, soft white text, dusty rose accents and a dusk orchid artwork drawn in dither dots behind a solid window.": "Nadaj Ghostex artystyczny motyw Orchid Dusk: stonowane śliwkowe powierzchnie, miękki biały tekst, przygaszone różowe akcenty i grafika storczyka o zmierzchu narysowana kropkami ditheringu za pełnym oknem.",
  "Give a project its own level.": "Nadaj projektowi własny poziom.",
  "Give a project its own level; its worktrees follow it. Projects without one use this computer's level.": "Nadaj projektowi własny poziom; jego worktree się do niego stosują. Projekty bez własnego używają poziomu tego komputera.",
- "Give all your work to one coordinator. It runs ten tasks at the same time, each with its own agent, and you only talk to one chat.": "Oddaj całą pracę jednemu koordynatorowi. Prowadzi dziesięć zadań naraz, każde z własnym agentem, a ty rozmawiasz tylko z jednym czatem.",
+ "Run one or a few coordinators per project. Each runs many tasks at the same time, each with its own agent, so you don’t need a lot of threads.": "Używaj jednego lub kilku koordynatorów na projekt. Każdy prowadzi wiele zadań naraz, każde z własnym agentem, więc nie potrzebujesz wielu wątków.",
  "Give it a name, or start from one of these. It says hello in its own chat, and you can change the rest in GBot Settings.": "Nadaj mu nazwę lub zacznij od jednego z tych. Przywita się we własnym czacie, a resztę możesz zmienić w Ustawieniach GBota.",
  "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour.": "Nadaj paskowi bocznemu, górze okna i zaznaczonym wierszom delikatny odcień koloru wybranej Przestrzeni, aby od razu było widać, w której jesteś. Tekst zachowuje swój kolor.",
  "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on.": "Nadaj paskowi bocznemu, górze okna i zaznaczonym wierszom delikatny odcień koloru wybranej Przestrzeni, aby od razu było widać, w której jesteś. Tekst zachowuje swój kolor. Widoczne, gdy Przestrzenie są włączone.",
@@ -10045,5 +10045,5 @@
  "Ask for a Live page": "Poproś o stronę Live",
  "It shows you a plan, a design or a result.": "Pokaże ci plan, projekt lub wynik.",
  "Use a strong model for coordinators": "Wybierz mocny model dla koordynatorów",
- "Sol or Opus, for example.": "Na przykład Sol lub Opus."
+ "Sol, Opus, or Neon, for example.": "Na przykład Sol, Opus lub Neon."
 }

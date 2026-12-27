@@ -1333,7 +1333,7 @@
  "Give Ghostex the Orchid Dusk art theme: muted plum surfaces, soft white text, dusty rose accents and a dusk orchid artwork drawn in dither dots behind a solid window.": "Ghostex'e Orchid Dusk sanat temasını verin: soluk erik yüzeyler, yumuşak beyaz metin, tozlu gül vurgular ve düz bir pencerenin arkasında dither noktalarıyla çizilmiş bir alacakaranlık orkidesi görseli.",
  "Give a project its own level.": "Bir projeye kendi düzeyini verin.",
  "Give a project its own level; its worktrees follow it. Projects without one use this computer's level.": "Bir projeye kendi düzeyini verin; worktree'leri onu izler. Düzeyi olmayan projeler bu bilgisayarın düzeyini kullanır.",
- "Give all your work to one coordinator. It runs ten tasks at the same time, each with its own agent, and you only talk to one chat.": "Tüm işinizi tek bir koordinatöre verin. Her biri kendi ajanıyla aynı anda on görev yürütür ve siz tek bir sohbette konuşursunuz.",
+ "Run one or a few coordinators per project. Each runs many tasks at the same time, each with its own agent, so you don’t need a lot of threads.": "Proje başına bir veya birkaç koordinatör çalıştırın. Her biri aynı anda birçok görev yürütür, her görevin kendi ajanı vardır, bu yüzden çok sayıda iş parçacığına ihtiyacınız olmaz.",
  "Give it a name, or start from one of these. It says hello in its own chat, and you can change the rest in GBot Settings.": "Ona bir ad verin veya bunlardan biriyle başlayın. Kendi sohbetinde merhaba der; kalanını GBot ayarları'ndan değiştirebilirsiniz.",
  "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour.": "Kenar çubuğuna, pencerenin üstüne ve seçili satırlara seçili Alanın renginden hafif bir ton verin, böylece hangi Alanda olduğunuzu bir bakışta görün. Metin rengini korur.",
  "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on.": "Kenar çubuğuna, pencerenin üstüne ve seçili satırlara seçili Alanın renginden hafif bir ton verin, böylece hangi Alanda olduğunuzu bir bakışta görün. Metin rengini korur. Alanlar açıkken gösterilir.",
@@ -10045,5 +10045,5 @@
  "Ask for a Live page": "Bir Canlı sayfa isteyin",
  "It shows you a plan, a design or a result.": "Size bir plan, tasarım veya sonuç gösterir.",
  "Use a strong model for coordinators": "Koordinatörler için güçlü bir model kullanın",
- "Sol or Opus, for example.": "Örneğin Sol veya Opus."
+ "Sol, Opus, or Neon, for example.": "Örneğin Sol, Opus veya Neon."
 }
