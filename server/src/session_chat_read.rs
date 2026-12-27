@@ -162,9 +162,16 @@ pub(crate) fn resolve_session_chat_read_state(
     // are for a conversation that resumes under another account.
     let no_conversation = crate::agents::session_has_no_conversation(&db, &session);
     let project = repository.get_project(project_id)?;
-    let available_agents = no_conversation
-        .then(|| project.as_ref().map(crate::agents::available_draft_agents))
-        .flatten();
+    let available_agents = project.as_ref().filter(|_| no_conversation).map(|project| {
+        let agents = crate::agents::available_draft_agents(project);
+        let role = crate::joined_chat::role::Role::of(&db, &session);
+        // Ghostex AI's own chat refuses the agents that can't run it (agents/drafts.rs).
+        if role.is_chief() {
+            role.agents(project, &session, agents)
+        } else {
+            agents
+        }
+    });
     let switchable_agents = project
         .as_ref()
         .filter(|_| !no_conversation)

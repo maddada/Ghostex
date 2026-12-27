@@ -692,6 +692,8 @@ pub(crate) fn switch_draft_agent(
         &lifecycle.project_id,
         &lifecycle.session_id,
     );
+    // The old agent's failed start is not the new one's.
+    crate::acp::startup_error::clear(&lifecycle.project_id, &lifecycle.session_id);
 
     if let Some(command) = reuse_command {
         /*

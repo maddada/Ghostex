@@ -229,6 +229,7 @@ pub fn held_as_pending(state: &ChatState) -> Vec<PendingSend> {
                 } else {
                     format!("Sends when {name} is back.")
                 }),
+                slow_start: None,
             }),
             text: held.text.clone(),
             image_paths: held.image_paths.clone(),

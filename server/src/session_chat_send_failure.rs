@@ -1043,6 +1043,29 @@ pub(crate) async fn answer_card_action(
     ))
 }
 
+/// Try again on the card of an agent that did not start has started it again: the message that
+/// failed with that start waits for the new one, the way its own Retry would have it.
+pub(crate) async fn resend_after_start(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<(), DomainStateError> {
+    let prompt_id = registry().lock().ok().and_then(|registry| {
+        registry
+            .cards
+            .get(&card_key(project_id, session_id))
+            .filter(|failure| failure.next == SendFailureNext::StartAgain)
+            .map(|failure| failure.prompt_id.clone())
+    });
+    let Some(prompt_id) = prompt_id else {
+        return Ok(());
+    };
+    if retire_instead_of_retry(state, project_id, session_id, &prompt_id).await {
+        return Ok(());
+    }
+    retry_row(state, project_id, session_id, &prompt_id)
+}
+
 fn retry_row(
     state: &AppState,
     project_id: &str,
