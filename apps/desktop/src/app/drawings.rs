@@ -207,7 +207,7 @@ fn find() -> Result<&'static Result<Library, String>, NoDrawing> {
     }
     // Said before looking, so a download that ends meanwhile is not forgotten (`changed`).
     STATE.store(MISSING, Ordering::Release);
-    let Some(folder) = bundled().or_else(|| first_use::installed(DIAGRAMS_MATHS)) else {
+    let Some(folder) = bundled().or_else(|| first_use::checked(DIAGRAMS_MATHS)) else {
         if first_use::obtainable(DIAGRAMS_MATHS) {
             first_use::parts().want(DIAGRAMS_MATHS);
             return Err(NoDrawing::Waiting);

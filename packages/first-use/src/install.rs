@@ -1,11 +1,13 @@
 //! Parts on disk: `<store>/<part>/<version>/<platform>/`, each with a `part.json` saying which
-//! contract it speaks, and a `.wanted` mark in the part's folder once it is in use here.
+//! contract it speaks and an `installed.json` saying what its files are, and a `.wanted` mark in the
+//! part's folder once it is in use here.
 
 use std::fs;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
@@ -14,6 +16,23 @@ use crate::{packing, DownloadFailureReason, Failure, Part, SealedPart};
 /// The file every part carries, written by tooling/first-use-parts/build-part.sh.
 pub const PART_FILE: &str = "part.json";
 const WANTED_FILE: &str = ".wanted";
+/// What the install put in a version's folder, written last.
+const RECORD_FILE: &str = "installed.json";
+
+/// One file of an installed part.
+///
+/// CDXC:FirstUseParts 2026-12-27 WHY: a power cut or a full disk can leave a part's file empty or
+/// half there, and loading half a library ends the whole app on Linux (a bus error, no error to
+/// catch), at every start for the code colours. So trying to load it is no test. The sizes are
+/// compared whenever a part is looked for, and the contents once in a run before it is used
+/// ([`intact`]). This finds damage, not tampering: the signature covers the download.
+#[derive(Serialize, Deserialize)]
+struct FileRecord {
+    /// Below the folder, with `/` on every platform.
+    path: String,
+    size: u64,
+    sha256: String,
+}
 
 /// `<os>-<arch>`, as the component store names platforms.
 pub fn platform() -> String {
@@ -39,7 +58,18 @@ pub struct InstalledPart {
     pub current: bool,
 }
 
+/// The part is whole as far as its files' sizes say, and this build understands it.
 fn usable(folder: &Path, part: &Part) -> bool {
+    understood(folder, part)
+        && recorded(folder).is_some_and(|files| {
+            files.iter().all(|file| {
+                fs::metadata(folder.join(&file.path)).is_ok_and(|found| found.len() == file.size)
+            })
+        })
+}
+
+/// Whether the folder holds what this build expects of the part, in the contract it speaks.
+fn understood(folder: &Path, part: &Part) -> bool {
     let Some(holds) = part.holds() else {
         return false;
     };
@@ -49,6 +79,74 @@ fn usable(folder: &Path, part: &Part) -> bool {
         .and_then(|value| Some(value.get("contract")?.as_str()?.to_string()));
     contract.as_deref() == Some(part.contract.as_str()) && folder.join(holds).is_file()
 }
+
+fn recorded(folder: &Path) -> Option<Vec<FileRecord>> {
+    serde_json::from_slice(&fs::read(folder.join(RECORD_FILE)).ok()?).ok()
+}
+
+/// Whether every file still has the contents that were installed. Reads them all, which takes some
+/// milliseconds. A file that can't be opened right now says nothing about its contents.
+pub(crate) fn intact(folder: &Path) -> bool {
+    recorded(folder).is_some_and(|files| {
+        files.iter().all(|file| {
+            fs::File::open(folder.join(&file.path)).map_or(true, |mut opened| {
+                digest(&mut opened)
+                    .is_ok_and(|(size, sha256)| size == file.size && sha256 == file.sha256)
+            })
+        })
+    })
+}
+
+/// Records the unpacked files and sees them onto the disk, so the folder never gets its final name
+/// before its contents are there.
+fn record(staging: &Path) -> std::io::Result<()> {
+    let mut folders = vec![staging.to_path_buf()];
+    let mut files = Vec::new();
+    let mut next = 0;
+    while let Some(folder) = folders.get(next).cloned() {
+        next += 1;
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                folders.push(entry.path());
+                continue;
+            }
+            let file = entry.path();
+            let path = file
+                .strip_prefix(staging)
+                .unwrap_or(&file)
+                .iter()
+                .map(|name| name.to_str())
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| std::io::Error::other("a file's name is not UTF-8"))?
+                .join("/");
+            // Windows flushes only a file that was opened for writing.
+            let mut opened = fs::OpenOptions::new()
+                .read(true)
+                .write(cfg!(windows))
+                .open(&file)?;
+            let (size, sha256) = digest(&mut opened)?;
+            opened.sync_all()?;
+            files.push(FileRecord { path, size, sha256 });
+        }
+    }
+    let mut written = fs::File::create(staging.join(RECORD_FILE))?;
+    written.write_all(&serde_json::to_vec(&files)?)?;
+    written.sync_all()?;
+    folders.iter().for_each(|folder| flush_folder(folder));
+    Ok(())
+}
+
+/// Best effort: some filesystems refuse to flush a folder.
+#[cfg(unix)]
+fn flush_folder(folder: &Path) {
+    if let Ok(folder) = fs::File::open(folder) {
+        let _ = folder.sync_all();
+    }
+}
+
+#[cfg(not(unix))]
+fn flush_folder(_folder: &Path) {}
 
 /// The version folders of a part, newest first.
 fn versions(root: &Path, part: &Part) -> Vec<(String, PathBuf)> {
@@ -76,17 +174,19 @@ fn versions(root: &Path, part: &Part) -> Vec<(String, PathBuf)> {
 }
 
 /// The part to use now: the sealed version, else the newest older one with the same contract.
+/// `trusted` says no to a folder whose files were found damaged.
 pub(crate) fn installed(
     root: &Path,
     part: &Part,
     sealed: Option<&SealedPart>,
+    trusted: &dyn Fn(&Path) -> bool,
 ) -> Option<InstalledPart> {
     if let Some(sealed) = sealed {
         let path = root
             .join(&part.name)
             .join(&sealed.version)
             .join(part.platform());
-        if usable(&path, part) {
+        if usable(&path, part) && trusted(&path) {
             return Some(InstalledPart {
                 version: sealed.version.clone(),
                 path,
@@ -96,7 +196,7 @@ pub(crate) fn installed(
     }
     versions(root, part)
         .into_iter()
-        .find(|(_, folder)| usable(folder, part))
+        .find(|(_, folder)| usable(folder, part) && trusted(folder))
         .map(|(version, path)| InstalledPart {
             version,
             path,
@@ -127,16 +227,21 @@ pub(crate) fn mark_known(root: &Path, part: &Part) -> std::io::Result<()> {
     fs::create_dir_all(root.join(&part.name))
 }
 
-/// Removes what earlier attempts left behind, and every version but `keep`. Called only at a
-/// start: a page, a program or a library from the old version may still be open until then.
+/// Removes what earlier runs left behind, and every version but `keep`. Called only at a start: a
+/// page, a program or a library from the old version may still be open until then. A download of
+/// this run may have begun already, and keeps its files.
 pub(crate) fn tidy(root: &Path, part: &Part, keep: Option<&str>) {
     let Ok(entries) = fs::read_dir(root.join(&part.name)) else {
         return;
     };
+    let own = format!("{}-", std::process::id());
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        let leftover = name.starts_with(".download-") || name.starts_with(".install-");
+        let leftover = [".download-", ".install-"]
+            .iter()
+            .filter_map(|kind| name.strip_prefix(kind))
+            .any(|stamp| !stamp.starts_with(&own));
         let old = !name.starts_with('.') && keep.is_some_and(|keep| name != keep);
         if !leftover && !old {
             continue;
@@ -187,6 +292,22 @@ impl Drop for Working {
     }
 }
 
+/// A file's size and SHA-256.
+fn digest(file: &mut fs::File) -> std::io::Result<(u64, String)> {
+    let mut hasher = Sha256::new();
+    let mut size = 0_u64;
+    let mut buffer = vec![0_u8; 256 * 1024];
+    loop {
+        match file.read(&mut buffer)? {
+            0 => return Ok((size, hex::encode(hasher.finalize()))),
+            read => {
+                size += read as u64;
+                hasher.update(&buffer[..read]);
+            }
+        }
+    }
+}
+
 /// Checks the downloaded archive's size and SHA-256 against what the release sealed.
 pub(crate) fn check_archive(archive: &Path, sealed: &SealedPart) -> Result<(), Failure> {
     let failed = |reason, message: String| Err(Failure::new(reason, message));
@@ -194,26 +315,16 @@ pub(crate) fn check_archive(archive: &Path, sealed: &SealedPart) -> Result<(), F
         Ok(file) => file,
         Err(error) => return failed(DownloadFailureReason::Other, error.to_string()),
     };
-    let mut hasher = Sha256::new();
-    let mut size = 0_u64;
-    let mut buffer = vec![0_u8; 256 * 1024];
-    loop {
-        match file.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => {
-                size += read as u64;
-                hasher.update(&buffer[..read]);
-            }
-            Err(error) => return failed(DownloadFailureReason::Other, error.to_string()),
-        }
-    }
+    let (size, digest) = match digest(&mut file) {
+        Ok(found) => found,
+        Err(error) => return failed(DownloadFailureReason::Other, error.to_string()),
+    };
     if size != sealed.size_bytes {
         return failed(
             DownloadFailureReason::Server,
             format!("{size} of {} bytes arrived", sealed.size_bytes),
         );
     }
-    let digest = hex::encode(hasher.finalize());
     if digest != sealed.sha256 {
         return failed(
             DownloadFailureReason::Checksum,
@@ -240,7 +351,7 @@ pub(crate) fn place(
         .arg(&working.staging)
         .stdin(std::process::Stdio::null())
         .status();
-    if !usable(&working.staging, part) {
+    if !understood(&working.staging, part) {
         return Err(Failure::new(
             DownloadFailureReason::Checksum,
             format!(
@@ -249,18 +360,17 @@ pub(crate) fn place(
             ),
         ));
     }
-    let path = root
-        .join(&part.name)
-        .join(&sealed.version)
-        .join(part.platform());
-    let moved = path
-        .parent()
-        .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| match fs::remove_dir_all(&path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => fs::rename(&working.staging, &path),
-        });
+    record(&working.staging)
+        .map_err(|error| other(format!("Could not save {}: {error}", part.title)))?;
+    let version = root.join(&part.name).join(&sealed.version);
+    let path = version.join(part.platform());
+    let moved = fs::create_dir_all(&version).and_then(|()| match fs::remove_dir_all(&path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => fs::rename(&working.staging, &path),
+    });
     moved.map_err(|error| other(format!("Could not install {}: {error}", part.title)))?;
+    flush_folder(&version);
+    flush_folder(&root.join(&part.name));
     Ok(InstalledPart {
         version: sealed.version.clone(),
         path,

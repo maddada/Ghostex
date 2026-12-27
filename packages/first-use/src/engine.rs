@@ -122,6 +122,8 @@ pub struct Parts<H: Host> {
     jobs: Mutex<HashMap<&'static str, Job>>,
     woken: Condvar,
     sealed: Mutex<HashMap<&'static str, Option<SealedPart>>>,
+    /// The folders whose contents this run has looked at, and whether they were whole.
+    compared: Mutex<HashMap<PathBuf, bool>>,
 }
 
 impl<H: Host> Parts<H> {
@@ -131,6 +133,7 @@ impl<H: Host> Parts<H> {
             jobs: Mutex::new(HashMap::new()),
             woken: Condvar::new(),
             sealed: Mutex::new(HashMap::new()),
+            compared: Mutex::new(HashMap::new()),
         })
     }
 
@@ -152,10 +155,57 @@ impl<H: Host> Parts<H> {
             .clone()
     }
 
-    /// The part to use now, an older version included. Never starts a download.
+    fn compared(&self) -> MutexGuard<'_, HashMap<PathBuf, bool>> {
+        self.compared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The part to use now, an older version included. Never starts a download, and sees only
+    /// damage that changed a file's size: something about to load the part asks [`Parts::checked`].
     pub fn installed(&self, name: &str) -> Option<InstalledPart> {
+        self.installed_at(&self.host.store_root()?, find(name))
+    }
+
+    fn installed_at(&self, root: &Path, part: &'static Part) -> Option<InstalledPart> {
+        install::installed(root, part, self.sealed(part).as_ref(), &|folder| {
+            self.compared().get(folder) != Some(&false)
+        })
+    }
+
+    /// The part to load or run now, once its contents were compared with what was installed (the
+    /// first time in this run; some milliseconds). A damaged one is not given out again and the
+    /// sealed version is downloaded in its place.
+    pub fn checked(self: &Arc<Self>, name: &str) -> Option<InstalledPart> {
         let part = find(name);
-        install::installed(&self.host.store_root()?, part, self.sealed(part).as_ref())
+        let (whole, damaged) = self.whole_at(&self.host.store_root()?, part);
+        if damaged {
+            self.start(part, false);
+        }
+        whole
+    }
+
+    /// The newest part whose contents are whole, and whether a damaged one was found on the way.
+    fn whole_at(&self, root: &Path, part: &'static Part) -> (Option<InstalledPart>, bool) {
+        let mut damaged = false;
+        while let Some(installed) = self.installed_at(root, part) {
+            let known = self.compared().get(&installed.path).copied();
+            let whole = known.unwrap_or_else(|| {
+                let whole = install::intact(&installed.path);
+                // A new copy that was put there meanwhile has had its say.
+                *self
+                    .compared()
+                    .entry(installed.path.clone())
+                    .or_insert(whole)
+            });
+            if whole {
+                return (Some(installed), damaged);
+            }
+            self.host.log(
+                part,
+                &format!("{} is damaged on the disk", installed.version),
+            );
+            damaged = true;
+        }
+        (None, damaged)
     }
 
     pub fn status(&self, name: &str) -> Status {
@@ -183,9 +233,9 @@ impl<H: Host> Parts<H> {
         self.start(find(name), true);
     }
 
-    /// At the program's start: downloads the new version of every part in use, and removes old
-    /// ones. `had_every_part` is true on a computer that ran Ghostex before the parts left the
-    /// app: it had all of them, so it keeps all of them.
+    /// At the program's start: downloads the new version of every part in use, and those that were
+    /// damaged, and removes old ones. `had_every_part` is true on a computer that ran Ghostex before
+    /// the parts left the app: it had all of them, so it keeps all of them.
     pub fn keep(self: &Arc<Self>, names: &[&str], had_every_part: bool) {
         let Some(root) = self.host.store_root() else {
             return;
@@ -202,7 +252,7 @@ impl<H: Host> Parts<H> {
                     install::mark_known(&root, part)
                 };
             }
-            let installed = install::installed(&root, part, Some(&sealed));
+            let (installed, _) = self.whole_at(&root, part);
             let current = installed
                 .as_ref()
                 .is_some_and(|installed| installed.current);
@@ -228,14 +278,14 @@ impl<H: Host> Parts<H> {
         self.again(name);
         let deadline = Instant::now() + patience;
         loop {
-            if let Some(installed) = self.installed(name) {
+            if let Some(installed) = self.checked(name) {
                 return Ok(installed);
             }
             let jobs = self.jobs();
             let Some(job) = jobs.get(part.name.as_str()) else {
                 // It may have finished since the look above.
                 drop(jobs);
-                return self.installed(name).ok_or(NotReady::NotOffered);
+                return self.checked(name).ok_or(NotReady::NotOffered);
             };
             if let Phase::Failed { failure, .. } = &job.phase {
                 if job.failures > seen {
@@ -261,7 +311,9 @@ impl<H: Host> Parts<H> {
             self.host
                 .log(part, &format!("could not remember it is in use: {error}"));
         }
-        if install::installed(&root, part, Some(&sealed)).is_some_and(|installed| installed.current)
+        if self
+            .installed_at(&root, part)
+            .is_some_and(|installed| installed.current)
         {
             return;
         }
@@ -414,7 +466,8 @@ impl<H: Host> Parts<H> {
         })?;
         self.set_phase(part, Phase::Installing);
         install::check_archive(&working.archive, sealed)?;
-        install::place(root, part, sealed, &working)?;
+        let placed = install::place(root, part, sealed, &working)?;
+        self.compared().insert(placed.path, true);
         Ok(())
     }
 

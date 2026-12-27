@@ -18,6 +18,8 @@
 //!   app, so all of them are wanted there from the first start.
 //! - An old version is used only when its `contract` is the one this build expects: the number in
 //!   `parts.json`, raised whenever the app and the part would no longer understand each other.
+//! - A part that is damaged on the disk counts as missing and downloads again; it is never loaded
+//!   ([`Parts::checked`]).
 //! - A failed download says why, tries again by itself ([`RETRY_DELAYS`]) and at once on Try again.
 //! - A build with no sealed record (`cargo xtask start`) carries the parts inside the app, where
 //!   they always were, so each caller looks there first.
@@ -47,5 +49,5 @@ pub use ghostex_gx_protocol::download_failure::DownloadFailureReason;
 /// understands. For a program that only uses what the owner downloaded, such as the `ghostex`
 /// command opening the prompt editor.
 pub fn installed_in(root: &std::path::Path, name: &str) -> Option<InstalledPart> {
-    install::installed(root, find(name), None)
+    install::installed(root, find(name), None, &|_| true)
 }

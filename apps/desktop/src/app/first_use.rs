@@ -48,6 +48,12 @@ pub(crate) fn installed(name: &str) -> Option<PathBuf> {
         .map(|InstalledPart { path, .. }| path)
 }
 
+/// [`installed`] for something about to load the part into the app: a damaged copy is not given out,
+/// and a new one is on its way.
+pub(crate) fn checked(name: &str) -> Option<PathBuf> {
+    parts().checked(name).map(|InstalledPart { path, .. }| path)
+}
+
 /// Whether the part can be had: it is here, or this build knows where to get it.
 pub(crate) fn obtainable(name: &str) -> bool {
     let status = parts().status(name);
