@@ -1,6 +1,7 @@
 # CDXC:Build 2026-10-11 DECISION:
 # User: "i want you to actually always disable the debugging info that just has to do with crashes. it's very very rare that the app crashes. when it does i can tell you to renenable those logs so we'll get the log when we need it only but for 99% of the time i dont need these logs and i just want the app size and the build speed to be as best as it can". This supersedes the 2026-09-07 decision that kept line tables in dev builds.
 # Every Rust build in the repository (dev and release, every crate, local and CI) carries no debug info and no symbol table; on Windows the linker also writes no .pdb. A panic still logs its message and file:line (those are compiled into the binary), but backtraces print `<unknown>` frames.
+# One exception since 2026-12-27 (user, Q16): the app of a local start keeps its symbol table for its freeze reports (apps/desktop/local-start/incremental.toml).
 # Turn it back on for one build with `cargo xtask start --debug-info` (or `GHOSTEX_DEBUG_INFO=1`); plain cargo commands take the environment variables listed in ai/local-start-performance.md ("Debug info").
 # SEE-ALSO: tooling/xtask/src/util.rs (debug_info_environment), which must undo exactly what this file sets.
 [env]
