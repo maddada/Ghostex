@@ -12,7 +12,7 @@
 //! `computer-use` and `computer-use-missing` (Settings > Computer Use, Cua Driver and SpaceO not
 //! installed in the second), `browser-use` and `browser-use-missing` (Settings > Browser Use,
 //! OpenCode Browse set up or not),
-//! `hotkeys-page` (the Hotkeys page), `hotkeys-all` (the same after Show all hotkeys), `hotkeys-recording` (a recorder listening),
+//! `hotkeys-page` (the Hotkeys page), `hotkeys-recording` (a recorder listening),
 //! `hotkeys-duplicate` (two actions on one chord), `theme`, `theme-light-scheme`, `theme-more`
 //! (every More options open), `theme-custom` (Custom colours in both modes),
 //! `theme-custom-picker` (the same, with the dark "+" square's Pick Color dialog open),
@@ -347,7 +347,7 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
         | "integrations-cli-path-repaired" => "integrations",
         "computer-use" | "computer-use-missing" => "computerUse",
         "browser-use" | "browser-use-missing" => "browserUse",
-        "hotkeys-page" | "hotkeys-all" | "hotkeys-recording" | "hotkeys-duplicate" => "hotkeys",
+        "hotkeys-page" | "hotkeys-recording" | "hotkeys-duplicate" => "hotkeys",
         state if state.starts_with("theme") => "theme",
         _ => return None,
     };

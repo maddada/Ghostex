@@ -38,7 +38,11 @@ const DUAL_NAV_GAP: f32 = 6.0;
 /// The tighter panel and row insets preserve the page labels' text width.
 const SUB_RAIL_WIDTH: f32 = RAIL_WIDTH - ICON_RAIL_WIDTH - DUAL_NAV_GAP;
 
-/// A rail section (a Hotkeys section) with its third-level rows.
+/// The first category of Settings > Hotkeys (tabs/hotkeys/most_used.rs), in no catalog section.
+pub(crate) const MOST_USED_HOTKEYS: &str = "hotkeysMostUsed";
+pub(crate) const MOST_USED_HOTKEYS_TITLE: &str = "Most used";
+
+/// A rail section (a Hotkeys category) with its third-level rows.
 pub(crate) struct RailSection {
     pub(crate) id: String,
     pub(crate) title: String,
@@ -149,18 +153,27 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
     let active_tab = store.active_tab();
     let general = store.general_search();
     let hotkey_sections = store.cached_hotkey_searches();
-    let active_hotkey = store
-        .active_section(SettingsTabId::Hotkeys)
-        .unwrap_or_else(|| "general".to_string());
-    let visible_hotkey_sections: Vec<RailSection> = hotkey_sections
-        .iter()
-        .filter(|(_, _, result)| should_show_section(result, None))
-        .map(|(id, title, _)| RailSection {
-            id: id.clone(),
-            title: title.clone(),
-            active: active_tab == SettingsTabId::Hotkeys && active_hotkey == *id,
-            subsections: Vec::new(),
-        })
+    // A search shows its matches in every category, so there the one in view is marked.
+    let active_hotkey = if searching {
+        store.active_section(SettingsTabId::Hotkeys)
+    } else {
+        Some(store.hotkey_category().to_string())
+    };
+    let hotkey_row = |id: &str, title: &str| RailSection {
+        id: id.to_string(),
+        title: title.to_string(),
+        active: active_tab == SettingsTabId::Hotkeys && active_hotkey.as_deref() == Some(id),
+        subsections: Vec::new(),
+    };
+    let visible_hotkey_sections: Vec<RailSection> = (!searching)
+        .then(|| hotkey_row(MOST_USED_HOTKEYS, MOST_USED_HOTKEYS_TITLE))
+        .into_iter()
+        .chain(
+            hotkey_sections
+                .iter()
+                .filter(|(_, _, result)| should_show_section(result, None))
+                .map(|(id, title, _)| hotkey_row(id, title)),
+        )
         .collect();
     let has_matches = |tab: SettingsTabId, sections: &[RailSection]| -> bool {
         if !searching {
@@ -227,6 +240,11 @@ pub(crate) struct RailState {
 impl RailState {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether `tab`'s sections are listed under it. They are until its chevron folds them.
+    fn page_expanded(&self, tab: SettingsTabId) -> bool {
+        self.expanded_pages.get(&tab).copied().unwrap_or(true)
     }
 
     /// How open fold `key` is drawn this frame (0 to 1) and whether its content is drawn, for a
@@ -367,12 +385,7 @@ fn render_page(
     let wash = ui_hover_wash(p.foreground);
     let dim = p.rail_dim();
     let tab = page.tab;
-    let expanded = shell
-        .rail
-        .expanded_pages
-        .get(&tab)
-        .copied()
-        .unwrap_or(false);
+    let expanded = shell.rail.page_expanded(tab);
     let has_sections = !page.sections.is_empty();
     let page_fold_key = format!("page:{}", tab.id());
     let (page_fraction, page_present) = shell.rail.fold(&page_fold_key, has_sections && expanded);
@@ -405,12 +418,7 @@ fn render_page(
                 .rounded(px(MODAL_RADIUS_CONTROL))
                 .cursor_pointer()
                 .on_press(cx, move |shell, _window, cx| {
-                    let open = !shell
-                        .rail
-                        .expanded_pages
-                        .get(&tab)
-                        .copied()
-                        .unwrap_or(false);
+                    let open = !shell.rail.page_expanded(tab);
                     let duration = rail_fold_duration(shell, cx);
                     shell
                         .rail
@@ -460,7 +468,10 @@ fn render_page(
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(hsla(if section.active { p.foreground } else { dim }))
-                .when(section.active, |this| this.font_weight(FontWeight::MEDIUM))
+                .when(section.active, |this| {
+                    this.font_weight(FontWeight::MEDIUM)
+                        .bg(hsla(rail_selected_fill(p)))
+                })
                 .when(!section.active, |this| {
                     this.hover(move |this| this.text_color(hsla(p.muted)).bg(hsla(wash)))
                 })

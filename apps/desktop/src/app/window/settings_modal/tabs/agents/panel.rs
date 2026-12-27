@@ -36,6 +36,10 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
+/// Where an agent's name starts in its row (roster.rs): the grip, the gaps and the logo tile.
+/// Its rows start there too.
+const PANEL_INDENT: f32 = 94.0;
+
 /// A setting row or list item inside the panel: the row's own 20px sides are given back.
 pub(super) fn panel_child(element: AnyElement) -> AnyElement {
     div()
@@ -907,7 +911,7 @@ impl AgentsTab {
         }
         let hairline = hsla(p.hairline);
         v_flex()
-            .w_full()
+            .ml(px(PANEL_INDENT))
             .border_t_1()
             .border_color(hsla(css_fade(p.hairline, 0.7)))
             .children(children.into_iter().enumerate().map(|(index, child)| {

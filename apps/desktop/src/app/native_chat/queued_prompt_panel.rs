@@ -1,7 +1,7 @@
 //! A queued message's popup: the to-do panel's floating window (dock_ask_modal.rs), opened by a
 //! click on the message's row in the queue above the chat box (queue.rs), showing the whole
-//! message and its pictures as the chat box's own tiles. The decision is on
-//! `ghostex_gx_chat_core::composer::queue::queue_row_pictures`.
+//! message and its pictures as the chat box's own tiles, or the suggestions of an entry of them.
+//! The decision is on `ghostex_gx_chat_core::composer::queue::queue_row_pictures`.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
 use super::dock_ask_modal::PANEL_PAD_X;
@@ -21,6 +21,82 @@ pub(super) const QUEUED_PANEL_PREFIX: &str = "queued:";
 const TILE_PX: f32 = 48.0;
 
 impl NativeChatView {
+    /// What an entry of queued suggestions holds (gx-chat-core `extras::suggestion_queue`), each
+    /// with its way back into the Inbox while the entry waits.
+    fn queued_suggestions(
+        &self,
+        suggestions: &[Value],
+        going: bool,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const ICON: f32 = 14.0;
+        let s = p.scale;
+        // Its button is a line's height or taller, and the first line stands beside its middle.
+        let line_room = super::work_cards::dock_trail_button().max(PROSE_LINE_HEIGHT);
+        let mut list = div()
+            .id("queued-suggestions")
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.0 * s));
+        for suggestion in suggestions {
+            let title = text(suggestion, "title");
+            let mut line = div()
+                .id(gpui::SharedString::from(format!(
+                    "queued-suggestion:{}",
+                    text(suggestion, "id")
+                )))
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_start()
+                .gap(px(8.0 * s))
+                .py(px(2.0 * s))
+                .child(
+                    div()
+                        .h(px(line_room * s))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .child(
+                            svg()
+                                .path(super::inbox_statuses::suggestion_icon(suggestion))
+                                .size(px(ICON * s))
+                                .text_color(p.card_muted),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .py(px((line_room - PROSE_LINE_HEIGHT) / 2.0 * s))
+                        .text_color(p.prose)
+                        .child(title.clone()),
+                );
+            if !going {
+                let command = suggestion["takeBack"]["command"].clone();
+                let label = ghostex_i18n::tr_sent(&text(&suggestion["takeBack"], "label"));
+                line = line.child(
+                    self.row_icon_button(
+                        format!("queued-suggestion-back:{}", text(suggestion, "id")),
+                        "titlebar/arrow-back-up.svg",
+                        &label,
+                        &title,
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.invoke(command.clone(), cx);
+                    })),
+                );
+            }
+            list = list.child(line);
+        }
+        list.into_any_element()
+    }
+
     /// The queued row `prompt_id` as the queue has it now, or `None` once it went out or was
     /// deleted.
     pub(super) fn queued_prompt_row(&self, prompt_id: &str) -> Option<Value> {
@@ -111,7 +187,10 @@ impl NativeChatView {
             .gap(px(10.0 * s))
             .text_size(px(PROSE_SIZE * s))
             .line_height(px(PROSE_LINE_HEIGHT * s));
-        if !marked.is_empty() {
+        let suggestions = row["suggestions"].as_array();
+        if let Some(suggestions) = suggestions.filter(|list| !list.is_empty()) {
+            column = column.child(self.queued_suggestions(suggestions, row["busy"] == true, p, cx));
+        } else if !marked.is_empty() {
             // In the panel's quieter colour, as its plain words were.
             let mut toned = p.clone();
             toned.prose = p.card_muted;

@@ -378,6 +378,8 @@ pub(crate) struct SettingsStore {
     /// Bumped whenever page content may have changed (never on scroll-only updates), so
     /// `settings_page` knows when cached offscreen section heights must be remeasured.
     content_epoch: u64,
+    /// The category Settings > Hotkeys was last asked for (`hotkey_category`).
+    hotkey_category: String,
     /// A page switch the app asked for (`show_tab_quietly`), which must not ask it again.
     quiet_switch: bool,
     /// A search matches several Devices pages, whose results show together (`devices_results`).
@@ -445,6 +447,7 @@ impl SettingsStore {
             cloud_services_on: None,
             cloud_services_open: None,
             content_epoch: 0,
+            hotkey_category: super::rail::MOST_USED_HOTKEYS.to_string(),
             quiet_switch: false,
             devices_results: false,
         };
@@ -1613,6 +1616,13 @@ impl SettingsStore {
             self.set_active_tab(SettingsTabId::devices_page_of(section).unwrap_or(tab), cx);
             return;
         }
+        // Hotkeys shows one category at a time, from the page's top; a search shows every match.
+        if tab == SettingsTabId::Hotkeys && !self.is_searching() && self.is_hotkey_category(section)
+        {
+            self.show_hotkey_category(section, cx);
+            self.set_active_tab(tab, cx);
+            return;
+        }
         let tracker = self.tracker(tab);
         let anchor = if tab.is_general_page() {
             super::search::general_scroll_anchor(section)
@@ -1700,8 +1710,37 @@ impl SettingsStore {
         )
     }
 
-    /// Whether page `tab`'s Advanced fold (a General page's, Autopilot's or Cloud Boxes') is open,
-    /// or Hotkeys shows all of them.
+    /// The category Settings > Hotkeys shows while nothing is searched: Most used, or a section of
+    /// `HOTKEY_SETTINGS_SECTIONS` that has hotkeys now.
+    pub(crate) fn hotkey_category(&self) -> &str {
+        if self.is_hotkey_category(&self.hotkey_category) {
+            &self.hotkey_category
+        } else {
+            super::rail::MOST_USED_HOTKEYS
+        }
+    }
+
+    fn is_hotkey_category(&self, id: &str) -> bool {
+        id == super::rail::MOST_USED_HOTKEYS
+            || self
+                .cached_hotkey_searches()
+                .iter()
+                .any(|(section, _, _)| section == id)
+    }
+
+    /// Opens Settings > Hotkeys on `category`, at its top.
+    pub(crate) fn show_hotkey_category(&mut self, category: &str, cx: &mut Context<Self>) {
+        self.hotkey_category = category.to_string();
+        let tab = SettingsTabId::Hotkeys;
+        self.scroll_handle(tab)
+            .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+        // Each category starts at its top, so the page's remembered position means nothing.
+        self.take_scroll_restore(tab);
+        self.tracker(tab).borrow_mut().restoring = None;
+        self.notify_content(cx);
+    }
+
+    /// Whether page `tab`'s Advanced fold (a General page's, Autopilot's or Cloud Boxes') is open.
     pub(crate) fn advanced_fold_open(&self, tab: SettingsTabId) -> bool {
         self.advanced_folds.get(&tab).copied().unwrap_or(false)
     }
