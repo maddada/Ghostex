@@ -941,7 +941,8 @@ impl GhostexGpuiApp {
             // (`SessionDetailsChoices::settle`).
             Some("sessionDetailsDismissed") => {
                 let key = session.to_sidebar_session_id();
-                self.session_details_dismissed_at = Some(web_time::Instant::now());
+                self.session_details_dismissed_at =
+                    Some(crate::app::window::menu_press::MenuClosed::now());
                 self.session_details_choices
                     .dismissed(&key, web_time::Instant::now());
                 cx.notify();
