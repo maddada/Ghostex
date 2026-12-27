@@ -411,3 +411,55 @@ async fn a_changed_card_wakes_the_coordinator_lists() {
     );
     woken().await.expect("a cleared card wakes them");
 }
+
+/// Whoever pressed it on the coordinator's computer: a computer can't tell the user's click there
+/// from an agent's, so the coordinator's chat opens the right place there instead
+/// (`open_on_its_computer` in gx-chat-core extras/relayed_approvals.rs).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_button_only_the_user_may_press_is_refused_from_another_computer() {
+    use crate::{session_chat_agent_sign_in as sign_in, session_chat_notice as notice};
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let remote = remote_thread("").await;
+    let memory = Arc::new(Mutex::new(RemoteSupervisorMemory::default()));
+    let (project, session) = remote.thread.clone();
+    store_card(
+        &remote.remote,
+        &project,
+        &session,
+        &approval("r1", "git push"),
+    );
+    pass(&remote, &memory, 60_000_000).await;
+    let cards = relayed_cards(&remote);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let (at_project, at_session) = remote.coordinator.clone();
+    for action in [
+        notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT,
+        notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN,
+        notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL,
+        sign_in::ACTION_SIGN_IN,
+        sign_in::ACTION_CANCEL,
+        sign_in::ACTION_OTHER_WAY,
+        sign_in::ACTION_RETRY,
+        sign_in::ACTION_OPEN_TERMINAL,
+        crate::session_chat_antigravity_turn_error::ACTION_CONTINUE,
+        crate::no_project::ACTION_MOVE,
+        crate::no_project::ACTION_STAY,
+    ] {
+        let press = json!({
+            "kind": "restartAgent", "actionId": action,
+            "relayedFrom": {
+                "projectId": at_project, "sessionId": at_session,
+                "thread": { "projectId": project, "sessionId": session },
+                "key": cards[0]["key"], "label": "Sign in again",
+            },
+        });
+        let refusal = user_presses(&remote.local, &at_project, &at_session, press).await;
+        assert_eq!(
+            refusal.as_deref(),
+            Some("Only you can press this, on one of your own devices."),
+            "{action}"
+        );
+    }
+    crate::connected_computers::tests::reset();
+}

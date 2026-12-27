@@ -205,6 +205,17 @@ impl GhostexGpuiApp {
                     );
                 }
             }
+            // Sign in again on the card of a coordinator's thread on another computer: this page
+            // reaches only its own computer's Accounts, so it says where the sign-in is.
+            Some("openAccountsSettings") => {
+                let computer = message["computer"]
+                    .as_str()
+                    .or_else(|| message["params"]["computer"].as_str())
+                    .unwrap_or_default();
+                let (title, detail) =
+                    ghostex_gx_chat_core::extras::relayed_approvals::sign_in_there(computer);
+                self.dispatch_gpui_app_modal_toast("warning", &title, &detail, cx);
+            }
             // A link to a project (gx_store/chat_follow.rs).
             Some("openProject") => {
                 let id = |key: &str| {
