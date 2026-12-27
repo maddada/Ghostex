@@ -144,6 +144,11 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// CDXC:Navigation 2026-12-27 DECISION: User, of the circle between the two arrows that showed the
+    /// active session in the sidebar: "this middle button not needed anymore, if i just do back and
+    /// then forward then it should show me in the sidebar my session that i want so remove the middle
+    /// button". So a stop of Back or Forward unfolds and scrolls to its row (controller.rs). This
+    /// supersedes the 2026-09-16 decision that put the circle there.
     pub(crate) fn render_titlebar_navigation_history_buttons(
         &self,
         cx: &mut gpui::Context<Self>,
@@ -156,12 +161,10 @@ impl GhostexGpuiApp {
             .flex_shrink_0()
             .items_center()
             .child(self.render_titlebar_navigation_history_button(true, 1.0, cx))
-            .child(self.render_titlebar_session_reveal_button(cx))
             .child(self.render_titlebar_navigation_history_button(false, 1.0, cx))
     }
 
-    /// The two buttons without the circle between them that shows Classic's session in the sidebar:
-    /// Flow's (app/islands/back_forward.rs), `scale` times as big.
+    /// Flow's two buttons (app/islands/back_forward.rs), `scale` times as big.
     pub(crate) fn render_back_forward_buttons(
         &self,
         scale: f32,
