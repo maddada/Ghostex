@@ -289,6 +289,9 @@ impl GhostexGpuiApp {
                 .and_then(|index| snapshot.spaces.get(index))
         }
         .map(|space| space.id.clone());
+        if destination.is_some() {
+            crate::app::native_achievements::note_achievement("smooth-ride", cx);
+        }
         self.start_native_space_transition(snapshot, direction, destination, cx);
     }
 

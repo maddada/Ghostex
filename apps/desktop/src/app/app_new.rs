@@ -317,6 +317,7 @@ impl GhostexGpuiApp {
                 inbox_takeover: None,
                 storage_takeover: None,
                 media_gen_takeover: None,
+                achievements_takeover: None,
                 sidebar_rail: crate::app::sidebar_rail::SidebarRailState::restored(
                     shell_layout_state.sidebar_rail_pinned_open,
                 ),

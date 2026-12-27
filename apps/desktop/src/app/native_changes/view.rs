@@ -1347,6 +1347,7 @@ impl ChangesView {
         self.rebuild_rows();
         window.focus(&self.focus, cx);
         cx.notify();
+        crate::app::native_achievements::note_achievement("eagle-eye", cx);
         let view = cx.weak_entity();
         (self.host)(
             ChangesRequest::Comment {

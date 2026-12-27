@@ -119,6 +119,7 @@ pub(crate) mod media_permission_bar;
 pub(crate) mod mermaid_diagram_modal_lifecycle;
 pub(crate) mod missing_project_folder_modal_lifecycle;
 pub(crate) mod modals;
+pub(crate) mod native_achievements;
 pub(crate) mod native_app_modal_lifecycle;
 pub(crate) mod native_automate;
 pub(crate) mod native_beads;

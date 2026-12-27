@@ -124,6 +124,8 @@ pub(crate) enum TakeoverPage {
     Storage,
     /// Media Gen (app/native_media_gen/), from the rail's Media Gen button.
     MediaGen,
+    /// Achievements (app/native_achievements/), from the rail's ⋯ menu.
+    Achievements,
     /// The Inbox of every project (app/native_inbox/), from the sidebar's Inbox row.
     Inbox,
 }
@@ -137,6 +139,7 @@ impl TakeoverPage {
             | Self::Usage
             | Self::Storage
             | Self::MediaGen
+            | Self::Achievements
             | Self::Inbox => None,
         }
     }
@@ -150,6 +153,7 @@ impl TakeoverPage {
             Self::Usage => "usage",
             Self::Storage => "storage",
             Self::MediaGen => "mediaGen",
+            Self::Achievements => "achievements",
             Self::Inbox => "inbox",
         }
     }
@@ -160,12 +164,12 @@ impl TakeoverPage {
     /// CDXC:Sidebar 2026-12-05 DECISION:
     /// User: "when i click on usage in the rail please show it in the main chat area without a sidepanel there but keep the sidebar please dont hide the sidebar". Usage alone keeps the sidebar: the side panel and the Commands pane still step aside, the sidebar's toggle only shows or hides the sidebar, and turning Usage off puts the rest back as before. The other pages keep the 2026-11-20 decision above.
     ///
-    /// Storage, Media Gen and the Inbox are hub pages like Usage, so they keep the sidebar the same
+    /// Storage, Media Gen, Achievements and the Inbox are hub pages like Usage, so they keep the sidebar the same
     /// way (the Inbox's own row is in it).
     pub(crate) fn keeps_sidebar(self) -> bool {
         matches!(
             self,
-            Self::Usage | Self::Storage | Self::MediaGen | Self::Inbox
+            Self::Usage | Self::Storage | Self::MediaGen | Self::Achievements | Self::Inbox
         )
     }
 
@@ -176,6 +180,7 @@ impl TakeoverPage {
             "usage" => Some(Self::Usage),
             "storage" => Some(Self::Storage),
             "mediaGen" => Some(Self::MediaGen),
+            "achievements" => Some(Self::Achievements),
             "inbox" => Some(Self::Inbox),
             _ => WebPlace::from_slug(slug).map(Self::Web),
         }

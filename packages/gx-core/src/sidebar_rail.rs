@@ -132,6 +132,8 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // User: "also I don't see the way to check storage used". Until the scanner is installed, ⋯ lists Storage with "Install" (pinned or not) wherever this computer can install it; the row opens the Storage page, whose card installs it, and the button then takes its place on the rail.
     item("storage", "Storage", "General"),
     item("mediaGen", "Media Gen", "General"),
+    // CDXC:Achievements 2026-12-27 DECISION: User: "we need to have achievements in ghostex in the rail unpinned". Never pinned by default; a click opens the page in the work area (apps/desktop/src/app/native_achievements/).
+    item("achievements", "Achievements", "General"),
     // CDXC:GhostexDocs 2026-12-18 DECISION:
     // User: "we need to add ghostex docs as one of the default sidebar rail icons". Like Settings it opens a window of its own ("a popup just like settings"), so it never shows as on. Pinned by default and on saved pins once (`pin_docs_on_saved_rail_pins` in packages/settings-catalog). Its place: `RAIL_FOOT_ITEM`, 2026-12-27.
     item("docs", "Docs", "General"),
@@ -194,6 +196,11 @@ pub const EXTENSION_PLACES: &[ExtensionPlace] = &[
         "mediaGen",
         "mediaGen",
         "generate images pictures video gallery",
+    ),
+    place(
+        "achievements",
+        "achievements",
+        "badges trophies progress what have i done learn ghostex",
     ),
     place("gbots", "gbots", "ghostex bots"),
     place("allAutomations", "allAutomations", ""),

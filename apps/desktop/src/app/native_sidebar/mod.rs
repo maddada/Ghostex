@@ -1,3 +1,4 @@
+mod achievement_notice;
 pub(crate) mod actions;
 mod active_projects;
 mod agent_launcher_menu;

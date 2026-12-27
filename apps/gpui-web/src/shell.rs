@@ -212,6 +212,7 @@ impl Render for GhostexGpuiApp {
         let inbox = self.render_web_inbox_page(window, cx);
         let storage = self.render_web_storage_page(window, cx);
         let media_gen = self.render_web_media_gen_page(window, cx);
+        let achievements = self.render_web_achievements_page(window, cx);
         let terminal_bar = (shows_terminal
             && surface.is_some()
             && open.as_ref().is_some_and(|session| {
@@ -246,6 +247,8 @@ impl Render for GhostexGpuiApp {
             column.child(inbox)
         } else if let Some(media_gen) = media_gen {
             column.child(media_gen)
+        } else if let Some(achievements) = achievements {
+            column.child(achievements)
         } else if let Some(storage) = storage {
             column.child(storage)
         } else {

@@ -817,6 +817,7 @@ fn page_icon(key: &str) -> &'static str {
     match key {
         "storage" => "database",
         "mediaGen" => "photo",
+        "achievements" => "trophy",
         _ => "ghost",
     }
 }

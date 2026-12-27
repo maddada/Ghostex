@@ -47,6 +47,10 @@ impl GhostexGpuiApp {
                 state.available = true;
                 state.showing = self.media_gen_open;
             }
+            "achievements" => {
+                state.available = true;
+                state.showing = self.achievements_open;
+            }
             _ => {}
         }
         // Turned off from ⋯ in the app (app/sidebar_rail/off.rs).
@@ -82,6 +86,7 @@ impl GhostexGpuiApp {
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "storage" => self.web_toggle_storage(cx),
             "mediaGen" => self.web_toggle_media_gen(cx),
+            "achievements" => self.web_toggle_achievements(cx),
             "docs" => crate::app::helpers::gpui_open_external_url("https://ghostex.dev/docs", cx),
             _ => {}
         }
@@ -96,7 +101,12 @@ impl GhostexGpuiApp {
     ) {
         match ghostex_gx_core::sidebar_rail::rail_item(key) {
             Some(item) if self.sidebar_rail_item_state(item.key, cx).showing => {}
-            Some(item) if matches!(item.key, "storage" | "mediaGen" | "gbots" | "hermes") => {
+            Some(item)
+                if matches!(
+                    item.key,
+                    "storage" | "mediaGen" | "achievements" | "gbots" | "hermes"
+                ) =>
+            {
                 self.run_sidebar_rail_item(item.key, None, window, cx)
             }
             _ => self.dispatch_gpui_workspace_action_toast(

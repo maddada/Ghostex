@@ -66,7 +66,15 @@ Six steps that show how Ghostex works best: start a coordinator, ask it for a Li
 - **Key capabilities**: The last row has **Connect phone** (until a phone is paired) and **Feedback or Bug**. It stays when the steps are done or removed, and has its own `✕` then; both are also in the `☰` menu.
   - **How Ghostex Works** (`☰ > Ghostex > How Ghostex Works`, or Quick Access) opens after the first setup and shows one task with a coordinator from start to finish. The first setup has no Skip; quitting brings it back at the same screen.
   - Setup, at the first start, turns on only the agents you pick; turn on more in **Settings > Agents**. It doesn't ask for the phone: use **Connect phone** on this card.
-- **Gotchas**: Steps you did before the card existed are ticked already. Each computer counts its own. The phone app has no such card.
+- **Gotchas**: Steps you did before the card existed are ticked already. Each computer counts its own. The phone app has no such card, but shows the badges.
+
+### Achievements (badges)
+
+Twenty badges for using Ghostex well, from the first coordinator to a phone and a second opinion on the work. The nine Getting started steps are among them. With all twenty come a picture to share, **Post on X**, and twelve extras for fun.
+
+- **Open / enable**: Always there. **Achievements** in the rail's `⋯` menu under General (pin it from there), Cmd+K, or `ghostex open-page achievements`. On the phone: **More > Achievements** in the `☰` menu.
+- **Key capabilities**: A click on a badge says how to earn it, how far you are, and for some takes you there. A new badge shows for a few seconds at the bottom of the sidebar, one at a time and minutes apart. While the offer is on, the page also has a free short call with the maker of Ghostex for the full set.
+- **Gotchas**: The nine steps count what you did before; the other badges start at zero. Badges stay on your computers; with settings sync on, one earned on one computer counts on the others too. No badge has a deadline or goes away.
 
 ### Project and Unified sidebars
 

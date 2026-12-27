@@ -124,6 +124,11 @@ pub(crate) struct GhostexGpuiApp {
     /// `media_gen_open` (`web_host/media_gen.rs`).
     pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
     pub(crate) media_gen_open: bool,
+    /// The Achievements page (the desktop's `app/native_achievements/`), drawn in the work area
+    /// while `achievements_open` (`web_host/achievements.rs`).
+    pub(crate) achievements_takeover:
+        Option<Entity<crate::app::native_achievements::AchievementsPage>>,
+    pub(crate) achievements_open: bool,
     /// The Beads view's Board (the desktop's `app/native_kanban/`; `web_host/kanban.rs`).
     pub(crate) native_kanban: crate::app::native_kanban::state::NativeKanbanState,
     /// Whether the Beads panel shows the Board now, so its poll runs only while it is seen.
@@ -214,6 +219,8 @@ impl GhostexGpuiApp {
             storage_open: false,
             media_gen_takeover: None,
             media_gen_open: false,
+            achievements_takeover: None,
+            achievements_open: false,
             native_kanban: Default::default(),
             native_kanban_shown: false,
             side_chat_open: None,

@@ -408,6 +408,9 @@ pub struct GhostexGpuiApp {
     /// The Storage page while its takeover is on (app/native_storage/ `storage_takeover_view`).
     pub(crate) inbox_takeover: Option<Entity<crate::app::native_inbox::InboxPage>>,
     pub(crate) storage_takeover: Option<Entity<crate::app::native_storage::StoragePage>>,
+    /// The Achievements page while its takeover is on (app/native_achievements/).
+    pub(crate) achievements_takeover:
+        Option<Entity<crate::app::native_achievements::AchievementsPage>>,
     /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
     pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
