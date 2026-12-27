@@ -52,6 +52,22 @@ pub fn turn_on_for_install(settings: &mut Map<String, Value>) -> bool {
     changed
 }
 
+/// Puts Classic back in the rail's ⋯ when it was turned off there (`sidebarRailOff`, gx-core
+/// `rail_is_off`), so whoever switched to Flow from it finds the way back.
+///
+/// CDXC:Islands 2026-12-27 WHY:
+/// A new user starts without Classic on the rail and can turn it on in Settings. Someone who comes from Classic must find it at once, also with a rail they changed or got from another computer through Settings Sync.
+pub fn keep_classic_in_reach(settings: &Map<String, Value>, patch: &mut Map<String, Value>) {
+    const RAIL_OFF_KEY: &str = "sidebarRailOff";
+    let Some(Value::Object(off)) = settings.get(RAIL_OFF_KEY) else {
+        return;
+    };
+    let mut off = off.clone();
+    if off.remove("classic").is_some() {
+        patch.insert(RAIL_OFF_KEY.to_string(), Value::Object(off));
+    }
+}
+
 /// The first start of an install: Flow is on where it exists. `ran_before` is anything that says
 /// Ghostex was used on this computer; in doubt it is an old install, which keeps what it has.
 pub fn seed_new_install(

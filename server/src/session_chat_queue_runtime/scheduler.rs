@@ -770,20 +770,29 @@ impl SessionChatQueueRuntime {
                 && !crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id)
             {
                 crate::session_chat_model_selection::saw_agent_working(&selection.id);
-                crate::session_chat_model_selection_alert::forget_first_failure(
-                    project_id,
-                    session_id,
-                    &selection.id,
-                );
+                if selection.failing_since > 0 {
+                    crate::session_chat_model_selection::reset_failing_since(
+                        db,
+                        project_id,
+                        session_id,
+                        &selection.id,
+                    );
+                }
                 return head.map_or(Assessment::Skip, |head| hold(head, WaitReason::ModelChange));
             }
             // A busy pick's longer wait (session_chat_model_selection.rs `busy_retry`) ends once a
             // message waits behind it: the message waits at most about 7.5 s for the next try, or
             // about 90 s for a queued chat message once the pick has been busy for 30 minutes, and a
             // pick that met Codex's running turn is tried once more when the session stops working
-            // (`busy_wait_ends_early`).
-            let wait_ms = selection.retry_at - now.timestamp_millis();
-            if wait_ms > 0
+            // (`busy_wait_ends_early`). Never sleep past the 30-second failure limit.
+            let now_ms = now.timestamp_millis();
+            let deadline_reached = crate::session_chat_model_selection::failure_deadline_reached(
+                selection.failing_since,
+                now_ms,
+            );
+            let wait_ms = selection.retry_at - now_ms;
+            if !deadline_reached
+                && wait_ms > 0
                 && !crate::session_chat_model_selection::busy_wait_ends_early(
                     &selection.id,
                     &snapshot,

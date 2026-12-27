@@ -12,6 +12,8 @@ pub const SESSION_CHAT_NOTICE_ACTION_RETRY_START: &str = "retryStart";
 
 /// What claude-swap prints when `cswap run <slot>` finds no saved login for that slot.
 const CSWAP_NO_CREDENTIALS: &str = "has no stored credentials";
+/// What it prints when that login is signed out: "Session profile for Account-1 (<email>) failed validation. Log in with that account and re-add it: …".
+const CSWAP_SIGNED_OUT: &str = "failed validation. Log in with that account";
 
 /// CDXC:AgentProviders 2026-10-14 WHY:
 /// Waking a session on a cswap account with no saved login printed "Error: Account-5 has no stored credentials", the restore script's fallback failed the same way, and the terminal dropped to the shell; nothing classified that screen, so gxserver kept the session running and idle, the chat showed nothing, and the message the user had sent waited as a startup send for good. The screen now becomes a sign-in card that names the account and offers Switch account (every `loginExpired` card has it), Sign in to that account and Try again. Waiting cannot bring a login back, so the queue holds the message behind this card instead of retrying it, and sends it once the agent is up (session_chat_agent_restart.rs heals the start when a working account or the login appears).
@@ -429,8 +431,16 @@ pub(crate) fn claude_slot_email(slot: &str) -> Option<String> {
     }
 }
 
-/// The cswap slot named by the last "Account-<slot> has no stored credentials" in `text`.
+/// The cswap slot named by the last "Account-<slot> has no stored credentials", or by the message
+/// about a signed-out login, in `text`.
 pub fn cswap_missing_login_slot(text: &str) -> Option<String> {
+    if let Some(at) = text.rfind(CSWAP_SIGNED_OUT) {
+        let before = &text[..at];
+        let label = &before[before.rfind("Account-")? + "Account-".len()..];
+        let slot = label.split_once('(')?.0.trim();
+        return (!slot.is_empty() && slot.chars().all(|ch| ch.is_ascii_digit()))
+            .then(|| slot.to_string());
+    }
     let before = &text[..text.rfind(CSWAP_NO_CREDENTIALS)?];
     let after_label = &before[before.rfind("Account-")? + "Account-".len()..];
     // A narrow terminal can wrap the line right after the hyphen.

@@ -312,6 +312,11 @@ pub fn resolve_session_chat_terminal_notice(
     .or_else(|| crate::coordinators::stopped_threads_card(project_id, session_id).filter(visible))
     // A chat that could not go to its project (no_project/after_turn.rs).
     .or_else(|| crate::no_project::stayed_card(project_id, session_id).filter(visible))
+    // A chat that runs on its account's long-lasting token because the sign-in ended
+    // (server/src/accounts/long_token/night_cover.rs).
+    .or_else(|| {
+        crate::accounts::long_token::night_cover::card(project_id, session_id).filter(visible)
+    })
     // The early warning before the account a coordinator runs on runs out
     // (CDXC:AgentProviders 2026-11-27 in server/src/accounts/usage_warning.rs).
     .or_else(|| crate::accounts::usage_warning::card(project_id, session_id).filter(visible))

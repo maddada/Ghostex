@@ -66,6 +66,14 @@ impl IslandChat {
             }
         });
     }
+
+    /// Off the screen, and up to date for a while yet: finishing.rs pauses it.
+    pub(super) fn leave(&mut self, cx: &mut Context<GhostexGpuiApp>) {
+        if std::mem::replace(&mut self.shown, false) {
+            self.view
+                .update(cx, |view, cx| view.dismiss_windows_for_hidden_pane(cx));
+        }
+    }
 }
 
 pub(super) fn shell_id(id: ContentId) -> TerminalSessionId {
@@ -106,7 +114,7 @@ impl GhostexGpuiApp {
         self.live_island_chat(content_id(shell)?)
     }
 
-    /// The chat of an island, or one that left the strip and still finishes something.
+    /// The chat of an island, or one that left the strip and is kept (finishing.rs).
     fn live_island_chat(&self, id: ContentId) -> Option<&IslandChat> {
         let chat = self.islands.chats.get(&id);
         chat.or_else(|| self.islands.finishing.get(id))
@@ -280,6 +288,7 @@ impl GhostexGpuiApp {
             let session = session.filter(known);
             self.island_chat_left(id, chat, session, cx);
         }
+        self.islands.finishing.forget_idle(&terminals, cx);
         self.islands.contents.keep(&open);
         if self.islands_on() {
             let zoomed = stage.read(cx).scene.away_from_lane();

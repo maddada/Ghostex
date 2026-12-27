@@ -83,7 +83,9 @@ impl AccountsTab {
                     cx,
                 );
             }
-            state if state.starts_with("accounts-token") => {
+            state
+                if state.starts_with("accounts-token") && state != "accounts-token-cover-list" =>
+            {
                 self.pane = Some(Pane::Account("claude-1".into()));
                 if state == "accounts-token-ending" {
                     self.preview_token_ending("claude-1");

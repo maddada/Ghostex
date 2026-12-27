@@ -23,6 +23,9 @@ const MOVED: &str = "movedOnWake";
 /// The chat's agent was stopped: by Ghostex itself (`automatic`), a recovery that waits goes on
 /// waiting; by the user, it no longer wakes the chat.
 pub(crate) fn note_sleep(repository: &DomainRepository<'_>, session: &Value, automatic: bool) {
+    if automatic {
+        super::long_token::night_cover::note_sleep(repository.db, session);
+    }
     let mut runtime = session["runtimeSettings"]
         .as_object()
         .cloned()

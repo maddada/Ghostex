@@ -128,6 +128,9 @@ pub(crate) struct ForwardedSecretTarget {
     pub(crate) coordinator_session_id: String,
     pub(crate) thread_title: String,
     pub(crate) global_ref: String,
+    /// When the user dismissed it there: it waits on in the thread's own chat, unanswered
+    /// (CDXC:Coordinators 2026-12-27 in coordinators/dismissed_cards.rs).
+    pub(crate) dismissed_at_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -223,6 +226,12 @@ pub(crate) struct SecretRequestView {
     pub(crate) from_session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) from_global_ref: Option<String>,
+    /// The coordinator's chat can put this card away without answering it (`put_away`), and when
+    /// the user did.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) can_dismiss: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) dismissed_at_ms: Option<i64>,
 }
 
 /// What the waiting CLI gets back.
@@ -713,7 +722,39 @@ fn view_of(
             .map(|target| target.global_ref.trim())
             .filter(|value| !value.is_empty())
             .map(str::to_string),
+        can_dismiss: forwarded.is_some() && request.status == SecretRequestStatus::Pending,
+        dismissed_at_ms: forwarded.and_then(|target| target.dismissed_at_ms),
     }
+}
+
+/// Puts the open request `id` away in the coordinator's chat it is forwarded to, or back. `false`
+/// when no such request waits there. It stays open and unanswered: the thread's own chat keeps it.
+pub(crate) fn put_away(id: &str, coordinator: &(String, String), away: bool) -> bool {
+    let mut registry = registry();
+    if settle(&mut registry, now_ms()) {
+        REGISTRY.1.notify_all();
+    }
+    let Some(target) = registry
+        .requests
+        .get_mut(id)
+        .filter(|request| request.status == SecretRequestStatus::Pending)
+        .and_then(|request| request.forwarded_to.as_mut())
+        .filter(|target| {
+            target.coordinator_project_id == coordinator.0
+                && target.coordinator_session_id == coordinator.1
+        })
+    else {
+        return false;
+    };
+    target.dismissed_at_ms = away.then(now_ms);
+    true
+}
+
+/// Whether the user dismissed the request in the coordinator's chat it shows in.
+pub(crate) fn is_put_away(id: &str) -> bool {
+    (registry().requests.get(id))
+        .and_then(|request| request.forwarded_to.as_ref())
+        .is_some_and(|target| target.dismissed_at_ms.is_some())
 }
 
 /// The requests a session's chat shows, oldest first: its own requests plus any open or lingering

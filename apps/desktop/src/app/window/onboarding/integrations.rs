@@ -102,6 +102,8 @@ pub(crate) struct IntegrationsState {
     next_read: Option<Instant>,
     /// Ghostex for agents' Install is running.
     installing: bool,
+    /// Ghostex for agents was missing on this visit: its card stays once it is installed.
+    helper_missing: bool,
 }
 
 impl IntegrationsState {
@@ -137,6 +139,8 @@ impl GpuiOnboardingWindow {
     }
 
     pub(crate) fn enter_integrations(&mut self, cx: &mut Context<Self>) {
+        // Continue needs to know whether there are chats to bring.
+        self.enter_migrate(cx);
         if self.macos_permissions {
             // Replies can outlive an onboarding window, including a manual reopen.
             use std::sync::atomic::{AtomicU64, Ordering};
@@ -181,7 +185,7 @@ impl GpuiOnboardingWindow {
             && !self.permissions_step.notice_open
             && !self.permissions_step.asking
         {
-            self.go(Screen::Migrate, cx);
+            self.go_to_chats(cx);
         }
         cx.notify();
     }
@@ -242,16 +246,12 @@ impl GpuiOnboardingWindow {
         cx.notify();
     }
 
-    /// Escape closes the sheet or popup on top (the video, the permissions or phone sheet).
+    /// Escape closes the sheet or popup on top (the video, the permissions sheet).
     pub(super) fn close_top_sheet(&mut self, cx: &mut Context<Self>) -> bool {
         if self.video_open {
             self.close_intro_video(cx);
         } else if self.integrations.sheet_open {
             self.close_permissions_sheet(cx);
-        } else if self.phone.sheet_open {
-            self.phone.sheet_open = false;
-            self.checkpoint();
-            cx.notify();
         } else {
             return false;
         }
@@ -359,13 +359,27 @@ impl GpuiOnboardingWindow {
             "Lets your agents drive Ghostex: chats, Live pages and the board.",
             helper_button,
         );
-        let mut cards = div().w_full().flex().gap(px(14.0)).child(helper);
+        if !self.agents_loading {
+            self.integrations.helper_missing |= !installed;
+        }
+        let helper_shown = self.integrations.helper_missing;
+        let mut cards = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .when(helper_shown, |cards| cards.child(helper));
         if self.macos_permissions {
             let granted = self.integrations.granted();
-            let pill = match granted {
-                0 => "None granted yet".to_string(),
-                3 => "All granted".to_string(),
-                count => format!("{count} of 3 granted"),
+            let status: AnyElement = if granted == 3 {
+                status_pill(&p, "All granted", true)
+            } else {
+                div()
+                    .text_size(px(13.0))
+                    .line_height(px(18.0))
+                    .text_color(hsla(p.muted))
+                    .child(tr_text(format!("{granted} of 3 granted")))
+                    .into_any_element()
             };
             let button = ui::big_button(
                 &p,
@@ -390,8 +404,8 @@ impl GpuiOnboardingWindow {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
-                    .child(status_pill(&p, &pill, granted == 3))
+                    .gap(px(14.0))
+                    .child(status)
                     .child(button)
                     .into_any_element(),
             ));
@@ -413,7 +427,6 @@ impl GpuiOnboardingWindow {
             .unwrap_or(1);
         let ask_row = div()
             .id("onboarding-how-agents-ask")
-            .group("onboarding-how-agents-ask")
             .w_full()
             .px(px(18.0))
             .py(px(14.0))
@@ -436,10 +449,10 @@ impl GpuiOnboardingWindow {
                             .font_weight(FontWeight::MEDIUM)
                             .child(tr_text("How agents ask")),
                     )
-                    .child(ui::info_icon(
+                    // CDXC:Onboarding 2026-12-27 DECISION: User, on this row: "pls put i icon next to the how agents ask text". It always shows here, unlike the icons that wait for a hover (ui.rs `info_icon`).
+                    .child(ui::info_icon_shown(
                         &p,
                         "onboarding-how-agents-ask-info",
-                        "onboarding-how-agents-ask",
                         format!(
                             "{} Pairing and Collab approvals always ask. You can change this in Settings > Agent Permissions.",
                             picked.description()
@@ -463,20 +476,26 @@ impl GpuiOnboardingWindow {
             .size_full()
             .flex()
             .flex_col()
-            .child(ui::title("Integrations & Permissions"))
+            .child(ui::title("Permissions"))
             .child(
                 ui::subtitle(
                     &p,
-                    if self.macos_permissions {
-                        "Let your agents use Ghostex, and give Ghostex what it needs from macOS."
-                    } else {
-                        "Let your agents use Ghostex, and pick how they ask before acting."
+                    match (self.macos_permissions, helper_shown) {
+                        (true, _) => {
+                            "Give Ghostex what it needs from your Mac, and pick how agents ask before acting."
+                        }
+                        (false, true) => {
+                            "Let your agents use Ghostex, and pick how they ask before acting."
+                        }
+                        (false, false) => "Pick how your agents ask before acting.",
                     },
                 )
                 .mt(px(6.0)),
             )
-            .child(div().mt(px(26.0)).child(cards))
-            .child(div().mt(px(14.0)).child(ask_row))
+            .when(helper_shown || self.macos_permissions, |body| {
+                body.child(div().mt(px(26.0)).mb(px(-12.0)).child(cards))
+            })
+            .child(div().mt(px(26.0)).child(ask_row))
             .into_any_element();
         let back = ui::back_button(
             &p,
@@ -489,7 +508,7 @@ impl GpuiOnboardingWindow {
             "Continue",
             false,
             false,
-            bind_press(cx, |this: &mut Self, _, cx| this.go(Screen::Migrate, cx)),
+            bind_press(cx, |this: &mut Self, _, cx| this.go_to_chats(cx)),
         );
         (body, footer_row(Some(back), vec![next]))
     }
@@ -736,7 +755,10 @@ fn permission_button_id(permission: MacPermission) -> &'static str {
     }
 }
 
-/// A card on the step: icon, name (with an optional chip), one line, and its action at the bottom.
+/// A row on the step: icon, name (with an optional chip) over one line, and its action at the end.
+///
+/// CDXC:Onboarding 2026-12-27 DECISION:
+/// User, on the Permissions screen: "lets pls put the title and subtitle there next to the shield icon would look better". Every box on the screen is such a row, on macOS, Windows and Linux.
 fn integration_card(
     p: &ModalPalette,
     id: &'static str,
@@ -748,19 +770,18 @@ fn integration_card(
 ) -> AnyElement {
     div()
         .id(id)
-        .flex_1()
-        .min_w_0()
-        .h(px(196.0))
+        .w_full()
         .p(px(18.0))
         .flex()
-        .flex_col()
-        .gap(px(8.0))
+        .items_center()
+        .gap(px(14.0))
         .rounded(px(12.0))
         .border_1()
         .border_color(hsla(p.hairline))
         .bg(hsla(p.panel))
         .child(
             div()
+                .flex_none()
                 .size(px(40.0))
                 .flex()
                 .items_center()
@@ -771,39 +792,43 @@ fn integration_card(
         )
         .child(
             div()
-                .mt(px(4.0))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
+                .flex_1()
+                .min_w_0()
                 .child(
                     div()
-                        .text_size(px(16.0))
-                        .line_height(px(22.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr_text(name)),
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_size(px(15.0))
+                                .line_height(px(22.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(tr_text(name)),
+                        )
+                        .children(chip.map(|chip| {
+                            div()
+                                .px(px(7.0))
+                                .py(px(1.0))
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(hsla(rgba_of(p.foreground, 0.28)))
+                                .text_size(px(11.0))
+                                .line_height(px(16.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(tr_text(chip))
+                        })),
                 )
-                .children(chip.map(|chip| {
+                .child(
                     div()
-                        .px(px(7.0))
-                        .py(px(1.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(hsla(rgba_of(p.foreground, 0.28)))
-                        .text_size(px(11.0))
-                        .line_height(px(16.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(tr_text(chip))
-                })),
+                        .mt(px(2.0))
+                        .text_size(px(13.0))
+                        .line_height(px(18.0))
+                        .text_color(hsla(p.muted))
+                        .child(tr_text(about)),
+                ),
         )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .line_height(px(18.0))
-                .text_color(hsla(p.muted))
-                .child(tr_text(about)),
-        )
-        .child(div().flex_1())
-        .child(div().flex().child(action))
+        .child(div().flex_none().child(action))
         .into_any_element()
 }
 
