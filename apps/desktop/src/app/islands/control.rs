@@ -143,6 +143,8 @@ enum Command {
     State,
     Times,
     Scroll(super::control_scroll::Scroll),
+    /// Drags something at a mouse's rate and notes every picture (control_pull.rs).
+    Pull(super::control_pull::Pull),
     InWindow(usize, Box<Command>),
     Windows,
     /// A file with every computer's made-up list, or "" for the real ones.
@@ -238,7 +240,7 @@ fn serve(listener: Listener, sender: UnboundedSender<Request>) {
                             return;
                         }
                         answer
-                            .recv_timeout(Duration::from_secs(20))
+                            .recv_timeout(Duration::from_secs(60))
                             .unwrap_or_else(|_| json!({ "error": "no answer" }))
                     }
                     Err(_) if cfg!(windows) => return,
@@ -536,6 +538,7 @@ async fn run(
             pause(60.0, cx).await;
             Ok(result())
         }
+        Command::Pull(plan) => super::control_pull::run(plan, window, cx).await,
         Command::Windows => cx.update(|cx| {
             Ok(json!(
                 cx.windows()

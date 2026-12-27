@@ -43,6 +43,8 @@ pub(crate) mod control;
 #[cfg(unix)]
 mod control_sample;
 #[cfg(not(ghostex_web))]
+mod control_pull;
+#[cfg(not(ghostex_web))]
 mod control_scroll;
 mod doorstep;
 mod driver;
