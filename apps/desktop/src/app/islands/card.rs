@@ -10,6 +10,7 @@ use super::body::Body;
 use super::stage::{Face, IslandsStage};
 use super::tabs::readable;
 use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar_svg_icon;
 
 const TEXT: f32 = 12.0;
 const ICON: f32 = 22.0;
