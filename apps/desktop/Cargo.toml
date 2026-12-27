@@ -292,6 +292,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Registry",
     # Whether the screen is locked (app/gx_store/computer_presence.rs).
     "Win32_System_StationsAndDesktops",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     # The native Settings colour swatch opens the system colour dialog (ChooseColorW), as the React `<input type="color">` did through CEF.
