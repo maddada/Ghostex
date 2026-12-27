@@ -116,6 +116,10 @@ impl GhostexGpuiApp {
     }
 
     fn let_go_of_finished_chats(&mut self, cx: &mut Context<Self>) -> bool {
+        for (_, chat) in self.islands.finishing.iter() {
+            let view = chat.view().clone();
+            view.update(cx, |view, _| view.note_sends_taken_while_paused());
+        }
         let store = self.gx_store.core.presentation();
         self.islands.finishing.chats.retain(|_, finishing| {
             let view = finishing.chat.view().read(cx);
