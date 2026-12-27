@@ -286,13 +286,19 @@ impl GhostexGpuiApp {
             self.open_column_chat(&chat, window, cx);
             return;
         }
-        let project = ProjectKey::parse_sidebar_group_id(&group);
-        if project.is_some_and(|project| self.gx_store_project_has_a_session(&project)) {
-            self.close_sidebar_extension_view(window, cx);
+        let project = ProjectKey::parse_sidebar_group_id(&group)
+            .filter(|project| self.gx_store_project_has_a_session(project));
+        let Some(project) = project else {
+            self.float_sidebar_list_at(Some(group), cx);
+            return;
+        };
+        self.close_sidebar_extension_view(window, cx);
+        if !self.islands_on() {
             let focus = json!({ "type": "focusGroup", "groupId": group });
             self.dispatch_native_sidebar_command(focus, cx);
-        } else {
-            self.float_sidebar_list_at(Some(group), cx);
+        } else if !self.islands_focus_project(&project, cx) {
+            // Nothing of it is open.
+            self.gx_store_activate_project(&project.to_workspace_project_id(), cx);
         }
     }
 
