@@ -120,11 +120,7 @@ impl GhostexGpuiApp {
                     let sidebar_state = gpui_app_modal_sidebar_state_message_for_active_project_id(
                         active_project_id.as_deref(),
                     );
-                    let has_projects = sidebar_state
-                        .get("hud")
-                        .and_then(|hud| hud.get("projectSettingsProjects"))
-                        .and_then(serde_json::Value::as_array)
-                        .is_some_and(|projects| !projects.is_empty());
+                    let has_projects = crate::app::onboarding_modal_lifecycle::sidebar_state_has_projects(&sidebar_state);
                     let needs_first_launch_setup = state.needs_setup(has_projects);
                     /*
                     CDXC:Onboarding 2026-12-06 DECISION:

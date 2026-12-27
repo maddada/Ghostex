@@ -9,6 +9,7 @@
 //! same Rust functions directly, and the same status payloads are handed to it as they are
 //! produced, so first run no longer needs CEF at all.
 //! SEE-ALSO: apps/desktop/src/app/window/onboarding/ (the window), apps/desktop/src/app/modals/modal_window.rs (`open_gpui_first_launch_setup_with_sidebar_state`, `complete_first_launch_setup`), apps/desktop/src/app/os_integration/first_run_onboarding.rs (the first-run pass), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path).
+use crate::app::helpers::sidebar::settings_messages_and_width::gpui_app_modal_sidebar_state_message_for_active_project_id;
 use crate::app::helpers::*;
 use crate::app::window::onboarding::{
     AIR_START_HEIGHT, AIR_START_WIDTH, AgentCliRequest, FinishTarget, GpuiOnboardingWindow,
@@ -27,10 +28,9 @@ pub(crate) fn gpui_onboarding_settings() -> OnboardingSettings {
     OnboardingSettings::from_object(snapshot.object())
 }
 
-fn open_message_has_projects(message: &serde_json::Value) -> bool {
-    message
-        .get("latestSidebarStateMessage")
-        .and_then(|state| state.get("hud"))
+pub(crate) fn sidebar_state_has_projects(state: &serde_json::Value) -> bool {
+    state
+        .get("hud")
         .and_then(|hud| hud.get("projectSettingsProjects"))
         .and_then(serde_json::Value::as_array)
         .is_some_and(|projects| !projects.is_empty())
@@ -79,7 +79,9 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let first_run = message.get("firstRun").and_then(serde_json::Value::as_bool) == Some(true);
-        let has_projects = open_message_has_projects(message);
+        let has_projects = message
+            .get("latestSidebarStateMessage")
+            .is_some_and(sidebar_state_has_projects);
         let resume = if first_run {
             let state = load_gpui_first_run_onboarding_state();
             if state.first_launch_setup_complete {
@@ -256,6 +258,27 @@ impl GhostexGpuiApp {
                 );
                 let settings = gpui_onboarding_settings();
                 self.update_gpui_onboarding(cx, |view, cx| view.receive_settings(settings, cx));
+            }
+            OnboardingCommand::ReadProjects => {
+                let active_project_id = self.gpui_app_modal_active_project_id();
+                let background = cx.background_executor().clone();
+                cx.spawn(async move |this, cx| {
+                    let has_projects = background
+                        .spawn(async move {
+                            sidebar_state_has_projects(
+                                &gpui_app_modal_sidebar_state_message_for_active_project_id(
+                                    active_project_id.as_deref(),
+                                ),
+                            )
+                        })
+                        .await;
+                    let _ = this.update(cx, |app, cx| {
+                        app.update_gpui_onboarding(cx, |view, cx| {
+                            view.receive_has_projects(has_projects, cx)
+                        });
+                    });
+                })
+                .detach();
             }
             OnboardingCommand::RescanAgents => {
                 self.run_gpui_progressive_agent_hook_status_task(None, cx);

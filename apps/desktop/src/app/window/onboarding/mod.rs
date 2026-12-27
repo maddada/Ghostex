@@ -98,6 +98,8 @@ pub(crate) enum FinishTarget {
 pub(crate) enum OnboardingCommand {
     /// `updateSettingsPatch` with `source: firstLaunch:preferences`.
     UpdateSettings(Map<String, Value>),
+    /// Whether there is a project by now.
+    ReadProjects,
     /// `requestAgentHookStatus`.
     RescanAgents,
     /// `readSidebarHud { includeAgentRoster }`, for the More agents list.
@@ -468,6 +470,10 @@ impl GpuiOnboardingWindow {
             self.leave_setup();
         }
         self.screen = screen;
+        // The very first start can open setup before gxserver has made "No project", which counts.
+        if !self.has_projects && self.air.is_none() {
+            self.send(OnboardingCommand::ReadProjects, cx);
+        }
         match screen {
             Screen::SignIn => self.enter_sign_in(cx),
             Screen::Integrations => {
@@ -637,6 +643,12 @@ impl GpuiOnboardingWindow {
     }
 
     // Host replies ---------------------------------------------------------------------------
+
+    pub(crate) fn receive_has_projects(&mut self, has_projects: bool, cx: &mut Context<Self>) {
+        // An older answer can come in last.
+        self.has_projects |= has_projects;
+        cx.notify();
+    }
 
     /// An `agentHookStatus` payload (a partial of the progressive walk, the final one, or an install reply).
     pub(crate) fn receive_agent_hook_status(&mut self, payload: Value, cx: &mut Context<Self>) {
