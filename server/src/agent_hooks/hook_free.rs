@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::managed_tools::probe_cache::{ProbeOutcome, ProgramProbeCache};
 use crate::paths::GxserverPaths;
 
 /// The setting: on, Ghostex installs and uses the hooks of the three agents below.
@@ -37,9 +38,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 static SETTING: LazyLock<Mutex<HashMap<PathBuf, (Instant, bool)>>> =
     LazyLock::new(Default::default);
-/// The installed CLI's version by agent, as last read (`None`: not found or unreadable).
-static VERSIONS: LazyLock<Mutex<HashMap<&'static str, (Instant, Option<String>)>>> =
-    LazyLock::new(Default::default);
+/// The installed CLI's version by agent: good reads stand for `VERSION_TTL`; failed or timed-out
+/// reads back off briefly and try again.
+static VERSIONS: LazyLock<ProgramProbeCache<&'static str, String>> =
+    LazyLock::new(|| ProgramProbeCache::with_good_ttl(VERSION_TTL));
 
 /// Whether Use agent hooks is on. A missing key is the shipped default (off); tests that do not
 /// write the key keep the hooks, so the hook tests run as before.
@@ -99,22 +101,19 @@ pub(crate) fn hook_free(paths: &GxserverPaths, agent_id: &str) -> bool {
 
 /// The installed CLI's version as last read, without reading it.
 pub(crate) fn known_cli_version(agent_id: &str) -> Option<String> {
-    lock(&VERSIONS)
-        .get(agent_id)
-        .and_then(|(_, version)| version.clone())
+    VERSIONS.peek_good(agent_id)
 }
 
-/// Reads the installed CLI's version again when the last read is older than `VERSION_TTL`
-/// (blocking: it runs `<cli> --version`). Returns the version.
+/// Reads the installed CLI's version again when the last good read is older than `VERSION_TTL`,
+/// or after a failed/timed-out read's retry pause (blocking: it runs `<cli> --version`). Returns
+/// the version.
 pub(crate) fn refresh_cli_version(agent_id: &'static str, home: &Path) -> Option<String> {
-    if let Some((at, version)) = lock(&VERSIONS).get(agent_id) {
-        if at.elapsed() < VERSION_TTL {
-            return version.clone();
-        }
-    }
-    let version = read_cli_version(agent_id, home);
-    lock(&VERSIONS).insert(agent_id, (Instant::now(), version.clone()));
-    version
+    VERSIONS
+        .get_or_probe_key(agent_id, || match read_cli_version(agent_id, home) {
+            Some(version) => ProbeOutcome::Good(version),
+            None => ProbeOutcome::Failed(None),
+        })
+        .value
 }
 
 fn read_cli_version(binary: &str, home: &Path) -> Option<String> {
@@ -135,7 +134,10 @@ fn read_cli_version(binary: &str, home: &Path) -> Option<String> {
 
 #[cfg(test)]
 pub(crate) fn set_cli_version_for_test(agent_id: &'static str, version: Option<&str>) {
-    lock(&VERSIONS).insert(agent_id, (Instant::now(), version.map(str::to_string)));
+    match version {
+        Some(version) => VERSIONS.seed_good(agent_id, version.to_string()),
+        None => VERSIONS.forget(agent_id),
+    }
 }
 
 /// What the safety net decided, kept across restarts in `<state>/agent-hooks/hook-fallbacks.json`.

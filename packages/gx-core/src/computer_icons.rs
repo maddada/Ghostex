@@ -146,6 +146,29 @@ pub fn system_logo(system: Option<&str>, linux_logo: Option<&str>) -> Option<&'s
     }
 }
 
+/// A system logo's drawing in the plain 24px box its neighbours in a row of icons have, for a place
+/// that names the system and not a computer; `None` for an icon that is no system's.
+pub fn system_logo_asset(logo: &str) -> Option<&'static str> {
+    Some(match logo {
+        "apple" => "titlebar/brand-apple.svg",
+        "windows" => "titlebar/brand-windows.svg",
+        "linux" => "titlebar/brand-linux.svg",
+        "ubuntu" => "titlebar/brand-ubuntu.svg",
+        "debian" => "titlebar/brand-debian.svg",
+        "fedora" => "titlebar/brand-fedora.svg",
+        "arch" => "titlebar/brand-arch.svg",
+        "manjaro" => "titlebar/brand-manjaro.svg",
+        "endeavouros" => "titlebar/brand-endeavouros.svg",
+        "cachyos" => "titlebar/brand-cachyos.svg",
+        "mint" => "titlebar/brand-mint.svg",
+        "popos" => "titlebar/brand-popos.svg",
+        "opensuse" => "titlebar/brand-opensuse.svg",
+        "nixos" => "titlebar/brand-nixos.svg",
+        "redhat" => "titlebar/brand-redhat.svg",
+        _ => return None,
+    })
+}
+
 /// The drawing a computer wears: the picked icon, else the system logo its gxserver named
 /// (`logo`, which knows its Linux distribution and that a WSL computer is Windows), else its
 /// system's logo (`windows`, `macos`, `linux`), else its kind's (`laptop`, `desktop`), else the

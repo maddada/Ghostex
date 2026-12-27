@@ -81,6 +81,8 @@ const SETTINGS_PATCH_MAX_HOTKEYS: usize = 512;
 const SETTINGS_PATCH_MAX_AGENT_OVERRIDES: usize = 256;
 /// The longest list setting a patch carries (`unifiedProjectOrder`, `sidebarSessionTagListItems`).
 const SETTINGS_PATCH_MAX_LIST_ITEMS: usize = 1024;
+/// Maximum number of saved looks in `savedThemes` (`ghostex theme save` and Appearance sync).
+const SETTINGS_PATCH_MAX_SAVED_THEMES: usize = 256;
 
 /// What `/api/appUpdate*` asks this computer's app updater (server/src/app_update/).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -615,8 +617,8 @@ fn settings_patch(payload: &Value) -> Result<RendererVerb, RendererCommandError>
 }
 
 /// A value `updateSettingsPatch` takes for `key`: a boolean, string or finite number, the
-/// `hotkeys` / `themeRoles` / per-agent override maps, or one of the sidebar's two lists.
-/// Settings sync carries only these (gx-core settings_sync/settings_keys.rs).
+/// `hotkeys` / `themeRoles` / per-agent override maps, `savedThemes`, or one of the sidebar's
+/// two lists. Settings sync carries only these (gx-core settings_sync/settings_keys.rs).
 pub fn settings_patch_value_allowed(key: &str, value: &Value) -> bool {
     match value {
         // The Claude and Codex sign-ins choice, saved whole by the phone and carried by sync: `{}`
@@ -627,6 +629,13 @@ pub fn settings_patch_value_allowed(key: &str, value: &Value) -> bool {
             matches!(value, Value::Object(choice) if sign_ins_choice_allowed(choice))
         }
         _ if key == "readChatsOutsideGhostex" => value.is_boolean(),
+        // Saved looks (`ghostex theme save` and Appearance sync): `[{ id, name, savedAt, settings }]`.
+        _ if key == "savedThemes" => matches!(
+            value,
+            Value::Array(themes)
+                if themes.len() <= SETTINGS_PATCH_MAX_SAVED_THEMES
+                    && themes.iter().all(saved_theme_entry_allowed)
+        ),
         Value::Bool(_) | Value::String(_) => true,
         Value::Number(number) => number.as_f64().is_some_and(f64::is_finite),
         Value::Object(hotkeys) if key == "hotkeys" => {
@@ -678,6 +687,53 @@ pub fn settings_patch_value_allowed(key: &str, value: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// One saved look in `savedThemes`: `{ id, name, savedAt, settings }`, matching
+/// `apps/desktop/src/app/window/settings_modal/tabs/theme/user_themes.rs` and
+/// `server/src/theme/endpoint.rs`.
+fn saved_theme_entry_allowed(entry: &Value) -> bool {
+    let Some(object) = entry.as_object() else {
+        return false;
+    };
+    if !object
+        .keys()
+        .all(|field| matches!(field.as_str(), "id" | "name" | "savedAt" | "settings"))
+    {
+        return false;
+    }
+    let Some(id) = object.get("id").and_then(Value::as_str) else {
+        return false;
+    };
+    if id.trim().is_empty() || id.len() > 200 {
+        return false;
+    }
+    if object
+        .get("name")
+        .is_some_and(|value| value.as_str().is_none_or(|name| name.len() > 200))
+    {
+        return false;
+    }
+    if object
+        .get("savedAt")
+        .is_some_and(|value| value.as_str().is_none_or(|ts| ts.len() > 100))
+    {
+        return false;
+    }
+    let Some(settings) = object.get("settings").and_then(Value::as_object) else {
+        return false;
+    };
+    if settings.len() > 200 {
+        return false;
+    }
+    settings.iter().all(|(key, value)| match value {
+        Value::Bool(_) | Value::String(_) => true,
+        Value::Number(number) => number.as_f64().is_some_and(f64::is_finite),
+        Value::Object(_) if key == ghostex_settings_catalog::theme_roles::THEME_ROLES_SETTING => {
+            ghostex_settings_catalog::theme_roles::theme_roles_value_allowed(value)
+        }
+        _ => false,
+    })
 }
 
 /// `agentSignIns`: empty, or `choice` (`allow` / `deny`) with an optional short `computer` and
@@ -833,5 +889,50 @@ mod tests {
             .err(),
             Some(RendererCommandError::NoMatchingProject)
         );
+    }
+
+    #[test]
+    fn settings_patch_accepts_saved_themes_and_rejects_malformed_entries() {
+        let valid = json!({
+            "patch": {
+                "savedThemes": [
+                    {
+                        "id": "theme-1735300000000",
+                        "name": "Midnight Lake",
+                        "savedAt": "2026-12-27T12:00:00Z",
+                        "settings": {
+                            "sidebarTheme": "dark-2",
+                            "darkThemePreset": "ocean",
+                            "windowArtDim": 25,
+                            "windowArtMonochrome": false,
+                            "themeRoles": {
+                                "dark": { "accent": "#7dd3fc" }
+                            }
+                        }
+                    }
+                ]
+            },
+            "source": "cli:theme"
+        });
+        assert!(matches!(
+            plan_renderer_command(&Core::new(), "updateSettingsPatch", &valid),
+            Ok(RendererVerb::UpdateSettingsPatch { .. })
+        ));
+        assert!(settings_patch_value_allowed("savedThemes", &json!([])));
+
+        for invalid in [
+            json!("not-an-array"),
+            json!([{"name": "Missing id", "settings": {}}]),
+            json!([{"id": "   ", "name": "Blank id", "settings": {}}]),
+            json!([{"id": "t1", "name": "Missing settings"}]),
+            json!([{"id": "t1", "name": "Extra", "settings": {}, "unexpected": true}]),
+            json!([{"id": "t1", "name": "Nested array", "settings": {"savedThemes": []}}]),
+            json!([{"id": "t1", "name": "Bad role", "settings": {"themeRoles": {"invalid": {}}}}]),
+        ] {
+            assert!(
+                !settings_patch_value_allowed("savedThemes", &invalid),
+                "should reject malformed savedThemes: {invalid}"
+            );
+        }
     }
 }

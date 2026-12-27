@@ -69,6 +69,7 @@ pub(crate) mod quick_access;
 pub(crate) mod remote_gxserver_install_modal;
 pub(crate) mod remote_screen;
 pub(crate) mod remote_sites;
+pub(crate) mod remove_getting_started_modal;
 pub(crate) mod rename_session_modal;
 pub(crate) mod rename_worktree_modal;
 pub(crate) mod resources_style;

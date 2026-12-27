@@ -38,10 +38,10 @@ pub(crate) struct ProjectContextInput {
     pub(crate) project_id: String,
     pub(crate) title: String,
     pub(crate) path: String,
-    pub(crate) icon_data_url: Option<String>,
+    pub(crate) icon_data_url: Option<Arc<str>>,
     pub(crate) icon_tile: Option<ghostex_gx_protocol::ProjectIconTile>,
     pub(crate) ghost_color: Option<String>,
-    pub(crate) discovered_icon_data_url: Option<String>,
+    pub(crate) discovered_icon_data_url: Option<Arc<str>>,
     pub(crate) worktree: Option<WorktreeView>,
     /// The names of the repos the folder covers when it covers several.
     pub(crate) repos: Vec<String>,
