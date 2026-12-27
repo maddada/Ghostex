@@ -131,6 +131,24 @@ impl GhostexGpuiApp {
         )
     }
 
+    /// The same for several selected rows, whose own drops `commands` are.
+    pub(crate) fn gx_store_plan_sidebar_selection_drop(
+        &self,
+        commands: &[Value],
+    ) -> Option<ghostex_gx_core::SelectionDrop> {
+        if !self.gx_store_sidebar_list_ready() {
+            return None;
+        }
+        let store = &self.gx_store;
+        ghostex_gx_core::plan_selection_drop(
+            &store.core,
+            &store.sidebar_list.last_inputs,
+            store.sidebar_list.model(),
+            commands,
+            super::host::now_ms(),
+        )
+    }
+
     /// Answers `createGroupFromSession`, which arrives in the gxserver command envelope.
     pub(crate) fn gx_store_run_sidebar_order_write(
         &mut self,
@@ -284,24 +302,6 @@ impl GhostexGpuiApp {
             }
         }
         true
-    }
-
-    /// A Unified sidebar pinned drop's new `sidebarOrder`s, written into the local rows so the cards
-    /// move at once; the pin calls that make them durable follow (native_sidebar/unified/
-    /// pinned_drag.rs), and the next row the daemon sends corrects any that did not take.
-    pub(crate) fn gx_store_set_session_sidebar_orders(
-        &mut self,
-        orders: Vec<(ghostex_gx_core::SessionKey, i64)>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let output = self.gx_store.core.handle(
-            Event::Intent(Intent::SetSessionSidebarOrders { orders }),
-            super::host::now_ms(),
-        );
-        if !output.changes.is_empty() {
-            self.gx_store.sidebar_list.note_changes(&output.changes);
-            self.gx_store_update_sidebar_list(cx);
-        }
     }
 
     /// The manual order of a PROJECT's sessions, which the daemon owns. The local rows are written

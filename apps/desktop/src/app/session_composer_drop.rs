@@ -91,6 +91,7 @@ impl GhostexGpuiApp {
                 chat.set_composer_drop_hover(false, cx);
             }
         });
+        self.dropped_native_sidebar_selection(&drag.id, cx);
         cx.notify();
         true
     }

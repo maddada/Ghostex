@@ -100,6 +100,9 @@ impl SessionFlags {
         if let Some(session_tag) = &self.session_tag {
             patch = patch.with_session_tag(session_tag.clone());
         }
+        if let Some(sidebar_order) = self.sidebar_order {
+            patch = patch.with_sidebar_order(sidebar_order);
+        }
         patch
     }
 }
