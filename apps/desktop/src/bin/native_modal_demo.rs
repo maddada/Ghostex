@@ -220,6 +220,10 @@ mod remote_screen;
 mod remote_screen_bar_demo;
 #[path = "../app/window/remote_screen/shared_bar.rs"]
 mod remote_screen_shared_bar;
+#[path = "native_modal_demo/remove_getting_started.rs"]
+mod remove_getting_started_demo;
+#[path = "../app/window/remove_getting_started_modal/mod.rs"]
+mod remove_getting_started_modal;
 #[path = "native_modal_demo/rename_session.rs"]
 mod rename_session_demo;
 #[path = "../app/window/rename_session_modal.rs"]
@@ -931,6 +935,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "hex-setup" => hex_setup_demo::open(&demo, cx),
         "hey-ghostex-setup" => hey_ghostex_setup_demo::open(&demo, cx),
         "ghostex-way" => ghostex_way_demo::open(&demo, cx),
+        "remove-getting-started" => remove_getting_started_demo::open(&demo, cx),
         "close-buttons" => close_buttons_demo::open(&demo, cx),
         "browser-route-icon" => browser_route_icon_demo::open(&demo, cx),
         "page-window-band" => page_window_band_demo::open(&demo, cx),

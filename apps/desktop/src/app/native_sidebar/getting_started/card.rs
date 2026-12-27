@@ -24,13 +24,6 @@ const FEEDBACK_ICON: &str = "titlebar/message-circle.svg";
 const FEEDBACK_LABEL: &str = "Feedback or Bug";
 /// Under this window height (times the zoom) the card starts as a line, so chats keep their room.
 const LOW_WINDOW: f32 = 640.0;
-const REMOVE_ADVICE: &str = "Before it goes, this is how to get the most out of Ghostex:\n\
-    • Give all your work to one coordinator. It runs many tasks at once.\n\
-    • Check your Inbox for what needs you.\n\
-    • Want to see a plan, a design or a result? Ask for a Live page.\n\
-    • The coordinator starts other chats for its tasks. You can leave those to it.\n\
-    • Use a strong model for the coordinator, such as Sol or Opus.";
-
 impl GhostexGpuiApp {
     /// The card, and with it `notice`, the phone or star card that is due above it.
     pub(crate) fn render_native_sidebar_getting_started(
@@ -414,27 +407,6 @@ impl GhostexGpuiApp {
             }
         };
         self.act_on_getting_started("unfolded", None, open, cx);
-    }
-
-    fn ask_to_remove_getting_started(&mut self, cx: &mut gpui::Context<Self>) {
-        self.act_on_getting_started("remove_asked", None, |_| {}, cx);
-        self.gx_store_confirm_in_app_or(
-            ghostex_gx_core::CloseConfirmation {
-                title: tr("Remove Getting started?").to_owned(),
-                message: tr(REMOVE_ADVICE).to_owned(),
-                confirm_label: tr("Remove").to_owned(),
-            },
-            tr("Keep it"),
-            Box::new(|app, cx| {
-                let remove = |state: &mut super::state::CardState| {
-                    if let Some(board) = state.board.as_mut() {
-                        board.removed = true;
-                    }
-                };
-                app.act_on_getting_started("removed", None, remove, cx);
-            }),
-            cx,
-        );
     }
 
     fn open_getting_started_step(
