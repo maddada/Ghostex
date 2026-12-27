@@ -18,4 +18,9 @@ pub(crate) use agent_choice::{
     handle_feedback_agent_options_http, FEEDBACK_AGENT_OPTIONS_ENDPOINT,
 };
 pub(crate) use brief::{handle_feedback_brief_http, FEEDBACK_BRIEF_ENDPOINT};
-pub(crate) use http::{handle_feedback_http, FEEDBACK_COMMENT_ENDPOINT};
+pub(crate) use http::handle_feedback_http;
+pub use http::{handle_feedback_http_for_test, FEEDBACK_COMMENT_ENDPOINT};
+pub use relay::{
+    feedback_send_blocked_reason, feedback_send_blocked_reason_for, is_made_up_relay_url,
+    FEEDBACK_ALLOW_TEST_SEND_ENV, TEST_COPY_FEEDBACK_BLOCKED_CODE,
+};
