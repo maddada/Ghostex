@@ -452,6 +452,11 @@ impl Render for GhostexGpuiApp {
             // Space holds Talk in a voice call while nothing has the keyboard, and the hold's key coming
             // up ends it (voice_agent/hold_to_talk.rs); both run before any field or terminal sees the key.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.cancel_native_sidebar_drag(event, window, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 let voice = this.voice_agent_space_down(event, window, cx);
                 let islands = !voice && this.islands_key_down(event, window, cx);
                 // A key that walks Flow's islands types nothing.
