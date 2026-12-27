@@ -73,7 +73,7 @@ impl InboxPage {
             .w_full()
             .h(self.top_height())
             .pl(at(16.0) + px(self.in_flow.map_or(0.0, |flow| flow.past_lights)))
-            .pr(at(16.0))
+            .pr(at(16.0) + px(self.in_flow.map_or(0.0, |flow| flow.caption)))
             .gap(at(9.0))
             .border_b_1()
             .border_color(hsla(p.hairline))
