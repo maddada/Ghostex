@@ -25,7 +25,7 @@ const PROMPT_EDITOR: &str = "prompt-editor";
 
 /// The prompt editor's folder in the desktop's component store, when the desktop downloaded it.
 #[cfg(any(target_os = "macos", windows))]
-pub(crate) fn prompt_editor() -> Option<PathBuf> {
+pub fn prompt_editor() -> Option<PathBuf> {
     #[cfg(not(windows))]
     let store = Some(components::store_root());
     // The desktop's store on Windows is its own (component_store_root in

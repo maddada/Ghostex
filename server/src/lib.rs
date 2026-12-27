@@ -81,7 +81,7 @@ pub mod extensions;
 pub mod feedback;
 pub(crate) mod file_links;
 pub(crate) mod file_memo;
-pub(crate) mod first_use;
+pub mod first_use;
 pub mod flow_agent;
 pub mod flow_lanes;
 pub mod free_computers;
