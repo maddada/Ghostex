@@ -587,6 +587,12 @@ pub(crate) const SYNC_PROMPT_PREFIX: &str = "boosts/prompt/";
 /// CDXC:Boosts 2026-12-12 WHY:
 /// Boosts were kept per computer, and a chat's `*` list reads the Boosts of the computer its agent runs on, so Boosts made on one computer were missing in every chat on another (user: "when i try to use these boosts that i made with * it doesn't work"). They follow the user through Settings Sync's Boosts switch. Ids were numbered per computer (`custom-4`), so two computers' Boosts would have shared keys and one replaced the other: new ids are random, and a numbered id is renamed once before its first sync ([`give_custom_ids_unique`]), the old id kept as an alias so a pill already in a draft still sends its prompt.
 /// SEE-ALSO: server/src/settings_sync/boosts_bridge.rs, packages/gx-core/src/settings_sync/mod.rs (the Boosts switch).
+/// Whether the user wrote a Boost of their own.
+pub(crate) fn has_own(paths: &GxserverPaths) -> bool {
+    let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    !read(paths).custom.is_empty()
+}
+
 pub(crate) fn synced_values(paths: &GxserverPaths) -> BTreeMap<String, Value> {
     let saved = {
         let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());

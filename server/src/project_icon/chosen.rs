@@ -214,7 +214,7 @@ fn escaped(letter: &str) -> String {
 }
 
 /// The computer's fonts, read when the first letter is drawn.
-fn fonts() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
+pub(crate) fn fonts() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
     static FONTS: OnceLock<std::sync::Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
     FONTS
         .get_or_init(|| {

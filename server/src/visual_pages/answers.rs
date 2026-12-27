@@ -282,6 +282,9 @@ async fn submit_inner(
         crate::achievements::note(&state, "first-look");
         if !seen_only {
             crate::achievements::note(&state, "talking-back");
+            if is_one_word(&answers) {
+                crate::achievements::note(&state, "enough-said");
+            }
         }
     }
     {
@@ -450,6 +453,24 @@ pub(super) fn refresh_after_answers(
 /// Whether the reader said something on an answered page, more than that they saw it.
 pub(crate) fn has_real_answers(record: &Value) -> bool {
     record["answers"].is_object() && !is_seen_only_answers(&record["answers"])
+}
+
+/// Whether the whole page was answered with one word, typed or picked.
+fn is_one_word(answers: &Value) -> bool {
+    let given: Vec<&Value> = answers
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| *key != "seen")
+        .map(|(_, value)| value)
+        .filter(|value| match value {
+            Value::Null => false,
+            Value::String(text) => !text.trim().is_empty(),
+            Value::Array(items) => !items.is_empty(),
+            _ => true,
+        })
+        .collect();
+    matches!(given.as_slice(), [Value::String(text)] if text.split_whitespace().count() == 1)
 }
 
 /// Whether `answers` is only a seen/archive acknowledgement with no typed reply, note, or other

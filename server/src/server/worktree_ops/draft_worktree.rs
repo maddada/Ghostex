@@ -436,7 +436,11 @@ pub(crate) async fn draft_worktree(
             let context = resolve_project_worktree_operation_context(state, &context_params)?;
             refuse_untrusted_project_file(&context, params)?;
         }
+        let new_worktree = request.mode == DraftWorktreeMode::NewWorktree;
         start_draft_move(state, request, from_user)?;
+        if new_worktree && users_own {
+            crate::achievements::note(state, "room-of-its-own");
+        }
         return Ok(json!({ "move": move_value(&project_id, &session_id) }));
     }
     if params.get("light").and_then(Value::as_bool) == Some(true) {

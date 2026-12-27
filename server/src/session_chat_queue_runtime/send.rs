@@ -1187,6 +1187,14 @@ async fn send_session_chat_message_to_agent(
     } else {
         (Vec::new(), expanded)
     };
+    for (boost, badge) in [
+        ("fix-and-prove", "prove-it"),
+        ("second-opinion", "second-opinion"),
+    ] {
+        if boosts_built_in.contains(&boost) {
+            crate::achievements::note(state, badge);
+        }
+    }
     let without_notes = expanded.clone();
     let send_began_ms = chrono::Utc::now().timestamp_millis();
     // Ghostex's notes and the held `--with-next` messages for Claude Code, in the block every chat

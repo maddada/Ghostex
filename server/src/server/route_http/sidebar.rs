@@ -546,6 +546,13 @@ pub(super) async fn route_sidebar_http(
                         "type": "sidebarSpacesChanged",
                     }));
                     crate::settings_sync::nudge_settings_sync();
+                    if crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths)
+                        && spaces["spaces"]
+                            .as_object()
+                            .is_some_and(|all| !all.is_empty())
+                    {
+                        crate::achievements::note(&state, "room-to-grow");
+                    }
                     Ok(json!({ "sidebarSpaces": spaces }))
                 },
             )

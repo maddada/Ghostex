@@ -1524,4 +1524,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0118_achievements",
         sql: include_str!("migrations/0118_achievements.sql"),
     },
+    Migration {
+        id: "0119_achievement_notices",
+        sql: include_str!("migrations/0119_achievement_notices.sql"),
+    },
 ];

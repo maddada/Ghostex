@@ -585,6 +585,9 @@ pub(super) async fn route_chat_http(
                                 &body,
                             );
                             log_chat_form_send_if_answers(&queue_state, &queue_caller, &body);
+                            if is_interactive_user_composer {
+                                crate::achievements::note(&queue_state, "next-in-line");
+                            }
                         }
                         response
                     },
