@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use ghostex_islands_core::spring::Spring;
@@ -45,6 +46,8 @@ pub(crate) struct Face {
     /// What the menu can do with a view, besides what it can with any island.
     pub(super) view_rows: Vec<ViewRow>,
     pub(super) dot: Option<Hsla>,
+    /// What the dot means, in a word.
+    pub(super) doing: Option<&'static str>,
     /// The session can be shown as its chat and as its terminal.
     pub(super) both: bool,
     pub(super) body: Option<Body>,
@@ -304,8 +307,10 @@ impl IslandsStage {
             view.w = self.scene.view().w;
         }
         self.scene.pace = panel_motion_pace();
-        // Settings' Animations is off, or the system's animations are.
-        self.scene.reduce_motion = cx.reduce_motion() || panel_motion_duration().is_zero();
+        // Settings' Animations is off, or the system's animations are. Without a graphics card a
+        // frame takes about a quarter of a second: a slide is four pictures, a jump is one.
+        self.scene.reduce_motion =
+            cx.reduce_motion() || panel_motion_duration().is_zero() || draws_in_software();
         self.scene.set_area(stage, view);
         if self.scene.gliding() {
             self.driver.moving = true;
@@ -599,4 +604,10 @@ pub(super) fn on_stage(
         x: (position.x - origin.x).as_f32(),
         y: (position.y - origin.y).as_f32(),
     }
+}
+
+/// The same for as long as the app runs. Asked first when the strip is laid out, in an open window.
+fn draws_in_software() -> bool {
+    static ANSWER: OnceLock<bool> = OnceLock::new();
+    *ANSWER.get_or_init(crate::cef::gpui_draws_in_software)
 }
