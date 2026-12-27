@@ -513,8 +513,10 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         let id = super::endpoint::id_of(provider, &account.identity);
         let sent_here = super::long_token::held::find(&id);
         let covered = super::long_token::night_cover::on(&id).is_some();
-        account.long_token =
-            sent_here.is_some() || covered || text(row, "usageError") == "setup-token";
+        let says_token = text(row, "usageError") == "setup-token";
+        account.long_token = sent_here.is_some()
+            || covered
+            || super::long_token::night_cover::still_token(&id, says_token);
         if matches!(status.as_str(), "relogin_required" | "no_credentials") {
             account.status = "loginRequired".into();
         }

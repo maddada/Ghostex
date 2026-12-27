@@ -22,7 +22,7 @@
 //! SEE-ALSO: login_expired.rs (`recover` starts it), receive.rs (the slot), helpers.rs (what the
 //! account's row says), session_chat_notice/watchdog_store.rs (where the card joins the chat).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -143,6 +143,8 @@ struct Saved {
 /// As stored, for the readers that have no database.
 static SAVED: Mutex<Option<Saved>> = Mutex::new(None);
 static SLOT_READ: Mutex<Option<Instant>> = Mutex::new(None);
+/// Accounts that left the token for a sign-in, until Claude Swap's list stops naming the token.
+static LEFT_TOKEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 fn saved() -> MutexGuard<'static, Option<Saved>> {
@@ -210,6 +212,25 @@ pub(crate) fn on(id: &str) -> Option<On> {
         sign_in_ended_at: cover.sign_in_ended_at.to_rfc3339(),
         token_ends_at: cover.token_ends_at.map(|at| at.to_rfc3339()),
     })
+}
+
+/// Whether the slot of account `id` holds a token, by what Claude Swap's list `says`.
+///
+/// CDXC:AgentProviders 2026-12-27 WHY:
+/// Claude Swap goes on saying "setup-token" after a new sign-in until it reads the usage again, minutes later, so an account that had just signed in still showed as running on its long-lasting token.
+pub(crate) fn still_token(id: &str, says: bool) -> bool {
+    let mut left = LEFT_TOKEN.lock().unwrap_or_else(|e| e.into_inner());
+    if !says {
+        left.remove(id);
+    }
+    says && !left.contains(id)
+}
+
+fn left_token(id: &str) {
+    LEFT_TOKEN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id.to_string());
 }
 
 /// The slot of account `id` is this module's: no older sign-in is put back over it (restore.rs).
@@ -372,6 +393,28 @@ fn key(session: &Value) -> (String, String) {
     (text("projectId"), text("sessionId"))
 }
 
+/// Ghostex stopped an idle chat by itself (server/src/session_native_release.rs, Auto Sleep).
+///
+/// CDXC:AgentProviders 2026-12-27 WHY:
+/// The check waits up to 16 minutes for a busy chat, and an idle one is stopped after 10. The chat the ended sign-in cut off then slept through the takeover and never carried on, so its sleep counts as the check's own.
+pub(crate) fn note_sleep(db: &Connection, session: &Value) {
+    let (project_id, session_id) = key(session);
+    if !checks_chat(&project_id, &session_id) {
+        return;
+    }
+    let _ = change(db, |saved| {
+        for chat in saved
+            .covers
+            .values_mut()
+            .filter(|cover| cover.phase == Phase::Checking)
+            .flat_map(|cover| &mut cover.chats)
+            .filter(|chat| chat.project_id == project_id && chat.session_id == session_id)
+        {
+            chat.stopped = true;
+        }
+    });
+}
+
 /// Not in a box, which has a login of its own.
 fn runs_here(session: &Value) -> bool {
     crate::agentbox::refuse_for_agentbox_session(session, "").is_ok()
@@ -433,6 +476,7 @@ pub(crate) fn signed_in(db: &Connection, id: &str) {
         saved.not_before.remove(id);
         saved.bells.remove(id);
         if let Some(cover) = saved.covers.get_mut(id) {
+            left_token(id);
             leave(cover);
         }
     });
@@ -663,6 +707,10 @@ fn take_over(
 ) -> Result<(), DomainStateError> {
     let id = &account.id;
     let mut ended_at = Utc::now();
+    LEFT_TOKEN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(id);
     change(db, |saved| {
         saved.bells.remove(id);
         if let Some(cover) = saved.covers.get_mut(id) {
@@ -985,6 +1033,7 @@ fn keep(
 }
 
 fn leave_for_sign_in(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateError> {
+    left_token(id);
     change_cover(db, id, leave)?;
     login_works(state, db, id)?;
     move_chats(state, db, id)
@@ -1176,8 +1225,17 @@ pub(crate) fn card(project_id: &str, session_id: &str) -> Option<SessionChatTerm
                 "Finish signing in in your browser. The chat then goes back to your sign-in.".to_string(),
                 vec![dismiss],
             ),
+            // The rest of the reason is advice for Settings, and the log has it.
             Some(Some(error)) => (
-                format!("Sign-in didn't finish. {error} The chat stays on the token until then."),
+                format!(
+                    "{}. The chat stays on the token until you sign in again.",
+                    error
+                        .split(". ")
+                        .next()
+                        .map(|reason| reason.trim_end_matches('.'))
+                        .filter(|reason| !reason.is_empty())
+                        .unwrap_or("The sign-in didn't finish")
+                ),
                 vec![again("Try again"), dismiss],
             ),
             None => (
