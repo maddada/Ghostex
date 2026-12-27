@@ -279,6 +279,7 @@ pub struct DockInputs {
     terminal_notice: Option<Value>,
     prompt: Option<Value>,
     secret_requests: Option<Value>,
+    snoozed_waits: Option<Value>,
     owner_asks: Option<Value>,
     owner_asks_answering: std::collections::BTreeSet<String>,
     agent: Option<String>,
@@ -331,6 +332,7 @@ pub struct DockInputs {
     starred_page_ids: Vec<String>,
     starring: BTreeMap<String, (bool, u64)>,
     inbox_dismiss_all: Option<crate::extras::inbox_dismiss_all::DismissAll>,
+    inbox_snooze_all: Option<crate::extras::inbox_snooze_all::SnoozeAll>,
     /// Pure UI fold/hide toggles: when ONLY these changed, the kept dock is patched in place.
     work_dock_hidden: Option<std::collections::BTreeSet<String>>,
     inbox_pings_folded: bool,
@@ -362,6 +364,7 @@ impl DockInputs {
             terminal_notice: state.session.terminal_notice.clone(),
             prompt: state.session.prompt.clone(),
             secret_requests: state.session.secret_requests.clone(),
+            snoozed_waits: state.session.snoozed_waits.clone(),
             owner_asks: state.session.owner_asks.clone(),
             owner_asks_answering: state.extras.panels.owner_asks_answering.clone(),
             agent: state.session.agent.clone(),
@@ -409,6 +412,7 @@ impl DockInputs {
             starred_page_ids: state.session.starred_page_ids.clone(),
             starring: state.questions.later.starring.clone(),
             inbox_dismiss_all: p.inbox_dismiss_all.clone(),
+            inbox_snooze_all: p.inbox_snooze_all.clone(),
             work_dock_hidden: p.work_dock_hidden.clone(),
             inbox_pings_folded: p.inbox_pings.folded,
             inbox_statuses_folded: p.inbox_statuses.folded,
@@ -432,6 +436,7 @@ impl DockInputs {
             terminal_notice,
             prompt,
             secret_requests,
+            snoozed_waits,
             owner_asks,
             owner_asks_answering,
             agent,
@@ -479,6 +484,7 @@ impl DockInputs {
             starred_page_ids,
             starring,
             inbox_dismiss_all,
+            inbox_snooze_all,
             work_dock_hidden,
             inbox_pings_folded,
             inbox_statuses_folded,
@@ -501,6 +507,7 @@ impl DockInputs {
             && *terminal_notice == state.session.terminal_notice
             && *prompt == state.session.prompt
             && *secret_requests == state.session.secret_requests
+            && *snoozed_waits == state.session.snoozed_waits
             && *owner_asks == state.session.owner_asks
             && *owner_asks_answering == state.extras.panels.owner_asks_answering
             && *agent == state.session.agent
@@ -559,6 +566,7 @@ impl DockInputs {
             || *starred_page_ids != state.session.starred_page_ids
             || *starring != state.questions.later.starring
             || *inbox_dismiss_all != p.inbox_dismiss_all
+            || *inbox_snooze_all != p.inbox_snooze_all
             || *retired_page_ids != state.session.retired_page_ids
             || *pending_page_withdrawals != p.pending_page_withdrawals
             || *pending_page_updates != p.pending_page_updates
@@ -605,6 +613,8 @@ fn dock_changes_at(
         || (state.extras.panels.taken_back_notice.as_ref())
             .is_some_and(|notice| notice.until_ms > now_ms)
         || state.extras.panels.inbox_dismiss_all.is_some()
+        || (state.extras.panels.inbox_snooze_all.as_ref())
+            .is_some_and(|press| press.expires_at_ms > now_ms)
         || !state.questions.later.removing.is_empty()
         || !state.questions.later.opening.is_empty()
         || state

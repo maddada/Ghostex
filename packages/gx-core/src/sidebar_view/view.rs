@@ -1113,6 +1113,9 @@ pub struct SessionRow {
     /// only the user can grant; drawn as the red approval dot ahead of every other status
     /// (CDXC:SessionStatus 2026-10-27 in server/src/session_approval.rs).
     pub awaiting_approval: bool,
+    /// gxserver's `waitSnoozed`: its agent is paused on something the user snoozed. The row's dots
+    /// are quiet already; what may sleep a session asks this too.
+    pub wait_snoozed: bool,
     /// gxserver's `stuckSince`: working with no output for long enough to count as stuck; drawn as
     /// the red dot until it moves again (CDXC:Coordinators 2026-11-05 in
     /// server/src/coordinators/stall.rs).
@@ -1211,8 +1214,6 @@ pub struct SessionRow {
     /// its linked sessions nest under it, folding and counted like a coordinator's threads
     /// (`folds_threads`).
     pub is_lead: bool,
-    /// How many sessions are linked to this lead.
-    pub lead_link_count: u16,
     /// `coordinator_parent` is a lead, not a coordinator: the row is an ordinary session (no Mark
     /// Thread Done) whose menu offers Unlink from its lead.
     pub lead_linked: bool,

@@ -90,7 +90,10 @@ impl AccountsTab {
             false,
             None,
             move |page: &mut Self, _window, cx| {
-                page.open_menu = if page.open_menu.as_deref() == Some(toggle_key.as_str()) {
+                page.open_menu = if page.open_menu.as_deref() == Some(toggle_key.as_str())
+                    || crate::app::window::menu_press::closed_by_this_press(&format!(
+                        "accounts-menu:{toggle_key}"
+                    )) {
                     None
                 } else {
                     Some(toggle_key.clone())
@@ -162,7 +165,11 @@ impl AccountsTab {
                                 .p(px(4.0))
                                 .on_mouse_down_out(cx.listener(
                                     |page, _: &gpui::MouseDownEvent, _window, cx| {
-                                        page.open_menu = None;
+                                        if let Some(key) = page.open_menu.take() {
+                                            crate::app::window::menu_press::note_menu_closed(
+                                                format!("accounts-menu:{key}"),
+                                            );
+                                        }
                                         cx.notify();
                                     },
                                 ))

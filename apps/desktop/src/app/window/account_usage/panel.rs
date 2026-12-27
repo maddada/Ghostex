@@ -187,7 +187,9 @@ impl AccountUsagePanel {
     }
 
     pub(super) fn toggle_computers(&mut self, cx: &mut gpui::Context<Self>) {
-        self.set_computers_open(!self.computers_open, cx);
+        let open = !self.computers_open
+            && !crate::app::window::menu_press::closed_by_this_press(COMPUTERS_BUTTON);
+        self.set_computers_open(open, cx);
     }
 
     pub(super) fn set_computers_open(&mut self, open: bool, cx: &mut gpui::Context<Self>) {
@@ -721,6 +723,9 @@ const BODY_PADDING: f32 = 10.0;
 const BODY_PADDING_TOP: f32 = 8.0;
 /// Between the account section and the history section, like UNREAD and READ.
 pub(super) const SECTION_GAP: f32 = 10.0;
+
+/// The Computers dropdown's button, as `menu_press` knows it.
+pub(super) const COMPUTERS_BUTTON: &str = "account-usage-computers";
 
 impl Render for AccountUsagePanel {
     /// CDXC:AgentProviders 2026-09-12 DECISION:

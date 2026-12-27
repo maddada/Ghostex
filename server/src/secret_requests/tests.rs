@@ -556,7 +556,7 @@ fn stored_lines_hold_only_the_label_and_outcome_and_survive() {
     super::lines::write(&db, &[queued(&waiting[0])]).unwrap();
     drop(db);
     let db = crate::storage::open_gxserver_database(&paths).unwrap();
-    let read = super::read_secret_lines(&db, "Ptest", "line-stored");
+    let read = super::read_stored_secret_lines(&db, "Ptest", "line-stored").unwrap();
     assert_eq!(read, waiting);
     let sent = serde_json::to_value(&read).unwrap();
     let mut keys: Vec<&String> = sent[0].as_object().unwrap().keys().collect();
@@ -587,9 +587,11 @@ fn stored_lines_hold_only_the_label_and_outcome_and_survive() {
         &("Ptest".to_string(), "line-restored".to_string()),
     )
     .unwrap();
-    assert!(super::read_secret_lines(&db, "Ptest", "line-stored").is_empty());
+    assert!(super::read_stored_secret_lines(&db, "Ptest", "line-stored")
+        .unwrap()
+        .is_empty());
     assert_eq!(
-        super::read_secret_lines(&db, "Ptest", "line-restored"),
+        super::read_stored_secret_lines(&db, "Ptest", "line-restored").unwrap(),
         waiting
     );
 }

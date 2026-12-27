@@ -19,6 +19,13 @@ pub const NOT_FOUND_RETRY_FIXED_DELAY_MS: u64 = 10_000;
 pub const NOT_FOUND_RETRY_WINDOW_MS: f64 = 60_000.0;
 /// How long a light seed waits for the socket's first frame before the full seed goes out.
 pub const LIGHT_SEED_GRACE_MS: u64 = 2_500;
+/// The same wait once the light seed's answer says that nothing follows the chat (`epoch` 0).
+///
+/// CDXC:SessionChat 2026-12-27 WHY: gxserver follows only a session that is up, so a sleeping chat's subscribe is
+/// answered with no snapshot, and every one of them opened 2.5 s late, on every client whose socket was up. A chat
+/// subscribed this moment can still read as 0, so its snapshot gets this long, or twice as long as the read took on a
+/// slower link.
+pub const LIGHT_SEED_UNFOLLOWED_GRACE_MS: u64 = 250;
 
 /// How long the core waits before reading again after Ghostex's service did not answer at all (no
 /// connection, a timeout, or the phone's `unreachable`), as opposed to answering with a refusal.

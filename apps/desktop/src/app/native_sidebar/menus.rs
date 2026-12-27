@@ -13,7 +13,8 @@ use crate::{
     GhostexGpuiApp,
     app::helpers::{
         menu_letters::{
-            menu_key_cell, menu_row_key, menu_tile_letter, picked_menu_letter, types_a_character,
+            menu_key_cell, menu_key_under_pin, menu_row_key, menu_tile_letter, picked_menu_letter,
+            types_a_character,
         },
         *,
     },
@@ -534,10 +535,23 @@ impl GhostexGpuiApp {
         let Some(app) = app else {
             return;
         };
+        // A button that names no trigger is known by its rows, so its second click closes the menu
+        // too (window/menu_press.rs). A right click opens the menu again at the pointer.
+        let toggle = toggle.or_else(|| {
+            use crate::app::window::menu_press::{left_press, press_position};
+            left_press().then(|| {
+                let rows = Value::Array(items.clone());
+                (format!("rows:{rows}"), press_position())
+            })
+        });
         let source = window.window_handle();
         cx.defer(move |cx| {
             let _ = source.update(cx, |_, window, cx| {
                 app.update(cx, |app, cx| {
+                    #[cfg(not(ghostex_web))]
+                    if app.close_titlebar_popup_of_pressed_button(window, cx) {
+                        return;
+                    }
                     let dismissed = app.native_sidebar.menu_dismissed_by_press.take();
                     if let Some((trigger, press)) = &toggle {
                         if app

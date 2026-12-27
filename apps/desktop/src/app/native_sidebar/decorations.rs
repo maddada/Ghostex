@@ -224,6 +224,9 @@ pub(crate) fn session_outline(appearance: &SidebarAppearance) -> AnyElement {
 /// The blue outline of a session card in a multi-selection.
 ///
 /// CDXC:Sidebar 2026-10-25 WHY: drawn over the card rather than as the card's own border, because a border moves everything the card places inside it by its width: the row's icon and title, and its tree lines, so the line of an outer level jogged sideways beside a selected thread.
+/// The mark of a row that is one of several selected.
+///
+/// CDXC:Sidebar 2026-12-27 DECISION: User, asked whether selected chats keep the blue outline or get the grey fill the open chat has: "outline".
 pub(crate) fn multi_selected_outline(scale: f32) -> AnyElement {
     div()
         .absolute()

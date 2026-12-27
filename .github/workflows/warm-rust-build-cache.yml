@@ -115,7 +115,8 @@ jobs:
   # Mirrors jobs.build in .github/workflows/release-gpui-macos.yml.
   macos_arm64:
     runs-on: macos-15
-    timeout-minutes: 75
+    # CDXC:Build 2026-12-27 WHY: at 75 minutes all seven runs of 26 December were stopped before they saved their store, so no macOS cache was left and a release would compile everything again. A cold run needs about 125.
+    timeout-minutes: 150
     env:
       CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
       ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
@@ -275,7 +276,7 @@ jobs:
   # inputs.arch = x64.
   windows_x64:
     runs-on: windows-2025
-    timeout-minutes: 100
+    timeout-minutes: 130
     env:
       KACHE_STORE_SET: windows-x64-1
       CARGO_INCREMENTAL: '0'
@@ -378,7 +379,7 @@ jobs:
   # inputs.arch = arm64.
   windows_arm64:
     runs-on: windows-11-arm
-    timeout-minutes: 100
+    timeout-minutes: 130
     env:
       KACHE_STORE_SET: windows-arm64-1
       CARGO_INCREMENTAL: '0'

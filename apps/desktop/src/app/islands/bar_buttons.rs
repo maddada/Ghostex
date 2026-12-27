@@ -2,10 +2,16 @@
 //! which are rows of its three dots, and how a row runs.
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
-//! User: "i really hate the current buttons in the top of the chat view in flow mode. how can we make it match exactly what i have in classic? we can move everything under the 3 dots tho except for the actual context % i think that one needs to be always shown on the currently active chat", and of the pictures they picked A. So the pane the user is in has what Classic's header has, in its order and with its pins (`workareaHeaderPins`), then the three dots with the rest; the context % goes last when there is no room. Any other pane shows nothing until the pointer is on it, and then only its three dots and its close button. Supersedes 2026-12-25, when Start, Open and Commit always showed there and the pins chose nothing.
+//! User: "i really hate the current buttons in the top of the chat view in flow mode. how can we make it match exactly what i have in classic? we can move everything under the 3 dots tho except for the actual context % i think that one needs to be always shown on the currently active chat", and of the pictures they picked A. So the pane the user is in has what Classic's header has, in its order and with its pins (`workareaHeaderPins`), and the three dots with the rest; the context % goes last when there is no room. Any other pane shows nothing until the pointer is on it, and then only New pane, its three dots and its close button. Supersedes 2026-12-25, when Start, Open and Commit always showed there and the pins chose nothing.
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
 //! User, of a right-click on the context %: "why when i right click on this butotn i can't see unpin instead?" So a right-click on any of these starts the pane's menu with Unpin for that one, and unpinned it sits in the three dots, with its pin. The context % is one of them: pinned until the user unpins it ("always shown on the currently active chat"). Supersedes the same day's context % that needed no pin.
+//!
+//! CDXC:Islands 2026-12-26 DECISION:
+//! User: "i don't like new pane in the sidebar honestly, i want to just make it a small button on the top right of the chat, should be somewhere around the x ... and context percentage buttons up there". So New pane is a button of every pane's bar, right before fill (bar.rs), and opens beside the pane it is in. A pane the user is not in shows it with its three dots while the pointer is on it. In a narrow bar it goes right before the context %, and is then a row of the three dots.
+//!
+//! CDXC:Islands 2026-12-27 DECISION:
+//! User, of New pane: "put this new button to the left of the maximise button we recently added. pelase move the 3 dots to always be the last on the left no matter what's there on top right area pls and please the icon for new pane should be something like the 4 squares icon that indicates apps/widgets etc". So a bar's right end reads three dots, the pinned controls, New pane, fill, close. Supersedes 2026-12-26, when the three dots came after New pane.
 //!
 //! CDXC:Islands 2026-12-25 DECISION:
 //! User, about a row for Start, Open and Commit over the strip: "i dont like that we're bringing back the strip at the top there please live page about what we can do to keep flow pane's height full like we have now", and on that page they picked "In the bar of the pane you are in". So nothing takes height from the panes.
@@ -24,7 +30,7 @@ use gpui::{
 };
 use serde_json::Value;
 
-use super::bar::{GAP, text_width};
+use super::bar::{BUTTON, GAP, text_width};
 use super::chats::shell_id;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
@@ -33,8 +39,8 @@ use crate::app::helpers::{HEADER_ICON_BOX, HeaderSlot, TabStrip};
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::render::workarea_header::header_pins::HeaderSlotState;
 
-/// Classic's order.
-const ORDER: [HeaderSlot; 7] = [
+/// Classic's order, and New pane last, right before fill.
+const ORDER: [HeaderSlot; 8] = [
     HeaderSlot::Voice,
     HeaderSlot::Start,
     HeaderSlot::Open,
@@ -42,16 +48,18 @@ const ORDER: [HeaderSlot; 7] = [
     HeaderSlot::SessionDetails,
     HeaderSlot::Share,
     HeaderSlot::Popout,
+    HeaderSlot::NewPane,
 ];
 
 /// Which goes first where there is no room for all.
-const GOES: [HeaderSlot; 6] = [
+const GOES: [HeaderSlot; 7] = [
     HeaderSlot::Popout,
     HeaderSlot::Share,
     HeaderSlot::Voice,
     HeaderSlot::Start,
     HeaderSlot::Open,
     HeaderSlot::Commit,
+    HeaderSlot::NewPane,
 ];
 
 /// With what it says beside its icon where there is room (`project_button_words`).
@@ -101,6 +109,7 @@ fn slot_width((slot, state, words): &SlotLook, named: bool, window: &Window) -> 
             let text = status.map_or("Share".into(), |status| status.replace("Live", "Shared"));
             icon + dot + label(text.into())
         }
+        HeaderSlot::NewPane => BUTTON,
         _ => icon,
     };
     width + GAP
@@ -120,12 +129,15 @@ impl IslandsStage {
 
     /// What the bar of `tile` has when there is room.
     pub(super) fn bar_slots(&self, tile: &Tile, cx: &App) -> Vec<SlotLook> {
-        let Some(app) = self.app.upgrade().filter(|_| self.is_current(tile)) else {
+        let Some(app) = self.app.upgrade() else {
             return Vec::new();
         };
+        let current = self.is_current(tile);
         let app = app.read(cx);
         let content = tile.content().id;
-        let slots = ORDER.into_iter().filter_map(|slot| {
+        let slots = ORDER.into_iter();
+        let slots = slots.filter(|slot| current || *slot == HeaderSlot::NewPane);
+        let slots = slots.filter_map(|slot| {
             let state = app.island_slot_state(content, slot, cx);
             let there = state.available && (state.in_use || app.header_slot_pinned(slot));
             there.then(|| (slot, state, app.project_button_words(slot)))
@@ -182,6 +194,7 @@ impl IslandsStage {
                 HeaderSlot::SessionDetails => app.render_session_details_button(session, cx),
                 HeaderSlot::Share => app.render_share_button(session, cx),
                 HeaderSlot::Popout => app.render_popout_button(session, cx),
+                HeaderSlot::NewPane => None,
                 _ => {
                     let this = |other| other == slot;
                     let buttons = app.render_project_buttons(!named, this, window, cx);
@@ -189,12 +202,16 @@ impl IslandsStage {
                 }
             };
             let slots = slots.iter();
-            let buttons = slots.filter_map(|&(slot, ..)| Some((slot, button(slot)?)));
+            let buttons = slots.map(|&(slot, ..)| (slot, button(slot)));
             buttons.collect::<Vec<_>>()
         });
         let buttons = buttons.unwrap_or_default().into_iter();
         let id = tile.id;
-        let buttons = buttons.map(|(slot, button)| {
+        let buttons = buttons.filter_map(|(slot, button)| {
+            let button = match slot {
+                HeaderSlot::NewPane => self.new_pane_button(id, cx),
+                _ => button?,
+            };
             // Before the button's own right-click, which is Classic's.
             let menu = cx.listener(move |stage, press: &MouseDownEvent, window, cx| {
                 if press.button == MouseButton::Right {
@@ -204,7 +221,7 @@ impl IslandsStage {
                 }
             });
             let button = div().flex_none().child(button);
-            button.capture_any_mouse_down(menu).into_any_element()
+            Some(button.capture_any_mouse_down(menu).into_any_element())
         });
         buttons.collect()
     }
@@ -250,6 +267,10 @@ impl GhostexGpuiApp {
         let session = self.islands.contents.key(pane).map(|_| shell_id(pane));
         match slot {
             HeaderSlot::BottomPanel | HeaderSlot::SidePanel => HeaderSlotState::default(),
+            HeaderSlot::NewPane => HeaderSlotState {
+                available: true,
+                ..Default::default()
+            },
             HeaderSlot::Start | HeaderSlot::Open | HeaderSlot::Commit
                 if !self.island_acts_on_project(pane) =>
             {
@@ -327,6 +348,9 @@ impl GhostexGpuiApp {
         }
         let stage = self.islands.stage.as_ref();
         let dots = stage.and_then(|stage| stage.read(cx).dots_of(asked.tile));
+        if asked.slot == HeaderSlot::NewPane {
+            return self.show_new_pane_menu(Some(asked.tile), dots, None, window, cx);
+        }
         self.header_pins.hang_from(dots);
         self.run_header_slot(asked.slot, window, cx);
     }
