@@ -432,8 +432,7 @@ UPGRADE
   cancel a queued upgrade. --no-import starts v2 blank without moving open work
   yet; --include-sleeping / --skip-sleeping / --no-page / --no-note pass
   through to the import and handover note; --no-start skips launching the new
-  v2 agent immediately (open it in Ghostex to start). Works even while Settings
-  > Coordinators > Use Coordinator v2 is off. Outside a session pass
+  v2 agent immediately (open it in Ghostex to start). Outside a session pass
   <v1-coordinator-ref> (with --computer <name> for a connected computer); a v1
   coordinator calling upgrade with no ref upgrades itself.
 
