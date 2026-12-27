@@ -597,10 +597,8 @@ fn create_embed_host_window(parent: X11Window, bounds: &cef::Rect) -> X11Window 
         screen.root_visual,
         &values,
     );
-    // Mapped immediately to match the macOS adapter, where the CEF child
-    // NSView starts visible; the shared shell hides collapsed surfaces
-    // through set_native_view_visible.
-    let _ = connection.map_window(host);
+    // CDXC:CefRuntime 2026-12-28 WHY:
+    // Not mapped here: whoever makes a browser says right after whether its view shows (`set_native_view_visible`). It used to be mapped at once, and on a busy computer Chromium filled it with GTK's light window colour for up to seconds before the shell got to hide it, a white box over a window that had not drawn itself yet.
     // CEF creates its browser window on a separate X connection with this
     // host as the parent. A flush only hands the requests to the socket, so
     // the server can still process CEF's CreateWindow first and fail it with

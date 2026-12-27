@@ -302,6 +302,9 @@ pub(crate) struct GpuiVisualPageModalWindow {
     find: crate::app::page_find_bar::PageFind,
     /// The page's "Ask for changes" box, under it (app/page_change_box.rs).
     change_box: crate::app::page_change_box::ChangeBoxSlot,
+    /// The reader closed that box, which had the keyboard: this window takes it at the next draw,
+    /// so that Escape is heard again.
+    keys_back: bool,
 }
 
 /// Fades the page window out and closes it: the page's own close request, and its Send or Archive
@@ -436,6 +439,7 @@ impl GpuiVisualPageModalWindow {
             questions_left: false,
             can_ask_for_changes: false,
             change_box: Default::default(),
+            keys_back: false,
             can_withdraw: false,
             page_answered: None,
             page_answer: Default::default(),
@@ -1412,6 +1416,9 @@ impl Render for GpuiVisualPageModalWindow {
             window,
             cx,
         );
+        if std::mem::take(&mut self.keys_back) && !self.find.input_focused(window, cx) {
+            self.focus_handle.focus(window, cx);
+        }
         let find_bar = self.find.render(
             "visual-page-find",
             None,
