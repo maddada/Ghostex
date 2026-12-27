@@ -102,6 +102,8 @@ pub(crate) struct IntegrationsState {
     next_read: Option<Instant>,
     /// Ghostex for agents' Install is running.
     installing: bool,
+    /// Ghostex for agents was missing on this visit: its card stays once it is installed.
+    helper_missing: bool,
 }
 
 impl IntegrationsState {
@@ -137,6 +139,8 @@ impl GpuiOnboardingWindow {
     }
 
     pub(crate) fn enter_integrations(&mut self, cx: &mut Context<Self>) {
+        // Continue needs to know whether there are chats to bring.
+        self.enter_migrate(cx);
         if self.macos_permissions {
             // Replies can outlive an onboarding window, including a manual reopen.
             use std::sync::atomic::{AtomicU64, Ordering};
@@ -181,7 +185,7 @@ impl GpuiOnboardingWindow {
             && !self.permissions_step.notice_open
             && !self.permissions_step.asking
         {
-            self.go(Screen::Migrate, cx);
+            self.go_to_chats(cx);
         }
         cx.notify();
     }
@@ -242,16 +246,12 @@ impl GpuiOnboardingWindow {
         cx.notify();
     }
 
-    /// Escape closes the sheet or popup on top (the video, the permissions or phone sheet).
+    /// Escape closes the sheet or popup on top (the video, the permissions sheet).
     pub(super) fn close_top_sheet(&mut self, cx: &mut Context<Self>) -> bool {
         if self.video_open {
             self.close_intro_video(cx);
         } else if self.integrations.sheet_open {
             self.close_permissions_sheet(cx);
-        } else if self.phone.sheet_open {
-            self.phone.sheet_open = false;
-            self.checkpoint();
-            cx.notify();
         } else {
             return false;
         }
@@ -359,7 +359,15 @@ impl GpuiOnboardingWindow {
             "Lets your agents drive Ghostex: chats, Live pages and the board.",
             helper_button,
         );
-        let mut cards = div().w_full().flex().gap(px(14.0)).child(helper);
+        if !self.agents_loading {
+            self.integrations.helper_missing |= !installed;
+        }
+        let helper_shown = self.integrations.helper_missing;
+        let mut cards = div()
+            .w_full()
+            .flex()
+            .gap(px(14.0))
+            .when(helper_shown, |cards| cards.child(helper));
         if self.macos_permissions {
             let granted = self.integrations.granted();
             let pill = match granted {
@@ -463,20 +471,26 @@ impl GpuiOnboardingWindow {
             .size_full()
             .flex()
             .flex_col()
-            .child(ui::title("Integrations & Permissions"))
+            .child(ui::title("Permissions"))
             .child(
                 ui::subtitle(
                     &p,
-                    if self.macos_permissions {
-                        "Let your agents use Ghostex, and give Ghostex what it needs from macOS."
-                    } else {
-                        "Let your agents use Ghostex, and pick how they ask before acting."
+                    match (self.macos_permissions, helper_shown) {
+                        (true, _) => {
+                            "Give Ghostex what it needs from your Mac, and pick how agents ask before acting."
+                        }
+                        (false, true) => {
+                            "Let your agents use Ghostex, and pick how they ask before acting."
+                        }
+                        (false, false) => "Pick how your agents ask before acting.",
                     },
                 )
                 .mt(px(6.0)),
             )
-            .child(div().mt(px(26.0)).child(cards))
-            .child(div().mt(px(14.0)).child(ask_row))
+            .when(helper_shown || self.macos_permissions, |body| {
+                body.child(div().mt(px(26.0)).mb(px(-12.0)).child(cards))
+            })
+            .child(div().mt(px(26.0)).child(ask_row))
             .into_any_element();
         let back = ui::back_button(
             &p,
@@ -489,7 +503,7 @@ impl GpuiOnboardingWindow {
             "Continue",
             false,
             false,
-            bind_press(cx, |this: &mut Self, _, cx| this.go(Screen::Migrate, cx)),
+            bind_press(cx, |this: &mut Self, _, cx| this.go_to_chats(cx)),
         );
         (body, footer_row(Some(back), vec![next]))
     }

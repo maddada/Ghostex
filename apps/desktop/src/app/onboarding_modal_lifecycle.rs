@@ -311,6 +311,29 @@ impl GhostexGpuiApp {
                     })
                     .detach();
             }
+            OnboardingCommand::DisableAgents(agent_ids) => {
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = gpui_apply_sidebar_agent_metadata_write(
+                            GpuiSidebarAgentMetadataWrite::SetEnabled {
+                                agent_ids,
+                                enabled: false,
+                            },
+                            None,
+                        );
+                    })
+                    .detach();
+            }
+            OnboardingCommand::OpenAccounts => {
+                self.open_app_modal_from_bridge(
+                    serde_json::json!({
+                        "type": "open",
+                        "modal": "settings",
+                        "initialTab": "accounts",
+                    }),
+                    cx,
+                );
+            }
             OnboardingCommand::OpenExternalUrl(url) => {
                 if let Err(error) = gpui_open_external_http_url(url.trim()) {
                     self.show_gpui_onboarding_app_toast(
@@ -344,26 +367,10 @@ impl GhostexGpuiApp {
                 self.close_gpui_onboarding_window(cx);
                 self.open_app_modal_from_bridge(GpuiAppModalKind::AddProject.open_message(), cx);
             }
-            OnboardingCommand::Finish(target, after) => {
+            OnboardingCommand::Finish(target) => {
                 let has_projects = self.gpui_onboarding_has_projects(cx);
                 self.complete_first_launch_setup();
                 self.close_gpui_onboarding_window(cx);
-                // Pair on the phone step (CDXC:Onboarding 2026-12-10 in
-                // window/onboarding/phone_step.rs): Connect a phone opens now when there is a
-                // project; without one Add Project opens instead, and Connect a phone waits for
-                // the first reply (os_integration/first_run_onboarding.rs).
-                if after.pair_phone && has_projects {
-                    self.defer_in_main_window(cx, |app, _window, cx| {
-                        app.open_app_modal_from_bridge(
-                            serde_json::json!({ "modal": "remoteSetup", "type": "open" }),
-                            cx,
-                        );
-                    });
-                } else {
-                    self.queue_after_setup_devices(after);
-                }
-                // The Ghostex way Live page (onboarding_wrap_up.rs).
-                crate::app::onboarding_wrap_up::queue_onboarding_wrap_up();
                 // The picked agent is the one new chats start with, wherever the last pick was
                 // (CDXC:Onboarding 2026-12-09 in window/onboarding/pick.rs).
                 let agent_id = gpui_onboarding_settings().default_agent_id;

@@ -229,8 +229,6 @@ impl Render for GhostexGpuiApp {
         self.check_native_sidebar_keyboard_entry(cx);
         // Native mode announcement, once after updating on desktop (app/native_mode_intro.rs).
         self.maybe_open_native_mode_intro(cx);
-        // After onboarding: the How Ghostex works window (app/onboarding_wrap_up.rs).
-        self.maybe_run_onboarding_wrap_up(cx);
         let lane = self.islands_window_name(cx);
         let name = lane.as_deref().unwrap_or(&self.project_name);
         crate::app::workspace_windows::sync_workspace_window_title(window, name, cx);

@@ -1,10 +1,8 @@
-//! What follows onboarding once it closes: the "How Ghostex works" window
-//! (window/ghostex_way_modal/), from a draw with Ghostex in front and nothing else open
-//! (render/root.rs, and `release_popups_held_for_return` when the user comes back). Also remembers
-//! that onboarding was hidden while Settings is open.
+//! The "How Ghostex works" window (window/ghostex_way_modal/), opened from the sidebar menu's Ghostex
+//! rows and Quick Access; and remembers that onboarding was hidden while Settings is open.
 //!
-//! CDXC:Onboarding 2026-12-10 DECISION:
-//! User (onboarding v2 brief, 2026-12-09): "After onboarding closes, open a short Live page that explains the Ghostex way of working: sessions and chat, coordinators and threads, the Inbox, Live pages." Since 2026-12-12 it is a GPUI window, not a Live page (CDXC:Onboarding 2026-12-12 in window/ghostex_way_modal/window.rs). The "Change how Ghostex looks?" question that came before it is gone: the look is picked on onboarding's own Customize how Ghostex looks screen since the 2026-12-10 reference flow (window/onboarding/look_step.rs).
+//! CDXC:Onboarding 2026-12-27 DECISION:
+//! User ticked "“How Ghostex works” no longer opens by itself" and "A way to see the start again, in the menu" on the "A calmer first window" Live page. Supersedes 2026-12-10, when it opened as soon as onboarding closed. It is a GPUI window, not a Live page (CDXC:Onboarding 2026-12-12 in window/ghostex_way_modal/window.rs).
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{AppContext as _, Context};
@@ -16,15 +14,9 @@ use crate::app::window::{
     GpuiGhostexWayModalWindow,
 };
 
-static WAY_PAGE_PENDING: AtomicBool = AtomicBool::new(false);
 /// Onboarding's window is hidden, not closed, while Settings is open from it
 /// (native_app_modal_lifecycle.rs); Settings closing shows it again.
 static ONBOARDING_HIDDEN_FOR_SETTINGS: AtomicBool = AtomicBool::new(false);
-
-/// Onboarding finished: open the page.
-pub(crate) fn queue_onboarding_wrap_up() {
-    WAY_PAGE_PENDING.store(true, Ordering::Relaxed);
-}
 
 pub(crate) fn note_onboarding_hidden_for_settings() {
     ONBOARDING_HIDDEN_FOR_SETTINGS.store(true, Ordering::Relaxed);
@@ -104,21 +96,6 @@ impl GhostexGpuiApp {
             );
         });
         true
-    }
-
-    /// Opens the page onboarding left to show.
-    pub(crate) fn maybe_run_onboarding_wrap_up(&mut self, cx: &mut Context<Self>) {
-        if !WAY_PAGE_PENDING.load(Ordering::Relaxed) {
-            return;
-        }
-        if self.has_open_app_modal()
-            || !self.app_notices.queue.is_empty()
-            || !crate::app::window_activation::may_take_keyboard(cx)
-        {
-            return;
-        }
-        WAY_PAGE_PENDING.store(false, Ordering::Relaxed);
-        self.open_ghostex_way_modal(cx);
     }
 
     /// Opens "How Ghostex works" (window/ghostex_way_modal/), also `ghostex debug show-modal

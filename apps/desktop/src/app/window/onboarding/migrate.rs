@@ -1,6 +1,6 @@
-//! Bring your chats to Ghostex: the apps on this computer that have chats (Claude Code, the Claude
+//! Bring your chats to Ghostex: the apps on this computer that have chats (of Claude Code, the Claude
 //! desktop app, T3 Code, the ChatGPT and Codex apps), each with a switch and its count, and the date
-//! range. Continue imports the picked ones through Import Chats (`/api/startChatImport`).
+//! range. The scan starts on Permissions, so a computer without chats skips this screen. Continue imports the picked ones through Import Chats (`/api/startChatImport`).
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
 //! User, on the new flow page (step 7): "i want this page to be about bringing your claude and
@@ -39,6 +39,8 @@ pub(crate) struct ChatsState {
     scan: Option<Value>,
     scanning: bool,
     failed: Option<String>,
+    /// Apps a scan found new chats in: they stay listed when a shorter range has none.
+    found: BTreeSet<String>,
     /// Apps the user switched off.
     pub(super) off: BTreeSet<String>,
     /// `7d`, `30d` or `all`; empty is Import Chats' default, 30 days.
@@ -70,11 +72,6 @@ impl ChatsState {
         self.source(id)
             .and_then(|source| source["new"].as_u64())
             .unwrap_or(0)
-    }
-
-    fn detected(&self, id: &str) -> bool {
-        self.source(id)
-            .is_some_and(|source| source["detected"] == true)
     }
 
     fn picked(&self) -> Vec<&'static str> {
@@ -110,6 +107,25 @@ impl GpuiOnboardingWindow {
         cx.notify();
     }
 
+    /// Whether there are chats to bring. `None` until the scan answered, and when it could not say.
+    pub(super) fn chats_found(&self) -> Option<bool> {
+        let chats = &self.chats;
+        if chats.scanning || chats.scan.is_none() || chats.failed.is_some() || !chats.allowed() {
+            return None;
+        }
+        Some(!chats.found.is_empty() || chats.started.is_some())
+    }
+
+    /// Bring your chats, or the last screen when no app here has any.
+    pub(super) fn go_to_chats(&mut self, cx: &mut Context<Self>) {
+        let next = if self.chats_found() == Some(false) {
+            Screen::Done
+        } else {
+            Screen::Migrate
+        };
+        self.go(next, cx);
+    }
+
     /// The host's answer to `ScanChats`.
     pub(crate) fn receive_chat_scan(
         &mut self,
@@ -118,7 +134,23 @@ impl GpuiOnboardingWindow {
     ) {
         self.chats.scanning = false;
         match result {
-            Ok(scan) => self.chats.scan = Some(scan),
+            Ok(scan) => {
+                self.chats.scan = Some(scan);
+                for id in SOURCES {
+                    if self.chats.new_count(id) > 0 {
+                        self.chats.found.insert(id.to_string());
+                    }
+                }
+                // Nothing in the last 30 days: older chats count too before the screen is skipped.
+                if self.chats.found.is_empty()
+                    && self.chats.range.is_empty()
+                    && self.chats.allowed()
+                {
+                    self.chats.range = "all".to_string();
+                    self.scan_chats(cx);
+                    return;
+                }
+            }
             Err(error) => self.chats.failed = Some(error),
         }
         cx.notify();
@@ -134,7 +166,7 @@ impl GpuiOnboardingWindow {
         match result {
             Ok(answer) => {
                 self.chats.started = Some(answer["total"].as_u64().unwrap_or(0));
-                self.go(Screen::Phone, cx);
+                self.go(Screen::Done, cx);
             }
             Err(error) => self.chats.failed = Some(error),
         }
@@ -164,7 +196,7 @@ impl GpuiOnboardingWindow {
         }
         let picked = self.chats.picked();
         if self.chats.started.is_some() || picked.is_empty() {
-            self.go(Screen::Phone, cx);
+            self.go(Screen::Done, cx);
             return;
         }
         self.chats.starting = true;
@@ -182,15 +214,12 @@ impl GpuiOnboardingWindow {
         started: Option<u64>,
         cx: &mut Context<Self>,
     ) {
-        self.chats.scan = Some(scan);
-        self.chats.scanning = false;
+        self.receive_chat_scan(Ok(scan), cx);
         self.chats.started = started;
-        cx.notify();
     }
 
     fn chats_row(&self, index: usize, id: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let detected = self.chats.detected(id);
         let count = self.chats.new_count(id);
         let usable = count > 0 && self.chats.started.is_none();
         let on = count > 0 && !self.chats.off.contains(id);
@@ -205,11 +234,7 @@ impl GpuiOnboardingWindow {
             .find(|(key, _)| *key == self.chats.range())
             .map(|(_, label)| label.to_lowercase())
             .unwrap_or_default();
-        let detail = if self.chats.scanning && self.chats.scan.is_none() {
-            "Looking…".to_string()
-        } else if !detected {
-            "Nothing found on this computer".to_string()
-        } else if count == 0 {
+        let detail = if count == 0 {
             format!("No new chats from the {range}")
         } else if count == 1 {
             format!("1 chat from the {range}")
@@ -267,7 +292,11 @@ impl GpuiOnboardingWindow {
     pub(super) fn render_migrate(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
         let p = self.palette;
         let mut panel = modal_panel(&p).w_full().max_w(px(560.0));
-        for (index, id) in SOURCES.into_iter().enumerate() {
+        let shown: Vec<&'static str> = SOURCES
+            .into_iter()
+            .filter(|id| self.chats.found.contains(*id))
+            .collect();
+        for (index, id) in shown.iter().enumerate() {
             panel = panel.child(self.chats_row(index, id, cx));
         }
         let range_items: Vec<ModalSegmentedItem> = RANGES
@@ -305,6 +334,12 @@ impl GpuiOnboardingWindow {
             } else {
                 format!("Importing {total} chats. They show up in the sidebar in their projects.")
             })
+        } else if shown.is_empty() {
+            Some(if self.chats.scanning {
+                "Looking for chats…".to_string()
+            } else {
+                "No chats found on this computer.".to_string()
+            })
         } else {
             Some("Includes every account signed in on this computer.".to_string())
         };
@@ -328,7 +363,7 @@ impl GpuiOnboardingWindow {
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(panel),
+                    .when(!shown.is_empty(), |list| list.child(panel)),
             )
             .when_some(status, |this, status| {
                 this.child(
