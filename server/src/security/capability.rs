@@ -210,9 +210,11 @@ pub enum RouteAccess {
 /// [`super::require_owner_presence`] from its handler for the sensitive part.
 pub fn route_access(path: &str) -> RouteAccess {
     match path {
-        "/api/health" | "/api/pairDevice" | "/api/pairingStatus" | "/api/renewDeviceToken" => {
-            RouteAccess::Public
-        }
+        "/api/health"
+        | "/api/pairDevice"
+        | "/api/pairingStatus"
+        | "/api/cancelPairing"
+        | "/api/renewDeviceToken" => RouteAccess::Public,
         // A paired computer has no token here; its request is signed with its pairing device key.
         crate::remote_access::COMPUTER_EASY_CONNECT_KEYS_ENDPOINT => RouteAccess::Public,
         // A linked server's ask, signed the same way (remote_access/server_links.rs).
