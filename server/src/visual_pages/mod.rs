@@ -38,6 +38,7 @@ mod notice;
 mod outside_carry;
 mod over;
 mod pick_markdown;
+mod picture_maker;
 mod prepare;
 mod publish;
 mod question_numbers;

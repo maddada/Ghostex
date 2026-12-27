@@ -228,6 +228,12 @@ impl Scene {
             .is_some_and(|d| self.let_go(d, Some(content)))
     }
 
+    /// Whether what is being dragged would become a tab of the island it is over.
+    pub fn lands_as_tab(&self) -> bool {
+        let drop = self.drag.as_ref().and_then(|d| d.drop);
+        matches!(drop, Some((_, Drop::Tabs { .. })))
+    }
+
     /// Whether something is being dragged right now (and a mouse up should not count as a click).
     pub fn dragging(&self) -> bool {
         self.drag.as_ref().is_some_and(|d| d.active)

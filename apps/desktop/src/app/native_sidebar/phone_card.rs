@@ -264,6 +264,11 @@ impl GhostexGpuiApp {
         Some(self.phone_card(card, appearance, cx))
     }
 
+    /// Whether [`Self::render_native_sidebar_phone_notice`] has a card to show.
+    pub(super) fn phone_notice_due(&self, cx: &mut gpui::Context<Self>) -> bool {
+        self.current_phone_card(cx).is_some()
+    }
+
     /// Whether Connect phone has its place at the sidebar's bottom (getting_started/): no phone is
     /// paired yet, as far as this computer knows.
     pub(super) fn native_sidebar_offers_phone(&self, cx: &mut gpui::Context<Self>) -> bool {
@@ -348,8 +353,6 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let scale = appearance.scale;
-        let insets = self.native_sidebar_side_insets(scale);
         let (title, detail, primary_label, secondary_label) = match &card {
             PhoneCard::Update { os, .. } if os == "ios" => (
                 "Update Ghostex on your iPhone",
@@ -376,8 +379,67 @@ impl GhostexGpuiApp {
         };
         let primary_card = card.clone();
         let secondary_card = card;
+        self.native_sidebar_card(
+            "native-sidebar-phone-card",
+            icon,
+            title,
+            detail,
+            [
+                super::github_star::card_button(
+                    "native-sidebar-phone-card-open",
+                    primary_label,
+                    primary_icon,
+                    true,
+                    appearance,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    cx.stop_propagation();
+                    match &primary_card {
+                        PhoneCard::Update { os, version } => {
+                            open_store(os);
+                            dismiss_update(os, version);
+                        }
+                        _ => {
+                            finish_away();
+                            app.open_connect_phone(cx);
+                        }
+                    }
+                    cx.refresh_windows();
+                })),
+                super::github_star::card_button(
+                    "native-sidebar-phone-card-dismiss",
+                    secondary_label,
+                    None,
+                    false,
+                    appearance,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    match &secondary_card {
+                        PhoneCard::Update { os, version } => dismiss_update(os, version),
+                        _ => finish_away(),
+                    }
+                    cx.refresh_windows();
+                })),
+            ],
+            appearance,
+        )
+    }
+
+    /// A card docked at the sidebar's bottom: an icon and title, one or two sentences, two buttons.
+    pub(super) fn native_sidebar_card(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        title: &'static str,
+        detail: &'static str,
+        buttons: [gpui::Stateful<gpui::Div>; 2],
+        appearance: &SidebarAppearance,
+    ) -> AnyElement {
+        let scale = appearance.scale;
+        let insets = self.native_sidebar_side_insets(scale);
         v_flex()
-            .id("native-sidebar-phone-card")
+            .id(id)
             .flex_shrink_0()
             .ml(px(insets.left))
             .mr(px(insets.right))
@@ -425,46 +487,7 @@ impl GhostexGpuiApp {
                     .pl(px(20.0 * scale))
                     .gap(px(6.0 * scale))
                     .flex_wrap()
-                    .child(
-                        super::github_star::card_button(
-                            "native-sidebar-phone-card-open",
-                            primary_label,
-                            primary_icon,
-                            true,
-                            appearance,
-                        )
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            cx.stop_propagation();
-                            match &primary_card {
-                                PhoneCard::Update { os, version } => {
-                                    open_store(os);
-                                    dismiss_update(os, version);
-                                }
-                                _ => {
-                                    finish_away();
-                                    app.open_connect_phone(cx);
-                                }
-                            }
-                            cx.refresh_windows();
-                        })),
-                    )
-                    .child(
-                        super::github_star::card_button(
-                            "native-sidebar-phone-card-dismiss",
-                            secondary_label,
-                            None,
-                            false,
-                            appearance,
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.stop_propagation();
-                            match &secondary_card {
-                                PhoneCard::Update { os, version } => dismiss_update(os, version),
-                                _ => finish_away(),
-                            }
-                            cx.refresh_windows();
-                        })),
-                    ),
+                    .children(buttons),
             )
             .into_any_element()
     }

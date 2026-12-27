@@ -33,6 +33,9 @@ impl GhostexGpuiApp {
         } else if action.command["type"] == "inboxMenu" {
             // A row of an Inbox menu (native_inbox/menus.rs) shown with this menu.
             self.run_inbox_menu_command(&action.command, cx);
+        } else if action.command["type"] == "storageMenu" {
+            // A row of the Storage page's right click menu (native_storage/menu.rs).
+            self.run_storage_menu_command(&action.command, cx);
         } else if action.command["type"] == "islandsMenu" {
             // A row of an island's menu (islands/menu.rs) shown with this menu.
             #[cfg(not(ghostex_web))]

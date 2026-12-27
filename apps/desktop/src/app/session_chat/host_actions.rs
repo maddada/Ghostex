@@ -313,6 +313,20 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        if action == "setNewChatTipsOpen" {
+            if let Some(open) = message.get("open").and_then(serde_json::Value::as_bool) {
+                self.handle_gpui_app_modal_update_settings_patch_message(
+                    &serde_json::json!({
+                        "patch": { "newChatTipsOpen": open },
+                        "source": "chat:newChatTips",
+                        "type": "updateSettingsPatch",
+                    }),
+                    cx,
+                );
+                cx.refresh_windows();
+            }
+            return;
+        }
         if action == "hideNewChatTips" {
             self.handle_gpui_app_modal_update_settings_patch_message(
                 &serde_json::json!({

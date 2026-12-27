@@ -359,7 +359,7 @@ pub(super) fn stuck_input_box_text(waited_minutes: i64, screen_tail: &[String]) 
 /// What a row says once it has waited this long on an agent that isn't running in its terminal.
 pub(super) fn stuck_agent_not_running_text(waited_minutes: i64) -> String {
     format!(
-        "Not sent yet: the agent hasn't been running in its terminal for {}. Start it again with Full Reload, or Sleep and Wake; Ghostex sends this once it runs.",
+        "Not sent yet: the agent hasn't been running for {}. Start it again with Full Reload, or Sleep and Wake; Ghostex sends this once it runs.",
         minutes(waited_minutes)
     )
 }
@@ -367,7 +367,7 @@ pub(super) fn stuck_agent_not_running_text(waited_minutes: i64) -> String {
 /// The bell notification for a row stuck on an agent that isn't running in its terminal.
 pub(super) fn stuck_agent_not_running_body(waited_minutes: i64) -> String {
     format!(
-        "A message has waited {} to reach this agent because the agent isn't running in its terminal. Start it again with Full Reload, or Sleep and Wake.",
+        "A message has waited {} to reach this agent because the agent isn't running. Start it again with Full Reload, or Sleep and Wake.",
         minutes(waited_minutes)
     )
 }

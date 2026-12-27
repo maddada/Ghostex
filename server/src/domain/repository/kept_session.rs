@@ -134,9 +134,7 @@ impl Listed {
 /// The moment a read transaction on `db` is about to begin, for `read_frame_session` inside it.
 /// `None` when a read is already going on, which fixed an earlier moment.
 pub(crate) fn before_read_transaction(db: &Connection) -> Option<Mark> {
-    (kept_rows::view(db) == Some(View::Latest))
-        .then(|| TABLE.mark())
-        .flatten()
+    TABLE.before_read_transaction(db)
 }
 
 fn key(db: &Connection, project_id: &str, session_id: &str) -> Key {
@@ -149,16 +147,7 @@ fn key(db: &Connection, project_id: &str, session_id: &str) -> Key {
 
 /// The kept chat, if it is what `db` would read now.
 fn still_stored(row: i64, kept: &Kept, view: Option<View>, begun: Option<Mark>) -> bool {
-    if kept.read_at.elapsed() >= RECHECK_EVERY {
-        return false;
-    }
-    let since = match view {
-        Some(View::Latest | View::Writing) => Some(kept.mark),
-        // Unchanged up to now since both moments: the same in between, where this read is.
-        Some(View::Fixed) => begun.map(|begun| begun.min(kept.mark)),
-        None => None,
-    };
-    since.is_some_and(|since| TABLE.unchanged(row, since))
+    kept.read_at.elapsed() < RECHECK_EVERY && TABLE.still_holds(row, kept.mark, view, begun)
 }
 
 /// The chat for a frame, inside the read transaction `begun` was taken for: the whole chat, or only
@@ -223,6 +212,18 @@ pub(crate) fn read_any_session(
         .flatten()
         .and_then(|row| session_from_row("", row).ok())
         .map(Arc::new))
+}
+
+/// The chat as it is kept, if that is what `db` would read now.
+pub(crate) fn kept_session(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Option<Arc<Value>> {
+    let view = kept_rows::view(db);
+    let mut sessions = kept_sessions();
+    let (row, kept) = sessions.of(&key(db, project_id, session_id))?;
+    still_stored(row, kept, view, None).then(|| Arc::clone(&kept.session))
 }
 
 /// A setting that holds JSON, as the value itself or as its text.

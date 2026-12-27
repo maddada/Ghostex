@@ -307,6 +307,45 @@ pub(super) fn computers_remote_accounts(params: &Value) -> Value {
     data
 }
 
+/// `accounts-token` (made, with one computer of each kind), `accounts-token-none`,
+/// `accounts-token-waiting` and `accounts-token-ending`: gxserver's `longTokens` answer.
+fn long_tokens(state: &str) -> Value {
+    let computer = |id: &str, name: &str, allowed: bool, state: &str, detail: &str| {
+        json!({
+            "serverId": id, "name": name, "allowed": allowed, "connected": state != "waiting",
+            "state": state, "detail": (!detail.is_empty()).then_some(detail),
+        })
+    };
+    let token = match state {
+        "accounts-token-none" => json!({
+            "state": "none",
+            "computers": [computer("S2a", "home-server", false, "off", "")],
+        }),
+        "accounts-token-waiting" => json!({
+            "state": "waiting",
+            "authUrl": "https://claude.ai/oauth/authorize",
+            "computers": [computer("S2a", "home-server", false, "off", "")],
+        }),
+        _ => json!({
+            "state": "ready",
+            "madeAt": "2026-12-27T09:00:00Z",
+            "endsAt": "2027-12-27T09:00:00Z",
+            "boxes": true,
+            "computers": [
+                computer("S2a", "home-server", true, "ready",
+                    "Chats there run on this account without a sign-in."),
+                computer("S2b", "laptop", true, "signedInThere", "Signed in there, no token needed."),
+                computer("S2c", "office-server", true, "waiting", "Sent when office-server connects."),
+                computer("S2d", "studio", false, "off", ""),
+            ],
+        }),
+    };
+    let mut token = token;
+    token["accountId"] = json!("claude-1");
+    token["name"] = json!("Work");
+    json!({ "longTokens": [token] })
+}
+
 fn accounts_rpc(state: &str, params: &Value) -> Answer {
     if state == "accounts-loading" {
         return Answer::Never;
@@ -314,7 +353,22 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
     if state == "accounts-error" && params["operation"] != "helperStatus" {
         return Answer::Reply(Err("cswap list failed: permission denied".to_string()));
     }
+    if state.starts_with("accounts-token")
+        && params["operation"]
+            .as_str()
+            .is_some_and(|operation| operation.starts_with("longToken"))
+    {
+        return Answer::Reply(Ok(long_tokens(state)));
+    }
     let mut data = accounts();
+    if state == "accounts-token-held"
+        && let Some(accounts) = data["accounts"].as_array_mut()
+    {
+        for account in accounts.iter_mut().filter(|a| a["id"] == "claude-1") {
+            account["longToken"] =
+                json!({ "endsAt": "2027-12-27T09:00:00Z", "endsSoon": false, "from": "Desk" });
+        }
+    }
     if state == "accounts-empty" || state == "theme-no-codex" {
         data["accounts"] = json!([]);
     }

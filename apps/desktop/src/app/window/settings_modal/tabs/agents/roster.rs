@@ -113,6 +113,7 @@ impl AgentsTab {
     pub(super) fn toggle_expanded(&mut self, agent_id: &str, cx: &mut Context<Self>) {
         if let Some(position) = self.expanded.iter().position(|id| id == agent_id) {
             self.expanded.remove(position);
+            self.more_open.retain(|open| open != agent_id);
             self.cli_unmount(super::cli::CliSlot::Panel, agent_id);
         } else {
             self.expanded.push(agent_id.to_string());
@@ -511,7 +512,17 @@ impl AgentsTab {
                     .child(switch)
                     .child(chevron),
             );
-        let mut row = v_flex().w_full().child(header);
+        // CDXC:Agents 2026-12-27 DECISION:
+        // User, of an open agent's rows (Permission mode, Default model) under its header: "we need to please show somehow that those settings are related to codex". The open agent is one filled block from its name to its last row, and its rows start under its name (`PANEL_INDENT` in panel.rs), so none reads as a setting of the page.
+        let mut row = v_flex()
+            .w_full()
+            .when(expanded, |this| {
+                this.mx(px(-16.0))
+                    .px(px(16.0))
+                    .w_auto()
+                    .bg(hsla(css_fade(p.raised_hover, 0.6)))
+            })
+            .child(header);
         if let Some(step) = self.render_turn_on_step(p, agent, expanded, window, cx) {
             row = row.child(step);
         }

@@ -794,7 +794,7 @@ impl PermissionsTab {
         settings_fold_row(
             p,
             FoldRow {
-                id,
+                id: id.into(),
                 label: label.into(),
                 open,
                 frame: FoldFrame::Card,
@@ -940,7 +940,7 @@ impl PermissionsTab {
             for (key, label, description) in HARD_LIMITS {
                 rows.push(toggle_field_with(
                     p,
-                    key,
+                    *key,
                     RowSpec::new(*label).description(*description).dependent(),
                     config["limits"][*key].as_bool() == Some(true),
                     None,

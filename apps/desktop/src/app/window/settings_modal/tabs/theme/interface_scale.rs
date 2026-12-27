@@ -1,12 +1,17 @@
 //! The Size & Zoom page's Size group: one Scale for the sidebar, the chat, Files and the terminal
 //! text, and under More size options Scale areas separately, which
-//! swaps Scale for a slider per area (CDXC:Settings 2026-11-05 DECISION in the settings catalog's
+//! swaps Scale for a slider per area (the terminal's is Settings > Terminal's Terminal font size, a
+//! link row here since CDXC:Settings 2026-12-27) (CDXC:Settings 2026-11-05 DECISION in the settings catalog's
 //! `interface_scale.rs`), and on Linux the Display scale (Q4153, CDXC:Settings 2026-11-18 in
 //! model.rs).
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
-    SliderBinding, reset_key, settings_section, slider_number_field, toggle_field_with,
+    ButtonVariant, PageAction, RowSpec, SliderBinding, SliderSaver, reset_key, setting_row,
+    settings_button, settings_section, slider_number_field, slider_number_field_with,
+    toggle_field_with,
 };
+use super::super::super::model::SettingsTabId;
+use super::super::super::store::SettingsStore;
 #[cfg(all(target_os = "linux", not(ghostex_web)))]
 use super::super::super::{catalog::SettingOption, fields::select_field};
 use super::controls::more_options_button;
@@ -14,15 +19,18 @@ use super::{MoreGroup, ThemeCx, ThemeTab};
 use ghostex_settings_catalog::interface_scale::{
     INTERFACE_SCALE_SETTING, MAX_INTERFACE_SCALE_PERCENT, MIN_INTERFACE_SCALE_PERCENT,
     SCALE_AREAS_SEPARATELY_SETTING, SCALED_AREA_SETTINGS, SIDEBAR_ZOOM_RANGE,
-    TERMINAL_FONT_SIZE_RANGE, area_value_at_scale, interface_scale_percent, scale_areas_separately,
+    TERMINAL_FONT_SIZE_RANGE, TERMINAL_FONT_SIZE_SETTING, interface_scale_percent,
+    scale_areas_separately, scaled_area_value, separate_areas_patch, terminal_font_size_patch,
 };
-use gpui::{AnyElement, Context, IntoElement, Window};
+use gpui::{AnyElement, App, Context, Entity, IntoElement, Window};
 use serde_json::{Map, json};
+use std::rc::Rc;
 
 const SIDEBAR_ZOOM_KEY: &str = "agentManagerZoomPercent";
 const CHAT_ZOOM_KEY: &str = "sessionChatZoomPercent";
 const FILES_ZOOM_KEY: &str = crate::ui_fonts::FILES_ZOOM_SETTING;
-const TERMINAL_FONT_SIZE_KEY: &str = "terminalFontSize";
+/// The terminal font size slider's step, in points.
+const TERMINAL_FONT_SIZE_STEP: f64 = 0.5;
 
 impl ThemeTab {
     pub(super) fn interface_scale_section(
@@ -31,7 +39,7 @@ impl ThemeTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        // A search hit on any of the six rows shows the section as it stands, so a search for
+        // A search hit on any of the rows shows the section as it stands, so a search for
         // "chat zoom" with the areas together lands on Scale and the switch, not on a slider that
         // would do nothing.
         if t.searching
@@ -75,6 +83,12 @@ impl ThemeTab {
                 cx,
             ));
         }
+        // More size options opens by itself when the areas are sized apart, so their sliders show:
+        // at the first drawing, and after the Terminal page's font size turned it on.
+        if separately && !self.areas_were_separate {
+            self.more_open[MoreGroup::Size.index()] = true;
+        }
+        self.areas_were_separate = separately;
         let shown = self.more_shown(MoreGroup::Size, t.searching, &|key| t.visible(key));
         if !t.searching {
             let open = self.more_open[MoreGroup::Size.index()];
@@ -103,16 +117,12 @@ impl ThemeTab {
             separately,
             Some(reset_key::<Self>(SCALE_AREAS_SEPARATELY_SETTING)),
             |page: &mut Self, on, _window, cx| {
-                let mut patch = Map::new();
-                patch.insert(SCALE_AREAS_SEPARATELY_SETTING.to_string(), json!(on));
-                if on {
-                    // Each area starts at the size Scale gave it, so nothing jumps when the
-                    // switch turns on.
-                    let percent = interface_scale_percent(page.store.read(cx).values().map());
-                    for key in SCALED_AREA_SETTINGS {
-                        patch.insert(key.to_string(), json!(area_value_at_scale(key, percent)));
-                    }
-                }
+                // On, each area starts at the size Scale gave it, so nothing jumps.
+                let patch = if on {
+                    separate_areas_patch(page.store.read(cx).values().map())
+                } else {
+                    Map::from_iter([(SCALE_AREAS_SEPARATELY_SETTING.to_string(), json!(false))])
+                };
                 page.save_patch(patch, cx);
             },
             cx,
@@ -143,14 +153,6 @@ impl ThemeTab {
                     number("MAX_SESSION_CHAT_ZOOM_PERCENT"),
                     chat_zoom_step,
                 ),
-                (
-                    TERMINAL_FONT_SIZE_KEY,
-                    "Terminal font size",
-                    "The terminal text size in points.",
-                    TERMINAL_FONT_SIZE_RANGE.0,
-                    TERMINAL_FONT_SIZE_RANGE.1,
-                    0.5,
-                ),
             ];
             for (key, label, description, min, max, step) in areas {
                 rows.push(slider_number_field(
@@ -169,11 +171,131 @@ impl ThemeTab {
                     cx,
                 ));
             }
+            // Not a setting of this page: a search finds the row itself on Terminal.
+            if !t.searching {
+                rows.push(terminal_font_size_link(t, cx));
+            }
         }
         #[cfg(all(target_os = "linux", not(ghostex_web)))]
         rows.push(display_scale_field(self, t, window, cx));
         settings_section(&p, "Size", None, None, rows).map(IntoElement::into_any_element)
     }
+
+    /// Settings > Terminal's Terminal font size: the size terminals draw at now, whether Scale or
+    /// its own value sets it (CDXC:Settings 2026-12-27 at `terminal_font_size_patch` in the settings
+    /// catalog's interface_scale.rs).
+    pub(super) fn terminal_font_size_row(
+        &mut self,
+        t: &ThemeCx,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let key = TERMINAL_FONT_SIZE_SETTING;
+        if !t.visible(key) {
+            return None;
+        }
+        let separately = scale_areas_separately(t.values.map());
+        let size = scaled_area_value(t.values.map(), key).unwrap_or_else(|| t.values.f64(key));
+        let mut spec = t
+            .spec(
+                key,
+                "Terminal font size",
+                "The terminal's text size in points. Zoom In and Zoom Out in a terminal change that terminal only, until it restarts.",
+            )
+            // A size Scale gives is nobody's change to undo.
+            .modified(separately && t.values.is_modified(key));
+        if !separately {
+            spec = spec.hint(
+                "Follows Scale in Size & Zoom until you change it. The sidebar, chat and Files keep their size.",
+            );
+        }
+        let reset: PageAction<Self> = Rc::new(|page: &mut Self, _window, cx| {
+            let default = settings_catalog()
+                .defaults()
+                .get(TERMINAL_FONT_SIZE_SETTING)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(13.0);
+            let patch = terminal_font_size_patch(page.store.read(cx).values().map(), default);
+            page.save_patch(patch, cx);
+        });
+        let saver: SliderSaver = Rc::new(
+            |store: &Entity<SettingsStore>, value: f64, commit: bool, cx: &mut App| {
+                store.update(cx, |store, cx| {
+                    let values = store.values();
+                    let settings = values.map();
+                    if scale_areas_separately(settings) {
+                        if commit {
+                            store.update_setting(TERMINAL_FONT_SIZE_SETTING, json!(value), cx);
+                        } else {
+                            store.update_setting_debounced(
+                                TERMINAL_FONT_SIZE_SETTING,
+                                json!(value),
+                                cx,
+                            );
+                        }
+                        return;
+                    }
+                    // Clicking into the number box and out again is no change, also when Scale's
+                    // size sits between two steps.
+                    let shown =
+                        scaled_area_value(settings, TERMINAL_FONT_SIZE_SETTING).map(|size| {
+                            (size / TERMINAL_FONT_SIZE_STEP).round() * TERMINAL_FONT_SIZE_STEP
+                        });
+                    if shown.is_some_and(|shown| (shown - value).abs() < 0.001) {
+                        return;
+                    }
+                    let patch = terminal_font_size_patch(settings, value);
+                    store.apply_patch(patch, "settings:control", cx);
+                });
+            },
+        );
+        Some(slider_number_field_with(
+            self,
+            &t.p,
+            spec,
+            Some(reset),
+            SliderBinding {
+                key,
+                min: TERMINAL_FONT_SIZE_RANGE.0,
+                max: TERMINAL_FONT_SIZE_RANGE.1,
+                step: TERMINAL_FONT_SIZE_STEP,
+            },
+            size,
+            saver,
+            window,
+            cx,
+        ))
+    }
+}
+
+/// While the areas are sized apart, the terminal's place in the list: its size is on Terminal.
+fn terminal_font_size_link(t: &ThemeCx, cx: &mut Context<ThemeTab>) -> AnyElement {
+    let button = settings_button(
+        &t.p,
+        "terminal-font-size-link",
+        "Open",
+        None,
+        ButtonVariant::Outline,
+        false,
+        None,
+        |page: &mut ThemeTab, _window, cx| {
+            let store = page.store.clone();
+            store.update(cx, |store, cx| {
+                store.scroll_to_section(SettingsTabId::Terminal, "terminal", cx);
+            });
+        },
+        cx,
+    );
+    setting_row(
+        &t.p,
+        "terminal-font-size-link-row",
+        RowSpec::new("Terminal font size")
+            .description("The terminal's text size is set on the Terminal page, with its font.")
+            .dependent(),
+        None,
+        button,
+        cx,
+    )
 }
 
 /// Settings > Size & Zoom > Display scale (Linux only): what Ghostex found at launch, and Automatic

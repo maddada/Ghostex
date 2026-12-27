@@ -1132,19 +1132,27 @@ fn choice_hint(card: &Value, choice: &Choice) -> String {
     }
 }
 
-/// How many cards wait on the user, which the Needs you pill counts.
-pub fn open_count(projected: &Value) -> usize {
-    projected.as_array().map_or(0, |cards| {
-        cards.iter().filter(|card| card["open"] == true).count()
-    })
+/// How many cards wait on the user, which the Needs you pill counts: open, and not snoozed.
+fn open_count(state: &ChatState, projected: &Value, now_ms: i64) -> usize {
+    let snoozed = |card: &Value| {
+        let (project, session) = (text(card, "projectId"), text(card, "sessionId"));
+        crate::extras::row_snooze::thread_is_snoozed(state, project, session, now_ms)
+    };
+    (projected.as_array().into_iter().flatten())
+        .filter(|card| card["open"] == true && !snoozed(card))
+        .count()
 }
 
 /// The Needs you pill: shown while a relayed card waits, red like the sidebar's approval dot.
 ///
 /// CDXC:Coordinators 2026-12-05 DECISION:
 /// User (Q505 on the step 2 page): rename the red "Approvals" pill above the chat box to "Needs you", since it also counts usage limits, sign-ins and questions on a thread's screen. Its id stays `approvals` (`APPROVALS_PILL`), which the hosts and the phone key on.
-pub fn pill(projected: &Value) -> Option<crate::document::ChatPill> {
-    let open = open_count(projected);
+pub fn pill(
+    state: &ChatState,
+    projected: &Value,
+    now_ms: i64,
+) -> Option<crate::document::ChatPill> {
+    let open = open_count(state, projected, now_ms);
     (open > 0).then(|| crate::document::ChatPill {
         supervisor_row: None,
         collapsed: None,
@@ -1453,7 +1461,7 @@ mod tests {
             .unwrap()
             .contains("workspace"));
         assert_eq!(card["choices"][2]["tone"], "deny");
-        assert_eq!(pill(&cards).unwrap().count, "1");
+        assert_eq!(pill(&state, &cards, 0).unwrap().count, "1");
     }
 
     #[test]
@@ -1589,7 +1597,12 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("Always allow"));
-        assert!(pill(&project(&state, &crate::state::ChatContext::default())).is_none());
+        assert!(pill(
+            &state,
+            &project(&state, &crate::state::ChatContext::default()),
+            0
+        )
+        .is_none());
 
         let mut state = state_with(json!([connector_card()]));
         answer(

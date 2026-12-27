@@ -56,7 +56,7 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The hidden sidebar floating over the work area (app/floating_reveal/).
     pub(crate) web_reveal: crate::app::floating_reveal::WebFloatingReveal,
-    pub(crate) session_details_dismissed_at: Option<web_time::Instant>,
+    pub(crate) session_details_dismissed_at: Option<crate::app::window::menu_press::MenuClosed>,
     pub(crate) sidebar_usage_visible: bool,
     pub(crate) gpui_reduce_motion_enabled: bool,
     pub(crate) app_modal_window: Option<WindowHandle<GpuiAppModalHostWindow>>,
@@ -111,6 +111,7 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) shell_focus: crate::app::model::ShellFocusTarget,
     pub(crate) view_picker_focus_pending: bool,
     pub(crate) view_picker_scroll: gpui::ScrollHandle,
+    pub(crate) view_picker_more_open: bool,
     /// Extensions are installed on the computer's disk, so the page offers none of their views.
     pub(crate) extensions_snapshot: crate::app::model::WebExtensionsSnapshot,
     /// The Inbox (the desktop's `app/native_inbox/`), drawn in the work area while `inbox_open`
@@ -208,6 +209,7 @@ impl GhostexGpuiApp {
             shell_focus: Default::default(),
             view_picker_focus_pending: false,
             view_picker_scroll: Default::default(),
+            view_picker_more_open: false,
             extensions_snapshot: Default::default(),
             inbox_takeover: None,
             inbox_open: false,
@@ -253,6 +255,11 @@ impl GhostexGpuiApp {
 
     pub(crate) fn account_usage_meters(&self) -> Vec<GpuiAccountUsageMeter> {
         Vec::new()
+    }
+
+    /// The page has no usage tiles, so the rail's switch opens Settings › Accounts.
+    pub(crate) fn has_account_usage(&self) -> bool {
+        false
     }
 
     pub(crate) fn render_account_usage_meter(

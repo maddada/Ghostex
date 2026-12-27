@@ -216,7 +216,7 @@ impl GhostexPaths {
         self.state_dir.join("sidebar-rail-settings-pinned")
     }
 
-    /// Written once Usage (the line chart at the rail's foot) has been pinned on the rail's saved
+    /// Written once Usage (the line chart) has been pinned on the rail's saved
     /// pins (`migrate_sidebar_rail_usage_once` in the desktop app).
     pub fn sidebar_rail_usage_marker_file(&self) -> PathBuf {
         self.state_dir.join("sidebar-rail-usage-pinned")
@@ -262,17 +262,10 @@ impl GhostexPaths {
         self.state_dir.join("heavy-views-default-migrated")
     }
 
-    /// Written by the 2026-11-27 saved Experience level step (removed 2026-12-05), which saved
-    /// Advanced for everyone whose Experience matched it; read by `restore_untouched_level_once`
-    /// in the desktop app.
-    pub fn experience_level_marker_file(&self) -> PathBuf {
-        self.state_dir.join("experience-level-advanced-migrated")
-    }
-
-    /// Written once `restore_untouched_level_once` in the desktop app has run, so someone the
-    /// 2026-11-27 step set to Advanced from untouched settings goes back to Regular only once.
-    pub fn experience_level_restore_marker_file(&self) -> PathBuf {
-        self.state_dir.join("experience-level-untouched-restored")
+    /// Written once "How often do you use agents in the terminal?" was answered for someone who
+    /// already had Ghostex (`answer_for_existing_people_once` in the desktop app).
+    pub fn agents_in_terminal_default_marker_file(&self) -> PathBuf {
+        self.state_dir.join("agents-in-terminal-answered")
     }
 
     /// Written once the Cloud Boxes default step (`keep_cloud_boxes_once` in the desktop app) has

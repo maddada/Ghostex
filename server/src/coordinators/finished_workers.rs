@@ -18,9 +18,13 @@
 //! SEE-ALSO: server/src/server/session_keep_open.rs (the safety check, shared with subworkers),
 //! server/src/coordinators/open_points.rs (what it still needs from the user).
 
+use std::collections::HashMap;
+
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
-use super::records::{now_iso, sql_error, SessionKey};
+use super::records::{now_iso, sql_error, SessionKey, ThreadRecord};
+use super::remote_threads::list_remote_threads;
+use super::thread_reads::read_all_threads;
 use crate::domain::DomainStateError;
 
 /// Settings > Coordinators > Close finished workers.
@@ -202,46 +206,112 @@ pub fn list_finished_workers(
     db: &Connection,
     since: &str,
 ) -> Result<Vec<FinishedWorker>, DomainStateError> {
+    // CDXC:Coordinators 2026-12-27 WHY:
+    // One query over every finished thread and its chat read 12 MB, twice a minute (issue #2587).
+    // The threads come from memory, and only a worker that is listed needs its chat's title. The
+    // marks are read last: a worker that is kept open meanwhile is left out, and one that finished
+    // again or got another key meanwhile is listed with a finish it no longer stands on, which the
+    // pass checks before it closes anything (`done_at_now`).
+    let threads = read_all_threads(db)?;
+    let remote_threads = list_remote_threads(db)?;
+    let marks = read_marks(db)?;
+    let listed = |key: FinishedWorkerKey, done_at: &str| {
+        let marks = marks.get(&key);
+        let marked = |mark: fn(&Marks) -> &Option<String>| marks.and_then(|m| mark(m).as_deref());
+        let is_old = done_at <= since;
+        if (is_old && marked(|m| &m.old_for) != Some(done_at))
+            || marked(|m| &m.closed_for) == Some(done_at)
+            || marked(|m| &m.keep_open_for) == Some(done_at)
+        {
+            return None;
+        }
+        Some(FinishedWorker {
+            key,
+            coordinator: Default::default(),
+            title: String::new(),
+            done_at: done_at.to_string(),
+            is_old,
+            reported_at: None,
+            asked_for: marked(|m| &m.asked_for).map(str::to_string),
+            held_for: marked(|m| &m.held_for).map(str::to_string),
+        })
+    };
+    let mut workers = Vec::new();
+    for thread in threads.resolved() {
+        let key = (
+            String::new(),
+            thread.project_id.clone(),
+            thread.session_id.clone(),
+        );
+        let done_at = thread.resolved_at.as_deref().unwrap_or_default();
+        if let Some(worker) = listed(key, done_at) {
+            workers.push(FinishedWorker {
+                coordinator: thread.coordinator_key(),
+                title: session_title(db, thread)?,
+                reported_at: thread.reported_at.clone(),
+                ..worker
+            });
+        }
+    }
+    for thread in remote_threads {
+        let Some(done_at) = thread.resolved_at.as_deref() else {
+            continue;
+        };
+        if let Some(worker) = listed(thread.key(), done_at) {
+            workers.push(FinishedWorker {
+                coordinator: thread.coordinator_key(),
+                title: thread.title,
+                reported_at: thread.reported_at,
+                ..worker
+            });
+        }
+    }
+    workers.sort_by(|a, b| (a.is_old, &a.done_at).cmp(&(b.is_old, &b.done_at)));
+    Ok(workers)
+}
+
+/// What is remembered of one worker (migration 0110).
+struct Marks {
+    closed_for: Option<String>,
+    keep_open_for: Option<String>,
+    asked_for: Option<String>,
+    held_for: Option<String>,
+    old_for: Option<String>,
+}
+
+fn read_marks(db: &Connection) -> Result<HashMap<FinishedWorkerKey, Marks>, DomainStateError> {
     let mut statement = db
         .prepare_cached(
-            r#"
-            SELECT d.*, f.askedFor, f.heldFor, d.doneAt <= ?1 AS isOld
-            FROM (
-              SELECT '' AS serverId, t.projectId, t.sessionId, t.coordinatorProjectId, t.coordinatorSessionId,
-                     COALESCE(s.title, '') AS title, t.resolvedAt AS doneAt, t.reportedAt
-              FROM coordinator_threads t
-              LEFT JOIN sessions s ON s.projectId = t.projectId AND s.sessionId = t.sessionId
-              WHERE t.resolvedAt IS NOT NULL
-              UNION ALL
-              SELECT serverId, projectId, sessionId, coordinatorProjectId, coordinatorSessionId,
-                     title, resolvedAt, reportedAt
-              FROM coordinator_remote_threads WHERE resolvedAt IS NOT NULL
-            ) d
-            LEFT JOIN finished_workers f
-              ON f.serverId = d.serverId AND f.projectId = d.projectId AND f.sessionId = d.sessionId
-            WHERE (d.doneAt > ?1 OR f.oldFor IS d.doneAt)
-              AND f.closedFor IS NOT d.doneAt AND f.keepOpenFor IS NOT d.doneAt
-            ORDER BY isOld, d.doneAt
-            "#,
+            "SELECT serverId, projectId, sessionId, closedFor, keepOpenFor, askedFor, heldFor, oldFor FROM finished_workers",
         )
         .map_err(sql_error)?;
     let rows = statement
-        .query_map([since], |row| {
-            Ok(FinishedWorker {
-                key: (row.get(0)?, row.get(1)?, row.get(2)?),
-                coordinator: (row.get(3)?, row.get(4)?),
-                title: row.get(5)?,
-                done_at: row.get(6)?,
-                reported_at: row.get(7)?,
-                asked_for: row.get(8)?,
-                held_for: row.get(9)?,
-                is_old: row.get(10)?,
-            })
+        .query_map([], |row| {
+            Ok((
+                (row.get(0)?, row.get(1)?, row.get(2)?),
+                Marks {
+                    closed_for: row.get(3)?,
+                    keep_open_for: row.get(4)?,
+                    asked_for: row.get(5)?,
+                    held_for: row.get(6)?,
+                    old_for: row.get(7)?,
+                },
+            ))
         })
-        .map_err(sql_error)?
-        .collect::<Result<Vec<_>, _>>()
         .map_err(sql_error)?;
-    Ok(rows)
+    rows.collect::<Result<_, _>>().map_err(sql_error)
+}
+
+/// The name of the thread's chat, empty when the chat is gone.
+fn session_title(db: &Connection, thread: &ThreadRecord) -> Result<String, DomainStateError> {
+    db.prepare_cached("SELECT title FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
+        .and_then(|mut statement| {
+            statement
+                .query_row([&thread.project_id, &thread.session_id], |row| row.get(0))
+                .optional()
+        })
+        .map(|title: Option<Option<String>>| title.flatten().unwrap_or_default())
+        .map_err(sql_error)
 }
 
 /// The Mark Done a worker stands on now; `None` once it was reopened or unlinked.

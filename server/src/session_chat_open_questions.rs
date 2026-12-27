@@ -47,11 +47,13 @@ use crate::session_status::TURN_COMPLETE_ATTENTION_SOURCE;
 use crate::storage::open_gxserver_database;
 
 mod answers_sent;
+mod stored;
 mod tag_question;
 pub(crate) use answers_sent::{
     mark as mark_answers_sent, refresh_soon, sent_ids as read_answers_sent_ids,
     take_back as take_back_answers_sent, SENT_KEY as ANSWERS_SENT_KEY,
 };
+use stored::read_setting;
 pub(crate) use tag_question::chat_question;
 
 /// Where a session's open questions are kept.
@@ -78,7 +80,7 @@ fn lock_later() -> std::sync::MutexGuard<'static, ()> {
 /// Snooze is For later with an end: the form or page leaves the counts until then and comes back by
 /// itself, also after a restart (the lists below leave out an end that has passed). The lengths,
 /// and the end of a snooze that has none, are in gx-protocol snooze.rs.
-const LATER_UNTIL_KEY: &str = "sessionChatQuestionsForLaterUntil";
+pub(crate) const LATER_UNTIL_KEY: &str = "sessionChatQuestionsForLaterUntil";
 /// The forms and pages back from a snooze that ended and still waiting (ids): the chat's frames
 /// carry them (`remindedQuestionIds`) and every Inbox draws their rows with a clock, as a
 /// reminder (CDXC:Coordinators 2026-12-07 at `session_needs_you::REMINDER_KIND`).
@@ -545,20 +547,7 @@ pub(crate) fn read_later_until(
 
 /// The snoozes' ends (`LATER_UNTIL_KEY`), an object.
 fn read_until(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> Value {
-    let value: Option<String> = db
-        .query_row(
-            &format!(
-                "SELECT json_extract(runtimeSettingsJson, '$.{LATER_UNTIL_KEY}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-            ),
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    value
-        .and_then(|text| serde_json::from_str(&text).ok())
+    read_setting(db, project_id, session_id, LATER_UNTIL_KEY)
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}))
 }
@@ -594,21 +583,8 @@ fn read_id_list(
     session_id: &str,
     key: &str,
 ) -> Vec<String> {
-    let sql = format!(
-        "SELECT json_extract(runtimeSettingsJson, '$.{key}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-    );
-    let value: Option<String> = db
-        .prepare_cached(&sql)
-        .ok()
-        .and_then(|mut stmt| {
-            stmt.query_row(rusqlite::params![project_id, session_id], |row| row.get(0))
-                .optional()
-                .ok()
-        })
-        .flatten()
-        .flatten();
-    value
-        .and_then(|text| serde_json::from_str(&text).ok())
+    read_setting(db, project_id, session_id, key)
+        .and_then(|list| serde_json::from_value(list).ok())
         .unwrap_or_default()
 }
 
@@ -716,6 +692,8 @@ pub(crate) fn set_later(
     write_until(&db, project_id, session_id, &until)?;
     crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     if let Some(at) = ends_at.filter(|at| !snooze::is_indefinite(*at)) {
+        // Also after a restart, or when the computer slept through this timer.
+        crate::session_snoozed_waits::wake_at(project_id, session_id, at);
         // It comes back by itself: the count and every client's list are brought up to date at
         // its end (after a restart, the lists leave out an end that has passed).
         let (state, project_id, session_id) = (
@@ -764,6 +742,7 @@ pub(crate) fn set_later(
     let known = ids.iter().any(|known| known == id);
     if known == later {
         drop(guard);
+        crate::notification_feed::broadcast_notification_feed_changed(state);
         // A snooze again on one already put off still updates its end above; tell the clients.
         if ends_at.is_some() {
             let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -788,6 +767,8 @@ pub(crate) fn set_later(
     }
     write_later(state, &db, project_id, session_id, &ids)?;
     drop(guard);
+    // The bell and the app icon count without what is snoozed.
+    crate::notification_feed::broadcast_notification_feed_changed(state);
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let _ = crate::server::schedule_presentation_session_delta(
         state,
@@ -1068,20 +1049,7 @@ pub(crate) fn read_withdrawn_tags(
     project_id: &str,
     session_id: &str,
 ) -> HashMap<String, i64> {
-    let value: Option<String> = db
-        .query_row(
-            &format!(
-                "SELECT json_extract(runtimeSettingsJson, '$.{WITHDRAWN_TAGS_KEY}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-            ),
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    value
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    read_setting(db, project_id, session_id, WITHDRAWN_TAGS_KEY)
         .and_then(|val| val.as_object().cloned())
         .map(|map| {
             map.into_iter()
@@ -1305,20 +1273,7 @@ fn read_timestamp_map(
     session_id: &str,
     key: &str,
 ) -> HashMap<String, i64> {
-    let value: Option<String> = db
-        .query_row(
-            &format!(
-                "SELECT json_extract(runtimeSettingsJson, '$.{key}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-            ),
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    value
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    read_setting(db, project_id, session_id, key)
         .and_then(|val| val.as_object().cloned())
         .map(|map| {
             map.into_iter()

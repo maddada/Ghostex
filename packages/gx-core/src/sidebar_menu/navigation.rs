@@ -437,11 +437,12 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         "connectComputer",
     ));
     // CDXC:ChatImport 2026-12-03 DECISION: User (import page Q6000 A): Import Chats... sits right
-    // below Connect a Computer with a New tag, grouping the rows that bring things into Ghostex, and
+    // below Connect a Computer, grouping the rows that bring things into Ghostex, and
     // the old Tools > Import Sessions row leaves Tools so there is one place only.
+    // User, 2026-12-27, of its New tag: "remove new from this".
     // It reads this computer's folders, so only the desktop app offers it (not a page in a browser).
     if input.host.app_lifecycle {
-        more.push(intent("Import Chats...", "download", IMPORT_CHATS_ACTION).with_tag("New"));
+        more.push(intent("Import Chats...", "download", IMPORT_CHATS_ACTION));
     }
     if input.host.keep_awake_supported && !input.settings.hide_keep_awake_titlebar_control {
         let active = input.host.keep_awake_minutes;

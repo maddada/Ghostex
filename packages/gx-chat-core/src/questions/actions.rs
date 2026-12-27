@@ -174,17 +174,17 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 .param("later")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            effects.extend(crate::questions::later::set(state, id, later));
+            effects.extend(if later {
+                crate::questions::later::set(state, id, true)
+            } else {
+                crate::extras::row_snooze::unsnooze(state, action, context.now_millis())
+            });
         }
         ActionKind::SnoozeQuestion => {
-            let id = action
-                .param("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
             let length = SnoozeFor::from_params(&action.params).unwrap_or(SnoozeFor::Hours(1));
-            effects.extend(crate::questions::later::snooze_at(
+            effects.extend(crate::extras::row_snooze::snooze(
                 state,
-                id,
+                &Value::Object(action.params.clone()),
                 length,
                 context.now_millis(),
             ));
@@ -600,6 +600,12 @@ pub(crate) fn send_navigation(state: &mut ChatState, answer: &Value) -> Vec<Effe
 fn answer_prompt(state: &mut ChatState, answer: &Value) -> Vec<Effect> {
     if crate::questions::terminal_picker::is_navigation_answer(answer) {
         return send_navigation(state, answer);
+    }
+    if let Some(command) = crate::questions::sign_in::terminal_command(state, answer) {
+        return vec![Effect::HostAction {
+            action: "runInTerminal".to_string(),
+            params: Box::new(serde_json::json!({ "command": command })),
+        }];
     }
     if state.questions.answering
         || crate::questions::pending_approval::holds_notice(state)

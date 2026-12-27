@@ -1212,16 +1212,28 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         .iter()
         .flatten()
         .any(|row| row.get("id").and_then(Value::as_str) == Some(prompt_id));
-    if row_left
-        && state
-            .pending
-            .sends
-            .iter()
-            .any(|entry| entry.queued_prompt_id.as_deref() == Some(prompt_id))
-    {
+    let left_words = row_left
+        .then(|| {
+            state
+                .pending
+                .sends
+                .iter()
+                .find(|entry| entry.queued_prompt_id.as_deref() == Some(prompt_id))
+                .map(|entry| entry.text.clone())
+        })
+        .flatten();
+    if let Some(words) = left_words {
         crate::session::sends::drop_queued_send(state, prompt_id);
         state.core.request_publish();
-        return Vec::new();
+        // Edit on a message the chat never showed (`composer/delivery_card.rs`).
+        return if action.param("edit") == Some(&Value::Bool(true)) {
+            vec![crate::composer::send::submission_failed(
+                crate::composer::submission::SubmissionMode::Queue,
+                &crate::extras::reply_cards::for_editing(state, words),
+            )]
+        } else {
+            Vec::new()
+        };
     }
     let document = crate::composer::document::queue(state);
     let mut edit = None;
@@ -1278,7 +1290,8 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     let effects = queue_rpc(
         state,
         ChatRpcMethod::RemoveSessionChatQueuedPrompt,
-        json!({ "promptId": prompt_id }),
+        // Queued suggestions that are edited go on in the chat box, not back to the Inbox.
+        json!({ "promptId": prompt_id, "edit": edit.is_some() }),
         state.composer.transport.remove_queued_prompt,
         Some(prompt_id.clone()),
     );

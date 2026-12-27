@@ -64,6 +64,7 @@ impl NativeChatView {
             .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
             .on_click(cx.listener(|this, _, _, cx| {
+                this.free_inbox_height();
                 let was_open = this.expanded.remove(DOCK_RECENT_ROWS)
                     | this.expanded.remove(DOCK_LEGACY_DONE_ROWS)
                     | this.expanded.remove(DOCK_LEGACY_ANSWERED_ROWS);

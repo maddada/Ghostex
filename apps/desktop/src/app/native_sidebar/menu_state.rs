@@ -272,6 +272,8 @@ pub(crate) struct SidebarMenuPanel {
     /// Snooze's Custom… picker, shown in place of the rows (window/snooze_picker.rs); the rows it
     /// came from are the last of `pages`.
     pub(crate) picker: Option<gpui::Entity<crate::app::window::snooze_picker::SnoozePicker>>,
+    /// Set once rows were swapped under the pointer: the panel keeps its top and width.
+    pub(crate) hold: Option<MenuHold>,
     /// How many times the list was sent back to its top, which a removal must not do. The handle
     /// only moves when it next lays out, so a test can't read the move from it.
     #[cfg(test)]
@@ -304,6 +306,21 @@ pub(crate) struct SidebarMenuState {
     pub(crate) opened_at: web_time::Instant,
 }
 
+/// What a row's x (its `turnOff`, menus/turn_off.rs) is armed by, apart from the row's other
+/// two-click buttons.
+pub(super) fn turn_off_id(item: &Value) -> Option<String> {
+    let turn_off = item.get("turnOff")?;
+    Some(format!("off:{}", turn_off["command"]))
+}
+
+/// Where a panel stays while its rows change under the pointer (menus/turn_off.rs).
+#[derive(Clone, Copy)]
+pub(crate) struct MenuHold {
+    pub(crate) top: Pixels,
+    /// Before the zoom.
+    pub(crate) width: f32,
+}
+
 /// Whether a row ends in an arrow: it opens a submenu.
 pub(super) fn row_has_arrow(item: &Value) -> bool {
     item.get("children").is_some()
@@ -313,6 +330,16 @@ pub(super) fn row_has_arrow(item: &Value) -> bool {
 /// Whether a row ends in an icon that shows only under the pointer, such as a pin.
 pub(super) fn row_has_hover_pin(item: &Value) -> bool {
     item["secondary"]["hoverOnly"] == true
+}
+
+/// Whether a row keeps the column right of a menu's keys for every row: it ends in an arrow, or in
+/// a button that always shows (the workspace menu's new-window button). A pin stands in the key's
+/// own place, and a tick alone before it (helpers/menu_letters.rs `menu_key_cell`).
+pub(super) fn row_keeps_end_column(item: &Value) -> bool {
+    let button = &item["secondary"];
+    row_has_arrow(item)
+        || button.is_object()
+            && !matches!(button["icon"].as_str(), Some("pin-outline" | "pin-filled"))
 }
 
 impl SidebarMenuPanel {
@@ -334,6 +361,7 @@ impl SidebarMenuPanel {
             quick_fit: None,
             whole_rows_width: None,
             picker: None,
+            hold: None,
             #[cfg(test)]
             back_to_top: 0,
         }
@@ -434,8 +462,15 @@ impl SidebarMenuPanel {
     /// The letters its common actions are picked with (gx-core menu_letters.rs), read from the
     /// rows as they are now. A panel that narrows as the user types has none, nor has the Agent
     /// Launcher, whose rows are agents.
+    ///
+    /// CDXC:ContextMenus 2026-12-27 DECISION:
+    /// User, pointing at the V beside Voice Call in the rail's ⋯ menu: "remove the v or hotkeys here pls in the 3 dots". That menu, and the menu of a link's row in it, shows no letters and picks nothing by one (`noLetters` on its rows). Every other menu keeps its letters.
     pub(crate) fn letters(&self) -> MenuRowLetters {
-        if self.search.is_some() || self.picker.is_some() || self.is_agent_launcher() {
+        if self.search.is_some()
+            || self.picker.is_some()
+            || self.is_agent_launcher()
+            || self.items.iter().any(|row| row["noLetters"] == true)
+        {
             return MenuRowLetters::default();
         }
         MenuRowLetters::new(&self.items, super::menus::menu_text)
@@ -446,6 +481,29 @@ impl SidebarMenuPanel {
         self.armed
             .as_ref()
             .is_some_and(|(armed, _)| confirm_id(item).as_ref() == Some(armed))
+    }
+
+    /// Whether this row's x is red, waiting for its second click.
+    pub(crate) fn turn_off_is_armed(&self, item: &Value) -> bool {
+        self.armed
+            .as_ref()
+            .is_some_and(|(armed, _)| turn_off_id(item).as_ref() == Some(armed))
+    }
+
+    /// The first row at or after `index` that can be picked, else the last one before it.
+    pub(crate) fn selectable_near(&self, index: usize) -> Option<usize> {
+        let enabled = |item: &Value| {
+            item["separator"] != true
+                && item["heading"] != true
+                && item["disabled"] != true
+                && item.get("quick").is_none()
+        };
+        let rows = || self.items.iter().enumerate();
+        rows()
+            .skip(index)
+            .find(|(_, item)| enabled(item))
+            .or_else(|| rows().rev().find(|(_, item)| enabled(item)))
+            .map(|(index, _)| index)
     }
 
     /// The first click of a two-click button, or `false` when `item` has none.
@@ -470,7 +528,7 @@ impl SidebarMenuPanel {
     /// `confirm_in_place::confirm_press`): `id` is what it is armed by. Arms it on the first
     /// click (`arming` names the arming, for its timer), ignores a second one under 200 ms, and
     /// stands it down on the click that runs it.
-    fn press_confirm(
+    pub(super) fn press_confirm(
         &mut self,
         id: String,
         arming: u64,
@@ -586,26 +644,7 @@ impl SidebarMenuPanel {
         let selected = self.selected;
         self.narrow_rows();
         if let Some(selected) = selected {
-            let enabled = |item: &Value| {
-                item["separator"] != true
-                    && item["heading"] != true
-                    && item["disabled"] != true
-                    && item.get("quick").is_none()
-            };
-            self.selected = self
-                .items
-                .iter()
-                .enumerate()
-                .skip(selected)
-                .find(|(_, item)| enabled(item))
-                .or_else(|| {
-                    self.items
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .find(|(_, item)| enabled(item))
-                })
-                .map(|(index, _)| index);
+            self.selected = self.selectable_near(selected);
         }
     }
 
@@ -702,8 +741,7 @@ impl SidebarMenuPanel {
         let rows = self.width_rows();
         let marks = rows
             .iter()
-            .any(|item| row_has_arrow(item) || item["checked"] == true);
-        let pins = rows.iter().any(|item| row_has_hover_pin(item));
+            .any(|item| row_keeps_end_column(item) || item["checked"] == true);
         // A quick row: its buttons side by side, each wide enough for a short label ("Copy ID") at
         // 11px, 4px apart, inside the panel's padding and border. Tiles a narrow panel moved to
         // rows still count, so the width a fit is worked out from never changes with the fit.
@@ -736,9 +774,11 @@ impl SidebarMenuPanel {
                     }
                     None => 24.0,
                 };
-                if item.get("secondary").is_some() {
+                // A pin that shows under the pointer takes the key's place.
+                if item.get("secondary").is_some() && !row_has_hover_pin(item) {
                     extra += 36.0;
-                } else if pins {
+                }
+                if item.get("turnOff").is_some() {
                     extra += 26.0;
                 }
                 // "+1.3k −184" in 12px text, 8px after the label and 6px apart (`commit_lines`).
@@ -761,6 +801,7 @@ impl SidebarMenuPanel {
                     + (label.chars().count() + suffix.chars().count()) as f32 * PX_PER_CHAR
             })
             .fold(f32::max(min, tiles_width), f32::max)
+            .max(self.hold.map_or(0.0, |hold| hold.width))
             .ceil()
     }
 
@@ -874,8 +915,14 @@ impl SidebarMenuPanel {
                 fitted_width,
                 height,
             ) {
+                // Held where it was, moved up only for rows that came back.
+                let top = self.hold.map_or(origin.y, |hold| {
+                    hold.top
+                        .min(room.bottom() - height - margin)
+                        .max(room.top() + margin)
+                });
                 return Bounds {
-                    origin,
+                    origin: Point::new(origin.x, top),
                     size: gpui::size(fitted_width, height),
                 };
             }

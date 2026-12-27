@@ -546,7 +546,7 @@ pub fn note_rows(
     let mut seen = Vec::new();
     for note in notes(state) {
         let id = text(&note, "id");
-        // A queued one is on the queue's own line until it was sent (`suggestion_queue`).
+        // A queued one is in the queue at the chat box until it was sent (`suggestion_queue`).
         if id.is_empty() || super::suggestion_queue::is_waiting(state, &note) {
             continue;
         }
@@ -1358,6 +1358,12 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                         "command": { "type": "inboxStatuses", "op": if all { "fewer" } else { "all" }, "section": id },
                     })
                 },
+                // Its header's clock and the first row of its ⋯ (`inbox_snooze_all`).
+                "snoozeAll": if is_review {
+                    super::inbox_snooze_all::action(id, &rows)
+                } else {
+                    Value::Null
+                },
                 // Above Dismiss all in the ⋯ of Suggestions.
                 "queueAll": super::suggestion_queue::queue_all_action(&rows),
                 // What its header does with the whole section, and only with it (inbox_review.rs);
@@ -1400,9 +1406,6 @@ pub fn handle(
         return answer_suggestion(state, params, next_request_id())
             .into_iter()
             .collect();
-    }
-    if let Some(effects) = super::suggestion_queue::handle(state, params, next_request_id) {
-        return effects;
     }
     if matches!(op, "apart" | "together") {
         return super::suggestion_reports::handle(state, params, next_request_id())

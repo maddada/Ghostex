@@ -42,20 +42,24 @@ pub const SWITCH_MODES_FOOTER: &str = "Same conversation either way.";
 /// Terminal-based, Switch to Native and the Switch to Native chip.
 pub const SWITCH_MODES_INFO: &str = "Native: Best for most people. Ghostex talks to the agent directly, so it's more stable.\nTerminal-based: Best if you prefer the terminal. Runs the agent's own CLI, with all its options.\nSame conversation either way.";
 
-/// Whether this Native chat offers no way to Terminal-based: the host's Experience is on Regular
-/// (`ComposerRowSettings::switch_to_terminal_based`, CDXC:Experience 2026-12-03 in
-/// packages/settings-catalog/src/experience.rs). On a Native chat every `switchToTerminal` (the
-/// chat box's terminal control and its ••• row, a card's Terminal view or Open terminal button)
-/// reopens the agent Terminal-based, so all of them go; a Terminal-based chat keeps them, since
-/// there they only show its terminal.
+/// Whether this Native chat offers no way to Terminal-based: the computer hides agents in
+/// the terminal (`ComposerRowSettings::switch_to_terminal_based`, CDXC:Experience 2026-12-27 in
+/// packages/settings-catalog/src/agents_in_terminal.rs). It is about the user's own switch: the
+/// chat box's terminal control and its ••• row. A card's buttons go on every Native chat
+/// ([`strip_switch_to_terminal`]); a Terminal-based chat keeps both, since there they only show its
+/// terminal.
 pub fn switch_to_terminal_based_hidden(state: &ChatState) -> bool {
     state.session.is_native() && !state.core.composer_row.switch_to_terminal_based
 }
 
-/// Drops the `switchToTerminal` buttons of a card's `actions` while
-/// [`switch_to_terminal_based_hidden`].
+/// Drops the `switchToTerminal` buttons of a card's `actions` on a Native chat, whatever the user
+/// chose for agents in the terminal.
+///
+/// CDXC:Notices 2026-12-27 WHY: "Terminal view" on a Native chat's card does not show a terminal, it
+/// reopens the agent Terminal-based, which most people have hidden and which never fixes what the
+/// card is about. gxserver gives those cards an action that works in the chat (Try again).
 pub fn strip_switch_to_terminal(state: &ChatState, card: &mut serde_json::Value) {
-    if !switch_to_terminal_based_hidden(state) {
+    if !state.session.is_native() {
         return;
     }
     if let Some(actions) = card
@@ -68,18 +72,14 @@ pub fn strip_switch_to_terminal(state: &ChatState, card: &mut serde_json::Value)
 
 /// Canonical family and user-facing display name for Native-capable agents.
 pub fn canonical_native_agent(raw: &str) -> Option<(&'static str, &'static str)> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "antigravity" | "antigravity-cli" | "agy" => Some(("antigravity", "Antigravity")),
-        "claude" | "claude-code" => Some(("claude", "Claude Code")),
-        "codex" | "codex-cli" => Some(("codex", "Codex")),
-        "opencode" | "opencode-cli" => Some(("opencode", "OpenCode")),
-        "neon-hub" => Some(("opencode", "Neon Hub")),
-        "cursor" | "cursor-cli" | "cursor-agent" => Some(("cursor", "Cursor CLI")),
-        "omp" | "omp-cli" | "oh-my-pi" => Some(("omp", "OMP")),
-        "pi" | "pi-cli" => Some(("pi", "Pi")),
-        "muse" | "muse-code" => Some(("muse", "Muse Code")),
-        _ => None,
+    let agent = ghostex_settings_catalog::native_agent(raw)?;
+    if ghostex_gx_protocol::agent_presets::is_neon_hub(raw) {
+        return Some((
+            agent.family,
+            ghostex_gx_protocol::agent_presets::NEON_HUB_NAME,
+        ));
     }
+    Some((agent.family, agent.name))
 }
 
 /// Computes the "Switch to Native" offer for this chat, or `None` when switching does not apply or

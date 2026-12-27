@@ -2,6 +2,7 @@ pub(crate) mod actions;
 mod active_projects;
 mod agent_launcher_menu;
 mod agentbox;
+mod agents_in_terminal_card;
 pub(crate) mod appearance;
 pub(crate) mod automations_row;
 mod bots;

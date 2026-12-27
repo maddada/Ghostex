@@ -1,6 +1,7 @@
 //! The rail's Interface pages (packages/core-ui/settings-modal/tabs/theme.tsx (deleted 2026-10-01) and theme-simple-controls.tsx (deleted 2026-10-01)):
-//! Themes (Themes, Colours, Glass, Chat colours, Fine-tune colours, Terminal colours), Text & Fonts,
-//! Size & Zoom and Window & Layout, one view drawing the page it was made for. Each page's rows are
+//! Themes (Themes, Colours, Glass, Chat colours, Fine-tune colours), Text & Fonts, Size & Zoom and
+//! Window & Layout, one view drawing the page it was made for. Settings > Terminal's font, size,
+//! colour, text and Commands pane rows are drawn by this view too (terminal_page.rs). Each page's rows are
 //! one General catalog section (`theming`, `textFonts`, `sizeZoom`, `windowLayout`), so the same
 //! search finds them.
 //!
@@ -28,9 +29,13 @@ pub(crate) mod roles;
 mod submit;
 pub(crate) mod swatches;
 mod terminal_background;
+mod terminal_colours;
+mod terminal_page;
 mod terminal_text;
 pub(crate) mod transparency;
 mod user_themes;
+
+pub(crate) use terminal_page::terminal_rows_view;
 
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::{SettingOption, module, settings_catalog};
@@ -110,7 +115,6 @@ impl MoreGroup {
                 "agentManagerZoomPercent",
                 "sessionChatZoomPercent",
                 "filesZoomPercent",
-                "terminalFontSize",
                 "linuxDisplayScale",
             ],
         }
@@ -151,7 +155,7 @@ const COLOURFULNESS_ROW_SIDE_BY_SIDE: f32 = 640.0;
 
 pub(crate) struct ThemeTab {
     pub(super) store: Entity<SettingsStore>,
-    /// Which Interface page this view draws.
+    /// Which Interface page this view draws, or Terminal for the rows it draws there.
     page: SettingsTabId,
     fields: FieldStates,
     /// Which appearance the Colourfulness preview shows while Appearance is System (the window's
@@ -160,8 +164,10 @@ pub(crate) struct ThemeTab {
     /// `splitAreas`: More colour options sets the sidebar and work area apart.
     split_areas: bool,
     more_open: [bool; 4],
+    /// Whether the last drawing of Size & Zoom had the areas sized apart (interface_scale.rs).
+    areas_were_separate: bool,
     /// Customize this look's groups that are open (customize.rs).
-    folds: [bool; 5],
+    folds: [bool; customize::FOLD_COUNT],
     /// Why the last picked glass video was refused, and for which appearance.
     pub(super) video_error: Option<(bool, String)>,
     pub(super) images: HashMap<String, Arc<RenderImage>>,
@@ -244,8 +250,6 @@ impl ThemeTab {
         let sidebar = values.f64("themeSidebarContrast");
         let split_areas = sidebar != values.f64("themeWorkAreaContrast")
             || colours::colourfulness_step_for_points(sidebar).is_none();
-        let separately =
-            ghostex_settings_catalog::interface_scale::scale_areas_separately(values.map());
         let mut page = Self {
             store,
             page,
@@ -253,6 +257,7 @@ impl ThemeTab {
             scheme_dark,
             split_areas,
             more_open: REMEMBERED_MORE_OPEN.with(Cell::get),
+            areas_were_separate: false,
             folds: Self::remembered_folds(),
             video_error: None,
             images: HashMap::new(),
@@ -272,10 +277,6 @@ impl ThemeTab {
             ai_card: ai_card::AiCard::default(),
             row_width: Rc::new(Cell::new(f32::INFINITY)),
         };
-        // More size options opens by itself while the areas are sized apart, so their sliders show.
-        if separately {
-            page.more_open[MoreGroup::Size.index()] = true;
-        }
         if page.page == SettingsTabId::Theme {
             page.load_theme_artist(cx);
             // A deep link to one of Customize this look's groups opens it (customize.rs).
@@ -285,7 +286,10 @@ impl ThemeTab {
             // From gxserver's copy: the applied line and Applied need it before the tab opens.
             page.load_community(false, cx);
         }
-        page.apply_preview_state(window, cx);
+        // The preview binary's `theme-*` states are the Interface pages'.
+        if page.page != SettingsTabId::Terminal {
+            page.apply_preview_state(window, cx);
+        }
         page
     }
 
@@ -304,7 +308,7 @@ impl ThemeTab {
             || state == "theme-colours"
         {
             self.more_open = [true; 4];
-            self.folds = [true; 5];
+            self.folds = [true; customize::FOLD_COUNT];
         }
         // The preview binary's `theme-role-picker` opens Your messages' Pick Color dialog.
         if state == "theme-role-picker" {
@@ -439,6 +443,9 @@ pub(super) struct ThemeCx {
     /// This pass draws the page's Power User Flags (the fold at its bottom) instead of its body
     /// (CDXC:Settings 2026-11-27 in search.rs).
     pub(super) flags_pass: bool,
+    /// The rows are Settings > Terminal's (terminal_page.rs), whose other rows have no icon tile and
+    /// keep the modified asterisk in the gutter.
+    pub(super) on_terminal_page: bool,
     /// The anchors the page body drew, so a section the fold repeats is titled "More … settings".
     shown_above_fold: Vec<String>,
     /// `hud.windowGlassBlockedBySystem`: the system's own transparency switch keeps the window opaque.
@@ -472,10 +479,14 @@ impl ThemeCx {
 
     /// `getSettingModificationProps(key)`.
     pub(super) fn spec(&self, key: &str, label: &str, description: &str) -> RowSpec {
-        RowSpec::new(label.to_string())
+        let spec = RowSpec::new(label.to_string())
             .description(description.to_string())
-            .keyed(&self.values, key)
-            .marker_after_label()
+            .keyed(&self.values, key);
+        if self.on_terminal_page {
+            spec
+        } else {
+            spec.marker_after_label()
+        }
     }
 }
 
@@ -640,17 +651,10 @@ impl ThemeTab {
         if t.visible(panels::SCROLLBARS_KEY) {
             rows.push(self.scrollbars_row(t, cx));
         }
-        // Only the search shows this row here: say where the page is without one.
-        let note = (t.searching
-            && !self
-                .store
-                .read(cx)
-                .power_user_flags_shown(SettingsTabId::WindowLayout))
-        .then(|| "To see this page without searching, pick Advanced in Settings > Experience, which turns on Power User Flags.".into());
         settings_section(
             &p,
             t.section_title("windowFrame", "Window frame"),
-            note,
+            None,
             None,
             rows,
         )
@@ -740,30 +744,7 @@ impl ThemeTab {
             },
             cx,
         );
-        let flip = auto.then(|| {
-            settings_icon_button(
-                p,
-                "theme-setup-flip",
-                if light { ICON_DARK } else { ICON_LIGHT },
-                14.0,
-                30.0,
-                ButtonVariant::Outline,
-                Some(
-                    if light {
-                        "Switch to the Dark setup"
-                    } else {
-                        "Switch to the Light setup"
-                    }
-                    .into(),
-                ),
-                false,
-                |page: &mut Self, _window, cx| {
-                    let store = page.store.clone();
-                    store.update(cx, |store, cx| store.flip_setup(cx));
-                },
-                cx,
-            )
-        });
+        let flip = auto.then(|| self.setup_flip_button(p, "theme-setup-flip", cx));
         let buttons = h_flex()
             .gap(px(8.0))
             .items_center()
@@ -771,6 +752,38 @@ impl ThemeTab {
             .children(flip)
             .into_any_element();
         (title.to_string(), Some(description.into()), Some(buttons))
+    }
+
+    /// The round sun or moon button that flips to the other setup (Auto only).
+    fn setup_flip_button(
+        &self,
+        p: &SettingsPalette,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let light = self.store.read(cx).setup_light();
+        settings_icon_button(
+            p,
+            id,
+            if light { ICON_DARK } else { ICON_LIGHT },
+            14.0,
+            30.0,
+            ButtonVariant::Outline,
+            Some(
+                if light {
+                    "Switch to the Dark setup"
+                } else {
+                    "Switch to the Light setup"
+                }
+                .into(),
+            ),
+            false,
+            |page: &mut Self, _window, cx| {
+                let store = page.store.clone();
+                store.update(cx, |store, cx| store.flip_setup(cx));
+            },
+            cx,
+        )
     }
 
     /// Dark mode colour or Light mode colour: the sixteen squares and the "+" Custom square. The
@@ -1101,7 +1114,11 @@ impl ThemeTab {
             self,
             &p,
             key,
-            t.spec(key, label, description).icon(icon),
+            if t.on_terminal_page {
+                t.spec(key, label, description)
+            } else {
+                t.spec(key, label, description).icon(icon)
+            },
             Some(reset_key::<Self>(key)),
             &options,
             &t.values.choice(key, &allowed),
@@ -1110,100 +1127,6 @@ impl ThemeTab {
             window,
             cx,
         ))
-    }
-
-    /// Terminal colours: Terminal theme, the two terminal palettes, then the terminal's background
-    /// (terminal_background.rs).
-    fn terminal_colours_section(
-        &mut self,
-        t: &ThemeCx,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<customize::GroupBody> {
-        let p = t.p;
-        let values = t.values.clone();
-        let visible_fn = t.visible.clone();
-        let visible = |key: &str| visible_fn(key);
-        let mut rows: Vec<AnyElement> = Vec::new();
-        rows.extend(self.appearance_override_row(t, "terminalColorScheme", window, cx));
-        let base = settings_catalog().options(module::SETTINGS, "GHOSTTY_THEME_SETTING_OPTIONS");
-        // `getGhosttyThemeSettingOptions`: a configured theme outside the bundled list stays listed.
-        let with_current = |current: &str| {
-            let mut options = base.clone();
-            if !current.is_empty() && !options.iter().any(|option| option.value == current) {
-                options.insert(
-                    0,
-                    SettingOption {
-                        label: current.to_string(),
-                        value: current.to_string(),
-                    },
-                );
-            }
-            options
-        };
-        // Only the setup on show's palette (CDXC:Theming 2026-12-03 in setups.rs).
-        let light = self.store.read(cx).setup_light();
-        if !light && visible("terminalGhosttyTheme") {
-            let current = values.string("terminalGhosttyTheme");
-            let options = with_current(&current);
-            let shown_value = if current.is_empty() {
-                GHOSTTY_THEME_UNMANAGED_VALUE.to_string()
-            } else {
-                current
-            };
-            rows.push(searchable_select_field(
-                self,
-                &p,
-                "terminalGhosttyTheme",
-                t.spec(
-                    "terminalGhosttyTheme",
-                    "Terminal palette",
-                    "Uses the dark theme set in Ghostex's terminal config, or Ghostex Kanagawa Dragon when none is set.",
-                ),
-                Some(reset_key::<Self>("terminalGhosttyTheme")),
-                &options,
-                &shown_value,
-                palette_dark_dropdown,
-                |page: &mut Self, next, _window, cx| {
-                    let value = if next == GHOSTTY_THEME_UNMANAGED_VALUE {
-                        String::new()
-                    } else {
-                        next
-                    };
-                    page.save("terminalGhosttyTheme", json!(value), cx);
-                },
-                window,
-                cx,
-            ));
-        }
-        if light && visible("terminalGhosttyLightTheme") {
-            let current = values.string("terminalGhosttyLightTheme");
-            let options: Vec<SettingOption> = with_current(&current)
-                .into_iter()
-                .filter(|option| option.value != GHOSTTY_THEME_UNMANAGED_VALUE)
-                .collect();
-            rows.push(searchable_select_field(
-                self,
-                &p,
-                "terminalGhosttyLightTheme",
-                t.spec(
-                    "terminalGhosttyLightTheme",
-                    "Terminal palette",
-                    "Uses the light theme set in Ghostex's terminal config, or GitHub Light when none is set.",
-                ),
-                Some(reset_key::<Self>("terminalGhosttyLightTheme")),
-                &options,
-                &current,
-                palette_light_dropdown,
-                |page: &mut Self, next, _window, cx| {
-                    page.save("terminalGhosttyLightTheme", json!(next), cx)
-                },
-                window,
-                cx,
-            ));
-        }
-        rows.extend(self.terminal_background_rows(t, window, cx));
-        customize::GroupBody::of(None, rows)
     }
 }
 
@@ -1245,13 +1168,8 @@ impl Render for ThemeTab {
                 .unwrap_or_default();
             let searching = store.is_searching();
             // CDXC:Settings 2026-11-27: while browsing, the page body draws the rows that are not
-            // Power User Flags and the fold's pass the flags (`flags_visible`); a page whose flags
-            // are hidden leaves them out of both and of the search (store.rs `hidden_keys`).
-            let hidden = store.hidden_power_user_flags();
+            // Power User Flags and the fold's pass the flags (`flags_visible`).
             let visible: Rc<dyn Fn(&str) -> bool> = Rc::new(move |key: &str| {
-                if hidden.contains(&key) {
-                    return false;
-                }
                 if searching {
                     // A hit on a light-mode twin row ("Dimming in light mode") shows the row the
                     // page draws for it (CDXC:Theming 2026-12-03 in setups.rs).
@@ -1278,6 +1196,7 @@ impl Render for ThemeTab {
                         == Some(true),
                     native_picker,
                     flags_pass: false,
+                    on_terminal_page: false,
                     shown_above_fold: Vec::new(),
                 },
                 matching,
@@ -1290,10 +1209,6 @@ impl Render for ThemeTab {
             SettingsTabId::TextFonts => {
                 let (fonts, text) = self.font_sections(&t, window, cx);
                 blocks.extend(fonts.map(|section| PageBlock::section("fonts", section)));
-                blocks.extend(
-                    self.terminal_text_section(&t, window, cx)
-                        .map(|section| PageBlock::section("terminalText", section)),
-                );
                 blocks.extend(text.map(|section| PageBlock::section("text", section)));
             }
             SettingsTabId::SizeZoom => {
@@ -1346,10 +1261,9 @@ impl Render for ThemeTab {
         // The Power User Flags of this page, in the fold at its bottom (CDXC:Settings 2026-11-27 in
         // search.rs). Only the sections that hold a flag are drawn again.
         if !t.searching {
-            let hidden = self.store.read(cx).hidden_power_user_flags();
             let flags = ThemeCx {
                 visible: Rc::new(move |key: &str| {
-                    !hidden.contains(&key) && ghostex_settings_catalog::is_power_user_flag(key)
+                    ghostex_settings_catalog::is_power_user_flag(key)
                 }),
                 flags_pass: true,
                 shown_above_fold: blocks
@@ -1362,10 +1276,6 @@ impl Render for ThemeTab {
             match tab {
                 SettingsTabId::TextFonts => {
                     let (_, text) = self.font_sections(&flags, window, cx);
-                    flag_blocks.extend(
-                        self.terminal_text_section(&flags, window, cx)
-                            .map(|section| PageBlock::section("terminalTextFlags", section)),
-                    );
                     flag_blocks.extend(text.map(|section| PageBlock::section("text", section)));
                 }
                 SettingsTabId::SizeZoom => {
@@ -1407,22 +1317,6 @@ impl Render for ThemeTab {
                             }),
                         );
                     }
-                    let terminal = self.terminal_background_rows(&flags, window, cx);
-                    flag_blocks.extend(
-                        super::super::fields::settings_section(
-                            &p,
-                            "Terminal background",
-                            None,
-                            None,
-                            terminal,
-                        )
-                        .map(|section| {
-                            PageBlock::section(
-                                "terminalBackgroundFlags",
-                                section.into_any_element(),
-                            )
-                        }),
-                    );
                 }
                 _ => {}
             }
@@ -1432,22 +1326,6 @@ impl Render for ThemeTab {
                 tab,
                 &mut blocks,
                 flag_blocks,
-                cx,
-            );
-        }
-        // The preview binary's `pick-color` state (and a host without a system colour panel) opens
-        // the terminal background's Pick Color dialog, once its row has drawn (terminal_background.rs).
-        if tab == SettingsTabId::Theme
-            && self.store.read(cx).request().open_color_picker.as_deref()
-                == Some("workspaceBackgroundColor")
-        {
-            self.store
-                .update(cx, |store, _| store.request_mut().open_color_picker = None);
-            super::super::fields::open_picker(
-                self,
-                "workspaceBackgroundColor",
-                "#121212",
-                window,
                 cx,
             );
         }
