@@ -271,16 +271,34 @@ impl NativeChatView {
             .flex_1()
             .min_w_0()
             .gap(px(3.0 * s))
+            // The fold arrow shares the title's row only, so the text under it keeps the full width.
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0 * s))
                     .min_w_0()
-                    .text_size(px(13.5 * s))
-                    .line_height(px(18.0 * s))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.foreground)
-                    .line_clamp(1)
-                    .text_ellipsis()
-                    .child(title),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(13.5 * s))
+                            .line_height(px(18.0 * s))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.foreground)
+                            .line_clamp(1)
+                            .text_ellipsis()
+                            .child(title),
+                    )
+                    .when(!asking, |row| {
+                        row.child(
+                            svg()
+                                .flex_shrink_0()
+                                .path("titlebar/chevron-up.svg")
+                                .size(px(14.0 * s))
+                                .text_color(p.foreground.opacity(0.5)),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -298,17 +316,7 @@ impl NativeChatView {
             .gap(px(12.0 * s))
             .min_w_0()
             .child(icon_tile)
-            .child(text_column)
-            .when(!asking, |row| {
-                row.child(
-                    svg()
-                        .flex_shrink_0()
-                        .path("titlebar/chevron-up.svg")
-                        .size(px(14.0 * s))
-                        .mt(px(2.0 * s))
-                        .text_color(p.foreground.opacity(0.5)),
-                )
-            });
+            .child(text_column);
         let content = if cx.reduce_motion() {
             content.into_any_element()
         } else {
