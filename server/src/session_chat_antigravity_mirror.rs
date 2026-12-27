@@ -771,9 +771,6 @@ fn error_row(error: &StepError) -> Value {
     })
 }
 
-/// The whole mirror for a raw log and the error steps it leaves out. Only complete lines are
-/// read: the CLI appends a step in one write, but a torn tail would otherwise be mirrored as a
-/// parse failure and never revisited.
 /// Context tokens used by an Antigravity `PLANNER_RESPONSE` step (same formula as
 /// `session_chat_antigravity_status.rs`), returning `(input_plus_cache, total_with_output)`.
 fn step_token_counts(record: &Map<String, Value>) -> Option<(u64, u64)> {
@@ -784,7 +781,8 @@ fn step_token_counts(record: &Map<String, Value>) -> Option<(u64, u64)> {
 }
 
 /// Turns a conversation's steps into the mirror's rows, going on where it stopped when the log
-/// gained steps.
+/// gained steps. Only complete lines are read: the CLI appends a step in one write, but a torn
+/// tail would otherwise be mirrored as a parse failure and never revisited.
 #[derive(Default)]
 struct MirrorRows {
     background_tasks: BackgroundTasks,
