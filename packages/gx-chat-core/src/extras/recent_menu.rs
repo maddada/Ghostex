@@ -283,7 +283,13 @@ fn fill(state: &ChatState, threads: &Threads, replies: bool, row: &mut Value) {
 /// The command that opens a row again and puts it off, without its length: `markUnread` with the id
 /// its open row is snoozed under. `None` for one that has reached its agent.
 fn later_of(state: &ChatState, row: &Value) -> Option<Value> {
-    let mut back = super::inbox_catch_up::reopens(row)?;
+    // A to-do can be marked unread after Done too, so it can also come back later.
+    let todo = row["markUnread"]["todoTag"].is_string();
+    let mut back = if todo {
+        row["markUnread"].clone()
+    } else {
+        super::inbox_catch_up::reopens(row)?
+    };
     if text(&back, "type") != "markInboxUnread" {
         return None;
     }
