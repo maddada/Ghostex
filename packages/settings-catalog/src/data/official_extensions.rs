@@ -629,6 +629,9 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("description", J::Str("Automations that belong to no project, in Automate's All Automations board. While this is off the board shows that it is coming soon.")),
         ("category", J::Str("experimental")),
         ("id", J::Str("allAutomations")),
+        // CDXC:Automations 2026-12-27 DECISION:
+        // User, on the page "A calmer first window", picked "Hide All Automations until it is ready". The coordinator's brief reads that as everywhere: sidebar, rail, menus, command search, Settings and Help. This line is the one switch: take it out and the page and its beta card are back, for everyone who had it pinned or turned on too. The menus and the rail ask gx-core `rail_item_ready`, which reads it. Each project's own Automate view is not part of it.
+        ("unreleased", J::Bool(true)),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("allAutomationsEnabled")),
         ("settingsKeyEnables", J::Bool(true)),

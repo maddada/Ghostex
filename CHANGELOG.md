@@ -4,6 +4,11 @@
 
 - **New on macOS? You start in Ghostex Flow.** Your chats, terminals and web pages sit side by side, and you swipe through them. If you used Ghostex before, your window stays as it is. Flow is no longer a beta.
 - **Classic is in the rail's three dots.** With Ghostex Flow on, Flow is at the top of the rail and Classic is behind the three dots there. You can pin, unpin and drag both like the other icons. New windows open in the one you picked last.
+- **A calmer window to start with.** Agents Hub now starts in the three dots on the left rail, and Open and Commit start in the three dots above a chat. Whatever you pinned or unpinned stays as you set it. To put one back, open its three dots, point at its row and press the pin.
+- **Ghostex AI is only in the sidebar.** It no longer has a second button on the left rail.
+- **No project shows only when it has something in it.** The section appears in the sidebar with its first session and goes with the last one.
+- **A new browser page opens your project's GitHub page.** Also from the New session menu, a project's New Browser Tab and in Ghostex Flow, where it was always Google. A project without a repository online still opens Google.
+- **All Automations is hidden until it is ready.** Each project's own Automate view stays as it is, and what you scheduled keeps running.
 - **One question instead of Chill, Regular and Advanced.** "How often do you use agents in the terminal?" Rarely, Sometimes or Daily. With Rarely or Sometimes your agents are chats, and everything about running them in a terminal is out of sight. With Daily it all shows. Terminals for your own commands stay for everyone. If you had no agent in a terminal, Ghostex picks Rarely and tells you at the bottom of the sidebar. Change it in Settings > General. Your other settings stay as they were.
 - **Old terminal chats become chats.** With Rarely or Sometimes, a chat with Claude Code, Codex and the like that still runs in a terminal moves to Ghostex's chat once it is idle. It keeps the whole conversation and what you had typed, and a line in the chat says so. Ghostex asks first when you change the answer.
 - **The terminal's settings are on one page.** Font, size and cursor are in front on Settings > Terminal. Colors, background, spacing, scrolling and the Commands pane are in one closed section, Customize the terminal.

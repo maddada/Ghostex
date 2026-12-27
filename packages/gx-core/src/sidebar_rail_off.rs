@@ -9,8 +9,8 @@ use ghostex_settings_catalog::built_in_extensions;
 use serde_json::{Map, Value};
 
 use crate::sidebar_rail::{
-    rail_extension_pin_id, rail_item, rail_link_pin_id, RAIL_CLASSIC_ITEM, RAIL_FLOW_ITEM,
-    RAIL_FOOT_ITEM, RAIL_ITEMS, RAIL_MENU_PANELS,
+    rail_extension_pin_id, rail_item, rail_item_ready, rail_link_pin_id, RAIL_CLASSIC_ITEM,
+    RAIL_FLOW_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RAIL_MENU_PANELS,
 };
 
 /// The settings key holding what was turned off from ⋯: each one's key, with whether turning it on
@@ -110,12 +110,14 @@ pub fn rail_is_off(settings: &Map<String, Value>, key: &str) -> bool {
         && rail_switch(key).is_none_or(|id| !switch_on(settings, id))
 }
 
-/// The keys of the menu's items and panels that have an x, in its order.
+/// The keys of the menu's items and panels that have an x and exist in this version, in its order.
 pub fn rail_entry_keys() -> impl Iterator<Item = String> {
     let items = RAIL_ITEMS.iter().map(|item| item.key.to_string());
     let panels = RAIL_MENU_PANELS.iter();
     let panels = panels.map(|(_, _, panel)| rail_panel_key(panel));
-    items.chain(panels).filter(|key| rail_can_turn_off(key))
+    items
+        .chain(panels)
+        .filter(|key| rail_can_turn_off(key) && rail_item_ready(key))
 }
 
 /// Everything `rail_is_off` names, in the menu's order, installed extensions last.

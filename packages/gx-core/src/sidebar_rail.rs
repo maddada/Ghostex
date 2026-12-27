@@ -94,8 +94,6 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item("search", "Search", "General"),
     // CDXC:Sessions 2026-11-27 DECISION: Search by Prompt left the rail with its window; the
     // Sessions search finds chats by what was said in them (gx-core quick_access/sessions.rs).
-    // Opens Ask Ghostex AI's chat (CDXC:Chief 2026-11-21 in server/src/chief/mod.rs); the key stays.
-    item("mainHub", "Ask Ghostex AI", "General"),
     item("agentsHub", "Agents Hub", "General"),
     item(RAIL_CLASSIC_ITEM, "Classic", "General"),
     item(RAIL_FLOW_ITEM, "Flow", "General"),
@@ -197,6 +195,21 @@ pub fn extension_place(owner: &str) -> Option<&'static ExtensionPlace> {
     EXTENSION_PLACES.iter().find(|place| place.owner == owner)
 }
 
+/// Whether rail item `key` exists in this version: `false` while its extension is `unreleased` or
+/// not made for this platform (packages/settings-catalog/src/data/official_extensions.rs). All
+/// Automations, for now (CDXC:Automations 2026-12-27 there). Its pins are kept, not drawn.
+pub fn rail_item_ready(key: &str) -> bool {
+    EXTENSION_PLACES
+        .iter()
+        .find(|place| place.key == key)
+        .is_none_or(|place| {
+            ghostex_settings_catalog::built_in_extensions::available_on(
+                place.owner,
+                ghostex_settings_catalog::Platform::current(),
+            )
+        })
+}
+
 /// Where rail item or panel `key` is now, for the line beside its Open button.
 pub fn rail_place_line(settings: &Map<String, Value>, key: &str) -> &'static str {
     let layout = rail_layout(settings);
@@ -218,9 +231,7 @@ pub fn rail_place_line(settings: &Map<String, Value>, key: &str) -> &'static str
 pub const RAIL_DEFAULT_PINS: &[&str] = &[
     RAIL_FLOW_ITEM,
     "search",
-    "mainHub",
     "gbots",
-    "agentsHub",
     "allAutomations",
     "remoteScreen",
     "hermes",
@@ -251,12 +262,16 @@ pub const RAIL_KEPT_SETTINGS_KEY: &str = "sidebarRailKept";
 
 /// What stays in view until the user chooses (`RAIL_KEPT_SETTINGS_KEY`). The same list is the
 /// setting's default in packages/settings-catalog/src/data/defaults.rs.
-pub const RAIL_DEFAULT_KEPT: &[&str] =
-    &[RAIL_FLOW_ITEM, "search", "mainHub", "agentsHub", "settings"];
+///
+/// CDXC:Sidebar 2026-12-27 DECISION:
+/// User: "also please remove ghostex ai from sidebar i feel it doesn't need to be pinned in the rail or even ever shown in the rail since in the sidebar anyways / and unpin agents hub in the rail, it should be under the 3 dots". So Ghostex AI is no rail item at all, pinned or in ⋯, for anyone (a saved `mainHub` pin is dropped as the pins are read), and Agents Hub is a row of ⋯ until it is pinned. Agents Hub moves only on a rail nobody has changed: saved pins stay, and so does a saved choice to keep it in view (`rail_layout`). Supersedes both among the icons that stay, in the 2026-12-22 decision above, and the 2026-11-21 decision that showed Main Hub's button while the sidebar had no row for it.
+pub const RAIL_DEFAULT_KEPT: &[&str] = &[RAIL_FLOW_ITEM, "search", "settings"];
 
-/// How many top icons stay in view until the user chooses, Classic and Flow not counted: most
-/// computers don't draw them.
-const RAIL_DEFAULT_KEPT_TOP: usize = 3;
+/// What stays in view on a rail whose pins the user changed before choosing what stays: the
+/// defaults of 2026-12-22 without Ghostex AI, and as many of the other top icons as they had (Classic and
+/// Flow not counted: most computers don't draw them).
+const RAIL_KEPT_BESIDE_SAVED_PINS: &[&str] = &[RAIL_FLOW_ITEM, "search", "agentsHub", "settings"];
+const RAIL_TOP_BESIDE_SAVED_PINS: usize = 2;
 
 /// The item with `key`.
 pub fn rail_item(key: &str) -> Option<RailItem> {
@@ -516,11 +531,22 @@ pub fn rail_layout(settings: &Map<String, Value>) -> RailLayout {
         .get(RAIL_PINS_SETTINGS_KEY)
         .and_then(Value::as_array)
     else {
-        return RailLayout {
-            top: RAIL_DEFAULT_PINS
+        let mut top: Vec<String> = RAIL_DEFAULT_PINS
+            .iter()
+            .map(|key| key.to_string())
+            .collect();
+        // Chosen to stay in view while it was still pinned by default (2026-12-27 above).
+        let kept = settings.get(RAIL_KEPT_SETTINGS_KEY);
+        let kept = kept.and_then(Value::as_array);
+        if kept.is_some_and(|kept| kept.iter().any(|key| key == "agentsHub")) {
+            let after_search = top
                 .iter()
-                .map(|key| key.to_string())
-                .collect(),
+                .position(|key| key == "search")
+                .map_or(0, |at| at + 1);
+            top.insert(after_search, "agentsHub".to_string());
+        }
+        return RailLayout {
+            top,
             bottom: Vec::new(),
         };
     };
@@ -592,10 +618,14 @@ pub fn rail_kept(settings: &Map<String, Value>, layout: &RailLayout) -> RailKept
                 .collect(),
         );
     }
-    let mut kept: Vec<String> = RAIL_DEFAULT_KEPT
-        .iter()
-        .map(|key| key.to_string())
-        .collect();
+    let list = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
+    let pins_saved = settings
+        .get(RAIL_PINS_SETTINGS_KEY)
+        .is_some_and(Value::is_array);
+    if !pins_saved {
+        return RailKept(list(RAIL_DEFAULT_KEPT));
+    }
+    let mut kept = list(RAIL_KEPT_BESIDE_SAVED_PINS);
     let of_top = |kept: &[String]| {
         layout
             .top
@@ -606,7 +636,7 @@ pub fn rail_kept(settings: &Map<String, Value>, layout: &RailLayout) -> RailKept
             .count()
     };
     for key in &layout.top {
-        if of_top(&kept) >= RAIL_DEFAULT_KEPT_TOP {
+        if of_top(&kept) >= RAIL_TOP_BESIDE_SAVED_PINS {
             break;
         }
         if !kept.contains(key) && !is_rail_separator_key(key) && !is_rail_foot_item(key) {
@@ -725,25 +755,25 @@ pub fn rail_pins_value<S: AsRef<str>>(pins: &[S]) -> Value {
 mod tests {
     use super::*;
 
-    const PINS: &[&str] = &["search", "notifications", "mainHub"];
+    const PINS: &[&str] = &["search", "notifications", "docs"];
 
     #[test]
     fn a_pin_dropped_on_a_later_pin_takes_its_place() {
         assert_eq!(
             rail_pins_dropped(PINS, "search", 2),
-            ["notifications", "search", "mainHub"]
+            ["notifications", "search", "docs"]
         );
         assert_eq!(
             rail_pins_dropped(PINS, "search", 1),
-            ["search", "notifications", "mainHub"]
+            ["search", "notifications", "docs"]
         );
     }
 
     #[test]
     fn a_pin_dropped_on_an_earlier_pin_takes_its_place() {
         assert_eq!(
-            rail_pins_dropped(PINS, "mainHub", 0),
-            ["mainHub", "search", "notifications"]
+            rail_pins_dropped(PINS, "docs", 0),
+            ["docs", "search", "notifications"]
         );
     }
 
@@ -751,7 +781,7 @@ mod tests {
     fn a_pin_dropped_after_the_last_one_ends_the_rail() {
         assert_eq!(
             rail_pins_dropped(PINS, "search", PINS.len()),
-            ["notifications", "mainHub", "search"]
+            ["notifications", "docs", "search"]
         );
     }
 
@@ -784,7 +814,7 @@ mod tests {
         assert_eq!(rail_extension_pin_key("mobile-pane"), "ext:mobile-pane");
         assert_eq!(
             rail_pins_with(PINS, "ext:mobile-pane", true),
-            ["search", "notifications", "mainHub", "ext:mobile-pane"]
+            ["search", "notifications", "docs", "ext:mobile-pane"]
         );
     }
 
@@ -792,11 +822,11 @@ mod tests {
     fn pinning_adds_at_the_end_and_unpinning_removes() {
         assert_eq!(
             rail_pins_with(PINS, "grok", true),
-            ["search", "notifications", "mainHub", "grok"]
+            ["search", "notifications", "docs", "grok"]
         );
         assert_eq!(
             rail_pins_with(PINS, "search", false),
-            ["notifications", "mainHub"]
+            ["notifications", "docs"]
         );
     }
 }

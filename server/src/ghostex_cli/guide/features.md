@@ -42,7 +42,7 @@ Project-scoped side panel beside your agent sessions. Each project remembers its
 
 Always-visible narrow icon column at the left edge for app-wide tools, hubs, bots, saved links, Docs, Usage, and Settings (even while the sidebar is hidden).
 
-- **Open / enable**: Always on. Default 7 icons (on macOS with Ghostex Flow on also **Flow**, first, with **Classic** in `⋯`): **Toggle sidebar**, **Search**, **Ask Ghostex AI**, **Agents Hub**, expand **arrow**, and at the foot the **account usage switch** and **Settings**. Click the arrow (**Show X more**) to reveal tucked icons (GBots, All Automations, Remote screen, Hermes bots, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web, Freefall, Storage, Media Gen, Docs, and Usage) plus `⋯` (Theme Floating Editor, Commands, Devices, Extensions, Dev servers, Resources, Storage installer, custom **Links**). Right-click icons to **Keep in rail**, **Tuck away**, or **Unpin**; drag them to reorder.
+- **Open / enable**: Always on. Default 5 icons (on macOS with Ghostex Flow on also **Flow**, first, with **Classic** in `⋯`): **Toggle sidebar**, **Search**, expand **arrow**, and at the foot the **account usage switch** and **Settings**. Click the arrow (**Show X more**) to reveal tucked icons (GBots, Remote screen, Hermes bots, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web, Freefall, Storage, Media Gen, Docs, and Usage) plus `⋯` (**Agents Hub**, Theme Floating Editor, Commands, Devices, Extensions, Dev servers, Resources, Storage installer, custom **Links**). Right-click icons to **Keep in rail**, **Tuck away**, or **Unpin**; drag them to reorder.
 - **Keep the tucked icons open**: The arrow becomes a pin once they are open: click it again to keep them open (also after a restart), and once more to fold them. Unpinned, they fold after a pick or 8 seconds after the pointer leaves the rail.
 - **Turn things off from `⋯`**: Point at a row and click its **x** (right of the pin), then click the red **x** again. The menu stays open for the next one. What has a switch in **Settings > Extensions** is turned off there too (GBots, Voice Call, Claude, Dev servers, installed extensions); what has none (Theme, Commands, Agents Hub, Docs) is only hidden from the rail and `⋯`. Nothing is deleted, except that a link of your own is removed. **Undo** shows for 5 seconds. **Extensions** at the end of `⋯` opens **Settings > Extensions > Panels & menus**, where everything turned off this way has a switch under **Turned off in the rail's three dots**. An icon on the rail must be unpinned first to show in `⋯`. With the keyboard: Delete, then Enter. Only the user can do this; there is no command for it.
 - **CLI & settings**: `sidebarRailKept`, `sidebarRailPins`, `sidebarRailOff` (per computer, not synced).
@@ -229,7 +229,7 @@ Always-on meta-agent (formerly Main Hub / Chief of Staff) pinned at the top of t
 
 Sidebar bucket for ad-hoc chats, terminals, and coordinators outside any repository.
 
-- **Open / enable**: Always in the sidebar. Change its default folder (blank = `~`) in **Settings > Projects > Global settings > No project chats start in** (`noProjectChatsFolder`).
+- **Open / enable**: In the sidebar while it holds a session. Start one with **No project** above a new chat's box. Change its default folder (blank = `~`) in **Settings > Projects > Global settings > No project chats start in** (`noProjectChatsFolder`).
 - **Key capabilities**: Runs with home secret-folder protections and no Git/worktrees. Move any chat into a real project with **More > Move to Project** (or the project pill above the chat box) keeping full history and offering **Undo** (old refs keep routing).
 - **CLI & settings**: `ghostex create-agent <agent> --no-project`, `ghostex create-session --no-project`, `ghostex move-session-to-project <sel> --to <project> [--if-idle]`. Setting: `noProjectChatsFolder`.
 - **Gotchas**: Moving a chat does not copy files on disk, stops a working agent unless `--if-idle`, and works only on the same computer (use Move a chat to another computer for cross-machine moves).
@@ -287,10 +287,9 @@ Scheduled (timer, once, interval, daily, weekly, cron with timezone) and event-t
 
 - **Open / enable**:
   - **Automate view** (per-project): on for new installs (switch: **Settings > Extensions > Views** or `ghostex features on Automate`, `automateViewTabHidden`).
-  - **All Automations** (project-less, on rail): **Preview, off by default** (**Settings > Extensions > Staff picks / Beta**, `allAutomationsEnabled`).
   - Phone: `Menu > More > Automations`.
 - **Key capabilities**: Event triggers fire on turn end, needs input, linked PR changes, or manual CI/script calls (`ghostex automation-fire`). Runs in local checkout, fresh worktree (with optional setup script), or an existing Thread, reporting to Ghostex AI, a coordinator, or a chosen chat. Agents schedule self-reminders (`ghostex reminder add`) that wake sleeping or closed sessions.
-- **CLI & settings**: `ghostex automations --help`, `ghostex automation-save|state|run-now|fire|set-enabled|archive-run|mark-run-read`, `ghostex reminder add|list|cancel`. Settings: `automateViewTabHidden`, `allAutomationsEnabled`.
+- **CLI & settings**: `ghostex automations --help`, `ghostex automation-save|state|run-now|fire|set-enabled|archive-run|mark-run-read`, `ghostex reminder add|list|cancel`. Settings: `automateViewTabHidden`.
 - **Gotchas**:
   - Phone can create/toggle/run basic scheduled automations, while cron, event triggers, model/effort, Report to, setup scripts, and existing-thread targets are configured on the computer.
   - An automation never triggers itself or overlaps an already-running instance.
@@ -597,7 +596,7 @@ Repo cloning, single- and multi-repo worktrees, branch switching, Issues Workflo
 Central hub for built-in feature toggles, third-party extensions, Usage meters, embedded AI web views, Open In, skills, Computer Use, Browser Use, developer tools, and Connectors.
 
 - **Open / enable**: **Settings > Extensions** (tabs: Staff picks, On, Built-in, Views, Panels & menus, Installed, Community, Beta) or `ghostex features [on|off <name>]`.
-  - **Key off-by-default built-ins**: **Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **GBots**, **Freefall**, **Beads**, **VS Code**, **Gx Air**, **Ghostex Apps**, **Floating Capture**, **Delayed Send**, **Close After Done**, **Session Tags**, **Session notes**, **Read aloud**, **Chat Status Line**, **Tool call lines**, **Catch Me Up**, **All Automations**, **Low memory & disk warnings**, **Default Apps**, **CLIProxyAPI**, **Claude**, **Codex Web**, **Hermes Web**, **Grok Bot Embed**, **Bots**.
+  - **Key off-by-default built-ins**: **Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **GBots**, **Freefall**, **Beads**, **VS Code**, **Gx Air**, **Ghostex Apps**, **Floating Capture**, **Delayed Send**, **Close After Done**, **Session Tags**, **Session notes**, **Read aloud**, **Chat Status Line**, **Tool call lines**, **Catch Me Up**, **Low memory & disk warnings**, **Default Apps**, **CLIProxyAPI**, **Claude**, **Codex Web**, **Hermes Web**, **Grok Bot Embed**, **Bots**.
   - **On by default**: **Open In**, **Voice agent**, **Grok Bot Integration**, **Debugging**, **Quick Compact**.
 - **Key capabilities**:
   - **Extensions & scoping**: Explicit install permissions, **Install from folder…**, per-project/Space visibility rules, and four extension types: Sidebar (e.g., Workbench), Chat (Prompt Enhancer, Follow-ups), View (Canvas, Tower, Mobile Emulators), and Terminal-pane (Lazygit, btop; local only). **Work items** extension gives ordinary sessions a Work panel.
