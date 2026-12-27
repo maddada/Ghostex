@@ -32,6 +32,7 @@ impl PageChangeHost for GpuiVisualPageModalWindow {
     }
 
     fn tell_page(&mut self, state: ChangeBoxState, cx: &mut Context<Self>) {
+        self.keys_back |= matches!(state, ChangeBoxState::Cancelled);
         if let Some(surface) = &self.surface {
             surface.update(cx, |surface, _| {
                 surface.execute_app_owned_script(&state.script())
