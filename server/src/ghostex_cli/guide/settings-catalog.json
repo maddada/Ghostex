@@ -11649,8 +11649,7 @@
       "sectionTitle": "Flow",
       "type": "boolean",
       "default": false,
-      "agentWritable": true,
-      "availability": "Only on macOS and Linux."
+      "agentWritable": true
     },
     {
       "key": "flowBackForwardButtons",
@@ -11663,8 +11662,7 @@
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
-      "agentWritable": true,
-      "availability": "Only on macOS and Linux."
+      "agentWritable": true
     },
     {
       "key": "flowSwipeKeys",
@@ -11742,8 +11740,7 @@
           "value": "cmd+ctrl+alt+shift"
         }
       ],
-      "agentWritable": true,
-      "availability": "Only on macOS and Linux."
+      "agentWritable": true
     },
     {
       "key": "flowSidewaysWheelKeys",
@@ -11821,8 +11818,7 @@
           "value": "cmd+ctrl+alt+shift"
         }
       ],
-      "agentWritable": true,
-      "availability": "Only on macOS and Linux."
+      "agentWritable": true
     },
     {
       "key": "accounts",
