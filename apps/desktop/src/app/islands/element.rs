@@ -20,7 +20,7 @@ use super::card::stand_in;
 use super::doorstep::{doorstep, undrawn_keyboard};
 use super::from_sidebar;
 use super::overview::floating;
-use super::picture::{Coming, Look};
+use super::picture::{Coming, Look, PICTURED};
 use super::pointer::{self, Held};
 use super::stage::IslandsStage;
 use crate::app::element::{
@@ -372,7 +372,8 @@ impl IslandsStage {
             .overflow_hidden()
             .child(at(place).child(view))
         });
-        let stand_in = self.face(id).filter(|_| scale != 1.0).and_then(|face| {
+        let small = self.face(id).filter(|_| PICTURED && scale != 1.0);
+        let stand_in = small.and_then(|face| {
             let drawn = self.pictures.borrow().has(id);
             let mut stands = stand_in(face, drawn, rect.w, window, cx)?;
             let place = Rect::new(slid, bar_height, rect.w, rect.h - bar_height);
@@ -421,6 +422,15 @@ impl IslandsStage {
                     let past = step.map_or(0.0, |step| (step.width - slid - 1.0).max(0.0));
                     let bar = bar.left(px(slid + past)).w(px(rect.w - past));
                     body.child(self.bar(bar, rect.w - past, tile, window, cx))
+                } else if !PICTURED {
+                    // The bar goes as the card comes, which has all it says.
+                    let out = smoothstep(0.0, 0.5, frame.overview);
+                    let place = at(Rect::new(slid, -1.0, rect.w, rect.h));
+                    let card = self.whole_card(tile, rect.h, cx);
+                    let card = card.map(|card| place.opacity(out).child(card));
+                    let bar = (out < 1.0).then(|| self.small_bar(bar, rect.w, tile, window));
+                    body.children(bar.map(|bar| bar.opacity(1.0 - out)))
+                        .children(card)
                 } else {
                     let w = content.w * scale;
                     let place = Rect::new(slid + (rect.w - w) * 0.5, -1.0, w, shrunk);

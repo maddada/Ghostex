@@ -640,6 +640,7 @@ impl GhostexGpuiApp {
             terminal: false,
             page: tab.map(|tab| PageFace::of(tab, self.island_page_surface(id).is_some())),
             dot: None,
+            doing: None,
             both: false,
             body: self
                 .islands

@@ -22,12 +22,14 @@
 //! {"pinch":{"x":900,"y":500,"by":-0.6,"ms":250}}   less than 0 zooms out
 //! {"wait":500}                        milliseconds
 //! "state"                             where everything is, and how many frames were drawn
+//! "times"                             when each frame since the last "times" was drawn, in ms
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
@@ -49,10 +51,15 @@ const STEP: f32 = 8.0;
 
 static LISTENING: AtomicBool = AtomicBool::new(false);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
+static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+static TIMES: Mutex<Vec<f64>> = Mutex::new(Vec::new());
 
 /// The strip was drawn.
 pub(super) fn count_frame() {
     FRAMES.fetch_add(1, Ordering::Relaxed);
+    if let (true, Ok(mut times)) = (LISTENING.load(Ordering::Relaxed), TIMES.lock()) {
+        times.push(START.elapsed().as_secs_f64() * 1000.0);
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -134,6 +141,7 @@ enum Command {
     AskDocs(String),
     Wait(u64),
     State,
+    Times,
 }
 
 struct Request {
@@ -469,6 +477,12 @@ async fn run(
             pause(*ms as f32, cx).await;
             Ok(did)
         }
+        Command::Times => Ok(json!(
+            TIMES
+                .lock()
+                .map(|mut times| std::mem::take(&mut *times))
+                .unwrap_or_default()
+        )),
         Command::State => app.update(cx, |app, cx| app.islands_state(cx)),
         gesture => {
             // By the clock, so a gesture lasts its time however busy the app is.

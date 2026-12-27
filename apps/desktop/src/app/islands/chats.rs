@@ -793,22 +793,23 @@ impl GhostexGpuiApp {
                 terminal: false,
                 page: None,
                 dot: None,
+                doing: None,
                 both: false,
                 body,
             };
         };
         // The order the sidebar's row draws them in (native_sidebar/rows.rs).
         let activity = row.activity.as_str();
-        let dot: Option<Hsla> = if row.awaiting_approval {
-            Some(rgb(APPROVAL_COLOR).into())
+        let state: Option<(Hsla, &str)> = if row.awaiting_approval {
+            Some((rgb(APPROVAL_COLOR).into(), "Waiting for approval"))
         } else if row.has_question() {
-            Some(rgb(QUESTION_COLOR).into())
+            Some((rgb(QUESTION_COLOR).into(), "Question"))
         } else if activity == "working" {
-            Some(rgb(WORKING_COLOR).into())
+            Some((rgb(WORKING_COLOR).into(), "Working"))
         } else if activity == "attention" {
-            Some(rgb(ATTENTION_COLOR).into())
+            Some((rgb(ATTENTION_COLOR).into(), "Done"))
         } else if row.background_work_detected_at.is_some() {
-            Some(background_work_color().into())
+            Some((background_work_color().into(), "Working"))
         } else {
             None
         };
@@ -823,7 +824,8 @@ impl GhostexGpuiApp {
             view_rows: Vec::new(),
             terminal: matches!(body, Some(Body::Terminal(_))),
             page: None,
-            dot,
+            dot: state.map(|(color, _)| color),
+            doing: state.map(|(_, doing)| doing),
             both: !row.is_draft
                 && self.session_chat_agent(key).is_some()
                 && (!row.non_cli_mode

@@ -45,6 +45,8 @@ pub(crate) struct Face {
     /// What the menu can do with a view, besides what it can with any island.
     pub(super) view_rows: Vec<ViewRow>,
     pub(super) dot: Option<Hsla>,
+    /// What the dot means, in a word.
+    pub(super) doing: Option<&'static str>,
     /// The session can be shown as its chat and as its terminal.
     pub(super) both: bool,
     pub(super) body: Option<Body>,
