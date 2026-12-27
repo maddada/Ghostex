@@ -155,9 +155,10 @@ impl GpuiVisualPageModalWindow {
         cx.notify();
     }
 
-    /// The ⋯ button: opens the menu under it, or closes it when it is open.
+    /// The ⋯ button: opens the menu under it, or closes what it opened: the menu, or the Custom…
+    /// snooze picker that took its place.
     pub(super) fn toggle_more_menu(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.more_menu.is_some() {
+        if self.more_menu.is_some() || self.snooze_popover.is_some() {
             self.dismiss_more_menu(cx);
             return;
         }
