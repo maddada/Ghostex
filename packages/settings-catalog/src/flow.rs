@@ -11,21 +11,10 @@ use serde_json::{Map, Value};
 use crate::built_in_extensions::{self, ISLANDS};
 use crate::{Platform, J};
 
-/// A local build with `GHOSTEX_FLOW_EVERYWHERE=1` set has Flow on every system, to test it where
-/// it isn't ready.
-const EVERYWHERE: bool = option_env!("GHOSTEX_FLOW_EVERYWHERE").is_some();
-
-// For local builds only: published apps are built by GitHub Actions, and this stops the build there.
-const _: () = assert!(!EVERYWHERE || option_env!("GITHUB_ACTIONS").is_none());
-
 /// The systems Flow is ready on, and the only list of them: everywhere else it doesn't exist, in
 /// Settings, on the rail and in gxserver (the `platforms` of its card in
 /// data/official_extensions.rs). The browser version never has it (`islands_available` in the app).
-pub const READY_ON: J = if EVERYWHERE {
-    J::Arr(&[J::Str("macos"), J::Str("linux"), J::Str("windows")])
-} else {
-    J::Arr(&[J::Str("macos"), J::Str("linux")])
-};
+pub const READY_ON: J = J::Arr(&[J::Str("macos"), J::Str("linux"), J::Str("windows")]);
 
 /// Flow's switch.
 pub const SWITCH_KEY: &str = "islandsEnabled";
