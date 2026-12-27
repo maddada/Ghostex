@@ -72,12 +72,21 @@ guard let behind = now.firstIndex(where: { $0.id == backdrop.windowNumber }) els
 }
 let margin: CGFloat = 24
 let region = area.insetBy(dx: -margin, dy: -margin)
+let screens = NSScreen.screens.map(\.frame.size)
 let covering = now[..<behind].filter {
-    $0.pid != pid && $0.owner != "Window Server" && $0.frame.intersects(area)
+    // The Dock always keeps an empty window over the whole screen.
+    let emptyDock = $0.owner == "Dock" && screens.contains($0.frame.size)
+    return $0.pid != pid && $0.owner != "Window Server" && !emptyDock
+        && $0.frame.intersects(region)
 }
 if !covering.isEmpty {
-    let names = Set(covering.map(\.owner)).sorted().joined(separator: ", ")
-    fail("No picture: \(names) is on top of the app. Wait until it is gone.")
+    let names = covering.map {
+        "\($0.owner) at x \(Int($0.frame.minX))-\(Int($0.frame.maxX)), "
+            + "y \(Int($0.frame.minY))-\(Int($0.frame.maxY))"
+    }
+    fail(
+        "No picture, this is on top of the app: \(names.joined(separator: "; ")). "
+            + "Move or resize the app's window next to it, or wait until it is gone.")
 }
 guard now[..<behind].contains(where: { $0.id == back.id }) else {
     fail("No picture: the dark window is not behind the app.")
