@@ -147,6 +147,16 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut phase = gesture_phase(event.touch_phase);
+        match phase {
+            Phase::Began => self.fingers_left = false,
+            Phase::Ended => self.fingers_left = true,
+            // Windows gives its coasting no name of its own: it is what follows the end. On Linux
+            // that can be a trackpoint, which never says when it begins.
+            Phase::Changed if cfg!(target_os = "windows") && self.fingers_left => {
+                phase = Phase::Momentum;
+            }
+            _ => {}
+        }
         let (dx, dy, notch) = match event.delta {
             ScrollDelta::Pixels(delta) => {
                 (delta.x.as_f32() * FINGERS, delta.y.as_f32() * FINGERS, 0.0)
