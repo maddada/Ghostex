@@ -1186,7 +1186,7 @@
  "Ghostex opens Hex by itself when you dictate.": "Dikte ettiğinizde Ghostex, Hex'i kendiliğinden açar.",
  "Ghostex opens a new issue on GitHub with this theme’s colours filled in. Once it is accepted, everyone sees it under Community themes.": "Ghostex, GitHub'da bu temanın renkleri doldurulmuş yeni bir issue açar. Kabul edildiğinde herkes onu Topluluk temaları altında görür.",
  "Ghostex options": "Ghostex seçenekleri",
- "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow at the top of the rail.": "Flow'da bir web sayfası açıkken Ghostex iki kez beklenmedik şekilde kapandı. Geri dönmek için rayın üstündeki Flow seçeneğine tıklayın.",
+ "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow on the rail.": "Flow'da bir web sayfası açıkken Ghostex iki kez beklenmedik şekilde kapandı. Geri dönmek için raydaki Flow seçeneğine tıklayın.",
  "Ghostex restarts and opens your pages again.": "Ghostex yeniden başlar ve sayfalarınızı tekrar açar.",
  "Ghostex status updates": "Ghostex durum güncellemeleri",
  "Ghostex uses": "Ghostex'in kullandığı",

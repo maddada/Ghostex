@@ -1185,7 +1185,7 @@
  "Ghostex opens Hex by itself when you dictate.": "音声入力をすると、Ghostex が自動で Hex を開きます。",
  "Ghostex opens a new issue on GitHub with this theme’s colours filled in. Once it is accepted, everyone sees it under Community themes.": "Ghostex が、このテーマの色を入力した新しいイシューを GitHub で開きます。承認されると、「コミュニティテーマ」で全員に表示されます。",
  "Ghostex options": "Ghostex のオプション",
- "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow at the top of the rail.": "Flow で Web ページを開いているときに、Ghostex が2回予期せず終了しました。Flow に戻るには、レールの一番上の「Flow」をクリックしてください。",
+ "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow on the rail.": "Flow で Web ページを開いているときに、Ghostex が2回予期せず終了しました。Flow に戻るには、レールの「Flow」をクリックしてください。",
  "Ghostex restarts and opens your pages again.": "Ghostex が再起動し、ページを開き直します。",
  "Ghostex status updates": "Ghostex のステータス更新",
  "Ghostex uses": "Ghostex で使う構成",
