@@ -44,14 +44,11 @@ impl AchievementsPage {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let png = ask(json!({ "picture": true }))
-                .await
-                .ok()
-                .and_then(|answer| {
-                    base64::engine::general_purpose::STANDARD
-                        .decode(answer["picture"].as_str()?)
-                        .ok()
-                });
+            let png = ask(json!({ "picture": true })).await.and_then(|answer| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(answer["picture"].as_str()?)
+                    .ok()
+            });
             let _ = this.update(cx, |page, cx| {
                 page.prize.asked = png.is_some();
                 page.prize.picture =

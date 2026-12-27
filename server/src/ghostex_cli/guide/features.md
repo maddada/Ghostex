@@ -70,7 +70,7 @@ Six steps that show how Ghostex works best: start a coordinator, ask it for a Li
 
 ### Achievements (badges)
 
-Twenty badges for using Ghostex well, from the first coordinator to a phone and a second opinion on the work. The nine Getting started steps are among them. With all twenty come a picture to share, **Post on X**, and twelve extras for fun.
+Twenty badges for using Ghostex well, from the first coordinator to a phone and a second opinion on the work. The Getting started steps are the first ones (a cloud machine is not needed for the twenty). With all twenty come a picture to share, **Post on X**, and twelve extras for fun.
 
 - **Open / enable**: Always there. **Achievements** in the rail's `⋯` menu under General (pin it from there), Cmd+K, or `ghostex open-page achievements`. On the phone: **More > Achievements** in the `☰` menu.
 - **Key capabilities**: A click on a badge says how to earn it, how far you are, and for some takes you there. A new badge shows for a few seconds at the bottom of the sidebar, one at a time and minutes apart. While the offer is on, the page also has a free short call with the maker of Ghostex for the full set.
