@@ -90,13 +90,9 @@ pub(super) async fn send_pi_channel_message(
         }
     };
     let (project_id, session_id) = (target.project_id.as_str(), target.session_id.as_str());
-    crate::telemetry::prompt_sent(
-        &target.session,
-        match source {
-            SessionChatMessageSource::Composer => "chat",
-            _ => "queue",
-        },
-    );
+    if let Some(prompt_source) = super::send::prompt_source_for_message_source(source) {
+        crate::telemetry::prompt_sent(&target.session, prompt_source);
+    }
     // A command the extension ran (`/model`, `/compact`, `/name`) is not the draft's first prompt;
     // what it changed is read back, as after the same command typed on the screen path.
     if ran_command {
