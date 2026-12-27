@@ -11,10 +11,10 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, full_value_tooltip, icon, is_long_value, settings_button_sized,
-    settings_dialog_surface, settings_icon, settings_icon_button, short_version, tooltip_text,
+    settings_dialog_surface, settings_icon, settings_icon_button, settings_section_heading,
+    short_version, tooltip_text,
 };
 use super::RemoteTab;
-use super::easy_connect::path_card;
 use super::model::*;
 use super::ssh_form::{
     DraftField, SshFormInputs, apply_field, put_back_clipped, save_check, words,
@@ -693,26 +693,20 @@ pub(super) fn machines_section(
     } else {
         format!("{connected} of {saved} connected")
     };
-    let head = super::reach::section_head(
-        t,
-        "remote-machines-head",
-        ICON_DEVICE_DESKTOP,
-        "Computers this machine connects to",
-        line,
-    );
-    let body = v_flex()
+    // The cards are the user's pick (CDXC:RemotePairing 2026-09-03 above); no frame around them.
+    v_flex()
+        .id("remote-machines")
         .w_full()
         .min_w_0()
-        .gap(px(8.0))
-        .children(rows)
-        .into_any_element();
-    path_card(
-        t,
-        "remote-machines-card",
-        head,
-        div().into_any_element(),
-        Some(body),
-    )
+        .gap(px(12.0))
+        .child(settings_section_heading(
+            &t.p,
+            "Computers this machine connects to",
+            Some(line.into()),
+            None,
+        ))
+        .child(v_flex().w_full().min_w_0().gap(px(8.0)).children(rows))
+        .into_any_element()
 }
 
 /// The 32px tile a machine tile's icon sits in.

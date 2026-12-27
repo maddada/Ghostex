@@ -114,7 +114,7 @@ impl GhostexGpuiApp {
                             self.render_native_sidebar_chief_placeholder(group, appearance, cx),
                         )
                     })
-                    // CDXC:Projects 2026-12-05 DECISION: User, of the quiet "New Chat" row that ended No project's Chats: "remove this please from the sidebar". No project draws no start row of its own, not even while it has no chats; its header's New Chat button and menu, the sidebar menu's New Chat and the New session button start one. Supersedes the 2026-11-26 and 2026-11-27 decisions that added the row (Q5260 C, Q5263 A, Q5283 A).
+                    // CDXC:Projects 2026-12-05 DECISION: User, of the quiet "New Chat" row that ended No project's Chats: "remove this please from the sidebar". No project draws no start row of its own, and the whole section is left out while it has no chats (2026-12-27, gx-core `is_empty_no_project`); its header's New Chat button and menu, the sidebar menu's New Chat and the New session button start one. Supersedes the 2026-11-26 and 2026-11-27 decisions that added the row (Q5260 C, Q5263 A, Q5283 A).
                     .when(
                         !group.is_home
                             && !group.is_no_project

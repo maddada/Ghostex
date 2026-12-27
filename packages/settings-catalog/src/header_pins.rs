@@ -12,11 +12,14 @@ pub const HEADER_PINS_KEY: &str = "workareaHeaderPins";
 const RETIRED_SESSION_DETAILS_HIDDEN_KEY: &str = "sessionDetailsPanelHidden";
 
 /// The controls that can be pinned, in the order they stand there, and whether they are at first.
+///
+/// CDXC:Titlebar 2026-12-27 DECISION:
+/// User: "also let's please unpin the open and commit buttons so they're in the 3 dots". Only the default: a saved pin, on or off, stays. Supersedes their place in the header in the 2026-11-19 decision in apps/desktop/src/app/render/workarea_header/header_pins.rs, in Classic and in a pane's bar in Ghostex Flow.
 pub const HEADER_PINS: [(&str, bool); 10] = [
     ("voice", false),
     ("start", true),
-    ("open", true),
-    ("commit", true),
+    ("open", false),
+    ("commit", false),
     ("sessionDetails", true),
     ("share", false),
     ("popout", false),

@@ -116,7 +116,13 @@ impl GhostexGpuiApp {
                 .expect("context menu supplied before opening")
                 .content_width(window)
         } else {
-            titlebar_popup_menu_width(kind)
+            match kind {
+                GpuiTitlebarPopupKind::HeaderMore => self.header_more_popup_width(window),
+                GpuiTitlebarPopupKind::OpenTargets => {
+                    self.titlebar_open_targets_popup_width(window)
+                }
+                _ => titlebar_popup_menu_width(kind),
+            }
         };
         let popup_bounds = titlebar_popup_window_bounds_for_trigger_bounds(
             kind,

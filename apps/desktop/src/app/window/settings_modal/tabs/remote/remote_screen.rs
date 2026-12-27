@@ -1,6 +1,7 @@
-//! Remote screen, the row at the bottom of Settings > Devices: its switch, then (only while it is
-//! on) whether this computer can capture its screen, file transfers, agent access and the devices
-//! that are always allowed, and always what goes to a computer viewed from this one (its keys, the clipboard, scrolling). Also the Open screen row in a connected computer's dialog.
+//! Settings > Devices > Remote screen: its switch; under "When this screen is shared" (only while
+//! it is on) whether this computer can capture its screen, file transfers, agent access and the
+//! devices that are always allowed; under "When you control another computer" its keys, the
+//! clipboard and scrolling. Also the Open screen row in a connected computer's dialog.
 //!
 //! CDXC:RemoteScreen 2026-12-06 DECISION:
 //! The user picked a section inside Settings > Devices for Remote screen's controls (Q664, option A
@@ -14,17 +15,21 @@
 //! packages/settings-catalog/src/pages/remote.rs (`remote_screen`).
 
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::{RowCardTone, row_card, settings_icon};
+use super::super::super::catalog::SettingOption;
+use super::super::super::fields::{
+    RowCardTone, RowSpec, editor_row, reset_key, row_card, segmented_field, settings_icon,
+    toggle_field_with, with_row_card,
+};
+use super::super::super::search::{SectionSearch, should_show_setting};
 use super::super::mac_permissions::{mac_permissions_listed, open_mac_permission};
 use super::RemoteTab;
-use super::paired_devices::remote_row;
 use super::style::*;
 use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 use ghostex_gx_protocol::remote_screen::RemoteScreenStatus;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
+    div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -45,37 +50,16 @@ const REVERSE_MOUSE: &str = "remoteScreenReverseMouseScroll";
 const REVERSE_TRACKPAD: &str = "remoteScreenReverseTrackpadScroll";
 
 /// What opening a window-linked to-do notification shows on the phone (`remoteScreenNotificationTarget`).
-const NOTIFICATION_TARGETS: [(&str, &str, &str); 2] = [
-    (
-        "windowOnly",
-        "That window",
-        "Your phone shows only the window the to-do is about.",
-    ),
-    (
-        "fullDisplayZoom",
-        "Whole screen",
-        "Your phone shows the whole screen, zoomed to the window the to-do is about.",
-    ),
+const NOTIFICATION_TARGETS: [(&str, &str); 2] = [
+    ("That window", "windowOnly"),
+    ("Whole screen", "fullDisplayZoom"),
 ];
 
-/// The Picture while things move choices: the setting's value, the segment's label and what the
-/// row says it does (server/src/remote_screen/gate.rs `Quality`).
-const QUALITIES: [(&str, &str, &str); 3] = [
-    (
-        "sharp",
-        "Sharp",
-        "Text stays readable while you scroll: the picture changes up to 15 times a second while things move.",
-    ),
-    (
-        "balanced",
-        "Balanced",
-        "The picture changes up to 60 times a second while things move on a fast connection, and up to 30 on a slower one so text mostly stays readable.",
-    ),
-    (
-        "smooth",
-        "Smooth",
-        "The picture changes up to 60 times a second while things move. Text can turn blocky on a slow connection.",
-    ),
+/// The Picture while things move choices (server/src/remote_screen/gate.rs `Quality`).
+const QUALITIES: [(&str, &str); 3] = [
+    ("Sharp", "sharp"),
+    ("Balanced", "balanced"),
+    ("Smooth", "smooth"),
 ];
 
 /// What the page keeps about Remote screen on this computer.
@@ -106,23 +90,30 @@ impl RemoteTab {
             .unwrap_or(matches!(key, FILE_TRANSFER | SOUND | SHARE_CLIPBOARD))
     }
 
-    /// The Picture while things move choice, as an index into [`QUALITIES`] (Balanced when unset).
-    fn remote_screen_quality(&self, cx: &gpui::App) -> usize {
-        let store = self.store.read(cx);
-        let value = store.value(QUALITY);
-        let value = value.as_str().unwrap_or("balanced");
-        QUALITIES
-            .iter()
-            .position(|(key, _, _)| *key == value)
-            .unwrap_or(1)
+    /// A choice's saved value, or `unset` while it holds none this version knows.
+    fn remote_screen_choice(
+        &self,
+        key: &str,
+        choices: &[(&str, &str)],
+        unset: &str,
+        cx: &gpui::App,
+    ) -> String {
+        let value = self.store.read(cx).value(key);
+        value
+            .as_str()
+            .filter(|value| choices.iter().any(|(_, known)| known == value))
+            .unwrap_or(unset)
+            .to_string()
     }
 
-    fn set_remote_screen_quality(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some((value, _, _)) = QUALITIES.get(index) else {
-            return;
-        };
+    fn set_remote_screen_choice(
+        &mut self,
+        key: &'static str,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
         let mut patch = serde_json::Map::new();
-        patch.insert(QUALITY.to_string(), json!(value));
+        patch.insert(key.to_string(), json!(value));
         self.store.update(cx, |store, cx| {
             store.apply_patch(patch, "settings:control", cx)
         });
@@ -131,29 +122,6 @@ impl RemoteTab {
     fn set_remote_screen_switch(&mut self, key: &'static str, on: bool, cx: &mut Context<Self>) {
         let mut patch = serde_json::Map::new();
         patch.insert(key.to_string(), json!(on));
-        self.store.update(cx, |store, cx| {
-            store.apply_patch(patch, "settings:control", cx)
-        });
-    }
-
-    /// Opened from a notification choice, as an index into [`NOTIFICATION_TARGETS`] (`windowOnly`
-    /// when unset).
-    fn remote_screen_notification_target(&self, cx: &gpui::App) -> usize {
-        let store = self.store.read(cx);
-        let value = store.value(NOTIFICATION_TARGET);
-        let value = value.as_str().unwrap_or("windowOnly");
-        NOTIFICATION_TARGETS
-            .iter()
-            .position(|(key, _, _)| *key == value)
-            .unwrap_or(0)
-    }
-
-    fn set_remote_screen_notification_target(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some((value, _, _)) = NOTIFICATION_TARGETS.get(index) else {
-            return;
-        };
-        let mut patch = serde_json::Map::new();
-        patch.insert(NOTIFICATION_TARGET.to_string(), json!(value));
         self.store.update(cx, |store, cx| {
             store.apply_patch(patch, "settings:control", cx)
         });
@@ -252,339 +220,295 @@ impl RemoteTab {
     }
 }
 
-/// The row's line under its title: Off, On, or who sees the screen now.
-pub(super) fn remote_screen_summary(tab: &RemoteTab, cx: &gpui::App) -> String {
-    if !tab.remote_screen_switch(ENABLED, cx) {
-        return "Off. Lets your other computers and phone view and control this screen."
-            .to_string();
+/// Who sees or uses the screen right now, under its switch; `None` while nobody does.
+fn in_use_line(tab: &RemoteTab) -> Option<String> {
+    let status = tab.remote_screen.status.as_ref()?;
+    if status.running {
+        let primary = status
+            .viewer_name
+            .clone()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "another device".to_string());
+        let others = (status.viewer_count as usize).saturating_sub(1);
+        return Some(match others {
+            0 => format!("Shared with {primary}"),
+            1 => format!("Shared with {primary} and 1 other"),
+            n => format!("Shared with {primary} and {n} others"),
+        });
     }
-    match tab.remote_screen.status.as_ref() {
-        Some(status) if status.running => {
-            let primary = status
-                .viewer_name
-                .clone()
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| "another device".to_string());
-            let others = (status.viewer_count as usize).saturating_sub(1);
-            match others {
-                0 => format!("On · Shared with {primary}"),
-                1 => format!("On · Shared with {primary} and 1 other"),
-                n => format!("On · Shared with {primary} and {n} others"),
-            }
-        }
-        Some(status) if status.agent_active => "On · An agent is using it".to_string(),
-        _ => "On · Each new device asks first".to_string(),
-    }
+    status
+        .agent_active
+        .then(|| "An agent is using it".to_string())
 }
 
-/// The rows behind the Remote screen row, under hairlines.
-pub(super) fn remote_screen_rows(
+/// The page's groups: the switch, then what counts when this screen is shared (only while it is
+/// on), then what counts when this computer controls another one.
+///
+/// CDXC:Settings 2026-12-27 DECISION: the user asked for this page to look "nicer like rest of settings"; the main switch comes first, and what only matters when this screen is shared sits apart from what matters when you control another computer.
+pub(super) fn remote_screen_sections(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
+    search: &SectionSearch,
     cx: &mut Context<RemoteTab>,
 ) -> Vec<AnyElement> {
     let enabled = tab.remote_screen_switch(ENABLED, cx);
-    let mut rows = vec![switch_row(
-        t,
-        "remote-screen-enabled",
-        "Allow remote screen",
-        "Starts the screen helper only while a connected device is watching. Each new device asks you first.",
-        enabled,
-        ENABLED,
-        cx,
-    )];
+    // Always there, also when a search finds a row that hides while this is off.
+    let mut main = RowSpec::new("Allow remote screen").description(
+        "Your other computers and phone can view and control this screen. Each new device asks first.",
+    );
+    if let Some(line) = in_use_line(tab).filter(|_| enabled) {
+        main = main.hint(on_screen(line));
+    }
+    let mut main_rows = vec![switch_row(tab, t, ENABLED, main, cx)];
     // The rows under the switch hide while it is off (AGENTS.md, dependent Settings rows).
-    if !enabled {
-        rows.extend(super::remote_screen_mic::installed_microphone_row(
+    let shared_rows = if enabled {
+        shared_rows(tab, t, search, cx)
+    } else {
+        main_rows.extend(super::remote_screen_mic::installed_microphone_row(
             tab, t, cx,
         ));
-        rows.extend(viewing_rows(tab, t, cx));
-        return rows;
+        Vec::new()
+    };
+    let viewing_rows = viewing_rows(tab, t, search, cx);
+    [
+        devices_section(t, "", None, None, main_rows),
+        devices_section(t, "When this screen is shared", None, None, shared_rows),
+        devices_section(
+            t,
+            "When you control another computer",
+            None,
+            None,
+            viewing_rows,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The rows that count while this screen is shared.
+fn shared_rows(
+    tab: &mut RemoteTab,
+    t: &RemoteTokens,
+    search: &SectionSearch,
+    cx: &mut Context<RemoteTab>,
+) -> Vec<AnyElement> {
+    let shown = |key: &str| should_show_setting(search, key, None);
+    let mut rows = Vec::new();
+    if shown("remoteScreenCapture") {
+        let reset_card = tab.remote_screen.reset_error.clone().map(|error| {
+            row_card(
+                "remote-screen-reset-error",
+                RowCardTone::Error,
+                "Couldn't reset the permission",
+            )
+            .body("Ghostex couldn't reset the screen sharing permission. Try again.")
+            .detail(Some(error))
+            .render(&t.p)
+        });
+        let guide_card = tab.remote_screen.guide_error.clone().map(|error| {
+            row_card(
+                "remote-screen-guide-error",
+                RowCardTone::Error,
+                "Couldn't open the guide",
+            )
+            .body("Try Set up permissions again.")
+            .detail(Some(error))
+            .render(&t.p)
+        });
+        rows.push(with_row_card(
+            capture_row(tab, t, cx),
+            guide_card.or(reset_card),
+        ));
     }
-    let reset_card = tab.remote_screen.reset_error.clone().map(|error| {
-        row_card(
-            "remote-screen-reset-error",
-            RowCardTone::Error,
-            "Couldn't reset the permission",
-        )
-        .body("Ghostex couldn't reset the screen sharing permission. Try again.")
-        .detail(Some(error))
-        .render(&t.p)
-    });
-    let guide_card = tab.remote_screen.guide_error.clone().map(|error| {
-        row_card(
-            "remote-screen-guide-error",
-            RowCardTone::Error,
-            "Couldn't open the guide",
-        )
-        .body("Try Set up permissions again.")
-        .detail(Some(error))
-        .render(&t.p)
-    });
-    rows.push(remote_row_with_card(
-        capture_row(tab, t, cx),
-        guide_card.or(reset_card),
-    ));
-    rows.push(quality_row(tab, t, cx));
-    rows.push(switch_row(
-        t,
-        "remote-screen-sound",
-        "Sound",
-        "Let viewers hear this computer. Nothing is captured until one turns sound on.",
-        tab.remote_screen_switch(SOUND, cx),
-        SOUND,
-        cx,
-    ));
-    rows.extend(super::remote_screen_mic::remote_screen_mic_rows(tab, t, cx));
-    rows.push(switch_row(
-        t,
-        "remote-screen-clipboard",
-        "Clipboard on phones",
-        "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your computers have Share the clipboard.",
-        tab.remote_screen_switch(CLIPBOARD, cx),
-        CLIPBOARD,
-        cx,
-    ));
-    rows.push(switch_row(
-        t,
-        "remote-screen-file-transfer",
-        "File transfers",
-        "Allow viewers to send and download files while connected.",
-        tab.remote_screen_switch(FILE_TRANSFER, cx),
-        FILE_TRANSFER,
-        cx,
-    ));
-    rows.push(switch_row(
-        t,
-        "remote-screen-agent-access",
-        "Allow agents to use this screen",
-        "Off by default. Lets agents take screenshots and click when you ask.",
-        tab.remote_screen_switch(AGENT_ACCESS, cx),
-        AGENT_ACCESS,
-        cx,
-    ));
+    if shown(QUALITY) {
+        rows.push(choice_row(
+            tab,
+            t,
+            QUALITY,
+            RowSpec::new("Picture while things move").description(
+                "How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second. Balanced goes up to 60 on a fast connection and 30 on a slower one. Smooth always goes up to 60, but text can turn blocky on a slow connection.",
+            ),
+            &QUALITIES,
+            "balanced",
+            cx,
+        ));
+    }
+    if shown(SOUND) {
+        rows.push(switch_row(
+            tab,
+            t,
+            SOUND,
+            RowSpec::new("Sound").description(
+                "Viewers can hear this computer. Nothing is captured until one turns sound on.",
+            ),
+            cx,
+        ));
+    }
+    if shown(super::remote_screen_mic::MIC_SETTING) || shown("remoteScreenMicDriver") {
+        rows.extend(super::remote_screen_mic::remote_screen_mic_rows(tab, t, cx));
+    }
+    if shown(CLIPBOARD) {
+        rows.push(switch_row(
+            tab,
+            t,
+            CLIPBOARD,
+            RowSpec::new("Clipboard on phones").description(
+                "Phones can copy and paste with this computer. The phone shows the text and asks each time.",
+            ),
+            cx,
+        ));
+    }
+    if shown(FILE_TRANSFER) {
+        rows.push(switch_row(
+            tab,
+            t,
+            FILE_TRANSFER,
+            RowSpec::new("File transfers")
+                .description("Viewers can send and download files while connected."),
+            cx,
+        ));
+    }
+    if shown(AGENT_ACCESS) {
+        rows.push(switch_row(
+            tab,
+            t,
+            AGENT_ACCESS,
+            RowSpec::new("Allow agents to use this screen")
+                .description("Agents can take screenshots and click when you ask."),
+            cx,
+        ));
+    }
     // One window can be shown alone only on a Mac (server/src/remote_screen/windows.rs).
-    if tab
+    let mac = tab
         .remote_screen
         .status
         .as_ref()
-        .is_some_and(|status| status.platform == "macos")
-    {
-        rows.push(notification_target_row(tab, t, cx));
+        .is_some_and(|status| status.platform == "macos");
+    if mac && shown(NOTIFICATION_TARGET) {
+        rows.push(choice_row(
+            tab,
+            t,
+            NOTIFICATION_TARGET,
+            RowSpec::new("Opened from a notification").description(
+                "What your phone shows when you tap a to-do about one window: only that window, or the whole screen zoomed to it.",
+            ),
+            &NOTIFICATION_TARGETS,
+            "windowOnly",
+            cx,
+        ));
     }
-    rows.push(switch_row(
-        t,
-        "remote-screen-lock-on-end",
-        "Lock this computer when sharing ends",
-        "Locks the screen when the last viewer leaves.",
-        tab.remote_screen_switch(LOCK_ON_END, cx),
-        LOCK_ON_END,
-        cx,
-    ));
-    let remove_card = tab.remote_screen.error.clone().map(|error| {
-        row_card(
-            "remote-screen-remove-error",
-            RowCardTone::Error,
-            "Couldn't remove the device",
-        )
-        .body("Ghostex couldn't remove it from the always allowed devices. Try again.")
-        .detail(Some(error))
-        .render(&t.p)
-    });
-    rows.push(remote_row_with_card(
-        approved_devices_row(tab, t, cx),
-        remove_card,
-    ));
-    rows.extend(viewing_rows(tab, t, cx));
+    if shown(LOCK_ON_END) {
+        rows.push(switch_row(
+            tab,
+            t,
+            LOCK_ON_END,
+            RowSpec::new("Lock this computer when sharing ends")
+                .description("Locks the screen when the last viewer leaves."),
+            cx,
+        ));
+    }
+    if shown("remoteScreenApprovedDevices") {
+        rows.extend(approved_device_rows(tab, t, cx));
+    }
     rows
 }
 
 /// The rows about viewing another computer from this one. Allow remote screen is about sharing
 /// this one, so they show while it is off too (CDXC:RemoteScreen 2026-12-24 in
 /// app/window/remote_screen/scroll_direction.rs, 2026-12-27 in key_map.rs beside it).
-fn viewing_rows(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> Vec<AnyElement> {
-    vec![
-        // A web page is not where the keys are chosen: they belong to the computer viewed from.
-        #[cfg(not(ghostex_web))]
-        super::remote_screen_keys::keys_row(t, cx),
-        switch_row(
-            t,
-            "remote-screen-share-clipboard",
-            "Share the clipboard",
-            "Copy on one computer, paste on the other, while a screen is open. Off on either computer turns it off for both.",
-            tab.remote_screen_switch(SHARE_CLIPBOARD, cx),
-            SHARE_CLIPBOARD,
-            cx,
-        ),
-        switch_row(
-            t,
-            "remote-screen-reverse-mouse",
-            "Reverse mouse scrolling",
-            "Flips the mouse wheel while you view another computer's screen from this one.",
-            tab.remote_screen_switch(REVERSE_MOUSE, cx),
-            REVERSE_MOUSE,
-            cx,
-        ),
-        switch_row(
-            t,
-            "remote-screen-reverse-trackpad",
-            "Reverse trackpad scrolling",
-            "Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.",
-            tab.remote_screen_switch(REVERSE_TRACKPAD, cx),
-            REVERSE_TRACKPAD,
-            cx,
-        ),
-    ]
-}
-
-/// A Remote row with its warning or error card under it, as one child of its frame, lined up with
-/// the row's 12px inset (the Remote page's own rows; fields/row_card.rs `with_row_card` is the
-/// same for the 20px setting rows).
-pub(super) fn remote_row_with_card(row: AnyElement, card: Option<AnyElement>) -> AnyElement {
-    let Some(card) = card else {
-        return row;
-    };
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .child(row)
-        .child(
-            div()
-                .w_full()
-                .px(px(12.0))
-                .pt(px(2.0))
-                .pb(px(12.0))
-                .child(card),
-        )
-        .into_any_element()
-}
-
-/// A title, its line and a switch, pressed anywhere on the row (AGENTS.md, switch rows).
-fn switch_row(
-    t: &RemoteTokens,
-    id: &'static str,
-    title: &'static str,
-    line: &'static str,
-    on: bool,
-    key: &'static str,
-    cx: &mut Context<RemoteTab>,
-) -> AnyElement {
-    h_flex()
-        .id(id)
-        .w_full()
-        .min_w_0()
-        .min_h(px(40.0))
-        .px(px(12.0))
-        .py(px(8.0))
-        .gap(px(12.0))
-        .items_center()
-        .switch_row_press(
-            switch_row_wash(t.p.foreground),
-            false,
-            RowToggle {
-                press: bind_press(cx, move |tab: &mut RemoteTab, _window, cx| {
-                    tab.set_remote_screen_switch(key, !on, cx);
-                }),
-                switch: Some(RowSwitchA11y {
-                    label: title.into(),
-                    checked: on,
-                    accessibility_id: None,
-                }),
-            },
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .text_color(hsla(t.foreground))
-                        .child(title),
-                )
-                .child(detail(t, line, true)),
-        )
-        .child(small_switch(&t.p, on))
-        .into_any_element()
-}
-
-/// Picture while things move: Sharp, Balanced or Smooth, with what the chosen one does under the
-/// title (CDXC:RemoteScreen 2026-12-18 in server/src/remote_screen/gate.rs).
-fn quality_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
-    let selected = tab.remote_screen_quality(cx);
-    let items: Vec<ModalSegmentedItem> = QUALITIES
-        .iter()
-        .map(|(_, label, _)| ModalSegmentedItem { icon: None, label })
-        .collect();
-    let picker = modal_segmented_control(
-        &t.p.modal,
-        "remote-screen-quality",
-        &items,
-        selected,
-        |tab: &mut RemoteTab, index, _window, cx| tab.set_remote_screen_quality(index, cx),
-        cx,
-    );
-    h_flex()
-        .id("remote-screen-quality-row")
-        .w_full()
-        .min_w_0()
-        .min_h(px(40.0))
-        .px(px(12.0))
-        .py(px(8.0))
-        .gap(px(12.0))
-        .items_center()
-        .child(titled(
-            t,
-            "Picture while things move",
-            QUALITIES[selected].2.to_string(),
-        ))
-        .child(div().flex_shrink_0().w(px(260.0)).child(picker))
-        .into_any_element()
-}
-
-/// Opened from a notification: That window (`windowOnly`) or Whole screen (`fullDisplayZoom`).
-fn notification_target_row(
+fn viewing_rows(
     tab: &RemoteTab,
     t: &RemoteTokens,
+    search: &SectionSearch,
     cx: &mut Context<RemoteTab>,
-) -> AnyElement {
-    let selected = tab.remote_screen_notification_target(cx);
-    let items: Vec<ModalSegmentedItem> = NOTIFICATION_TARGETS
-        .iter()
-        .map(|(_, label, _)| ModalSegmentedItem { icon: None, label })
-        .collect();
-    let picker = modal_segmented_control(
-        &t.p.modal,
-        "remote-screen-notification-target",
-        &items,
-        selected,
-        |tab: &mut RemoteTab, index, _window, cx| {
-            tab.set_remote_screen_notification_target(index, cx)
-        },
-        cx,
-    );
-    h_flex()
-        .id("remote-screen-notification-target-row")
-        .w_full()
-        .min_w_0()
-        .min_h(px(40.0))
-        .px(px(12.0))
-        .py(px(8.0))
-        .gap(px(12.0))
-        .items_center()
-        .child(titled(
-            t,
-            "Opened from a notification",
-            NOTIFICATION_TARGETS[selected].2.to_string(),
-        ))
-        .child(div().flex_shrink_0().w(px(260.0)).child(picker))
-        .into_any_element()
+) -> Vec<AnyElement> {
+    let shown = |key: &str| should_show_setting(search, key, None);
+    let mut rows = Vec::new();
+    // A web page is not where the keys are chosen: they belong to the computer viewed from.
+    #[cfg(not(ghostex_web))]
+    if shown("remoteScreenKeys") {
+        rows.push(super::remote_screen_keys::keys_row(tab, t, cx));
+    }
+    for (key, title, help) in [
+        (
+            SHARE_CLIPBOARD,
+            "Share the clipboard",
+            "Copy on one computer, paste on the other, while a screen is open. Off on either computer turns it off for both.",
+        ),
+        (
+            REVERSE_MOUSE,
+            "Reverse mouse scrolling",
+            "Flips the mouse wheel on the computer you control.",
+        ),
+        (
+            REVERSE_TRACKPAD,
+            "Reverse trackpad scrolling",
+            "Flips two-finger scrolling on the computer you control. A Magic Mouse counts as a trackpad.",
+        ),
+    ] {
+        if shown(key) {
+            let spec = RowSpec::new(title).description(help);
+            rows.push(switch_row(tab, t, key, spec, cx));
+        }
+    }
+    rows
 }
 
-/// A row's title and line, with the muted value at its right end.
-pub(super) fn titled(t: &RemoteTokens, title: &'static str, line: String) -> AnyElement {
+/// A Remote screen setting's switch, pressed anywhere on the row.
+fn switch_row(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    key: &'static str,
+    spec: RowSpec,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let on = tab.remote_screen_switch(key, cx);
+    toggle_field_with(
+        &t.p,
+        key,
+        spec.keyed(&tab.store.read(cx).values(), key),
+        on,
+        Some(reset_key(key)),
+        move |tab: &mut RemoteTab, next, _window, cx| tab.set_remote_screen_switch(key, next, cx),
+        cx,
+    )
+}
+
+/// A Remote screen setting with a few named choices (`(label, saved value)`).
+#[allow(clippy::too_many_arguments)]
+fn choice_row(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    key: &'static str,
+    spec: RowSpec,
+    choices: &[(&str, &str)],
+    unset: &str,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let selected = tab.remote_screen_choice(key, choices, unset, cx);
+    let options: Vec<SettingOption> = choices
+        .iter()
+        .map(|(label, value)| SettingOption {
+            label: label.to_string(),
+            value: value.to_string(),
+        })
+        .collect();
+    segmented_field(
+        &t.p,
+        key,
+        spec.keyed(&tab.store.read(cx).values(), key),
+        Some(reset_key(key)),
+        &options,
+        Some(&selected),
+        None,
+        move |tab: &mut RemoteTab, value, _window, cx| tab.set_remote_screen_choice(key, value, cx),
+        cx,
+    )
+}
+
+/// The title and line of a panel in a connected computer's dialog.
+fn titled(t: &RemoteTokens, title: &'static str, line: String) -> AnyElement {
     v_flex()
         .flex_1()
         .min_w_0()
@@ -600,37 +524,25 @@ pub(super) fn titled(t: &RemoteTokens, title: &'static str, line: String) -> Any
         .into_any_element()
 }
 
-fn value_text(t: &RemoteTokens, text: &'static str) -> AnyElement {
-    div()
-        .flex_shrink_0()
-        .text_size(px(13.0))
-        .line_height(px(18.57))
-        .text_color(hsla(t.muted))
-        .child(text)
-        .into_any_element()
-}
-
 /// Whether this computer can capture its screen, in the words of its platform.
 fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+    const ID: &str = "remoteScreenCapture";
     const TITLE: &str = "Screen capture permission";
     let Some(status) = tab.remote_screen.status.as_ref() else {
-        return remote_row(
-            titled(t, TITLE, "Checking this computer.".to_string()),
-            None,
-        );
+        let value = value_text(t, "Checking\u{2026}").into_any_element();
+        return editor_row(&t.p, ID, RowSpec::new(TITLE), value);
     };
     if !status.helper_installed {
-        return remote_row(
-            titled(
-                t,
-                TITLE,
-                "The screen helper is missing from this install. Install Ghostex again to add it."
-                    .to_string(),
+        return editor_row(
+            &t.p,
+            ID,
+            RowSpec::new(TITLE).hint(
+                "The screen helper is missing from this install. Install Ghostex again to add it.",
             ),
-            Some(value_text(t, "Missing")),
+            value_text(t, "Missing").into_any_element(),
         );
     }
-    let (line, value, reset) = match status.platform.as_str() {
+    let (help, value, reset) = match status.platform.as_str() {
         "linux-wayland-wlroots" => (
             "Hyprland or Sway: the screen is captured directly.",
             "Ready",
@@ -659,30 +571,25 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
         "windows" => ("The screen is captured directly.", "Ready", false),
         _ => ("This computer can share its screen.", "Ready", false),
     };
-    let resetting = tab.remote_screen.resetting;
     let value = h_flex()
         .flex_shrink_0()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(12.0))
         .child(value_text(t, value))
         .when(reset, |this| {
-            this.child(compact_button(
-                &t.p,
+            this.child(row_button(
+                t,
                 "remote-screen-reset-permission",
                 "Reset permission",
-                resetting.then(|| spinner("remote-screen-reset-spinner", 12.0, t.muted, 800)),
-                Look::Filled,
-                24.0,
-                12.0,
-                None,
-                resetting,
+                tab.remote_screen.resetting,
+                false,
                 None,
                 |tab: &mut RemoteTab, _window, cx| tab.reset_remote_screen_permission(cx),
                 cx,
             ))
         })
         .into_any_element();
-    remote_row(titled(t, TITLE, line.to_string()), Some(value))
+    info_row(t, ID, TITLE, help, value)
 }
 
 /// What macOS lets GhostexScreen do, with Open on Settings > macOS Permissions, where it is
@@ -694,26 +601,25 @@ fn mac_permissions_row(
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     let missing = permissions.missing_words();
-    let (line, value) = match &missing {
+    let spec = RowSpec::new("macOS permissions");
+    let (spec, value) = match &missing {
         Some(missing) => (
-            format!("macOS doesn't allow {missing} for GhostexScreen yet."),
+            spec.hint(format!(
+                "macOS doesn't allow {missing} for GhostexScreen yet."
+            )),
             "Not allowed",
         ),
         None => (
-            "GhostexScreen may record the screen and use the mouse and keyboard.".to_string(),
+            spec.description("GhostexScreen may record the screen and use the mouse and keyboard."),
             "Allowed",
         ),
     };
     let button = if mac_permissions_listed(tab.store.read(cx)) {
-        Some(compact_button(
-            &t.p,
+        Some(row_button(
+            t,
             "remote-screen-mac-permissions",
             "Open",
-            None,
-            Look::Filled,
-            24.0,
-            12.0,
-            None,
+            false,
             false,
             None,
             |tab: &mut RemoteTab, _window, cx| {
@@ -724,15 +630,11 @@ fn mac_permissions_row(
     } else {
         // A web page of this Mac has no macOS Permissions page; the steps open on the Mac itself.
         missing.is_some().then(|| {
-            compact_button(
-                &t.p,
+            row_button(
+                t,
                 "remote-screen-setup",
                 "Set up permissions",
-                None,
-                Look::Filled,
-                24.0,
-                12.0,
-                None,
+                false,
                 tab.remote_screen.asking,
                 None,
                 |tab: &mut RemoteTab, _window, cx| tab.ask_remote_screen_permission(cx),
@@ -743,36 +645,48 @@ fn mac_permissions_row(
     let end = h_flex()
         .flex_shrink_0()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .child(value_text(t, value))
         .children(button);
-    remote_row(
-        titled(t, "macOS permissions", line),
-        Some(end.into_any_element()),
-    )
+    editor_row(&t.p, "remoteScreenCapture", spec, end.into_any_element())
 }
 
-/// The devices answered with Always allow, each with Remove.
-fn approved_devices_row(
+/// Always allowed devices, then each device answered with Always allow, with Remove.
+fn approved_device_rows(
     tab: &RemoteTab,
     t: &RemoteTokens,
     cx: &mut Context<RemoteTab>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     let devices = tab
         .remote_screen
         .status
         .as_ref()
         .map(|status| status.approved_devices.clone())
         .unwrap_or_default();
-    let mut list = v_flex().w_full().min_w_0().gap(px(6.0)).child(titled(
-        t,
-        "Always allowed devices",
-        if devices.is_empty() {
-            "None yet. A device you answer Always allow shows here.".to_string()
-        } else {
-            "These open the screen without asking. Remove one and it asks again.".to_string()
-        },
-    ));
+    let count = match devices.len() {
+        0 => "None yet".to_string(),
+        count => count.to_string(),
+    };
+    let remove_card = tab.remote_screen.error.clone().map(|error| {
+        row_card(
+            "remote-screen-remove-error",
+            RowCardTone::Error,
+            "Couldn't remove the device",
+        )
+        .body("Ghostex couldn't remove it from the always allowed devices. Try again.")
+        .detail(Some(error))
+        .render(&t.p)
+    });
+    let mut rows = vec![with_row_card(
+        info_row(
+            t,
+            "remoteScreenApprovedDevices",
+            "Always allowed devices",
+            "The devices you answered Always allow. They open the screen without asking; remove one and it asks again.",
+            value_text(t, count).into_any_element(),
+        ),
+        remove_card,
+    )];
     for device in devices {
         let removing = tab.remote_screen.removing.as_deref() == Some(device.device_id.as_str());
         let name = if device.device_name.trim().is_empty() {
@@ -781,48 +695,25 @@ fn approved_devices_row(
             device.device_name.clone()
         };
         let device_id = device.device_id.clone();
-        list = list.child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(13.0))
-                        .line_height(px(18.57))
-                        .text_color(hsla(t.foreground))
-                        .child(name),
-                )
-                .child(compact_button(
-                    &t.p,
-                    SharedString::from(format!("remote-screen-remove-{}", device.device_id)),
-                    "Remove",
-                    removing.then(|| spinner("remote-screen-remove-spinner", 12.0, t.muted, 800)),
-                    Look::Filled,
-                    24.0,
-                    12.0,
-                    None,
-                    removing,
-                    None,
-                    move |tab: &mut RemoteTab, _window, cx| {
-                        tab.remove_remote_screen_device(device_id.clone(), cx)
-                    },
-                    cx,
-                )),
-        );
+        rows.push(editor_row(
+            &t.p,
+            format!("remote-screen-device-{}", device.device_id),
+            RowSpec::new(on_screen(name)).dependent(),
+            row_button(
+                t,
+                format!("remote-screen-remove-{}", device.device_id),
+                "Remove",
+                removing,
+                false,
+                None,
+                move |tab: &mut RemoteTab, _window, cx| {
+                    tab.remove_remote_screen_device(device_id.clone(), cx)
+                },
+                cx,
+            ),
+        ));
     }
-    div()
-        .w_full()
-        .px(px(12.0))
-        .py(px(10.0))
-        .child(list)
-        .into_any_element()
+    rows
 }
 
 /// The connected computers whose Open screen shows (`remoteMachineConnectStates`'s `remoteScreen`).
