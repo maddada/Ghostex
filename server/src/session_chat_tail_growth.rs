@@ -1,7 +1,7 @@
 //! A transcript's newest rows, kept up to date by reading only the rows the agent added.
 //!
 //! CDXC:SessionChat 2026-12-27 WHY:
-//! A dozen readers ask for a working chat's newest rows after every row it writes (the coordinator's look at each worker, the Workers row, the stall watch, the queue, the question check), and a kept page (session_chat_tail_cache.rs) only answered while the file did not change. In real Claude histories a tool result takes 92 KB on average, so each look read and parsed megabytes of rows it had read seconds before: 5,300 MB a minute with 40 working agents whose histories grew by 4 MB a minute (2026-12-27). A kept page now takes in the added rows and lets its oldest go. It only does so where the added rows cannot change the ones before them: a prompt can retract a branch, a queue row can take back a waiting message, a leaf marker can move the end, so those, another file at the path, a file that shrank or whose bytes before the added rows changed, a last row without its line end and more than `MOST_BYTES` at once all read the page from the file again, as before.
+//! A dozen readers ask for a working chat's newest rows after every row it writes (the coordinator's look at each worker, the Workers row, the stall watch, the queue, the question check), and a kept page (session_chat_tail_cache.rs) only answered while the file did not change. In real Claude histories a tool result takes 92 KB on average, so each look read and parsed megabytes of rows it had read seconds before: 5,300 MB a minute with 40 working agents whose histories grew by 4 MB a minute (2026-12-27). A kept page now takes in the added rows and lets its oldest go. It only does so where the added rows cannot change the ones before them: a prompt that hangs off anything but the last row can retract a branch, a queue row can take back a waiting message, a leaf marker can move the end, so those, another file at the path, a file that shrank or whose bytes before the added rows changed, a last row without its line end and more than `MOST_BYTES` at once all read the page from the file again, as before.
 //! Codex, Pi and CommandCode pages are always read whole: a Codex page joins thoughts and counts tokens over its rows, the other two are trees read from their root.
 
 use std::{fs::File, path::Path};
@@ -16,7 +16,7 @@ use crate::{
         SessionChatMessage, SessionChatTranscriptAgent, TranscriptTimestampFloor,
         MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES,
     },
-    session_chat_branch::transcript_message_is_branch_prompt,
+    session_chat_branch::{transcript_message_is_branch_prompt, NewestRow},
     session_chat_tail::SessionChatTailPage,
 };
 
@@ -31,17 +31,25 @@ pub(crate) struct TailGrowth {
     /// The page's last bytes in the file.
     seam: Vec<u8>,
     floor: TranscriptTimestampFloor,
+    /// The last row of the file's tree, for agents whose rows form one.
+    newest_row: Option<NewestRow>,
 }
 
 impl TailGrowth {
     /// For a page that ends at `end`, the end of `file`.
-    pub(crate) fn at(file: &File, end: u64, floor: &TranscriptTimestampFloor) -> Option<Self> {
+    pub(crate) fn at(
+        file: &File,
+        end: u64,
+        floor: &TranscriptTimestampFloor,
+        newest_row: Option<&NewestRow>,
+    ) -> Option<Self> {
         let start = end.saturating_sub(SEAM_BYTES);
         let mut seam = vec![0; (end - start) as usize];
         read_exact_at(file, &mut seam, start).ok()?;
         Some(Self {
             seam,
             floor: *floor,
+            newest_row: newest_row.cloned(),
         })
     }
 }
@@ -82,6 +90,7 @@ pub(crate) fn grown_page(
     let decode_lifecycle = session_chat_lifecycle_decoder(agent);
     let lineage = session_chat_lineage_extractor(agent);
     let mut floor = growth.floor;
+    let mut newest_row = growth.newest_row.clone();
     let mut lifecycle = lifecycle.clone();
     let mut added: Vec<SessionChatMessage> = Vec::new();
     let mut next = from;
@@ -115,12 +124,18 @@ pub(crate) fn grown_page(
             Some(record) => extract_lineage_with_record(extract, &line, record, &fallback_id),
             None => extract(&line, &fallback_id),
         });
-        if place.is_some_and(|place| {
-            place.queue.is_some()
-                || place.leaf_marker.is_some()
-                || transcript_message_is_branch_prompt(message.as_ref())
-        }) || message.as_ref().is_some_and(|message| message.queued)
-        {
+        if let Some(place) = place {
+            let moves_the_queue = place.queue.is_some() || !place.delivered_queue_keys.is_empty();
+            let may_retract = transcript_message_is_branch_prompt(message.as_ref())
+                && !newest_row
+                    .as_ref()
+                    .is_some_and(|row| row.is_continued_by(&place));
+            if moves_the_queue || place.leaf_marker.is_some() || may_retract {
+                return None;
+            }
+            newest_row = Some(NewestRow::of(&place));
+        }
+        if message.as_ref().is_some_and(|message| message.queued) {
             return None;
         }
         if let Some(mut message) = message {
@@ -148,7 +163,11 @@ pub(crate) fn grown_page(
             has_more: *has_more || gone > 0,
             before_offset,
         },
-        TailGrowth { seam, floor },
+        TailGrowth {
+            seam,
+            floor,
+            newest_row,
+        },
     ))
 }
 

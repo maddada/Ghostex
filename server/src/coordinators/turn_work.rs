@@ -14,9 +14,9 @@
 //! reading is cached per thread. An unchanged transcript costs one `stat`. A grown one is read back
 //! only to the rows already counted (rows keep their byte offset across reads), unless a newer
 //! prompt is found first, which starts the count again. Its first page is the one the supervisor
-//! keeps of the same chat (session_chat_tail_cache.rs), and an older one starts as small: when it
-//! went from a handful of rows to 200, one burst of rows read and parsed about 18 MB of tool
-//! output (2026-12-27). Only threads in flight or active in the
+//! keeps of the same chat (session_chat_tail_cache.rs), and each older one is twice as large: when
+//! it went from a handful of rows to 200, or began with 200 after a new prompt, those read and
+//! parsed about 18 MB of tool output (2026-12-27). Only threads in flight or active in the
 //! last two hours are read (panel.rs), and the first read of a turn stops after `MAX_ROWS`.
 
 use std::collections::{BTreeSet, HashMap};
@@ -31,10 +31,9 @@ use crate::session_chat::{SessionChatBlock, SessionChatMessage, SessionChatRole}
 use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 use crate::session_chat_tail::{read_session_chat_tail_page, SessionChatTailPage};
 
-/// Rows read on the first page when an existing turn is already tracked: a live turn appends at
-/// most a few rows per tick. Each page after it is twice as large, up to `PAGE_ROWS`.
-const INCREMENTAL_PAGE_ROWS: usize = 24;
-/// Rows read per page while walking back to the turn's prompt.
+/// Rows of the first page: a live turn adds at most a few per tick, and a new one begins there.
+const FIRST_PAGE_ROWS: usize = 24;
+/// The most rows of an older page, each twice as large as the one before.
 const PAGE_ROWS: usize = 200;
 /// The most rows one read walks back; a longer turn counts what is within them.
 const MAX_ROWS: usize = 4_000;
@@ -132,10 +131,7 @@ fn read_new_rows(
     let mut prompt: Option<u64> = None;
     let mut before = None;
     let mut read = 0;
-    let mut page_rows = match entry.newest {
-        Some(_) => INCREMENTAL_PAGE_ROWS,
-        None => PAGE_ROWS,
-    };
+    let mut page_rows = FIRST_PAGE_ROWS;
     'pages: while read < MAX_ROWS {
         let Ok(page) = read_session_chat_tail_page(agent, path, page_rows, before) else {
             break;

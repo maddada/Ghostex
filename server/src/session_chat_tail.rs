@@ -788,8 +788,7 @@ pub fn read_session_chat_transcript_tail_file(
         && trailing[0] == b'\n'
         && !may_be_codex
         && !retracted.get()
-        && !branch.has_cutoff()
-        && outstanding.is_empty();
+        && !branch.has_cutoff();
     if let Some(version) = version.as_ref() {
         remember_session_chat_branch_boundary(
             file_path,
@@ -811,7 +810,7 @@ pub fn read_session_chat_transcript_tail_file(
         newest_tree_row_id: branch.newest_kept_row_id(),
         codex_thoughts,
         growth: settled
-            .then(|| TailGrowth::at(&file, consumed_to, &timestamp_floor))
+            .then(|| TailGrowth::at(&file, consumed_to, &timestamp_floor, branch.newest_row()))
             .flatten(),
         timestamp_floor,
     })
