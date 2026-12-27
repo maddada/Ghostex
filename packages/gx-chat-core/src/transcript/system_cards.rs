@@ -161,14 +161,15 @@ fn advisor_card(details: &Value, markdown: &str) -> Option<Value> {
 
 /// The line between two parts of one chat. What a joined chat's says rides its id
 /// (server/src/joined_chat/dividers.rs): `switched:<agent logo>:` draws the new agent's logo
-/// (`agentIcon`), `moved:` a computer and `moved:folder:` a folder (`icon`); every other keeps the
-/// branch glyph.
+/// (`agentIcon`), `moved:` a computer, `moved:folder:` a folder and `moved:terminal:` a chat bubble
+/// (`icon`); every other keeps the branch glyph.
 fn boundary_card(id: &str, text: &str) -> Value {
     let mut card = json!({ "kind": "fork-boundary", "text": text });
     let mut parts = id[FORK_BOUNDARY_ID_PREFIX.len()..].split(':');
     match (parts.next(), parts.next()) {
         (Some("switched"), Some(icon)) if !icon.is_empty() => card["agentIcon"] = json!(icon),
         (Some("moved"), Some("folder")) => card["icon"] = json!("folder"),
+        (Some("moved"), Some("terminal")) => card["icon"] = json!("message-circle"),
         (Some("moved"), Some(_)) => card["icon"] = json!("device-desktop"),
         _ => {}
     }

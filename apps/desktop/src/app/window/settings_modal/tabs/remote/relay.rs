@@ -5,13 +5,13 @@
 //! User (Q1490 B, approved plan "Setting"): one Easy Connect relay choice, Ghostex relay (the default) or public relays only, plus an optional custom hostname. The choice only adds, replaces or drops the second address; the first one, which every phone paired so far holds, never changes, so the row says phones keep working whichever is picked.
 //! SEE-ALSO: server/src/tailcat/types.rs (`TailcatRelaySetting`), server/src/tailcat/supervisor.rs.
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::{RowSpec, editor_row};
 use super::RemoteTab;
 use super::model::TailcatRelay;
-use super::paired_devices::{remote_row, rows_frame};
 use super::style::*;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Styled as _,
-    Subscription, Window, div, px,
+    Subscription, Window, div,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
@@ -148,14 +148,14 @@ fn relay_detail(relay: &TailcatRelay, custom_open: bool) -> String {
     }
 }
 
-/// The Relay row, at the top of Advanced.
-pub(super) fn relay_section(
+/// The Relay row, at the top of Advanced, and the hostname of a relay the user runs.
+pub(super) fn relay_rows(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
     rpc: bool,
     window: &mut Window,
     cx: &mut Context<RemoteTab>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     let relay = tab
         .easy_connect
         .as_ref()
@@ -206,26 +206,30 @@ pub(super) fn relay_section(
         |tab: &mut RemoteTab, index, _window, cx| select_mode(tab, index, cx),
         cx,
     );
-    let main = v_flex()
+    let picker = div()
         .w_full()
-        .min_w_0()
-        .gap(px(6.0))
-        .child(
-            div()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .text_color(hsla(t.foreground))
-                .child(ghostex_i18n::tr("Relay")),
-        )
-        .child(detail(t, relay_detail(&relay, custom_open), true))
-        .child(
-            div()
-                .w_full()
-                .opacity(if rpc { 1.0 } else { 0.5 })
-                .child(control),
-        )
+        .opacity(if rpc { 1.0 } else { 0.5 })
+        .child(control)
         .into_any_element();
-    let mut rows = vec![remote_row(main, None)];
+    let row = editor_row(
+        &t.p,
+        "easyConnectRelay",
+        RowSpec::new("Relay")
+            .hint(on_screen(relay_detail(&relay, custom_open)))
+            .wide(),
+        picker,
+    );
+    let error = relay
+        .last_error
+        .clone()
+        .map(|error| inset(error_line(t, error)));
+    let mut rows = vec![
+        v_flex()
+            .w_full()
+            .child(row)
+            .children(error)
+            .into_any_element(),
+    ];
     if custom_open || selected == 2 {
         let value = tab
             .relay
@@ -234,18 +238,11 @@ pub(super) fn relay_section(
             .unwrap_or_else(|| relay.custom_host.clone());
         let input = host_input(tab, &value, window, cx);
         super::ssh_form::mask_input_while_broadcasting(&input, window, cx);
-        rows.push(remote_row(
-            v_flex()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .text_color(hsla(t.foreground))
-                        .child(ghostex_i18n::tr("Relay hostname")),
-                )
-                .into_any_element(),
-            Some(remote_input(
+        rows.push(editor_row(
+            &t.p,
+            "easyConnectRelayHost",
+            RowSpec::new("Relay hostname").dependent(),
+            remote_input(
                 &t.p,
                 &input,
                 32.0,
@@ -255,18 +252,10 @@ pub(super) fn relay_section(
                 !rpc,
                 window,
                 cx,
-            )),
+            ),
         ));
     }
-    let mut section = v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(6.0))
-        .child(rows_frame(t, rows));
-    if let Some(error) = relay.last_error.clone() {
-        section = section.child(error_line(t, error));
-    }
-    section.into_any_element()
+    rows
 }
 
 #[cfg(test)]

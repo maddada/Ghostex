@@ -348,24 +348,32 @@ impl GhostexGpuiApp {
                 // that had one; the release smoke test drives Move to New Group, Ungroup, Close
                 // Group, Snooze, Park and Advanced from here. Headings stay out: they act on nothing.
                 let order_value = super::menu_state::order_menu_command(item).is_some();
-                let row_key = menu_row_key(
-                    letter,
-                    item["keyLabel"]
-                        .as_str()
-                        .filter(|_| !panel.row_confirm_is_armed(item)),
-                );
+                let hotkey = item["keyLabel"]
+                    .as_str()
+                    .filter(|_| !panel.row_confirm_is_armed(item));
+                let key_waits = hotkey_waits_for_pointer(hotkey);
+                let lit = selected || menu.hovered == Some((panel_index, item_index));
+                // An x (turn_off.rs) stands where the hotkey would show.
+                let row_key = if key_waits && (!lit || item.get("turnOff").is_some()) {
+                    None
+                } else {
+                    menu_row_key(letter, hotkey)
+                };
                 // A row without a key gives the arrow's column to its label.
                 let has_key = row_key.is_some();
                 let key_cell = row_key.map(|key| menu_key_cell(key, foreground, scale));
-                // Its pin shows in the key's place, so the key is drawn with it, further down.
+                // Its pin shows in the key's place, so the key is drawn with it, further down. A
+                // hotkey that shows no sooner than the pin stands beside it.
                 let hover_pin = row_has_hover_pin(item);
-                let (key_cell, key_under_pin) = if hover_pin {
-                    (None, key_cell)
-                } else {
-                    (key_cell, None)
+                let turn_off = item.get("turnOff").is_some();
+                let pin_over_key = hover_pin && !turn_off;
+                let (key_cell, key_under_pin, key_under_x) = match key_cell {
+                    key if turn_off => (None, None, key),
+                    key if hover_pin && !key_waits => (None, key, None),
+                    key => (key, None, None),
                 };
                 let ticked = item["checked"] == true && item["secondary"]["confirm"] != true;
-                let tick_before_key = ticked && has_key && !end_column;
+                let tick_before_key = ticked && has_key && !end_column && !key_waits;
                 let tick = || titlebar_svg_icon("titlebar/check.svg", 14.0 * scale, foreground);
                 let lines = item["lines"].as_array().map(|lines| {
                     let count = |at: usize| lines.get(at).and_then(Value::as_u64).unwrap_or(0);
@@ -733,7 +741,7 @@ impl GhostexGpuiApp {
                                 .map(|button| {
                                     // Over the key it stands in for, its icon ending where the
                                     // key does.
-                                    if hover_pin {
+                                    if pin_over_key {
                                         button.absolute().right_0()
                                     } else {
                                         button.relative()
@@ -824,7 +832,7 @@ impl GhostexGpuiApp {
                                         cx,
                                     );
                                 }));
-                            if hover_pin {
+                            if pin_over_key {
                                 row.child(
                                     menu_key_under_pin(
                                         key_under_pin,
@@ -838,6 +846,36 @@ impl GhostexGpuiApp {
                             } else {
                                 row.child(button)
                             }
+                        })
+                        // Its x (turn_off.rs) stands in the key's place, right of its pin.
+                        .when(turn_off, |row| {
+                            let lit = selected || row_menu_open;
+                            row.group(MENU_ROW_GROUP)
+                                .child(
+                                    menu_key_under_pin(
+                                        key_under_x,
+                                        14.0 * scale,
+                                        lit || panel.turn_off_is_armed(item),
+                                        Some(MENU_ROW_GROUP),
+                                    )
+                                    .h(px(28.0 * scale))
+                                    .child(self.native_sidebar_menu_turn_off_button(
+                                        (panel_index, item_index),
+                                        item,
+                                        lit,
+                                        panel.turn_off_is_armed(item),
+                                        MENU_ROW_GROUP,
+                                        foreground,
+                                        hover,
+                                        scale,
+                                        cx,
+                                    )),
+                                )
+                                .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                                    if !*hovered {
+                                        app.disarm_native_sidebar_menu_row(panel_index, None, cx);
+                                    }
+                                }))
                         })
                         // A button that takes two clicks stands down as the pointer leaves, and
                         // shows while the pointer is on its row.
@@ -854,6 +892,11 @@ impl GhostexGpuiApp {
                         .when(confirm, |row| {
                             row.group(MENU_ROW_GROUP).on_hover(cx.listener(
                                 move |app, hovered: &bool, _, cx| {
+                                    app.set_native_sidebar_menu_hovered_row(
+                                        (panel_index, item_index),
+                                        *hovered,
+                                        cx,
+                                    );
                                     if !*hovered {
                                         app.disarm_native_sidebar_menu_row(panel_index, None, cx);
                                     }
@@ -868,8 +911,21 @@ impl GhostexGpuiApp {
                                     row,
                                     (panel_index, item_index),
                                     hint,
+                                    px(0.0),
                                     cx,
                                 )
+                            },
+                        )
+                        .when(
+                            key_waits && !confirm && !turn_off && !item["tooltip"].is_string(),
+                            |row| {
+                                row.on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                                    app.set_native_sidebar_menu_hovered_row(
+                                        (panel_index, item_index),
+                                        *hovered,
+                                        cx,
+                                    );
+                                }))
                             },
                         )
                         .when(ticked && !tick_before_key, |row| row.child(tick()))
@@ -885,6 +941,7 @@ impl GhostexGpuiApp {
                                 && !heading
                                 && !row_has_arrow(item)
                                 && has_key
+                                && !key_waits
                                 && item["checked"] != true
                                 && (hover_pin || item.get("secondary").is_none()),
                             |row| row.child(div().flex_none().w(px(14.0 * scale))),

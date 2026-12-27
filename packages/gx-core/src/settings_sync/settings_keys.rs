@@ -166,6 +166,8 @@ pub fn category_setting_keys(prefix: &str) -> Vec<&'static str> {
         "appearance" => ["theming", "textFonts", "sizeZoom", "windowLayout"]
             .into_iter()
             .flat_map(section)
+            // The terminal's look, on Settings > Terminal since 2026-12-27.
+            .chain(ghostex_settings_catalog::terminal_look::look_keys())
             .filter(|key| !APPEARANCE_LEFT_OUT.contains(key))
             .chain(APPEARANCE_WITHOUT_ROWS.iter().copied())
             .collect(),

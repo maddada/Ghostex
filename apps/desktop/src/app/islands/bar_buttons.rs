@@ -2,7 +2,7 @@
 //! which are rows of its three dots, and how a row runs.
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
-//! User: "i really hate the current buttons in the top of the chat view in flow mode. how can we make it match exactly what i have in classic? we can move everything under the 3 dots tho except for the actual context % i think that one needs to be always shown on the currently active chat", and of the pictures they picked A. So the pane the user is in has what Classic's header has, in its order and with its pins (`workareaHeaderPins`), and the three dots with the rest; the context % goes last when there is no room. Any other pane shows nothing until the pointer is on it, and then only New pane, its three dots and its close button. Supersedes 2026-12-25, when Start, Open and Commit always showed there and the pins chose nothing.
+//! User: "i really hate the current buttons in the top of the chat view in flow mode. how can we make it match exactly what i have in classic? we can move everything under the 3 dots tho except for the actual context % i think that one needs to be always shown on the currently active chat", and of the pictures they picked A. So the pane the user is in has what Classic's header has, with its pins (`workareaHeaderPins`), and the three dots with the rest; the context % goes last when there is no room. Any other pane shows nothing until the pointer is on it, and then only New pane, its three dots and its close button. Supersedes 2026-12-25, when Start, Open and Commit always showed there and the pins chose nothing.
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
 //! User, of a right-click on the context %: "why when i right click on this butotn i can't see unpin instead?" So a right-click on any of these starts the pane's menu with Unpin for that one, and unpinned it sits in the three dots, with its pin. The context % is one of them: pinned until the user unpins it ("always shown on the currently active chat"). Supersedes the same day's context % that needed no pin.
@@ -11,7 +11,7 @@
 //! User: "i don't like new pane in the sidebar honestly, i want to just make it a small button on the top right of the chat, should be somewhere around the x ... and context percentage buttons up there". So New pane is a button of every pane's bar, right before fill (bar.rs), and opens beside the pane it is in. A pane the user is not in shows it with its three dots while the pointer is on it. In a narrow bar it goes right before the context %, and is then a row of the three dots.
 //!
 //! CDXC:Islands 2026-12-27 DECISION:
-//! User, of New pane: "put this new button to the left of the maximise button we recently added. pelase move the 3 dots to always be the last on the left no matter what's there on top right area pls and please the icon for new pane should be something like the 4 squares icon that indicates apps/widgets etc". So a bar's right end reads three dots, the pinned controls, New pane, fill, close. Supersedes 2026-12-26, when the three dots came after New pane.
+//! User, of New pane: "put this new button to the left of the maximise button we recently added. pelase move the 3 dots to always be the last on the left no matter what's there on top right area pls and please the icon for new pane should be something like the 4 squares icon that indicates apps/widgets etc". And later that day the whole row: "it should be like this in this order: 3 dots button, context percentage button, new pane button, maximize (faded/disabled if not usable), close button". So what else the user pinned is between the three dots and the context %. Supersedes 2026-12-26, when the three dots came after New pane, and Share and Popout after the context %.
 //!
 //! CDXC:Islands 2026-12-25 DECISION:
 //! User, about a row for Start, Open and Commit over the strip: "i dont like that we're bringing back the strip at the top there please live page about what we can do to keep flow pane's height full like we have now", and on that page they picked "In the bar of the pane you are in". So nothing takes height from the panes.
@@ -32,6 +32,7 @@ use serde_json::Value;
 
 use super::bar::{BUTTON, GAP, text_width};
 use super::chats::shell_id;
+use super::middle_click::BarButton;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_BUTTON_HORIZONTAL_PADDING, WORKAREA_HEADER_COMPACT_WIDTH};
@@ -39,15 +40,15 @@ use crate::app::helpers::{HEADER_ICON_BOX, HeaderSlot, TabStrip};
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::render::workarea_header::header_pins::HeaderSlotState;
 
-/// Classic's order, and New pane last, right before fill.
+/// Classic's order, but the context % and New pane last, right before fill.
 const ORDER: [HeaderSlot; 8] = [
     HeaderSlot::Voice,
     HeaderSlot::Start,
     HeaderSlot::Open,
     HeaderSlot::Commit,
-    HeaderSlot::SessionDetails,
     HeaderSlot::Share,
     HeaderSlot::Popout,
+    HeaderSlot::SessionDetails,
     HeaderSlot::NewPane,
 ];
 
@@ -75,6 +76,9 @@ pub(super) struct DrawnBar {
     pub(super) more: MenuOwner,
     /// Where each of its tabs is.
     pub(super) tabs: Rc<RefCell<Vec<(usize, Bounds<Pixels>)>>>,
+    /// Where it is itself, and what in it a middle click leaves alone (middle_click.rs).
+    pub(super) place: MenuOwner,
+    pub(super) buttons: Rc<RefCell<Vec<BarButton>>>,
     pub(super) strip: TabStrip,
     pub(super) scroll: ScrollHandle,
     /// The tab the strip was last scrolled to, its place, and the room the tabs had.
@@ -139,7 +143,10 @@ impl IslandsStage {
         let slots = slots.filter(|slot| current || *slot == HeaderSlot::NewPane);
         let slots = slots.filter_map(|slot| {
             let state = app.island_slot_state(content, slot, cx);
+            // Without its number yet, as in a new chat, the context % would only be a gap.
+            let empty = slot == HeaderSlot::SessionDetails && state.status.is_none();
             let there = state.available && (state.in_use || app.header_slot_pinned(slot));
+            let there = there && !empty;
             there.then(|| (slot, state, app.project_button_words(slot)))
         });
         slots.collect()

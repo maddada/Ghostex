@@ -33,6 +33,9 @@ impl GhostexGpuiApp {
         } else if action.command["type"] == "inboxMenu" {
             // A row of an Inbox menu (native_inbox/menus.rs) shown with this menu.
             self.run_inbox_menu_command(&action.command, cx);
+        } else if action.command["type"] == "storageMenu" {
+            // A row of the Storage page's right click menu (native_storage/menu.rs).
+            self.run_storage_menu_command(&action.command, cx);
         } else if action.command["type"] == "islandsMenu" {
             // A row of an island's menu (islands/menu.rs) shown with this menu.
             #[cfg(not(ghostex_web))]
@@ -223,6 +226,12 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if command["type"] == "connectForScreen" {
             self.connect_for_full_access(cx);
+            return;
+        }
+        // The menu of the rail's Hey Ghostex button.
+        #[cfg(not(ghostex_web))]
+        if self.run_hey_ghostex_command(&command, cx) {
+            self.dismiss_native_sidebar_menu(cx);
             return;
         }
         if command["type"] == "remoteScreenSettings" {

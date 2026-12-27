@@ -121,7 +121,14 @@ pub(crate) fn project(state: &ChatState, queue: &[Value]) -> Vec<Value> {
             Shows::Deleted(_) => {
                 rows.remove(at);
             }
-            Shows::Sending(_) => rows[at]["state"] = json!("sending"),
+            Shows::Sending(_) => {
+                rows[at]["state"] = json!("sending");
+                // What it waited for no longer holds it.
+                if let Some(row) = rows[at].as_object_mut() {
+                    row.remove("waitReason");
+                    row.remove("waitLabel");
+                }
+            }
             // Drawn above.
             Shows::Ordered(_) => {}
             // gxserver has it already, in the place it gave the row.

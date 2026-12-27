@@ -11,17 +11,16 @@
 //!   - Windows: Ready, or Set up opening the virtual audio cable link.
 //!   - Warning or error card beneath the row if Core Audio still needs a reload or an action fails.
 
-use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::{RowCardTone, row_card};
+use super::super::super::fields::{
+    RowCardTone, RowSpec, editor_row, reset_key, row_card, toggle_field_with, with_row_card,
+};
 use super::RemoteTab;
-use super::remote_screen::remote_row_with_card;
 use super::style::*;
 use ghostex_gx_protocol::remote_screen::RemoteScreenMicDriver;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    div, px,
+    AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::h_flex;
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
@@ -272,7 +271,7 @@ pub(super) fn remote_screen_mic_rows(
     cx: &mut Context<RemoteTab>,
 ) -> Vec<AnyElement> {
     let mic_on = tab.remote_screen_mic_switch(cx);
-    let mut rows = vec![mic_switch_row(t, mic_on, cx)];
+    let mut rows = vec![mic_switch_row(tab, t, mic_on, cx)];
     if !mic_on {
         rows.extend(installed_microphone_row(tab, t, cx));
         return rows;
@@ -311,85 +310,58 @@ fn driver_row_with_notice(
             .detail(notice.detail)
             .render(&t.p)
     });
-    remote_row_with_card(driver_sub_row(tab, t, only_remove, cx), notice_card)
+    with_row_card(driver_sub_row(tab, t, only_remove, cx), notice_card)
 }
 
-fn mic_switch_row(t: &RemoteTokens, on: bool, cx: &mut Context<RemoteTab>) -> AnyElement {
-    const TITLE: &str = "Phone microphone";
-    const LINE: &str =
-        "Let a viewer talk into this computer. Apps here hear it as Ghostex Microphone.";
-    h_flex()
-        .id("remote-screen-mic")
-        .w_full()
-        .min_w_0()
-        .min_h(px(40.0))
-        .px(px(12.0))
-        .py(px(8.0))
-        .gap(px(12.0))
-        .items_center()
-        .switch_row_press(
-            switch_row_wash(t.p.foreground),
-            false,
-            RowToggle {
-                press: bind_press(cx, move |tab: &mut RemoteTab, _window, cx| {
-                    tab.set_remote_screen_mic_switch(!on, cx);
-                }),
-                switch: Some(RowSwitchA11y {
-                    label: TITLE.into(),
-                    checked: on,
-                    accessibility_id: None,
-                }),
-            },
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .text_color(hsla(t.foreground))
-                        .child(TITLE),
-                )
-                .child(detail(t, LINE, true)),
-        )
-        .child(small_switch(&t.p, on))
-        .into_any_element()
-}
-
-fn muted_status_text(t: &RemoteTokens, text: &'static str) -> AnyElement {
-    div()
-        .flex_shrink_0()
-        .text_size(px(13.0))
-        .line_height(px(18.57))
-        .text_color(hsla(t.muted))
-        .child(text)
-        .into_any_element()
-}
-
-fn remove_button(
+fn mic_switch_row(
+    tab: &RemoteTab,
     t: &RemoteTokens,
-    is_busy: bool,
-    removing: bool,
+    on: bool,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
-    compact_button(
+    toggle_field_with(
         &t.p,
-        "remote-screen-mic-remove",
-        "Remove",
-        removing.then(|| spinner("remote-screen-mic-remove-spinner", 12.0, t.muted, 800)),
-        Look::Filled,
-        24.0,
-        12.0,
-        None,
-        is_busy,
-        None,
-        |tab: &mut RemoteTab, _window, cx| tab.uninstall_remote_screen_mic(cx),
+        MIC_SETTING,
+        RowSpec::new("Phone microphone")
+            .description(
+                "A viewer can talk into this computer. Apps here hear it as Ghostex Microphone.",
+            )
+            .keyed(&tab.store.read(cx).values(), MIC_SETTING),
+        on,
+        Some(reset_key(MIC_SETTING)),
+        |tab: &mut RemoteTab, next, _window, cx| tab.set_remote_screen_mic_switch(next, cx),
         cx,
     )
-    .into_any_element()
+}
+
+/// What the Ghostex Microphone row says: help behind its info icon, or a line that stays in sight
+/// because there is something to do.
+enum DriverLine {
+    Help(String),
+    ToDo(String),
+}
+
+/// The Ghostex Microphone row's button.
+fn driver_button(
+    t: &RemoteTokens,
+    id: &'static str,
+    label: &'static str,
+    running: bool,
+    disabled: bool,
+    reason: Option<SharedString>,
+    press: fn(&mut RemoteTab, &mut Context<RemoteTab>),
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    row_button(
+        t,
+        id,
+        label,
+        running,
+        disabled,
+        reason,
+        move |tab: &mut RemoteTab, _window, cx| press(tab, cx),
+        cx,
+    )
 }
 
 fn driver_sub_row(
@@ -399,218 +371,155 @@ fn driver_sub_row(
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     let busy = tab.remote_screen_mic.busy;
-    let driver = tab.remote_screen_mic.driver.clone();
+    let is_busy = busy.is_some();
+    let driver = tab.remote_screen_mic.driver.as_ref();
     let platform = driver
-        .as_ref()
-        .map(|d| d.platform.as_str())
-        .filter(|p| !p.is_empty())
+        .map(|driver| driver.platform.as_str())
+        .filter(|platform| !platform.is_empty())
         .unwrap_or(std::env::consts::OS);
-
-    let (title, line, right): (&str, String, AnyElement) = match driver.as_ref() {
-        None => (
-            "↳ Ghostex Microphone",
-            "Checking this computer.".to_string(),
-            muted_status_text(t, ""),
-        ),
-        Some(d) if platform == "linux" => {
-            if d.ready {
-                (
-                    "↳ Ghostex Microphone",
-                    "Appears by itself when someone talks. Nothing to install.".to_string(),
-                    muted_status_text(t, "Ready"),
-                )
-            } else {
-                (
-                    "↳ Ghostex Microphone",
-                    d.install_hint.clone().unwrap_or_else(|| {
-                        "Install PipeWire (pipewire-pulse) or PulseAudio with pactl.".to_string()
-                    }),
-                    muted_status_text(t, "Unavailable"),
-                )
-            }
+    let mut value: Option<&'static str> = None;
+    let mut buttons: Vec<AnyElement> = Vec::new();
+    let remove = |cx: &mut Context<RemoteTab>| {
+        driver_button(
+            t,
+            "remote-screen-mic-remove",
+            "Remove",
+            busy == Some(MicDriverBusy::Removing),
+            is_busy,
+            None,
+            RemoteTab::uninstall_remote_screen_mic,
+            cx,
+        )
+    };
+    let update = |cx: &mut Context<RemoteTab>| {
+        driver_button(
+            t,
+            "remote-screen-mic-update",
+            "Update",
+            busy == Some(MicDriverBusy::Installing),
+            is_busy,
+            None,
+            RemoteTab::install_remote_screen_mic,
+            cx,
+        )
+    };
+    let line = match driver {
+        None => {
+            value = Some("Checking\u{2026}");
+            None
         }
-        Some(d) if platform == "windows" => {
-            if d.ready {
-                let device = d.device_name.as_deref().unwrap_or("virtual microphone");
-                (
-                    "↳ Ghostex Microphone",
-                    format!("Using {device}. Pick its microphone input in your apps."),
-                    muted_status_text(t, "Ready"),
-                )
-            } else {
-                let setup_url = d
-                    .setup_url
-                    .clone()
-                    .unwrap_or_else(|| "https://vb-audio.com/Cable/".to_string());
-                let btn = compact_button(
-                    &t.p,
-                    "remote-screen-mic-setup",
-                    "Set up",
-                    None,
-                    Look::Filled,
-                    24.0,
-                    12.0,
-                    None,
-                    false,
-                    None,
-                    move |_tab: &mut RemoteTab, _window, cx| {
-                        cx.open_url(&setup_url);
-                    },
-                    cx,
-                )
-                .into_any_element();
-                (
-                    "↳ Ghostex Microphone",
-                    "Windows needs a virtual microphone, such as VB-CABLE.".to_string(),
-                    btn,
-                )
-            }
-        }
+        Some(driver) if platform == "linux" => Some(if driver.ready {
+            value = Some("Ready");
+            DriverLine::Help("Appears by itself when someone talks. Nothing to install.".into())
+        } else {
+            value = Some("Unavailable");
+            DriverLine::ToDo(driver.install_hint.clone().unwrap_or_else(|| {
+                "Install PipeWire (pipewire-pulse) or PulseAudio with pactl.".to_string()
+            }))
+        }),
+        Some(driver) if platform == "windows" => Some(if driver.ready {
+            value = Some("Ready");
+            let device = driver
+                .device_name
+                .as_deref()
+                .unwrap_or("virtual microphone");
+            DriverLine::Help(format!(
+                "Using {device}. Pick its microphone input in your apps."
+            ))
+        } else {
+            let setup_url = driver
+                .setup_url
+                .clone()
+                .unwrap_or_else(|| "https://vb-audio.com/Cable/".to_string());
+            buttons.push(row_button(
+                t,
+                "remote-screen-mic-setup",
+                "Set up",
+                false,
+                false,
+                None,
+                move |_tab: &mut RemoteTab, _window, cx| cx.open_url(&setup_url),
+                cx,
+            ));
+            DriverLine::ToDo("Windows needs a virtual microphone, such as VB-CABLE.".into())
+        }),
         // macOS (GhostexMicrophone.driver)
-        Some(d) => {
-            let installing = busy == Some(MicDriverBusy::Installing);
-            let reloading = busy == Some(MicDriverBusy::Reloading);
-            let removing = busy == Some(MicDriverBusy::Removing);
-            let is_busy = busy.is_some();
-            if only_remove {
-                (
-                    "Ghostex Microphone",
-                    "Still installed on this computer. Remove it if you don't need it.".to_string(),
-                    remove_button(t, is_busy, removing, cx),
-                )
-            } else if d.driver_loaded {
-                let mut controls = h_flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(muted_status_text(t, "Ready"));
-                if d.update_available && d.driver_bundled {
-                    controls = controls.child(compact_button(
-                        &t.p,
-                        "remote-screen-mic-update",
-                        "Update",
-                        installing.then(|| {
-                            spinner("remote-screen-mic-update-spinner", 12.0, t.muted, 800)
-                        }),
-                        Look::Filled,
-                        24.0,
-                        12.0,
-                        None,
-                        is_busy,
-                        None,
-                        |tab: &mut RemoteTab, _window, cx| tab.install_remote_screen_mic(cx),
-                        cx,
-                    ));
+        Some(_) if only_remove => {
+            buttons.push(remove(cx));
+            Some(DriverLine::ToDo(
+                "Still installed on this computer. Remove it if you don't need it.".into(),
+            ))
+        }
+        Some(driver) => {
+            let updatable = driver.update_available && driver.driver_bundled;
+            let fallback = driver.fallback_device.as_deref();
+            Some(if driver.driver_loaded {
+                value = Some("Ready");
+                if updatable {
+                    buttons.push(update(cx));
                 }
-                controls = controls.child(remove_button(t, is_busy, removing, cx));
-                (
-                    "↳ Ghostex Microphone",
-                    "Pick it as the microphone in your apps or System Settings > Sound."
-                        .to_string(),
-                    controls.into_any_element(),
+                buttons.push(remove(cx));
+                DriverLine::Help(
+                    "Pick it as the microphone in your apps or System Settings > Sound.".into(),
                 )
-            } else if d.driver_installed {
+            } else if driver.driver_installed {
                 // Installed and valid on disk, but Core Audio has not loaded it yet:
                 // offer Restart sound (and Update/Remove) rather than forcing a full reinstall.
-                let mut controls =
-                    h_flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(compact_button(
-                            &t.p,
-                            "remote-screen-mic-reload",
-                            "Restart sound",
-                            reloading.then(|| {
-                                spinner("remote-screen-mic-reload-spinner", 12.0, t.muted, 800)
-                            }),
-                            Look::Filled,
-                            24.0,
-                            12.0,
-                            None,
-                            is_busy,
-                            None,
-                            |tab: &mut RemoteTab, _window, cx| tab.reload_remote_screen_mic(cx),
-                            cx,
-                        ));
-                if d.update_available && d.driver_bundled {
-                    controls = controls.child(compact_button(
-                        &t.p,
-                        "remote-screen-mic-update",
-                        "Update",
-                        installing.then(|| {
-                            spinner("remote-screen-mic-update-spinner", 12.0, t.muted, 800)
-                        }),
-                        Look::Filled,
-                        24.0,
-                        12.0,
-                        None,
-                        is_busy,
-                        None,
-                        |tab: &mut RemoteTab, _window, cx| tab.install_remote_screen_mic(cx),
-                        cx,
-                    ));
+                buttons.push(driver_button(
+                    t,
+                    "remote-screen-mic-reload",
+                    "Restart sound",
+                    busy == Some(MicDriverBusy::Reloading),
+                    is_busy,
+                    None,
+                    RemoteTab::reload_remote_screen_mic,
+                    cx,
+                ));
+                if updatable {
+                    buttons.push(update(cx));
                 }
-                controls = controls.child(remove_button(t, is_busy, removing, cx));
-                let line = if let Some(fb) = d.fallback_device.as_deref() {
-                    format!("Using {fb} for now. {INSTALLED_NEEDS_RELOAD_LINE}")
-                } else {
-                    INSTALLED_NEEDS_RELOAD_LINE.to_string()
-                };
-                ("↳ Ghostex Microphone", line, controls.into_any_element())
+                buttons.push(remove(cx));
+                DriverLine::ToDo(match fallback {
+                    Some(device) => {
+                        format!("Using {device} for now. {INSTALLED_NEEDS_RELOAD_LINE}")
+                    }
+                    None => INSTALLED_NEEDS_RELOAD_LINE.to_string(),
+                })
             } else {
-                let line = if let Some(fb) = d.fallback_device.as_deref() {
-                    format!("Using {fb} for now. Install Ghostex Microphone to use its own.")
-                } else {
-                    "macOS needs a small sound driver for this. It asks for your password and stops sound for a moment."
-                        .to_string()
-                };
-                let btn = compact_button(
-                    &t.p,
+                buttons.push(driver_button(
+                    t,
                     "remote-screen-mic-install",
                     "Install",
-                    installing
-                        .then(|| spinner("remote-screen-mic-install-spinner", 12.0, t.muted, 800)),
-                    Look::Filled,
-                    24.0,
-                    12.0,
-                    None,
-                    is_busy || !d.driver_bundled,
-                    (!d.driver_bundled)
+                    busy == Some(MicDriverBusy::Installing),
+                    is_busy || !driver.driver_bundled,
+                    (!driver.driver_bundled)
                         .then(|| "This version of Ghostex doesn't include it.".into()),
-                    |tab: &mut RemoteTab, _window, cx| tab.install_remote_screen_mic(cx),
+                    RemoteTab::install_remote_screen_mic,
                     cx,
-                )
-                .into_any_element();
-                ("↳ Ghostex Microphone", line, btn)
-            }
+                ));
+                DriverLine::ToDo(match fallback {
+                    Some(device) => format!(
+                        "Using {device} for now. Install Ghostex Microphone to use its own."
+                    ),
+                    None => "macOS needs a small sound driver for this. It asks for your password and stops sound for a moment.".to_string(),
+                })
+            })
         }
     };
-
-    h_flex()
-        .id("remote-screen-mic-driver-row")
-        .w_full()
-        .min_w_0()
-        .min_h(px(40.0))
-        .pl(px(24.0))
-        .pr(px(12.0))
-        .py(px(8.0))
-        .gap(px(12.0))
+    let mut spec = RowSpec::new("Ghostex Microphone");
+    if !only_remove {
+        spec = spec.dependent();
+    }
+    spec = match line {
+        Some(DriverLine::Help(text)) => spec.description(text),
+        Some(DriverLine::ToDo(text)) => spec.hint(text),
+        None => spec,
+    };
+    let end = h_flex()
+        .flex_shrink_0()
         .items_center()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .text_color(hsla(t.foreground))
-                        .child(title),
-                )
-                .child(detail(t, line, true)),
-        )
-        .child(right)
-        .into_any_element()
+        .gap(px(8.0))
+        .children(value.map(|value| value_text(t, value).mr(px(4.0))))
+        .children(buttons);
+    editor_row(&t.p, "remoteScreenMicDriver", spec, end.into_any_element())
 }

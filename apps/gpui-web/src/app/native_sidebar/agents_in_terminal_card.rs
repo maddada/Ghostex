@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_sidebar/agents_in_terminal_card.rs

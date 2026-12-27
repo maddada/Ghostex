@@ -2,6 +2,7 @@ pub(crate) mod actions;
 mod active_projects;
 mod agent_launcher_menu;
 mod agentbox;
+mod agents_in_terminal_card;
 pub(crate) mod appearance;
 pub(crate) mod automations_row;
 mod bots;
@@ -49,7 +50,9 @@ mod menu_tile_fit;
 mod move_to_project;
 mod own_line;
 /// The sidebar menu's row metrics, which the coordinator board's card menu takes too.
-pub(crate) use menu_state::{SIDEBAR_MENU_ROW_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIGHT};
+pub(crate) use menu_state::{
+    MENU_MAX_WIDTH, MENU_MIN_WIDTH, SIDEBAR_MENU_ROW_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIGHT,
+};
 mod feedback_bar;
 pub(crate) mod menus;
 pub(crate) mod model;

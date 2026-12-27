@@ -1,5 +1,6 @@
 mod panels;
 mod row_hint;
+mod turn_off;
 
 use super::{
     actions::NativeSidebarAction,
@@ -13,8 +14,8 @@ use crate::{
     GhostexGpuiApp,
     app::helpers::{
         menu_letters::{
-            menu_key_cell, menu_key_under_pin, menu_row_key, menu_tile_letter, picked_menu_letter,
-            types_a_character,
+            hotkey_waits_for_pointer, menu_key_cell, menu_key_under_pin, menu_row_key,
+            menu_tile_letter, picked_menu_letter, types_a_character,
         },
         *,
     },
@@ -330,7 +331,9 @@ impl GhostexGpuiApp {
                     if matches!(key, "agentsHub" | "allAutomations") {
                         return false;
                     }
-                    !self.sidebar_rail_item_state(key, cx).available
+                    // Turned off from ⋯, it does not come back in this menu.
+                    !crate::app::sidebar_rail::rail_item_off(key)
+                        && !self.sidebar_rail_item_state(key, cx).available
                 })
             };
             rows.retain(not_on_rail);
@@ -590,19 +593,14 @@ impl GhostexGpuiApp {
                         max_height,
                         ..SidebarMenuPanel::new(items, position).with_requested_search()
                     };
-                    if panel.button_width().is_some()
+                    panel.whole_rows = panel.button_width().is_some()
                         || toggle
                             .as_ref()
-                            .is_some_and(|(trigger, _)| trigger == SIDEBAR_MORE_TRIGGER)
-                    {
-                        panel.whole_rows_width = Some(panel.whole_rows_width(|text| {
-                            super::link_chips::ui_text_width(
-                                window.text_system(),
-                                &menu_text(text),
-                                13.0,
-                            )
-                        }));
-                    }
+                            .is_some_and(|(trigger, _)| trigger == SIDEBAR_MORE_TRIGGER);
+                    let text_system = window.text_system().clone();
+                    panel.measure = Some(std::rc::Rc::new(move |text, size| {
+                        super::link_chips::ui_text_width(&text_system, text, size)
+                    }));
                     app.native_sidebar.menu = Some(SidebarMenuState {
                         window: source,
                         account_panel,
@@ -614,6 +612,7 @@ impl GhostexGpuiApp {
                         // CDXC:Tooltips 2026-10-17 DECISION: User (2026-09-15): no tooltip may show while a context menu is open; the suppression is held for as long as the menu is. The one exception, the user's choice on 2026-10-17 ("real tooltip"): the (i) beside New Orchestrator… shows its benefits as a real tooltip while the menu is open, so the suppression is lifted only while the pointer is on that (i) (`set_native_sidebar_menu_info_hover` in agent_launcher_menu.rs). A row's own hint is the other (CDXC:Tooltips 2026-12-26 in menus/row_hint.rs). Every other tooltip stays hidden while a menu is open.
                         tooltips: Some(Root::suppress_tooltips(window, cx)),
                         hinted: None,
+                        hovered: None,
                         region,
                         rail,
                         opened_at: web_time::Instant::now(),
@@ -784,7 +783,7 @@ impl GhostexGpuiApp {
             cx.notify();
             return;
         }
-        let Some(items) = items else {
+        let Some(mut items) = items else {
             return;
         };
         truncate_panels(menu, panel_index + 1);
@@ -792,6 +791,12 @@ impl GhostexGpuiApp {
         let Some(panel) = menu.panels.get_mut(panel_index) else {
             return;
         };
+        // A menu without letters opens one without them.
+        if panel.items[item_index]["noLetters"] == true {
+            for item in &mut items {
+                item["noLetters"] = Value::Bool(true);
+            }
+        }
         panel.child_item = Some(item_index);
         panel.armed = None;
         let from = match pointer_x {
@@ -802,7 +807,7 @@ impl GhostexGpuiApp {
             None => row,
         };
         let on_open = items.first().and_then(|item| item.get("onOpen")).cloned();
-        menu.panels.push(SidebarMenuPanel {
+        menu.push_panel(SidebarMenuPanel {
             placement: SidebarMenuPlacement::Attached {
                 owner: row,
                 from,
@@ -1025,7 +1030,7 @@ impl GhostexGpuiApp {
                     })
                     .and_then(|row| row["command"]["sessionId"].as_str())
                     .map(str::to_owned);
-                menu.panels.push(child);
+                menu.push_panel(child);
                 if let Some(sid) = playbook_prefetch_sid {
                     self.gx_store_prefetch_coordinator_playbook_for_row(&sid, cx);
                 }
@@ -1047,7 +1052,7 @@ impl GhostexGpuiApp {
                 menu.account_panel = command["sessionId"]
                     .as_str()
                     .map(|id| (id.to_owned(), panel_index + 1));
-                menu.panels.push(SidebarMenuPanel {
+                menu.push_panel(SidebarMenuPanel {
                     center_x,
                     ..SidebarMenuPanel::new(
                         vec![serde_json::json!({"label": "Loading accounts…", "disabled": true})],
@@ -1469,9 +1474,26 @@ impl GhostexGpuiApp {
                     panel.move_selection(key);
                 }
             }
+            // The row's x (menus/turn_off.rs): Delete turns it red and Enter answers, so a key held
+            // down never turns things off one after another.
+            "delete" | "backspace" => {
+                let panel_index = menu.panels.len() - 1;
+                if let Some(index) = menu.panels[panel_index].selected {
+                    app.press_native_sidebar_menu_turn_off(panel_index, index, true, window, cx);
+                }
+            }
             "enter" | "space" | "right" => {
                 let panel_index = menu.panels.len() - 1;
                 let panel = &menu.panels[panel_index];
+                if key == "enter"
+                    && let Some(index) = panel.selected
+                    && panel.turn_off_is_armed(&panel.items[index])
+                {
+                    app.press_native_sidebar_menu_turn_off(panel_index, index, false, window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if let Some(index) = panel.selected {
                     if key == "right" && panel.items[index].get("secondary").is_some() {
                         app.activate_native_sidebar_menu_secondary(panel_index, index, cx);

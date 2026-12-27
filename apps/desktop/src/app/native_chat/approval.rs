@@ -52,6 +52,7 @@ impl NativeChatView {
                     &summary,
                     crate::app::native_chat::tone_card::is_shell_tool(&tool),
                     expanded,
+                    false,
                     p,
                 ),
             );
@@ -243,6 +244,7 @@ impl NativeChatView {
             },
             None,
             Some(&display["detail"]),
+            None,
             None,
             None,
             p,

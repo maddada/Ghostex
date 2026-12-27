@@ -74,8 +74,8 @@ pub(crate) struct ProjectContextInput {
     /// Ask Ghostex AI's project (`PresentationProject::is_help_home`): its chats are listed in
     /// Main Hub (`chief.rs` `lift_into_home`) and its own group is never drawn empty.
     pub(crate) is_help_home: bool,
-    /// The No project project (`PresentationProject::is_no_project`): drawn even when empty, and
-    /// its menu offers only New Chat and Hide (Q5282 A).
+    /// The No project project (`PresentationProject::is_no_project`): drawn only while it
+    /// holds a session (`is_empty_no_project` in assemble.rs), and its menu offers only New Chat and Hide (Q5282 A).
     pub(crate) is_no_project: bool,
     /// Autopilot's supervisor system project (`PresentationProject::autopilot_supervisor_project`):
     /// its sessions are listed under Autopilot in Ghostex AI while Main Hub is on, and its own
@@ -288,7 +288,7 @@ pub(crate) fn build_group(
                 super::project_tooltip::project_title_tooltip(
                     plan,
                     project,
-                    sessions.len(),
+                    super::own_rows::own_row_count(&sessions),
                     home_folder,
                 )
             }),
@@ -533,7 +533,10 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
         if row.lifecycle_state == "running" {
             summary.running_count += 1;
         }
-        if row.lifecycle_state == "running" && is_terminal_or_browser {
+        if row.lifecycle_state == "running"
+            && is_terminal_or_browser
+            && session.nesting.is_own_row()
+        {
             summary.awake_count += 1;
         }
     }

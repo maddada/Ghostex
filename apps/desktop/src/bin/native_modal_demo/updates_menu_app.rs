@@ -976,7 +976,7 @@ pub(crate) mod gx_store {
         }))
     }
 
-    /// app/gx_store/language_files.rs, which Settings > Experience reads for the Language row's
+    /// app/gx_store/language_files.rs, which Settings > General reads for the Language row's
     /// status line. The preview asks no gxserver for a language file, so nothing is ever
     /// downloading or failed and the row shows no status line.
     pub(crate) mod language_files {

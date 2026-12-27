@@ -328,7 +328,13 @@ impl NativeChatView {
                         p,
                         cx,
                     );
-                    catch_up.into_iter().chain(snooze).chain([button]).collect()
+                    let buttons = catch_up.into_iter().chain(snooze).chain([button]).collect();
+                    super::row_rest::header_buttons(
+                        buttons,
+                        kind.element.into(),
+                        self.header_menu_open(kind.element),
+                        p,
+                    )
                 } else {
                     Vec::new()
                 },
@@ -384,6 +390,7 @@ impl NativeChatView {
                                 .aria_expanded(value["more"]["expanded"] == true)
                                 .child(text(&value["more"], "label"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.free_inbox_height();
                                     this.invoke(more.clone(), cx);
                                 })),
                         ),
@@ -399,7 +406,7 @@ impl NativeChatView {
         out
     }
 
-    /// One status: the gray mark, its title, the thread that sent it and when. A click opens the
+    /// One status: the gray mark, its title and when. A click opens the
     /// page (which moves it to Recent), or a to-do style status's floating card; under the pointer
     /// the time gives way to the Seen check. A suggestion has Queue it and Dismiss instead.
     fn dock_status_row(
@@ -432,7 +439,7 @@ impl NativeChatView {
         // work_cards/sizes.rs `dock_text_cut`).
         //
         // CDXC:Coordinators 2026-12-24 DECISION:
-        // User, of a Finished row whose long title sat alone under its icon and age: "wtf is this wrapping here please fix this so it's like all the others in the inbox it's very bad". Every status and Review row keeps to one line at any width: the thread's name (Review's pill) gives way first, then the title is cut; the age and buttons stay at the right. Supersedes the 2026-12-21 row that put a title too long for its line on a second one, and Review's in a narrow chat.
+        // User, of a Finished row whose long title sat alone under its icon and age: "wtf is this wrapping here please fix this so it's like all the others in the inbox it's very bad". Every status and Review row keeps to one line at any width: the title is cut, and the age or the buttons stay at the right. The thread's name is in the title's tooltip and on the card (CDXC:Inbox 2026-12-27). Supersedes the 2026-12-21 row that put a title too long for its line on a second one, and Review's in a narrow chat.
         let title = text(row, "title");
         let end_room = DOCK_GAP + dock_trail_button().max(dock_text_width(&sent, 14.0, p, cx));
         let word_room = if word.is_empty() {
@@ -442,25 +449,22 @@ impl NativeChatView {
         };
         let whole =
             dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room - word_room;
-        // A suggestion's Queue it and Dismiss stand after its time, which then has no Seen check to
+        // A suggestion's Queue it and Dismiss stand in its time's place, which then has no Seen check to
         // give way to (suggestion_queue.rs).
-        let (buttons_room, buttons) = match self.row_suggestion_buttons(row, &seen, whole, p, cx) {
-            Some((room, buttons)) => (room + DOCK_GAP, Some(buttons)),
+        // They show under the pointer (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
+        let rest_name = format!("status:{key}");
+        let at_rest = !self.row_pointed_at(&rest_name);
+        let own = (!at_rest)
+            .then(|| self.row_suggestion_buttons(row, &seen, whole, p, cx))
+            .flatten();
+        let (buttons_room, buttons) = match own {
+            Some((room, buttons)) => (room + DOCK_GAP - end_room, Some(buttons)),
             None => (0.0, None),
         };
         let seen = if buttons.is_some() { Value::Null } else { seen };
-        let whole = whole - buttons_room;
-        let thread_room = thread_room(
-            whole,
-            dock_text_width(&title, 14.0, p, cx),
-            dock_text_width(&thread, 14.0, p, cx),
-        );
-        let title_room = match thread_room {
-            Some(room) => whole - DOCK_GAP - room,
-            None => whole,
-        };
-        // The whole title on hover when it is cut, and the thread's name when it has no room.
-        let title_tip = if thread_room.is_none() && !thread.is_empty() {
+        let title_room = whole - buttons_room;
+        // The whole title when it is cut, and always the thread that sent it.
+        let title_tip = if !thread.is_empty() {
             Some(format!("{title} \u{b7} {thread}"))
         } else {
             dock_text_cut(&title, 14.0, gpui::FontWeight::NORMAL, title_room, p, cx)
@@ -554,20 +558,13 @@ impl NativeChatView {
                     crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                 })
             });
-        let thread = thread_room.map(|room| {
-            div()
-                .flex_shrink_0()
-                .max_w(px(room * s))
-                .truncate()
-                .text_color(p.muted)
-                .child(thread)
-        });
         let context_rows = Self::row_menu(row);
         div()
             .id(gpui::SharedString::from(format!(
                 "dock-status:{key}:{index}"
             )))
             .group(hover.clone())
+            .on_hover(Self::point_at_row(rest_name, cx))
             .role(gpui::Role::Button)
             .aria_label(if word.is_empty() {
                 text(row, "title")
@@ -598,8 +595,8 @@ impl NativeChatView {
                 line.child(div().flex_shrink_0().text_color(p.muted).child(word))
             })
             .child(label)
-            .children(thread)
-            .child(end)
+            // They take the time's place, as the Seen check does.
+            .when(buttons.is_none(), |line| line.child(end))
             .children(buttons)
             .on_click(cx.listener(move |this, _, window, cx| {
                 if note {
@@ -652,14 +649,22 @@ impl NativeChatView {
         let sent = text(row, "age");
         let opened = review["opened"] == true;
         let medium = gpui::FontWeight::NORMAL;
-        let end_room = dock_text_width(&button, 14.0, p, cx)
-            + BUTTON_PAD
-            + dock_text_width(&sent, 14.0, p, cx).max(dock_trail_button())
-            + 2.0 * DOCK_GAP;
+        // At rest only what it asks (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
+        let menu_key = format!("review:{key}");
+        let at_rest = !self.row_pointed_at(&menu_key) && !self.dock_row_menu_open(&menu_key);
+        let word = super::row_rest::rest_word(row, sent.clone());
+        let end_room = if at_rest {
+            dock_text_width(&word, 14.0, p, cx) + DOCK_GAP
+        } else {
+            dock_text_width(&button, 14.0, p, cx)
+                + BUTTON_PAD
+                + dock_text_width(&sent, 14.0, p, cx).max(dock_trail_button())
+                + 2.0 * DOCK_GAP
+        };
         let whole = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room;
         let pill_room = dock_text_width(&pill, 12.0, p, cx) + 2.0 * PILL_PAD + DOCK_GAP;
         // In a narrow chat the pill gives its room to the title; the item's card says the rest.
-        let pill_shown = !pill.is_empty() && whole - pill_room >= LEAST_TITLE;
+        let pill_shown = !at_rest && !pill.is_empty() && whole - pill_room >= LEAST_TITLE;
         let title_room = if pill_shown { whole - pill_room } else { whole };
         let title_cut = dock_text_cut(&title, 14.0, medium, title_room, p, cx);
         let label = div()
@@ -718,13 +723,14 @@ impl NativeChatView {
         };
         // When it came, and over it on hover the ⋯ with the row's actions, as on a ping.
         let hover = gpui::SharedString::from(format!("dock-review-hover:{key}"));
-        let stamp = self.row_age_menu(&format!("review:{key}"), &sent, &hover, row, p, cx);
+        let stamp = self.row_age_menu(&menu_key, &sent, &hover, row, p, cx);
         let menu = Self::row_menu(row);
         let line = div()
             .id(gpui::SharedString::from(format!(
                 "dock-review:{key}:{index}"
             )))
             .group(hover)
+            .on_hover(Self::point_at_row(menu_key, cx))
             .role(gpui::Role::Button)
             .aria_label(title)
             .w_full()
@@ -750,8 +756,19 @@ impl NativeChatView {
             .child(mark)
             .child(label)
             .children(why)
-            .child(act)
-            .child(stamp);
+            .when(!at_rest, |line| line.child(act).child(stamp))
+            .when(at_rest, |line| {
+                line.child(
+                    div()
+                        .flex_shrink_0()
+                        // As tall as with its button, so the row keeps its height.
+                        .h(px(dock_trail_button() * s))
+                        .flex()
+                        .items_center()
+                        .text_color(p.muted)
+                        .child(word),
+                )
+            });
         let row = row.clone();
         line.on_click(cx.listener(move |this, _, window, cx| {
             // A page opens as a page; the rest shows its card, which says what to check.
@@ -763,42 +780,6 @@ impl NativeChatView {
             this.open_review_row(&row, command, window, cx);
         }))
         .into_any_element()
-    }
-}
-
-/// The most a status row's thread name takes, and the least it is worth showing in (unscaled).
-const THREAD_MOST: f32 = 180.0;
-const THREAD_LEAST: f32 = 48.0;
-
-/// The width a status row's thread name gets beside its title, both on a line `whole` wide (all
-/// unscaled): what the title leaves, or `None` when that is too little to read (or there is no
-/// name). So the name is cut, then goes, before the title loses a letter.
-fn thread_room(whole: f32, title: f32, thread: f32) -> Option<f32> {
-    let full = thread.min(THREAD_MOST);
-    // A point spare, so rounding never cuts a title that fits.
-    let left = whole - DOCK_GAP - title - 1.0;
-    if thread <= 0.0 {
-        None
-    } else if left >= full {
-        Some(full)
-    } else {
-        (left >= THREAD_LEAST).then_some(left)
-    }
-}
-
-#[cfg(test)]
-mod room_tests {
-    use super::*;
-
-    #[test]
-    fn the_thread_name_gives_way_before_the_title() {
-        // Room for both, then a cut name, then none; a title past the whole line takes it all.
-        assert_eq!(thread_room(500.0, 200.0, 90.0), Some(90.0));
-        assert_eq!(thread_room(500.0, 200.0, 400.0), Some(THREAD_MOST));
-        assert_eq!(thread_room(300.0, 200.0, 400.0), Some(89.0));
-        assert_eq!(thread_room(250.0, 200.0, 400.0), None);
-        assert_eq!(thread_room(500.0, 2000.0, 90.0), None);
-        assert_eq!(thread_room(500.0, 200.0, 0.0), None);
     }
 }
 

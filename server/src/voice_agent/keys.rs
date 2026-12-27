@@ -267,6 +267,17 @@ pub(super) enum KeyState {
     Unreadable,
 }
 
+/// Whether a voice provider has a key here, without opening it.
+pub(crate) fn any_key_saved(paths: &GxserverPaths) -> bool {
+    [Provider::Xai, Provider::OpenAi]
+        .into_iter()
+        .any(|provider| {
+            uses_chatgpt_signin(paths, provider)
+                || reference_path(paths, provider).is_file()
+                || sealed_path(paths, provider).is_file()
+        })
+}
+
 /// Opens the saved key to see that it still can: one small file and the vault key the vault
 /// caches for the process, cheap enough for every read.
 pub(super) fn key_state(paths: &GxserverPaths, provider: Provider) -> KeyState {

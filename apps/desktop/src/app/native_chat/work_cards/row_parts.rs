@@ -628,17 +628,9 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let pinned = self
-            .board
-            .dock_menu_row
-            .as_ref()
-            .is_some_and(|(row, menu)| {
-                row == key
-                    && self
-                        .option_menu
-                        .as_ref()
-                        .is_some_and(|open| open.entity_id() == *menu)
-            });
+        let pinned = self.dock_row_menu_open(key);
+        // It keeps its place beside the buttons while the row's Choices are open too.
+        let shown = pinned || self.row_menu_open(key);
         let row = row.clone();
         let menu_key = key.to_owned();
         let (button_id, label, icon) = (
@@ -657,7 +649,7 @@ impl NativeChatView {
             .child(
                 div()
                     .text_color(p.muted)
-                    .when(pinned, |age| age.opacity(0.0))
+                    .when(shown, |age| age.opacity(0.0))
                     .group_hover(hover.clone(), |style| style.opacity(0.0))
                     .child(age.to_string()),
             )
@@ -674,7 +666,7 @@ impl NativeChatView {
                     .items_center()
                     .justify_center()
                     .rounded(px(6.0 * s))
-                    .when(!pinned, |dots| dots.opacity(0.0))
+                    .when(!shown, |dots| dots.opacity(0.0))
                     .when(pinned, |dots| dots.bg(p.foreground.opacity(0.08)))
                     .group_hover(hover.clone(), |style| style.opacity(1.0))
                     .chat_cursor_pointer()
@@ -697,6 +689,13 @@ impl NativeChatView {
                     ),
             )
             .into_any_element()
+    }
+
+    /// Whether the ⋯ menu of the row `key` is open.
+    pub(in crate::app::native_chat) fn dock_row_menu_open(&self, key: &str) -> bool {
+        (self.board.dock_menu_row.as_ref()).is_some_and(|(row, menu)| {
+            row == key && (self.option_menu.as_ref()).is_some_and(|open| open.entity_id() == *menu)
+        })
     }
 
     /// Opens a dock row's menu at `at` with the app's dropdown, inside the window it was pressed

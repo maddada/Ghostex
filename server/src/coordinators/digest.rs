@@ -214,6 +214,11 @@ pub fn forget_coordinator_digest(db: &Connection, coordinator: &SessionKey, told
     write_lines(db, coordinator, &lines);
 }
 
+/// Maximum passive digest lines included on the first message right after compaction so up to 40
+/// stale auto-handled lines do not pile onto fresh rules and memory (CDXC:Coordinators 2026-12-27
+/// Q1139 RT-3).
+pub const POST_COMPACT_DIGEST_MAX_LINES: usize = 8;
+
 /// Formats passive digest lines into one compact block for `<ghostex-system>`.
 pub fn format_coordinator_digest(lines: &[String]) -> Option<String> {
     if lines.is_empty() {
@@ -221,6 +226,28 @@ pub fn format_coordinator_digest(lines: &[String]) -> Option<String> {
     }
     let mut out = String::from("Handled automatically since your last turn (no action needed):");
     for line in lines {
+        out.push_str("\n- ");
+        out.push_str(line);
+    }
+    Some(out)
+}
+
+/// Formats passive digest lines capped to the newest `max_lines` entries, noting how many older
+/// auto-handled lines were omitted when the queue exceeds the cap.
+pub fn format_coordinator_digest_capped(lines: &[String], max_lines: usize) -> Option<String> {
+    if lines.is_empty() {
+        return None;
+    }
+    if lines.len() <= max_lines {
+        return format_coordinator_digest(lines);
+    }
+    let omitted = lines.len() - max_lines;
+    let tail = &lines[omitted..];
+    let mut out = String::from("Handled automatically since your last turn (no action needed):");
+    out.push_str(&format!(
+        "\n- ({omitted} earlier auto-handled updates omitted after compaction)"
+    ));
+    for line in tail {
         out.push_str("\n- ");
         out.push_str(line);
     }

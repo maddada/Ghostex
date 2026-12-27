@@ -14,6 +14,7 @@ use gpui_component::ElementExt as _;
 
 use super::back_forward::BackForwardPlace;
 use super::bar_buttons::{self, SlotLook};
+use super::middle_click::BarButton;
 use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, FROM_EDGE, readable};
@@ -44,6 +45,8 @@ const NAME_LEAST: f32 = 120.0;
 /// Kept free beside an island's tabs, to pick the island up by.
 const GRIP: f32 = 20.0;
 const BAR_GROUP: &str = "island-bar";
+/// A button there is nothing to press for.
+pub(super) const FAINT: f32 = 0.35;
 /// keys.rs's.
 pub(super) const FILL_KEYS: &str = "cmd+alt+enter";
 
@@ -268,7 +271,7 @@ impl IslandsStage {
         let marks = ICON + if heard { ICON_GAP + SPEAKER } else { 0.0 };
         let filled = self.fills_window(id);
         // The three dots, fill and the close button.
-        let ends = 2.0 * BUTTON + GAP + filled.map_or(0.0, |_| BUTTON + GAP);
+        let ends = 3.0 * BUTTON + 2.0 * GAP;
         let free = room - ends - GAP - add_tab_room;
         let name = match (page, alone) {
             (Some(_), true) => page_controls_least(true) + GAP + room * LEAST,
@@ -280,14 +283,24 @@ impl IslandsStage {
         let outside_room = if outside { OUTSIDE } else { 0.0 };
         let (slots, named) =
             self.bar_slots_in(tile, width, spare - outside_room, free - marks, window, cx);
-        let more_owner = {
+        let (more_owner, place, places) = {
             // Its menu has what is not in it.
             let mut bars = self.bars.borrow_mut();
             let drawn = bars.entry(id).or_default();
             drawn.outside = outside;
             drawn.tabs.borrow_mut().clear();
+            drawn.buttons.borrow_mut().clear();
             drawn.slots = slots.iter().map(|(slot, ..)| *slot).collect();
-            drawn.more.clone()
+            (
+                drawn.more.clone(),
+                drawn.place.clone(),
+                drawn.buttons.clone(),
+            )
+        };
+        // What in the bar a middle click leaves alone.
+        let spare_it = |hides: bool| {
+            let places = places.clone();
+            move |at| places.borrow_mut().push(BarButton { at, hides })
         };
         let details_too = !slots
             .iter()
@@ -300,11 +313,14 @@ impl IslandsStage {
         let annotate = beside >= if alone { marks } else { NAME_LEAST };
         let what_least = beside.min(room * LEAST).max(marks);
         let add_tab_btn = has_view.then(|| {
-            button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "").on_click(
-                cx.listener(move |_, _, _, cx| {
+            button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "")
+                .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(AddTabAsked(id));
-                }),
-            )
+                }))
+                .on_prepaint({
+                    let spare = spare_it(false);
+                    move |at, _, _| spare(at)
+                })
         });
         let what = div()
             .min_w_0()
@@ -337,13 +353,23 @@ impl IslandsStage {
                         .child(icon)
                         .when(shows, |what| what.child(title(face, TEXT)))
                         .children(face.dot.map(dot))
-                        .children(self.speaker(content, face, cx))
+                        .children(self.speaker(content, face, cx).map(|speaker| {
+                            let spare = spare_it(false);
+                            speaker.on_prepaint(move |at, _, _| spare(at))
+                        }))
                         .children(add_tab_btn)
                 } else {
                     let page =
                         page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
                     let room = (room - buttons - GAP - page - add_tab_room - GRIP).max(0.0);
+                    let spare = spare_it(false);
                     what.gap(px(BETWEEN))
+                        .on_children_prepainted(move |at, _, _| {
+                            // With what is between two tabs.
+                            if let Some(at) = at.into_iter().reduce(|all, at| all.union(&at)) {
+                                spare(at);
+                            }
+                        })
                         .child(self.tabs(tile, room, window, cx))
                         .children(add_tab_btn)
                 }
@@ -371,16 +397,37 @@ impl IslandsStage {
             )
             .children(back_forward.map(|buttons| {
                 let space = if alone { ICON_GAP } else { GAP } - GAP;
-                div().flex_none().mr(px(space)).child(buttons)
+                let spare = spare_it(false);
+                div()
+                    .flex_none()
+                    .mr(px(space))
+                    .child(buttons)
+                    .on_prepaint(move |at, _, _| spare(at))
             }))
             .child(what)
             .children(page.map(|page| {
                 let controls = self.page_controls(id, content, page, annotate, outside, cx);
-                let middle = div().min_w_0().flex().justify_center().child(controls);
+                let spare = spare_it(false);
+                let middle = div()
+                    .on_children_prepainted(move |at, _, _| at.into_iter().for_each(&spare))
+                    .min_w_0()
+                    .flex()
+                    .justify_center()
+                    .child(controls);
                 middle.when(!alone, |middle| middle.flex_1())
             }))
+            .on_prepaint(move |at, _, _| place.set(Some(at)))
             .child(
                 div()
+                    .on_children_prepainted({
+                        let spare = spare_it(!menu_open && !picking && !current);
+                        move |at, _, _| {
+                            // With what is between them.
+                            if let Some(at) = at.into_iter().reduce(|all, at| all.union(&at)) {
+                                spare(at);
+                            }
+                        }
+                    })
                     .map(|buttons| {
                         if page.is_some() && alone {
                             buttons.flex_1().justify_end()
@@ -411,7 +458,7 @@ impl IslandsStage {
                             })
                     })
                     .children(slots)
-                    .children(filled.map(|filled| self.fill_button(id, filled, current, cx)))
+                    .child(self.fill_button(id, filled, current, cx))
                     .child({
                         // What the keys do too: of several tabs the one in front.
                         let (label, front) =
@@ -440,13 +487,21 @@ impl IslandsStage {
 
     /// CDXC:Islands 2026-12-27 DECISION:
     /// User: "please put the maximize button here to the left of the x button exactly". So fill is a button right before the close button, with nothing ever between the two, and it stays in a narrow bar and can't be unpinned, like the three dots and the close button. Supersedes 2026-12-26, when it was a row of the three dots.
+    ///
+    /// CDXC:Islands 2026-12-27 DECISION:
+    /// User: "i don't like that the maximise button isn't shown in ur screenshot i see empty space there" and "maximize (faded/disabled if not usable)". So every pane has it, and it is faded and does nothing where the pane is as wide as the window anyway, alone or with others only above or below it. Supersedes the same day's button that only showed beside another pane.
     fn fill_button(
         &self,
         id: TileId,
-        filled: bool,
+        filled: Option<bool>,
         current: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let Some(filled) = filled else {
+            let label = "Already as wide as the window";
+            return still_button("fill", TITLEBAR_ICON_MAXIMIZE, 15.0, BUTTON, label, "")
+                .opacity(FAINT);
+        };
         let (label, icon) = if filled {
             ("Share the window", "titlebar/minimize.svg")
         } else {

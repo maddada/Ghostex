@@ -17,9 +17,11 @@ use super::text::{
 };
 use super::wire::{QuickAccessGroup, QuickAccessIcon, QuickAccessRow};
 use crate::app_lifecycle::{AppLifecycleAction, APP_LIFECYCLE_ACTIONS, APP_LIFECYCLE_MESSAGE_TYPE};
-use crate::sidebar_rail::{rail_item, EXTENSION_PLACES};
+use crate::sidebar_rail::{rail_item, rail_item_ready, EXTENSION_PLACES};
 use crate::sidebar_view::text::js_trim;
-use ghostex_settings_catalog::{built_in_extensions, hotkey_definitions, HotkeyDefinition, J};
+use ghostex_settings_catalog::{
+    agents_in_terminal, built_in_extensions, hotkey_definitions, HotkeyDefinition, J,
+};
 
 const GHOSTEX_CHANGELOG_URL: &str = "https://github.com/maddada/Ghostex/releases";
 const DEFAULT_SIDEBAR_COMMAND_ICON: &str = "playerPlay";
@@ -516,6 +518,13 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
                 && !PANE_ACTION_COMMAND_IDS.contains(&definition.id)
                 && !QUESTION_COMMAND_IDS.contains(&definition.id)
                 && !hidden.contains(definition.id)
+                // Toggle Chat View and Toggle Agent Actions while agents in the terminal are hidden.
+                && !agents_in_terminal::row_hidden(definition.id, || {
+                    data.settings()
+                        .get(agents_in_terminal::KEY)
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
                 // A hotkey of a built-in extension that is off (Session Note while Session notes is).
                 && built_in_extensions::hotkey_shown_with(definition.id, |key| {
                     data.settings().get(key).and_then(Value::as_bool)
@@ -546,6 +555,9 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
         SIDEBAR_MESSAGE_COMMANDS
             .iter()
             .filter(|(command_id, _, _)| !hidden.contains(command_id))
+            .filter(|(command_id, _, _)| {
+                *command_id != "automations" || rail_item_ready("allAutomations")
+            })
             .map(
                 |(command_id, search_text, title)| PaletteCommand::SidebarMessage {
                     command_id,

@@ -21,9 +21,6 @@ impl GhostexGpuiApp {
             "search" | "commands" | "settings" | "theme" | "remote" | "docs" => {
                 state.available = true
             }
-            "mainHub" => {
-                state.available = true;
-            }
             "hermes" => {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.bots_enabled);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.bots_mode);
@@ -52,6 +49,10 @@ impl GhostexGpuiApp {
             }
             _ => {}
         }
+        // Turned off from ⋯ in the app (app/sidebar_rail/off.rs).
+        if crate::app::sidebar_rail::rail_item_off(key) {
+            state.available = false;
+        }
         state
     }
 
@@ -69,13 +70,6 @@ impl GhostexGpuiApp {
             ),
             "commands" => self.dispatch_native_sidebar_ui(
                 json!({"type": "sidebarAction", "action": ghostex_gx_core::COMMANDS_ACTION}),
-                cx,
-            ),
-            "mainHub" => self.handle_native_sidebar_action(
-                &crate::app::native_sidebar::actions::NativeSidebarAction {
-                    command: json!({ "type": "chief", "op": "open" }),
-                },
-                window,
                 cx,
             ),
             "settings" => {

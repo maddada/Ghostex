@@ -245,6 +245,9 @@ pub(crate) struct StatusNote {
     /// When the user queued it for the agent; empty again once it was sent (suggestion_queue.rs).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) queued_at: String,
+    /// The entry of the chat's queue it waits in then, by its row's id.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) queued_in: String,
     /// Its agent is still asked whether the project has it already (suggestions.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) held: Option<super::suggestions::Held>,
@@ -282,7 +285,8 @@ pub(crate) struct AnswerDelivery {
     pub(crate) message: String,
     /// The same id on every attempt, so a slow send that did land is never typed twice.
     pub(crate) request_id: String,
-    /// The other suggestions this one message is about (suggestion_queue.rs).
+    /// The other suggestions this one message is about, from a gxserver of 2026-12-26 that queued
+    /// them outside the chat's queue (suggestion_queue.rs).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) others: Vec<String>,
     pub(crate) attempts: usize,
@@ -523,6 +527,7 @@ impl NeedsYouRecord {
         note.seen_at = now;
         if at.is_none() {
             note.queued_at.clear();
+            note.queued_in.clear();
             note.answer.clear();
         }
         if note.is_suggestion() {
@@ -935,22 +940,29 @@ pub(crate) fn write_lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Saves `record` into the session's `runtimeSettings`. Returns whether a row changed.
+/// Saves `record` into the session's `runtimeSettings`, with the queued suggestions' entries in the
+/// chat's queue (suggestion_queue.rs). Returns whether a row changed.
 pub(crate) fn write(
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
     record: &NeedsYouRecord,
 ) -> Result<bool, DomainStateError> {
-    let value = serde_json::to_string(record).unwrap_or_else(|_| "{}".to_string());
-    db.execute(
-        &format!(
-            "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{RUNTIME_KEY}', json(?3)) WHERE projectId = ?1 AND sessionId = ?2"
-        ),
-        rusqlite::params![project_id, session_id, value],
-    )
-    .map(|changed| changed > 0)
-    .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
+    let save = |db: &rusqlite::Connection, record: &NeedsYouRecord| {
+        let value = serde_json::to_string(record).unwrap_or_else(|_| "{}".to_string());
+        db.execute(
+            &format!(
+                "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{RUNTIME_KEY}', json(?3)) WHERE projectId = ?1 AND sessionId = ?2"
+            ),
+            rusqlite::params![project_id, session_id, value],
+        )
+        .map(|changed| changed > 0)
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
+    };
+    crate::session_chat_queue::with_write_tx(db, |db| {
+        let kept = super::suggestion_queue::with_entries(db, (project_id, session_id), record)?;
+        save(db, kept.as_ref().unwrap_or(record))
+    })
 }
 
 /// Whether `until` is a future RFC3339 timestamp right now.
@@ -1132,6 +1144,7 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             }
             if note.is_queued() {
                 value["queuedAt"] = json!(note.queued_at);
+                value["queuedIn"] = json!(note.queued_in);
             }
             if !note.raised_at.is_empty() {
                 value["raisedAt"] = json!(note.raised_at);
@@ -1148,8 +1161,7 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             }
             value
         }).collect::<Vec<_>>(),
-        // This gxserver queues suggestions and sends them together, and takes `op:
-        // "sendQueued"` (suggestion_queue.rs).
+        // This gxserver queues suggestions and sends them together (suggestion_queue.rs).
         "queuesSuggestions": true,
         // This gxserver keeps why the user dismissed a suggestion (`op: "seen"` with `text`).
         "dismissReasons": true,

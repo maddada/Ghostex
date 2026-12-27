@@ -11,11 +11,17 @@ use serde_json::{json, Map, Value};
 use crate::ghostex_cli::settings::{self as catalog, CatalogEntry};
 
 /// The Settings pages the look settings are on: the Interface group's Themes, Text & Fonts,
-/// Size & Zoom and Window & Layout.
+/// Size & Zoom and Window & Layout. The terminal's look is on Settings > Terminal since 2026-12-27
+/// and still belongs to a theme (`terminal_look`).
 ///
 /// CDXC:Theming 2026-11-20 WHY:
 /// Interface became four pages on 2026-11-18 (CDXC:Settings in the desktop's settings_modal/model.rs), which moved the pane outline, its colour, the work area frame, the pane gap, text strength, fonts and sizes off the `theme` page. Checking only `theme` then refused them, so every agent-made look in Settings > Themes failed with "is not a look setting" (user report 2026-11-20). A look is anything on the Interface pages.
 const LOOK_TABS: &[&str] = &["theme", "textFonts", "sizeZoom", "windowLayout"];
+
+fn is_look_setting(entry: &CatalogEntry) -> bool {
+    LOOK_TABS.contains(&entry.tab.as_str())
+        || ghostex_settings_catalog::terminal_look::is_look_key(&entry.key)
+}
 
 /// The groups `ghostex theme read` lists the look settings in. A key in none of them is a
 /// Transparency setting when it starts with `windowGlass`, else a Window one.
@@ -93,7 +99,7 @@ pub(crate) fn look_entries(settings: &Map<String, Value>) -> Vec<&'static Catalo
                 .settings
                 .iter()
                 .filter(|entry| {
-                    LOOK_TABS.contains(&entry.tab.as_str())
+                    is_look_setting(entry)
                         && entry.agent_writable
                         && !catalog::hidden_here(entry, settings)
                 })
@@ -108,7 +114,7 @@ pub(crate) fn look_entry(
     settings: &Map<String, Value>,
 ) -> Result<&'static CatalogEntry, String> {
     let entry = catalog::find_entry(key).map_err(|error| error.to_string())?;
-    if !LOOK_TABS.contains(&entry.tab.as_str()) {
+    if !is_look_setting(entry) {
         return Err(format!(
             "\"{}\" ({}) is not a look setting. Change it with `ghostex settings set {} <value>`.",
             entry.title, entry.key, entry.key
