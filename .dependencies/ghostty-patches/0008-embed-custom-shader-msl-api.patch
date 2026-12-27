@@ -1,6 +1,6 @@
 --- a/src/apprt/embedded.zig
 +++ b/src/apprt/embedded.zig
-@@ -2576,5 +2576,24 @@
+@@ -2713,5 +2713,24 @@
                  ptr.backend = null;
              }
          }

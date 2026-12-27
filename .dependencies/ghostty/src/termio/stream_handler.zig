@@ -206,16 +206,19 @@ pub const StreamHandler = struct {
         comptime action: Stream.Action.Tag,
         value: Stream.Action.Value(action),
     ) void {
-        self.vtFallible(action, value) catch |err| {
-            log.warn("error handling VT action action={} err={}", .{ action, err });
-        };
+        self.vtFallible(action, value) catch |err| vtFailed(action, err);
     }
 
     /// The stream's hook for runs it knows are printable ASCII.
     pub fn vtPrintAscii(self: *StreamHandler, bytes: []const u8) void {
-        self.terminal.printSliceAscii(bytes) catch |err| {
-            log.warn("error handling VT action action=print_slice err={}", .{err});
-        };
+        self.terminal.printSliceAscii(bytes) catch |err| vtFailed(.print_slice, err);
+    }
+
+    /// This is noinline to keep failure handling and logging out of the
+    /// hot VT action path.
+    noinline fn vtFailed(action: Stream.Action.Tag, err: anyerror) void {
+        @branchHint(.cold);
+        log.warn("error handling VT action action={} err={}", .{ action, err });
     }
 
     inline fn vtFallible(
@@ -341,8 +344,9 @@ pub const StreamHandler = struct {
             .resize_window => self.surfaceMessageWriter(.{ .resize_window = value }),
             .xtversion => try self.reportXtversion(),
             .device_attributes => try self.deviceAttributes(value),
-            .device_status => try self.deviceStatusReport(value.request),
+            .device_status => try self.deviceStatusReport(value),
             .kitty_keyboard_query => try self.queryKittyKeyboard(),
+            .modify_key_query => try self.queryModifyOtherKeys(),
             .kitty_keyboard_push => {
                 log.debug("pushing kitty keyboard mode: {}", .{value.flags});
                 self.terminal.screens.active.kitty_keyboard.push(value.flags);
@@ -878,10 +882,38 @@ pub const StreamHandler = struct {
 
     pub fn deviceStatusReport(
         self: *StreamHandler,
-        req: terminal.device_status.Request,
+        value: terminal.StreamAction.DeviceStatus,
     ) !void {
-        switch (req) {
+        switch (value.request) {
             .operating_status => self.messageWriter(.{ .write_stable = "\x1B[0n" }),
+
+            .printer_status,
+            .udk_status,
+            .locator_status,
+            .locator_type,
+            .macro_space,
+            .data_integrity,
+            .multiple_sessions,
+            => self.messageWriter(.{
+                .write_stable = terminal.device_status.fixedReport(value.request).?,
+            }),
+
+            .keyboard_status => {
+                var msg: termio.Message = .{ .write_small = .{} };
+                var writer: std.Io.Writer = .fixed(&msg.write_small.data);
+                // The level we report in deviceAttributes.
+                try terminal.device_status.encodeKeyboardReport(&writer, .vt220);
+                msg.write_small.len = @intCast(writer.end);
+                self.messageWriter(msg);
+            },
+
+            .memory_checksum => {
+                var msg: termio.Message = .{ .write_small = .{} };
+                var writer: std.Io.Writer = .fixed(&msg.write_small.data);
+                try terminal.device_status.encodeMemoryChecksumReport(&writer, value.id);
+                msg.write_small.len = @intCast(writer.end);
+                self.messageWriter(msg);
+            },
 
             .cursor_position => {
                 const pos = self.cursorReportPos();
@@ -982,6 +1014,20 @@ pub const StreamHandler = struct {
             self.terminal.screens.active.kitty_keyboard.current().int(),
         });
 
+        self.messageWriter(.{
+            .write_small = .{
+                .data = data,
+                .len = @intCast(resp.len),
+            },
+        });
+    }
+
+    pub fn queryModifyOtherKeys(self: *StreamHandler) !void {
+        // XTQMODKEYS reply: `CSI > 4 ; Pv m`.
+        var buf: [16]u8 = undefined;
+        const report = try self.terminal.modifyOtherKeysReport(&buf);
+        var data: termio.Message.WriteReq.Small.Array = undefined;
+        const resp = try std.fmt.bufPrint(&data, "\x1b[{s}", .{report});
         self.messageWriter(.{
             .write_small = .{
                 .data = data,

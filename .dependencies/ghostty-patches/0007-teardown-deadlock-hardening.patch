@@ -88,7 +88,7 @@
          },
  
          // Unhandled, so far.
-@@ -3841,6 +3848,7 @@
+@@ -3902,6 +3909,7 @@
          // Keep track of our last reported viewport cell for event
          // deduplication.
          opts.last_cell = &self.mouse.event_point;
@@ -317,7 +317,7 @@
                  // here.
                  if (mutex) |m| m.unlock(global.io());
                  defer if (mutex) |m| m.lockUncancelable(global.io());
--                if (mb.queue.push(global.io(), msg, .{ .forever = {} }) == 0) msg.deinit();
+-                _ = mb.queue.push(global.io(), msg, .{ .forever = {} });
 +                // Ghostex patch (2026-07-11): bounded, not `.forever`. This
 +                // queue is drained only by the io thread's loop wakeup. Once
 +                // the io thread enters threadExit (surface teardown) nothing

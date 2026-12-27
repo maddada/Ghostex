@@ -32,7 +32,7 @@ patch_files() {
 		echo "src/config/CApi.zig include/ghostty.h"
 		;;
 	0006-mouse-cmd-click-encode-and-mod-dedupe)
-		echo "src/input/mouse_encode.zig"
+		echo "src/input/mouse_encode.zig src/terminal/c/mouse_encode.zig"
 		;;
 	0007-teardown-deadlock-hardening)
 		echo "src/Surface.zig src/renderer/generic.zig src/termio/Exec.zig src/termio/Termio.zig src/termio/mailbox.zig src/termio/stream_handler.zig"
