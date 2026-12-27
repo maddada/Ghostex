@@ -434,7 +434,7 @@ fn render_page(
     });
     let mut group = v_flex().w_full().min_w_0().child(row);
     if has_sections && page_present {
-        let mut list = v_flex().ml(px(8.0)).min_w_0().gap(px(2.0));
+        let mut list = v_flex().w_full().pl(px(8.0)).min_w_0().gap(px(2.0));
         for section in page.sections {
             let section_key = format!("{}:{}", tab.id(), section.id);
             let has_sub = !section.subsections.is_empty();
@@ -467,13 +467,17 @@ fn render_page(
                 .cursor_pointer()
                 .text_size(px(13.0))
                 .line_height(px(18.0))
-                .text_color(hsla(if section.active { p.foreground } else { dim }))
+                .text_color(hsla(if section.active {
+                    p.foreground
+                } else {
+                    p.muted
+                }))
                 .when(section.active, |this| {
                     this.font_weight(FontWeight::MEDIUM)
                         .bg(hsla(rail_selected_fill(p)))
                 })
                 .when(!section.active, |this| {
-                    this.hover(move |this| this.text_color(hsla(p.muted)).bg(hsla(wash)))
+                    this.hover(move |this| this.text_color(hsla(p.foreground)).bg(hsla(wash)))
                 })
                 .on_press(cx, move |shell, window, cx| {
                     shell.select_section(tab, &section_id, window, cx);
