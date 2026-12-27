@@ -57,7 +57,7 @@ pub struct MenuItem {
     /// The second line of an agent launcher account row.
     pub detail: Option<String>,
     pub suffix: Option<String>,
-    /// A small chip after the label ("New" on Import Chats...).
+    /// A small chip after the label ("main" on a project's main folder).
     pub tag: Option<String>,
     pub image_data_url: Option<String>,
     pub agent_icon: Option<String>,

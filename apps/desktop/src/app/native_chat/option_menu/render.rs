@@ -592,6 +592,7 @@ impl ChatOptionMenuPanel {
                     self.selected = Some(enabled[position]);
                     self.keyed = true;
                     self.scroll.scroll_to_item(enabled[position]);
+                    self.key_row_hint(enabled[position], window, cx);
                 }
             }
             // A row with a number key (the new chat bar's where menu: 1 to 4) picks it.
@@ -666,8 +667,8 @@ impl Render for ChatOptionMenuPanel {
             .overflow_y_scroll()
             .track_scroll(&self.scroll);
         let letters = self.letters();
-        // A menu with an arrow or a tick keeps their column in every row, so its keys line up.
-        let right_marks = self.rows.iter().any(super::geometry::has_right_mark);
+        // A menu with an arrow keeps its column in every row, so its keys line up.
+        let arrows = self.rows.iter().any(super::geometry::has_arrow);
         for (index, row) in self.rows.iter().enumerate() {
             if row["snoozePicker"].is_object() {
                 body = body.children(self.snooze_picker.clone());
@@ -764,7 +765,11 @@ impl Render for ChatOptionMenuPanel {
                 } else {
                     gpui::Role::MenuItem
                 })
-                .aria_label(label.clone())
+                .aria_label(if super::geometry::starred(row) {
+                    format!("{label}, Recommended")
+                } else {
+                    label.clone()
+                })
                 .when_some(row["checked"].as_bool(), |item, checked| {
                     item.aria_toggled(if checked {
                         gpui::Toggled::True
@@ -913,9 +918,14 @@ impl Render for ChatOptionMenuPanel {
                             .flex()
                             .items_center()
                             .gap(px(6.0 * scale))
-                            .child(div().min_w_0().text_ellipsis().child(label))
-                            // A pick-several ask's recommended answer keeps its star.
-                            .when(row["pick"] == true && row["recommended"] == true, |this| {
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .when(row["answer"] != true, |name| name.text_ellipsis())
+                                    .child(label),
+                            )
+                            // An ask's recommended answer keeps its star, beside its name.
+                            .when(super::geometry::starred(row), |this| {
                                 this.child(
                                     svg()
                                         .path("titlebar/star-filled.svg")
@@ -971,6 +981,8 @@ impl Render for ChatOptionMenuPanel {
             // (CDXC:AgentProviders 2026-11-26 in gx-chat-core extras/native_switch.rs).
             if let Some(info) = row["info"].as_str().map(str::to_owned) {
                 let modes_card = row["infoCard"] == "switchModes";
+                // An answer's opens in the card beside the menu (row_hints.rs), off its rows.
+                let beside = row["infoCard"] == "beside";
                 let info_bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
                 let info_bounds_writer = info_bounds.clone();
                 item = item.child(
@@ -992,7 +1004,14 @@ impl Render for ChatOptionMenuPanel {
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .when(!modes_card, |button| {
+                        .when(beside, |button| {
+                            button.on_hover(cx.listener(
+                                move |panel, hovered: &bool, window, cx| {
+                                    panel.hover_row_hint(index, *hovered, window, cx);
+                                },
+                            ))
+                        })
+                        .when(!modes_card && !beside, |button| {
                             button.tooltip_stays_on_press().tooltip(move |window, cx| {
                                 crate::app::native_sidebar::tooltips::compact_card_tooltip(
                                     info.clone(),
@@ -1027,7 +1046,19 @@ impl Render for ChatOptionMenuPanel {
                         .child(value.to_owned()),
                 );
             }
-            if let Some(key) = menu_row_key(letter, super::geometry::row_hotkey(row)) {
+            let key = menu_row_key(letter, super::geometry::row_hotkey(row));
+            // In a menu without arrows the key ends the row, after the row's tick.
+            let tick_before_key = key.is_some() && !arrows && row["checked"] == true;
+            if tick_before_key && row["toggle"] != true {
+                item = item.child(
+                    svg()
+                        .path("titlebar/check.svg")
+                        .flex_shrink_0()
+                        .size(px(m.icon * scale))
+                        .text_color(foreground),
+                );
+            }
+            if let Some(key) = key {
                 item = item.child(menu_key_cell(key, foreground.into(), scale));
             }
             if row["toggle"] == true {
@@ -1055,7 +1086,7 @@ impl Render for ChatOptionMenuPanel {
                     )
                     .flex_shrink_0(),
                 );
-            } else if right_marks {
+            } else if arrows || row["checked"] == true && !tick_before_key {
                 item = item.child(div().flex_shrink_0().size(px(m.icon * scale)).when(
                     children || row["checked"] == true,
                     |item| {

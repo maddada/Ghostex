@@ -47,7 +47,7 @@ const AUDIT_FILE: &str = "coordinator-relayed-answers.json";
 /// Trust and Remember; since 2026-12-05 also an account wait's choices, a sign-in's or an exited
 /// agent's restart, and a key for a screen Ghostex cannot read row by row. Each goes through the
 /// same checks as on the thread's own card (answer_http.rs), with the caller who clicked.
-const RELAYED_KINDS: [&str; 14] = [
+const RELAYED_KINDS: [&str; 15] = [
     "question",
     "approval",
     "terminalChoice",
@@ -64,12 +64,27 @@ const RELAYED_KINDS: [&str; 14] = [
     // Switch to the other agent (`switch_agent_offer`): stops the wait like Stop, then asks the
     // coordinator to carry the work on (session_chat_send/answer_http.rs).
     "switchAgent",
+    crate::session_snoozed_waits::SNOOZE_WAIT_KIND,
 ];
 
 /// The answers that leave the card open: a key pressed on a screen Ghostex cannot read (the next
-/// key goes to the same screen) and turning on an account (the card then offers it). They mark no
+/// key goes to the same screen), turning on an account (the card then offers it) and a snooze,
+/// which only quiets the thread's dots (session_snoozed_waits.rs). They mark no
 /// card answered and write no audit line; the card ends when the thread's screen moves on.
-const NON_FINAL_KINDS: [&str; 2] = ["terminalKey", "accountTurnOn"];
+const NON_FINAL_KINDS: [&str; 3] = [
+    "terminalKey",
+    "accountTurnOn",
+    crate::session_snoozed_waits::SNOOZE_WAIT_KIND,
+];
+
+/// Whether this is a snooze (or its end) of a thread's wait that has no card to name, such as a
+/// secret: it answers nothing, so it needs none.
+fn snoozes_without_card(kind: &str, key: &str) -> bool {
+    kind == crate::session_snoozed_waits::SNOOZE_WAIT_KIND && key == NO_CARD_KEY
+}
+
+/// The `key` a snooze names when the thread's row carries no card.
+const NO_CARD_KEY: &str = "wait";
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -789,7 +804,9 @@ pub fn begin_relayed_answer(
                 "That session is not one of this coordinator's threads.",
             ));
         }
-        let Some(card) = live_card(&relay_key, &key) else {
+        let card = live_card(&relay_key, &key)
+            .or_else(|| snoozes_without_card(kind, &key).then_some(Value::Null));
+        let Some(card) = card else {
             return Err(card_ended(&relay_key, &key).unwrap_or_else(|| {
                 refused("That card changed before your answer arrived. Look at it again.")
             }));
@@ -909,6 +926,7 @@ pub fn begin_peer_relayed_answer(
             .ok_or_else(|| refused("That session is not one of this coordinator's threads."))?;
         let card = match super::peer_thread_card(&session) {
             Some(card) if card["key"].as_str() == Some(key.as_str()) => card,
+            _ if snoozes_without_card(kind, &key) => Value::Null,
             None if kind == "approval" => {
                 return Err(crate::session_chat_send::over_approvals::approval_over(
                     &thread.0, &thread.1, params,

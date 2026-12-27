@@ -151,6 +151,7 @@ pub(crate) fn insert_attention_alerts(session: &mut Value, is_background: bool) 
             .get("pendingQuestionCount")
             .and_then(Value::as_u64)
             .is_some_and(|count| count > 0);
+    let wait_snoozed = session.get("waitSnoozed") == Some(&Value::Bool(true));
     insert_worker_red_dot_stamps(session, role);
     let Some(attention) = session
         .get_mut("attention")
@@ -159,6 +160,10 @@ pub(crate) fn insert_attention_alerts(session: &mut Value, is_background: bool) 
         return;
     };
     if attention.get("alerts") == Some(&Value::Bool(false)) {
+        return;
+    }
+    if wait_snoozed && attention["kind"].as_str() != Some("finished") {
+        attention["alerts"] = Value::Bool(false);
         return;
     }
     let alerts = attention_state_alerts(

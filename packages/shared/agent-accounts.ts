@@ -66,6 +66,11 @@ export interface AgentAccount {
   signInEndsAt?: string | null;
   /** `signInEndsAt` is within a week. */
   signInEndsSoon?: boolean;
+  /**
+   * This account runs here on a one-year token instead of a sign-in: the day it ends and the computer that sent it.
+   * Both are null for a token saved outside Ghostex; the field is missing or null for a normal sign-in.
+   */
+  longToken?: { endsAt: string | null; endsSoon: boolean; from: string | null } | null;
   sessionCount: number;
 }
 export interface AccountHelper {
@@ -193,6 +198,42 @@ export type AgentAccountsRequest =
   | { operation: 'stopRecovery' }
   | { operation: 'helperStatus'; fresh?: boolean }
   | { operation: 'helperAction'; provider: AccountProvider; action: AccountHelperToolAction };
+/**
+ * A Claude account's one-year token (`claude setup-token`) for the user's computers without a screen, from the
+ * `longToken…` operations. SEE-ALSO: packages/gx-protocol/src/long_token.rs (the same shapes).
+ */
+export interface AccountLongToken {
+  accountId: string;
+  name: string;
+  /** `waiting`: the browser approval (`authUrl`) is open. `error`: the last try to make one failed (`detail`). */
+  state: 'none' | 'waiting' | 'ready' | 'ended' | 'error';
+  authUrl?: string;
+  detail?: string;
+  madeAt?: string;
+  endsAt?: string;
+  endsSoon: boolean;
+  /** Cloud boxes use the same token. */
+  boxes: boolean;
+  /** Every connected computer, and those that have or still have to drop the token. */
+  computers: AccountLongTokenComputer[];
+}
+export interface AccountLongTokenComputer {
+  serverId: string;
+  name: string;
+  /** The user ticked it. */
+  allowed: boolean;
+  connected: boolean;
+  state: 'off' | 'waiting' | 'ready' | 'signedInThere' | 'older' | 'error' | 'removing';
+  detail?: string;
+}
+export type AccountLongTokensRequest =
+  | { operation: 'longTokens' }
+  | { operation: 'longTokenMake' | 'longTokenCancel' | 'longTokenEnd'; id: string }
+  | { operation: 'longTokenComputer'; id: string; serverId: string; allowed: boolean };
+/** What each of them answers. */
+export interface AccountLongTokensResult {
+  longTokens: AccountLongToken[];
+}
 export type AccountsTransport = (request: AgentAccountsRequest) => Promise<AgentAccountsState>;
 export interface AccountSetupJob {
   createdAt: number;

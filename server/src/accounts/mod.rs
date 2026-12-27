@@ -50,6 +50,7 @@ pub(crate) mod limit_wait;
 mod limits_order;
 pub(crate) mod live_usage;
 pub(crate) mod login_expired;
+pub(crate) mod long_token;
 pub(crate) mod model;
 pub(crate) mod model_fallback;
 mod moved_slots;

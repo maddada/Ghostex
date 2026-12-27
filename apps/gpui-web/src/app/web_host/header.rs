@@ -316,7 +316,7 @@ impl GhostexGpuiApp {
                     let reopening = !open
                         && app
                             .session_details_dismissed_at
-                            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(350));
+                            .is_some_and(crate::app::window::menu_press::MenuClosed::by_this_press);
                     if !reopening {
                         app.session_details_choices.set(&key, !open);
                         // One panel at a time beside the chat: the Work panel makes way.

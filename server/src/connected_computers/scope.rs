@@ -123,6 +123,10 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // The main computer for connectors serving this computer's agents' connector calls
     // (connectors/main_computer/). Only gxserver itself sends it: the relay never forwards it.
     "/api/connectorsRemote",
+    // The computer that made a Claude account's one-year token giving it to this one, taking it back
+    // and sending that account's usage (accounts/long_token/). Only gxserver itself sends it: the
+    // relay never forwards it.
+    crate::accounts::long_token::ENDPOINT,
     // The main computer for Media Gen serving keys, defaults, generations, and the unified gallery
     // (media/main_computer/). Only gxserver itself sends it: the relay never forwards it.
     "/api/mediaRemote",

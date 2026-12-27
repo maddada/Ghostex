@@ -62,6 +62,7 @@ pub(crate) fn side_chat_needs(
         let Some(parent) = session.side_chat_parent_session_id.as_ref() else {
             continue;
         };
+        let session = session.quieted();
         if !session.has_question() && !session.awaiting_approval {
             continue;
         }
@@ -190,6 +191,8 @@ pub(crate) fn session_row(
     local_delayed_send: Option<&DelayedSendInput>,
     context: &RowContext<'_>,
 ) -> SessionRow {
+    // Its dots: what is snoozed in the Inbox draws none (`wait_snoozed` keeps the fact).
+    let session = &*session.quieted();
     let side_chats = context
         .side_chat_needs
         .get(&(key.project_id.clone(), key.session_id.clone()))
@@ -377,6 +380,7 @@ pub(crate) fn session_row(
         pending_question_count: session.pending_question_count + side_chats.questions,
         awaiting_answer: session.awaiting_answer || side_chats.awaiting_answer,
         awaiting_approval: session.awaiting_approval || side_chats.approval,
+        wait_snoozed: session.wait_snoozed,
         stuck,
         needs_user_only: needs_user_only(session, side_chats.approval),
         quota_resets_at: session.quota_resets_at.clone(),
@@ -505,9 +509,6 @@ pub(crate) fn session_row(
             },
         },
         is_lead: session.is_lead,
-        lead_link_count: session
-            .lead_link_count
-            .map_or(0, |count| u16::try_from(count).unwrap_or(u16::MAX)),
         lead_linked: session.coordinator_session_id.is_none()
             && session.lead_project_id.is_some()
             && session.lead_session_id.is_some()

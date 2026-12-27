@@ -22,6 +22,7 @@ fn label(pin: &str) -> &'static str {
         "sessionDetails" => "Session Details",
         "share" => "Share",
         "popout" => "Popout",
+        "newPane" => "New pane",
         "bottomPanel" => "Bottom panel",
         _ => "Side panel",
     }
@@ -49,6 +50,7 @@ impl ExtensionsTab {
             "open" => enabled(settings, OPEN_IN),
             "commit" => enabled(settings, "gitActions"),
             "share" => share,
+            "newPane" => enabled(settings, "islands"),
             _ => true,
         };
         let pins = HEADER_PINS.into_iter().filter(|(pin, _)| there(pin));
@@ -57,6 +59,7 @@ impl ExtensionsTab {
                 "sessionDetails" => {
                     RowSpec::new(label(pin)).subtitle("The ring with how full the context is.")
                 }
+                "newPane" => RowSpec::new(label(pin)).subtitle("Only in Ghostex Flow."),
                 "bottomPanel" | "sidePanel" if enabled(settings, "islands") => {
                     RowSpec::new(label(pin)).subtitle("Only in Classic.")
                 }
