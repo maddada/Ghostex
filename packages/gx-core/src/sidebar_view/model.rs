@@ -164,14 +164,43 @@ struct CacheState {
     /// The rows a parent project lists for its worktrees, marked with their worktree
     /// (`worktree_fold.rs`).
     worktree_rows: super::worktree_fold::MarkedRows,
+    /// Cross-project thread rows marked with their `thread_project` label (`thread_fold.rs`).
+    thread_rows: super::thread_fold::ThreadMarkedRows,
     /// The projects a dragged chat can be put with, while chats have places (`placed_chats.rs`).
     placeable: Vec<super::placed_chats::NamedProject>,
 }
 
+/// Replaced sidebar cache structures returned by [`SidebarViewModel::update_deferring_drops`] so
+/// UI hosts can drop hundreds of `CachedGroup` / `GroupCore` / `ProjectContextInput` trees on a
+/// background thread instead of stalling the UI main thread under memory pressure.
+///
+/// Strictly `Send + 'static` (pure `gx-core` data with zero GPUI handles).
+#[derive(Default)]
+pub struct RetiredSidebarCache {
+    previous_state: Option<Box<CacheState>>,
+    replaced_groups: Vec<CachedGroup>,
+    retired_merge: Option<super::merged::MergeCache>,
+}
+
+impl RetiredSidebarCache {
+    pub fn is_empty(&self) -> bool {
+        self.previous_state.is_none()
+            && self.replaced_groups.is_empty()
+            && self.retired_merge.is_none()
+    }
+}
+
+// Compile-time proof that off-thread drops never carry non-Send UI handles.
+const _: fn() = || {
+    fn assert_send_static<T: Send + 'static>() {}
+    assert_send_static::<RetiredSidebarCache>();
+    assert_send_static::<SidebarViewModel>();
+};
+
 /// The sidebar list of one machine, kept up to date from the store.
 #[derive(Default)]
 pub struct SidebarViewModel {
-    state: Option<CacheState>,
+    state: Option<Box<CacheState>>,
     /// Builds the groups and stops there: no machine tabs and no list (see [`Self::groups_only`]).
     groups_only: bool,
 }
@@ -374,6 +403,20 @@ impl SidebarViewModel {
         changes: &ChangeSummary,
         now_ms: u64,
     ) -> bool {
+        let (changed, _retired) = self.update_deferring_drops(core, inputs, changes, now_ms);
+        changed
+    }
+
+    /// Applies what changed and returns any retired cache structures (`CacheState`, replaced
+    /// `CachedGroup`s / `GroupCore`s, retired `MergeCache`) so the caller can drop them on a
+    /// background thread rather than synchronously on the UI main thread.
+    pub fn update_deferring_drops(
+        &mut self,
+        core: &Core,
+        inputs: &SidebarInputs,
+        changes: &ChangeSummary,
+        now_ms: u64,
+    ) -> (bool, RetiredSidebarCache) {
         let machine = machine_id(&inputs.ui.selected_machine_id);
         let merging = machine.is_local() && inputs.host.merge_machines;
         let focus = focus_key(core, &machine, merging);
@@ -395,11 +438,12 @@ impl SidebarViewModel {
                 .is_some_and(|deadline| now_ms >= deadline);
             if changes.is_empty() && !time_passed && state.focus == focus && state.inputs == *inputs
             {
-                return false;
+                return (false, RetiredSidebarCache::default());
             }
         }
+        let mut retired = RetiredSidebarCache::default();
         if reset {
-            self.state = None;
+            retired.previous_state = self.state.take();
         }
 
         let mut previous = self.state.take();
@@ -449,10 +493,20 @@ impl SidebarViewModel {
                     .any(|project| project.machine == machine)
                 || changes.project_order_changed.contains(&machine)
                 || changes.side_state.workspace_groups
-                || previous.inputs.host.recent_project_ids != inputs.host.recent_project_ids
-                || previous.inputs.host.remote_recent_project_ids
-                    != inputs.host.remote_recent_project_ids
+                || previous.inputs.host.parked_project_ids(&machine)
+                    != inputs.host.parked_project_ids(&machine)
         });
+        let dirty_context_projects: BTreeSet<&str> = if previous.is_none() {
+            BTreeSet::new()
+        } else {
+            changes
+                .projects_changed
+                .iter()
+                .chain(&changes.projects_removed)
+                .filter(|project| project.machine == machine)
+                .map(|project| project.project_id.as_str())
+                .collect()
+        };
         // The projection prunes the ticked filters to the ones the Sort & Filter menu still
         // offers before it reads them, so a filter whose tag was turned off in settings (or whose
         // custom tag the daemon dropped) filters nothing.
@@ -608,11 +662,13 @@ impl SidebarViewModel {
             box_rows.remove(session);
         }
 
-        // 4. Membership, per project.
-        let membership_all_dirty = previous.is_none() || meta_dirty;
+        // 4. Membership, per project: retain untouched projects across single-project deltas.
+        let membership_all_dirty = previous.is_none() || changes.side_state.workspace_groups;
         let mut membership: BTreeMap<String, Arc<ProjectMembers>> = BTreeMap::new();
         for project_id in meta.grouped_project_ids() {
-            let reuse = !membership_all_dirty && !dirty_projects.contains(project_id.as_str());
+            let reuse = !membership_all_dirty
+                && !dirty_projects.contains(project_id.as_str())
+                && !dirty_context_projects.contains(project_id.as_str());
             let members = match (&previous, reuse) {
                 (Some(previous), true) => previous.membership.get(project_id).cloned(),
                 _ => None,
@@ -647,6 +703,7 @@ impl SidebarViewModel {
             machine_summaries: BTreeMap::new(),
             merge: None,
             worktree_rows: BTreeMap::new(),
+            thread_rows: HashMap::new(),
             placeable: Vec::new(),
             work: SidebarUpdateWork {
                 reset,
@@ -770,13 +827,20 @@ impl SidebarViewModel {
                     rows.extend(chat_rows);
                 }
             }
-            // A project's facts are kept until the project row, the overlays, or the host's git
-            // numbers move.
-            let project_dirty = meta_dirty
-                || dirty_projects.contains(project_id.as_str())
-                || diff_stats_dirty.contains(project_id);
-            let project = match (&previous, project_dirty) {
-                (Some(previous), false) => previous.project_contexts.get(project_id).cloned(),
+            // A project's facts are kept unless its own daemon row, overlay, worktree count, or
+            // host git diff stats moved — matching `refresh_guest` so a single-project delta does
+            // not rebuild and invalidate all 600 `ProjectContextInput`s and `CachedGroup`s.
+            let project_reusable = previous.as_ref().is_some_and(|prev| {
+                !dirty_context_projects.contains(project_id.as_str())
+                    && !diff_stats_dirty.contains(project_id)
+                    && (!meta_dirty || {
+                        let owner_id = project_key.to_workspace_project_id();
+                        prev.meta.same_project_overlay(&meta, project_id)
+                            && prev.meta.worktree_count(&owner_id) == meta.worktree_count(&owner_id)
+                    })
+            });
+            let project = match (&previous, project_reusable) {
+                (Some(previous), true) => previous.project_contexts.get(project_id).cloned(),
                 _ => None,
             }
             .or_else(|| {
@@ -854,6 +918,9 @@ impl SidebarViewModel {
                 &mut previous_marked,
                 &mut state.worktree_rows,
             );
+            if let Some(prev) = previous.as_mut() {
+                prev.worktree_rows = previous_marked;
+            }
             if let Some(parent) = drawn_focus
                 .active_group_id
                 .as_ref()
@@ -871,7 +938,7 @@ impl SidebarViewModel {
         let mut project_copies = std::collections::BTreeMap::new();
         let mut merged_project_rows = Vec::new();
         if merging {
-            let (cache, outcome) = super::merged::merge_machines(
+            let (cache, retired_merge, outcome) = super::merged::merge_machines(
                 previous.as_mut().and_then(|previous| previous.merge.take()),
                 &super::merged::MergeInput {
                     core,
@@ -885,6 +952,7 @@ impl SidebarViewModel {
                 &mut state.work,
             );
             state.merge = Some(cache);
+            retired.retired_merge = retired_merge;
             // A session of a merged copy is drawn in its entry, so that entry is the active one.
             if let Some(entry) = drawn_focus
                 .active_group_id
@@ -920,7 +988,17 @@ impl SidebarViewModel {
                     &effective.ui.collapse.expanded_coordinators,
                 );
             }
-            super::thread_fold::fold_cross_project_threads(&mut plans, &mut drawn_focus, &placed);
+            let empty_thread_rows = HashMap::new();
+            let previous_thread_rows = previous
+                .as_ref()
+                .map_or(&empty_thread_rows, |prev| &prev.thread_rows);
+            super::thread_fold::fold_cross_project_threads(
+                &mut plans,
+                &mut drawn_focus,
+                &placed,
+                previous_thread_rows,
+                &mut state.thread_rows,
+            );
         }
 
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
@@ -1021,6 +1099,9 @@ impl SidebarViewModel {
                     reusable_folded,
                     self.groups_only,
                 );
+                if let Some(replaced) = prev_cached {
+                    retired.replaced_groups.push(replaced);
+                }
                 (build, folded_sources)
             };
             state.next_deadline_ms = min_deadline(state.next_deadline_ms, build.deadline_ms);
@@ -1037,8 +1118,11 @@ impl SidebarViewModel {
             );
         }
         if self.groups_only {
-            self.state = Some(state);
-            return true;
+            self.state = Some(Box::new(state));
+            if previous.is_some() {
+                retired.previous_state = previous;
+            }
+            return (true, retired);
         }
 
         // 6. The machine tabs. The selected machine's counts come out of the groups just built;
@@ -1151,8 +1235,11 @@ impl SidebarViewModel {
         let changed = previous
             .as_ref()
             .is_none_or(|previous| previous.view != state.view);
-        self.state = Some(state);
-        changed
+        self.state = Some(Box::new(state));
+        if previous.is_some() {
+            retired.previous_state = previous;
+        }
+        (changed, retired)
     }
 }
 
@@ -1514,15 +1601,7 @@ pub(super) fn project_context(
         project_id: project_id.to_string(),
     }
     .to_workspace_project_id();
-    let worktree_count = meta
-        .project_order
-        .iter()
-        .filter(|candidate| {
-            meta.overlay(candidate)
-                .and_then(|overlay| overlay.worktree.as_ref())
-                .is_some_and(|worktree| worktree.parent_project_id == owner_id)
-        })
-        .count();
+    let worktree_count = meta.worktree_count(&owner_id);
     Some(ProjectContextInput {
         project_id: project_id.to_string(),
         title: project.title.clone(),
@@ -1530,7 +1609,7 @@ pub(super) fn project_context(
         icon_data_url: overlay.and_then(|overlay| overlay.icon_data_url.clone()),
         icon_tile: overlay.and_then(|overlay| overlay.icon_tile.clone()),
         ghost_color: overlay.and_then(|overlay| overlay.ghost_color.clone()),
-        discovered_icon_data_url: project.discovered_icon_data_url.clone(),
+        discovered_icon_data_url: loaded.discovered_icon_url(project_id),
         worktree,
         repos: project.repos.iter().map(|repo| repo.name.clone()).collect(),
         extra_folders: project.extra_folders.clone(),

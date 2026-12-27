@@ -591,7 +591,7 @@ pub(crate) fn cancel_external_app_navigation(
 /// The main frame's URL is its last committed one (`about:blank` or empty before the first
 /// commit) and stays put while the app-link navigation is pending, so it tells whether the tab
 /// ever showed a page.
-fn browser_committed_a_page(browser: &cef::Browser) -> bool {
+pub(super) fn browser_committed_a_page(browser: &cef::Browser) -> bool {
     browser.main_frame().is_some_and(|frame| {
         let url = CefString::from(&frame.url()).to_string();
         let url = url.trim();
