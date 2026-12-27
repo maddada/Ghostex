@@ -158,7 +158,7 @@ pub(super) const ACHIEVEMENTS: &[Achievement] = &[
         Group::FirstSteps,
         "show-me",
         "Show Me",
-        "Ask it for a Live page.",
+        "Ask a coordinator for a Live page.",
         Count::Noted,
         Past::PagesShown,
     ),
