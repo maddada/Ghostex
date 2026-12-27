@@ -634,6 +634,11 @@ pub(crate) fn project_insert_values(project: &Value) -> DomainResult<Vec<rusqlit
 pub(crate) fn session_insert_params(
     session: &Value,
 ) -> DomainResult<rusqlite::ParamsFromIter<Vec<rusqlite::types::Value>>> {
+    session_column_values(session).map(rusqlite::params_from_iter)
+}
+
+/// The chat's columns: its project's and its own id, then the ones `write_changed_columns` names.
+pub(crate) fn session_column_values(session: &Value) -> DomainResult<Vec<rusqlite::types::Value>> {
     let object = session
         .as_object()
         .ok_or_else(|| DomainStateError::bad_request("Session must be an object."))?;
@@ -705,7 +710,7 @@ pub(crate) fn session_insert_params(
         sql_optional_text(optional_string(object, "snoozedUntil")),
         sql_i64(bool_field(object, "isParked") as i64),
     ];
-    Ok(rusqlite::params_from_iter(values))
+    Ok(values)
 }
 
 fn sql_text(value: String) -> rusqlite::types::Value {
