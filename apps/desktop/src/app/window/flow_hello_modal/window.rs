@@ -36,7 +36,7 @@ impl FlowHelloKind {
     fn says(self) -> &'static str {
         match self {
             Self::Offer => {
-                "Your chats sit side by side instead of behind tabs, and you swipe along them. You can always go back to Classic, and Flow is also in Settings > Interface > Flow."
+                "Your chats sit side by side instead of behind tabs, and you swipe along them. You can always go back to Classic, and Flow is also in Settings > Flow."
             }
             Self::Switched => {
                 "Your chats now sit side by side instead of behind tabs, and you swipe along them. Everything you had open in Classic is still there, and you can always go back."
