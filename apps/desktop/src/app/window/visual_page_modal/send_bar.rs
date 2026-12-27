@@ -65,7 +65,7 @@ struct SendBarItem {
 #[derive(Default)]
 pub(super) struct SendBar {
     items: Vec<SendBarItem>,
-    /// Which of the window's round buttons the Tab key is on ("more", "pin", "hide", "close").
+    /// Which of the window's round buttons the Tab key is on ("more", "pin", "hide", "fit", "close").
     pub(super) focused_button: String,
     /// How far the row last gave way, and what the page was last told of it.
     fold: u8,

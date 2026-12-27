@@ -784,6 +784,23 @@ bool GhostexGpuiWindowHasParent(void *native_view) {
   return window != nil && window.parentWindow != nil;
 }
 
+bool GhostexGpuiWindowMinimized(void *native_view) {
+  return GhostexGpuiCaptureWindowOfView(native_view).isMiniaturized;
+}
+
+/// Puts a page window that stood on its own on another display back on the window carrying it, once
+/// the app moved it to that window's display (centering it there). A child window stays as it is.
+void GhostexGpuiRejoinCarryingWindow(void *native_view) {
+  NSWindow *window = GhostexGpuiCaptureWindowOfView(native_view);
+  NSWindow *owner = GhostexGpuiCarryingWindow(window);
+  if (!window || !owner || window.parentWindow || !window.isVisible || !owner.isVisible ||
+      owner.isMiniaturized || GhostexGpuiStaysOffParent(window, owner)) {
+    return;
+  }
+  GhostexGpuiSetDragParent(window, nil);
+  [owner addChildWindow:window ordered:NSWindowAbove];
+}
+
 /// Shows the page window `modalNativeView` (just opened, or a hidden page brought back) as the main
 /// window's: its child window as every app modal is (`GhostexGpuiAttachAppModalWindowToMainWindow`),
 /// unless it sits on a display a child window cannot be shown on, where it stays a window of its

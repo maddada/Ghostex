@@ -33,6 +33,7 @@
 - **Gx Air starts with a question.** With no project yet it asks what you would like to do first. Pick an idea or write your own, and it makes the project and starts on it.
 - **Gx Air on the phone (beta).** The same simple look: your projects, one chat at a time, and a message box with only what you need. Turn it on in the phone app under Settings > General, then pick **Switch to Gx Air** in the ☰ menu. The computer's own Gx Air switch doesn't change it.
 - **A new coordinator's first message shows once.** When you started a coordinator with a request, its chat showed that request twice for about half a minute.
+- **Make a Live page large with one click.** The new button between Hide and the X lets the page fill your screen. Click it again and the page stands centered over Ghostex. A double click on the page's top edge does the same. The next page still opens at the size and place you last gave one by hand.
 - **Sections of a Live page have numbers.** Section headings get 1, 2, 3 and the headings under them 1.1, 1.2, so you can write "make 2.4 smaller" in the chat or in Ask for changes and the agent knows what you mean. A new version of a page keeps the numbers.
 - **New worktree also counts when you change the project of a new chat.** The chat used to start in the other project's own folder. Now your pick stays on, whichever you choose first, and if the worktree can't be made your message comes back with the reason.
 - **A coordinator you start in a new worktree stays a coordinator.** It lost its crown and its Work panel there.

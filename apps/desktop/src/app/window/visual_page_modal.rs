@@ -15,7 +15,7 @@
 //! CDXC:SessionChat 2026-10-09 WHY:
 //! The page is loaded with `#gx-theme=light|dark`, which the bootstrap every published page starts with (server/src/visual_pages/theme.rs) reads before first paint, so the page wears the app's appearance rather than the system's. Links the page opens go to the reader's browser, so the window only ever shows the page itself.
 //! CDXC:SessionChat 2026-11-04 DECISION:
-//! User picked "A. No header" on Q1215 (issues-1027/page-window-glass/header-options.html): the page runs to the top edge, round glass buttons (Refresh, Open in browser, Close) float in its top-right corner, the page's own title is the only title, and the window is dragged from its top. The window has no header any more: a 42px band (`PAGE_BAND_HEIGHT`; 36px until the page's send bar moved into it on 2026-12-23) paints the page's own backdrop (`glass.rs`), so it reads as the page's top edge, holds the round controls at its right and the loading spinner or the "Click outside again to close" note at its left, and moves the window everywhere else (double-click zooms). A floating page drops the template's top padding by as much (server/src/visual_pages/theme.rs), so its content starts where it would at the top of a browser tab and never sits under the controls. Supersedes the title and file line of the 2026-10-09 header.
+//! User picked "A. No header" on Q1215 (issues-1027/page-window-glass/header-options.html): the page runs to the top edge, round glass buttons (Refresh, Open in browser, Close) float in its top-right corner, the page's own title is the only title, and the window is dragged from its top. The window has no header any more: a 42px band (`PAGE_BAND_HEIGHT`; 36px until the page's send bar moved into it on 2026-12-23) paints the page's own backdrop (`glass.rs`), so it reads as the page's top edge, holds the round controls at its right and the loading spinner or the "Click outside again to close" note at its left, and moves the window everywhere else (a double click: `window_fit.rs`). A floating page drops the template's top padding by as much (server/src/visual_pages/theme.rs), so its content starts where it would at the top of a browser tab and never sits under the controls. Supersedes the title and file line of the 2026-10-09 header.
 //! CDXC:SessionChat 2026-11-04 WHY:
 //! The controls can't float over the page itself: the page is a windowed CEF browser, a native view nothing drawn in the window can sit above, and a press the page passed back through the page bridge would arrive after its mouse-down, too late to start a window move (`start_window_move` drags with the event being handled). So the band is the window's own, and the page starts under it.
 //! SEE-ALSO: apps/desktop/src/app/visual_page_modal_lifecycle.rs (open and close), apps/desktop/src/app/native_chat/visual.rs (the card), packages/gx-visual (the `open` mark).
@@ -34,6 +34,7 @@ mod question_steps;
 mod send_bar;
 mod snooze_popover;
 mod source;
+mod window_fit;
 
 pub(crate) use glass::{
     GLASS_LOOK_AGAIN, InWindowGlass, PAGE_TOP_DARK, PAGE_TOP_LIGHT, in_window_glass,
@@ -475,6 +476,7 @@ impl GpuiVisualPageModalWindow {
             _glass_bounds: None,
             _frame_watch: frame_watch,
             _frame_save: None,
+            window_fit: Default::default(),
             _click_away: click_away,
             _flush_draft: flush_draft,
             kept: kept_draft::KeptDraft::new(
@@ -489,6 +491,9 @@ impl GpuiVisualPageModalWindow {
         modal.watch_page_source(cx);
         // The window opens on its glass; the page, made on a later frame, appears on it.
         modal.sync_page_glass(false, window, cx);
+        if !beside {
+            modal.follow_window_fit(window, cx);
+        }
         modal
     }
 
@@ -944,6 +949,10 @@ impl GpuiVisualPageModalWindow {
         if self.hidden || self.beside() {
             return;
         }
+        // The size button's own frame is not one to remember.
+        if self.follow_window_fit(window, cx) {
+            return;
+        }
         if let Some(save) =
             frame::keep_moved_frame(&frame::PAGE_WINDOW, window, cx, |this: &Self| !this.hidden)
         {
@@ -1189,7 +1198,7 @@ impl GpuiVisualPageModalWindow {
         let refresh = self.source_changed || self.refreshing;
         let beside = self.beside();
         // The round buttons with their gaps and inset, and the Refresh pill at its widest.
-        let buttons = if beside { 2.0 } else { 4.0 } + if self.place.can_move { 1.0 } else { 0.0 };
+        let buttons = if beside { 2.0 } else { 5.0 } + if self.place.can_move { 1.0 } else { 0.0 };
         let taken = CONTROL_INSET
             + buttons * CONTROL_SIZE
             + (buttons - 1.0) * 6.0
@@ -1228,8 +1237,10 @@ impl GpuiVisualPageModalWindow {
                 (this.host)(VisualPageModalCommand::Hide, cx)
             }),
         );
+        // Between the two (CDXC:SessionChat 2026-12-27 DECISION in window_fit.rs).
+        let fit = self.window_fit_button(glass, cx);
         // CDXC:SessionChat 2026-11-26 DECISION:
-        // User: "in live page swap pin with 3 dots button pls". The Keep open pin sits beside Hide and the ⋯ button beyond it: ⋯, pin, Hide, × in the right corner, and the mirror of that in the left corner (×, Hide, pin, ⋯). Supersedes the pin beyond the ⋯ button, as it was first built for #778.
+        // User: "in live page swap pin with 3 dots button pls". The Keep open pin sits beside Hide and the ⋯ button beyond it: ⋯, pin, Hide, × in the right corner, and the mirror of that in the left corner (×, Hide, pin, ⋯); since 2026-12-27 the size button stands between Hide and the ×. Supersedes the pin beyond the ⋯ button, as it was first built for #778.
         // The pin is filled and in the page's ink while it is on, as the mockup's pin is.
         let (pin_icon, pin_label, pin_glass) = if self.keep_open {
             (
@@ -1265,8 +1276,9 @@ impl GpuiVisualPageModalWindow {
                 .size_full(),
             );
         let place = self.place_button(glass, cx);
-        let (close, hide, pin, more) = (
+        let (close, fit, hide, pin, more) = (
             ringed("close", close),
+            (!beside).then(|| ringed("fit", fit)),
             (!beside).then(|| ringed("hide", hide)),
             (!beside).then(|| ringed("pin", pin)),
             ringed("more", more),
@@ -1280,6 +1292,7 @@ impl GpuiVisualPageModalWindow {
                     h_flex()
                         .gap(px(6.0))
                         .child(close)
+                        .children(fit)
                         .children(hide)
                         .children(pin)
                         .children(place)
@@ -1299,6 +1312,7 @@ impl GpuiVisualPageModalWindow {
                         .children(place)
                         .children(pin)
                         .children(hide)
+                        .children(fit)
                         .child(close),
                 ),
             )
@@ -1334,7 +1348,7 @@ impl GpuiVisualPageModalWindow {
                 if beside {
                     crate::app::render::window_drag_region::window_drag_region(drag_band)
                 } else {
-                    crate::app::render::window_drag_region::child_window_drag_region(drag_band)
+                    Self::window_fit_band(drag_band, cx)
                 }
                 .flex_1()
                 .min_w_0()
