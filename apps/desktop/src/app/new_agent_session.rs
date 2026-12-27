@@ -374,9 +374,11 @@ impl GhostexGpuiApp {
         let remote_machine_id = group_id
             .and_then(ghostex_gx_core::ProjectKey::parse_sidebar_group_id)
             .and_then(|project| project.machine.remote_id().map(str::to_string));
-        if let Some(machine_id) = remote_machine_id {
-            let hud = self.gx_store_remote_sidebar_hud(&machine_id)?;
-            let hud_agents = hud["agents"].as_array()?;
+        let there = remote_machine_id.as_deref();
+        let there = there.and_then(|machine_id| self.gx_store_remote_sidebar_hud(machine_id));
+        if let Some((hud, hud_agents)) =
+            there.and_then(|hud| Some((hud, hud["agents"].as_array()?)))
+        {
             let primary = self.project_agent_id_at(hud_agents, &place).or_else(|| {
                 fallback_launcher_agent_id(hud_agents, hud["defaultAgentId"].as_str(), &place)
             });
@@ -384,7 +386,7 @@ impl GhostexGpuiApp {
                 .into_iter()
                 .next();
         }
-        let hud_agents = self
+        let mut hud_agents = self
             .new_thread_picker_agents
             .clone()
             .or_else(|| {
@@ -397,6 +399,14 @@ impl GhostexGpuiApp {
                 self.gx_store_launch_hud()
                     .and_then(|hud| hud["agents"].as_array().cloned())
             })?;
+        // Nobody knows the agents of a computer that isn't connected. One that both have is asked
+        // for then, so that the start says what is wrong and Try again starts it.
+        if remote_machine_id.is_some() {
+            hud_agents.retain(|agent| {
+                let id = agent["agentId"].as_str();
+                id.is_some_and(|id| !id.starts_with("custom-"))
+            });
+        }
         let default_agent_id = self
             .gx_store
             .runtime_facts
