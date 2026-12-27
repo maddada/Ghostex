@@ -1520,4 +1520,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0117_session_chat_model_selection_failing_since",
         sql: include_str!("migrations/0117_session_chat_model_selection_failing_since.sql"),
     },
+    Migration {
+        id: "0118_achievements",
+        sql: include_str!("migrations/0118_achievements.sql"),
+    },
 ];

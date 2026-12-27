@@ -82,9 +82,9 @@ impl ExtensionsTab {
                 cx,
             ));
         }
-        let about = "What you turned off with the x there. Turn it on to bring it back.";
+        let about = "Not on the rail or in its three dots. Turn one on to bring it back.";
         let rows = settings_section(p, "", Some(about.into()), None, rows)?;
-        let title = "Turned off in the rail's three dots";
+        let title = "Off on the rail";
         Some(card_group(p, title, None, true, rows.into_any_element()))
     }
 }

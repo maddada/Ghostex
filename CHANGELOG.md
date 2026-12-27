@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **New on macOS? You start in Ghostex Flow.** Your chats, terminals and web pages sit side by side, and you swipe through them. If you used Ghostex before, your window stays as it is. Flow is no longer a beta.
+- **Say hello to Ghostex Flow.** If you used Ghostex before, a message shows you once how Flow differs from Classic, with a short moving picture. **Try Flow** switches to it, **Stay in Classic** leaves everything as it is.
+- **Classic is in the rail's three dots.** With Ghostex Flow on, Flow is at the top of the rail and Classic is behind the three dots there. You can pin, unpin and drag both like the other icons. New windows open in the one you picked last.
+- **New here? You start with a shorter rail.** Search and Devices are on it, Flow, Media Gen, Docs and Usage are behind the arrow, and the rest is in the three dots. If you used Ghostex before, your rail stays as it is.
 - **A calmer window to start with.** Agents Hub now starts in the three dots on the left rail, and Open and Commit start in the three dots above a chat. Whatever you pinned or unpinned stays as you set it. To put one back, open its three dots, point at its row and press the pin.
 - **Ghostex AI is only in the sidebar.** It no longer has a second button on the left rail.
 - **No project shows only when it has something in it.** The section appears in the sidebar with its first session and goes with the last one.
@@ -175,6 +179,7 @@
 - **One clipboard for both computers.** When you open a remote screen, what you copied is there, and every new copy follows, both ways, between Mac, Windows and Linux: text with its formatting, and pictures. What a password manager copied stays where it is. Turn off **Share the clipboard** in Settings > Devices > Remote screen on either computer if you don't want it.
 - **Letters such as é and € arrive in a remote screen of Hyprland.** They were lost before.
 - **Settings > Devices looks like the rest of Settings.** One card per group, one line per setting, and each explanation behind its info icon. **Remote screen** starts with its main switch, then has what counts when this screen is shared apart from what counts when you control another computer.
+- **Sign in again works for threads on your other computers.**
 
 ## 14.2.0 - 2026-12-25
 

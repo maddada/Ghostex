@@ -290,6 +290,11 @@ fn account_choices(card: &Value, view: CardView) -> Vec<Choice> {
         }
     }
     keep.extend(ends);
+    if !text(card, "serverId").is_empty() {
+        for choice in &mut keep {
+            open_on_its_computer(card, &raw, choice);
+        }
+    }
     for (index, choice) in keep.iter_mut().enumerate() {
         choice.tone = if choice.answer["kind"] == "stopRecovery" {
             "secondary"
@@ -298,6 +303,93 @@ fn account_choices(card: &Value, view: CardView) -> Vec<Choice> {
         };
     }
     keep
+}
+
+/// The answers a computer takes only from the user's own app, terminal or phone there, by the
+/// notice action they come from (`persons_own` in server/src/session_chat_send/answer_http.rs).
+fn persons_own(answer: &Value) -> bool {
+    answer["kind"] == "restartAgent"
+        && matches!(
+            answer["actionId"].as_str(),
+            Some(
+                RECONNECT_ACCOUNT
+                    | "signInAccount"
+                    | "signInTerminal"
+                    | "agentSignIn"
+                    | "agentSignInCancel"
+                    | "agentSignInOtherWay"
+                    | "agentSignInRetry"
+                    | "agentSignInOpenTerminal"
+                    | "continueAfterVerification"
+                    | "dismissAgentNote"
+                    | "moveChatToItsProject"
+                    | "leaveChatHere"
+            )
+        )
+}
+
+/// Sign in again (or Try again) on the card of a chat that runs on a saved account.
+const RECONNECT_ACCOUNT: &str = "reconnectAccount";
+
+/// Turns a button only the user may press on the thread's computer into one that opens the place
+/// there where they press it: Settings > Accounts on the account that is signed out
+/// (`openAccounts`), else the thread itself (`openThread`). Neither is sent to the thread
+/// ([`answer`]).
+///
+/// CDXC:Security 2026-12-27 WHY: a thread's computer refuses these presses from every other computer, because it cannot tell the user's click there from an agent's. So Sign in again on the card of a thread on another computer always answered "Only you can press this, on one of your own devices.", to the user too. Never loosen that check to make the button work: the user signs in from their own app, which that computer already knows.
+/// SEE-ALSO: `persons_own` in server/src/session_chat_send/answer_http.rs.
+fn open_on_its_computer(card: &Value, notice: &Value, choice: &mut Choice) {
+    if !persons_own(&choice.answer) {
+        return;
+    }
+    let computer = computer_of(card);
+    if choice.answer["actionId"] != RECONNECT_ACCOUNT {
+        choice.tooltip = format!("Opens the thread on {computer}, where you can press this.");
+        choice.answer = json!({ "kind": OPEN_THREAD });
+        return;
+    }
+    let account = notice["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|action| action["id"] == RECONNECT_ACCOUNT)
+        .map(|action| text(action, "accountId"))
+        .unwrap_or_default();
+    choice.tooltip = format!("Opens the accounts of {computer}, where you sign in.");
+    choice.answer = json!({ "kind": OPEN_ACCOUNTS, "accountId": account });
+}
+
+/// What an app says (title, words) when it is not connected to the computer whose Accounts Sign in
+/// again opens.
+pub fn sign_in_there(computer: &str) -> (String, String) {
+    let computer = match computer.trim() {
+        "" => "that computer",
+        name => name,
+    };
+    (
+        format!("Sign in on {computer}"),
+        format!("This worker runs on {computer}, which isn't connected here. Connect to it, or sign in from Ghostex there."),
+    )
+}
+
+/// The answers that only open a place in this app: nothing is sent, and the card stays open.
+const OPEN_TERMINAL_ANSWER: &str = "openTerminal";
+const OPEN_ACCOUNTS: &str = "openAccounts";
+const OPEN_THREAD: &str = "openThread";
+
+fn only_opens(answer: &Value) -> bool {
+    matches!(
+        answer["kind"].as_str(),
+        Some(OPEN_TERMINAL_ANSWER | OPEN_ACCOUNTS | OPEN_THREAD)
+    )
+}
+
+/// The name of the other computer the card's thread runs on.
+fn computer_of(card: &Value) -> &str {
+    match text(card, "computer").trim() {
+        "" => "its computer",
+        name => name,
+    }
 }
 
 /// A screen Ghostex cannot read as a question (`screen`): the keys its own card sends.
@@ -435,7 +527,7 @@ pub(crate) fn choices_in(card: &Value, view: CardView) -> Vec<Choice> {
             label: OPEN_TERMINAL.to_string(),
             tone: "primary",
             tooltip: "Opens that thread's terminal, where you answer it.".to_string(),
-            answer: json!({ "kind": "openTerminal" }),
+            answer: json!({ "kind": OPEN_TERMINAL_ANSWER }),
         }];
     }
     if let Some(InteractivePrompt::Approval {
@@ -578,7 +670,12 @@ pub(crate) fn body_in(card: &Value, view: CardView) -> CardBody {
             Value::Null,
         ),
         _ => (
-            header.to_string(),
+            // Signed in on the thread's own computer, so the card names it.
+            match text(card, "serverId") {
+                "" => header.to_string(),
+                _ if kind == "signIn" => format!("{header} on {}", computer_of(card)),
+                _ => header.to_string(),
+            },
             notice.title.clone(),
             notice.detail.clone().unwrap_or_default(),
             String::new(),
@@ -1369,14 +1466,39 @@ pub fn answer(
         return None;
     }
     let picked = choices_in(&card, view).into_iter().nth(choice)?;
-    // Open terminal opens the thread on its terminal here; nothing is sent to the thread.
-    if picked.answer["kind"] == "openTerminal" {
-        return crate::extras::coordinator_threads::open_thread_terminal(
-            &mut state.extras.panels,
+    // Open terminal opens the thread on its terminal here, and a button only the user may press on
+    // the thread's own computer opens that place there; nothing is sent to the thread.
+    if only_opens(&picked.answer) {
+        let (server_id, project_id, session_id) = (
+            text(&card, "serverId"),
             text(&card, "projectId"),
             text(&card, "sessionId"),
-            request_id,
         );
+        return match picked.answer["kind"].as_str() {
+            Some(OPEN_ACCOUNTS) => Some(Effect::HostAction {
+                action: "openAccountsSettings".to_string(),
+                params: Box::new(json!({
+                    "serverId": server_id,
+                    "projectId": project_id,
+                    "sessionId": session_id,
+                    "computer": text(&card, "computer"),
+                    "accountId": picked.answer["accountId"],
+                })),
+            }),
+            Some(OPEN_THREAD) => crate::extras::coordinator_threads::open_thread(
+                &mut state.extras.panels,
+                server_id,
+                project_id,
+                session_id,
+                request_id,
+            ),
+            _ => crate::extras::coordinator_threads::open_thread_terminal(
+                &mut state.extras.panels,
+                project_id,
+                session_id,
+                request_id,
+            ),
+        };
     }
     // A key or an account turned on leaves the card open for the next press (gxserver relay.rs
     // `NON_FINAL_KINDS`): its label is not kept as the card's answer once applied.
@@ -1412,8 +1534,37 @@ pub fn answer(
     })
 }
 
+/// What to say instead of a card's button that only opens a place in the app, where there is no chat
+/// to open it from: the full Inbox runs its answers without a window (headless.rs).
+pub(crate) fn only_in_the_chat(
+    state: &ChatState,
+    action: &UserAction,
+    context: &crate::state::ChatContext,
+) -> Option<String> {
+    if action.kind != crate::action::ActionKind::AnswerRelayedApproval {
+        return None;
+    }
+    let key = action.param("key").and_then(Value::as_str)?;
+    let choice = action.param("choice").and_then(Value::as_u64)? as usize;
+    let card = relayed_cards(state)
+        .into_iter()
+        .find(|card| text(card, "key") == key && text(card, "status") == "open")?;
+    let picked = choices_in(&card, CardView::of(state, context))
+        .into_iter()
+        .nth(choice)
+        .filter(|picked| only_opens(&picked.answer))?;
+    let place = match text(&card, "serverId") {
+        "" => String::new(),
+        _ => format!("This is on {}. ", computer_of(&card)),
+    };
+    Some(format!(
+        "{place}Open the chat and press {} there.",
+        picked.label
+    ))
+}
+
 /// Whether `answerRelayedApproval` ends its card (Catch up holds only those behind an Undo): a key
-/// for a thread's screen or an account turned on leaves it open, and Open terminal only opens it.
+/// for a thread's screen or an account turned on leaves it open, and some buttons only open a place.
 pub(crate) fn is_final(
     state: &ChatState,
     action: &UserAction,
@@ -1426,7 +1577,7 @@ pub(crate) fn is_final(
         .into_iter()
         .find(|card| Some(text(card, "key")) == key && text(card, "status") == "open")
         .and_then(|card| choices_in(&card, view).into_iter().nth(choice? as usize))
-        .is_some_and(|picked| !non_final(&picked.answer) && picked.answer["kind"] != "openTerminal")
+        .is_some_and(|picked| !non_final(&picked.answer) && !only_opens(&picked.answer))
 }
 
 /// The cards that wait on the user in this chat, oldest asked first.

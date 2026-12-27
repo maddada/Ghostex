@@ -15,7 +15,26 @@ use super::draft::{draft_title, github_username, with_reporter, FeedbackClient};
 use super::follow_up::{remember_follow_up_token, FollowUp};
 use super::relay::FeedbackSubmission;
 
-pub(crate) const FEEDBACK_COMMENT_ENDPOINT: &str = "/api/feedbackComment";
+pub const FEEDBACK_COMMENT_ENDPOINT: &str = "/api/feedbackComment";
+
+/// Public entry point for integration tests driving `/api/draftFeedback`, `/api/sendFeedback` and
+/// `/api/feedbackComment` directly through the real HTTP handler.
+pub async fn handle_feedback_http_for_test(
+    state_dir: PathBuf,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+) -> (u16, Value) {
+    let response = handle_feedback_http(state_dir, endpoint_path, request_id, body)
+        .await
+        .response;
+    let status = response.status().as_u16();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("read feedback response body");
+    let json = serde_json::from_slice(&bytes).expect("parse feedback response json");
+    (status, json)
+}
 
 /// `draftFeedback { app, message, githubUsername? }` answers `{ title, body, footer }`: the issue
 /// the message becomes (the reporter line on top when a username is given), which the client shows
@@ -118,6 +137,13 @@ fn send_feedback(
     if params.get("dryRun").and_then(Value::as_bool) == Some(true) {
         return Ok(submission.dry_run());
     }
+    if let Some(reason) = super::relay::feedback_send_blocked_reason() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            super::relay::TEST_COPY_FEEDBACK_BLOCKED_CODE,
+            reason,
+        ));
+    }
     let issue = submission
         .send()
         .map_err(|message| (StatusCode::BAD_GATEWAY, "feedbackRelay", message))?;
@@ -138,6 +164,13 @@ fn comment_feedback(
         .map_err(|message| (StatusCode::BAD_REQUEST, "badRequest", message))?;
     if params.get("dryRun").and_then(Value::as_bool) == Some(true) {
         return Ok(follow_up.dry_run());
+    }
+    if let Some(reason) = super::relay::feedback_send_blocked_reason() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            super::relay::TEST_COPY_FEEDBACK_BLOCKED_CODE,
+            reason,
+        ));
     }
     follow_up
         .send()

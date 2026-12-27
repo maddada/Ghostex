@@ -1,19 +1,14 @@
-//! The sidebar's slim "Report a bug or feedback" bar, docked at its bottom above the usage
-//! meters, below the one card that may show there (phone_card.rs, github_star.rs).
+//! Feedback or Bug at the sidebar's bottom (getting_started/): what it opens, and what hiding it
+//! does.
 //!
-//! CDXC:Feedback 2026-12-09 DECISION:
-//! User: "we need to add a new bar that allows the user to submit bugs/feedback", then "let the user dismiss it. When dismissed, open the sidebar's menu and highlight its Send Bug / Feedback row, with a short note there asking them to please report any issues they find, and saying we aim to resolve bugs and feedback within a very short time. Show that highlight once on dismiss, then the bar stays gone (remember it)". The bar is slim like the Connect a Phone entry and opens the same Send Bug / Feedback pop-up as the ☰ menu's row (apps/desktop/src/app/window/feedback_modal/). Its × hides it for good on this computer (one small file in Ghostex's state folder; the web build forgets on reload) and opens the ☰ menu once with that row pointed out (`callout`, menus.rs).
+//! CDXC:Feedback 2026-12-27 DECISION:
+//! User: "we need to add a new bar that allows the user to submit bugs/feedback", then "let the user dismiss it. When dismissed, open the sidebar's menu and highlight its Send Bug / Feedback row, with a short note there asking them to please report any issues they find, and saying we aim to resolve bugs and feedback within a very short time. Show that highlight once on dismiss, then the bar stays gone (remember it)" (2026-12-09). Since 2026-12-27 it is no bar of its own but the "Feedback or Bug" button in the Getting started card's last row (CDXC:Achievements 2026-12-27 in getting_started/mod.rs), so it can be hidden only once that card's steps are gone. Hidden is for good on this computer (one small file in Ghostex's state folder; the web build forgets on reload).
 //! SEE-ALSO: packages/gx-core/src/sidebar_menu/navigation.rs (the ☰ row), apps/mobile/app/src/screens/FeedbackScreen.tsx (the phone's form).
 
-use super::appearance::SidebarAppearance;
-use crate::{GhostexGpuiApp, app::helpers::*};
-use gpui::{
-    AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, px,
-};
+use crate::GhostexGpuiApp;
 use std::sync::Mutex;
 
-/// What the menu row says when the bar's × points it out.
+/// What the menu row says when the × points it out.
 const MENU_NOTE: &str =
     "Please report any issue you find. We aim to fix bugs and feedback very quickly.";
 
@@ -34,7 +29,7 @@ fn state_path() -> Option<std::path::PathBuf> {
     None
 }
 
-fn dismissed() -> bool {
+pub(super) fn dismissed() -> bool {
     let mut held = DISMISSED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -58,74 +53,38 @@ fn dismiss() {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::write(&path, br#"{ "dismissed": true }"#));
     if let Err(error) = written {
-        log::warn!("Could not save the feedback bar's dismissal: {error}");
+        log::warn!("Could not save that Feedback or Bug is hidden: {error}");
     }
 }
 
 impl GhostexGpuiApp {
-    pub(crate) fn render_native_sidebar_feedback_bar(
-        &self,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> Option<AnyElement> {
-        if dismissed() {
-            return None;
-        }
-        let scale = appearance.scale;
-        Some(
-            self.native_sidebar_bottom_bar_row(
-                "native-sidebar-feedback-bar",
-                "titlebar/message-circle.svg",
-                "Report a bug or feedback",
-                2.0,
-                true,
-                appearance,
-            )
-            .role(gpui::Role::Button)
-            .aria_label("Report a bug or feedback")
-            .on_click(cx.listener(|app, _, _, cx| {
-                cx.stop_propagation();
-                // The same `feedback` action the ☰ menu's Send Bug / Feedback row runs.
-                app.dispatch_native_sidebar_ui(
-                    serde_json::json!({ "type": "sidebarAction", "action": "feedback" }),
-                    cx,
-                );
-            }))
-            .child(
-                div()
-                    .id("native-sidebar-feedback-bar-hide")
-                    .size(px(20.0 * scale))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
-                    .cursor_pointer()
-                    .hover(|button| button.bg(appearance.hover))
-                    .role(gpui::Role::Button)
-                    .aria_label("Hide (still in the ☰ menu)")
-                    .tooltip(|window, cx| {
-                        crate::app::screenshot_mode::tooltip("Hide (still in the ☰ menu)")
-                            .build(window, cx)
-                    })
-                    .on_click(
-                        cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
-                            cx.stop_propagation();
-                            dismiss();
-                            app.point_out_feedback_menu_row(event.position(), scale, window, cx);
-                            cx.notify();
-                        }),
-                    )
-                    .child(titlebar_svg_icon(
-                        "titlebar/x.svg",
-                        11.0 * scale,
-                        appearance.muted,
-                    )),
-            ),
-        )
-        .map(IntoElement::into_any_element)
+    /// Opens the Send Bug / Feedback pop-up, the way the ☰ menu's row does.
+    pub(super) fn open_native_sidebar_feedback(&mut self, cx: &mut gpui::Context<Self>) {
+        self.dispatch_native_sidebar_ui(
+            serde_json::json!({ "type": "sidebarAction", "action": "feedback" }),
+            cx,
+        );
     }
 
-    /// Opens the ☰ menu with its Send Bug / Feedback row pointed out, once, as the bar goes.
+    /// Hides the button for good and shows, once, where it still is.
+    pub(super) fn dismiss_native_sidebar_feedback(
+        &self,
+        press: gpui::Point<gpui::Pixels>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        dismiss();
+        let scale = self
+            .native_sidebar
+            .snapshot
+            .as_ref()
+            .map_or(1.0, |snapshot| {
+                super::appearance::SidebarAppearance::from_hud(&snapshot.hud, window).scale
+            });
+        self.point_out_feedback_menu_row(press, scale, window, cx);
+    }
+
+    /// Opens the ☰ menu with its Send Bug / Feedback row pointed out, once, as the button goes.
     fn point_out_feedback_menu_row(
         &self,
         press: gpui::Point<gpui::Pixels>,
