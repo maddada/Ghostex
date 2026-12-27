@@ -65,7 +65,7 @@ pub struct CoreState {
     pub screenshot_mode: bool,
     /// The Catch me up setting (`chatCatchMeUp`), from the chat settings or the latest read.
     pub catch_up_enabled: bool,
-    /// The chat box row switches (Settings > Experience), from the host; all on by default.
+    /// The chat box row switches (Settings > Chat Box), from the host; all on by default.
     pub composer_row: crate::composer::row::ComposerRowSettings,
     /// The Session details panel applies (always true since 2026-11-27, when it stopped being an
     /// extension; kept for hosts that still send it).

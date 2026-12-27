@@ -1357,8 +1357,9 @@ async fn answer_session_chat_prompt(
         // - Sign in, Cancel and "Sign in another way" on a chat's sign-in card open or stop the
         //   agent's sign-in, and its finish restarts the chat (session_chat_agent_sign_in.rs).
         //   Sign in on a terminal sign-in card answers the agent's sign-in menu with Enter. Try
-        //   again on the card of an agent Ghostex can't sign in restarts the chat and sends the
-        //   message the sign-in failure ate once more.
+        //   again on the card of an agent Ghostex can't sign in itself restarts the chat and sends the
+        //   message the sign-in failure ate once more, and that card's Sign in runs the agent's
+        //   sign-in command in a new terminal.
         // - Reconnect and Sign in on a saved account's card (session_chat_account_sign_in.rs).
         // - Move anyway and Leave it here on "This chat didn't move" (no_project/after_turn.rs):
         //   the move ends the chat's background job.
@@ -1371,6 +1372,7 @@ async fn answer_session_chat_prompt(
                     | crate::session_chat_agent_sign_in::ACTION_CANCEL
                     | crate::session_chat_agent_sign_in::ACTION_OTHER_WAY
                     | crate::session_chat_agent_sign_in::ACTION_RETRY
+                    | crate::session_chat_agent_sign_in::ACTION_OPEN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN

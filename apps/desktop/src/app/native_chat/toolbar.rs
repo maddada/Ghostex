@@ -86,7 +86,7 @@ impl NativeChatView {
             || self.composer_control_folded(id)
     }
 
-    /// A control Settings > Experience keeps in More actions instead of the row (gx-chat-core
+    /// A control Settings > Chat Box keeps in More actions instead of the row (gx-chat-core
     /// `composer/row.rs`).
     pub(super) fn composer_control_folded(&self, id: &str) -> bool {
         self.snapshot["composerRow"]["folded"]

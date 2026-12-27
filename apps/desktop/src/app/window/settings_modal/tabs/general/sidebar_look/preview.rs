@@ -4,7 +4,7 @@
 //! dashed line, then folds out. The parts of the row the pointer is on are outlined.
 //!
 //! CDXC:Settings 2026-12-07 WHY:
-//! The preview is drawn, not the real sidebar scaled down, for the reason the Experience preview
+//! The preview is drawn, not the real sidebar scaled down, for the reason the old Experience preview
 //! is (tabs/general/experience/preview.rs): the sidebar renderer draws live sessions from the
 //! app's stores, which the Settings window does not hold, and GPUI cannot scale an element tree.
 //! The highlights are the page's foreground, never a colour, so nothing reads as an accent.

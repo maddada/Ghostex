@@ -172,6 +172,7 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     into.saved_draft_pill = crate::extras::chat_pills::saved_draft_pill(
         composer.incoming_draft.as_ref(),
         &composer.text,
+        state.session.is_native(),
     );
     into.compact_before_send = crate::composer::compact_prompt::compact_before_send(state, context);
     into.clear_armed = composer

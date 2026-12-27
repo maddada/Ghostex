@@ -60,6 +60,7 @@ pub mod host;
 pub(crate) mod host_lock;
 pub(crate) mod host_mode_switching;
 pub(crate) mod ignored_flags;
+pub(crate) mod leave_terminal;
 mod live_rate_limits;
 pub mod local_command;
 pub mod local_command_api;
@@ -326,11 +327,16 @@ pub fn supports_acp(agent_family: &str) -> bool {
 }
 
 /// Explicit per-agent Non-CLI session mode setting from `settings`, or `None` when not set there.
+/// Native for every agent that has it while agents in the terminal are hidden (CDXC:Experience
+/// 2026-12-27 in packages/settings-catalog/src/agents_in_terminal.rs).
 pub fn agent_acp_setting(
     settings: &serde_json::Map<String, Value>,
     agent_family: &str,
 ) -> Option<bool> {
     let canonical = canonical_native_family(agent_family)?;
+    if !ghostex_settings_catalog::agents_in_terminal::shown(settings) {
+        return Some(true);
+    }
     if let Some(mode) = settings
         .get(SESSION_MODE_SETTING_KEY)
         .and_then(Value::as_object)

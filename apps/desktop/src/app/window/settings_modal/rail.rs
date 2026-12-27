@@ -1,6 +1,6 @@
 //! `SettingsSidebarNavigation`: the two-column Settings sidebar (CDXC:Settings 2026-12-02 and
 //! 2026-12-05 at `RailTier` in model.rs): a narrow icon rail on the left for the groups and
-//! the three pages that stand on it alone (Updates and Experience on top, About at the bottom),
+//! the three pages that stand on it alone (Updates and General on top, About at the bottom),
 //! beside a sub-page list of the selected group's pages with full labels (none for a page that
 //! stands alone), plus expandable Hotkeys sections (titles
 //! navigate, only the chevrons expand: CDXC:Settings 2026-09-12 DECISION). The Installed fold is
@@ -28,7 +28,7 @@ use std::collections::HashMap;
 
 /// Keep the combined sidebar budget fixed so the content column and Extensions cards agree.
 pub(crate) const RAIL_WIDTH: f32 = 246.0;
-/// Leave 66 logical pixels for "Extensions" and "Experience" after borders and both insets.
+/// Leave 66 logical pixels for "Extensions" after borders and both insets.
 const ICON_RAIL_WIDTH: f32 = 76.0;
 /// Space before a standalone page, including its gap. Borrow from the gap so widening
 /// the icons leaves the page and search field in place even in a narrow window.
@@ -38,7 +38,11 @@ const DUAL_NAV_GAP: f32 = 6.0;
 /// The tighter panel and row insets preserve the page labels' text width.
 const SUB_RAIL_WIDTH: f32 = RAIL_WIDTH - ICON_RAIL_WIDTH - DUAL_NAV_GAP;
 
-/// A rail section (a Hotkeys section) with its third-level rows.
+/// The first category of Settings > Hotkeys (tabs/hotkeys/most_used.rs), in no catalog section.
+pub(crate) const MOST_USED_HOTKEYS: &str = "hotkeysMostUsed";
+pub(crate) const MOST_USED_HOTKEYS_TITLE: &str = "Most used";
+
+/// A rail section (a Hotkeys category) with its third-level rows.
 pub(crate) struct RailSection {
     pub(crate) id: String,
     pub(crate) title: String,
@@ -149,18 +153,27 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
     let active_tab = store.active_tab();
     let general = store.general_search();
     let hotkey_sections = store.cached_hotkey_searches();
-    let active_hotkey = store
-        .active_section(SettingsTabId::Hotkeys)
-        .unwrap_or_else(|| "general".to_string());
-    let visible_hotkey_sections: Vec<RailSection> = hotkey_sections
-        .iter()
-        .filter(|(_, _, result)| should_show_section(result, None))
-        .map(|(id, title, _)| RailSection {
-            id: id.clone(),
-            title: title.clone(),
-            active: active_tab == SettingsTabId::Hotkeys && active_hotkey == *id,
-            subsections: Vec::new(),
-        })
+    // A search shows its matches in every category, so there the one in view is marked.
+    let active_hotkey = if searching {
+        store.active_section(SettingsTabId::Hotkeys)
+    } else {
+        Some(store.hotkey_category().to_string())
+    };
+    let hotkey_row = |id: &str, title: &str| RailSection {
+        id: id.to_string(),
+        title: title.to_string(),
+        active: active_tab == SettingsTabId::Hotkeys && active_hotkey.as_deref() == Some(id),
+        subsections: Vec::new(),
+    };
+    let visible_hotkey_sections: Vec<RailSection> = (!searching)
+        .then(|| hotkey_row(MOST_USED_HOTKEYS, MOST_USED_HOTKEYS_TITLE))
+        .into_iter()
+        .chain(
+            hotkey_sections
+                .iter()
+                .filter(|(_, _, result)| should_show_section(result, None))
+                .map(|(id, title, _)| hotkey_row(id, title)),
+        )
         .collect();
     let has_matches = |tab: SettingsTabId, sections: &[RailSection]| -> bool {
         if !searching {
@@ -186,31 +199,10 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
     };
     SettingsTabId::RAIL_ORDER
         .into_iter()
-        // OS Integration, Connectors and Debugging keep their own gate under their built-in
-        // extension switch (CDXC:Extensions 2026-10-19 in official_extensions.rs).
-        //
-        // CDXC:Settings 2026-10-29 DECISION:
-        // User (Q745, "rows only"): "Never hide pages; only rows inside pages". Show Advanced never takes a page out of this rail, so Workspaces, Cloud Boxes, Open In, OS Integration and Debugging stay listed whether it is on or off; it only shows or hides rows inside pages. This supersedes the 2026-09-26 decision (Debugging) and Q36-Q38 of 2026-10-21 (the other four) that took those pages out of the rail while it was off.
-        .filter(|tab| {
-            store.built_in_extension_allows_page(*tab)
-                && match tab {
-                    SettingsTabId::OsIntegration => store.os_integration_visible(),
-                    SettingsTabId::Connectors => store.connectors_visible(),
-                    SettingsTabId::Collab => store.collab_installed(),
-                    // CDXC:Settings 2026-12-12 DECISION:
-                    // User (Q1459, after the Layout row went and every row left on Window & Layout was a Power User Flag): "just hide window & layouts when on chill/regular from the sidebar". An exception to the 2026-10-29 rule above: this page is listed only while it shows its Power User Flags (Experience on Advanced, or one of its flags changed from its default), or while a search finds Close buttons (CDXC:Settings 2026-12-22 in packages/settings-catalog/src/power_user_flags.rs).
-                    SettingsTabId::WindowLayout => store.window_layout_listed(),
-                    // Browser profiles are the built-in browser's (CDXC:CefRuntime 2026-12-08 in
-                    // tabs/general/web_runtime.rs).
-                    SettingsTabId::BrowserProfiles => {
-                        !super::tabs::general::web_runtime::built_in_browser_removed()
-                    }
-                    SettingsTabId::MacPermissions => {
-                        super::tabs::mac_permissions::mac_permissions_listed(store)
-                    }
-                    _ => true,
-                }
-        })
+        // Only the pages that matter now (CDXC:Settings 2026-12-27 DECISION in page_listing.rs).
+        // CDXC:Settings 2026-10-29 DECISION (Q745, "Never hide pages; only rows inside pages") was
+        // about Show Advanced: Power User Flags still never take a page out of this rail.
+        .filter(|tab| store.page_listed(*tab))
         .filter_map(|tab| {
             let sections = match tab {
                 SettingsTabId::Hotkeys => {
@@ -248,6 +240,11 @@ pub(crate) struct RailState {
 impl RailState {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether `tab`'s sections are listed under it. They are until its chevron folds them.
+    fn page_expanded(&self, tab: SettingsTabId) -> bool {
+        self.expanded_pages.get(&tab).copied().unwrap_or(true)
     }
 
     /// How open fold `key` is drawn this frame (0 to 1) and whether its content is drawn, for a
@@ -388,12 +385,7 @@ fn render_page(
     let wash = ui_hover_wash(p.foreground);
     let dim = p.rail_dim();
     let tab = page.tab;
-    let expanded = shell
-        .rail
-        .expanded_pages
-        .get(&tab)
-        .copied()
-        .unwrap_or(false);
+    let expanded = shell.rail.page_expanded(tab);
     let has_sections = !page.sections.is_empty();
     let page_fold_key = format!("page:{}", tab.id());
     let (page_fraction, page_present) = shell.rail.fold(&page_fold_key, has_sections && expanded);
@@ -426,12 +418,7 @@ fn render_page(
                 .rounded(px(MODAL_RADIUS_CONTROL))
                 .cursor_pointer()
                 .on_press(cx, move |shell, _window, cx| {
-                    let open = !shell
-                        .rail
-                        .expanded_pages
-                        .get(&tab)
-                        .copied()
-                        .unwrap_or(false);
+                    let open = !shell.rail.page_expanded(tab);
                     let duration = rail_fold_duration(shell, cx);
                     shell
                         .rail
@@ -447,7 +434,7 @@ fn render_page(
     });
     let mut group = v_flex().w_full().min_w_0().child(row);
     if has_sections && page_present {
-        let mut list = v_flex().ml(px(8.0)).min_w_0().gap(px(2.0));
+        let mut list = v_flex().w_full().pl(px(8.0)).min_w_0().gap(px(2.0));
         for section in page.sections {
             let section_key = format!("{}:{}", tab.id(), section.id);
             let has_sub = !section.subsections.is_empty();
@@ -480,10 +467,17 @@ fn render_page(
                 .cursor_pointer()
                 .text_size(px(13.0))
                 .line_height(px(18.0))
-                .text_color(hsla(if section.active { p.foreground } else { dim }))
-                .when(section.active, |this| this.font_weight(FontWeight::MEDIUM))
+                .text_color(hsla(if section.active {
+                    p.foreground
+                } else {
+                    p.muted
+                }))
+                .when(section.active, |this| {
+                    this.font_weight(FontWeight::MEDIUM)
+                        .bg(hsla(rail_selected_fill(p)))
+                })
                 .when(!section.active, |this| {
-                    this.hover(move |this| this.text_color(hsla(p.muted)).bg(hsla(wash)))
+                    this.hover(move |this| this.text_color(hsla(p.foreground)).bg(hsla(wash)))
                 })
                 .on_press(cx, move |shell, window, cx| {
                     shell.select_section(tab, &section_id, window, cx);
@@ -722,7 +716,7 @@ pub(crate) fn render_rail(
             bucket.push(page);
         }
     }
-    // Empty groups (hidden by search, Experience/Power User Flags or disabled extensions) hide
+    // Empty groups (hidden by search or disabled extensions) hide
     // their icon from the rail.
     grouped.retain(|(_, bucket)| !bucket.is_empty());
     let updates_count = shell
