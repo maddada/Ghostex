@@ -2,6 +2,7 @@
 //! computer through its tunnel): its state, scans polled until done, Ghostex space, removing what
 //! the review lists, and installing the scanner on a computer that lacks it.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -235,7 +236,7 @@ impl StoragePage {
         let ticked: Vec<_> = review
             .items
             .iter()
-            .filter(|item| item.checked && item.mark.removable)
+            .filter(|item| item.checked && item.pick.removable)
             .cloned()
             .collect();
         if ticked.is_empty() {
@@ -245,13 +246,20 @@ impl StoragePage {
         review.error = None;
         let id = review.computer.clone();
         let target = self.target_of(&id);
-        let root = self.data.get(&id).and_then(|data| data.root.clone());
-        let (space, map): (Vec<_>, Vec<_>) = ticked.iter().partition(|item| item.mark.space_item);
+        let shown_root = self.data.get(&id).and_then(|data| data.root.clone());
+        let (space, map): (Vec<_>, Vec<_>) = ticked.iter().partition(|item| item.pick.space_item);
         let mut requests = Vec::new();
-        if !map.is_empty() {
+        // A folder may have been selected while another one's scan was on screen, and the scanner
+        // removes only what is under the root it is given.
+        let mut by_root: BTreeMap<Option<String>, Vec<String>> = BTreeMap::new();
+        for item in &map {
+            let root = (self.data.get(&id)).and_then(|data| data.scanned_root_of(&item.path));
+            by_root.entry(root).or_default().push(item.path.clone());
+        }
+        for (root, paths) in by_root {
             requests.push(StorageRemoveRequest {
-                paths: map.iter().map(|item| item.path.clone()).collect(),
-                root: root.clone(),
+                paths,
+                root: root.or_else(|| shown_root.clone()),
                 mode: mode.clone(),
             });
         }
@@ -301,9 +309,12 @@ impl StoragePage {
                 let data = this.data.entry(id.clone()).or_default();
                 for path in &reviewed {
                     if !kept.iter().any(|refused| &refused.path == path) {
-                        data.marks.remove(path);
+                        data.picks.remove(path);
                     }
                 }
+                // Other folders' scans may still hold what went; they are asked for again.
+                let shown = data.root.clone();
+                data.scans.retain(|root, _| shown.as_ref() == Some(root));
                 this.outcome = Some(Outcome {
                     computer: id.clone(),
                     freed,

@@ -14,6 +14,7 @@
 
 use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::menu_press::MenuClosed;
 use ghostex_gx_chat_core::extras::chat_extensions::EXTENSIONS_PILL;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -38,7 +39,7 @@ pub(crate) struct ChatExtensionsView {
     open: bool,
     /// When a press outside closed the menu, so the same press landing on the pill does not open
     /// it again.
-    closed_outside_at: Option<web_time::Instant>,
+    closed_outside: Option<MenuClosed>,
     raised_undo: Option<u64>,
 }
 
@@ -148,9 +149,9 @@ impl NativeChatView {
     pub(super) fn toggle_chat_extensions_menu(&mut self, cx: &mut Context<Self>) {
         let just_closed = self
             .chat_extensions
-            .closed_outside_at
+            .closed_outside
             .take()
-            .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(400));
+            .is_some_and(MenuClosed::by_this_press);
         self.chat_extensions.open = !self.chat_extensions.open && !just_closed;
         cx.notify();
     }
@@ -311,7 +312,7 @@ impl NativeChatView {
             .occlude()
             .on_mouse_down_out(cx.listener(|chat, _: &gpui::MouseDownEvent, _, cx| {
                 if chat.close_chat_extensions_menu(cx) {
-                    chat.chat_extensions.closed_outside_at = Some(web_time::Instant::now());
+                    chat.chat_extensions.closed_outside = Some(MenuClosed::now());
                 }
             }))
             .children(rows);

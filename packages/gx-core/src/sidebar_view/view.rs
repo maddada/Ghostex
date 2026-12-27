@@ -553,6 +553,7 @@ impl GroupSummary {
 pub struct SectionView {
     pub id: SectionId,
     pub collapsed: bool,
+    /// The rows that stand on their own (`own_row_count`); its status counts have their own rule.
     pub count: usize,
     pub contains_active_session: bool,
     pub working_count: usize,
@@ -587,7 +588,7 @@ pub enum MachineFold {
     },
     /// One of the other computers' rows under a [`MachineFold::Lead`].
     /// While the lead is folded, `SessionView::nesting.folded` is also `true` so `sections.rs`
-    /// hides it while keeping it in section and group counts.
+    /// hides it while keeping it in the section and group status counts.
     Child {
         /// The lead's fold key, for revealing a folded child row.
         fold_key: String,
@@ -697,6 +698,12 @@ pub struct RowNesting {
 }
 
 impl RowNesting {
+    /// Nothing is drawn above the row that it belongs to, so it is one of the sessions a number in
+    /// the sidebar names (`own_rows.rs`).
+    pub fn is_own_row(&self) -> bool {
+        self.depth == 0
+    }
+
     /// Draws the row `levels` higher: the rows above it that made those levels are gone.
     pub(super) fn lift(&mut self, levels: u8) {
         if levels == 0 {
@@ -1214,8 +1221,6 @@ pub struct SessionRow {
     /// its linked sessions nest under it, folding and counted like a coordinator's threads
     /// (`folds_threads`).
     pub is_lead: bool,
-    /// How many sessions are linked to this lead.
-    pub lead_link_count: u16,
     /// `coordinator_parent` is a lead, not a coordinator: the row is an ordinary session (no Mark
     /// Thread Done) whose menu offers Unlink from its lead.
     pub lead_linked: bool,

@@ -93,9 +93,6 @@ impl NativeChatView {
                 "beingBuilt" => dock["beingBuilt"]
                     .is_object()
                     .then(|| dock["beingBuilt"]["open"] == true),
-                "queued" => dock["queued"]
-                    .is_object()
-                    .then(|| dock["queued"]["open"] == true),
                 _ => None,
             };
             self.board
@@ -203,7 +200,7 @@ impl NativeChatView {
         cx.notify();
     }
 
-    /// Effective open state of an Inbox section (`pings`, `statuses`, `beingBuilt`, `queued`).
+    /// Effective open state of an Inbox section (`pings`, `statuses`, `beingBuilt`).
     pub(in crate::app::native_chat) fn effective_dock_section_open(
         &self,
         section: &'static str,
@@ -215,7 +212,7 @@ impl NativeChatView {
             .map_or(core_open, |ov| ov.target)
     }
 
-    /// Flips an Inbox section (`pings`, `statuses`, `beingBuilt`, `queued`) immediately on the UI thread
+    /// Flips an Inbox section (`pings`, `statuses`, `beingBuilt`) immediately on the UI thread
     /// and returns the new open state so the caller dispatches the matching core action.
     pub(in crate::app::native_chat) fn toggle_optimistic_dock_section(
         &mut self,
@@ -223,6 +220,7 @@ impl NativeChatView {
         core_open: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.free_inbox_height();
         let next_open = !self.effective_dock_section_open(section, core_open);
         match self.board.dock_section_overrides.get_mut(section) {
             Some(ov) => ov.flip(next_open),

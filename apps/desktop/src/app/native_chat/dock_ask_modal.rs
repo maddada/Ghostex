@@ -446,6 +446,7 @@ impl Render for DockAskPanel {
         let focus = self.focus.clone();
         let panel = div()
             .id("dock-ask-panel")
+            .child(crate::app::window::menu_press::watch_presses())
             // Its copy keys beyond Ctrl+C / Cmd+C (main.rs: Ctrl+Insert, and Ctrl+Shift+C on
             // Linux, which Omarchy's Super+C sends), answered by `Root`'s copy.
             .key_context("DockAskPanel")

@@ -259,6 +259,11 @@ pub fn queue(state: &ChatState) -> Queue {
             row
         })
         .collect();
+    crate::extras::suggestion_queue::put_in_queue(
+        state,
+        state.session.queue_prompts.as_deref().unwrap_or(&[]),
+        &mut prompts,
+    );
     prompts.extend(queueing_prompts(state, &prompts));
     prompts.extend(crate::composer::unsend::strip_rows(state).into_iter().map(
         |(id, text, image_paths)| {
