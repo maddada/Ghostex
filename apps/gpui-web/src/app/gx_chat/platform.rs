@@ -27,6 +27,9 @@ pub(super) fn uuid_v4() -> String {
     crate::app::helpers::gpui_random_uuid_string().unwrap_or_default()
 }
 
+/// The browser version has no code colours to get ready.
+pub(super) fn prepare_code(_: &ghostex_gx_chat_core::ItemsSplice) {}
+
 /// How this browser writes dates and times, for the chat's timestamps (GitHub #1417): the page's
 /// own rendering of 22 November 2000, 13:00, read back for its order, separator and clock.
 pub(super) fn clock_format() -> ghostex_gx_chat_core::ClockFormat {

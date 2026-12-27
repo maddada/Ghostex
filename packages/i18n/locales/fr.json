@@ -3211,6 +3211,7 @@
  "Where the main computer stores generated images and videos.": "Où l'ordinateur principal stocke les images et vidéos générées.",
  "Where threads run": "Où s'exécutent les fils",
  "Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > macOS Permissions.": "Indique si macOS laisse l'Utilisation rapide de l'ordinateur et SpaceO voir l'écran, cliquer et taper, avec un bouton qui ouvre Paramètres > Autorisations macOS.",
+ "Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > System > Permissions.": "Indique si macOS laisse l'Utilisation rapide de l'ordinateur et SpaceO voir l'écran, cliquer et taper, avec un bouton qui ouvre Paramètres > Système > Autorisations.",
  "Whether this computer can share its screen, and the permission it needs.": "Si cet ordinateur peut partager son écran, et l'autorisation dont il a besoin.",
  "Which AI do you already use?": "Quelle IA utilisez-vous déjà ?",
  "Which account do you want to add?": "Quel compte voulez-vous ajouter ?",

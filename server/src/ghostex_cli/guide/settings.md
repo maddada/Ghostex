@@ -777,7 +777,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 
 - **Fast Computer Use** `cuaDriver` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, reinstall or uninstall Trycua's Cua Driver, which lets any agent use the apps on your computer: it looks at the screen, clicks and types. It also adds the cua-driver skill agents read. Start it with the Computer use Boost; it uses many more tokens than reading a page as text.
 - **SpaceO** `spaceo` (Settings UI row without a settings key; use `ghostex settings open`): SpaceO provides a separate display on Apple Silicon Macs running macOS 14 or later. Only on macOS.
-- **macOS permissions** `computerUsePermissions` (Settings UI row without a settings key; use `ghostex settings open`): Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > macOS Permissions. Only on macOS.
+- **Permissions** `computerUsePermissions` (Settings UI row without a settings key; use `ghostex settings open`): Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > System > Permissions. Only on macOS.
 ## Grok Bot (tab `grokBot`)
 
 ### Grok Bot Integration
@@ -1328,7 +1328,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 ### Warn
 
 - **Warn when a computer is low on space** `storageLowSpaceWarning` (boolean, default true): Under 20 GB free, a notice names the computer; clicking it starts an agent that frees up space.
-## macOS Permissions (tab `macPermissions`)
+## Permissions (tab `macPermissions`)
 
 ### Screen and apps
 
