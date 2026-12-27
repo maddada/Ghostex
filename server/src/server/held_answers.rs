@@ -138,7 +138,10 @@ fn send_after(
         if holds.contains_key(&key) {
             return Ok(());
         }
-        if holds.len() >= MAX_HELD {
+        let waiting = (holds.values())
+            .filter(|held| matches!(held, Held::Waiting(..)))
+            .count();
+        if waiting >= MAX_HELD {
             return Err("Too many answers are waiting.");
         }
         holds.insert(key, Held::Waiting(number, held_for));
@@ -219,8 +222,15 @@ pub(crate) mod pages {
     }
 
     /// Undo: `false` when it went out already.
+    ///
+    /// CDXC:LivePages 2026-12-28 WHY: a page's script reaches this route without a token, so what it cancels without end is not remembered without end. Past that number an Undo that overtook its own hold is forgotten, which the app's own wait survives: it never sends what was taken back, and its cancel is only for the copy.
     pub(crate) fn cancel(page_id: &str, hold_id: &str) -> bool {
-        drop_copy(key(page_id, hold_id))
+        let key = key(page_id, hold_id);
+        let full = {
+            let holds = locked();
+            !holds.contains_key(&key) && holds.len() >= 4 * MAX_HELD
+        };
+        full || drop_copy(key)
     }
 
     /// The page took what its client sent itself, so no copy for the same `route` goes out.
