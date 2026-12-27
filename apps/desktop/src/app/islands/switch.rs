@@ -110,8 +110,10 @@ pub(crate) struct Islands {
     keyboard_left_behind: bool,
 }
 
+/// The systems Flow is ready on are its `platforms` in the settings catalog
+/// (packages/settings-catalog/src/data/official_extensions.rs).
 fn islands_available() -> bool {
-    cfg!(target_os = "macos") && built_in_extension_enabled(ISLANDS)
+    built_in_extension_enabled(ISLANDS)
 }
 
 impl Islands {

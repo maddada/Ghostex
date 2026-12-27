@@ -150,10 +150,18 @@ pub fn switch_key(id: &str) -> Option<(&'static str, bool)> {
     Some((key, entry.get("settingsKeyEnables") == Some(&J::Bool(true))))
 }
 
+/// A build made with `GHOSTEX_FLOW_EVERYWHERE=1` in its environment has Ghostex Flow on every
+/// system, so it can be tried where its `platforms` list does not name it yet. Release builds never
+/// set it.
+const FLOW_EVERYWHERE: bool = option_env!("GHOSTEX_FLOW_EVERYWHERE").is_some();
+
 /// Whether built-in extension `id` exists on `platform` (its `platforms` list; none means every
 /// platform; an `unreleased` entry exists on none). One that does not is left off the Extensions
 /// page and is always off there.
 pub fn available_on(id: &str, platform: Platform) -> bool {
+    if FLOW_EVERYWHERE && id == ISLANDS {
+        return true;
+    }
     if entry(id).and_then(|entry| entry.get("unreleased")) == Some(&J::Bool(true)) {
         return false;
     }
