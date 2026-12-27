@@ -23,12 +23,14 @@ source "$SCRIPT_DIR/common.sh"
 PUBLISHED="$1"
 INSTALLER_DMG="$2"
 REPORT="$3"
-DOWNLOADED_AT=/Volumes/Ghostex
+NAME="Install Ghostex"
+DOWNLOADED_AT="/Volumes/$NAME"
 APP=/Applications/Ghostex.app
 WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/installer-check-XXXXXX")"
 mkdir -p "$REPORT" "$WORK/published" "$WORK/installer" "$WORK/project"
 FAILED=0
 KEPT_PID=""
+PRESSED_AT=""
 
 pass() { printf 'PASS  %s\n' "$1" | tee -a "$REPORT/report.txt"; }
 fail() {
@@ -53,9 +55,9 @@ trap cleanup EXIT
 
 main_pid() { pgrep -xo Ghostex || true; }
 
-# Waits until the Ghostex at $APP runs under a pid other than $1, taking a picture each second.
+# Waits until the Ghostex at $APP runs under a pid other than $1, taking a picture each second. $3 is when the wait began.
 wait_for_ghostex() {
-	local before="$1" name="$2" started=$SECONDS pid
+	local before="$1" name="$2" started="${3:-$SECONDS}" pid
 	while ((SECONDS - started < 120)); do
 		screencapture -x "$REPORT/$name-$(printf '%03d' "$((SECONDS - started))").png" 2>/dev/null || true
 		pid="$(main_pid)"
@@ -143,28 +145,65 @@ open_as_downloaded() {
 		fail "downloaded: the disk image did not open"
 		return 1
 	fi
+	# While macOS asks, the installer's process is there already and waits.
 	open "$DOWNLOADED_AT/$NAME.app" >>"$REPORT/details.txt" 2>&1 &
 	started=$SECONDS
-	while ((SECONDS - started < 40)); do
-		if pgrep -xq "$NAME"; then
-			note "downloaded: macOS opened the installer without asking"
-			return 0
-		fi
-		if osascript -e 'tell application "System Events" to tell process "CoreServicesUIAgent" to get {name of buttons, value of static texts} of window 1' >>"$REPORT/details.txt" 2>&1; then
-			sleep 1
-			screencapture -x "$REPORT/downloaded-question.png" 2>/dev/null || true
-			osascript -e 'tell application "System Events" to tell process "CoreServicesUIAgent" to click button "Open" of window 1' >>"$REPORT/details.txt" 2>&1 || true
-			sleep 1
+	while ! macos_asks; do
+		if ((SECONDS - started > 20)); then
 			if pgrep -xq "$NAME"; then
-				pass "downloaded: macOS asks once, and Open starts the installer"
+				note "downloaded: macOS opened the installer without asking"
 				return 0
 			fi
+			fail "downloaded: macOS neither asked nor opened the installer"
+			return 1
 		fi
 		sleep 1
 	done
+	sleep 1
 	screencapture -x "$REPORT/downloaded-question.png" 2>/dev/null || true
-	note "downloaded: not tested, the question could not be answered on this Mac"
-	return 1
+	press_open >>"$REPORT/details.txt" 2>&1 || true
+	sleep 1
+	if macos_asks; then
+		PRESSED_AT=""
+		note "downloaded: not tested, the question could not be answered on this Mac"
+		return 1
+	fi
+	pass "downloaded: macOS asks once, and Open starts the installer"
+}
+
+macos_asks() {
+	[[ "$(osascript -e 'tell application "System Events" to count windows of process "CoreServicesUIAgent"' 2>>"$REPORT/details.txt")" =~ ^[1-9] ]]
+}
+
+# Presses Open in macOS's question, and with a mouse click in its middle when the question ignores the press.
+press_open() {
+	local middle
+	middle="$(osascript -e '
+		tell application "System Events" to tell process "CoreServicesUIAgent"
+			repeat with part in (entire contents of window 1)
+				if role of part is "AXButton" and name of part is "Open" then
+					set {x, y} to position of part
+					set {w, h} to size of part
+					click part
+					return ((x + w div 2) as text) & " " & ((y + h div 2) as text)
+				end if
+			end repeat
+		end tell')"
+	PRESSED_AT=$SECONDS
+	echo "Open is at $middle"
+	sleep 2
+	macos_asks || return 0
+	osascript -l JavaScript -e '
+		ObjC.import("CoreGraphics")
+		function run(argv) {
+			var at = $.CGPointMake(Number(argv[0]), Number(argv[1]))
+			;[$.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp].forEach(function (kind) {
+				$.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), kind, at, $.kCGMouseButtonLeft))
+				delay(0.1)
+			})
+		}' ${middle}
+	PRESSED_AT=$SECONDS
+	sleep 2
 }
 
 reach_apple_again() {
@@ -290,25 +329,26 @@ look_at_homebrew_quit() {
 	fi
 }
 
-NAME="Install Ghostex"
 INSTALLER="$WORK/installer/$NAME.app"
 sw_vers | tee -a "$REPORT/details.txt"
 spctl --status >>"$REPORT/details.txt" 2>&1 || true
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$WORK/published" "$PUBLISHED"
 rm -rf "$APP"
 
+# The published image stays open meanwhile, as it does for many people after installing from it: the installer's window
+# has to show its own picture all the same (disk-image.png).
 # First, while this Mac has never seen the installer: an approval macOS looked up earlier would be remembered.
 OPENED=0
 open_as_downloaded && OPENED=1
 if [[ "$OPENED" == 0 ]]; then
 	reach_apple_again
-	killall CoreServicesUIAgent 2>/dev/null || true
+	killall CoreServicesUIAgent "$NAME" 2>/dev/null || true
 fi
 
 hdiutil attach -quiet -noautoopen -readonly -mountpoint "$WORK/installer" "$INSTALLER_DMG"
 [[ "$OPENED" == 1 ]] || open "$INSTALLER"
 INSTALLED=0
-wait_for_ghostex "" first-install && INSTALLED=1
+wait_for_ghostex "" first-install "$PRESSED_AT" && INSTALLED=1
 [[ "$OPENED" == 0 ]] || reach_apple_again
 if [[ "$INSTALLED" == 1 ]]; then
 	look_at_installed_app first-install

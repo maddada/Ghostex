@@ -142,7 +142,7 @@ build() {
 	rm -rf "$check" "$app"
 
 	mkdir -p "$(dirname "$dmg")"
-	release_gpui_build_dmg "$STAGE" "$RW_IMAGE" "$dmg" installer-background.tiff
+	release_gpui_build_dmg "$STAGE" "$RW_IMAGE" "$dmg" installer-background.tiff "$NAME"
 	release_gpui_assert_dmg_budget "$dmg"
 
 	submission="$("$SCRIPT_DIR/macos-notary.sh" submit "$VERSION" "$dmg" "$WORK/submission.json" | tail -n 1)"
