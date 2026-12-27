@@ -2,7 +2,7 @@
 //! agent (`ghostex browser open`) or new. Each is an island right of what it came from, where
 //! today's window goes to its Browser; one a page opened is a tab behind that page.
 
-use ghostex_gx_core::{DEFAULT_BROWSER_LAUNCH_URL, MachineId, SessionKey};
+use ghostex_gx_core::{MachineId, SessionKey};
 use ghostex_islands_core::{Content, ContentId, LaneId, Row};
 use gpui::{App, Context};
 
@@ -189,9 +189,10 @@ impl GhostexGpuiApp {
         let Some(project) = project.or_else(|| self.island_page_project()) else {
             return;
         };
+        let address = self.new_browser_page_url(Some(&project));
         let page = self.islands_open_page(
             project,
-            DEFAULT_BROWSER_LAUNCH_URL.to_string(),
+            address,
             GpuiBrowserRendererOpenReuse::None,
             Near::Island(None),
             true,

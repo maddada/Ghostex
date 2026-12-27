@@ -12,7 +12,7 @@ pub use errors::RendererCommandError;
 pub use project_step::{plan_project_step, ProjectStep, ProjectStepDirection};
 pub use targets::{resolve_renderer_group_project, resolve_renderer_session, RendererSession};
 pub use verbs::{
-    plan_renderer_command, settings_patch_value_allowed, AppUpdateOp, ExtensionViewOpenMode,
-    FreefallCommandOp, OpenPathTarget, OpenPathsMode, RendererVerb, APP_PAGES, DEBUG_SHOW_MODALS,
-    SETTINGS_PATCH_MAX_KEYS,
+    app_page_ready, plan_renderer_command, settings_patch_value_allowed, AppUpdateOp,
+    ExtensionViewOpenMode, FreefallCommandOp, OpenPathTarget, OpenPathsMode, RendererVerb,
+    APP_PAGES, DEBUG_SHOW_MODALS, SETTINGS_PATCH_MAX_KEYS,
 };

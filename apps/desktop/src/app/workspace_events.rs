@@ -494,8 +494,9 @@ impl GhostexGpuiApp {
         the projectless Quick header), so the Customize refusal is checked
         first and answers with the copied link rather than a dead click.
         */
+        let address = self.browser_open_address(&message);
         if gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Browser) {
-            self.copy_path_for_disabled_project_workarea(&message.url, "Browser", cx);
+            self.copy_path_for_disabled_project_workarea(&address, "Browser", cx);
             return;
         }
         /*
@@ -512,7 +513,7 @@ impl GhostexGpuiApp {
             return;
         }
         if link_fallback && system_browser {
-            if let Some(url) = normalize_address(&message.url) {
+            if let Some(url) = normalize_address(&address) {
                 let _ = gpui_open_external_http_url(&url);
             }
             return;
@@ -539,7 +540,7 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }
-                if let Some(url) = normalize_address(&message.url) {
+                if let Some(url) = normalize_address(&address) {
                     self.open_browser_url_in_parked_project(
                         project_id,
                         url,
@@ -557,7 +558,7 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        let Some(url) = normalize_address(&message.url) else {
+        let Some(url) = normalize_address(&address) else {
             return;
         };
         if let Some((pane_id, tab_id)) = self.browser_tabs.find_renderer_open_reuse_tab(
