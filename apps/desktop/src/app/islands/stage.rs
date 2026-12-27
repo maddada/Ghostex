@@ -126,6 +126,8 @@ pub(crate) struct IslandsStage {
     pub(super) size: gpui::Size<Pixels>,
     /// Over the whole stage as it was last drawn, above the islands.
     pub(super) lid: Option<gpui::Hitbox>,
+    /// The last frame showed the closed hand of a dragged island.
+    pub(super) closed_hand: Cell<bool>,
     /// When fingers last pinched, while they are.
     pub(super) pinched: Option<Instant>,
     faces: HashMap<ContentId, Face>,
@@ -190,6 +192,7 @@ impl IslandsStage {
             origin: gpui::Point::default(),
             size: gpui::Size::default(),
             lid: None,
+            closed_hand: Cell::new(false),
             pinched: None,
             faces: HashMap::new(),
             chat_comes: true,

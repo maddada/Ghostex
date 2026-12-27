@@ -124,15 +124,21 @@ impl Element for StageElement {
         // After them, so a row let go of here reaches none of them.
         from_sidebar::listen(&self.stage, lid.clone(), window);
         let stage = self.stage.read(cx);
+        let closed_hand = stage.closed_hand.take();
         match stage.held.as_ref().map(|hold| hold.what) {
             Some(Held::Gap(edge)) => window.set_window_cursor_style(gap_cursor(edge)),
             Some(Held::Island | Held::Zoomed(_)) if stage.scene.dragging() => {
+                stage.closed_hand.set(true);
                 window.set_window_cursor_style(CursorStyle::ClosedHand);
             }
             // Gaps and text pass under a pointer that rests, and the system can take longer than a
-            // frame has to change the cursor, so it stays what it was until the strip rests.
+            // frame has to change the cursor, so it stays what it was until the strip rests. Only
+            // the hand opens at once when it lets go of an island.
             _ if stage.scene.sliding() && !stage.scene.in_overview() => {
-                window.set_window_cursor_style(*cursor);
+                window.set_window_cursor_style(match closed_hand {
+                    true => CursorStyle::Arrow,
+                    false => *cursor,
+                });
             }
             _ => {}
         }
