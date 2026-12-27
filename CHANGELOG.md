@@ -3,6 +3,12 @@
 ## Unreleased
 
 - **New users start with fewer views.** Storybook, Jira and Canvas are off on a new install. Turn them on in Settings > Extensions. If you already use Ghostex, nothing changes.
+- **Ghostex is a smaller download on every computer,** and takes up less space once it is installed.
+- **Some parts download the first time you use them:** screen sharing, the prompt editor (Ctrl+G, Mac and Windows), the colours in code, diagrams and maths, the notification sounds that aren't a default, and the Mac's video converter. Each is under 10 MB and comes once. If a download fails, Ghostex says why and you can try again.
+- **The cursor and selection in the terminal follow your own terminal config** where it says to take the colours of the text under them.
+- **A mistake in a theme file costs only its own line,** not the whole theme, and colours can be written every way Ghostty takes them, names included.
+- **Terminal shaders are gone** (Mac). They were off unless you turned them on.
+- **A few rare picture kinds no longer open in Files:** DDS, EXR, farbfeld, HDR, QOI and TGA.
 
 ## 14.3.0 - 2026-12-27
 
