@@ -3,8 +3,9 @@
 
 use gpui::{Bounds, Pixels, point, px, size};
 use x11rb::connection::Connection as _;
-use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+use x11rb::protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, Gravity};
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
 
 use crate::app::ghostex_capture::grab_wayland::{Monitor, monitors};
 
@@ -215,6 +216,32 @@ pub(crate) fn window_frame(native: u32) -> Option<Bounds<Pixels>> {
         point(px(at.dst_x.into()), px(at.dst_y.into())),
         size(px(geometry.width.into()), px(geometry.height.into())),
     ))
+}
+
+/// What a window that grows shows until it is drawn at its new size: what it showed, and `color`
+/// (0xRRGGBB) around that.
+///
+/// CDXC:PlatformSupport 2026-12-27 WHY:
+/// An X11 window that grows is empty until its next frame, and Xwayland shows that black: a Live page filling the screen flashed black for up to half a second in a development build. The web view's windows inside flash on their own, so they take the color too; one that only takes input refuses it, which changes nothing.
+pub(crate) fn fill_until_drawn(native: u32, color: u32) {
+    let Ok((connection, _)) = x11rb::connect(None) else {
+        return;
+    };
+    let fill = ChangeWindowAttributesAux::new()
+        .background_pixel(0xff00_0000 | color)
+        .bit_gravity(Gravity::NORTH_WEST);
+    let mut windows = vec![native];
+    while let Some(window) = windows.pop() {
+        if let Ok(request) = connection.change_window_attributes(window, &fill) {
+            request.ignore_error();
+        }
+        let inside = connection
+            .query_tree(window)
+            .ok()
+            .and_then(|request| request.reply().ok());
+        windows.extend(inside.into_iter().flat_map(|tree| tree.children));
+    }
+    let _ = connection.sync();
 }
 
 /// Whether the window is minimised: by the window manager, or to Omarchy's dock, which keeps it on

@@ -78,6 +78,7 @@ mod os {
     pub(in super::super) async fn place(
         frame: Bounds<Pixels>,
         _: bool,
+        _: bool,
         cx: &mut AsyncWindowContext,
     ) {
         let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
@@ -194,6 +195,7 @@ mod os {
     pub(in super::super) async fn place(
         frame: Bounds<Pixels>,
         _: bool,
+        _: bool,
         cx: &mut AsyncWindowContext,
     ) {
         let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
@@ -212,6 +214,7 @@ mod os {
 #[cfg(target_os = "linux")]
 mod os {
     use super::*;
+    use crate::app::window::visual_page_modal::glass;
     use crate::linux_hyprland::usable_areas;
     use gpui::AppContext as _;
 
@@ -256,17 +259,24 @@ mod os {
     pub(in super::super) async fn place(
         frame: Bounds<Pixels>,
         was_maximized: bool,
+        light: bool,
         cx: &mut AsyncWindowContext,
     ) {
         if was_maximized {
             let _ = cx.update(|window, _| window.zoom_window());
             cx.background_executor().timer(RESTORING).await;
         }
-        if crate::linux_hyprland::running_on_hyprland()
-            && let Ok(Some(native)) = cx.update(|window, _| native(window))
-        {
+        if let Ok(Some(native)) = cx.update(|window, _| native(window)) {
+            let page_top = if light {
+                glass::PAGE_TOP_LIGHT
+            } else {
+                glass::PAGE_TOP_DARK
+            };
             cx.background_spawn(async move {
-                usable_areas::take_active_window_to(native as u32, frame);
+                usable_areas::fill_until_drawn(native as u32, page_top);
+                if crate::linux_hyprland::running_on_hyprland() {
+                    usable_areas::take_active_window_to(native as u32, frame);
+                }
             })
             .await;
         }

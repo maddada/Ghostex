@@ -94,12 +94,14 @@ impl GpuiVisualPageModalWindow {
         let look = desktop::look(window, cx);
         self.window_fit.place = Some(cx.spawn_in(window, async move |this, cx| {
             let desktop = look.await;
-            let Ok(Some((frame, was_maximized))) = this.update_in(cx, |this, window, cx| {
-                this.next_window_fit(desktop, window, cx)
-            }) else {
+            let Ok((Some((frame, was_maximized)), light)) = this
+                .update_in(cx, |this, window, cx| {
+                    (this.next_window_fit(desktop, window, cx), this.glass.light)
+                })
+            else {
                 return;
             };
-            desktop::place(frame, was_maximized, cx).await;
+            desktop::place(frame, was_maximized, light, cx).await;
         }));
     }
 
