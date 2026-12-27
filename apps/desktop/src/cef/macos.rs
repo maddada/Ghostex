@@ -279,7 +279,8 @@ pub(super) fn append_platform_command_line_switches(command_line: &mut cef::Comm
     // with every launch, an app of its own to macOS: it gets a second row in System Settings >
     // Notifications and can ask for permission under that name. Ghostex relays page notifications
     // itself (app/browser_page_notifications.rs), so the bridge is off, as on Linux
-    // (cef/linux_x11.rs).
+    // (cef/linux_x11.rs), and the bundle no longer holds that helper. SEE-ALSO: helper_names in
+    // scripts/build-macos-app.sh.
     super::shell::append_chromium_feature(command_line, "disable-features", "NativeNotifications");
 
     /*

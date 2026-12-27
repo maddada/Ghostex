@@ -56,3 +56,28 @@ jobs:
         with:
           name: rows-${{ matrix.os }}
           path: /tmp/*.png
+  update:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - name: Old app, then the same app as fixed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v14.3.0 -R "$GITHUB_REPOSITORY" -p 'ghostex-14.3.0-arm64.dmg'
+          hdiutil attach -nobrowse -quiet -mountpoint /tmp/gxdmg ghostex-14.3.0-arm64.dmg
+          ditto /tmp/gxdmg/Ghostex.app /Applications/Ghostex.app; hdiutil detach -quiet /tmp/gxdmg || true
+          rows(){ osascript -e 'quit app "System Settings"' || true; sleep 2; open "x-apple.systempreferences:com.apple.Notifications-Settings.extension"; sleep 12; screencapture -x /tmp/$1.png; }
+          open /Applications/Ghostex.app; sleep 35; rows 1-released-14.3.0
+          pkill -x Ghostex; sleep 6
+          rm -rf "/Applications/Ghostex.app/Contents/Frameworks/Ghostex Helper (Alerts).app"
+          open /Applications/Ghostex.app --args --disable-features=NativeNotifications; sleep 30; rows 2-after-fix
+          CLI=$(find /Applications/Ghostex.app/Contents/Resources -path '*bin/ghostex' | head -1)
+          "$CLI" browser open https://example.com --background; sleep 8
+          echo "RENDERERS $(ps axo command | grep -c '[H]elper (Renderer) --type=renderer')"; echo "APP $(pgrep -x Ghostex)"
+          curl -s http://127.0.0.1:9222/json 2>/dev/null | grep -m3 '"url"' || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update
+          path: /tmp/*.png
