@@ -494,7 +494,9 @@ impl GhostexGpuiApp {
             return false;
         }
         let Some(chat) = self.untouched_agent_chats.iter().find(|chat| {
-            target_project_id == Some(chat.project_id.as_str()) && chat.agent_id == agent_id
+            target_project_id == Some(chat.project_id.as_str())
+                && chat.agent_id == agent_id
+                && !self.did_not_start_in_tab(chat.shell_session_id)
         }) else {
             return false;
         };

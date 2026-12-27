@@ -172,6 +172,14 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether the tab is of a chat or terminal that was never made, also with its message box.
+    pub(crate) fn did_not_start_in_tab(&self, tab: TerminalSessionId) -> bool {
+        !self.no_start_failed()
+            && self
+                .workspace_terminal_session_key(tab)
+                .is_some_and(|key| self.failed_start(&key).is_some())
+    }
+
     /// The card that fills the tab: of a start that failed, or of a terminal that could not be
     /// attached. `None` when there is none, or the chat draws it over its message box.
     pub(crate) fn start_failure_in_tab(&self, tab: TerminalSessionId) -> Option<&StartFailurePane> {
