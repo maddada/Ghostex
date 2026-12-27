@@ -218,7 +218,7 @@ mod tests {
         );
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!(
-            "../storage/migrations/0115_session_link_scans.sql"
+            "../storage/migrations/0116_session_link_scans.sql"
         ))
         .unwrap();
         let open = HashSet::from([path.clone()]);

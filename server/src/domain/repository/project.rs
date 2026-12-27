@@ -559,7 +559,7 @@ impl<'a> DomainRepository<'a> {
     }
 
     /// `list_recent_projects` from the cached project set: the same rows, order and fields as its
-    /// query, with every session count from the chats' marks in memory.
+    /// query, with every session count from the chats' marks in memory (a coordinator and its workers count as one).
     ///
     /// CDXC:Projects 2026-11-10 WHY: the query read every parked project whole (357 here, 0.86 MB
     /// of JSON columns parsed) and counted each one's sessions separately, to keep five small
@@ -585,11 +585,16 @@ impl<'a> DomainRepository<'a> {
                 .then_with(|| text(right, "updatedAt").cmp(&text(left, "updatedAt")))
                 .then_with(|| text(left, "projectId").cmp(&text(right, "projectId")))
         });
-        let chats = super::session_marks::session_marks(self.db).map_err(sql_error)?;
-        let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-        for chat in chats.iter() {
-            *counts.entry(&chat.project_id).or_default() += 1;
-        }
+        let counts = if recent.is_empty() {
+            Default::default()
+        } else {
+            let chats = super::session_marks::session_marks(self.db).map_err(sql_error)?;
+            let sessions: Vec<(String, String)> = chats
+                .iter()
+                .map(|chat| (chat.project_id.to_string(), chat.session_id.to_string()))
+                .collect();
+            crate::coordinators::own_session_counts(self.db, &sessions).map_err(sql_error)?
+        };
         recent
             .into_iter()
             .map(|project| {

@@ -14,6 +14,7 @@ use gpui_component::ElementExt as _;
 
 use super::back_forward::BackForwardPlace;
 use super::bar_buttons::{self, SlotLook};
+use super::middle_click::BarButton;
 use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, FROM_EDGE, readable};
@@ -280,14 +281,24 @@ impl IslandsStage {
         let outside_room = if outside { OUTSIDE } else { 0.0 };
         let (slots, named) =
             self.bar_slots_in(tile, width, spare - outside_room, free - marks, window, cx);
-        let more_owner = {
+        let (more_owner, place, places) = {
             // Its menu has what is not in it.
             let mut bars = self.bars.borrow_mut();
             let drawn = bars.entry(id).or_default();
             drawn.outside = outside;
             drawn.tabs.borrow_mut().clear();
+            drawn.buttons.borrow_mut().clear();
             drawn.slots = slots.iter().map(|(slot, ..)| *slot).collect();
-            drawn.more.clone()
+            (
+                drawn.more.clone(),
+                drawn.place.clone(),
+                drawn.buttons.clone(),
+            )
+        };
+        // What in the bar a middle click leaves alone.
+        let spare_it = |hides: bool| {
+            let places = places.clone();
+            move |at| places.borrow_mut().push(BarButton { at, hides })
         };
         let details_too = !slots
             .iter()
@@ -300,11 +311,14 @@ impl IslandsStage {
         let annotate = beside >= if alone { marks } else { NAME_LEAST };
         let what_least = beside.min(room * LEAST).max(marks);
         let add_tab_btn = has_view.then(|| {
-            button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "").on_click(
-                cx.listener(move |_, _, _, cx| {
+            button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "")
+                .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(AddTabAsked(id));
-                }),
-            )
+                }))
+                .on_prepaint({
+                    let spare = spare_it(false);
+                    move |at, _, _| spare(at)
+                })
         });
         let what = div()
             .min_w_0()
@@ -337,13 +351,23 @@ impl IslandsStage {
                         .child(icon)
                         .when(shows, |what| what.child(title(face, TEXT)))
                         .children(face.dot.map(dot))
-                        .children(self.speaker(content, face, cx))
+                        .children(self.speaker(content, face, cx).map(|speaker| {
+                            let spare = spare_it(false);
+                            speaker.on_prepaint(move |at, _, _| spare(at))
+                        }))
                         .children(add_tab_btn)
                 } else {
                     let page =
                         page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
                     let room = (room - buttons - GAP - page - add_tab_room - GRIP).max(0.0);
+                    let spare = spare_it(false);
                     what.gap(px(BETWEEN))
+                        .on_children_prepainted(move |at, _, _| {
+                            // With what is between two tabs.
+                            if let Some(at) = at.into_iter().reduce(|all, at| all.union(&at)) {
+                                spare(at);
+                            }
+                        })
                         .child(self.tabs(tile, room, window, cx))
                         .children(add_tab_btn)
                 }
@@ -371,16 +395,37 @@ impl IslandsStage {
             )
             .children(back_forward.map(|buttons| {
                 let space = if alone { ICON_GAP } else { GAP } - GAP;
-                div().flex_none().mr(px(space)).child(buttons)
+                let spare = spare_it(false);
+                div()
+                    .flex_none()
+                    .mr(px(space))
+                    .child(buttons)
+                    .on_prepaint(move |at, _, _| spare(at))
             }))
             .child(what)
             .children(page.map(|page| {
                 let controls = self.page_controls(id, content, page, annotate, outside, cx);
-                let middle = div().min_w_0().flex().justify_center().child(controls);
+                let spare = spare_it(false);
+                let middle = div()
+                    .on_children_prepainted(move |at, _, _| at.into_iter().for_each(&spare))
+                    .min_w_0()
+                    .flex()
+                    .justify_center()
+                    .child(controls);
                 middle.when(!alone, |middle| middle.flex_1())
             }))
+            .on_prepaint(move |at, _, _| place.set(Some(at)))
             .child(
                 div()
+                    .on_children_prepainted({
+                        let spare = spare_it(!menu_open && !picking && !current);
+                        move |at, _, _| {
+                            // With what is between them.
+                            if let Some(at) = at.into_iter().reduce(|all, at| all.union(&at)) {
+                                spare(at);
+                            }
+                        }
+                    })
                     .map(|buttons| {
                         if page.is_some() && alone {
                             buttons.flex_1().justify_end()
