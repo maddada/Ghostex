@@ -55,7 +55,12 @@ impl IslandsStage {
             let drawn = bars.entry(tile.id).or_default();
             let shown = tile.tabs.get(tile.active).map(|tab| tab.id);
             let before = drawn.revealed;
-            drawn.revealed = shown.map(|id| (id, tile.active, room));
+            // Before it was laid out once, it does not know that it scrolls and forgets what to show.
+            let new = room > 0.0 && drawn.scroll.bounds().size.width <= px(0.0);
+            if new {
+                window.request_animation_frame();
+            }
+            drawn.revealed = shown.filter(|_| !new).map(|id| (id, tile.active, room));
             drawn.strip.begin(count);
             // After the mouse closed a tab they stay where they are.
             let held = drawn.strip.held_width().is_some();
