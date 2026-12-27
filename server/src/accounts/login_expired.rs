@@ -198,7 +198,11 @@ fn reading_at(id: &str) -> Option<i64> {
         .iter()
         .find(|account| super::endpoint::account_id(account) == id)
         .filter(|account| {
-            account.status == "ready" && account.usage_error.is_none() && !account.usage_stale
+            account.status == "ready"
+                && account.usage_error.is_none()
+                && !account.usage_stale
+                // A token's reading was taken with another computer's sign-in.
+                && !account.long_token
         })
         .and_then(|account| millis(account.usage_updated_at.as_deref()))
 }

@@ -148,8 +148,9 @@ fn reply_of(row: &Value) -> Value {
 /// new type of ping that appears top of "pings" area". An open request is a ping of its own kind,
 /// first of all pings, the oldest first when there are several. It is listed and counted once: in
 /// Pings, in Catch up and in the Inbox of every project, for a worker thread in its coordinator's.
-/// It has no Snooze and no Dismiss (an agent is stopped on it), and an Inbox folded to a line opens
-/// for it.
+/// It has no Dismiss (an agent is stopped on it), and an Inbox folded to a line opens for it. Since
+/// 2026-12-27 it can be snoozed (CDXC:Coordinators in `inbox_snooze_all`): the agent keeps waiting,
+/// for as long as its request lasts.
 /// SEE-ALSO: `work_cards::dock`, `inbox_catch_up::items` (the Inbox of every project),
 /// server/src/inbox_list/read.rs (its order there).
 pub(crate) fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {

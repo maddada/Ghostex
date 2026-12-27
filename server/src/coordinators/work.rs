@@ -5747,6 +5747,7 @@ pub fn handle_work_request(
                     .ends_at(Utc::now().timestamp_millis())
                     .map_err(bad)?;
                 ask.snoozed_until = Some(crate::session_needs_you::snooze_end_iso(until));
+                crate::session_snoozed_waits::wake_at(&key.0, &key.1, until);
             }
         }
         // An ask the user did (a task's Mark done, `item ask W7 --done Q12`) or the coordinator
