@@ -1018,7 +1018,7 @@ impl GhostexGpuiApp {
                 );
                 self.gx_store_fetch_coordinator_playbook(session, remote, true, cx);
             }
-            // Right-click > Make main coordinator: takes the label from the project's main one on
+            // Coordinator > Make Main Coordinator: takes the label from the project's main one on
             // that computer (server/src/coordinators/main_coordinator.rs); both rows redraw from
             // the presentation deltas gxserver sends.
             Some("makeMain") => {
@@ -1037,14 +1037,10 @@ impl GhostexGpuiApp {
                 })
                 .detach();
             }
-            // Lead links (server/src/agents/lead_links): Unlink from Lead on a linked session, Stop
-            // leading on its lead. Both rows redraw from gxserver's presentation deltas.
-            Some(action @ ("unlinkLead" | "stopLeading")) => {
-                let params = if action == "unlinkLead" {
-                    json!({ "op": "unlink", "projectId": session.project_id, "sessionId": session.session_id })
-                } else {
-                    json!({ "op": "stopLeading", "leadProjectId": session.project_id, "leadSessionId": session.session_id })
-                };
+            // Lead links (server/src/agents/lead_links): Unlink from Lead on a linked session. Its row
+            // and its lead's redraw from gxserver's presentation deltas.
+            Some("unlinkLead") => {
+                let params = json!({ "op": "unlink", "projectId": session.project_id, "sessionId": session.session_id });
                 cx.spawn(async move |this, cx| {
                     let answer = gx_rpc(remote, "/api/leadLinks", params).await;
                     let _ = this.update(cx, |this, cx| {

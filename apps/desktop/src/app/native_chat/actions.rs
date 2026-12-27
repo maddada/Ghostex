@@ -235,7 +235,7 @@ impl NativeChatView {
             return;
         };
         let key = self.links_session_key();
-        cx.spawn_in(window, async move |chat, cx| {
+        let loading = cx.spawn_in(window, async move |chat, cx| {
             let places = app
                 .update(cx, |app, _| app.gx_store_session_menu_places(&key))
                 .ok()
@@ -244,8 +244,8 @@ impl NativeChatView {
             let _ = chat.update_in(cx, |chat, window, cx| {
                 chat.open_actions(places, position, window, cx)
             });
-        })
-        .detach();
+        });
+        self.menu_toggle.note_loading(MORE_ACTIONS_TRIGGER, loading);
     }
 
     fn open_actions(
@@ -392,18 +392,24 @@ impl NativeChatView {
     }
 
     /// A shared place the store had no row for. A coordinator's chat still offers View Playbook
-    /// from the chat core, and a session no list draws (a filter hides another computer's row,
+    /// from the chat core, in the Coordinator submenu it always stands in, and a session no list draws (a filter hides another computer's row,
     /// or the list is not ready) still offers Close, so those never vanish with the sidebar row.
     fn unlisted_place(&self, place: &str, unlisted: bool) -> Vec<Value> {
         match place {
             "coordinator" => self
                 .host_action("viewPlaybook")
                 .map(|action| {
-                    json!({
-                        "label": action["label"],
-                        "iconPath": "titlebar/book.svg",
-                        "command": {"type":"host","action":"viewPlaybook"},
-                    })
+                    named_row(
+                        "coordinator",
+                        json!({
+                            "openOnHover": false,
+                            "children": [{
+                                "label": action["label"],
+                                "iconPath": "titlebar/book.svg",
+                                "command": {"type":"host","action":"viewPlaybook"},
+                            }],
+                        }),
+                    )
                 })
                 .into_iter()
                 .collect(),

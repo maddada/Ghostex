@@ -541,6 +541,9 @@ impl GpuiContextMenu {
         cx.defer(move |cx| {
             let _ = source_window.update(cx, |_, window, cx| {
                 app.update(cx, |app, cx| {
+                    if app.close_titlebar_popup_of_pressed_button(window, cx) {
+                        return;
+                    }
                     let already_open = toggle
                         && app.titlebar_popup_menu.as_ref().is_some_and(|state| {
                             state.kind == GpuiTitlebarPopupKind::ContextMenu
@@ -625,6 +628,8 @@ impl GpuiContextMenu {
             .fold(0.0_f32, f32::max);
         // Every row's letter column and the arrows' or ticks', the gaps included.
         let keys_width = match self.marks_width() {
+            // A tick's own room, which its row's label must not run into.
+            0.0 if self.has_tick() => 54.0,
             0.0 => 26.0,
             marks => 34.0 + marks,
         };
@@ -668,23 +673,27 @@ impl GpuiContextMenu {
         menu_letters(&labels)
     }
 
-    /// The width of the column right of the letters: the popup's own tick (its margin and size,
-    /// less the row's gap) in a menu with a ticked row, a submenu's arrow, or none.
+    /// The width of the column right of the letters, in a menu with a submenu's arrow: the arrow's,
+    /// or the popup's own tick's (its margin and size, less the row's gap) when a row is ticked too.
+    /// Without an arrow the letters end at the right edge (helpers/menu_letters.rs `menu_key_cell`).
     fn marks_width(&self) -> f32 {
-        let ticked = self.entries.iter().any(|entry| {
-            matches!(entry, ContextMenuEntry::Row(row) | ContextMenuEntry::RowWithMore { row, .. } if row.checked)
-        });
-        if ticked {
-            20.0
-        } else if self
+        if !self
             .entries
             .iter()
             .any(|entry| matches!(entry, ContextMenuEntry::Submenu { .. }))
         {
-            12.0
-        } else {
             0.0
+        } else if self.has_tick() {
+            20.0
+        } else {
+            12.0
         }
+    }
+
+    fn has_tick(&self) -> bool {
+        self.entries.iter().any(|entry| {
+            matches!(entry, ContextMenuEntry::Row(row) | ContextMenuEntry::RowWithMore { row, .. } if row.checked)
+        })
     }
 
     /// What each letter does: what a click on its row does (titlebar/menu_picks.rs).

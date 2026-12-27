@@ -1,4 +1,4 @@
-//! A question page's send bar (count, (i), Ask for changes), drawn in the
+//! A Live page's send bar (count, (i); a page without questions has no count), drawn in the
 //! window's own row, across from its round buttons. The page is a native view nothing drawn in this
 //! window can sit above, so the page hands over a copy of its bar (`__ghostexHostBar`,
 //! send_bar.js) and this draws it; a press goes back to the page, which presses its own button.
@@ -115,7 +115,7 @@ impl SendBar {
         }
     }
 
-    /// Whether the page has a send bar: a page with questions, which has Ask for changes too.
+    /// Whether the page has a send bar, which has Ask for changes too.
     pub(super) fn has_items(&self) -> bool {
         !self.items.is_empty()
     }

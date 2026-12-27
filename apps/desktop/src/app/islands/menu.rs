@@ -14,7 +14,7 @@ use super::stage::{CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use super::view_menu::ViewAsked;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{HEADER_MORE_GROUPS, HeaderSlot};
-use crate::app::model::{TabSound, TitlebarMode};
+use crate::app::model::TabSound;
 use crate::app::native_sidebar::menus::{SidebarMenuAlign, SidebarMenuOpener, press_position};
 use crate::app::render::workarea_header::header_pins::header_pin_label;
 use crate::hotkey_label::terminal_overlay_hotkey_chord_label;
@@ -110,7 +110,7 @@ impl IslandsStage {
 
     /// A chat's Work or Session details card hangs from the same three dots, in a window over this
     /// one, and would cover the menu.
-    fn put_cards_away(&self, of: DragSource, cx: &mut Context<Self>) {
+    pub(super) fn put_cards_away(&self, of: DragSource, cx: &mut Context<Self>) {
         let (DragSource::Tile(tile) | DragSource::Tab(tile, _)) = of;
         let content = self.scene.lanes.tile(tile).map(|tile| tile.content().id);
         let app = self.app.upgrade();
@@ -331,12 +331,7 @@ impl GhostexGpuiApp {
             Some("slot") => {
                 self.run_island_slot(command, window, cx);
             }
-            // New pane's menu (new_pane_menu.rs).
-            Some("openView") => {
-                if let Some(mode) = command["mode"].as_str().and_then(TitlebarMode::from_slug) {
-                    self.islands_show_view(mode, cx);
-                }
-            }
+            Some("newPane") => self.run_new_pane_menu(command, cx),
             // Unpin, the first row of a control's right-click menu.
             Some("pin") => _ = self.run_islands_menu_pin(command, cx),
             Some("customize") => self.open_gpui_settings_header_buttons(Some(window), cx),
