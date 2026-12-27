@@ -90,16 +90,19 @@ impl ChatOptionMenuPanel {
                 + self.scroll.offset().y;
             anchor.size.height = px(self.heights[index] * scale);
             let rows = children.clone();
+            if rows.first().is_some_and(|row| row["accounts"].is_object()) {
+                let (panel, depth) = (window.bounds(), self.depth + 1);
+                self.menu.update(cx, |menu, cx| {
+                    menu.open_accounts_panel(rows, anchor, panel, depth, cx)
+                });
+                cx.notify();
+                return;
+            }
             self.menu.update(cx, |menu, cx| {
                 menu.open_panel(
                     rows,
                     anchor,
                     if children
-                        .first()
-                        .is_some_and(|row| row["accounts"].is_object())
-                    {
-                        super::accounts::ACCOUNT_PANEL_WIDTH
-                    } else if children
                         .first()
                         .is_some_and(|row| row["context"]["details"].is_array())
                     {

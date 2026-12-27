@@ -64,10 +64,14 @@ pub(super) fn fit_width(rows: &[Value], max: f32, appearance: &ChatAppearance, c
     if let Some(width) = snooze_picker_width(rows) {
         return width;
     }
-    if rows
-        .iter()
-        .any(|row| row["switchModesCard"].is_object() || row["rowHint"].is_object())
-    {
+    // CDXC:AgentProviders 2026-12-27 WHY: these draw a panel of their own and have no label to fit.
+    // Measured as rows, Accounts & limits opened at the 178px floor from the limit card's menu, its
+    // buttons and account names cut off.
+    if rows.iter().any(|row| {
+        ["switchModesCard", "rowHint", "accounts", "context"]
+            .iter()
+            .any(|panel| row[*panel].is_object())
+    }) {
         return max;
     }
     // An ask's answers are as narrow as their words, down to the button they open from

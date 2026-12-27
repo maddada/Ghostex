@@ -31,6 +31,10 @@ const PADDING: f32 = 8.0;
 /// The menu's padding and border around the panel row.
 const MENU_CHROME: f32 = 6.0 * 2.0 + 2.0;
 
+/// A labelled button's side padding, and the waiting box's button that ends the wait.
+const BUTTON_PADDING: f32 = 10.0;
+const STOP_RECOVERY: &str = "Stop automatic recovery";
+
 const PARAGRAPH: (f32, f32) = (11.0, 17.6);
 const STRONG: (f32, f32) = (12.0, 19.2);
 
@@ -166,7 +170,14 @@ fn account_row_height(row: &Value, error_height: f32) -> f32 {
 }
 
 const ACCOUNT_ROW_PADDING: f32 = 6.0;
-const ACCOUNT_ROW_PADDING_X: f32 = 8.0;
+/// How far an account row's hover fill reaches past the panel's content on both sides.
+///
+/// CDXC:AgentProviders 2026-12-27 DECISION: User, of the active account starting further left than
+/// the accounts under Switch account: "please make sure we align 1 with 2 here (horizontally they
+/// aren't starting from same place on the left)". Every row's logo, name, line below and button
+/// start and end at the edges the headings and the waiting box have; only hover fills reach past.
+/// SEE-ALSO: apps/mobile/app/src/chat/native/composer/AccountsPanel.tsx (the phone's panel).
+const HOVER_REACH: f32 = 8.0;
 
 fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_owned()
@@ -389,6 +400,19 @@ struct Measure {
 }
 
 impl Measure {
+    /// `text` on one line.
+    fn width(&self, text: &str, size: f32) -> anyhow::Result<f32> {
+        let run = TextRun {
+            len: text.len(),
+            font: self.font.clone(),
+            ..Default::default()
+        };
+        let line =
+            self.system
+                .shape_line(text.to_owned().into(), px(size * self.scale), &[run], None);
+        Ok(f32::from(line.width) / self.scale)
+    }
+
     fn lines(&self, text: &str, (size, line): (f32, f32), width: f32) -> anyhow::Result<f32> {
         if text.is_empty() {
             return Ok(line);
@@ -428,9 +452,21 @@ impl Block {
                 reason,
                 detail,
                 next,
+                action,
                 fixes,
                 ..
             } => {
+                // "Continue with … on …" and Stop share a line while both fit (`flex_wrap`).
+                let stacked = match action {
+                    Some((label, _)) => {
+                        measure.width(label, 12.0)?
+                            + measure.width(STOP_RECOVERY, 12.0)?
+                            + BUTTON_PADDING * 4.0
+                            + 8.0
+                            > width - 26.0
+                    }
+                    None => false,
+                };
                 let next = match next {
                     Some(next) => 12.0 + measure.lines(next, PARAGRAPH, width - 26.0)?,
                     None => 0.0,
@@ -444,6 +480,7 @@ impl Block {
                     + next
                     + 12.0
                     + 28.0
+                    + if stacked { 36.0 } else { 0.0 }
                     + 36.0 * fixes.len() as f32
             }
             Current { .. } => 20.0,
@@ -451,9 +488,7 @@ impl Block {
             Heading(_) => 16.0,
             Account { row, .. } => {
                 let error = match row["usageError"].as_str() {
-                    Some(error) => {
-                        measure.lines(error, PARAGRAPH, width - ACCOUNT_ROW_PADDING_X * 2.0)?
-                    }
+                    Some(error) => measure.lines(error, PARAGRAPH, width)?,
                     None => 0.0,
                 };
                 account_row_height(row, error)
@@ -615,8 +650,9 @@ fn name_line(
         })
         .when_some(email, |this, email| {
             this.child(
+                // It gives way before the name does.
                 div()
-                    .flex_shrink(1.0)
+                    .flex_shrink(1000.0)
                     .min_w_0()
                     .text_size(px(11.0 * s))
                     .line_height(px(18.0 * s))
@@ -870,8 +906,9 @@ impl ChatOptionMenuPanel {
                     .id(id.into())
                     .role(gpui::Role::Button)
                     .aria_label(label.clone())
+                    .max_w_full()
                     .h(px(28.0 * s))
-                    .px(px(10.0 * s))
+                    .px(px(BUTTON_PADDING * s))
                     .flex()
                     .items_center()
                     .gap(px(6.0 * s))
@@ -888,7 +925,7 @@ impl ChatOptionMenuPanel {
                     .when_some(icon_path, |this, path| {
                         this.child(icon(path, 14.0 * s, colors.foreground))
                     })
-                    .child(label),
+                    .child(div().min_w_0().truncate().child(label)),
             )
             .into_any_element()
     }
@@ -970,6 +1007,8 @@ impl ChatOptionMenuPanel {
                     .h(px(28.0 * s))
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(14.0 * s))
                             .line_height(px(20.0 * s))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -978,6 +1017,8 @@ impl ChatOptionMenuPanel {
                     .child(
                         div()
                             .flex()
+                            .flex_shrink_0()
+                            .mr(px(-6.5 * s))
                             .gap(px(8.0 * s))
                             .child(icon_button(
                                 "account-refresh",
@@ -1085,7 +1126,7 @@ impl ChatOptionMenuPanel {
                         })
                         .child(self.button(
                             "account-stop-recovery",
-                            "Stop automatic recovery",
+                            STOP_RECOVERY,
                             None,
                             busy,
                             Action::Keep(
@@ -1124,7 +1165,8 @@ impl ChatOptionMenuPanel {
                         .aria_label(action.clone())
                         .flex_shrink_0()
                         .h_full()
-                        .px(px(8.0 * s))
+                        .mr(px(-HOVER_REACH * s))
+                        .px(px(HOVER_REACH * s))
                         .flex()
                         .items_center()
                         .rounded(px(6.0 * s))
@@ -1171,7 +1213,8 @@ impl ChatOptionMenuPanel {
                     .flex()
                     .flex_col()
                     .gap(px(4.0 * s))
-                    .px(px(ACCOUNT_ROW_PADDING_X * s))
+                    .mx(px(-HOVER_REACH * s))
+                    .px(px(HOVER_REACH * s))
                     .py(px(ACCOUNT_ROW_PADDING * s))
                     .rounded(px(6.0 * s))
                     .when(busy, |this| this.opacity(0.45))
@@ -1226,6 +1269,8 @@ impl ChatOptionMenuPanel {
                 .h(px(24.0 * s))
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .text_size(px(13.0 * s))
                         .line_height(px(20.0 * s))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -1238,7 +1283,9 @@ impl ChatOptionMenuPanel {
                             .role(gpui::Role::Button)
                             .aria_label("Customize this session")
                             .h(px(24.0 * s))
-                            .px(px(10.0 * s))
+                            .flex_shrink_0()
+                            .mr(px(-HOVER_REACH * s))
+                            .px(px(HOVER_REACH * s))
                             .flex()
                             .items_center()
                             .gap(px(6.0 * s))
