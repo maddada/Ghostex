@@ -613,36 +613,29 @@ fn helper_download_row(
     download: &ghostex_gx_protocol::remote_screen::RemoteScreenHelperDownload,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
+    let line = download.line("this computer");
+    let spec = RowSpec::new("Screen sharing part");
+    let (spec, words) = match download.phase.as_str() {
+        "downloading" => (spec.hint(line), "Downloading"),
+        "installing" => (spec.hint(line), "Installing"),
+        "failed" => (spec.hint(line), "Not downloaded"),
+        _ => (spec.description(line), "Downloads on first use"),
+    };
     let end = if download.phase == "failed" && tab.remote_screen_switch(ENABLED, cx) {
-        compact_button(
-            &t.p,
+        row_button(
+            t,
             "remote-screen-helper-again",
             "Try again",
-            None,
-            Look::Filled,
-            24.0,
-            12.0,
-            None,
+            false,
             false,
             None,
             |tab: &mut RemoteTab, _window, cx| tab.download_remote_screen_helper(cx),
             cx,
         )
     } else {
-        value_text(
-            t,
-            match download.phase.as_str() {
-                "downloading" => "Downloading",
-                "installing" => "Installing",
-                "failed" => "Not downloaded",
-                _ => "Downloads on first use",
-            },
-        )
+        value_text(t, words).into_any_element()
     };
-    remote_row(
-        titled(t, "Screen sharing part", download.line("this computer")),
-        Some(end),
-    )
+    editor_row(&t.p, "remoteScreenCapture", spec, end)
 }
 
 /// What macOS lets GhostexScreen do, with Open on Settings > macOS Permissions, where it is
