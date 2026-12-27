@@ -152,6 +152,7 @@ pub mod project_icon;
 pub(crate) mod project_views;
 pub mod protocol;
 pub(crate) mod push;
+pub(crate) mod read_on;
 pub mod remote_access;
 pub mod remote_screen;
 pub mod repository_clone;

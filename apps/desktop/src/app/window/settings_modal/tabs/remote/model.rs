@@ -481,44 +481,6 @@ pub(super) fn parse_easy_connect_allowed_client_keys(value: &str) -> Vec<String>
     keys
 }
 
-/// The tone of a status badge (`data-status`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum BadgeTone {
-    Active,
-    Disabled,
-    Failed,
-    NeedsSetup,
-    Unknown,
-    /// `data-status='plain'`: no tone colour.
-    Plain,
-}
-
-/// `getEasyConnectStatusBadge`.
-pub(super) fn easy_connect_status_badge(
-    status: Option<&TailcatStatus>,
-) -> (&'static str, BadgeTone) {
-    let Some(status) = status else {
-        return ("Unknown", BadgeTone::Unknown);
-    };
-    if status.installing {
-        return ("Installing", BadgeTone::Unknown);
-    }
-    if !status.binary_found {
-        return ("Not installed", BadgeTone::NeedsSetup);
-    }
-    if !status.enabled {
-        return ("Off", BadgeTone::Disabled);
-    }
-    if status.running {
-        return ("Running", BadgeTone::Active);
-    }
-    if status.last_error.is_some() {
-        ("Failed", BadgeTone::Failed)
-    } else {
-        ("Starting", BadgeTone::Unknown)
-    }
-}
-
 pub(super) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
