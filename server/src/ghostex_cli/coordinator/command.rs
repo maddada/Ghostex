@@ -538,7 +538,7 @@ pub(super) fn options_view(flags: &Flags) -> CliResult<Value> {
 ///
 /// CDXC:Coordinators 2026-11-24 WHY:
 /// GitHub #723 (user picked honor-saved, Q4752): echoing the saved `command` into
-/// `launchSettings.agentCommand` made `guard_create_session_params` (`server/src/acp/approval.rs`)
+/// `launchSettings.agentCommand` made `guard_create_session_params` (`server/src/acp/approval/`)
 /// refuse `start-thread` with 403 whenever the user's saved agent command in Settings > Agents
 /// included accept-all flags (even with `--read-only`). Leaving `agentCommand` out lets gxserver
 /// resolve the user's saved command from Settings itself (including `project_with_global_agent_list`

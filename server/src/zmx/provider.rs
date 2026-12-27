@@ -452,7 +452,7 @@ pub(crate) fn start_session_provider_with_observed_state(
         // `probed_session` so the post-start update cannot restore stale keys) BEFORE zmx starts:
         // 1. The host's channel hands it the saved level as soon as it connects, so a chat that
         //    follows the level settings has its saved level brought in line before it starts
-        //    (CDXC:NativeApprovals 2026-12-18 in acp/approval.rs `saved_level_counts`).
+        //    (CDXC:NativeApprovals 2026-12-18 in acp/approval/level.rs `saved_level_counts`).
         // 2. A fresh Codex launch that discards an earlier unwritten thread id clears that stale
         //    id first so the new Codex's hooks are accepted at once instead of rejected as a
         //    passive identity conflict (CDXC:SessionIdentity 2026-12-27 in agents/resume_plan.rs).

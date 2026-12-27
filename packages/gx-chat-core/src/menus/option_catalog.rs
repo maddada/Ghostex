@@ -989,7 +989,7 @@ fn antigravity_effort(
 ///
 /// CDXC:Permissions 2026-12-06 DECISION:
 /// User: "i want 1 cohesive ux for this please now we have security page and we have the mode for the chat and we have autopilot feature all are related". The Permissions design page (Q708, Q710): the chat's Mode menu uses the same three level names as onboarding and Settings > Permissions (Ask for everything, Ask for risky things, Skip permissions), and a pick there is that chat's own level; Plan mode stays its own toggle. The wire values stay `ask`, `auto` and `full-access` so older phones and computers keep reading them; Auto-edits is no longer offered (a chat already on it keeps it, and gxserver still reads it).
-/// SEE-ALSO: packages/settings-catalog/src/permission_level.rs (the levels), server/src/acp/approval.rs `starting_level_of`.
+/// SEE-ALSO: packages/settings-catalog/src/permission_level.rs (the levels), server/src/acp/approval/starting_level.rs `starting_level_of`.
 pub fn acp_approval_mode() -> OptionDescriptor {
     let mut descriptor = OptionDescriptor::new(
         "mode",
