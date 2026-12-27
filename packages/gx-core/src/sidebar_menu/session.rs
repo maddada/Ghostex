@@ -996,6 +996,7 @@ fn below_rows(id_rows: &[&SessionRow], which: &str) -> Vec<MenuItem> {
                     && !row.has_background_work
                     && !row.has_question()
                     && !row.awaiting_approval
+                    && !row.wait_snoozed
             })
             .map(|row| row.sidebar_session_id.clone())
             .collect();

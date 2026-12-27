@@ -79,14 +79,14 @@ impl InboxHost {
     }
 
     /// The items are the list's again.
-    fn back<'a>(&mut self, items: impl IntoIterator<Item = &'a InboxItemRef>) {
+    pub(super) fn back<'a>(&mut self, items: impl IntoIterator<Item = &'a InboxItemRef>) {
         for item in items {
             self.leaving.retain(|leaving| leaving != item);
         }
     }
 
     /// The row as its computer lists it now, also while it is leaving.
-    fn listed(&self, item: &InboxItemRef) -> Option<&Value> {
+    pub(super) fn listed(&self, item: &InboxItemRef) -> Option<&Value> {
         (self.lists.get(&item.session.machine)?["projects"].as_array()?)
             .iter()
             .filter(|project| project["projectId"] == item.session.project_id.as_str())

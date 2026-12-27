@@ -638,7 +638,7 @@ fn card(
         "body": "",
         "command": "",
         "why": why::asked(state, &json!({})),
-        "snooze": Value::Null,
+        "snooze": row_snooze::card_choices(id),
         "dismiss": Value::Null,
         "reply": reply,
     })
@@ -753,7 +753,20 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let dock = super::super::work_cards::dock(state, context);
     let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let dock_rows = rows(&dock["rows"]);
-    let pings: Vec<Value> = question_card(state, context)
+    // The question card is no row of the dock, so its snooze is read here.
+    let card = question_card(state, context);
+    let card_snoozed = (card.as_ref()).and_then(|card| {
+        let (back, unsnooze) =
+            row_snooze::card_snoozed(state, text(card, "id"), context.now_millis())?;
+        Some(json!({
+            "id": card["id"],
+            "title": card["title"],
+            "back": work_cards::back_in(back, context.now_millis()),
+            "unsnooze": unsnooze,
+        }))
+    });
+    let pings: Vec<Value> = card
+        .filter(|_| card_snoozed.is_none())
         .into_iter()
         .chain(
             ask_rows(&dock_rows)
@@ -784,6 +797,7 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
                 "unsnooze": row["unsnooze"],
             })
         })
+        .chain(card_snoozed)
         .collect();
     if [&pings, &done, &snoozed, &suggestions]
         .iter()
@@ -801,6 +815,9 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
 
 /// The command that makes the done item `id` open again ([`super::looking`]).
 pub fn restores(state: &ChatState, context: &ChatContext, id: &str) -> Option<Value> {
+    if let Some((_, unsnooze)) = row_snooze::card_snoozed(state, id, context.now_millis()) {
+        return Some(unsnooze);
+    }
     let dock = super::super::work_cards::dock(state, context);
     let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
     super::Past {

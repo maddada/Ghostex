@@ -384,6 +384,7 @@ pub(crate) mod session_own_limits;
 pub mod session_parking;
 pub mod session_reply_drafts;
 pub mod session_self_heal;
+pub mod session_snoozed_waits;
 pub mod session_status;
 pub mod session_transcript_export;
 pub mod session_transcript_size;

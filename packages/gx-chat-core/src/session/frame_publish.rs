@@ -119,6 +119,10 @@ pub fn side_state_moves_with_folded(
             .as_ref()
             .is_some_and(|rows| session.secret_requests.as_ref() != Some(rows))
         || side
+            .snoozed_waits
+            .as_ref()
+            .is_some_and(|waits| session.snoozed_waits.as_ref() != Some(waits))
+        || side
             .owner_asks
             .as_ref()
             .is_some_and(|rows| session.owner_asks.as_ref() != Some(rows))

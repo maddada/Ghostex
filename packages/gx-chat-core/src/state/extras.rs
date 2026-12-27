@@ -246,6 +246,10 @@ pub struct PanelsState {
     pub last_mark_all_read: Option<MarkAllReadUndo>,
     /// Pings' Dismiss all while it waits out its Undo (`extras::inbox_dismiss_all`).
     pub inbox_dismiss_all: Option<crate::extras::inbox_dismiss_all::DismissAll>,
+    /// The last Snooze all while it can be undone (`extras::inbox_snooze_all`).
+    pub inbox_snooze_all: Option<crate::extras::inbox_snooze_all::SnoozeAll>,
+    /// The calls in flight that tell gxserver a wait is snoozed (`extras::row_snooze`).
+    pub snooze_wait_calls: std::collections::BTreeSet<u64>,
     /// The Autopilot pill's save in flight, and what it showed before it flipped
     /// (`extras::autopilot`).
     pub autopilot_request: Option<(u64, Option<serde_json::Value>)>,
@@ -326,6 +330,8 @@ impl Default for PanelsState {
             board_focus_group: None,
             last_mark_all_read: None,
             inbox_dismiss_all: None,
+            inbox_snooze_all: None,
+            snooze_wait_calls: Default::default(),
             autopilot_request: None,
             collab_requests: Vec::new(),
             collab_typing_at: 0.0,

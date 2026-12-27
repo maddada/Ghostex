@@ -11,7 +11,9 @@ use gpui::{
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
 
-use super::menus::{PROJECTS_MENU, all_menu, project_menu, projects_menu, suggestions_menu};
+use super::menus::{
+    PROJECTS_MENU, all_menu, project_menu, projects_menu, section_of, suggestions_menu, urgent_menu,
+};
 use super::motion::{Rows, Side, SplitFrame, finished_name, head_name};
 use super::page::{InboxPage, session_of};
 use super::parts::{
@@ -20,7 +22,7 @@ use super::parts::{
 };
 use super::rows::{ages_width, text};
 use crate::app::element::count_badge;
-use crate::app::gx_store::{InboxSweep, can_sweep};
+use crate::app::gx_store::{InboxSweep, SnoozeSection, can_sweep};
 use crate::app::helpers::floating_glass_active;
 use crate::app::helpers::workspace_column_background;
 use crate::app::native_chat::card_deck::CardDeck as _;
@@ -208,7 +210,10 @@ impl InboxPage {
         let (fold_key, finished_key) = (key.clone(), key.clone());
         let more: MenuOwner = MenuOwner::default();
         let record = record_menu_owner(&more);
-        let (menu, menu_name) = (project_menu(project), format!("inbox-more-{key}"));
+        let (menu, menu_name) = (
+            project_menu(&self.list(cx), project),
+            format!("inbox-more-{key}"),
+        );
         let menu_by_pointer = (menu.clone(), menu_name.clone());
         let head = h_flex()
             .id(group.clone())
@@ -303,6 +308,12 @@ impl InboxPage {
                         cx.notify();
                     })),
             )
+            .children(self.snooze_all_button(
+                format!("inbox-snooze-{key}").into(),
+                &section_of(project),
+                p,
+                cx,
+            ))
             .child(
                 div()
                     .invisible()
@@ -422,9 +433,15 @@ impl InboxPage {
         let folded = self.folded.contains(key);
         let wash = ui_hover_wash(p.foreground);
         let menu = match group {
-            Group::Urgent => Vec::new(),
+            Group::Urgent => urgent_menu(&self.list(cx)),
             Group::Suggestions => suggestions_menu(rows.iter().map(|(project, _)| *project)),
         };
+        let snooze = matches!(group, Group::Urgent)
+            .then(|| {
+                let id = "inbox-urgent-snooze".into();
+                self.snooze_all_button(id, &SnoozeSection::Urgent, p, cx)
+            })
+            .flatten();
         let hovered = SharedString::from(format!("inbox-group-hover-{key}"));
         let color = match group {
             Group::Urgent => gpui::rgb(QUESTION_COLOR),
@@ -487,8 +504,9 @@ impl InboxPage {
                                     cx.notify();
                                 })),
                         )
+                        .children(snooze)
                         .when(!menu.is_empty(), |head| {
-                            let id = "inbox-suggestions-more".into();
+                            let id = format!("inbox-{key}-more").into();
                             head.child(self.more_button(id, Some(hovered), menu, p, cx))
                         }),
                 ),

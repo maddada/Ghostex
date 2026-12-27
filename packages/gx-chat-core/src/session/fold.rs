@@ -399,6 +399,13 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
             .clone()
             .or_else(|| previous_side.and_then(|state| state.secret_requests.clone()))
     };
+    folded.result.state.snoozed_waits = if stale_inbox_version {
+        previous_side.and_then(|state| state.snoozed_waits.clone())
+    } else {
+        side.snoozed_waits
+            .clone()
+            .or_else(|| previous_side.and_then(|state| state.snoozed_waits.clone()))
+    };
     folded.result.state.owner_asks = if stale_inbox_version {
         previous_side.and_then(|state| state.owner_asks.clone())
     } else {

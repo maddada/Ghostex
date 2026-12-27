@@ -34,6 +34,8 @@ use crate::app::titlebar::browser_toolbar_buttons::show_address_field_menu;
 const TEXT: f32 = 13.5;
 const BUTTON: f32 = 26.0;
 const ADDRESS_LEAST: f32 = 60.0;
+/// What is left of it in the narrowest pane, which has Back and Forward and fill in its bar too.
+const ADDRESS_SHORTEST: f32 = 36.0;
 const ADDRESS_MOST: f32 = 340.0;
 /// Room for a whole address while it is typed.
 const FIELD: f32 = 420.0;
@@ -212,7 +214,8 @@ impl IslandsStage {
                 true,
             )
         });
-        let room = page_controls_least(annotate) + outside.as_ref().map_or(0.0, |_| OUTSIDE);
+        let outside_room = outside.as_ref().map_or(0.0, |_| OUTSIDE);
+        let room = buttons_width(annotate) + ADDRESS_SHORTEST + outside_room;
         div()
             .min_w(px(room))
             .flex()

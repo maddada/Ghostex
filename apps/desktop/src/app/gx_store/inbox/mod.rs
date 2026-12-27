@@ -13,6 +13,7 @@ mod clear_all;
 mod machines;
 mod run;
 mod secret;
+mod snooze_all;
 mod take_many;
 
 use std::collections::BTreeMap;
@@ -28,6 +29,7 @@ use web_time::{Duration, Instant};
 pub(crate) use asked::PageAsk;
 pub(crate) use clear_all::{InboxSweep, can_read_pings, can_sweep, offered, queued_in};
 pub(crate) use run::InboxWrite;
+pub(crate) use snooze_all::SnoozeSection;
 
 use super::gx_rpc;
 use crate::GhostexGpuiApp;
@@ -110,6 +112,8 @@ pub(crate) struct InboxHost {
     leaving: Vec<InboxItemRef>,
     asked: Vec<asked::AskedPage>,
     held: Vec<HeldInboxAnswer>,
+    /// The presses of Snooze all that were undone, for the ones still going out.
+    undone: Vec<String>,
     taking: Vec<take_many::Waiting>,
     run: Option<run::OpenRun>,
     /// The computers and whether each was online, as the last join saw them.
@@ -139,6 +143,10 @@ impl InboxHost {
                 (self.lists.get(&item.session.machine)).is_some_and(|list| list[field] == true)
             })
         })
+    }
+
+    fn is_undone(&self, id: &str) -> bool {
+        self.undone.iter().any(|undone| undone == id)
     }
 
     fn note_held(&mut self, held: HeldInboxAnswer) {
@@ -512,6 +520,7 @@ impl GhostexGpuiApp {
             return;
         };
         let held = host.held.remove(held);
+        host.undone.push(held.id.clone());
         let waits = held.until > Instant::now();
         if host.forget_many(id) {
             self.gx_store_join_inbox(cx);
@@ -521,17 +530,15 @@ impl GhostexGpuiApp {
             .retain(|leaving| !held.answers.iter().any(|(_, item)| item == leaving));
         let mut undos: BTreeMap<MachineId, Vec<Value>> = BTreeMap::new();
         for (answer_id, item) in held.answers {
-            let session = item.session;
-            undos.entry(session.machine).or_default().push(if waits {
-                json!({ "op": "undo", "answerId": answer_id })
-            } else {
-                json!({
-                    "op": "restore",
-                    "projectId": session.project_id,
-                    "sessionId": session.session_id,
-                    "item": item.item,
-                })
-            });
+            let restore = restore_params(&item);
+            undos
+                .entry(item.session.machine)
+                .or_default()
+                .push(if waits {
+                    json!({ "op": "undo", "answerId": answer_id })
+                } else {
+                    restore
+                });
         }
         for (machine, undos) in undos {
             cx.spawn(async move |this, cx| {
@@ -669,6 +676,16 @@ impl GhostexGpuiApp {
             }
         }
     }
+}
+
+/// Asks an item's computer to open it again.
+fn restore_params(item: &InboxItemRef) -> Value {
+    json!({
+        "op": "restore",
+        "projectId": item.session.project_id,
+        "sessionId": item.session.session_id,
+        "item": item.item,
+    })
 }
 
 /// Whether `item` is among the pings of `list`.

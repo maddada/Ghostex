@@ -795,9 +795,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         }),
         (None, None) => Value::Null,
     };
-    // Dismiss all's own notice, or Take back answer's, when it was the last press.
+    // Dismiss all's own notice, Snooze all's or Take back answer's, when it was the last press.
     let undo_toast = [
         crate::extras::inbox_dismiss_all::undo_toast(state, now_ms),
+        crate::extras::inbox_snooze_all::undo_toast(state, now_ms),
         crate::extras::page_menu::undo_toast(state, now_ms),
     ]
     .into_iter()

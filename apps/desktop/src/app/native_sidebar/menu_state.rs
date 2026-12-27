@@ -315,6 +315,16 @@ pub(super) fn row_has_hover_pin(item: &Value) -> bool {
     item["secondary"]["hoverOnly"] == true
 }
 
+/// Whether a row keeps the column right of a menu's keys for every row: it ends in an arrow, or in
+/// a button that always shows (the workspace menu's new-window button). A pin stands in the key's
+/// own place, and a tick alone before it (helpers/menu_letters.rs `menu_key_cell`).
+pub(super) fn row_keeps_end_column(item: &Value) -> bool {
+    let button = &item["secondary"];
+    row_has_arrow(item)
+        || button.is_object()
+            && !matches!(button["icon"].as_str(), Some("pin-outline" | "pin-filled"))
+}
+
 impl SidebarMenuPanel {
     pub(crate) fn new(items: Vec<Value>, anchor: Point<Pixels>) -> Self {
         Self {
@@ -703,7 +713,6 @@ impl SidebarMenuPanel {
         let marks = rows
             .iter()
             .any(|item| row_has_arrow(item) || item["checked"] == true);
-        let pins = rows.iter().any(|item| row_has_hover_pin(item));
         // A quick row: its buttons side by side, each wide enough for a short label ("Copy ID") at
         // 11px, 4px apart, inside the panel's padding and border. Tiles a narrow panel moved to
         // rows still count, so the width a fit is worked out from never changes with the fit.
@@ -736,10 +745,9 @@ impl SidebarMenuPanel {
                     }
                     None => 24.0,
                 };
-                if item.get("secondary").is_some() {
+                // A pin that shows under the pointer takes the key's place.
+                if item.get("secondary").is_some() && !row_has_hover_pin(item) {
                     extra += 36.0;
-                } else if pins {
-                    extra += 26.0;
                 }
                 // "+1.3k −184" in 12px text, 8px after the label and 6px apart (`commit_lines`).
                 if let Some(lines) = item["lines"].as_array() {

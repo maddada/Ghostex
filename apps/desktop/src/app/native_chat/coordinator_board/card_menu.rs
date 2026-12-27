@@ -459,9 +459,6 @@ impl NativeChatView {
                         .text_ellipsis()
                         .child(label),
                 )
-                .children(
-                    menu_row_key(letter, None).map(|key| menu_key_cell(key, foreground.into(), s)),
-                )
                 .when(checked, |row| {
                     row.child(
                         svg()
@@ -471,6 +468,9 @@ impl NativeChatView {
                             .text_color(foreground),
                     )
                 })
+                .children(
+                    menu_row_key(letter, None).map(|key| menu_key_cell(key, foreground.into(), s)),
+                )
         };
         let separator = || {
             div()
