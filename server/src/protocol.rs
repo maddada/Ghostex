@@ -1622,9 +1622,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::tailcat::helper_notice::EASY_CONNECT_HELPER_NOTICE_ENDPOINT => full_local(path),
         /*
         CDXC:ServerApi 2026-10-11 WHY:
-        A page card's picture is read by the chat on this computer (or the phone through its forward to this listener) and stored only by this computer's desktop app, from a page of this gxserver it showed (visual_pages/thumbnail.rs).
+        A page card's picture is stored only by this computer's desktop app, from a page of this gxserver it showed (visual_pages/thumbnail.rs). Reading one is on the peer list (connected_computers/scope.rs): a chat shown over a computer link opens the page itself already (visual_pages/computer.rs), and its card had no picture.
         */
-        "/api/readVisualPageThumbnail" | "/api/storeVisualPageThumbnail" => full_local(path),
+        "/api/storeVisualPageThumbnail" => full_local(path),
+        "/api/readVisualPageThumbnail" => remote_allowed(path),
         /*
         CDXC:ServerApi 2026-10-22 WHY:
         Refresh reads the HTML file a page was published from on this computer and replaces the page, so like publishing it is for this computer's own clients only: the desktop app asks here, or through its tunnel for a remote machine's page (visual_pages/source.rs).

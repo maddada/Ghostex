@@ -214,6 +214,18 @@ pub(crate) fn read_any_session(
         .map(Arc::new))
 }
 
+/// The chat as it is kept, if that is what `db` would read now.
+pub(crate) fn kept_session(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Option<Arc<Value>> {
+    let view = kept_rows::view(db);
+    let mut sessions = kept_sessions();
+    let (row, kept) = sessions.of(&key(db, project_id, session_id))?;
+    still_stored(row, kept, view, None).then(|| Arc::clone(&kept.session))
+}
+
 /// A setting that holds JSON, as the value itself or as its text.
 pub(crate) fn json_setting(runtime: &Value, name: &str) -> Option<Value> {
     match runtime.get(name)? {

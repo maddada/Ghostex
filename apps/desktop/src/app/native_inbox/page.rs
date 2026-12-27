@@ -36,8 +36,11 @@ pub(crate) struct InboxPage {
     pub(super) finished: HashSet<String>,
     /// The rows whose whole command or details show, by [`row_key`].
     pub(super) whole: HashSet<String>,
-    /// The width of every row's age ([`super::rows::ages_width`]), measured before the rows are drawn.
-    pub(super) ages_width: gpui::Pixels,
+    /// The row the pointer is on, by [`row_key`], and the one the keyboard is in.
+    pub(super) pointed: Option<String>,
+    pub(super) focused_row: Option<String>,
+    /// Each drawn row's focus, which its buttons are inside of.
+    pub(super) row_focus: std::cell::RefCell<std::collections::HashMap<String, FocusHandle>>,
     pub(super) snoozed_open: bool,
     pub(super) muted_open: bool,
     /// The rows as last drawn, and when they last moved.
@@ -101,7 +104,9 @@ impl InboxPage {
             folded: HashSet::new(),
             finished: HashSet::new(),
             whole: HashSet::new(),
-            ages_width: gpui::px(0.0),
+            pointed: None,
+            focused_row: None,
+            row_focus: Default::default(),
             snoozed_open: false,
             muted_open: false,
             drawn: Vec::new(),
@@ -114,6 +119,63 @@ impl InboxPage {
             deck: Default::default(),
             in_flow: None,
         }
+    }
+
+    /// Whether the row `key` is at rest, so it shows one word in place of its buttons: neither the
+    /// pointer nor the keyboard is on it, and none of its menus is open
+    /// (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
+    pub(super) fn at_rest(&self, key: &str, cx: &gpui::App) -> bool {
+        let on = |name: &Option<String>| name.as_deref() == Some(key);
+        !on(&self.pointed)
+            && !on(&self.focused_row)
+            && !self
+                .open_menu(cx)
+                .is_some_and(|menu| menu.starts_with("inbox-") && menu.ends_with(key))
+    }
+
+    /// The name of the button or row whose menu is open.
+    pub(super) fn open_menu(&self, cx: &gpui::App) -> Option<String> {
+        let app = self.app.upgrade()?;
+        app.read(cx).native_sidebar.menu.as_ref()?.trigger.clone()
+    }
+
+    /// Makes `line` the row `key`: it knows when the pointer or the keyboard is on it.
+    pub(super) fn rests(
+        &self,
+        line: gpui::Stateful<gpui::Div>,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        use gpui::{InteractiveElement as _, StatefulInteractiveElement as _};
+        let focus = (self.row_focus.borrow_mut().entry(key.to_string()))
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
+        let key = key.to_string();
+        line.track_focus(&focus)
+            .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                if *on {
+                    this.pointed = Some(key.clone());
+                } else if this.pointed.as_ref() == Some(&key) {
+                    this.pointed = None;
+                } else {
+                    return;
+                }
+                cx.notify();
+            }))
+    }
+
+    /// Notes the row the keyboard is in, before the rows are drawn.
+    pub(super) fn note_focused_row(&mut self, window: &gpui::Window, cx: &gpui::App) {
+        let rows = self.row_focus.get_mut();
+        self.focused_row = (window.last_input_was_keyboard())
+            .then(|| {
+                rows.iter()
+                    .find(|(_, row)| row.contains_focused(window, cx))
+            })
+            .flatten()
+            .map(|(key, _)| key.clone());
+        // A row that left the list is let go.
+        rows.retain(|key, _| self.drawn.contains(key) || self.focused_row.as_ref() == Some(key));
     }
 
     pub(super) fn list(&self, cx: &gpui::App) -> Rc<InboxList> {

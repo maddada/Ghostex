@@ -430,6 +430,9 @@ pub(in crate::coordinators) fn rules_after_compaction(
             text.push_str(&format!("\n{}. {}", index + 1, note.text.trim()));
         }
     }
+    if let Some(pinned) = super::super::standing_rules::pinned_rules_block(db, key) {
+        text.push_str(&format!("\n\n## Standing rules\n\n{pinned}"));
+    }
     Some(RulesShown {
         // What a user or an agent wrote must not end the block it rides in.
         note: ghostex_gx_chat_core::session::appended_notes::neutralised_held_note(&text),

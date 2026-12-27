@@ -523,13 +523,14 @@ pub(crate) fn toggle_field<V: SettingsPage>(
 /// `ToggleField` with a caller-owned change (an inverted key, a side effect after saving).
 pub(crate) fn toggle_field_with<V: SettingsPage>(
     p: &SettingsPalette,
-    id: &'static str,
+    id: impl Into<SharedString>,
     spec: RowSpec,
     checked: bool,
     on_reset: Option<PageAction<V>>,
     on_change: impl Fn(&mut V, bool, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    let id = id.into();
     let control = switch_control(
         p,
         SharedString::from(format!("{id}-switch")),
