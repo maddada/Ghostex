@@ -286,7 +286,11 @@ impl GhostexGpuiApp {
         self.begin_titlebar_quick_action_button_cooldown(cx);
         let epoch = self.command_pane_project_epoch;
         cx.spawn_in(window, async move |this, cx| {
-            let typed = type_at_free_prompt(None, &key.project_id, &key.session_id, text).await;
+            let typed =
+                type_at_free_prompt(None, &key.project_id, &key.session_id, text.clone()).await;
+            if !matches!(typed, TypedAtPrompt::Typed | TypedAtPrompt::MayHaveArrived) {
+                gpui_discard_command_action_startup_text(&text);
+            }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.typed_at_prompt_notice(&typed, cx);
                 // The panel may show another project by now, whose Action this is not.
