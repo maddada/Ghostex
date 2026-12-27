@@ -51,6 +51,14 @@ use gpui_component::h_flex;
 #[cfg(target_os = "windows")]
 use gpui_component::v_flex;
 
+/// Whether setup opens by itself in this run. Empty until that is known.
+static SETUP_IN_THIS_RUN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Known, and no setup: a message that must stay out of its way may open.
+pub(crate) fn no_setup_in_this_run() -> bool {
+    SETUP_IN_THIS_RUN.get() == Some(&false)
+}
+
 impl GhostexGpuiApp {
     /// GPUI port of the macOS sidebar-mount first-run block
     /// (`openTipsAndTricksOnFirstLaunch` + `showOSIntegrationOnboardingOnFirstLaunch`,
@@ -140,7 +148,9 @@ impl GhostexGpuiApp {
                     (show_os_integration_toast, first_launch_setup_sidebar_state)
                 })
                 .await;
+            let _ = SETUP_IN_THIS_RUN.set(first_launch_setup_sidebar_state.is_some());
             if !show_os_integration_toast && first_launch_setup_sidebar_state.is_none() {
+                let _ = this.update(cx, |_, cx| cx.notify());
                 return;
             }
             let _ = this.update(cx, |this, cx| {
