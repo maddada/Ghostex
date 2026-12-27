@@ -559,7 +559,7 @@ impl<'a> DomainRepository<'a> {
     }
 
     /// `list_recent_projects` from the cached project set: the same rows, order and fields as its
-    /// query, with every session count from one read (a coordinator and its workers count as one).
+    /// query, with every session count from the chats' marks in memory (a coordinator and its workers count as one).
     ///
     /// CDXC:Projects 2026-11-10 WHY: the query read every parked project whole (357 here, 0.86 MB
     /// of JSON columns parsed) and counted each one's sessions separately, to keep five small
@@ -588,15 +588,11 @@ impl<'a> DomainRepository<'a> {
         let counts = if recent.is_empty() {
             Default::default()
         } else {
-            let sessions = self
-                .db
-                .prepare_cached("SELECT projectId, sessionId FROM sessions")
-                .and_then(|mut statement| {
-                    statement
-                        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                        .collect::<Result<Vec<_>, _>>()
-                })
-                .map_err(sql_error)?;
+            let chats = super::session_marks::session_marks(self.db).map_err(sql_error)?;
+            let sessions: Vec<(String, String)> = chats
+                .iter()
+                .map(|chat| (chat.project_id.to_string(), chat.session_id.to_string()))
+                .collect();
             crate::coordinators::own_session_counts(self.db, &sessions).map_err(sql_error)?
         };
         recent

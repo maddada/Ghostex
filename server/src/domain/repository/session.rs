@@ -76,9 +76,9 @@ use crate::domain::{
     normalize_session_order_ids, normalize_settled_override, normalize_zmx_provider_state, now_iso,
     path_basename, project_path_state, read_optional_text, read_project_id, read_string_field,
     read_unvalidated_project_lookup_id, read_unvalidated_session_lookup_id,
-    reject_stopped_session_revive, session_from_row, session_insert_params, session_row_from_sql,
-    sql_error, DomainRepository, DomainResult, DomainStateError, ProjectPathState,
-    SessionLifecycleFields,
+    reject_stopped_session_revive, session_column_values, session_from_row, session_insert_params,
+    session_row_from_sql, sql_error, DomainRepository, DomainResult, DomainStateError,
+    ProjectPathState, SessionLifecycleFields,
 };
 use crate::ids::{create_session_id, create_zmx_session_name, is_gxserver_project_id};
 
@@ -425,43 +425,7 @@ impl<'a> DomainRepository<'a> {
                 object.insert("sidebarOrder".to_string(), Value::from(order));
             }
         }
-        self.db
-            .execute(
-                r#"
-                UPDATE sessions SET
-                  kind = ?3,
-                  title = ?4,
-                  lifecycleState = ?5,
-                  providerStateJson = ?6,
-                  zmxName = ?7,
-                  cwd = ?8,
-                  agentId = ?9,
-                  commandId = ?10,
-                  isPinned = ?11,
-                  isFavorite = ?12,
-                  sessionTag = ?13,
-                  restoredFromSessionId = ?14,
-                  restoredFromHistoryId = ?15,
-                  launchSettingsJson = ?16,
-                  runtimeSettingsJson = ?17,
-                  completionRulesJson = ?18,
-                  attentionRulesJson = ?19,
-                  notificationRulesJson = ?20,
-                  worktreeJson = ?21,
-                  createdAt = ?22,
-                  updatedAt = ?23,
-                  lastActiveAt = ?24,
-                  sidebarOrder = ?25,
-                  settledAt = ?26,
-                  settledOverride = ?27,
-                  settledOverrideAt = ?28,
-                  snoozedAt = ?29,
-                  snoozedUntil = ?30,
-                  isParked = ?31
-                WHERE projectId = ?1 AND sessionId = ?2
-                "#,
-                session_insert_params(&session)?,
-            )
+        super::session_columns::write_changed_columns(self.db, &session_column_values(&session)?)
             .map_err(sql_error)?;
         note_sessions_written();
         crate::joined_chat::registry::note_session(&session);
@@ -1084,21 +1048,12 @@ impl<'a> DomainRepository<'a> {
 
     /// Whether a `running` session's trimmed `agentId` is `agent_id`: the rows a
     /// `list_sessions_with_lifecycle_state("running")` caller keeps with
-    /// `read_session_text(session, "agentId") == Some(agent_id)`, read from the lifecycle index
-    /// and one column instead of hydrating every running row.
+    /// `read_session_text(session, "agentId") == Some(agent_id)`.
     pub fn has_running_session_with_agent(&self, agent_id: &str) -> DomainResult<bool> {
-        let mut statement = self
-            .db
-            .prepare_cached("SELECT agentId FROM sessions WHERE lifecycleState = 'running'")
-            .map_err(sql_error)?;
-        let mut rows = statement.query([]).map_err(sql_error)?;
-        while let Some(row) = rows.next().map_err(sql_error)? {
-            let stored: Option<String> = row.get(0).map_err(sql_error)?;
-            if stored.as_deref().map(str::trim) == Some(agent_id) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let chats = super::session_marks::session_marks(self.db).map_err(sql_error)?;
+        Ok(chats.iter().any(|chat| {
+            chat.lifecycle == "running" && chat.agent_id.as_deref().map(str::trim) == Some(agent_id)
+        }))
     }
 
     /// Full session rows whose recorded agent conversation is `agent_session_id`, in `list_sessions` order.
