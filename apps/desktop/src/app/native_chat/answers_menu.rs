@@ -13,7 +13,8 @@
 //! sheet, whose full-width rows always show the explanation whole).
 
 use super::{
-    appearance::ChatAppearance, option_menu::answer_description_lines, state::NativeChatView,
+    appearance::ChatAppearance, option_menu::answer_description_lines, row_rest::CHOICES_OF,
+    state::NativeChatView,
 };
 use gpui::{Bounds, Context, Pixels, Window};
 use serde_json::{Value, json};
@@ -89,5 +90,8 @@ impl NativeChatView {
         place_descriptions(&mut rows, names_only);
         let width = if names_only { NAMES_MENU_MAX } else { MENU_MAX };
         self.show_chat_menu_under(rows, trigger, within, width, !in_main, window, cx);
+        // Its row keeps its buttons while the pointer is on the menu (row_rest.rs).
+        self.board.dock_menu_row = (self.option_menu.as_ref())
+            .map(|menu| (format!("{CHOICES_OF}{key}"), menu.entity_id()));
     }
 }
