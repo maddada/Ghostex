@@ -192,6 +192,12 @@ impl GhostexPaths {
         self.state_dir.join("native-mode-intro-migrated-v1")
     }
 
+    /// Whether "Say hello to Ghostex Flow" is still to be shown on this computer
+    /// (apps/desktop/src/shared_settings/flow_hello.rs).
+    pub fn flow_hello_marker_file(&self) -> PathBuf {
+        self.state_dir.join("flow-hello-v1")
+    }
+
     /// Written once the fresh-install Native mode default check has run
     /// (`seed_fresh_install_native_mode_once` in desktop and gxserver).
     pub fn native_mode_fresh_default_marker_file(&self) -> PathBuf {
