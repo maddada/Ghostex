@@ -94,7 +94,7 @@ pub struct ComputerState {
 }
 
 /// The session's computer, when it is another one.
-fn remote(state: &ChatState) -> Option<&SessionComputer> {
+pub(crate) fn remote(state: &ChatState) -> Option<&SessionComputer> {
     state
         .session
         .computer

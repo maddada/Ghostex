@@ -13,6 +13,7 @@ mod clear_all;
 mod machines;
 mod run;
 mod secret;
+mod sign_in;
 mod snooze_all;
 mod take_many;
 
@@ -112,6 +113,8 @@ pub(crate) struct InboxHost {
     leaving: Vec<InboxItemRef>,
     asked: Vec<asked::AskedPage>,
     held: Vec<HeldInboxAnswer>,
+    /// The items whose account this device can't sign in, and the words that say where to.
+    sign_in_there: Vec<(InboxItemRef, String)>,
     /// The presses of Snooze all that were undone, for the ones still going out.
     undone: Vec<String>,
     taking: Vec<take_many::Waiting>,
@@ -178,6 +181,9 @@ impl InboxHost {
                 || !(leaving.item.starts_with("secret:") || approvals::is_item(&leaving.item))
                 || list.as_ref().is_some_and(|list| holds(list, leaving))
         });
+        self.sign_in_there.retain(|(item, _)| {
+            item.session.machine != *machine || list.as_ref().is_some_and(|list| holds(list, item))
+        });
         match list {
             Some(mut list) => {
                 approvals::offer(&mut list);
@@ -207,6 +213,17 @@ impl InboxHost {
                             && row["id"] == leaving.item.as_str()
                     }) && !self.is_asked(machine, row)
                 });
+                for (item, words) in &self.sign_in_there {
+                    let own = rows.iter_mut().find(|row| {
+                        item.session.machine == *machine
+                            && project_id == item.session.project_id.as_str()
+                            && row["sessionId"] == item.session.session_id.as_str()
+                            && row["id"] == item.item.as_str()
+                    });
+                    if let Some(row) = own {
+                        row["refused"] = json!(words);
+                    }
+                }
                 if field == "pings" {
                     unread = rows.iter().filter(|row| row["unread"] == true).count();
                 }
@@ -359,6 +376,9 @@ impl GhostexGpuiApp {
         undo: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.gx_store_inbox_signs_in(&item, &command, cx) {
+            return;
+        }
         let answer = InboxAnswer {
             item,
             offer: offer.to_string(),

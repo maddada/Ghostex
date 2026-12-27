@@ -1144,9 +1144,22 @@ impl GhostexGpuiApp {
             self.select_session_chat_fork_branch(session_id, &message, cx);
             return;
         }
-        // Sign in again on the card of a coordinator's thread on another computer.
+        // Sign in again on the card of a coordinator's thread on another computer than this one.
         if action == "openAccountsSettings" {
-            self.open_accounts_of_thread_computer(&message, cx);
+            let Some(session) = self.workspace_terminal_session_key(session_id) else {
+                return;
+            };
+            let (title, detail) = ghostex_gx_chat_core::extras::relayed_approvals::sign_in_there(
+                message["computer"].as_str().unwrap_or_default(),
+            );
+            self.open_accounts_of_thread_computer(
+                session.machine,
+                &message,
+                move |this, cx| {
+                    this.dispatch_gpui_app_modal_toast("warning", &title, &detail, cx);
+                },
+                cx,
+            );
             return;
         }
         // A link to a project (gx_store/chat_follow.rs).
