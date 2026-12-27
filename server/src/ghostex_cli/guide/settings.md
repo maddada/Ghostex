@@ -477,6 +477,7 @@ How to use this file:
 - **sidebarRailPins** `sidebarRailPins` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **sidebarRailKept** `sidebarRailKept` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **sidebarRailOff** `sidebarRailOff` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
+- **sidebarRailStartedNew** `sidebarRailStartedNew` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **nativeModeIntro** `nativeModeIntro` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **unifiedProjectOrder** `unifiedProjectOrder` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **experienceLevel** `experienceLevel` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.

@@ -579,8 +579,9 @@ phone app. Design mobile-first: write one column, then let it widen.
   edge, instead of the mockup being squashed or cut. Never give the
   `.gx-frame` itself a `width` or `min-width`.
 - No `overflow: hidden` on text without `text-overflow: ellipsis`, no fixed
-  heights on boxes of text, and nothing placed over text (`position:
-  absolute` labels, negative margins).
+  heights on boxes of text, and nothing see-through or in normal flow placed
+  over text (transparent `position: absolute` labels, negative margins; an
+  opaque floating menu or popover over mockup text is fine).
 - Outside a `.gx-frame`: no `width` or `min-width` over 360px, no `100vw`,
   and no `white-space: nowrap` on a sentence.
 - Images shrink to the column by themselves; on the phone a tap opens them

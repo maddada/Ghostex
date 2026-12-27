@@ -4,7 +4,7 @@
 use crate::app::core::*;
 use crate::app::model::app_modal_kind::*;
 use crate::app::window::crash_report_modal::*;
-use crate::crash_report::{CrashReport, PendingCrash, SystemFacts};
+use crate::crash_report::{CrashReport, CrashReportSendResult, PendingCrash, SystemFacts};
 use crate::prelude::*;
 use std::rc::Rc;
 use std::time::Duration;
@@ -86,6 +86,7 @@ impl GhostexGpuiApp {
             palette: self.gpui_native_dialog_palette(),
             summary,
             report_for_note: report_for_note.clone(),
+            test_copy: crate::crash_report::test_copy_blocks_send(),
         };
         let host = self.native_app_modal_host(cx, move |app, command, cx| match command {
             CrashReportModalCommand::Send { note } => {
@@ -137,7 +138,12 @@ impl GhostexGpuiApp {
                     GpuiAppModalKind::CrashReport,
                     cx,
                     |modal: &mut GpuiCrashReportModalWindow, window, cx| match result {
-                        Ok(sent) => modal.set_sent(sent.issue_number, sent.issue_url, window, cx),
+                        Ok(CrashReportSendResult::Sent(sent)) => {
+                            modal.set_sent(sent.issue_number, sent.issue_url, window, cx)
+                        }
+                        Ok(CrashReportSendResult::SavedLocally { message }) => {
+                            modal.set_saved_locally(message, cx)
+                        }
                         Err(reason) => modal.set_failed(reason, cx),
                     },
                 );
