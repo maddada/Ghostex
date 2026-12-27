@@ -215,16 +215,8 @@ fn report_main_frame_load_end(handler: &Option<PageLoadEndHandler>) {
     }
 }
 
-/// The address a page opens as soon as the `about:blank` it was made with is through; none once it
-/// went there.
-///
-/// CDXC:Browser 2026-12-28 WHY:
-/// A Browser page is made on `about:blank` so that its appearance is set before the first site loads. Asking for the site in the same moment starts two loads at once, and where the page's process takes long to start (a busy computer, several pages at the start of the app) `about:blank` came last: the page stayed empty under the right address until it was reloaded.
-pub(crate) type FirstAddress = StdRc<RefCell<Option<String>>>;
-
 wrap_load_handler! {
     pub(crate) struct GhostexGpuiBrowserPageLoadHandler {
-        first_address: FirstAddress,
         page_metadata_handler: Option<BrowserPageMetadataHandler>,
         code_editor_origin: Option<String>,
         page_load_end_handler: Option<PageLoadEndHandler>,
@@ -235,20 +227,12 @@ wrap_load_handler! {
     impl LoadHandler {
         fn on_loading_state_change(
             &self,
-            browser: Option<&mut cef::Browser>,
+            _browser: Option<&mut cef::Browser>,
             is_loading: c_int,
             can_go_back: c_int,
             can_go_forward: c_int,
         ) {
             if self.app_initiated_close.get() {
-                return;
-            }
-            if is_loading == 0
-                && let Some(frame) = browser.and_then(|browser| browser.main_frame())
-                && let Some(address) = self.first_address.take()
-            {
-                // To whoever watches the page it is still loading.
-                frame.load_url(Some(&CefString::from(address.as_str())));
                 return;
             }
             if let Some(handler) = &self.page_metadata_handler {

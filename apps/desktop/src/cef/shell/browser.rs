@@ -101,7 +101,6 @@ pub struct CefBrowser {
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     corner_radii: Cell<([f32; 4], f32)>,
     pub(crate) uses_system_page_appearance: bool,
-    first_address: FirstAddress,
     pub(crate) extension_bridge_installed: bool,
     /// The surface the bridge was installed for, so outbound messages can check that the main
     /// frame still shows that extension's page.
@@ -412,9 +411,6 @@ impl CefBrowser {
             trusted_clipboard_origin.is_some(),
         );
         let browser_lifecycle_handler = page_metadata_handler.clone();
-        let first_address = FirstAddress::default();
-        // The one load handler that opens it.
-        let mut opens_first_address = false;
         let load_handler = if let Some(surface) = extension_bridge_surface
             .clone()
             .filter(|_| extension_bridge_installed)
@@ -432,12 +428,7 @@ impl CefBrowser {
                 app_initiated_close.clone(),
             ))
         } else if page_metadata_handler.is_some() || trusted_clipboard_origin.is_some() {
-            opens_first_address = uses_system_page_appearance;
-            if opens_first_address {
-                *first_address.borrow_mut() = Some(requested_url.clone());
-            }
             Some(GhostexGpuiBrowserPageLoadHandler::new(
-                first_address.clone(),
                 page_metadata_handler,
                 trusted_clipboard_origin.clone(),
                 page_load_end_handler,
@@ -558,7 +549,7 @@ impl CefBrowser {
             if mobile_user_agent.is_some() {
                 apply_browser_mobile_user_agent(&browser, mobile_user_agent);
             }
-            if !opens_first_address && let Some(frame) = browser.main_frame() {
+            if let Some(frame) = browser.main_frame() {
                 frame.load_url(Some(&CefString::from(requested_url.as_str())));
             }
         }
@@ -577,7 +568,6 @@ impl CefBrowser {
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             corner_radii: Cell::new(([0.0; 4], 0.0)),
             uses_system_page_appearance,
-            first_address,
             extension_bridge_installed,
             extension_bridge_surface: extension_bridge_surface
                 .filter(|_| extension_bridge_installed),
@@ -1180,10 +1170,6 @@ impl CefBrowser {
     }
 
     pub fn load_url(&self, url: &str) {
-        if let Some(first) = self.first_address.borrow_mut().as_mut() {
-            *first = url.to_string();
-            return;
-        }
         let browser = self.browser.borrow();
         if let Some(frame) = browser.main_frame() {
             frame.load_url(Some(&cef::CefString::from(url)));
