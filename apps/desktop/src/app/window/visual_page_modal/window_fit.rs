@@ -365,8 +365,10 @@ impl GpuiVisualPageModalWindow {
                 };
                 if now != target {
                     desktop::place(target, was_maximized, light, cx).await;
-                } else if cfg!(target_os = "linux") {
-                    desktop::ask_again(target, cx);
+                }
+                #[cfg(target_os = "linux")]
+                if now == target {
+                    desktop::ask_again(target, cx).await;
                 }
                 let Some(pause) = again.next() else {
                     let _ = this.update(cx, |this, _| {

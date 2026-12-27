@@ -56,15 +56,8 @@ pub(super) fn before_opening(
     os::before_opening(main_native, main, page, last, cx)
 }
 
-/// Asks the system for the frame the window should already have.
-pub(super) fn ask_again(frame: Bounds<Pixels>, cx: &mut AsyncWindowContext) {
-    if let Ok(Some(native)) = cx.update(|window, _| native(window)) {
-        platform::set_window_frame(native, frame, 1.0);
-    }
-}
-
 #[cfg(target_os = "linux")]
-pub(super) use os::shown_on_screen;
+pub(super) use os::{ask_again, shown_on_screen};
 pub(super) use os::{look, place};
 
 #[cfg(target_os = "macos")]
@@ -349,6 +342,20 @@ mod os {
                     .unwrap_or(page.1),
             }
         })
+    }
+
+    /// Asks for the frame the window should already have.
+    pub(in super::super) async fn ask_again(frame: Bounds<Pixels>, cx: &mut AsyncWindowContext) {
+        let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
+            return;
+        };
+        cx.background_spawn(async move {
+            if crate::linux_hyprland::running_on_hyprland() {
+                usable_areas::take_active_window_to(native as u32, frame);
+            }
+            platform::set_window_frame(native, frame, 1.0);
+        })
+        .await;
     }
 
     /// Waits until the window is on screen, or can't be expected to be any more.
