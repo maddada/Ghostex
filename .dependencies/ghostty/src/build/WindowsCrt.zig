@@ -1,5 +1,6 @@
 //! Helpers for linking the MSVC C runtime into Windows DLLs.
 const std = @import("std");
+const builtin = @import("builtin");
 
 /// Link the full CRT library chain required to build a DLL with the MSVC
 /// ABI. Linking libc provides msvcrt.lib, but that references symbols in
@@ -22,6 +23,25 @@ pub fn link(b: *std.Build, lib: *std.Build.Step.Compile) void {
     // linked explicitly (they are not always discovered automatically).
     lib.root_module.linkSystemLibrary("libvcruntime", dynamic_link_opts);
     lib.root_module.linkSystemLibrary("libucrt", dynamic_link_opts);
+
+    // Cross-compiling from another OS there is no installation to detect. The
+    // libc file `GHOSTTY_WINDOWS_LIBC` names (the one passed to `--libc`)
+    // gives the 'ucrt' dir as its `crt_dir`, which Zig does not search.
+    if (builtin.os.tag != .windows) {
+        if (b.graph.environ_map.get("GHOSTTY_WINDOWS_LIBC")) |path| {
+            const libc = std.zig.LibCInstallation.parse(
+                b.allocator,
+                b.graph.io,
+                path,
+                &target,
+            ) catch |err| return failBuild(b, lib, b.fmt(
+                "unable to read the libc file {s}: {t}",
+                .{ path, err },
+            ));
+            lib.root_module.addLibraryPath(.{ .cwd_relative = libc.crt_dir.? });
+            return;
+        }
+    }
 
     // ucrt.lib is in the Windows SDK 'ucrt' dir. Detect the SDK
     // installation and add the UCRT library path.

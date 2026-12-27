@@ -41,7 +41,7 @@ patch_files() {
 		echo "src/apprt/embedded.zig"
 		;;
 	0009-translate-c-windows-cross-libc)
-		echo "pkg/translate-c/build.zig"
+		echo "pkg/translate-c/build.zig src/build/WindowsCrt.zig"
 		;;
 	0010-hold-bundled-themes)
 		echo "build.zig.zon"

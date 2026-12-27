@@ -95,7 +95,9 @@ After a sync always:
   Windows MSVC on another OS (the winvm cross-build on Linux), translate-c runs
   get the Zig libc file named by `GHOSTTY_WINDOWS_LIBC`, the same file
   `zig build --libc` gives the compile steps, so the wuffs translation finds
-  the Windows SDK headers. Builds on Windows are unchanged.
+  the Windows SDK headers. The DLL's `ucrt` folder comes from that file too:
+  since libghostty-vt 1.1.0 the build stops when it finds no installed SDK.
+  Builds on Windows are unchanged.
 - **0010-hold-bundled-themes** — keeps the `iterm2_themes` package at the
   version Ghostex already ships. The one libghostty-vt 1.1.0 pins recolors 50
   themes, removes `Zenbones Light` (which Settings offers) and adds 385 that
