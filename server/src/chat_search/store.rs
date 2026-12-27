@@ -62,6 +62,12 @@ pub(super) fn open_raw(file: &Path) -> rusqlite::Result<Connection> {
     }
     let db = Connection::open(file)?;
     db.busy_timeout(Duration::from_secs(5))?;
+    // `PRAGMA auto_vacuum = INCREMENTAL` only takes effect before page 1 is written (which
+    // switching `journal_mode = WAL` does), so set it first on a brand-new database.
+    let ver: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if ver == 0 {
+        let _ = db.pragma_update(None, "auto_vacuum", "INCREMENTAL");
+    }
     db.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -148,19 +154,54 @@ pub(super) const INDEXES: &str = "
     CREATE INDEX IF NOT EXISTS sessions_transcript ON sessions(transcriptId);
     CREATE INDEX IF NOT EXISTS messages_transcript ON messages(transcriptId, messageId);";
 
-/// Whether the index holds the rows of an older version, or too many out of the order of their
-/// time.
+/// Free-page floor for triggering an atomic compaction rebuild of legacy `auto_vacuum = NONE`
+/// files (2,048 × 4 KiB = 8 MiB and at least 20% of total pages). Files already using
+/// `auto_vacuum = INCREMENTAL` reclaim freed pages in place via [`reclaim_and_optimize`].
+const REBUILD_MIN_FREE_PAGES: i64 = 2_048;
+const INCREMENTAL_VACUUM_MIN_FREE_PAGES: i64 = 128;
+const INCREMENTAL_VACUUM_PAGES: i64 = 1_024;
+
+/// Whether the index holds the rows of an older version, too many out of the order of their
+/// time, or substantial unreclaimed freelist space on a legacy non-incremental-vacuum file.
 pub(super) fn needs_rebuild(db: &Connection) -> bool {
     let of_older_version = version(db).is_ok_and(|version| version == REBUILT_FROM);
-    of_older_version
-        || db
-            .query_row(
-                "SELECT lateMessages > ?1 AND lateMessages > (SELECT max(rowid) FROM messages) / ?2
-                 FROM ordering",
-                [LATE_MESSAGES_KEPT, LATE_SHARE_KEPT],
-                |row| row.get::<_, Option<bool>>(0),
-            )
-            .is_ok_and(|late| late == Some(true))
+    let too_late = db
+        .query_row(
+            "SELECT lateMessages > ?1 AND lateMessages > (SELECT max(rowid) FROM messages) / ?2
+             FROM ordering",
+            [LATE_MESSAGES_KEPT, LATE_SHARE_KEPT],
+            |row| row.get::<_, Option<bool>>(0),
+        )
+        .is_ok_and(|late| late == Some(true));
+    let fragmented = (|| -> rusqlite::Result<bool> {
+        let auto_vacuum: i64 = db.query_row("PRAGMA auto_vacuum", [], |row| row.get(0))?;
+        if auto_vacuum == 2 {
+            return Ok(false);
+        }
+        let free_pages: i64 = db.query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
+        let total_pages: i64 = db.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+        Ok(free_pages >= REBUILD_MIN_FREE_PAGES && free_pages * 5 >= total_pages)
+    })()
+    .unwrap_or(false);
+    of_older_version || too_late || fragmented
+}
+
+/// Incrementally reclaims freed pages (when `auto_vacuum = INCREMENTAL` is active) and refreshes
+/// SQLite planner statistics.
+pub(super) fn reclaim_and_optimize(db: &Connection) {
+    let free_pages: i64 = db
+        .query_row("PRAGMA freelist_count", [], |row| row.get(0))
+        .unwrap_or(0);
+    if free_pages >= INCREMENTAL_VACUUM_MIN_FREE_PAGES {
+        if let Ok(mut stmt) = db.prepare(&format!(
+            "PRAGMA incremental_vacuum({INCREMENTAL_VACUUM_PAGES})"
+        )) {
+            if let Ok(mut rows) = stmt.query([]) {
+                while let Ok(Some(_)) = rows.next() {}
+            }
+        }
+    }
+    let _ = db.execute_batch("PRAGMA optimize;");
 }
 
 /// Up to this many late messages, or up to one in [`LATE_SHARE_KEPT`], stay where they are: a
@@ -376,4 +417,184 @@ pub(super) fn drop_orphans(db: &Connection) -> rusqlite::Result<usize> {
         db.execute("DELETE FROM transcripts WHERE id = ?1", [id])?;
     }
     Ok(orphans.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat_search::rebuild;
+
+    #[test]
+    fn fresh_chat_search_db_uses_incremental_auto_vacuum_and_reclaims_orphan_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE_NAME);
+        let db = open(&file).unwrap();
+
+        let av: i64 = db
+            .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            av, 2,
+            "fresh chat-search DB must use INCREMENTAL auto_vacuum"
+        );
+
+        let keep_id = insert_transcript(&db, "/tmp/keep.jsonl", "claude").unwrap();
+        let drop_id = insert_transcript(&db, "/tmp/drop.jsonl", "claude").unwrap();
+        db.execute(
+            "INSERT INTO sessions (projectId, sessionId, updatedAt, transcriptId) VALUES ('P1', 'S1', '2026-12-27T00:00:00Z', ?1)",
+            [keep_id],
+        )
+        .unwrap();
+
+        let mut words = IndexedWords::default();
+        let big = "alpha beta gamma delta epsilon ".repeat(400);
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        for i in 0..80 {
+            let msg_id = format!("m-{i}");
+            let text = format!("{big} token{i}");
+            insert_message(
+                &db,
+                &mut words,
+                &NewMessage {
+                    transcript_id: drop_id,
+                    message_id: &msg_id,
+                    role: 1,
+                    at_ms: 1_700_000_000_000 + i,
+                    text: &text,
+                },
+            )
+            .unwrap();
+        }
+        insert_message(
+            &db,
+            &mut words,
+            &NewMessage {
+                transcript_id: keep_id,
+                message_id: "m-keep",
+                role: 0,
+                at_ms: 1_700_000_001_000,
+                text: "kept message stays searchable",
+            },
+        )
+        .unwrap();
+        db.execute_batch("COMMIT").unwrap();
+
+        let pages_before: i64 = db
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(drop_orphans(&db).unwrap(), 1);
+        let free_before: i64 = db
+            .query_row("PRAGMA freelist_count", [], |row| row.get(0))
+            .unwrap();
+        assert!(
+            free_before >= INCREMENTAL_VACUUM_MIN_FREE_PAGES,
+            "expected >= {INCREMENTAL_VACUUM_MIN_FREE_PAGES} free pages, got {free_before}"
+        );
+
+        reclaim_and_optimize(&db);
+        let pages_after: i64 = db
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        let free_after: i64 = db
+            .query_row("PRAGMA freelist_count", [], |row| row.get(0))
+            .unwrap();
+        assert!(
+            pages_after * 2 < pages_before && free_after == 0,
+            "incremental_vacuum should reclaim all freed pages: before={pages_before}, after={pages_after}, free_after={free_after}"
+        );
+        assert!(
+            !needs_rebuild(&db),
+            "incremental-vacuum DB should not trigger full fragmentation rebuild"
+        );
+    }
+
+    #[test]
+    fn fragmented_legacy_none_auto_vacuum_db_triggers_atomic_rebuild_to_incremental() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE_NAME);
+        {
+            // Simulate a legacy DB created before auto_vacuum=INCREMENTAL (WAL first -> auto_vacuum=0).
+            let db = Connection::open(&file).unwrap();
+            db.execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 PRAGMA synchronous = NORMAL;",
+            )
+            .unwrap();
+            create(&db).unwrap();
+            let av: i64 = db
+                .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(av, 0);
+
+            let keep_id = insert_transcript(&db, "/tmp/keep.jsonl", "claude").unwrap();
+            let drop_id = insert_transcript(&db, "/tmp/drop.jsonl", "claude").unwrap();
+            db.execute(
+                "INSERT INTO sessions (projectId, sessionId, updatedAt, transcriptId) VALUES ('P1', 'S1', '2026-12-27T00:00:00Z', ?1)",
+                [keep_id],
+            )
+            .unwrap();
+
+            // Write > 8 MiB into drop_id so deleting it yields >= 2,048 free pages (>= 20% of DB).
+            let mut words = IndexedWords::default();
+            let chunk = "legacy fragmentation payload text ".repeat(300);
+            db.execute_batch("BEGIN IMMEDIATE").unwrap();
+            for i in 0..950 {
+                let msg_id = format!("d-{i}");
+                let text = format!("{chunk} item{i}");
+                insert_message(
+                    &db,
+                    &mut words,
+                    &NewMessage {
+                        transcript_id: drop_id,
+                        message_id: &msg_id,
+                        role: 1,
+                        at_ms: 1_700_000_000_000 + i,
+                        text: &text,
+                    },
+                )
+                .unwrap();
+            }
+            insert_message(
+                &db,
+                &mut words,
+                &NewMessage {
+                    transcript_id: keep_id,
+                    message_id: "k-1",
+                    role: 0,
+                    at_ms: 1_700_000_010_000,
+                    text: "surviving user prompt after compaction",
+                },
+            )
+            .unwrap();
+            db.execute_batch("COMMIT").unwrap();
+
+            assert_eq!(drop_orphans(&db).unwrap(), 1);
+            assert!(
+                needs_rebuild(&db),
+                "legacy auto_vacuum=0 DB with >=8 MiB and >=20% free pages must request rebuild"
+            );
+
+            assert!(rebuild::build(&file, &db, &mut || false).unwrap());
+        }
+
+        rebuild::swap(&file).unwrap();
+        let rebuilt = open(&file).unwrap();
+        let av: i64 = rebuilt
+            .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+            .unwrap();
+        let ver: i64 = rebuilt
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        let free: i64 = rebuilt
+            .query_row("PRAGMA freelist_count", [], |row| row.get(0))
+            .unwrap();
+        let kept: String = rebuilt
+            .query_row("SELECT text FROM messages LIMIT 1", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(av, 2, "rebuilt DB must switch to INCREMENTAL auto_vacuum");
+        assert_eq!(ver, SCHEMA_VERSION);
+        assert_eq!(free, 0);
+        assert_eq!(kept, "surviving user prompt after compaction");
+        assert!(!needs_rebuild(&rebuilt));
+    }
 }

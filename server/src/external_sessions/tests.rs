@@ -109,3 +109,213 @@ fn the_closed_list_answers_when_an_outside_store_cannot_be_read() {
     assert_eq!(result["projects"][0]["projectId"], project["projectId"]);
     assert_eq!(result["projects"][0]["name"], Value::from("Ghostex"));
 }
+
+#[test]
+fn scan_cache_uses_dedicated_cache_db_with_incremental_vacuum_and_prunes_deleted_files() {
+    use super::scan_cache::{clear_legacy_state_db_scan_cache, ScanCache};
+
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    initialize_gxserver_storage(&paths).unwrap();
+    let db = open_gxserver_database(&paths).unwrap();
+
+    let file_live = temp.path().join("live.jsonl");
+    let file_dead = temp.path().join("dead.jsonl");
+    let backup_dir = temp.path().join(".claude-swap-backup");
+    fs::create_dir_all(&backup_dir).unwrap();
+    let file_backup = backup_dir.join("old.jsonl");
+    fs::write(&file_live, "live").unwrap();
+    fs::write(&file_dead, "dead").unwrap();
+    fs::write(&file_backup, "backup").unwrap();
+
+    // First pass caches live + dead, skips backup path.
+    {
+        let mut cache = ScanCache::load(Some(&paths.app_cache_dir), &db).unwrap();
+        let _ = cache
+            .read(&file_live, || Ok(Some("live_val".to_string())))
+            .unwrap();
+        let _ = cache
+            .read(&file_dead, || Ok(Some("dead_val".to_string())))
+            .unwrap();
+        let _ = cache
+            .read(&file_backup, || Ok(Some("backup_val".to_string())))
+            .unwrap();
+        cache.save(true).unwrap();
+    }
+
+    // state.db must NOT have external_session_scan_cache created inside it.
+    let in_state_db: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'external_session_scan_cache')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!in_state_db, "scan cache must live outside state.db");
+
+    let cache_db_path = paths
+        .app_cache_dir
+        .join("external-session-scan-cache.sqlite3");
+    assert!(cache_db_path.is_file());
+    {
+        let conn = Connection::open(&cache_db_path).unwrap();
+        let av: i64 = conn
+            .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
+            .unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM external_session_scan_cache",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            av, 2,
+            "external scan cache must use INCREMENTAL auto_vacuum"
+        );
+        assert_eq!(count, 2, "backup path must not be cached");
+    }
+
+    // Delete dead file and run a second pass -> dead row is pruned, live row stays.
+    fs::remove_file(&file_dead).unwrap();
+    {
+        let mut cache = ScanCache::load(Some(&paths.app_cache_dir), &db).unwrap();
+        let mut called = false;
+        let cached = cache
+            .read(&file_live, || {
+                called = true;
+                Ok(Some("recomputed".to_string()))
+            })
+            .unwrap();
+        assert!(!called, "live unchanged file must hit cache");
+        assert_eq!(cached.as_deref(), Some("live_val"));
+        cache.save(true).unwrap();
+    }
+    let conn = Connection::open(&cache_db_path).unwrap();
+    let count_after: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM external_session_scan_cache",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        count_after, 1,
+        "missing file must be pruned from scan cache"
+    );
+    assert_eq!(clear_legacy_state_db_scan_cache(&db), 0);
+}
+
+#[test]
+fn scan_cache_seeds_live_rows_from_legacy_state_db_and_preserves_table_for_go_back() {
+    use super::scan_cache::{clear_legacy_state_db_scan_cache, ScanCache};
+
+    let temp = tempfile::tempdir().unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    initialize_gxserver_storage(&paths).unwrap();
+    let db = open_gxserver_database(&paths).unwrap();
+
+    let file_live = temp.path().join("live.jsonl");
+    let file_missing = temp.path().join("missing.jsonl");
+    let backup_dir = temp.path().join(".claude-swap-backup");
+    fs::create_dir_all(&backup_dir).unwrap();
+    let file_backup = backup_dir.join("archived.jsonl");
+    fs::write(&file_live, "live").unwrap();
+    fs::write(&file_backup, "backup").unwrap();
+
+    let meta = fs::metadata(&file_live).unwrap();
+    let modified: chrono::DateTime<chrono::Utc> = meta.modified().unwrap().into();
+    let stamp_modified = modified.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+    let stamp_size = meta.len() as i64;
+
+    // Populate legacy table inside state.db (exact schema used by older releases).
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS external_session_scan_cache (
+            path TEXT PRIMARY KEY, modified TEXT NOT NULL,
+            size INTEGER NOT NULL, payload TEXT NOT NULL
+        )",
+    )
+    .unwrap();
+    for (path, payload) in [
+        (&file_live, "\"seeded_live\""),
+        (&file_missing, "\"stale_missing\""),
+        (&file_backup, "\"stale_backup\""),
+    ] {
+        db.execute(
+            "INSERT INTO external_session_scan_cache (path, modified, size, payload) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                path.to_string_lossy().as_ref(),
+                &stamp_modified,
+                stamp_size,
+                payload,
+            ],
+        )
+        .unwrap();
+    }
+
+    // Upgrade load seeds live row without re-reading disk, skips missing & backup rows.
+    {
+        let mut cache = ScanCache::load(Some(&paths.app_cache_dir), &db).unwrap();
+        let mut called = false;
+        let val = cache
+            .read(&file_live, || {
+                called = true;
+                Ok(Some("disk_read".to_string()))
+            })
+            .unwrap();
+        assert!(
+            !called,
+            "live entry seeded from legacy table must hit cache"
+        );
+        assert_eq!(val.as_deref(), Some("seeded_live"));
+        cache.save(true).unwrap();
+    }
+
+    // Clear legacy state.db rows: rows are gone, table stays intact so going back works.
+    assert_eq!(clear_legacy_state_db_scan_cache(&db), 3);
+    let table_still_exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'external_session_scan_cache')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let legacy_remaining: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM external_session_scan_cache",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(table_still_exists, "legacy table must remain for go-back");
+    assert_eq!(legacy_remaining, 0);
+
+    let cache_db_path = paths
+        .app_cache_dir
+        .join("external-session-scan-cache.sqlite3");
+    let conn = Connection::open(&cache_db_path).unwrap();
+    let new_cache_rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM external_session_scan_cache",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        new_cache_rows, 1,
+        "only live non-backup row should be seeded into dedicated cache DB"
+    );
+
+    // Simulate going back: older binary inserts back into state.db's intact table cleanly.
+    db.execute(
+        "INSERT INTO external_session_scan_cache (path, modified, size, payload) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![
+            file_live.to_string_lossy().as_ref(),
+            &stamp_modified,
+            stamp_size,
+            "\"from_old_release\"",
+        ],
+    )
+    .unwrap();
+    assert_eq!(clear_legacy_state_db_scan_cache(&db), 1);
+}

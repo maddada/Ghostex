@@ -16,7 +16,9 @@ use crate::agent::Agent;
 use super::Record;
 
 const SCAN_CACHE_FILE_NAME: &str = "scan_cache.sqlite3";
-const SCAN_CACHE_SCHEMA_VERSION: i64 = 1;
+const SCAN_CACHE_SCHEMA_VERSION: i64 = 2;
+const SCAN_CACHE_VACUUM_MIN_FREE_PAGES: i64 = 64;
+const SCAN_CACHE_VACUUM_PAGES: i64 = 256;
 
 const SCAN_CACHE_SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS file_records (
@@ -126,6 +128,14 @@ impl ScanCacheDb {
 
     fn init(conn: &mut Connection) -> rusqlite::Result<()> {
         conn.busy_timeout(Duration::from_secs(5))?;
+        let ver: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if ver != 0 && ver != SCAN_CACHE_SCHEMA_VERSION {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        // `PRAGMA auto_vacuum = INCREMENTAL` must precede `journal_mode = WAL` on a fresh file.
+        if ver == 0 {
+            let _ = conn.pragma_update(None, "auto_vacuum", "INCREMENTAL");
+        }
         let journal_mode: String =
             conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
         if !journal_mode.eq_ignore_ascii_case("wal") {
@@ -134,12 +144,8 @@ impl ScanCacheDb {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "journal_size_limit", 524_288)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
-        let ver: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if ver == SCAN_CACHE_SCHEMA_VERSION {
             return Ok(());
-        }
-        if ver != 0 {
-            return Err(rusqlite::Error::InvalidQuery);
         }
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let tx_ver: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -229,6 +235,96 @@ impl ScanCacheDb {
                 }
             }
         }
-        let _ = tx.commit();
+        if tx.commit().is_ok() {
+            let free_pages: i64 = self
+                .conn
+                .pragma_query_value(None, "freelist_count", |row| row.get(0))
+                .unwrap_or(0);
+            if free_pages >= SCAN_CACHE_VACUUM_MIN_FREE_PAGES {
+                if let Ok(mut stmt) = self.conn.prepare(&format!(
+                    "PRAGMA incremental_vacuum({SCAN_CACHE_VACUUM_PAGES})"
+                )) {
+                    if let Ok(mut rows) = stmt.query([]) {
+                        while let Ok(Some(_)) = rows.next() {}
+                    }
+                }
+            }
+            let _ = self.conn.execute_batch("PRAGMA optimize;");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_and_upgraded_scan_cache_use_incremental_vacuum_and_reclaim_deleted_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join(SCAN_CACHE_FILE_NAME);
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 CREATE TABLE legacy_v1 (id INTEGER PRIMARY KEY);
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        }
+
+        let mut cache = ScanCacheDb::open(dir.path()).expect("recreate v1 -> v2");
+        let av: i64 = cache
+            .conn
+            .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
+            .unwrap();
+        let ver: i64 = cache
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(av, 2, "auto_vacuum must be INCREMENTAL");
+        assert_eq!(ver, SCAN_CACHE_SCHEMA_VERSION);
+
+        // Insert enough payload (>64 pages) and then prune all of it so incremental_vacuum shrinks the file.
+        let big_payload = "x".repeat(12_000);
+        let mut insert_batch = AgentFileCache::default();
+        for i in 0..40 {
+            insert_batch.updates.push((
+                format!("/tmp/f-{i}.jsonl"),
+                12_000,
+                i as i64,
+                big_payload.clone(),
+            ));
+        }
+        cache.apply_updates(&[(Agent::Claude, insert_batch)]);
+        let pages_before: i64 = cache
+            .conn
+            .pragma_query_value(None, "page_count", |row| row.get(0))
+            .unwrap();
+
+        let existing = cache
+            .load_all()
+            .remove(Agent::Claude.label())
+            .unwrap_or_default();
+        assert_eq!(existing.len(), 40);
+
+        let prune_batch = AgentFileCache {
+            existing,
+            updates: Vec::new(),
+            live_paths: Vec::new(),
+            prune_missing: true,
+        };
+        cache.apply_updates(&[(Agent::Claude, prune_batch)]);
+        let pages_after: i64 = cache
+            .conn
+            .pragma_query_value(None, "page_count", |row| row.get(0))
+            .unwrap();
+        let free_after: i64 = cache
+            .conn
+            .pragma_query_value(None, "freelist_count", |row| row.get(0))
+            .unwrap();
+        assert!(
+            pages_after * 2 < pages_before && free_after == 0,
+            "expected incremental_vacuum to reclaim all deleted pages: before={pages_before}, after={pages_after}, free_after={free_after}"
+        );
     }
 }

@@ -125,6 +125,7 @@ fn copy(
     db.execute_batch(store::INDEXES)?;
     db.execute_batch("COMMIT")?;
     store::set_ready(&db)?;
+    let _ = db.execute_batch("PRAGMA optimize;");
     db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
     db.close().map_err(|(_, error)| error)?;
     Ok(true)
