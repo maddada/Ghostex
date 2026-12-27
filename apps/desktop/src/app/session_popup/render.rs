@@ -287,6 +287,7 @@ impl Render for SessionPopupRoot {
         div()
             .relative()
             .size_full()
+            .child(crate::app::window::menu_press::watch_presses())
             .children(art)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::run_hotkey))

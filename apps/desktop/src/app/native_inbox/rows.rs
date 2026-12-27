@@ -577,21 +577,21 @@ impl InboxPage {
         // native_chat/suggestion_queue.rs). Reply and the rest of it are on its card.
         if let Some(queue_it) = queue_it {
             let dismiss = super::run::run_dismiss(row).unwrap_or_default();
-            let words = format!("Dismissed: {title}");
+            let queued = crate::app::gx_store::queued_in(row);
             for (name, icon, label, command, words) in [
                 (
                     "queue",
                     QUEUE_ICON,
                     suggestion_types::QUEUE_IT,
                     &queue_it["command"],
-                    None,
+                    format!("{queued}: {title}"),
                 ),
                 (
                     "dismiss",
                     DISMISS_ICON,
                     suggestion_types::DISMISS,
                     &dismiss,
-                    Some(words),
+                    format!("Dismissed: {title}"),
                 ),
             ] {
                 if !command.is_object() {
@@ -605,7 +605,7 @@ impl InboxPage {
                                 session.clone(),
                                 &row,
                                 command.clone(),
-                                words.clone(),
+                                Some(words.clone()),
                                 cx,
                             )
                         }))

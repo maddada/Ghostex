@@ -1278,7 +1278,8 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     let effects = queue_rpc(
         state,
         ChatRpcMethod::RemoveSessionChatQueuedPrompt,
-        json!({ "promptId": prompt_id }),
+        // Queued suggestions that are edited go on in the chat box, not back to the Inbox.
+        json!({ "promptId": prompt_id, "edit": edit.is_some() }),
         state.composer.transport.remove_queued_prompt,
         Some(prompt_id.clone()),
     );

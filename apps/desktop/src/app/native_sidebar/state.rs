@@ -127,14 +127,14 @@ pub(crate) struct NativeSidebarState {
     /// on the desktop, web_host/merged_pr_popup.rs on the web), and the last one a press outside
     /// closed, with when.
     pub(crate) merged_popup: Option<super::work_chips::MergedPopupOpen>,
-    pub(crate) merged_popup_closed: Option<(String, web_time::Instant)>,
+    pub(crate) merged_popup_closed: Option<(String, crate::app::window::menu_press::MenuClosed)>,
     /// The popup's window on the desktop.
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) merged_popup_window: Option<gpui::AnyWindowHandle>,
     /// The project whose missing-folder popover is open under its header (folder_mark.rs), and
     /// the last one a click outside closed, with when.
     pub(crate) folder_popover: Option<super::folder_mark::FolderPopover>,
-    pub(crate) folder_popover_closed: Option<(String, web_time::Instant)>,
+    pub(crate) folder_popover_closed: Option<(String, crate::app::window::menu_press::MenuClosed)>,
     /// The session whose links list is open in the header dropdown (native_sidebar/links_list.rs).
     pub(crate) links_list_session: Option<ghostex_gx_core::SessionKey>,
     /// The pointer is on the peeking usage strip itself, so leaving the pin for a card keeps it up.

@@ -509,9 +509,6 @@ pub(crate) fn session_row(
             },
         },
         is_lead: session.is_lead,
-        lead_link_count: session
-            .lead_link_count
-            .map_or(0, |count| u16::try_from(count).unwrap_or(u16::MAX)),
         lead_linked: session.coordinator_session_id.is_none()
             && session.lead_project_id.is_some()
             && session.lead_session_id.is_some()
