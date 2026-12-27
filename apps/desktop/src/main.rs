@@ -61,6 +61,8 @@ mod terminal_scrollbar_reveal;
 #[cfg(target_os = "macos")]
 mod terminal_shaders;
 mod terminal_wheel;
+#[cfg(target_os = "windows")]
+mod test_guard;
 mod ui_fonts;
 #[cfg(target_os = "windows")]
 mod windows_cli_link;
@@ -269,6 +271,8 @@ fn main() {
         return;
     }
     #[cfg(target_os = "windows")]
+    test_guard::start();
+    #[cfg(target_os = "windows")]
     windows_updater::run_startup_hooks();
 
     // Strip inherited color/session blockers before GPUI, gxserver,
@@ -325,7 +329,9 @@ fn main() {
     // message shows before any window when it is due.
     let go_back_offer = go_back::note_launch();
     #[cfg(target_os = "windows")]
-    spawn_startup_thread("ghostex-url-scheme", windows_url_scheme::register_at_launch);
+    if env::var_os("GHOSTEX_TEST_GUARD").is_none() {
+        spawn_startup_thread("ghostex-url-scheme", windows_url_scheme::register_at_launch);
+    }
     // Install missing `ghostex`/`gx` PATH wrappers and refresh stale
     // Ghostex-owned ones off the main thread so filesystem probing cannot
     // delay first paint, and only after the PATH normalization above so the

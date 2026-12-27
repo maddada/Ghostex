@@ -57,6 +57,9 @@ fn process_app_user_model_id() -> Option<String> {
 }
 
 fn register_fallback_app_user_model_id() {
+    if std::env::var_os("GHOSTEX_TEST_GUARD").is_some() {
+        return;
+    }
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let key = wide(&format!(
@@ -96,6 +99,10 @@ fn show_toast(
     body: &str,
     click: Option<(String, &str)>,
 ) -> ::windows::core::Result<()> {
+    // A measuring copy (test_guard.rs) shows nothing and registers nothing.
+    if std::env::var_os("GHOSTEX_TEST_GUARD").is_some() {
+        return Ok(());
+    }
     let subtitle_xml = subtitle
         .map(str::trim)
         .filter(|value| !value.is_empty())
