@@ -77,9 +77,7 @@ impl GhostexGpuiApp {
     fn flow_hello_may_open(&self, cx: &Context<Self>) -> bool {
         let presentation = self.gx_store.core.presentation();
         let mut open_chats = self.gx_store.core.focus().visible_sessions.iter();
-        // Someone whose setup opens again is told at the next start.
-        crate::app::os_integration::first_run_onboarding::no_setup_in_this_run()
-            && self.native_sidebar.snapshot.is_some()
+        self.native_sidebar.snapshot.is_some()
             && !self.gx_air_on()
             && !self.has_open_app_modal()
             && self.settings_window.is_none()
@@ -92,6 +90,7 @@ impl GhostexGpuiApp {
                     .session(chat)
                     .is_some_and(|chat| chat.awaiting_approval || chat.has_question())
             })
+            && !self.in_first_setup()
             && crate::app::window_activation::may_take_keyboard(cx)
     }
 

@@ -16,6 +16,7 @@ mod pull_request_actions;
 mod read_errors;
 mod reference;
 mod store;
+mod stored_scans;
 mod transcript_scan;
 mod watchers;
 
@@ -26,5 +27,6 @@ pub(crate) use pull_request_actions::*;
 pub(crate) use read_errors::*;
 pub(crate) use reference::*;
 pub(crate) use store::*;
+pub(crate) use stored_scans::*;
 pub(crate) use transcript_scan::*;
 pub(crate) use watchers::*;

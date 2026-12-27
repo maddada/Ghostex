@@ -433,6 +433,7 @@ fn main() {
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_docs_once();
         // Docs and Usage left the rail's foot for its upper icons; after both are pinned (the same file).
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_docs_and_usage_up_once();
+        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_hey_ghostex_once();
         // Classic and Flow are ordinary rail icons; Flow goes first (the same file).
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_flow_once();
         // The 2026-11-21 dark look is the default for a new install; an existing, set-up settings file

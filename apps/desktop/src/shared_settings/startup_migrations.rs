@@ -101,6 +101,7 @@ fn all_startup_migration_markers_present() -> bool {
         paths.sidebar_rail_freefall_marker_file(),
         super::sidebar_rail_bell::sidebar_rail_storage_marker_file(),
         super::sidebar_rail_bell::sidebar_rail_docs_and_usage_marker_file(),
+        super::sidebar_rail_bell::sidebar_rail_hey_ghostex_marker_file(),
         super::sidebar_rail_bell::sidebar_rail_flow_marker_file(),
         paths.default_theme_accent_marker_file(),
         paths.see_through_chat_fills_marker_file(),
