@@ -352,7 +352,7 @@ pub(crate) struct NativeChatView {
     /// True while this session's pane is off screen: its modal windows stay closed, and the state behind them waits for the pane to come back.
     pub(super) pane_hidden: bool,
     /// Its document stands still (`set_document_paused`).
-    pub(super) document_paused: bool,
+    pub(crate) document_paused: bool,
     pub(crate) main_window: Option<gpui::AnyWindowHandle>,
     /// The native view of `main_window`, which the chat's own child windows attach to and are placed in.
     pub(super) drawn_native_view: Option<*mut std::ffi::c_void>,

@@ -66,6 +66,14 @@ impl IslandChat {
             }
         });
     }
+
+    /// Off the screen, and up to date for a while yet: finishing.rs pauses it.
+    pub(super) fn leave(&mut self, cx: &mut Context<GhostexGpuiApp>) {
+        if std::mem::replace(&mut self.shown, false) {
+            self.view
+                .update(cx, |view, cx| view.dismiss_windows_for_hidden_pane(cx));
+        }
+    }
 }
 
 pub(super) fn shell_id(id: ContentId) -> TerminalSessionId {

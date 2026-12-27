@@ -86,10 +86,12 @@ impl GhostexGpuiApp {
         session: Option<SessionKey>,
         cx: &mut Context<Self>,
     ) {
-        chat.show(false, cx);
         let Some(session) = session else {
+            chat.show(false, cx);
             return;
         };
+        // Paused at once, a chat that writes came back with its old text and jumped to what it had missed.
+        chat.leave(cx);
         let since = Instant::now();
         let finishing = Finishing {
             chat,
@@ -160,12 +162,17 @@ impl GhostexGpuiApp {
             !ended && (view.has_work_on_its_way() || waits)
         });
         for finishing in chats.values() {
-            let view = finishing.chat.view();
-            if finishing.since.elapsed() >= NATIVE_CHAT_PAUSE_AFTER_HIDDEN
-                && !view.read(cx).text_view_cache_empty()
-            {
-                view.update(cx, |view, cx| view.trim_caches_for_pause(cx));
+            if finishing.since.elapsed() < NATIVE_CHAT_PAUSE_AFTER_HIDDEN {
+                continue;
             }
+            finishing.chat.view().update(cx, |view, cx| {
+                if !view.document_paused {
+                    view.set_document_paused(true, cx);
+                }
+                if !view.text_view_cache_empty() {
+                    view.trim_caches_for_pause(cx);
+                }
+            });
         }
         let more = !self.islands.finishing.chats.is_empty();
         self.islands.finishing.watched = more;

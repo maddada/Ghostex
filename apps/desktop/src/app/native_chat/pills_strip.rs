@@ -134,6 +134,7 @@ pub(super) struct PillsStripCells {
     /// which way, and a counter naming its animation.
     shown: Cell<bool>,
     change: Cell<Option<(Option<Instant>, bool, u64)>>,
+    changes: Cell<u64>,
     /// The change whose end already has a redraw booked.
     settle_booked: Cell<Option<u64>>,
 }
@@ -888,10 +889,8 @@ impl NativeChatView {
             && (self.list.item_count() > 0
                 || self.transcript_loading_stage(&self.snapshot).is_some());
         if cells.shown.replace(shown) != shown {
-            let generation = cells
-                .change
-                .get()
-                .map_or(0, |(_, _, generation)| generation + 1);
+            let generation = cells.changes.get() + 1;
+            cells.changes.set(generation);
             let eases = (None, shown, generation);
             cells.change.set((!chat_opens).then_some(eases));
         }
