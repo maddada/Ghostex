@@ -508,49 +508,9 @@ pub fn handle_with_ids(
         // A snoozed work ask back under Needs you now, from the dock's Snoozed row
         // (server/src/coordinators/work.rs `unsnooze`). Holds until server confirms (no fixed
         // timer) and rolls back cleanly on RPC failure.
-        ActionKind::UnsnoozeWorkAsk => {
-            let key = text(action, "key").to_string();
-            if key.is_empty() {
-                return Vec::new();
-            }
-            if state
-                .extras
-                .panels
-                .work_snoozed
-                .get(&key)
-                .is_some_and(|entry| entry.in_flight && entry.until_ms.is_none())
-            {
-                return Vec::new();
-            }
-            let (version, server_until) = crate::extras::work_cards::ask_snooze_meta(state, &key);
-            let request_id = next_request_id();
-            let previous = state.extras.panels.work_snoozed.insert(
-                key.clone(),
-                crate::state::WorkSnoozeEntry {
-                    op_id: request_id,
-                    until_ms: None,
-                    version,
-                    replaced_server_until: server_until,
-                    in_flight: true,
-                },
-            );
-            state.extras.panels.board_change_requests.insert(
-                request_id,
-                crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, previous },
-            );
-            state.core.request_publish();
-            vec![crate::effect::Effect::SendRpc {
-                request_id,
-                method: crate::wire::ChatRpcMethod::CoordinatorBoard,
-                params: Box::new(serde_json::json!({
-                    "projectId": state.identity.project_id,
-                    "sessionId": state.identity.session_id,
-                    "op": "unsnooze",
-                    "item": text(action, "item"),
-                    "ask": text(action, "ask"),
-                })),
-            }]
-        }
+        ActionKind::UnsnoozeWorkAsk => unsnooze_work_ask(state, action, next_request_id())
+            .into_iter()
+            .collect(),
         // The Inbox's Being built list: open it, close it, Drop or Restart a page (being_built.rs).
         ActionKind::BeingBuilt => {
             crate::extras::being_built::handle(state, context, &action.params, &mut next_request_id)
@@ -1137,6 +1097,47 @@ pub(crate) fn snooze_refused(message: &str) -> Effect {
         level: "error".to_string(),
         message: crate::session::error_card::failure_toast_message("Not snoozed", message),
     }
+}
+
+/// `unsnoozeWorkAsk {key, item, ask}`: a snoozed work ask is back now.
+pub(crate) fn unsnooze_work_ask(
+    state: &mut ChatState,
+    action: &UserAction,
+    request_id: u64,
+) -> Option<Effect> {
+    let key = text(action, "key").to_string();
+    let waking = (state.extras.panels.work_snoozed.get(&key))
+        .is_some_and(|entry| entry.in_flight && entry.until_ms.is_none());
+    if key.is_empty() || waking {
+        return None;
+    }
+    let (version, server_until) = crate::extras::work_cards::ask_snooze_meta(state, &key);
+    let previous = state.extras.panels.work_snoozed.insert(
+        key.clone(),
+        crate::state::WorkSnoozeEntry {
+            op_id: request_id,
+            until_ms: None,
+            version,
+            replaced_server_until: server_until,
+            in_flight: true,
+        },
+    );
+    state.extras.panels.board_change_requests.insert(
+        request_id,
+        crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, previous },
+    );
+    state.core.request_publish();
+    Some(Effect::SendRpc {
+        request_id,
+        method: ChatRpcMethod::CoordinatorBoard,
+        params: Box::new(json!({
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+            "op": "unsnooze",
+            "item": text(action, "item"),
+            "ask": text(action, "ask"),
+        })),
+    })
 }
 
 /// `command.<name> === true`, which is how every one of these folds is sent.

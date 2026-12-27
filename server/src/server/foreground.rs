@@ -641,6 +641,7 @@ pub async fn run_gxserver_foreground(
     // New coordinators whose first message waits for Start (session_chat_first_message.rs).
     crate::session_chat_first_message::resume_all(&state);
     crate::collab_shim::migrate_at_start(&paths);
+    crate::accounts::long_token::start(state.clone());
     crate::accounts::recovery::start(state.clone());
     crate::accounts::reset_watch::start(state.clone());
     crate::accounts::usage_warning::start(state.clone());
@@ -660,6 +661,7 @@ pub async fn run_gxserver_foreground(
             });
     }
     session_auto_sleep_sweep::start_session_auto_sleep_sweep(state.clone());
+    crate::session_snoozed_waits::start_wakes(state.clone());
     session_native_release_sweep::start_session_native_release_sweep(state.clone());
     session_idle_compaction_sweep::start_session_idle_compaction_sweep(state.clone());
     crate::chief::start_chief_sweep(state.clone());

@@ -198,6 +198,29 @@ pub(super) async fn route_agents_http(
             agentbox_http::handle_cloud_boxes(state, &caller, endpoint.path, request_id, &body_json)
                 .await
         }
+        crate::accounts::long_token::ENDPOINT => {
+            let (state, caller) = (state.clone(), caller.clone());
+            let answer = match read_domain_rpc_params(&body_json) {
+                Ok(params) => tokio::task::spawn_blocking(move || {
+                    crate::accounts::long_token::handle(&state, &caller, &params)
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    Err(DomainStateError::corrupt_state(
+                        "Changing the account's token stopped unexpectedly.",
+                    ))
+                }),
+                Err(error) => Err(error),
+            };
+            match answer {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
         "/api/agentAccounts" => {
             accounts_http::handle_accounts_http(
                 &state,

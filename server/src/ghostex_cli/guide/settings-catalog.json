@@ -19499,7 +19499,7 @@
     {
       "id": "toggleViewPanel",
       "title": "Toggle View Panel",
-      "description": "Open or close the view panel beside your sessions.",
+      "description": "Open or close the view panel beside your sessions. In Ghostex Flow it opens a new pane.",
       "defaultKey": "cmd+alt+b",
       "terminalDefaultKey": "cmd+alt+b"
     },
