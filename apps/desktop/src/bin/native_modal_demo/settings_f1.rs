@@ -308,7 +308,8 @@ pub(super) fn computers_remote_accounts(params: &Value) -> Value {
 }
 
 /// `accounts-token` (made, with one computer of each kind), `accounts-token-none`,
-/// `accounts-token-waiting` and `accounts-token-ending`: gxserver's `longTokens` answer.
+/// `accounts-token-waiting`, `accounts-token-ending`, `accounts-token-cover` (the token took over)
+/// and `accounts-token-cover-list` (the same in the account list): gxserver's `longTokens` answer.
 fn long_tokens(state: &str) -> Value {
     let computer = |id: &str, name: &str, allowed: bool, state: &str, detail: &str| {
         json!({
@@ -341,6 +342,7 @@ fn long_tokens(state: &str) -> Value {
         }),
     };
     let mut token = token;
+    token["nightCover"] = json!(state == "accounts-token-cover");
     token["accountId"] = json!("claude-1");
     token["name"] = json!("Work");
     json!({ "longTokens": [token] })
@@ -367,6 +369,17 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
         for account in accounts.iter_mut().filter(|a| a["id"] == "claude-1") {
             account["longToken"] =
                 json!({ "endsAt": "2027-12-27T09:00:00Z", "endsSoon": false, "from": "Desk" });
+        }
+    }
+    // The sign-in ended at night and the token took over (gxserver's `longToken.nightCover`).
+    if state.starts_with("accounts-token-cover")
+        && let Some(accounts) = data["accounts"].as_array_mut()
+    {
+        for account in accounts.iter_mut().filter(|a| a["id"] == "claude-1") {
+            account["longToken"] = json!({
+                "endsAt": "2027-12-27T09:00:00Z", "endsSoon": false, "from": null,
+                "nightCover": { "since": "2026-12-27T01:12:00Z", "signInEndedAt": "2026-12-27T01:10:00Z" },
+            });
         }
     }
     if state == "accounts-empty" || state == "theme-no-codex" {
