@@ -17,7 +17,7 @@ use gpui::{
 };
 use gpui_component::date_picker::{DatePicker, DatePickerState};
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{FocusableExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -48,7 +48,14 @@ impl TokenPaste {
                 .masked(true)
                 .placeholder("sk-ant-oat…")
         });
-        let made = cx.new(|cx| DatePickerState::new(window, cx).date_format("%-d %b %Y"));
+        // Any other day is refused: a token lasts a year.
+        let today = chrono::Local::now().date_naive();
+        let oldest = today - chrono::Days::new(364);
+        let made = cx.new(|cx| {
+            DatePickerState::new(window, cx)
+                .date_format("%-d %b %Y")
+                .disabled_matcher(move |day: &chrono::NaiveDate| *day > today || *day < oldest)
+        });
         token.update(cx, |token, cx| token.focus(window, cx));
         let enter = cx.subscribe(
             &token,
@@ -167,7 +174,8 @@ impl TokenPaste {
                         div().flex_none().w(px(230.0)).child(
                             DatePicker::new(&self.made)
                                 .placeholder("Day it was made (optional)")
-                                .cleanable(true),
+                                .cleanable(true)
+                                .focus_ring(false),
                         ),
                     )
                     .child(save)
