@@ -21,8 +21,10 @@ use crate::app::gx_store::gx_rpc;
 
 /// How much longer than the wait the computer keeps its copy, for a slow link.
 const COPY_GRACE_MS: u64 = 4_000;
+const UNDO_TRIES: usize = 10;
 
 /// The call that gives the agent the message, kept back while it can be undone.
+#[derive(Clone)]
 pub(super) struct LastCall {
     pub(super) remote: Remote,
     pub(super) method: &'static str,
@@ -37,6 +39,7 @@ pub(crate) struct SentPrompt {
     pub(super) next_number: u32,
     pub(super) target: Option<Target>,
     pub(super) draft_session: Option<DraftSession>,
+    pub(super) call: LastCall,
 }
 
 impl LastCall {
@@ -59,19 +62,25 @@ impl LastCall {
         .await;
     }
 
-    async fn drop_copy(self, id: &str) -> bool {
-        let answer = gx_rpc(
-            self.remote,
-            "/api/holdSessionChatAnswer",
-            json!({
-                "op": "cancel",
-                "holdId": id,
-                "projectId": self.params["projectId"],
-                "sessionId": self.params["sessionId"],
-            }),
-        )
-        .await;
-        !answer.is_ok_and(|answer| answer["sent"] == true)
+    /// Undo: told again until the computer answers, or the copy went out by itself.
+    async fn drop_copy(self, id: &str, executor: gpui::BackgroundExecutor) {
+        for _ in 0..UNDO_TRIES {
+            let answer = gx_rpc(
+                self.remote.clone(),
+                "/api/holdSessionChatAnswer",
+                json!({
+                    "op": "cancel",
+                    "holdId": id,
+                    "projectId": self.params["projectId"],
+                    "sessionId": self.params["sessionId"],
+                }),
+            )
+            .await;
+            if answer.is_ok() {
+                return;
+            }
+            executor.timer(Duration::from_secs(1)).await;
+        }
     }
 
     /// Sends it; `held_as` names the copy it takes the place of.
@@ -92,11 +101,10 @@ impl LastCall {
 }
 
 impl GhostexGpuiApp {
-    /// Sends `call` once `wait_ms` is over, unless Undo took `sent` back before.
+    /// Sends `sent` once `wait_ms` is over, unless Undo took it back before.
     pub(super) fn send_ghostex_capture_after_undo(
         &mut self,
         sent: SentPrompt,
-        call: LastCall,
         note: String,
         session: SessionKey,
         wait_ms: u64,
@@ -110,13 +118,14 @@ impl GhostexGpuiApp {
                 let _ = app.update(cx, |app, cx| app.undo_ghostex_capture_send(&undo, cx));
             });
             let command = json!({ "undoCaptureSend": id });
-            let toast = crate::app::pending_actions::undo_toast(
+            let mut toast = crate::app::pending_actions::undo_toast(
                 &note,
                 String::new(),
                 command,
                 run,
                 wait_ms,
             );
+            toast.id = "capture-undo".to_string();
             self.upsert_gpui_app_toast(toast, cx);
         }
         cx.spawn(async move |this, cx| {
@@ -129,10 +138,9 @@ impl GhostexGpuiApp {
                 Some(undoable.remove(at))
             });
             let Ok(Some(sent)) = taken else {
-                call.drop_copy(&id).await;
                 return;
             };
-            if let Err(message) = call.send(Some(&id)).await {
+            if let Err(message) = sent.call.clone().send(Some(&id)).await {
                 let _ = this.update(cx, |app, cx| {
                     app.give_back_ghostex_capture_prompt(sent, cx);
                     app.dispatch_gpui_app_modal_toast("warning", "Could not send", &message, cx);
@@ -154,6 +162,11 @@ impl GhostexGpuiApp {
             return;
         };
         let sent = undoable.remove(at);
+        let (id, call) = (sent.id.clone(), sent.call.clone());
+        let executor = cx.background_executor().clone();
+        cx.background_executor()
+            .spawn(async move { call.drop_copy(&id, executor).await })
+            .detach();
         self.give_back_ghostex_capture_prompt(sent, cx);
         self.open_ghostex_capture_prompt(cx);
     }

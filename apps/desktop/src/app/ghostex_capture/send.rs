@@ -308,33 +308,39 @@ impl GhostexGpuiApp {
                         let kept_in = app.ghostex_capture.prompt.draft_session.clone();
                         app.clear_ghostex_capture_draft_session(cx);
                         let prompt = &mut app.ghostex_capture.prompt;
-                        let mut sent = SentPrompt {
-                            id: hold_id,
-                            draft: std::mem::take(&mut prompt.draft),
-                            attachments: std::mem::take(&mut prompt.attachments),
-                            next_number: std::mem::take(&mut prompt.next_number),
-                            target: prompt.target.take(),
-                            draft_session: kept_in,
-                        };
+                        let draft = std::mem::take(&mut prompt.draft);
+                        let attachments = std::mem::take(&mut prompt.attachments);
+                        let next_number = std::mem::take(&mut prompt.next_number);
+                        let mut back = (prompt.target.take(), kept_in);
                         app.close_ghostex_capture_prompt(cx);
                         app.show_ghostex_capture_sent_session(&session, created, cx);
-                        let Some(call) = waiting else {
+                        if let Some(call) = waiting {
+                            if created {
+                                // Its session is there already: the words given back are its draft.
+                                let target = Target::Session {
+                                    session: session.to_sidebar_session_id(),
+                                    title: "Draft".into(),
+                                    project_title,
+                                };
+                                let kept = DraftSession {
+                                    key: session.clone(),
+                                    remote: call.remote.clone(),
+                                };
+                                back = (Some(target), Some(kept));
+                            }
+                            let sent = SentPrompt {
+                                id: hold_id,
+                                draft,
+                                attachments,
+                                next_number,
+                                target: back.0,
+                                draft_session: back.1,
+                                call,
+                            };
+                            app.send_ghostex_capture_after_undo(sent, note, session, wait_ms, cx);
+                        } else {
                             app.show_ghostex_capture_note(note, session, None, cx);
-                            return;
-                        };
-                        if created {
-                            // Its session is there already: the words given back are its draft.
-                            sent.target = Some(Target::Session {
-                                session: session.to_sidebar_session_id(),
-                                title: "Draft".into(),
-                                project_title,
-                            });
-                            sent.draft_session = Some(DraftSession {
-                                key: session.clone(),
-                                remote: call.remote.clone(),
-                            });
                         }
-                        app.send_ghostex_capture_after_undo(sent, call, note, session, wait_ms, cx);
                     }
                     Err(message) => {
                         app.dispatch_gpui_app_modal_toast(
