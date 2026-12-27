@@ -739,6 +739,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("backgroundCompactionEnabled", J::Bool(true)),
     // CDXC:Onboarding 2026-11-11 SEE-ALSO: the tips card under a new chat's headline (packages/gx-chat-core/src/extras/new_chat_tips.rs, where the user's decision is); on by default, off from the card's Hide tips.
     ("newChatTips", J::Bool(true)),
+    // CDXC:Onboarding 2026-12-27 SEE-ALSO: whether the new chat tip is open or folded to one line, remembered from its last click; no Settings row (apps/desktop/src/app/native_chat/new_chat_tips.rs, where the user's decision is).
+    ("newChatTipsOpen", J::Bool(false)),
     ("sessionDetailsClaudeTaskTools", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-14 SEE-ALSO: Claude Code's own idle compaction and prompt cache length, set per launch (server/src/agents/claude_idle_compaction.rs, where the user's decision is). Claude's defaults: on, 200K, its automatic cache length.
     ("claudeIdleCompaction", J::Bool(true)),
