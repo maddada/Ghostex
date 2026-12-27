@@ -38,6 +38,7 @@ mod no_conversation;
 pub(crate) mod opencode_session_id;
 pub(crate) mod permission_level;
 pub(crate) mod pi_session_id;
+pub(crate) mod picture_rule;
 pub(crate) mod provisional_title;
 pub mod resume_plan;
 pub(crate) mod retired;

@@ -6,9 +6,14 @@ use super::super::super::fields::{
     ButtonVariant, ListItemStatus, settings_button, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
+use super::super::super::store::store_gxserver_rpc;
+use super::super::accounts::token_paste::{TOKEN_PASTE_TIMEOUT, TokenPaste};
 use super::{CloudBoxesTab, info_row};
 use ghostex_gx_protocol::cloud_box::{AgentLoginsResult, CloudAgentLogin, CloudAgentLoginState};
-use gpui::{AnyElement, Context, IntoElement, SharedString};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+};
+use gpui_component::v_flex;
 use serde_json::json;
 use std::time::Duration;
 
@@ -51,10 +56,57 @@ impl CloudBoxesTab {
         );
     }
 
+    fn open_token_paste(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.cloud.removing_login = None;
+        self.cloud.token_paste = Some(TokenPaste::new(id, Self::save_token_paste, window, cx));
+        cx.notify();
+    }
+
+    fn close_token_paste(&mut self, cx: &mut Context<Self>) {
+        self.cloud.token_paste = None;
+        cx.notify();
+    }
+
+    fn save_token_paste(&mut self, cx: &mut Context<Self>) {
+        let Some(paste) = self.cloud.token_paste.as_mut() else {
+            return;
+        };
+        let account_id = paste.account_id.clone();
+        let Some(request) = paste.submit(true, cx) else {
+            return;
+        };
+        let this = cx.weak_entity();
+        store_gxserver_rpc(
+            &self.store.clone(),
+            "/api/agentAccounts",
+            request,
+            TOKEN_PASTE_TIMEOUT,
+            move |result, cx| {
+                let _ = this.update(cx, |page, cx| {
+                    let open = page
+                        .cloud
+                        .token_paste
+                        .as_mut()
+                        .filter(|paste| paste.account_id == account_id);
+                    match (result, open) {
+                        (Err(error), Some(paste)) => paste.failed(error),
+                        (Ok(_), Some(_)) => page.cloud.token_paste = None,
+                        _ => {}
+                    }
+                    page.load_cloud_logins(cx);
+                    cx.notify();
+                });
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
     pub(super) fn cloud_logins_section(
         &mut self,
         p: &SettingsPalette,
         show: impl Fn(&str) -> bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let claude = show("cloudBoxesClaudeLogins");
@@ -106,7 +158,7 @@ impl CloudBoxesTab {
                     ));
                 }
                 for login in logins {
-                    rows.push(self.cloud_login_row(p, &login, cx));
+                    rows.push(self.cloud_login_row(p, &login, window, cx));
                 }
             }
         }
@@ -118,6 +170,7 @@ impl CloudBoxesTab {
         &mut self,
         p: &SettingsPalette,
         login: &CloudAgentLogin,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let busy = self.cloud.busy.contains(&login.account_id);
@@ -168,6 +221,35 @@ impl CloudBoxesTab {
         };
         let mut controls: Vec<AnyElement> = Vec::new();
         let account_id = login.account_id.clone();
+        let paste = self
+            .cloud
+            .token_paste
+            .as_ref()
+            .filter(|paste| paste.account_id == account_id);
+        if login.agent == "claude" && login.state != CloudAgentLoginState::Ready && paste.is_none()
+        {
+            let id = account_id.clone();
+            controls.push(settings_button(
+                p,
+                SharedString::from(format!("cloud-login-paste-{account_id}")),
+                "Paste a Token",
+                None,
+                ButtonVariant::Outline,
+                busy || !self.rpc_available(cx),
+                None,
+                move |page: &mut Self, window, cx| page.open_token_paste(id.clone(), window, cx),
+                cx,
+            ));
+        }
+        let form = paste.map(|paste| {
+            paste.render(
+                p,
+                Self::save_token_paste,
+                Self::close_token_paste,
+                window,
+                cx,
+            )
+        });
         match &login.state {
             CloudAgentLoginState::Ready | CloudAgentLoginState::Waiting => {
                 if let Some(url) = login
@@ -275,7 +357,7 @@ impl CloudBoxesTab {
             if login.agent == "codex" {
                 "Each box gets a fresh copy of this login at boot and sends refreshed sign-ins back to this computer.".to_string()
             } else {
-                "Allow makes a one-year box token after one approval in your browser, so Claude on this computer stays signed in. claude.ai connectors and Remote Control don't work on a box.".to_string()
+                "Allow makes a one-year box token after one approval in your browser, or uses one you paste, so Claude on this computer stays signed in. claude.ai connectors and Remote Control don't work on a box.".to_string()
             }
         });
         let title = if login.name.trim().is_empty() {
@@ -288,7 +370,7 @@ impl CloudBoxesTab {
                 crate::app::screenshot_mode::masked_string(login.name.clone())
             )
         };
-        info_row(
+        let row = info_row(
             p,
             &format!("cloud-login-{account_id}"),
             Some(dot),
@@ -297,6 +379,11 @@ impl CloudBoxesTab {
             tooltip,
             Some(state),
             controls,
-        )
+        );
+        v_flex()
+            .w_full()
+            .child(row)
+            .children(form)
+            .into_any_element()
     }
 }

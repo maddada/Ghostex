@@ -121,6 +121,11 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
             "codexBrowser",
             "policy",
             "sleepSessions",
+            "token",
+            "madeOn",
+            "boxes",
+            "serverId",
+            "allowed",
         ],
         _ => return None,
     })
@@ -156,6 +161,14 @@ const REMOTE_ACCOUNT_OPERATIONS: &[&str] = &[
     "hubAccountSetEnabled",
     "hubAccountResetCooldown",
     "hubSetSessionAffinity",
+    // A Claude account's long-lasting token. Not `longTokenMake`: Claude's approval page would open
+    // in that computer's browser.
+    "longTokens",
+    "longTokenPaste",
+    "longTokenCancel",
+    "longTokenComputer",
+    "longTokenNightCover",
+    "longTokenEnd",
 ];
 
 /// The Accounts switches that cross as booleans.
@@ -172,6 +185,8 @@ const ACCOUNT_SWITCHES: &[&str] = &[
     "codexBrowser",
     "clearManagementKey",
     "localCallback",
+    "allowed",
+    "boxes",
 ];
 
 /// Settings › Coordinators with another computer picked (tabs/coordinators.rs): that computer's
@@ -329,7 +344,7 @@ pub(crate) fn settings_remote_params(path: &str, params: &Value) -> Option<Value
                 let limit = if accounts
                     && matches!(
                         key.as_str(),
-                        "input" | "url" | "clientKey" | "managementKey" | "state"
+                        "input" | "url" | "clientKey" | "managementKey" | "state" | "token"
                     ) {
                     2048
                 } else if path == "/api/setVoiceAgentKey" && key == "apiKey" {

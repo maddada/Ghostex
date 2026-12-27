@@ -71,6 +71,8 @@ pub(crate) struct Place {
     pub(super) to_come: f32,
     /// How far the window's lights reach into the stage from its top-left corner.
     pub(super) lights: Option<(f32, f32)>,
+    /// How far the window's own buttons reach into the strip from its right edge (caption.rs).
+    pub(super) caption: f32,
 }
 
 /// The lanes show or hold other sessions than before, another one or none has the focus, or something

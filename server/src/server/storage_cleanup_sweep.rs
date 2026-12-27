@@ -39,6 +39,7 @@ pub(crate) fn start_storage_cleanup_sweep(state: Arc<AppState>) {
 fn run_sweep(state: &AppState) {
     let now = std::time::SystemTime::now();
     let paths = &state.paths;
+    let mut gone_pages = Vec::new();
     let files = [
         (
             "images",
@@ -50,7 +51,7 @@ fn run_sweep(state: &AppState) {
         ),
         (
             "visualPages",
-            crate::visual_pages::prune_old_pages(&paths.root_dir, now),
+            crate::visual_pages::prune_old_pages(&paths.root_dir, now, &mut gone_pages),
         ),
         (
             "logs",
@@ -86,6 +87,7 @@ fn run_sweep(state: &AppState) {
             crate::storage_cleanup::prune_command_actions(&paths.app_state_dir, now),
         ),
     ];
+    settle_gone_pages(state, gone_pages);
     let _ = crate::logging::prune_gxserver_log_lines(paths, crate::logging::LOG_FILE_MAX_LINES);
     crate::zmx::remove_unused_session_hosts();
     let worktree_prune = open_gxserver_database(paths)
@@ -144,6 +146,23 @@ fn run_sweep(state: &AppState) {
         error: None,
         details: Some(Value::Object(details)),
     });
+}
+
+/// Settles the cards of the deleted pages `gone`, and once those of pages deleted before a deleted
+/// page left a note (visual_pages/gone.rs), also in chats that no longer run and so are never read
+/// again on their own.
+pub(super) fn settle_gone_pages(state: &AppState, mut gone: Vec<String>) {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let root = &state.paths.root_dir;
+    gone.extend(crate::visual_pages::note_earlier_gone_pages(&db, root).unwrap_or_default());
+    for (project_id, session_id) in
+        crate::session_chat_resources::settle_gone_pages(&db, root, &gone)
+    {
+        crate::session_chat_open_questions::refresh(state, &project_id, &session_id, None);
+        crate::session_chat_resources::announce(state, &db, &project_id, &session_id);
+    }
 }
 
 /// Removes the closed sessions past [`CLOSED_SESSION_MAX_IDLE`] and returns how many went.

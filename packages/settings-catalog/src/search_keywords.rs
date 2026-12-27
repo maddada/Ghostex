@@ -248,6 +248,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "macPermissionStartWithMac" => &["login items", "background items", "launch at login"],
         // The Broadcast Mode page (Accounts > Privacy > Broadcast privacy until 2026-12-23).
         "screenshotMode" | "broadcastAutoOn" => BROADCAST,
+        "agentsHideInPictures" => &[
+            "privacy",
+            "blur",
+            "pixelate",
+            "redact",
+            "cover",
+            "screenshots",
+            "images",
+        ],
         "hideAccountEmails" => &[
             "privacy",
             "broadcast privacy",

@@ -322,9 +322,10 @@ pub(crate) fn question_counts_in(
     Some((answered, questions.len()))
 }
 
-/// Whether the page's answers were already sent (they may still wait in the session's queue).
+/// Whether the page's answers were already sent (they may still wait in the session's queue), also
+/// once the page is deleted.
 pub(crate) fn page_answered(gxserver_state_dir: &Path, id: &str) -> bool {
-    read_record_shared(gxserver_state_dir, id).is_some_and(|record| answered_in(&record))
+    super::gone::record_or_note(gxserver_state_dir, id).is_some_and(|record| answered_in(&record))
 }
 
 /// [`page_answered`] of a record already read.
