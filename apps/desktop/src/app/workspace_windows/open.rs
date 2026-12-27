@@ -291,6 +291,14 @@ pub(crate) fn open_workspace_window(
                 cx.defer(|cx| {
                     crate::terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
                 });
+                #[cfg(target_os = "linux")]
+                crate::ui_fonts::warm_text_fonts(
+                    &[
+                        crate::app::native_chat::chat_text_look::CHAT_BODY_FONT,
+                        crate::app::native_chat::chat_text_look::CHAT_MONO_FONT,
+                    ],
+                    cx,
+                );
                 let grammar_warmup = cx
                     .background_executor()
                     .spawn(async { crate::app::native_docs::grammars::register() });
