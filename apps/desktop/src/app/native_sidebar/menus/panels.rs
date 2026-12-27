@@ -309,6 +309,10 @@ impl GhostexGpuiApp {
                 let icon = icon.filter(|_| !badge);
                 let disabled = item["disabled"] == true;
                 let heading = item["heading"] == true;
+                // A greyed out row whose `detail` says why (`saysWhy`) keeps that line readable:
+                // only its icon and name dim.
+                let says_why = disabled && item["saysWhy"] == true;
+                let dim = if says_why { 0.42 } else { 1.0 };
                 // A menu's main action (a computer tile's Open screen, machines.rs) is filled in
                 // the menu's text colour with its words and icon in the menu's own colour.
                 let primary = item["primary"] == true;
@@ -317,6 +321,7 @@ impl GhostexGpuiApp {
                     ..background
                 };
                 let icon_color = if primary { primary_ink } else { icon_color };
+                let icon_color = icon_color.opacity(dim);
                 let selected = panel.selected == Some(item_index);
                 // CDXC:Spaces 2026-12-09 WHY: a `current` row (the Space you are in, selectors.rs)
                 // rests on the hover fill. The pointer and the keyboard cursor lay a second coat of
@@ -383,7 +388,11 @@ impl GhostexGpuiApp {
                     if let Some((added, removed)) = lines {
                         return format!("{label} +{added} \u{2212}{removed}");
                     }
-                    match item["suffix"].as_str().or(item["keyLabel"].as_str()) {
+                    let why = item["detail"].as_str().filter(|_| says_why);
+                    match why
+                        .or(item["suffix"].as_str())
+                        .or(item["keyLabel"].as_str())
+                    {
                         Some(suffix) => format!("{label} {}", menu_text(suffix)),
                         None => label.clone(),
                     }
@@ -426,7 +435,7 @@ impl GhostexGpuiApp {
                                 .border_color(gpui::Rgba { a: 0.45, ..amber })
                         })
                         .when(!disabled && !heading, |row| row.hover(move |row| row.bg(active_fill)))
-                        .when(disabled, |row| row.opacity(0.42))
+                        .when(disabled && !says_why, |row| row.opacity(0.42))
                         .when(heading, |row| row.text_size(px(11.0 * scale)).opacity(0.6))
                         .when(primary, |row| {
                             let fill = foreground;
@@ -480,6 +489,7 @@ impl GhostexGpuiApp {
                                 gpui::img(image)
                                     .size(px(16.0 * scale))
                                     .flex_shrink_0()
+                                    .opacity(dim)
                                     // A Space logo keeps its tile's rounded corners (selectors.rs).
                                     .when(item["imageRounded"] == true, |image| {
                                         image.rounded(px(3.0 * scale))
@@ -505,6 +515,7 @@ impl GhostexGpuiApp {
                                     h_flex()
                                         .min_w_0()
                                         .overflow_hidden()
+                                        .opacity(dim)
                                         .when(order_value, |row| row.w_full().justify_between())
                                         .gap(px(4.0 * scale))
                                         .child(

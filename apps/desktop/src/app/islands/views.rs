@@ -96,9 +96,10 @@ impl GhostexGpuiApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // In Flow every website and every terminal is a pane of its own, not a view with tabs: a new
+        // In Flow every chat, website and terminal is a pane of its own, not a view with tabs: a new
         // one comes where the picker was.
         match mode {
+            TitlebarMode::Agents => self.gx_store_start_flow_chat(cx),
             TitlebarMode::Browser => {
                 let project = self.view_project_id().map(str::to_string);
                 self.islands_new_page(project, cx);
