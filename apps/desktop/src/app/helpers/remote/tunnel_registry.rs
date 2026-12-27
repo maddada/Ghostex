@@ -9,7 +9,7 @@ use crate::app::helpers::project::contract_and_paths::*;
 
 /// CDXC:RemoteMachines 2026-10-26 WHY:
 /// A tunnel `ssh -N` is the app's own child, stopped when its connection ends, when its window closes and on quit. When Ghostex dies without running that code (a crash, or `cargo xtask start` escalating a slow quit to SIGTERM/SIGKILL), the child is reparented and keeps its forward and its login to the remote machine open forever: five such tunnels from Oct 25 were still connected to the user's Windows PC a day later. Each spawned tunnel is recorded here with its owner's pid and its exact forward, and the next launch stops a recorded tunnel only when that process still carries the recorded forward and its parent is no longer the Ghostex that started it (a parent only changes when it dies). A live Ghostex's tunnels, and any ssh nobody recorded, are never touched.
-/// SEE-ALSO: tunnel_and_auth.rs and browser_tunnel.rs (record and forget), main.rs (the launch reap).
+/// SEE-ALSO: tunnel_and_auth.rs, reverse_tunnel.rs and browser_tunnel.rs (record and forget), main.rs (the launch reap).
 fn gpui_remote_tunnel_registry_dir() -> PathBuf {
     ghostex_state_root().join("remote-tunnels")
 }
@@ -18,8 +18,8 @@ fn gpui_remote_tunnel_record_path(pid: u32) -> PathBuf {
     gpui_remote_tunnel_registry_dir().join(format!("{pid}.json"))
 }
 
-/// `forward` is the `-L`/`-D` argument exactly as passed to ssh. Only Unix launches reap, so only
-/// Unix records.
+/// `forward` is the `-L`/`-D`/`-R` argument exactly as passed to ssh. Only Unix launches reap, so
+/// only Unix records.
 pub(crate) fn gpui_record_remote_tunnel(pid: u32, forward: &str) {
     if cfg!(not(unix)) {
         return;
@@ -73,9 +73,10 @@ pub(crate) fn gpui_remote_tunnel_record_fate(
         .is_some_and(|executable| executable.ends_with("/ssh") || executable == "ssh");
     let arguments = arguments.collect::<Vec<_>>();
     // A WSL tunnel carries its owner command instead of `-N`, so match the forward itself.
+    // Reverse tunnels (`reverse_tunnel.rs`) use `-R`; main and browser tunnels use `-L` and `-D`.
     let carries_forward = arguments
         .windows(2)
-        .any(|pair| matches!(pair[0], "-L" | "-D") && pair[1] == forward);
+        .any(|pair| matches!(pair[0], "-L" | "-D" | "-R") && pair[1] == forward);
     if is_ssh && !forward.is_empty() && carries_forward {
         GpuiRemoteTunnelRecordFate::Stop
     } else {
@@ -311,6 +312,33 @@ mod tests {
                 )
             ),
             GpuiRemoteTunnelRecordFate::Stop
+        );
+    }
+
+    #[test]
+    fn a_reverse_way_back_tunnel_whose_ghostex_died_is_stopped() {
+        assert_eq!(
+            gpui_remote_tunnel_record_fate(
+                17059,
+                74421,
+                "127.0.0.1:0:127.0.0.1:58744",
+                Some(
+                    "1 /usr/bin/ssh -N -o AddKeysToAgent=yes -o ExitOnForwardFailure=yes -R 127.0.0.1:0:127.0.0.1:58744 me@host"
+                )
+            ),
+            GpuiRemoteTunnelRecordFate::Stop
+        );
+        // Another reverse forward to a different port is not ours.
+        assert_eq!(
+            gpui_remote_tunnel_record_fate(
+                17059,
+                74421,
+                "127.0.0.1:0:127.0.0.1:58744",
+                Some(
+                    "1 /usr/bin/ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:0:127.0.0.1:59000 me@host"
+                )
+            ),
+            GpuiRemoteTunnelRecordFate::Forget
         );
     }
 }

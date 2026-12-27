@@ -752,7 +752,15 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
                 reverse_port = Some(reverse.remote_port);
                 outcome.opened_reverse = Some(reverse);
             }
-            None => outcome.reverse_failed = true,
+            None => {
+                // If an earlier way-back tunnel pointed at a previous local gxserver peer_port
+                // (e.g. after a local gxserver restart), drop that stale ssh child even when
+                // opening the replacement failed.
+                if job.reverse.is_some() {
+                    outcome.close_reverse = true;
+                }
+                outcome.reverse_failed = true;
+            }
         }
     }
     /*
