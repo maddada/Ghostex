@@ -115,6 +115,8 @@ pub(crate) enum GpuiAppModalKind {
     /// "Paste potentially unsafe text?" for terminal paste protection (terminal_input/paste_and_shortcuts.rs).
     TerminalPasteConfirm,
     CloseSessionsConfirm,
+    /// "Remove Getting started?" (native_sidebar/getting_started/remove.rs).
+    RemoveGettingStarted,
     /// "Start a new chat with Main Hub?" before New Chat or Change Agent
     /// (native_sidebar/chief.rs).
     ChiefNewChat,
@@ -197,6 +199,7 @@ impl GpuiAppModalKind {
             "customLink" => Some(Self::CustomLink),
             "terminalPasteConfirm" => Some(Self::TerminalPasteConfirm),
             "closeSessionsConfirm" => Some(Self::CloseSessionsConfirm),
+            "removeGettingStarted" => Some(Self::RemoveGettingStarted),
             "chiefNewChat" => Some(Self::ChiefNewChat),
             _ => None,
         }
@@ -268,6 +271,7 @@ impl GpuiAppModalKind {
             Self::CustomLink => "customLink",
             Self::TerminalPasteConfirm => "terminalPasteConfirm",
             Self::CloseSessionsConfirm => "closeSessionsConfirm",
+            Self::RemoveGettingStarted => "removeGettingStarted",
             Self::ChiefNewChat => "chiefNewChat",
         }
     }
@@ -336,6 +340,7 @@ impl GpuiAppModalKind {
             Self::CustomLink => "Ghostex Add Link",
             Self::TerminalPasteConfirm => "Ghostex Paste",
             Self::CloseSessionsConfirm => "Ghostex Close",
+            Self::RemoveGettingStarted => "Ghostex Getting started",
             Self::ChiefNewChat => "Ghostex New Chat",
         }
     }
@@ -596,6 +601,10 @@ impl GpuiAppModalKind {
                 px(crate::app::window::CLOSE_SESSIONS_CONFIRM_MODAL_WIDTH),
                 px(crate::app::window::CLOSE_SESSIONS_CONFIRM_MODAL_INITIAL_HEIGHT),
             ),
+            Self::RemoveGettingStarted => size(
+                px(crate::app::window::remove_getting_started_modal::REMOVE_GETTING_STARTED_MODAL_WIDTH),
+                px(crate::app::window::remove_getting_started_modal::REMOVE_GETTING_STARTED_MODAL_INITIAL_HEIGHT),
+            ),
             Self::ChiefNewChat => size(
                 px(crate::app::window::CHIEF_NEW_CHAT_MODAL_WIDTH),
                 px(crate::app::window::CHIEF_NEW_CHAT_MODAL_INITIAL_HEIGHT),
@@ -751,6 +760,7 @@ impl GpuiAppModalKind {
             | Self::CoordinatorsV2Intro
             | Self::TerminalPasteConfirm
             | Self::CloseSessionsConfirm
+            | Self::RemoveGettingStarted
             | Self::EditProject
             | Self::NameAndFace
             | Self::AirSearch
