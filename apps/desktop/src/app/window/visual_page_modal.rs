@@ -1474,6 +1474,7 @@ impl Render for GpuiVisualPageModalWindow {
             .flex_col()
             .overflow_hidden()
             .bg(gpui::rgb(page_top))
+            .child(crate::app::window::menu_press::watch_presses())
             .on_key_down(cx.listener(Self::on_key_down))
             // The ⋯ menu's own windows never take the keyboard: its letters are read here.
             .when(self.more_menu.is_some(), |root| {

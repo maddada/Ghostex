@@ -16,7 +16,7 @@ const ICON_KEY: &str = "modals/settings/key.svg";
 const ICON_EXTERNAL: &str = "modals/settings/external-link.svg";
 const ICON_ROBOT: &str = "modals/settings/robot.svg";
 /// Where Claude lists the tokens made with `claude setup-token`, each with a trash icon.
-const CLAUDE_TOKENS_URL: &str = "https://claude.ai/settings/claude-code";
+pub(crate) const CLAUDE_TOKENS_URL: &str = "https://claude.ai/settings/claude-code";
 const SET_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl CloudBoxesTab {
@@ -199,20 +199,6 @@ impl CloudBoxesTab {
                         move |page: &mut Self, _window, cx| page.open_url(CLAUDE_TOKENS_URL, cx),
                         cx,
                     ));
-                    controls.push(settings_button(
-                        p,
-                        SharedString::from(format!("cloud-login-keep-{account_id}")),
-                        "Cancel",
-                        None,
-                        ButtonVariant::Ghost,
-                        false,
-                        None,
-                        move |page: &mut Self, _window, cx| {
-                            page.cloud.removing_login = None;
-                            cx.notify();
-                        },
-                        cx,
-                    ));
                 }
                 // A Claude token outlives Remove, so it asks once more and says so.
                 let ask = login.state == CloudAgentLoginState::Ready
@@ -245,6 +231,23 @@ impl CloudBoxesTab {
                     },
                     cx,
                 ));
+                // Last, where the first Remove was: a second click there must not remove it.
+                if removing {
+                    controls.push(settings_button(
+                        p,
+                        SharedString::from(format!("cloud-login-keep-{account_id}")),
+                        "Cancel",
+                        None,
+                        ButtonVariant::Ghost,
+                        false,
+                        None,
+                        move |page: &mut Self, _window, cx| {
+                            page.cloud.removing_login = None;
+                            cx.notify();
+                        },
+                        cx,
+                    ));
+                }
             }
             _ => {
                 let id = account_id.clone();

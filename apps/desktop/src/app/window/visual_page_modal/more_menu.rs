@@ -34,6 +34,8 @@ use serde_json::json;
 use std::rc::Rc;
 
 /// Between the ⋯ button's bottom and the menu's top, and between the menu and its submenu.
+/// The ⋯ button, as `menu_press` knows it.
+pub(super) const MORE_BUTTON: &str = "visual-page-more";
 const MENU_GAP: f32 = 6.0;
 const SUBMENU_GAP: f32 = 4.0;
 
@@ -153,10 +155,14 @@ impl GpuiVisualPageModalWindow {
         cx.notify();
     }
 
-    /// The ⋯ button: opens the menu under it, or closes it when it is open.
+    /// The ⋯ button: opens the menu under it, or closes what it opened: the menu, or the Custom…
+    /// snooze picker that took its place.
     pub(super) fn toggle_more_menu(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.more_menu.is_some() {
+        if self.more_menu.is_some() || self.snooze_popover.is_some() {
             self.dismiss_more_menu(cx);
+            return;
+        }
+        if crate::app::window::menu_press::closed_by_this_press(MORE_BUTTON) {
             return;
         }
         let Some(button) = self.more_button.get() else {
