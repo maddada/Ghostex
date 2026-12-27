@@ -137,6 +137,19 @@ impl FrozenGlass {
         }
     }
 
+    /// This glass as the first child of something in a window of its own with the corners `radii`,
+    /// under `color`. `None` once there is no picture to wait for.
+    pub(crate) fn behind(
+        &self,
+        color: Hsla,
+        radii: Corners<Pixels>,
+        light: bool,
+    ) -> Option<AnyElement> {
+        self.0
+            .usable(light)
+            .then(|| frozen_backdrop(self.0.clone(), color, radii, CardPlace::OwnWindow))
+    }
+
     /// Frees the picture's texture in the window that drew it. A card in a window of its own needs
     /// no such call: the texture goes with the window.
     pub(crate) fn forget(self, cx: &mut gpui::App) {
@@ -150,6 +163,16 @@ impl FrozenGlass {
 }
 
 impl Frozen {
+    /// Not one drawn for the other appearance (the theme editor changes it under an open card).
+    fn usable(&self, light: bool) -> bool {
+        self.light == light
+            && match self.taken() {
+                Taken::Waiting => self.asked.elapsed() < GIVE_UP,
+                Taken::Ready(..) => true,
+                Taken::Failed => false,
+            }
+    }
+
     fn taken(&self) -> Taken {
         self.picture
             .lock()
@@ -320,15 +343,9 @@ pub(crate) fn card_glass(
     } else {
         radius
     };
-    // Drawn for the other appearance (the theme editor changes it under an open card): not usable.
-    let frozen = frozen.map(|frozen| &frozen.0).filter(|frozen| {
-        frozen.light == light
-            && match frozen.taken() {
-                Taken::Waiting => frozen.asked.elapsed() < GIVE_UP,
-                Taken::Ready(..) => true,
-                Taken::Failed => false,
-            }
-    });
+    let frozen = frozen
+        .map(|frozen| &frozen.0)
+        .filter(|frozen| frozen.usable(light));
     let Some(frozen) = frozen.cloned() else {
         return CardGlass {
             fill: color,

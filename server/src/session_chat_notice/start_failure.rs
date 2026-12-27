@@ -298,9 +298,9 @@ pub fn agent_command_missing_notice(
             ];
         }
         Some(path) => {
-            notice.title = format!("This terminal can't find {command}");
+            notice.title = format!("Your shell can't find {command}");
             notice.detail = Some(format!(
-                "{agent_name} is installed at {path}, but the terminal doesn't look there. Use Add to PATH in Settings > Agents, then try again."
+                "{agent_name} is installed at {path}, but your shell doesn't look there. Use Add to PATH in Settings > Agents, then try again."
             ));
         }
     }
@@ -677,7 +677,7 @@ mod missing_command_tests {
             "dsh-tui",
             Some("/opt/tools/dsh-tui"),
         );
-        assert_eq!(elsewhere.title, "This terminal can't find dsh-tui");
+        assert_eq!(elsewhere.title, "Your shell can't find dsh-tui");
         assert!(elsewhere
             .detail
             .unwrap()

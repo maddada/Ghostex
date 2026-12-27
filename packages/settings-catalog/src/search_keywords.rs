@@ -20,6 +20,8 @@ const OUTSIDE_CHATS: &[&str] = &["privacy", "history", "transcripts", "external 
 /// What people call Broadcast mode, its first name (Screenshot mode) included.
 const BROADCAST: &[&str] = &[
     "privacy",
+    "broadcast",
+    "broadcast mode",
     "broadcast privacy",
     "screenshot mode",
     "screen sharing",
@@ -28,6 +30,182 @@ const BROADCAST: &[&str] = &[
     "streamer mode",
     "streaming",
     "obs",
+    "redact",
+    "hide secrets",
+    "presentation mode",
+];
+
+/// Built-in extensions and optional features people search by everyday names.
+const CLOUD_BOXES: &[&str] = &[
+    "cloud",
+    "cloud box",
+    "cloud boxes",
+    "remote box",
+    "sandbox",
+    "cloud sandbox",
+    "vm",
+    "virtual machine",
+    "container",
+    "docker",
+    "ephemeral",
+    "instabox",
+    "boat",
+    "agent37",
+    "agentbox",
+];
+const CONNECTORS: &[&str] = &[
+    "mcp",
+    "mcp server",
+    "slack",
+    "gmail",
+    "google",
+    "google calendar",
+    "linear",
+    "github",
+    "notion",
+    "discord",
+    "integrations",
+    "connected apps",
+    "oauth",
+    "composio",
+    "executor",
+];
+const BEADS: &[&str] = &[
+    "kanban",
+    "kanban board",
+    "board",
+    "project board",
+    "tasks",
+    "task board",
+    "tickets",
+    "issues",
+    "epics",
+    "todo",
+    "tracker",
+];
+const ACTIONS: &[&str] = &[
+    "quick actions",
+    "scripts",
+    "macros",
+    "shortcuts",
+    "custom commands",
+    "run commands",
+    "start button",
+    "workflow",
+];
+const AUTOMATE: &[&str] = &[
+    "cron",
+    "schedule",
+    "scheduled",
+    "automate",
+    "automations",
+    "workflow",
+    "workflows",
+    "routines",
+    "recurring",
+    "jobs",
+];
+const WORKSPACES: &[&str] = &[
+    "work",
+    "personal",
+    "profiles",
+    "company",
+    "client",
+    "team",
+    "multi-workspace",
+    "slack",
+    "linear",
+    "jira",
+];
+const DEFAULT_APPS: &[&str] = &[
+    "default apps",
+    "default editor",
+    "os integration",
+    "file associations",
+    "url handler",
+    "protocol handler",
+    "ghostex links",
+    "open with",
+];
+const OPEN_IN: &[&str] = &[
+    "open in",
+    "open with",
+    "external editor",
+    "ide",
+    "cursor",
+    "vscode",
+    "zed",
+    "finder",
+    "file manager",
+];
+const CLI_PROXY_API: &[&str] = &[
+    "hub",
+    "proxy",
+    "cliproxy",
+    "api proxy",
+    "account pool",
+    "pool",
+    "shared accounts",
+];
+const DELAYED_SEND: &[&str] = &[
+    "schedule message",
+    "scheduled message",
+    "send later",
+    "timer",
+    "delay",
+    "delayed actions",
+    "queue later",
+];
+const CLOSE_AFTER_DONE: &[&str] = &[
+    "auto close",
+    "close automatically",
+    "delayed actions",
+    "cleanup",
+];
+const SESSION_TAGS: &[&str] = &[
+    "tags",
+    "labels",
+    "tag sessions",
+    "categories",
+    "status tags",
+    "filter by tag",
+];
+const SESSION_NOTES: &[&str] = &["notes", "memo", "scratchpad", "session memo"];
+const WORKTREES: &[&str] = &[
+    "git",
+    "branch",
+    "worktree",
+    "worktrees",
+    "git worktree",
+    "checkout",
+    "setup script",
+];
+const AUTO_APPROVE_PERMISSIONS: &[&str] = &[
+    "auto-approve",
+    "auto approve",
+    "permissions",
+    "approvals",
+    "skip permissions",
+    "bypass permissions",
+    "full permissions",
+    "full access",
+    "accept all",
+    "yolo",
+    "safe mode",
+    "guardrails",
+    "autonomous",
+];
+const BACKGROUND_MODEL: &[&str] = &[
+    "background model",
+    "title agent",
+    "title generation",
+    "quick tasks",
+    "quick tasks model",
+    "helper model",
+    "cheap model",
+    "fast model",
+    "auto title",
+    "commit message model",
 ];
 
 /// What people type when macOS stands in the way (Settings > macOS Permissions).
@@ -93,6 +271,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "plus",
         ],
         "updatesReleaseNotes" => RELEASE_NOTES,
+        // The row whose Open button shows the Storage page.
+        "storageInstall" => &[
+            "disk space",
+            "disk usage",
+            "what uses space",
+            "what is using my disk space",
+            "free up space",
+        ],
         // Settings > Updates > Downloads (CDXC:Updates 2026-12-10 in download_proxy.rs, #1538).
         "downloadProxy" | "downloadProxyUrl" => &[
             "proxy",
@@ -126,7 +312,6 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "agentManagerZoomPercent"
         | "sessionChatZoomPercent"
         | "filesZoomPercent"
-        | "terminalFontSize"
         | "linuxDisplayScale" => INTERFACE_SCALE,
         // What people call it, its names until 2026-12-25 among them, and the buttons of its card.
         "computerMesh" => &[
@@ -198,19 +383,128 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "which agent",
             "change agent",
         ],
-        "defaultPromptAgent" | "defaultPromptAgentId" => &["default prompt agent", "prompt agent"],
-        "titleGenerationAgent" | "sessionTitleGenerationAgent" => &[
-            "title agent",
-            "title generation",
-            "quick tasks",
-            "quick tasks model",
-            "helper model",
-            "auto title",
+        // Built-in extensions and their owned Settings pages, so searching everyday synonyms finds
+        // them on Settings > Extensions and in off-extension search results.
+        "cloudBoxes" | "cloudBoxesEnabled" | "cloudBoxesInstabox" | "agentboxWhatIsABox"
+        | "agentboxProviders" => CLOUD_BOXES,
+        "connectors"
+        | "connectorsHidden"
+        | "connectorsMap"
+        | "connectorsConnectService"
+        | "connectorsFoundInAgents" => CONNECTORS,
+        "kanban" | "kanbanViewTabHidden" | "beadsViewLayout" | "switchKanbanView" => BEADS,
+        "quickActions" | "actionsHidden" | "actionShortcuts" | "terminalAction" => ACTIONS,
+        "automate"
+        | "automateViewTabHidden"
+        | "allAutomations"
+        | "allAutomationsEnabled"
+        | "switchAutomateView" => AUTOMATE,
+        "workspaces" | "workspacesHidden" | "workspaceName" => WORKSPACES,
+        "osIntegration" | "osIntegrationHidden" | "setDefaultEditor" | "setAll" => DEFAULT_APPS,
+        "openIn" | "openInTitlebarButtonHidden" | "addTarget" => OPEN_IN,
+        "cliProxyApi" | "cliProxyApiEnabled" => CLI_PROXY_API,
+        "delayedSend" | "delayedSendEnabled" => DELAYED_SEND,
+        "closeAfterDone" | "closeAfterDoneEnabled" => CLOSE_AFTER_DONE,
+        "sessionTags" | "sessionTagsEnabled" | "sidebarSessionTagListItems" => SESSION_TAGS,
+        "sessionNotes" | "sessionNotesHidden" | "sessionNote" => SESSION_NOTES,
+        "worktreeCommand" | "globalWorktreeCommand" | "worktreeSessionsInProject" => WORKTREES,
+        "voiceAgent" | "voiceAgentHidden" | "voiceAgentProvider" | "toggleVoiceAgent" => &[
+            "voice call",
+            "voice mode",
+            "talk to agent",
+            "hands free",
+            "headset",
+            "audio call",
         ],
+        "readAloud" | "readAloudHidden" | "readAloudVoice" => &[
+            "tts",
+            "text to speech",
+            "speak",
+            "read replies",
+            "auto-read",
+            "voice output",
+        ],
+        "freefall" | "freefallEnabled" | "freefallInstall" => &[
+            "voice control",
+            "computer use",
+            "screen agent",
+            "hands free",
+            "drive screen",
+        ],
+        "gbots" | "gbotsEnabled" | "gbotsChiefAddsOnItsOwn" => &[
+            "bots",
+            "team of bots",
+            "persona",
+            "personas",
+            "autonomous bots",
+            "departments",
+        ],
+        "ghostexApps" | "ghostexAppsEnabled" => &[
+            "html apps",
+            "web apps",
+            "dashboards",
+            "mini apps",
+            "presentations",
+        ],
+        "catchMeUp" | "chatCatchMeUp" => &["summary", "summarize", "recap", "catch up", "tldr"],
+        "chatStatusLine" | "chatStatusLineEnabled" => &[
+            "status bar",
+            "footer",
+            "context meter",
+            "plan limits",
+            "pinned details",
+        ],
+        "floatingCapture" | "ghostexCaptureEnabled" => &[
+            "screenshot",
+            "screen capture",
+            "annotate",
+            "quick prompt",
+            "overlay",
+            "floating button",
+        ],
+        "backgroundCompaction" | "backgroundCompactionEnabled" => &[
+            "quick compact",
+            "fast compact",
+            "compaction",
+            "context compaction",
+            "background compact",
+        ],
+        "islands" | "islandsEnabled" => &[
+            "ghostex flow",
+            "flow",
+            "islands",
+            "infinite canvas",
+            "canvas",
+            "strips",
+            "swipe",
+            "side by side",
+            "classic",
+            "beta",
+            "extension",
+        ],
+        "claudeWeb" | "claudeWebHidden" => &["claude.ai", "claude web", "browser claude"],
+        "codexWeb" | "codexWebHidden" => &["chatgpt.com", "codex web", "chatgpt codex"],
+        "hermesWeb" | "hermesWebHidden" => &["hermes", "hermes desktop", "hermes gateway"],
+        "grokWeb" | "grokWebHidden" | "grokWebStartPage" => &["grok.com", "grok web", "xai"],
+        "grokBot" | "grokBotHidden" => &["grok bot", "xai", "phone bot", "webhook"],
+        "debugging" | "debuggingHidden" | "debuggingMode" => &[
+            "debug",
+            "logs",
+            "diagnostics",
+            "diagnostic logs",
+            "troubleshoot",
+        ],
+        "defaultPromptAgent" | "defaultPromptAgentId" => &["default prompt agent", "prompt agent"],
+        "titleGenerationAgent"
+        | "sessionTitleGenerationAgent"
+        | "sessionTitleGenerationModel"
+        | "sessionTitleGenerationEffort"
+        | "backgroundModelAutoNameSessions" => BACKGROUND_MODEL,
         "customTitleCommand" | "customSessionTitleGenerationCommand" => &[
             "custom title command",
             "title command",
             "background command",
+            "background model",
         ],
         "chatUnsend" | "chatUnsendSeconds" => &[
             "undo",
@@ -267,13 +561,12 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "windowGlassLiveBrightness"
         | "windowGlassLiveBrightnessLight"
         | "windowGlassVideoOnlyOnPower" => &["live", "live background"],
-        "acceptAll" | "agentAcceptAllEnabled" => &[
-            "skip permissions",
-            "bypass permissions",
-            "full access",
-            "accept all",
-            "yolo",
-        ],
+        "acceptAll"
+        | "agentAcceptAllEnabled"
+        | "agentPermissionLevel"
+        | "trustProjectFoldersAutomatically"
+        | "agentApprovePlanExit"
+        | "agentCheckDeletesWithSupervisor" => AUTO_APPROVE_PERMISSIONS,
         "analyticsEnabled" => &[
             "privacy",
             "telemetry",
@@ -352,7 +645,46 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "auto lock",
             "end session",
         ],
+        // The names of the agents that only run in a terminal lead here while they are hidden
+        // (agents_in_terminal.rs), and so do the levels this question replaced.
+        crate::agents_in_terminal::KEY => &[
+            "cli",
+            "tui",
+            "command line",
+            "terminal-based",
+            "switch to terminal",
+            "terminal view",
+            "session mode",
+            "experience",
+            "chill",
+            "regular",
+            "advanced",
+            "amp",
+            "codebuddy",
+            "command code",
+            "copilot",
+            "deepseek harness",
+            "devin",
+            "droid",
+            "factory",
+            "empryo",
+            "freebuff",
+            "kimi",
+            "mastra",
+            "openclaude",
+            "qoder",
+            "rovo dev",
+            "zcode",
+        ],
         "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
+        crate::pages::FLOW_BACK_FORWARD => &[
+            "navigation",
+            "history",
+            "arrows",
+            "previous pane",
+            "go back",
+            "go forward",
+        ],
         // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
         crate::swipe_keys::FLOW_KEY => &[
             "alt swipe",
@@ -382,6 +714,23 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "trackpad gesture",
             "scroll wheel",
         ],
+        "remoteScreenKeys" => &[
+            "remote screen",
+            "command key",
+            "windows key",
+            "super key",
+            "option key",
+            "modifier keys",
+            "map keys",
+            "swap ctrl and cmd",
+        ],
+        "remoteScreenShareClipboard" => &[
+            "remote screen",
+            "copy",
+            "paste",
+            "shared clipboard",
+            "universal clipboard",
+        ],
         "remoteScreenReverseMouseScroll" => &[
             "remote screen",
             "invert scrolling",
@@ -406,6 +755,10 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
 pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
     match section_id {
         "sidebarTags" => &["sidebar tags"],
+        // Terminal's Colors and Text and cursor were Terminal colours (Themes) and Terminal text
+        // (Text & Fonts) until 2026-12-27.
+        "terminalColours" => &["terminal colours", "terminal colors"],
+        "terminalText" => &["terminal text"],
         "terminalBehavior" => &["terminal behavior"],
         "terminalScrolling" => &["terminal scrolling"],
         "dictations" => &["dictation history"],
@@ -414,6 +767,11 @@ pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
             "always listening",
             "hands free",
             "voice command",
+            "pill",
+            "screen edge",
+            "microphone icon",
+            "hide",
+            "close",
         ],
         _ => &[],
     }

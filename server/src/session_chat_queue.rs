@@ -30,8 +30,14 @@ use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use crate::{
-    domain::{DomainRepository, DomainStateError},
+    domain::{
+        repository::kept_session::{
+            before_read_transaction, flag_setting, json_setting, read_frame_session,
+        },
+        DomainRepository, DomainStateError,
+    },
     paths::GxserverPaths,
+    session_chat_queue_suggestions::{is_early, put_ahead_of_entries, Entry, QueuedSuggestion},
     storage::open_gxserver_database,
 };
 
@@ -100,6 +106,22 @@ pub struct SessionChatQueuedPrompt {
     /// as a message of the user's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compact_reason: Option<String>,
+    /// What an entry of queued suggestions holds (session_chat_queue_suggestions.rs); absent from
+    /// a message. A client from before it shows the entry as a message with the same words.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<QueuedSuggestion>,
+    /// When the user put the last one in, on an entry only.
+    #[serde(skip)]
+    pub last_suggestion_at: Option<String>,
+}
+
+impl SessionChatQueuedPrompt {
+    /// An entry the user may still be adding to: passed over until its minute is up. Worked out
+    /// when asked, since the row is kept in memory (session_chat_queue_stored.rs) and the minute
+    /// ends without a write.
+    fn is_early(&self) -> bool {
+        self.last_suggestion_at.as_deref().is_some_and(is_early)
+    }
 }
 
 /// What a waiting row shows: the full sentence and the status chip's short label.
@@ -185,7 +207,7 @@ pub struct SessionChatQueueSnapshot {
     /// The retry after a connection or server error (accounts/api_errors.rs `chat_state`).
     pub api_retry: Option<Value>,
     pub async_questions_since: Option<i64>,
-    /// When the session was forked from another (`session_chat_open_questions::read_forked_at`).
+    /// When the session was forked from another (`session_chat_open_questions::forked_at`).
     pub forked_at: Option<i64>,
     /// When gxserver restarted this session's agent after its Native host died mid-turn, oldest
     /// first (`session_chat_agent_restarts::read_agent_restarted_at`).
@@ -213,7 +235,7 @@ pub struct SessionChatQueueSnapshot {
     pub switch_to_native_wait: Option<&'static str>,
     /// The question forms and pages the user removed without answering (`session_chat_open_questions::read_removed_ids`).
     pub removed_question_ids: Vec<String>,
-    /// The pages their agent retired (`visual_pages::read_retired_page_ids`).
+    /// The pages their agent retired (`visual_pages::retired_page_ids`).
     pub retired_page_ids: Vec<String>,
     /// The pages starred in this chat (`session_chat_open_questions::read_starred_page_ids`).
     pub starred_page_ids: Vec<String>,
@@ -480,6 +502,7 @@ impl SessionChatQueueSnapshot {
             .enumerate()
             .find(|(at, prompt)| {
                 !prompt.paused
+                    && !prompt.is_early()
                     && prompt.state != SESSION_CHAT_QUEUE_STATE_FAILED
                     && !held_behind_failed(&self.queue, *at)
             })
@@ -499,10 +522,11 @@ fn held_behind_failed(queue: &[SessionChatQueuedPrompt], at: usize) -> bool {
         && !stands_alone(row)
 }
 
-/// Whether a row means the same whatever came before it: a message sent rather than queued for the next stop, an answer to a question (from the Inbox, a work item, a form or a page), a message from another agent, or a note of Ghostex's own.
+/// Whether a row means the same whatever came before it: a message sent rather than queued for the next stop, an answer to a question (from the Inbox, a work item, a form or a page), a message from another agent, the suggestions the user queued, or a note of Ghostex's own.
 fn stands_alone(row: &SessionChatQueuedPrompt) -> bool {
     use ghostex_gx_chat_core::transcript::{internal_wake, page_answers};
     row.startup_send
+        || !row.suggestions.is_empty()
         || crate::coordinators::answers_question(&row.text)
         || !page_answers::answers_page_ids(&row.text).is_empty()
         || crate::session_chat_queue_undelivered::agent_message_reply_to(&row.text).is_some()
@@ -671,6 +695,8 @@ pub fn handle_session_chat_queue_endpoint(
                     paused: false,
                     compact_reason: None,
                     after_restart: false,
+                    suggestions: Vec::new(),
+                    last_suggestion_at: None,
                 };
                 let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
                 let mut value = snapshot_value(&snapshot);
@@ -692,6 +718,7 @@ pub fn handle_session_chat_queue_endpoint(
                 startup_send,
                 &images,
                 crate::chat_compactions::cause_param(params),
+                None,
             )?;
             if let Some(version) = version.as_ref() {
                 crate::session_chat_draft_versions::consume_in(
@@ -768,10 +795,25 @@ pub fn handle_session_chat_queue_endpoint(
         }
         "/api/removeSessionChatQueuedPrompt" => {
             let prompt_id = required_text(params, "promptId")?;
+            let entry = if crate::session_chat_queue_suggestions::is_entry(&db, &prompt_id) {
+                let how = crate::session_needs_you::EntryLeaves::of(params);
+                Some(crate::session_needs_you::remove_queued_entry(
+                    &db,
+                    server_id,
+                    (&project_id, &session_id),
+                    &prompt_id,
+                    how,
+                )?)
+            } else {
+                None
+            };
             let transaction =
                 rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
                     .map_err(sql_error)?;
-            let prompt = remove_prompt(&transaction, &project_id, &session_id, &prompt_id)?;
+            let prompt = match entry {
+                Some(entry) => entry,
+                None => remove_prompt(&transaction, &project_id, &session_id, &prompt_id)?,
+            };
             let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
             transaction.commit().map_err(sql_error)?;
             crate::session_chat_queue_attachments::remove(paths, &prompt_id);
@@ -892,6 +934,7 @@ pub async fn deliver_session_chat_queued_prompt(
 ) -> Result<SessionChatQueueDelivery, DomainStateError> {
     let (text, images, after_restart) = {
         let db = open_gxserver_database(paths).map_err(internal_error)?;
+        let _entry = lock_for_entry(&db, prompt_id);
         let session = DomainRepository::new(&db, server_id)
             .get_session(project_id, session_id)?
             .ok_or_else(|| DomainStateError::not_found("The session no longer exists."))?;
@@ -956,6 +999,13 @@ pub async fn deliver_session_chat_queued_prompt(
             )))
         }
     }
+}
+
+/// The suggestions' own lock, when `prompt_id` is an entry of them: it stands before the
+/// transaction that settles the entry (session_needs_you/suggestion_queue.rs `settle_entry`).
+fn lock_for_entry(db: &Connection, prompt_id: &str) -> Option<std::sync::MutexGuard<'static, ()>> {
+    crate::session_chat_queue_suggestions::is_entry(db, prompt_id)
+        .then(crate::session_needs_you::write_lock)
 }
 
 /// The row one delivery claimed (`sending`), owned so the delivery can run in its own task.
@@ -1048,6 +1098,8 @@ impl ClaimedDelivery {
         let held_for_draft = outcome.as_ref().err().is_some_and(|error| {
             error.code == crate::session_chat_send_wake::SESSION_CHAT_TERMINAL_DRAFT
         });
+        let entry = lock_for_entry(&db, prompt_id);
+        let entry_sent = entry.is_some() && outcome.is_ok();
         let (held, held_for_prompt, held_for_busy, error_message, snapshot) =
             with_write_tx(&db, |db| {
                 let mut held = false;
@@ -1091,6 +1143,14 @@ impl ClaimedDelivery {
                         None
                     }
                     Ok(()) => {
+                        if entry_sent {
+                            crate::session_needs_you::settle_queued_entry(
+                                db,
+                                (project_id, session_id),
+                                prompt_id,
+                                crate::session_needs_you::EntryLeaves::Sent,
+                            )?;
+                        }
                         bump_queue_version(db, project_id, session_id)?;
                         db.execute(
                             r#"
@@ -1123,6 +1183,10 @@ impl ClaimedDelivery {
                     snapshot,
                 ))
             })?;
+        drop(entry);
+        if entry_sent {
+            crate::session_needs_you::queued_entry_left(&db, server_id, (project_id, session_id));
+        }
         if outcome.is_ok() {
             crate::gbots::forget_user_started(project_id, session_id);
             crate::session_chat_queue_attachments::mark_delivered(paths, prompt_id);
@@ -1146,6 +1210,7 @@ impl ClaimedDelivery {
         if let (Some(front), true) = (not_in_front, hold_when_composer_missing) {
             let session = DomainRepository::new(&db, server_id).get_session(project_id, session_id);
             if let Ok(Some(session)) = session {
+                let _entry = lock_for_entry(&db, prompt_id);
                 let handed = with_write_tx(&db, |db| {
                     let handed = crate::gbots::hand_waiting_row_to_user(
                         db, &session, project_id, session_id, prompt_id, front,
@@ -1597,168 +1662,110 @@ pub(crate) fn read_snapshot(
 ) -> Result<SessionChatQueueSnapshot, DomainStateError> {
     // Capture BEFORE reading DB rows (linearizable version barrier against concurrent mutations).
     let inbox_version = current_inbox_version(project_id, session_id);
+    let begun = before_read_transaction(db);
+    let queue_begun = crate::session_chat_queue_stored::before_read_transaction(db);
     with_read_tx(db, |db| {
-        let pending_model_selection =
-            crate::session_chat_model_selection::read_pending(db, project_id, session_id);
-        let queue_version: i64 = db
-            .query_row(
-                r#"
-                SELECT COALESCE(
-                    (SELECT version FROM session_chat_queue_versions WHERE projectId = ?1 AND sessionId = ?2),
-                    (SELECT MAX(version) FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2),
-                    0
-                )
-                "#,
-                params![project_id, session_id],
-                |row| row.get(0),
-            )
-            .map_err(sql_error)?;
-        let mut statement = db
-            .prepare(
-                r#"
-                SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend,
-                  imagePaths, version, paused, compactReason
-                FROM session_chat_queued_prompts
-                WHERE projectId = ?1 AND sessionId = ?2
-                ORDER BY position, createdAt, promptId
-                "#,
-            )
-            .map_err(sql_error)?;
-        let mut queue = statement
-            .query_map(params![project_id, session_id], |row| {
-                let id: String = row.get(0)?;
-                let state: String = row.get(2)?;
-                let version: i64 = row.get(8)?;
-                let paused: bool = row.get(9)?;
-                let wait = if paused && state != SESSION_CHAT_QUEUE_STATE_FAILED {
-                    Some(QueueWait {
-                        text: PAUSED_WAIT_REASON.to_string(),
-                        label: PAUSED_WAIT_LABEL.to_string(),
-                        send_now: false,
-                    })
-                } else {
-                    queue_wait_reason(&id)
-                };
-                let send_now = wait.as_ref().is_some_and(|wait| wait.send_now);
-                let (wait_reason, wait_label) = wait.map(|wait| (wait.text, wait.label)).unzip();
-                let (error_message, after_restart) = split_restart_mark(&state, row.get(3)?);
-                Ok(SessionChatQueuedPrompt {
-                    send_now,
-                    wait_reason,
-                    wait_label,
-                    id,
-                    text: row.get(1)?,
-                    state,
-                    error_message,
-                    after_restart,
-                    created_at: row.get(4)?,
-                    updated_at: row.get(5)?,
-                    startup_send: row.get(6)?,
-                    image_paths: crate::session_chat_queue_attachments::decode(row.get(7)?),
-                    version: u64::try_from(version).ok(),
-                    paused,
-                    compact_reason: row.get(10)?,
+        let (stored, session) = crate::session_chat_queue_stored::read_with(
+            db,
+            project_id,
+            session_id,
+            queue_begun,
+            || read_frame_session(db, project_id, session_id, begun),
+        )?;
+        let mut queue = stored.prompts.clone();
+        for prompt in &mut queue {
+            let wait = if prompt.paused && prompt.state != SESSION_CHAT_QUEUE_STATE_FAILED {
+                Some(QueueWait {
+                    text: PAUSED_WAIT_REASON.to_string(),
+                    label: PAUSED_WAIT_LABEL.to_string(),
+                    send_now: false,
                 })
-            })
-            .map_err(sql_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(sql_error)?;
+            } else {
+                queue_wait_reason(&prompt.id).or_else(|| {
+                    (prompt.last_suggestion_at.is_some()
+                        && prompt.state == SESSION_CHAT_QUEUE_STATE_QUEUED)
+                        .then(entry_wait)
+                })
+            };
+            prompt.send_now = wait.as_ref().is_some_and(|wait| wait.send_now);
+            (prompt.wait_reason, prompt.wait_label) =
+                wait.map(|wait| (wait.text, wait.label)).unzip();
+        }
         for at in 0..queue.len() {
             if held_behind_failed(&queue, at) {
                 queue[at].wait_reason = Some(BEHIND_FAILED_WAIT_REASON.to_string());
                 queue[at].wait_label = Some(BEHIND_FAILED_WAIT_LABEL.to_string());
             }
         }
-        let draft = crate::session_chat_draft_versions::read(db, project_id, session_id)?;
-        let lists = crate::session_chat_open_questions::frame_lists(db, project_id, session_id);
+        let runtime = session
+            .as_deref()
+            .map_or(&Value::Null, |session| &session["runtimeSettings"]);
+        let lists = crate::session_chat_open_questions::frame_lists(runtime);
         Ok(SessionChatQueueSnapshot {
-            retired_async_question_ids:
-                crate::session_chat_async_questions::read_retired_question_ids(
-                    db, project_id, session_id,
-                ),
-            async_questions_since: crate::session_chat_async_questions::read_async_questions_since(
-                db, project_id, session_id,
-            ),
-            forked_at: crate::session_chat_open_questions::read_forked_at(
-                db, project_id, session_id,
-            ),
-            agent_restarted_at: crate::session_chat_agent_restarts::read_agent_restarted_at(
-                db, project_id, session_id,
-            ),
-            secret_lines: crate::secret_requests::read_secret_lines(db, project_id, session_id),
+            retired_async_question_ids: session
+                .as_deref()
+                .map(crate::session_chat_async_questions::retired_question_ids)
+                .unwrap_or_default(),
+            async_questions_since: session
+                .as_deref()
+                .and_then(crate::session_chat_async_questions::async_questions_since),
+            forked_at: session
+                .as_deref()
+                .and_then(crate::session_chat_open_questions::forked_at),
+            agent_restarted_at: stored.agent_restarted_at.clone(),
+            secret_lines: stored.secret_lines.clone(),
             later_question_ids: lists.later,
             later_question_until: lists.until,
-            unavailable_modes: crate::session_chat_mode_availability::read_unavailable_modes(
-                db, project_id, session_id,
-            ),
+            unavailable_modes: session
+                .as_deref()
+                .map(crate::session_chat_mode_availability::unavailable_modes)
+                .unwrap_or_default(),
             claude_chrome: Default::default(),
-            connectors_reload: crate::connectors::read_connectors_reload(
-                db, project_id, session_id,
-            ),
-            non_cli_mode: read_non_cli_mode(db, project_id, session_id),
+            connectors_reload: session
+                .as_deref()
+                .map(crate::connectors::connectors_reload_state)
+                .unwrap_or_default(),
+            non_cli_mode: non_cli_mode(runtime),
             switch_to_native_queued: crate::acp::pending_switch::is_pending(project_id, session_id),
             switch_to_native_wait: crate::acp::pending_switch::wait(project_id, session_id)
                 .map(crate::acp::channel::SwitchWait::as_str),
             removed_question_ids: lists.removed,
-            retired_page_ids: crate::visual_pages::read_retired_page_ids(
-                db, project_id, session_id,
-            ),
+            retired_page_ids: crate::visual_pages::retired_page_ids(runtime),
             starred_page_ids: lists.starred,
             reminded_question_ids: lists.reminded,
             opened_page_ids: lists.opened,
             read_ping_keys: lists.pings,
             resource_index: Default::default(),
             resource_digest: 0,
-            account_switch: crate::accounts::switch_progress::read(db, project_id, session_id),
-            account_switch_queued: crate::accounts::queued_switch::read(db, project_id, session_id),
-            api_retry: read_api_retry(db, project_id, session_id),
+            account_switch: crate::accounts::switch_progress::read(runtime),
+            account_switch_queued: crate::accounts::queued_switch::read(runtime),
+            api_retry: api_retry(runtime),
             queue,
-            queue_version: u64::try_from(queue_version).ok(),
+            queue_version: u64::try_from(stored.version).ok(),
             inbox_version: Some(inbox_version),
-            draft,
-            pending_model_selection,
-            first_message: crate::session_chat_first_message::read(db, project_id, session_id),
+            draft: stored.draft.clone(),
+            pending_model_selection: stored.model_selection.clone(),
+            first_message: stored.first_message.clone().map(|message| {
+                crate::session_chat_first_message::with_card_words(message, project_id, session_id)
+            }),
         })
     })
 }
 
-fn read_non_cli_mode(db: &Connection, project_id: &str, session_id: &str) -> bool {
-    let (non_cli, acp): (Option<i64>, Option<i64>) = db
-        .query_row(
-            "SELECT json_extract(runtimeSettingsJson, '$.nonCliMode'), json_extract(runtimeSettingsJson, '$.acpMode') FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-            params![project_id, session_id],
-            |row| Ok((row.get(0).ok().flatten(), row.get(1).ok().flatten())),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .unwrap_or((None, None));
-    match non_cli {
-        Some(value) => value != 0,
-        None => acp.is_some_and(|value| value != 0),
-    }
+fn non_cli_mode(runtime: &Value) -> bool {
+    flag_setting(runtime, "nonCliMode")
+        .or_else(|| flag_setting(runtime, "acpMode"))
+        .is_some_and(|value| value != 0)
 }
 
-fn read_api_retry(db: &Connection, project_id: &str, session_id: &str) -> Option<Value> {
-    let (recovery, suppressed): (Option<String>, Option<i64>) = db
-        .query_row(
-            "SELECT json_extract(runtimeSettingsJson, '$.accountRecovery'), json_extract(runtimeSettingsJson, '$.accountRecoverySuppressed') FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-            params![project_id, session_id],
-            |row| Ok((row.get(0).ok().flatten(), row.get(1).ok().flatten())),
-        )
-        .optional()
-        .ok()
-        .flatten()?;
-    let runtime = json!({
-        "accountRecovery": recovery
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .unwrap_or(Value::Null),
-        "accountRecoverySuppressed": suppressed == Some(1),
-    });
-    crate::accounts::api_errors::chat_state(&runtime)
+fn api_retry(runtime: &Value) -> Option<Value> {
+    crate::accounts::api_errors::chat_state(&json!({
+        "accountRecovery": json_setting(runtime, "accountRecovery"),
+        "accountRecoverySuppressed": flag_setting(runtime, "accountRecoverySuppressed") == Some(1),
+    }))
 }
 
-fn append_prompt(
+pub(crate) fn append_prompt(
     paths: Option<&GxserverPaths>,
     db: &Connection,
     project_id: &str,
@@ -1767,6 +1774,7 @@ fn append_prompt(
     startup_send: bool,
     images: &[String],
     compact_reason: Option<&str>,
+    suggestions: Option<&str>,
 ) -> Result<SessionChatQueuedPrompt, DomainStateError> {
     with_write_tx(db, |db| {
         let count: i64 = db
@@ -1814,15 +1822,17 @@ fn append_prompt(
             paused: false,
             compact_reason: compact_reason.map(str::to_string),
             after_restart: false,
+            suggestions: Vec::new(),
+            last_suggestion_at: None,
         };
         db.execute(
             r#"
             INSERT INTO session_chat_queued_prompts (
               promptId, projectId, sessionId, position, text,
               state, errorMessage, createdAt, updatedAt, startupSend, imagePaths, version,
-              compactReason
+              compactReason, suggestions
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, 'queued', NULL, ?6, ?6, ?7, ?8, ?9, ?10)
+            VALUES (?1, ?2, ?3, ?4, ?5, 'queued', NULL, ?6, ?6, ?7, ?8, ?9, ?10, ?11)
             "#,
             params![
                 prompt.id,
@@ -1835,6 +1845,7 @@ fn append_prompt(
                 crate::session_chat_queue_attachments::encode(&prompt.image_paths),
                 next_version as i64,
                 prompt.compact_reason,
+                suggestions,
             ],
         )
         .map_err(|error| {
@@ -1845,6 +1856,9 @@ fn append_prompt(
         })?;
         // A new row goes in ahead of the paused ones, which stay at the bottom.
         settle_paused_order(db, project_id, session_id, None)?;
+        if suggestions.is_none() {
+            put_ahead_of_entries(db, project_id, session_id, &prompt.id)?;
+        }
         Ok(prompt)
     })
 }
@@ -1866,6 +1880,7 @@ pub(crate) fn enqueue_session_chat_prompt(
         text,
         startup_send,
         &[],
+        None,
         None,
     )
 }
@@ -2090,7 +2105,11 @@ fn set_prompt_paused(
             ],
         )
         .map_err(sql_error)?;
-        settle_paused_order(db, project_id, session_id, Some((prompt_id, paused)))
+        settle_paused_order(db, project_id, session_id, Some((prompt_id, paused)))?;
+        if !paused && prompt.suggestions.is_empty() {
+            put_ahead_of_entries(db, project_id, session_id, prompt_id)?;
+        }
+        Ok(())
     })
 }
 
@@ -2541,6 +2560,7 @@ pub(crate) fn purge_stale_failed_prompts_in(
             WHERE projectId = ?1
               AND sessionId = ?2
               AND state = 'failed'
+              AND suggestions IS NULL
               AND (errorMessage = ?3 OR (?4 IS NOT NULL AND createdAt <= ?4))
             "#,
         )
@@ -2583,7 +2603,7 @@ pub(crate) fn drop_resolved_thread_queue_rows(
                 let mut ids: Vec<String> = Vec::new();
                 let mut stmt = db
                     .prepare(
-                        "SELECT promptId FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2 AND state = 'failed'",
+                        "SELECT promptId FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2 AND state = 'failed' AND suggestions IS NULL",
                     )
                     .map_err(sql_error)?;
                 for id in stmt
@@ -2606,7 +2626,7 @@ pub(crate) fn drop_resolved_thread_queue_rows(
                 for id in &ids {
                     let count = db
                         .execute(
-                            "DELETE FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3",
+                            "DELETE FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND suggestions IS NULL",
                             params![id, project_id, session_id],
                         )
                         .map_err(sql_error)?;
@@ -2694,7 +2714,10 @@ fn fail_prompt(
 }
 
 /// A row's `errorMessage` as clients see it, and whether it is the restart's mark on a waiting row instead.
-fn split_restart_mark(state: &str, error_message: Option<String>) -> (Option<String>, bool) {
+pub(crate) fn split_restart_mark(
+    state: &str,
+    error_message: Option<String>,
+) -> (Option<String>, bool) {
     if state != SESSION_CHAT_QUEUE_STATE_FAILED
         && error_message.as_deref() == Some(SESSION_CHAT_QUEUE_RESTART_REASON)
     {
@@ -2703,7 +2726,17 @@ fn split_restart_mark(state: &str, error_message: Option<String>) -> (Option<Str
     (error_message, false)
 }
 
-fn read_prompt(
+/// What an entry shows until the scheduler has a reason of its own.
+fn entry_wait() -> QueueWait {
+    use crate::session_chat_queue_suggestions::{WAIT_LABEL, WAIT_REASON};
+    QueueWait {
+        text: WAIT_REASON.to_string(),
+        label: WAIT_LABEL.to_string(),
+        send_now: false,
+    }
+}
+
+pub(crate) fn read_prompt(
     db: &Connection,
     project_id: &str,
     session_id: &str,
@@ -2712,7 +2745,7 @@ fn read_prompt(
     db.query_row(
         r#"
         SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend, imagePaths,
-          version, paused, compactReason
+          version, paused, compactReason, suggestions
         FROM session_chat_queued_prompts
         WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3
         "#,
@@ -2725,6 +2758,7 @@ fn read_prompt(
             let (wait_reason, wait_label) = wait.map(|wait| (wait.text, wait.label)).unzip();
             let state: String = row.get(2)?;
             let (error_message, after_restart) = split_restart_mark(&state, row.get(3)?);
+            let (last_suggestion_at, suggestions) = Entry::decode_parts(row.get(11)?);
             Ok(SessionChatQueuedPrompt {
                 send_now,
                 wait_reason,
@@ -2741,6 +2775,8 @@ fn read_prompt(
                 version: u64::try_from(version).ok(),
                 paused: row.get(9)?,
                 compact_reason: row.get(10)?,
+                suggestions,
+                last_suggestion_at,
             })
         },
     )
@@ -2856,7 +2892,7 @@ fn internal_error(error: anyhow::Error) -> DomainStateError {
     }
 }
 
-fn sql_error(error: rusqlite::Error) -> DomainStateError {
+pub(crate) fn sql_error(error: rusqlite::Error) -> DomainStateError {
     DomainStateError {
         code: "internalError",
         message: format!("SQLite session-chat queue state error: {error}"),

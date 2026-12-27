@@ -12,16 +12,17 @@
 //! To add a setting: give it a default in `data/defaults.rs`, a row in the `general/` or `pages/`
 //! file of the page that shows it, and run `cargo xtask help-generate`.
 
+pub mod agents_in_terminal;
 pub mod availability;
 pub mod built_in_extensions;
 pub mod dark_chrome;
 mod data;
 pub mod default_agent;
 pub mod download_proxy;
-pub mod experience;
 pub mod file_opening;
 pub mod folder_trust;
 mod general;
+pub mod header_pins;
 pub mod help;
 pub mod hotkey_chords;
 mod hotkey_definitions;
@@ -45,6 +46,7 @@ mod search_keywords;
 pub mod setups;
 pub mod spaces;
 pub mod swipe_keys;
+pub mod terminal_look;
 pub mod theme_colours;
 pub mod theme_roles;
 pub mod update_checks;
@@ -70,7 +72,7 @@ pub use hotkeys::{
 pub use intros::page_intro;
 pub use json::{Json, ToJson, J};
 pub use layout::{general_group, general_navigation, GeneralGroup, NavItem, GENERAL_GROUPS};
-pub use pages::{devices_page_title, DEVICES_PAGES};
+pub use pages::{devices_page_title, DEVICES_PAGES, FLOW_BACK_FORWARD, FLOW_PAGE};
 pub use pages_list::{is_settings_page, settings_page, OLD_SETTINGS_PAGES, SETTINGS_PAGES};
 pub use rows::{Page, RuntimeOptions, Section, SettingOption, SettingRow};
 
@@ -389,19 +391,64 @@ pub fn keep_old_heavy_views_for_existing_settings(
     changed
 }
 
-/// Agent families that currently support Native mode (`agentSessionMode = "non-cli"`).
-pub const NATIVE_MODE_FAMILIES: [&str; 10] = [
-    "antigravity",
-    "claude",
-    "codex",
-    "opencode",
-    "grok",
-    "hermes",
-    "pi",
-    "omp",
-    "kiro",
-    "muse",
+/// An agent Ghostex can run Native as well as Terminal-based.
+pub struct NativeAgent {
+    pub family: &'static str,
+    pub name: &'static str,
+    /// The other ids it goes by.
+    pub aliases: &'static [&'static str],
+}
+
+const fn native_agent_entry(
+    family: &'static str,
+    name: &'static str,
+    aliases: &'static [&'static str],
+) -> NativeAgent {
+    NativeAgent {
+        family,
+        name,
+        aliases,
+    }
+}
+
+/// CDXC:AgentProviders 2026-12-27 SEE-ALSO:
+/// The one list of agents with both modes: the Settings defaults, the hidden terminal agents (`agents_in_terminal.rs`) and the chat's Switch to Native offer (packages/gx-chat-core/src/extras/native_switch.rs) read it. The hosts themselves are server/src/acp/spec.rs. fx is not here: it only runs Native, so it has no mode to pick.
+pub const NATIVE_AGENTS: [NativeAgent; 10] = [
+    native_agent_entry("antigravity", "Antigravity", &["antigravity-cli", "agy"]),
+    native_agent_entry("claude", "Claude Code", &["claude-code"]),
+    native_agent_entry("codex", "Codex", &["codex-cli"]),
+    native_agent_entry("opencode", "OpenCode", &["opencode-cli", "neon-hub"]),
+    native_agent_entry("grok", "Grok Build", &["grok-build"]),
+    native_agent_entry("hermes", "Hermes Agent", &["hermes-agent"]),
+    native_agent_entry("pi", "Pi", &["pi-cli", "pi-agent"]),
+    native_agent_entry("omp", "OMP", &["omp-cli", "oh-my-pi"]),
+    native_agent_entry("kiro", "Kiro CLI", &["kiro-cli"]),
+    native_agent_entry("muse", "Muse Code", &["muse-code"]),
 ];
+
+/// Agent families that currently support Native mode (`agentSessionMode = "non-cli"`).
+pub const NATIVE_MODE_FAMILIES: [&str; NATIVE_AGENTS.len()] = {
+    let mut families = [""; NATIVE_AGENTS.len()];
+    let mut index = 0;
+    while index < families.len() {
+        families[index] = NATIVE_AGENTS[index].family;
+        index += 1;
+    }
+    families
+};
+
+/// The entry of [`NATIVE_AGENTS`] an agent id or alias names, in any case.
+pub fn native_agent(raw: &str) -> Option<&'static NativeAgent> {
+    static AGENTS: [NativeAgent; NATIVE_AGENTS.len()] = NATIVE_AGENTS;
+    let raw = raw.trim();
+    AGENTS.iter().find(|agent| {
+        agent.family.eq_ignore_ascii_case(raw)
+            || agent
+                .aliases
+                .iter()
+                .any(|alias| alias.eq_ignore_ascii_case(raw))
+    })
+}
 
 /// True when `preferredAgentInterface` selects Chat (or is absent, since Chat is the default).
 pub fn preferred_interface_is_chat(settings: &serde_json::Map<String, serde_json::Value>) -> bool {
@@ -551,8 +598,8 @@ pub fn drop_retired_rail_pins(settings: &mut serde_json::Map<String, serde_json:
 /// CDXC:Sidebar 2026-11-25 DECISION:
 /// The gear is on by default (gx-core `RAIL_FOOT_ITEM`), but a saved `sidebarRailPins` cannot tell
 /// a gear never offered from one unpinned on purpose. The desktop runs this once, behind its own
-/// marker file, at start-up (`migrate_sidebar_rail_settings_once`), so everyone gets the gear once
-/// and unpinning it afterwards sticks.
+/// marker file, at start-up (`migrate_sidebar_rail_settings_once`). Since 2026-12-27 the gear shows
+/// whether it is in the pins or not; its pin is for older versions, which people can go back to.
 pub fn pin_settings_on_saved_rail_pins(
     settings: &mut serde_json::Map<String, serde_json::Value>,
 ) -> bool {
@@ -566,7 +613,7 @@ pub fn pin_settings_on_saved_rail_pins(
     true
 }
 
-/// Pins Usage (the line chart at the rail's foot) on saved rail pins that lack it. Returns whether
+/// Pins Usage (the line chart) on saved rail pins that lack it. Returns whether
 /// it changed anything; a file without saved pins already gets it from the defaults.
 ///
 /// CDXC:Sidebar 2026-12-03 DECISION:
@@ -587,7 +634,7 @@ pub fn pin_usage_on_saved_rail_pins(
     true
 }
 
-/// Pins Docs (the book at the rail's foot, above Usage) on saved rail pins that lack it. Returns
+/// Pins Docs (the book) on saved rail pins that lack it. Returns
 /// whether it changed anything; a file without saved pins already gets it from the defaults. The
 /// button is CDXC:GhostexDocs 2026-12-18 in gx-core `sidebar_rail.rs` ("one of the default
 /// sidebar rail icons"); the desktop runs this once, behind its own marker file
@@ -603,6 +650,33 @@ pub fn pin_docs_on_saved_rail_pins(
     }
     pins.push(serde_json::Value::String("docs".to_string()));
     true
+}
+
+/// Moves Docs and Usage, where they are pinned, to the end of the rail's upper icons, in that order.
+/// Returns whether it changed anything. Until 2026-12-27 both were drawn at the rail's foot whatever
+/// their places in `sidebarRailPins` (CDXC:Sidebar 2026-12-27 on gx-core `RAIL_FOOT_ITEM`), so those
+/// places were never chosen. The desktop runs this once, behind its own marker file
+/// (`migrate_sidebar_rail_docs_and_usage_up_once`); moves made afterwards stick, and one that was
+/// unpinned stays unpinned.
+pub fn move_docs_and_usage_up_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    let before = pins.clone();
+    let moved: Vec<_> = ["docs", "usage"]
+        .into_iter()
+        .filter(|key| before.iter().any(|pin| pin == key))
+        .map(serde_json::Value::from)
+        .collect();
+    pins.retain(|pin| !moved.contains(pin));
+    let at = pins
+        .iter()
+        .position(|pin| pin == "slot:bottom")
+        .unwrap_or(pins.len());
+    pins.splice(at..at, moved);
+    *pins != before
 }
 
 /// Pins Storage on the rail's saved pins (`sidebarRailPins`), once: at the end of the top group.
@@ -736,6 +810,27 @@ pub fn pin_freefall_on_saved_rail_pins(
         .or_else(|| after("slot:bottom"))
         .unwrap_or(pins.len());
     pins.insert(at, serde_json::Value::String("freefall".to_string()));
+    true
+}
+
+/// Pins Hey Ghostex on the rail's saved pins (`sidebarRailPins`), once: right after Agents Hub when
+/// it is pinned, else at the end of the top group. Returns whether it changed anything. The button is
+/// `heyGhostex` in gx-core `sidebar_rail.rs`, and unpinning it afterwards sticks.
+pub fn pin_hey_ghostex_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("heyGhostex")) {
+        return false;
+    }
+    let after = |key: &str| pins.iter().position(|pin| pin.as_str() == Some(key));
+    let at = after("agentsHub")
+        .map(|index| index + 1)
+        .or_else(|| after("slot:bottom"))
+        .unwrap_or(pins.len());
+    pins.insert(at, serde_json::Value::String("heyGhostex".to_string()));
     true
 }
 

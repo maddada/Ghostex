@@ -279,9 +279,10 @@ fn chat_qualifies(
     }) {
         return None;
     }
-    // A Native Claude coordinator or active lead is compacted by its own pass
-    // (coordinator_compaction.rs) so incoming reports are held cleanly while it compacts.
-    if agent == IdleCompactAgent::Claude
+    // Any coordinator or active lead whose agent supports `/compact` is compacted by its own pass
+    // (coordinator_compaction.rs) so incoming reports are held cleanly and Antigravity/Claude
+    // coordinators never run two overlapping idle-compaction loops (CDXC:Coordinators 2026-12-27 Q1135 RT-2).
+    if crate::carry_on_compaction::compact_command(session).is_some()
         && (crate::coordinators::read_coordinator(db, project_id, session_id)
             .ok()
             .flatten()

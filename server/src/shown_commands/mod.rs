@@ -13,5 +13,6 @@ pub(crate) use registry::{
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) use registry::SSH_SERVER;
 pub(crate) use terminal::{
-    close_terminal, handle_open_shown_command_terminal_http, OPEN_SHOWN_COMMAND_TERMINAL_ENDPOINT,
+    close_terminal, handle_open_shown_command_terminal_http, run_in_project_terminal,
+    OPEN_SHOWN_COMMAND_TERMINAL_ENDPOINT,
 };

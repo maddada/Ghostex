@@ -60,7 +60,11 @@ impl NativeChatView {
             })
             .child(self.with_loading_pictures(
                 id,
-                self.prompt_body(id, message, body.clone(), &text_look, p, cx),
+                self.pressed_words(
+                    message,
+                    self.prompt_body(id, message, body.clone(), &text_look, p, cx),
+                    p,
+                ),
                 !body.trim().is_empty(),
                 p,
             ))

@@ -414,6 +414,8 @@ pub struct GhostexGpuiApp {
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The picker's scroll position, so a long list is reachable in a short panel.
     pub(crate) view_picker_scroll: ScrollHandle,
+    /// More views is open in `Open a view` (render/view_picker.rs).
+    pub(crate) view_picker_more_open: bool,
     /// Where a tab being dragged along the view panel's strip would land, as an index into the
     /// drawn row.
     pub(crate) view_strip_drop_index: Option<usize>,
@@ -893,6 +895,8 @@ pub struct GhostexGpuiApp {
     pub(crate) browser_tab_scroll_handles: HashMap<BrowserPaneId, ScrollHandle>,
     /// The view panel has exactly one tab strip, so it needs one handle rather than a map.
     pub(crate) view_tab_scroll_handle: ScrollHandle,
+    /// How wide the tabs of each strip are.
+    pub(crate) tab_strips: crate::app::helpers::TabStrips,
     /// The Code view's window tab row (`render/code_window_tabs.rs`).
     pub(crate) code_window_tab_scroll_handle: ScrollHandle,
     /// The Browser's page row, and the project, page and place it last scrolled to, so it scrolls
@@ -1110,6 +1114,8 @@ pub struct GhostexGpuiApp {
     /// The built-in Canvas view's drawings and dialog (app/canvas/).
     pub(crate) canvas: crate::app::canvas::CanvasState,
     pub(crate) native_kanban: crate::app::native_kanban::state::NativeKanbanState,
+    /// The session whose row was clicked, until it is in place; see app/row_open.rs.
+    pub(crate) row_open: Option<(ghostex_gx_core::SessionKey, crate::app::row_open::RowOpen)>,
     /// The sessions in windows of their own; see app/session_popup/.
     pub(crate) session_popups: crate::app::session_popup::SessionPopups,
     /// The side panel in a window of its own; see app/side_panel_window/.

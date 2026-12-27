@@ -1079,8 +1079,10 @@ impl NativeChatView {
     }
 
     /// Sends the held message once the clipboard read is over (called from the paint, which runs
-    /// after every reference and count change).
-    pub(super) fn release_held_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// after every reference and count change, and for a chat that left Flow's strip by
+    /// islands/finishing.rs).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn release_held_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         super::paste_watch::watch();
         #[cfg(ghostex_web)]
         crate::app::web_host::browser_files::note_chat(cx.weak_entity(), window, cx);

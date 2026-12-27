@@ -98,6 +98,7 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "codexWeb" => "agent-icons/codex.svg",
         "voiceCall" => "titlebar/headset.svg",
         "freefall" => "titlebar/parachute.svg",
+        "heyGhostex" => "titlebar/microphone.svg",
         "settings" => "titlebar/settings.svg",
         "theme" => "titlebar/palette.svg",
         "usage" => "titlebar/chart-line.svg",
@@ -293,10 +294,28 @@ pub(crate) struct SidebarRailState {
     pub(crate) tooltip: super::tooltip::RailTooltipState,
     /// Cached GPUI view hosting the rail column so chat frames replay it instead of rebuilding.
     pub(super) host: Option<gpui::Entity<super::render::SidebarRailHost>>,
+    /// Extensions turned on or off from ⋯ that gxserver has not answered for yet (off.rs).
+    #[cfg(not(ghostex_web))]
+    pub(super) extensions_switching: HashMap<String, bool>,
     pub(super) host_key: Cell<Option<super::render::SidebarRailKey>>,
 }
 
 impl SidebarRailState {
+    /// The rail of a window whose saved layout had its other icons pinned open, or not.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn restored(pinned_open: bool) -> Self {
+        Self {
+            fold: super::fold::RailFold::restored(pinned_open),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the icons behind the arrow are pinned open.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn pinned_open(&self) -> bool {
+        self.fold.pinned
+    }
+
     /// Where item `key`'s button was last painted.
     pub(crate) fn item_bounds(&self, key: &str) -> RailBounds {
         self.items

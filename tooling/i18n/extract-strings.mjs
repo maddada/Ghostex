@@ -34,6 +34,8 @@ const SOURCES = [
   'packages/gx-chat-core/src/composer/delivery_words.rs',
   'packages/gx-chat-core/src/extras/page_menu.rs',
   'packages/gx-core/src/sidebar_menu',
+  'packages/gx-core/src/sidebar_rail.rs',
+  'packages/gx-core/src/sidebar_rail_off.rs',
   'packages/gx-protocol/src/freefall.rs',
   'packages/gx-protocol/src/remote_screen_words.rs',
   'packages/gx-protocol/src/snooze.rs',

@@ -37,6 +37,8 @@ pub(crate) struct RowDragPreview {
     pub(crate) appearance: SidebarAppearance,
     pub(crate) width: Pixels,
     pub(crate) pointer_x: Pixels,
+    /// How many selected rows go, when several do.
+    pub(crate) count: usize,
 }
 
 /// CDXC:Sidebar 2026-10-08 DECISION:
@@ -170,7 +172,19 @@ impl RowDragPreview {
                         .min_w_0()
                         .truncate()
                         .child(crate::app::screenshot_mode::masked_string(title)),
-                ),
+                )
+                .when(self.count > 1, |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .px(px(6.0 * scale))
+                            .rounded(px(DRAG_GHOST_RADIUS * scale))
+                            .bg(gpui::rgb(LANDS_COLOR))
+                            .text_color(gpui::rgb(0x0b1220))
+                            .text_size(px(super::appearance::SIDEBAR_NOTE_TEXT_SIZE * scale))
+                            .child(format!("{} chats", self.count)),
+                    )
+                }),
             )
             .into_any_element()
     }

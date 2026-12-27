@@ -385,8 +385,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("showNotificationOnTerminalBell", J::Bool(false)),
     ("createSessionOnSidebarDoubleClick", J::Bool(false)),
     ("sidebarSessionCycleSkipsSleeping", J::Bool(false)),
-    // CDXC:Sessions 2026-09-10 DECISION:
-    // User: enable parking by default, but keep sleep on park disabled by default.
+    // CDXC:Sessions 2026-12-27 DECISION:
+    // User: "please make park enabled by defualt in ghostex settings i had disabled it before but i think it's useful actually so let's bring it back". Parking is on unless someone turned it off themselves. A parked session also sleeps by default since the settings review of 2026-11-22; both supersede the 2026-09-10 wording.
     ("enableSessionParking", J::Bool(true)),
     ("sleepSessionWhenParking", J::Bool(true)),
     // CDXC:Sessions 2026-12-03 DECISION in server/src/server/session_auto_park.rs: tidy idle chats.
@@ -593,6 +593,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:DesignSystem 2026-12-05 DECISION in the desktop's native_modal_kit/app_scrollbar.rs: starts on System.
     ("scrollbars", J::Str("system")),
     ("closeSidePanelWithLastTab", J::Bool(true)),
+    // CDXC:Browser 2026-12-27 DECISION in the desktop's app/open_outside.rs: off by default.
+    ("keepPageOpenWhenOpenedOutside", J::Bool(false)),
     ("sidebarTooltipDelayMs", J::Num(600.0)),
     // CDXC:Sidebar 2026-06-05-04:40:
     // First-run reset target is 275px, but users can change this Settings
@@ -605,13 +607,14 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarView", J::Str("project")),
     // CDXC:Sidebar 2026-12-24 DECISION in apps/desktop sidebar_rail/closed.rs: hidden by default.
     ("sidebarWhenClosed", J::Str("hidden")),
-    // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25; Usage, at the rail's foot over the Account usage switch since 2026-12-03); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
+    // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25; Docs and Usage, last among the upper icons since 2026-12-27); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
     (
         "sidebarRailPins",
         J::Arr(&[
             J::Str("search"),
             J::Str("mainHub"),
             J::Str("agentsHub"),
+            J::Str("heyGhostex"),
             J::Str("allAutomations"),
             J::Str("hermes"),
             J::Str("autopilot"),
@@ -634,6 +637,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("settings"),
         ]),
     ),
+    // CDXC:Sidebar 2026-12-27 SEE-ALSO: gx-core sidebar_rail_off.rs: what the x in the rail's ⋯ menu turned off, by key. Per computer, like the pins.
+    ("sidebarRailOff", J::Obj(&[])),
     // One-time desktop first-launch modal announcing Native mode (`""` | `"pending"` | `"done"`).
     ("nativeModeIntro", J::Str("")),
     ("unifiedWorkingSection", J::Bool(true)),
@@ -706,15 +711,16 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-11-02 DECISION: User: "in settings i think we have setting for verbose, make that about defaulting to detailed view but make sure it's in advanced". Off, new chats open Normal (supersedes 2026-09-27's Simple mode by default, which this inherits as the off state); a saved `sessionChatVerboseMode` true or `sessionChatSimpleMode` false reads as on (`migrate_chat_view_default`).
     ("sessionChatDetailedView", J::Bool(false)),
     ("sessionChatFileEditPreviews", J::Bool(false)),
-    // CDXC:Experience 2026-11-15 SEE-ALSO: the chat box switches and Chill's Quiet View that Settings > Experience sets (packages/settings-catalog/src/experience.rs, where the user's decisions are). On by default except the calm Quiet View, so nothing moves on update (Q3287).
+    // CDXC:Experience 2026-12-27 SEE-ALSO: agents_in_terminal.rs. Empty reads as Daily until the setup, the update step or the user answers.
+    ("agentsInTerminal", J::Str("")),
     // CDXC:SessionChat 2026-12-23 DECISION: User, on whether the two-row chat box with the mode in the model list should be a setting: "No, change it for everyone". `chatComposerModePicker` (Mode in the chat box) is retired; a saved value is ignored.
     ("chatComposerTerminalButton", J::Bool(true)),
     ("chatComposerContextRing", J::Bool(true)),
     ("chatComposerMaximize", J::Bool(true)),
     ("chatQuietViewCalm", J::Bool(false)),
     ("chatVariedWorkingWords", J::Bool(false)),
-    // CDXC:Settings 2026-11-27: the Experience level last picked for the whole app; Advanced shows
-    // the Power User Flags (power_user_flags.rs). Empty until a level is picked.
+    // CDXC:Experience 2026-12-27 WHY: Chill, Regular and Advanced are gone and nothing here reads
+    // this; it stays saved so a person who goes back to an older version finds their level.
     ("experienceLevel", J::Str("")),
     // CDXC:SessionChat 2026-10-16 DECISION: User, on a tester's request to draw the agent's thinking grey and its output white as terminals do: "Sure please do it as a toggle (disabled by default) so we can check how it looks." Off keeps the unified look; on, thinking takes the theme's muted text colour and replies its full foreground, in the desktop, web and phone chats.
     ("sessionChatMutedThinking", J::Bool(true)),
@@ -735,6 +741,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("backgroundCompactionEnabled", J::Bool(true)),
     // CDXC:Onboarding 2026-11-11 SEE-ALSO: the tips card under a new chat's headline (packages/gx-chat-core/src/extras/new_chat_tips.rs, where the user's decision is); on by default, off from the card's Hide tips.
     ("newChatTips", J::Bool(true)),
+    // CDXC:Onboarding 2026-12-27 SEE-ALSO: whether the new chat tip is open or folded to one line, remembered from its last click; no Settings row (apps/desktop/src/app/native_chat/new_chat_tips.rs, where the user's decision is).
+    ("newChatTipsOpen", J::Bool(false)),
     ("sessionDetailsClaudeTaskTools", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-14 SEE-ALSO: Claude Code's own idle compaction and prompt cache length, set per launch (server/src/agents/claude_idle_compaction.rs, where the user's decision is). Claude's defaults: on, 200K, its automatic cache length.
     ("claudeIdleCompaction", J::Bool(true)),
@@ -1015,6 +1023,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("terminalShadersEnabled", J::Bool(false)),
     // Ghostex Flow and its two rail buttons (macOS).
     ("islandsEnabled", J::Bool(false)),
+    // Flow's Back and Forward buttons (pages/flow.rs).
+    (crate::pages::FLOW_BACK_FORWARD, J::Bool(false)),
     ("gxAirEnabled", J::Bool(false)),
     ("gxAirShowBig", J::Str("ghost")),
     ("gxAirOpenPages", J::Str("popup")),
@@ -1337,6 +1347,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("remoteScreenLockOnEnd", J::Bool(false)),
     ("remoteScreenNotificationTarget", J::Str("windowOnly")),
     ("remoteScreenAgentAccess", J::Bool(false)),
+    // CDXC:RemoteScreen 2026-12-27: only the person's own choices are kept, by "macos>linux" (apps/desktop/src/app/window/remote_screen/key_map.rs has the standard ones).
+    ("remoteScreenKeys", J::Obj(&[])),
+    ("remoteScreenShareClipboard", J::Bool(true)),
     ("remoteScreenReverseMouseScroll", J::Bool(false)),
     ("remoteScreenReverseTrackpadScroll", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),

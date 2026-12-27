@@ -528,7 +528,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsPages", J::Arr(&[J::Str("grokWeb")])),
     ]),
     // CDXC:GrokBot 2026-11-19 DECISION:
-    // User (Q4206 = A, the checklist), with: "don't put this under integrations put this as a new page in settings below integrations make it an enabled by default extension but allow people to disable this extension with a button at the top of the settings page". A whole-feature entry, on by default (`grokBotHidden`, default false; agents may switch it like any setting, Q2140). It owns no `settingsPages`: its Settings page (Settings > Grok Bot, right below Integrations) stays in the rail while it is off and shows only the switch, so the page is where it is turned back on. Off, gxserver refuses connect, test and notes, stops sending, and agents' launch notes and coordinators' guides leave out the Grok Bot line (server/src/grokbot/feature.rs); the saved connection is kept. Titled "Grok Bot Integration" (2026-11-19 rename) beside "Grok Bot Embed", the grok.com view above.
+    // User (Q4206 = A, the checklist), with: "don't put this under integrations put this as a new page in settings below integrations make it an enabled by default extension but allow people to disable this extension with a button at the top of the settings page". A whole-feature entry, on by default (`grokBotHidden`, default false; agents may switch it like any setting, Q2140). It owns no `settingsPages`: its Settings page (Settings > Grok Bot, right below Integrations) stays in the rail while it is off and shows only the switch, so the page is where it is turned back on. Since 2026-12-27 the rail lists it only once Grok Bot is connected or the page has a changed setting (CDXC:Settings in the desktop's settings_modal/page_listing.rs); until then search and Settings > Extensions > More settings open it. Off, gxserver refuses connect, test and notes, stops sending, and agents' launch notes and coordinators' guides leave out the Grok Bot line (server/src/grokbot/feature.rs); the saved connection is kept. Titled "Grok Bot Integration" (2026-11-19 rename) beside "Grok Bot Embed", the grok.com view above.
     // SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/grok_bot.rs (the page), server/src/grokbot/ (the connection).
     J::Obj(&[
         ("description", J::Str("Control your agents from a \"Ghostex\" bot in xAI's Grok Bot app on your phone, and get their notes there. Settings > Grok Bot walks you through the setup.")),
@@ -581,14 +581,15 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("id", J::Str("extensionsButton")),
         ("placement", J::Str("titlebar-button")),
         ("settingsKey", J::Str("extensionsTitlebarButtonHidden")),
-        ("title", J::Str("Extensions")),
+        ("title", J::Str("Installed extensions")),
     ]),
     // CDXC:Extensions 2026-11-09 DECISION:
     // User, on the Extensions tabs page (Q2043): "remove the 'Experimental features' toggle itself
     // and move toggling each of those individually here instead". Enable Experimental Features
     // (`showBetaFeatures`) is gone; everything it turned on is its own switch in the Experimental
     // tab, off by default. All Automations (projectless automations, a coming-soon overlay while
-    // off) and Terminal shaders (macOS) are new entries; Read aloud, Connectors and OS
+    // off) and Terminal shaders (macOS; a row of Settings > Terminal since 2026-12-27,
+    // general/terminal.rs) were new entries; Read aloud, Connectors and OS
     // Integration lost their gate. Someone who had the old switch on keeps what it showed:
     // `migrate_experimental_features_switch` in lib.rs.
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake (Q829) left Experimental so every Mac user
@@ -645,17 +646,6 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("appWide", J::Bool(true)),
         ("title", J::Str("Low memory and disk warnings")),
     ]),
-    J::Obj(&[
-        ("description", J::Str("Apply the shaders from Ghostex's terminal config in order. Metal only; tested on Apple Silicon, not yet on Intel Macs. Turn off to restore ordinary rendering in the same sessions.")),
-        ("category", J::Str("experimental")),
-        ("id", J::Str("terminalShaders")),
-        ("placement", J::Str("feature")),
-        ("settingsKey", J::Str("terminalShadersEnabled")),
-        ("settingsKeyEnables", J::Bool(true)),
-        ("appWide", J::Bool(true)),
-        ("title", J::Str("Terminal shaders")),
-        ("platforms", J::Arr(&[J::Str("macos")])),
-    ]),
     // CDXC:Islands 2026-12-23 DECISION: User: "i want you to go ahead and build the gpui islands into a button on the sidebar of ghostex but keep the current ui we have as another button in the sidebar so they live side by side for a bit while i work on the new beta infinite ui that you showed me". So this switch only adds two buttons at the top of the rail, today's window and Islands, and today's window stays as it is. macOS only for now.
     J::Obj(&[
         ("description", J::Str("A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version.")),
@@ -663,7 +653,9 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("id", J::Str("islands")),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("islandsEnabled")),
-        ("settingKeys", J::Arr(&[J::Str("flowSwipeKeys"), J::Str("flowSidewaysWheelKeys")])),
+        ("settingKeys", J::Arr(&[J::Str("flowSwipeKeys"), J::Str("flowSidewaysWheelKeys"), J::Str(crate::pages::FLOW_BACK_FORWARD)])),
+        // A page of its own has its switch too (pages/flow.rs).
+        ("switchPage", J::Str(crate::pages::FLOW_PAGE)),
         ("settingsKeyEnables", J::Bool(true)),
         ("appWide", J::Bool(true)),
         ("title", J::Str("Ghostex Flow")),

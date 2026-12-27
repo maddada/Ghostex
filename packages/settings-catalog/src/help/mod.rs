@@ -31,11 +31,11 @@ use crate::data::{
     SESSION_CHAT_ZOOM_PERCENT_STEP, SIDEBAR_COLLAPSE_ANIMATION_DURATION_STEP_MS,
     SIDEBAR_TOOLTIP_DELAY_STEP_MS, TERMINAL_VIEW_WIDTH_PERCENT_STEP,
 };
-use crate::json::{Json, ToJson, J};
-use crate::layout::{general_group, general_navigation, GENERAL_GROUPS};
+use crate::json::{J, Json, ToJson};
+use crate::layout::{GENERAL_GROUPS, general_group, general_navigation};
 use crate::rows::{SettingOption, SettingRow};
-use crate::{default_value, defaults, extra_pages, general_sections, hotkey_definitions, Platform};
-use supplemental::{interface_tab, Tab, ABOUT, SUPPLEMENTAL_ROWS, THEME};
+use crate::{Platform, default_value, defaults, extra_pages, general_sections, hotkey_definitions};
+use supplemental::{ABOUT, SUPPLEMENTAL_ROWS, THEME, Tab, interface_tab};
 
 /// The Help's hand-written subtitle for setting `key`, if it has one.
 pub(crate) fn supplemental_subtitle(key: &str) -> Option<&'static str> {
@@ -238,6 +238,15 @@ fn agent_denied_key(key: &str) -> bool {
 /// Tabs whose rows are account or pairing state, never plain preferences.
 const AGENT_DENIED_TABS: &[&str] = &["accounts", "remote"];
 
+/// Pure display and input preferences on a denied tab that carry no account, pairing, or access
+/// risk, so agents may adjust them when the user asks.
+const AGENT_ALLOWED_ON_DENIED_TABS: &[&str] = &[
+    "remoteScreenQuality",
+    "remoteScreenNotificationTarget",
+    "remoteScreenReverseMouseScroll",
+    "remoteScreenReverseTrackpadScroll",
+];
+
 /// Hide emails and Turn on Broadcast mode automatically: the Broadcast Mode page's switches only the
 /// user changes.
 ///
@@ -372,8 +381,10 @@ fn catalog_entry(row: &SettingRow, location: &Location) -> CatalogEntry {
         value_type,
         ValueType::Boolean | ValueType::Number | ValueType::String | ValueType::Enum
     );
-    let agent_writable =
-        primitive && !AGENT_DENIED_TABS.contains(&location.tab.0) && !agent_denied_key(row.key);
+    let agent_writable = primitive
+        && (!AGENT_DENIED_TABS.contains(&location.tab.0)
+            || AGENT_ALLOWED_ON_DENIED_TABS.contains(&row.key))
+        && !agent_denied_key(row.key);
     CatalogEntry {
         key: row.key.to_string(),
         title: row.title.clone(),
@@ -402,6 +413,7 @@ fn catalog_entry(row: &SettingRow, location: &Location) -> CatalogEntry {
         platform_defaults: platform_defaults(row.key),
         availability: availability_note(row.key).or_else(|| {
             crate::built_in_extensions::feature_owning_page(location.tab.0)
+                .or_else(|| crate::built_in_extensions::feature_switched_on_page(location.tab.0))
                 .and_then(crate::built_in_extensions::availability_note)
         }),
         runtime_options: row.runtime_options,

@@ -545,6 +545,33 @@ pub(super) fn retire(state: &AppState, given: &[String]) -> Value {
         // from `waiting` to `withdrawn` on the first pass instead of leaving stale `waiting` rows.
         note_retired(dir, &id);
         remember_retired(&id);
+        // The page that replaces this one (`carry_to_replacement`), unless the reader asked for
+        // changes: that new version is one they wait for.
+        let newest = record
+            .pointer("/replacedBy/id")
+            .and_then(Value::as_str)
+            .filter(|_| record.get("changeRequest").is_none_or(Value::is_null));
+        if let Some(newest) = newest {
+            // Not only `noted_chats`: a coordinator puts off its thread's page, which is the
+            // thread's own.
+            for (project_id, session_id) in
+                crate::session_chat_open_questions::sessions_putting_off(&db, &id)
+            {
+                if let Err(error) = crate::session_chat_open_questions::carry_later(
+                    state,
+                    &db,
+                    &project_id,
+                    &session_id,
+                    &id,
+                    newest,
+                ) {
+                    log_failure(state, Some(&id), &error);
+                }
+                if !noted_chats.contains(&(project_id.clone(), session_id.clone())) {
+                    emit_frame(state, &project_id, &session_id);
+                }
+            }
+        }
         let mut taken_back = 0;
         for (project_id, session_id) in &noted_chats {
             crate::coordinators::forget_unlinked_coordinator_pages(
@@ -752,6 +779,13 @@ const RETIRED_KEY: &str = "sessionChatPagesRetired";
 const RETIRED_LIMIT: usize = 500;
 
 /// The pages this session's agent retired, for the chat's frames (`retiredPageIds`).
+/// The same from a chat's settings.
+pub(crate) fn retired_page_ids(runtime: &Value) -> Vec<String> {
+    crate::domain::repository::kept_session::json_setting(runtime, RETIRED_KEY)
+        .and_then(|ids| serde_json::from_value(ids).ok())
+        .unwrap_or_default()
+}
+
 pub(crate) fn read_retired_page_ids(
     db: &rusqlite::Connection,
     project_id: &str,

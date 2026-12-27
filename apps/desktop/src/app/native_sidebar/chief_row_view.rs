@@ -38,6 +38,8 @@ const CHEVRON_ICON: &str = "titlebar/chevron-right.svg";
 /// (project_header.rs `PROJECT_HEADER_CHEVRON_GUTTER`, `PROJECT_HEADER_CHEVRON_INSET`).
 const GUTTER: f32 = 18.0;
 const INSET: f32 = GUTTER - 3.0;
+/// Where the chevron starts in the row (project_header.rs `PROJECT_HEADER_CHEVRON_LEFT`).
+const CHEVRON_LEFT: f32 = 5.0;
 
 /// The sidebar colours the row is drawn in (appearance.rs).
 #[derive(Clone, Copy)]
@@ -91,9 +93,12 @@ pub(crate) fn chief_block(scale: f32, left: f32, right: f32) -> Div {
 }
 
 /// The selected computer's Chief, drawn as a project header: the fold chevron in the gutter
-/// (dimmed with no other computers' Chiefs), the flower in the project-icon column, "Chief", "Start here"
+/// (dimmed with no other computers' Chiefs), the flower in the project-icon column, "Chief", "Ask anything"
 /// before its first open, its status dot. `outline` is drawn over
 /// it while its chat is open (the sidebar's selected outline).
+///
+/// CDXC:Chief 2026-12-27 DECISION:
+/// User: "Ghostex AI in sidebar make it say "Ask anything" instead of start here". The quiet words at the right of the row before its first open, here, in chief.rs and on the phone (ChiefRow.tsx).
 pub(crate) fn chief_header_row(
     label: &str,
     scale: f32,
@@ -148,7 +153,7 @@ pub(crate) fn chief_header_row(
         .child(
             div()
                 .absolute()
-                .left_0()
+                .left(px(CHEVRON_LEFT * scale))
                 .top(px(7.0 * scale))
                 .child(chevron),
         )
@@ -169,7 +174,7 @@ pub(crate) fn chief_header_row(
                     .flex_shrink_0()
                     .text_size(px(12.0 * scale))
                     .text_color(colors.muted)
-                    .child(ghostex_i18n::tr("Start here")),
+                    .child(ghostex_i18n::tr("Ask anything")),
             )
         })
         .children(status)

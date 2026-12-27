@@ -15,6 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use ghostex_gx_core::menu_letters::MenuLetter;
+use ghostex_settings_catalog::header_pins;
 use gpui::AnyElement;
 use gpui::Bounds;
 use gpui::InteractiveElement as _;
@@ -50,34 +51,9 @@ pub(crate) use crate::app::helpers::{
     header_more_customize_row, header_more_row,
 };
 
-/// The shared setting: an object of control key → pinned. A control it does not name takes its
-/// default (`HeaderSlot::pinned_by_default`).
-pub(crate) const WORKAREA_HEADER_PINS_SETTINGS_KEY: &str = "workareaHeaderPins";
-
-/// The retired switch of the Session details panel extension (CDXC:SessionDetails 2026-11-27 in
-/// packages/settings-catalog/src/data/official_extensions.rs).
-const RETIRED_SESSION_DETAILS_HIDDEN_KEY: &str = "sessionDetailsPanelHidden";
-
 /// Whether `slot` is pinned in `settings` (the shared settings object).
-///
-/// CDXC:SessionDetails 2026-11-27 DECISION:
-/// User: "we can't disable session details panel and it's no longer shown in extensions, but it can be removed from the top if someone wants". Someone who had turned the Session details panel extension off (`sessionDetailsPanelHidden` true) and never pinned or unpinned the button starts with it unpinned: off the header, still in its ⋯ menu.
 pub(crate) fn header_slot_pinned_in(settings: &Map<String, Value>, slot: HeaderSlot) -> bool {
-    if !slot.can_pin() {
-        return false;
-    }
-    settings
-        .get(WORKAREA_HEADER_PINS_SETTINGS_KEY)
-        .and_then(|pins| pins.get(slot.key()))
-        .and_then(Value::as_bool)
-        .unwrap_or_else(|| {
-            if slot == HeaderSlot::SessionDetails
-                && settings.get(RETIRED_SESSION_DETAILS_HIDDEN_KEY) == Some(&Value::Bool(true))
-            {
-                return false;
-            }
-            slot.pinned_by_default()
-        })
+    header_pins::header_pinned(settings, slot.key())
 }
 
 /// `settings` with `slot` pinned or not.
@@ -86,15 +62,8 @@ pub(crate) fn with_header_slot_pinned(
     slot: HeaderSlot,
     pinned: bool,
 ) -> Map<String, Value> {
-    let pins = settings
-        .entry(WORKAREA_HEADER_PINS_SETTINGS_KEY.to_string())
-        .or_insert_with(|| Value::Object(Map::new()));
-    if !pins.is_object() {
-        *pins = Value::Object(Map::new());
-    }
-    if let Some(pins) = pins.as_object_mut() {
-        pins.insert(slot.key().to_string(), Value::Bool(pinned));
-    }
+    let pins = header_pins::with_header_pin(&settings, slot.key(), pinned);
+    settings.insert(header_pins::HEADER_PINS_KEY.to_string(), pins);
     settings
 }
 
@@ -150,6 +119,15 @@ fn header_more_letters(sections: &[Vec<HeaderMoreRow>]) -> Vec<Option<MenuLetter
         .map(|row| row.slot.label())
         .collect();
     crate::app::titlebar::menu_picks::label_letters(&labels)
+}
+
+/// What the pin row of a control's right-click menu says.
+pub(crate) fn header_pin_label(pinned: bool, in_use: bool) -> &'static str {
+    match (pinned, in_use) {
+        (true, true) => "Unpin (stays while in use)",
+        (true, false) => "Unpin from header",
+        (false, _) => "Pin to header",
+    }
 }
 
 /// The slot whose button opens `kind`'s menu.
@@ -295,6 +273,8 @@ impl GhostexGpuiApp {
                 state.available = shown(HeaderControl::PanelToggles);
                 state.status = self.view_panel_open().then(|| "Shown".into());
             }
+            // Its panes know that they have it (islands/bar_buttons.rs).
+            HeaderSlot::NewPane => {}
         }
         state
     }
@@ -423,18 +403,25 @@ impl GhostexGpuiApp {
             .check_side(Side::Right);
         let sections = self.header_pins.more_rows.borrow().clone();
         let mut letters = header_more_letters(&sections).into_iter();
+        // The row under the pointer or the keyboard, by its place among all entries.
+        let selected = Rc::new(Cell::new(None));
+        menu = menu.track_selection(selected.clone());
+        let mut entry = 0;
         for (index, rows) in sections.into_iter().enumerate() {
             if index > 0 {
                 menu = menu.separator();
+                entry += 1;
             }
             for row in rows {
                 let action = RunWorkareaHeaderSlot {
                     slot: row.slot.key().to_string(),
                 };
                 let letter = letters.next().flatten();
+                let (place, selected) = (entry, selected.clone());
                 menu = menu.menu_element(Box::new(action), move |_, _| {
-                    header_more_row(row.clone(), letter)
+                    header_more_row(row.clone(), letter, selected.get() == Some(place))
                 });
+                entry += 1;
             }
         }
         menu.separator()
@@ -569,6 +556,8 @@ impl GhostexGpuiApp {
                 self.header_pins.voice_unpin_row.set(false);
                 self.toggle_voice_agent_menu(cx);
             }
+            // The pane it is in opens its menu (islands/bar_buttons.rs).
+            HeaderSlot::NewPane => {}
             HeaderSlot::BottomPanel => self.handle_command_pane_control_action(
                 CommandPaneControlAction::ToggleExpanded,
                 None,
@@ -589,13 +578,8 @@ impl GhostexGpuiApp {
     ) -> (&'static str, PinWorkareaHeaderSlot) {
         let pinned = self.header_slot_pinned(slot);
         let in_use = self.header_slot_state(slot, cx).in_use;
-        let label = match (pinned, in_use) {
-            (true, true) => "Unpin (stays while in use)",
-            (true, false) => "Unpin from header",
-            (false, _) => "Pin to header",
-        };
         (
-            label,
+            header_pin_label(pinned, in_use),
             PinWorkareaHeaderSlot {
                 slot: slot.key().to_string(),
                 pinned: !pinned,
@@ -695,7 +679,7 @@ mod tests {
     #[test]
     fn a_broken_pins_value_is_replaced_not_trusted() {
         let mut settings = Map::new();
-        settings.insert(WORKAREA_HEADER_PINS_SETTINGS_KEY.into(), Value::Bool(true));
+        settings.insert(header_pins::HEADER_PINS_KEY.into(), Value::Bool(true));
         assert!(!header_slot_pinned_in(&settings, HeaderSlot::Popout));
         let settings = with_header_slot_pinned(settings, HeaderSlot::Popout, true);
         assert!(header_slot_pinned_in(&settings, HeaderSlot::Popout));

@@ -1,9 +1,9 @@
-//! The keys held to get around by swiping or with a mouse wheel: three settings of the Hotkeys page
-//! (its Swipe and scroll group). Each holds the modifier keys that must be down, as the hotkeys
+//! The keys held to get around by swiping or with a mouse wheel: the Hotkeys page's Swipe and scroll
+//! group (Spaces) and the Flow page's Moving around group. Each holds the modifier keys that must be down, as the hotkeys
 //! store them (`alt+shift`), or `off`. The desktop, the GPUI web build, Settings, `ghostex settings`
 //! and the Help files all read them here.
 //!
-//! CDXC:Hotkeys 2026-12-24 SEE-ALSO: what the keys do is apps/desktop/src/app/swipe_keys.rs (with the user's words); the group in Settings is apps/desktop/src/app/window/settings_modal/tabs/hotkeys/swipe.rs.
+//! CDXC:Hotkeys 2026-12-24 SEE-ALSO: what the keys do is apps/desktop/src/app/swipe_keys.rs (with the user's words); the rows in Settings are apps/desktop/src/app/window/settings_modal/tabs/hotkeys/swipe.rs.
 
 use crate::json::J;
 use crate::rows::{option, row, section, Section, SettingOption};
@@ -16,12 +16,15 @@ pub const FLOW_SIDEWAYS_KEY: &str = "flowSidewaysWheelKeys";
 /// Going to the next or previous Space.
 pub const SPACES_KEY: &str = "spaceSwipeKeys";
 
-/// Every setting of the group, in the order it lists them.
+/// Every one of these settings. No two may hold the same keys, on whichever page they are.
 pub const SETTING_KEYS: [&str; 3] = [FLOW_KEY, FLOW_SIDEWAYS_KEY, SPACES_KEY];
 
 /// The Hotkeys page's section with these rows.
 pub const SECTION_ID: &str = "swipeScroll";
 pub const SECTION_TITLE: &str = "Swipe and scroll";
+/// The Flow page's section with its two rows (pages/flow.rs).
+pub const FLOW_SECTION_ID: &str = "flowMoving";
+pub const FLOW_SECTION_TITLE: &str = "Moving around";
 
 /// The value of a row that is switched off.
 pub const OFF: &str = "off";
@@ -147,8 +150,22 @@ pub fn keys_label(value: &str, platform: Platform) -> String {
     hotkey_words(value, platform)
 }
 
-/// The group with its rows, each with its options, in the order of [`SETTING_KEYS`].
+/// The Hotkeys page's group.
 pub fn group(platform: Platform) -> Section {
+    let spaces = row(
+        SPACES_KEY,
+        "Go between Spaces",
+        "Hold these keys and swipe sideways with two fingers, or turn the mouse wheel, to go to the next or previous Space from anywhere in the window. In Classic this does nothing over a web page.",
+    );
+    section(
+        SECTION_ID,
+        SECTION_TITLE,
+        vec![spaces.option_list(options(platform))],
+    )
+}
+
+/// The Flow page's group.
+pub fn flow_group(platform: Platform) -> Section {
     let options = options(platform);
     let rows = [
         (
@@ -161,23 +178,19 @@ pub fn group(platform: Platform) -> Section {
             "Move sideways with a mouse wheel",
             "Hold these keys and turn the mouse wheel to move along what is open in a project in Flow.",
         ),
-        (
-            SPACES_KEY,
-            "Go between Spaces",
-            "Hold these keys and swipe sideways with two fingers, or turn the mouse wheel, to go to the next or previous Space from anywhere in the window. In Classic this does nothing over a web page.",
-        ),
     ];
     let rows = rows.map(|(key, title, subtitle)| {
         row(key, title, subtitle).option_list(options.iter().cloned())
     });
-    section(SECTION_ID, SECTION_TITLE, rows.into())
+    section(FLOW_SECTION_ID, FLOW_SECTION_TITLE, rows.into())
 }
 
 /// The title of a row, for a sentence about it.
 pub fn title(key: &str) -> String {
-    group(Platform::current())
-        .settings
+    let platform = Platform::current();
+    [group(platform), flow_group(platform)]
         .into_iter()
+        .flat_map(|group| group.settings)
         .find(|row| row.key == key)
         .map(|row| row.title)
         .unwrap_or_default()

@@ -177,6 +177,12 @@ pub(crate) fn enrich_notice(
     notice.title = title;
     notice.detail = Some(detail);
     if let Some(button) = button {
+        // One Try again on the card: this one signs in and then starts the agent again itself.
+        if button == "Try again" {
+            notice.actions.retain(|action| {
+                action.id != crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RETRY_START
+            });
+        }
         notice.actions.insert(
             0,
             SessionChatTerminalNoticeAction {
@@ -217,7 +223,7 @@ fn plan(state: &AppState, project_id: &str, session_id: &str) -> Result<Plan, Do
     let provider = crate::accounts::launch::provider(&project, &session)
         .ok_or_else(|| invalid("This agent has no Ghostex account to sign in to."))?;
     let account = session_account(&db, provider, &session).ok_or_else(|| {
-        invalid("This session uses its own login, not a saved account. Open the terminal and sign in there.")
+        invalid("This chat uses the agent's own login, not a saved account. Sign in to the agent on that computer, then try again.")
     })?;
     Ok(Plan { provider, account })
 }

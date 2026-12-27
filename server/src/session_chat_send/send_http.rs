@@ -447,7 +447,7 @@ async fn send_message_attempt(
                     DomainStateError {
                         code: "invalidParams",
                         message: format!(
-                            "Native sessions do not accept raw terminal key \"{key}\"; switch to Terminal first."
+                            "This chat has no terminal to press \"{key}\" in. Use the buttons in the chat instead."
                         ),
                     },
                 ),

@@ -178,6 +178,8 @@ ureq = { version = "3.3.0", default-features = false, features = ["platform-veri
 url = "2"
 # CDXC:SessionChat 2026-09-22 WHY: the Rust chat host mints the draft ids and the chat client id the brain must not generate itself (the core reads no random source), in the same v4 shape `crypto.randomUUID()` produces. Already in the graph through the desktop crate's other dependencies.
 uuid = { version = "1", features = ["v4"] }
+# Puts formatted text on this computer's clipboard, which GPUI's has no way for (app/window/remote_screen/local_clipboard/mod.rs).
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 # CDXC:WebGpui 2026-09-22 WHY: `std::time::Instant::now()` panics on wasm32, and apps/gpui-web compiles the drawing files of this crate for the browser. `web_time::Instant` IS `std::time::Instant` on every native target (a re-export, already in the graph through gpui), so files shared with the web build name it instead.
 web-time = "1"
 instant = "0.1"
@@ -216,7 +218,7 @@ objc2-io-surface = { version = "=0.3.2", default-features = false, features = ["
 # Windowless browser frames stay on the GPU: CEF's dmabufs are imported into GPUI's own wgpu
 # device (cef/shell/offscreen/gpu_frames/linux.rs). Already in the graph through gpui_platform.
 gpui_wgpu = { path = "../../.dependencies/zed/crates/gpui_wgpu" }
-x11rb = { version = "0.14", features = ["xinput", "shape", "randr", "screensaver"] }
+x11rb = { version = "0.14", features = ["allow-unsafe-code", "xinput", "shape", "randr", "screensaver", "xfixes"] }
 # The compositor's idle notice (app/gx_store/computer_presence.rs); both already in the graph through gpui_platform.
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
@@ -279,9 +281,12 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     # PrintWindow: the app behind a dialog, for its background (app/ghostex_capture/own_window.rs).
     "Win32_Storage_Xps",
+    # What was copied, for the clipboard shared with a viewed computer (app/window/remote_screen/local_clipboard/windows.rs).
+    "Win32_System_DataExchange",
     # ConnectNamedPipe takes an OVERLAPPED: a running Ghostex's session link pipe (windows_single_instance.rs).
     "Win32_System_IO",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     # The attach control pipe of a Windows terminal viewer (terminal_model/zmx_control.rs).
     "Win32_System_Pipes",
     "Win32_System_Registry",

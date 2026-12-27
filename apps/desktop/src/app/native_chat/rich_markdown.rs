@@ -1164,9 +1164,7 @@ fn table_actions(
                 .on_click(
                     cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        if chat.chat_menu_toggled_shut(TABLE_MENU_TRIGGER, cx) {
-                            return;
-                        }
+                        chat.menu_toggle.arm(TABLE_MENU_TRIGGER);
                         chat.table_menu = Some(key.clone());
                         let rows = table_menu_rows(&menu_source, menu_real.as_deref());
                         let at = event.position();
@@ -1235,6 +1233,12 @@ impl NativeChatView {
                 .runtime
                 .as_ref()
                 .is_some_and(|runtime| runtime.holds_unrecorded_send())
+    }
+
+    /// A message is being sent or a picture uploads: this view does it, so it has to stay.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn has_work_on_its_way(&self) -> bool {
+        self.holds_unrecorded_send() || self.has_unfinished_composer_uploads()
     }
 
     #[cfg_attr(ghostex_web, allow(dead_code))]

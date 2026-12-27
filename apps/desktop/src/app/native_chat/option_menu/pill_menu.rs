@@ -4,6 +4,7 @@
 
 use super::window::ChatOptionMenuPanel;
 use crate::app::native_chat::state::NativeChatView;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Entity, IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
@@ -31,14 +32,18 @@ impl ChatOptionMenuPanel {
                 menu.chat.clone(),
             )
         };
+        let room = self.menu.read(cx).content_room(self.depth);
         let body = chat
             .update(cx, |chat, cx| {
+                chat.approvals_fit.room.set(room);
                 chat.pill_menu_body(&id, &appearance, window, cx)
             })
             .ok()
             .flatten();
         div()
-            .flex_shrink_0()
+            // With less room than its rows want, a menu whose list scrolls gets smaller and only
+            // its list scrolls; any other scrolls whole.
+            .when(!list_scrolls(&id), |body| body.flex_shrink_0())
             .h(px(height * appearance.scale))
             .min_h_0()
             .flex()
@@ -91,6 +96,13 @@ impl ChatOptionMenuPanel {
             menu.refit_panel_height(depth, outer, rows, cx);
         });
     }
+}
+
+/// Whether the menu `id` has a list that shrinks and scrolls between its header and its footer.
+fn list_scrolls(id: &str) -> bool {
+    id == crate::app::native_chat::relayed_approval::APPROVALS_MENU
+        || id == crate::app::native_chat::chat_pills::SIDE_CHATS_PILL
+        || matches!(id, "threads" | "tasks" | "subagents")
 }
 
 /// The look a pill menu's body is drawn in. A menu the chat box's pill strip opened sits on the

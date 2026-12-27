@@ -756,8 +756,10 @@ impl NativeChatView {
         let list_width = if show_list { list::LIST_WIDTH * s } else { 0.0 };
         let room = panel_width - list_width;
         let height = panel_height - (HEADER_HEIGHT + bar::BAR_HEIGHT) * s;
-        let answers =
-            self.catch_up_answers(answers::of(&value), gpui::size(px(room), px(height)), p, cx);
+        // Many answers scroll in their own room, so the text above keeps most of the card.
+        let most = px(300.0 * s).min(px(height) * low_room::ANSWERS_SHARE);
+        let around = gpui::size(px(room), px(height));
+        let answers = self.catch_up_answers(answers::of(&value), around, most, p, cx);
         let bar = self.catch_up_bar(&value, room, beside, p, cx);
         let card = div()
             .flex_1()

@@ -163,6 +163,8 @@ fn settle_with_ids(
                 crate::extras::being_built::settle(state, *request_id, answer.clone())
             {
                 effects.extend(more);
+            } else if crate::extras::row_snooze::settle(state, *request_id, answer.is_err()) {
+                // Nothing more: the row's own snooze says how it went.
             } else if let Some(more) =
                 crate::extras::inbox_pings::settle(state, *request_id, answer.clone())
             {

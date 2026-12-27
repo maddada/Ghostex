@@ -402,20 +402,24 @@ impl<'a> SidebarMenus<'a> {
         session::session_hover_actions(&self.session_input(&menu_group, &session.row, &[], None))
     }
 
+    /// The menu of the whole multi-selection when `sidebar_session_id` is one of its rows, `None`
+    /// for any other row and below two selected rows. Only the list the user selects in (the
+    /// Project sidebar's) holds a selection, so a host asks that list first: every other list
+    /// answers with the one row's own menu.
+    pub fn selection_menu(&self, sidebar_session_id: &str) -> Option<Vec<MenuItem>> {
+        let selected = &self.inputs.ui.selected_session_ids;
+        if !selected.iter().any(|id| id == sidebar_session_id) {
+            return None;
+        }
+        self.bulk_menu()
+    }
+
     /// The whole context menu of one row: the bulk menu when the row is part of a multi-selection,
     /// its own menu otherwise. `None` when the list no longer draws the row.
     pub fn row_menu(&self, sidebar_session_id: &str) -> Option<Vec<MenuItem>> {
         let (group, session) = self.find_row(sidebar_session_id)?;
-        if self
-            .inputs
-            .ui
-            .selected_session_ids
-            .iter()
-            .any(|selected| selected == sidebar_session_id)
-        {
-            if let Some(menu) = self.bulk_menu() {
-                return Some(menu);
-            }
+        if let Some(menu) = self.selection_menu(sidebar_session_id) {
+            return Some(menu);
         }
         let below: Vec<&SessionRow> = match &self.below {
             Some(below) => below.iter().map(|row| &**row).collect(),
@@ -511,13 +515,7 @@ impl<'a> SidebarMenus<'a> {
     pub fn unified_row_menu(&self, sidebar_session_id: &str) -> Option<Vec<MenuItem>> {
         let mut menu = self.row_menu(sidebar_session_id)?;
         let (group, _) = self.find_row(sidebar_session_id)?;
-        let bulk = self
-            .inputs
-            .ui
-            .selected_session_ids
-            .iter()
-            .any(|selected| selected == sidebar_session_id)
-            && self.bulk_menu().is_some();
+        let bulk = self.selection_menu(sidebar_session_id).is_some();
         let worktree = group
             .core
             .project_context

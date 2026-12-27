@@ -128,8 +128,9 @@ arrives as a message when the turn ends.
 
 ## Undoing
 
-The user can end links from the sidebar: Unlink from Lead on a linked
-session, Stop leading on the lead. An unlinked session keeps running as an
+The user can end one link from the sidebar: Unlink from Lead on the linked
+session. No menu ends all of a lead's links: when the user tells you to stop
+leading, run `ghostex lead stop`. An unlinked session keeps running as an
 ordinary session and simply stops reporting; nothing is closed. Unlinking a
 sub-lead keeps its own sessions linked to it.
 

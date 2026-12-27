@@ -38,6 +38,7 @@ mod notice;
 mod outside_carry;
 mod over;
 mod pick_markdown;
+mod picture_maker;
 mod prepare;
 mod publish;
 mod question_numbers;
@@ -118,8 +119,8 @@ pub(crate) use over::{
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
-    handle_publish_visual_page_http, note_pictures_of_unread_pages, publish_page,
-    publish_system_page, published_page_metadata, published_page_summary,
+    another_sessions_page_waits, handle_publish_visual_page_http, note_pictures_of_unread_pages,
+    publish_page, publish_system_page, published_page_metadata, published_page_summary,
     read_published_page_summary, rewrite_stored_page_tags, visual_block_for_published_page,
     PublishedPageSummary, PublishedPageSummaryRead, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES,
     PUBLISH_VISUAL_PAGE_ENDPOINT,
@@ -132,7 +133,7 @@ pub(crate) use questions::{
 pub use retire::RETIRE_VISUAL_PAGES_ENDPOINT;
 pub(crate) use retire::{
     handle_retire_visual_pages_http, is_page_retired, page_id_of, read_retired_page_ids,
-    retire_pages, take_back_retired_pages,
+    retire_pages, retired_page_ids, take_back_retired_pages,
 };
 pub(crate) use scroll::{handle as page_scroll, is_scroll_route};
 pub(crate) use section_numbers::{section_numbers, SectionNumber};

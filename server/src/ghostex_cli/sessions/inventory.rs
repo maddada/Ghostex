@@ -99,7 +99,11 @@ pub fn fetch_live_gxserver_session_list_with_caller(
      */
     let include_stopped = should_include_stopped_gxserver_sessions(flags);
     let need_recent_projects = parts == ListParts::Everything;
-    let projects_params = json!({ "slim": true });
+    let projects_params = if flags.truthy("chosenIconRefs") {
+        json!({ "slim": true, "chosenIconRefs": true })
+    } else {
+        json!({ "slim": true })
+    };
     let recent_params = json!({});
     // `slim`: rows without the texts this list never reads (CDXC:StateSync 2026-12-08 in
     // server/route_http/slim_payloads.rs); an older gxserver ignores it.

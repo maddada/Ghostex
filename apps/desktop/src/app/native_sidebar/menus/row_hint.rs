@@ -15,32 +15,37 @@ use gpui_component::{ElementExt as _, Placement, Root};
 use crate::GhostexGpuiApp;
 
 impl GhostexGpuiApp {
-    /// Gives `row`, the row `at` (its panel and place in it), its hint `text`.
+    /// Gives `row`, the row `at` (its panel and place in it) or a button in it, its hint `text`.
+    /// `reach` is how far right of it the hint starts: past the menu's edge, for a button.
     pub(super) fn native_sidebar_menu_row_hint(
         &self,
         row: gpui::Stateful<gpui::Div>,
         at: (usize, usize),
         text: String,
+        reach: Pixels,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let delay = self.configured_tooltip_delay();
         let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let drawn = bounds.clone();
-        row.on_prepaint(move |bounds, _, _| drawn.set(bounds))
-            .on_hover(cx.listener(move |app, hovered: &bool, window, cx| {
-                if *hovered {
-                    app.show_native_sidebar_menu_row_hint(
-                        at,
-                        bounds.get(),
-                        text.clone(),
-                        delay,
-                        window,
-                        cx,
-                    );
-                } else {
-                    app.leave_native_sidebar_menu_row_hint(at, window, cx);
-                }
-            }))
+        row.on_prepaint(move |mut bounds, _, _| {
+            bounds.size.width += reach;
+            drawn.set(bounds)
+        })
+        .on_hover(cx.listener(move |app, hovered: &bool, window, cx| {
+            if *hovered {
+                app.show_native_sidebar_menu_row_hint(
+                    at,
+                    bounds.get(),
+                    text.clone(),
+                    delay,
+                    window,
+                    cx,
+                );
+            } else {
+                app.leave_native_sidebar_menu_row_hint(at, window, cx);
+            }
+        }))
     }
 
     fn show_native_sidebar_menu_row_hint(
@@ -69,7 +74,7 @@ impl GhostexGpuiApp {
     }
 
     /// The pointer left the row. The next row's hint may be up already, which this leaves alone.
-    fn leave_native_sidebar_menu_row_hint(
+    pub(super) fn leave_native_sidebar_menu_row_hint(
         &mut self,
         at: (usize, usize),
         window: &mut Window,

@@ -13,10 +13,10 @@
 //! - Escape in a session's terminal suppresses its completion sound for
 //!   [`ESCAPE_DONE_SUPPRESSION_MS`], clears its attention locally if it has any, and reports
 //!   `escape` to the daemon.
-//! - The completion sound plays only on a LIVE delta of this computer's daemon that moves a session
-//!   the client already knew from another activity into unacknowledged attention, once per
-//!   attention event. Snapshots never play it: a session may have been in attention before the
-//!   client saw it.
+//! - The completion sound plays only on a LIVE delta of this or any connected computer's daemon
+//!   that moves a session the client already knew from another activity into unacknowledged
+//!   attention, once per attention event. Snapshots never play it: a session may have been in
+//!   attention before the client saw it.
 //!
 //! CDXC:Notifications 2026-09-25 WHY:
 //! The app runtime port (docs/2026-09-25/app-runtime-port/PLAN.md, family F2) moves attention
@@ -157,6 +157,13 @@ fn agent_name(session: &PresentationSession) -> Option<String> {
 impl AttentionTracker {
     /// Follows what an applied event changed. `live_delta` names the machine when the event was a
     /// presentation delta, the only kind that may play the completion sound.
+    ///
+    /// CDXC:Notifications 2026-12-27 DECISION:
+    /// User (GitHub #2666, Q3182): "same rules as if pc is on local machine". Alerts from any
+    /// connected computer raise the same sound, stuck and blocked effects as local sessions,
+    /// evaluated against this computer's settings (`Alert me for`, lead window, viewed-chat check,
+    /// sounds and volume); snapshots on connect or reconnect stay silent.
+    /// SEE-ALSO: apps/desktop/src/notification_feed/coordinator_ask_banners.rs.
     pub(crate) fn observe(
         &mut self,
         store: &PresentationStore,
@@ -217,8 +224,7 @@ impl AttentionTracker {
             match effective(store, key) {
                 None => self.forget(key),
                 Some(session) => {
-                    let sound = (live_delta == Some(&key.machine) && key.machine.is_local())
-                        .then_some(&mut *effects);
+                    let sound = (live_delta == Some(&key.machine)).then_some(&mut *effects);
                     self.track(key, &session, now_ms, sound);
                 }
             }
@@ -234,6 +240,8 @@ impl AttentionTracker {
         now_ms: u64,
         mut sound: Option<&mut Vec<Effect>>,
     ) {
+        // What is snoozed in the Inbox neither sounds nor shows a banner until its snooze ends.
+        let session = &*session.quieted();
         // CDXC:Coordinators 2026-11-05 DECISION: a session that becomes stuck plays the
         // not-moving sound and shows a banner, on the same live deltas the completion sound
         // plays on (server/src/coordinators/stall.rs).
@@ -538,6 +546,7 @@ fn is_finished_unseen(thread: &PresentationSession) -> bool {
     thread.activity == SessionActivity::Attention
         && !thread.has_question()
         && !thread.awaiting_approval
+        && !thread.wait_snoozed
         && thread.coordinator_thread_state.as_deref() != Some("waiting")
 }
 

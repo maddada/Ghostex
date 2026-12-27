@@ -1630,11 +1630,10 @@ pub(crate) fn route_board_answer(
                 Some(length) => length,
                 None => SnoozeFor::Hours(1),
             };
-            let until = store::snooze_end_iso(
-                length
-                    .ends_at(chrono::Utc::now().timestamp_millis())
-                    .map_err(bad)?,
-            );
+            let back = length
+                .ends_at(chrono::Utc::now().timestamp_millis())
+                .map_err(bad)?;
+            let until = store::snooze_end_iso(back);
             // A to-do closed meanwhile (answered elsewhere, taken back) has nothing to snooze and
             // is already off the list: done, quietly (CDXC:Coordinators 2026-12-08 in `status_seen`).
             if !record.set_snoozed(&tag, Some(until.clone())) {
@@ -1643,7 +1642,9 @@ pub(crate) fn route_board_answer(
                 ));
             }
             store::write(db, &project_id, &session_id, &record)?;
+            crate::session_snoozed_waits::wake_at(&project_id, &session_id, back);
             changed(state, db, repository, &project_id, &session_id, &record);
+            crate::notification_feed::broadcast_notification_feed_changed(state);
             return Ok(Some(json!({ "item": tag, "snoozedUntil": until })));
         }
         "unsnooze" => {
@@ -1654,6 +1655,7 @@ pub(crate) fn route_board_answer(
             }
             store::write(db, &project_id, &session_id, &record)?;
             changed(state, db, repository, &project_id, &session_id, &record);
+            crate::notification_feed::broadcast_notification_feed_changed(state);
             return Ok(Some(json!({ "item": tag, "snoozedUntil": Value::Null })));
         }
         "restore" => {
@@ -1858,8 +1860,6 @@ fn status_seen(
         op @ ("apart" | "together") => {
             return suggestion_apart(state, db, repository, params, op == "apart");
         }
-        // The user's Send now for everything queued.
-        "sendQueued" => return super::suggestion_queue::send_now(state, params),
         // A suggestion's Queue it and Reply (suggestion_answers.rs); its Dismiss is Seen.
         "do" | "reply" => {
             return super::suggestion_answers::answer(state, db, repository, params);
@@ -1886,11 +1886,12 @@ fn status_seen(
     };
     // Take back on a queued one that went out meanwhile: it must not look as if it had not.
     let note = (record.statuses.iter()).find(|note| note.id.eq_ignore_ascii_case(&id));
-    if restore
-        && params.get("queued") == Some(&json!(true))
-        && !note.is_some_and(StatusNote::is_queued)
-    {
-        return Err(bad("It was already sent to the agent."));
+    if restore && params.get("queued") == Some(&json!(true)) {
+        let waiting = note.filter(|note| note.is_queued());
+        let chat = (project_id.as_str(), session_id.as_str());
+        if waiting.is_none_or(|note| super::suggestion_queue::is_going(db, chat, note)) {
+            return Err(bad("It was already sent to the agent."));
+        }
     }
     let name = format!("{id} \"{}\" (status seen)", title.trim());
     let now = crate::coordinators::now_iso();
@@ -2100,7 +2101,6 @@ fn dismissed_name(record: &NeedsYouRecord, tag: &str) -> String {
 /// is in `pendingQuestionCount`, which gxserver works out, so phones from 11.2.1 on show the dot
 /// without an update.
 pub(crate) fn turn_ended(state: &AppState, project_id: &str, session_id: &str, ended_idle: bool) {
-    super::suggestion_queue::turn_ended();
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
     };

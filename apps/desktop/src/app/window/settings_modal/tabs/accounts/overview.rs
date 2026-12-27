@@ -323,7 +323,7 @@ impl AccountsTab {
                 if self.hub_wizard_step_two {
                     back = Some(("Back", Pane::HubWizard));
                 }
-                self.render_hub_setup_pane(p, cx)
+                self.render_hub_setup_pane(p, window, cx)
             }
             Pane::HubWizard => self.render_hub_wizard_pane(p, cx),
             Pane::Hub(id) => match data.hub(id) {

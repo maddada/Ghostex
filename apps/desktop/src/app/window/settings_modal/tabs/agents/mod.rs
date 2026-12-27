@@ -25,6 +25,7 @@ mod inline_input;
 pub(crate) mod logos;
 mod memory;
 pub(crate) mod model;
+mod more_settings;
 mod panel;
 mod pi_messages;
 mod remote_hooks;
@@ -103,6 +104,8 @@ pub(crate) struct AgentsTab {
     hook_status_loading: bool,
     /// Agent ids whose row is expanded (CDXC:AgentHooks 2026-08-28: every row starts collapsed).
     expanded: Vec<String>,
+    /// Agent ids whose open row shows its More settings (more_settings.rs).
+    more_open: Vec<String>,
     /// A search found a row of Claude Code's Context group, so its panel shows open
     /// (claude_context.rs `search_opens_claude`).
     search_opens_claude: bool,
@@ -234,6 +237,7 @@ impl AgentsTab {
             active: false,
             hook_status_loading: false,
             expanded: Vec::new(),
+            more_open: Vec::new(),
             search_opens_claude: false,
             search_opens_pi: false,
             search_opens_idle_compaction: Vec::new(),
@@ -300,6 +304,7 @@ impl AgentsTab {
             // The Add custom agent form stays: only its Cancel or Add agent forgets it
             // (CDXC:Settings 2026-10-16 in settings_modal/restore.rs).
             self.expanded.clear();
+            self.more_open.clear();
             self.draft_agent_ids = None;
             self.roster_hud_signature = None;
             self.pending_enabled.clear();
@@ -358,6 +363,7 @@ impl AgentsTab {
         }
         self.shown_machine = machine;
         self.expanded.clear();
+        self.more_open.clear();
         self.reset_memory();
         self.reset_skill_agents();
         self.cli_reset();
@@ -447,6 +453,10 @@ impl AgentsTab {
         };
         match state.as_str() {
             "agents-expanded" => self.expanded = vec!["codex".into(), "claude".into()],
+            "agents-more-settings" => {
+                self.expanded = vec!["claude".into()];
+                self.more_open = self.expanded.clone();
+            }
             "agents-off" | "machines-memory-codex" => self.expanded = vec!["codex".into()],
             "machines-memory" | "machines-memory-remote" => self.expanded = vec!["claude".into()],
             "agents-antigravity" | "agents-antigravity-agent-flag" => {
@@ -707,8 +717,7 @@ impl Render for AgentsTab {
         {
             blocks.push(PageBlock::section("homeFolder", section));
         }
-        // Agent configs are the page's Power User Flags, in the collapsed fold at the bottom (shown
-        // on Experience > Advanced or while one is changed), or in place while a search matches
+        // Agent configs are the page's Power User Flags, in the collapsed fold at the bottom, or in place while a search matches
         // them (CDXC:Settings 2026-11-27 in packages/settings-catalog/src/pages/agents.rs).
         let tab = SettingsTabId::Agents;
         if search.tab.is_searching {

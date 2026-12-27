@@ -694,7 +694,7 @@ Export and import:
 
 Tabs (for --tab):
   settings updates experience chat sidebar terminal notifications tools browser
-  system theme interface textFonts sizeZoom windowLayout broadcastMode
+  system theme interface textFonts sizeZoom windowLayout flow broadcastMode
   integrations browserUse computerUse grokBot voiceAgent voice dictation
   connectors collab sharing workspaces cloudBoxes extensions osIntegration
   remote sync projects agents accounts coordinators autopilot boosts secrets
