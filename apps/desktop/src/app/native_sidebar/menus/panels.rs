@@ -907,6 +907,7 @@ impl GhostexGpuiApp {
                                 && !heading
                                 && !row_has_arrow(item)
                                 && has_key
+                                && !key_waits
                                 && item["checked"] != true
                                 && (hover_pin || item.get("secondary").is_none()),
                             |row| row.child(div().flex_none().w(px(14.0 * scale))),

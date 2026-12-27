@@ -1,4 +1,6 @@
-use crate::app::helpers::menu_letters::{MENU_KEY_TEXT, hotkey_waits_for_pointer, menu_row_key};
+use crate::app::helpers::menu_letters::{
+    MENU_KEY_TEXT, hotkey_waits_for_pointer, menu_row_key, width_with_hidden_hotkeys,
+};
 use ghostex_gx_core::menu_letters::MenuRowLetters;
 use gpui::{Bounds, FocusHandle, Pixels, Point};
 use serde_json::Value;
@@ -763,6 +765,7 @@ impl SidebarMenuPanel {
         // Panel padding 6+6, border 1+1, row inset 10+10, and 2px for rounding.
         const CHROME: f32 = 36.0;
         let mut widest: f32 = 0.0;
+        let mut lit: f32 = 0.0;
         for page in self.width_pages() {
             let letters = if self.search.is_some() {
                 MenuRowLetters::default()
@@ -776,6 +779,7 @@ impl SidebarMenuPanel {
                 }
                 let hotkey = item["keyLabel"].as_str();
                 let key = if hotkey_waits_for_pointer(hotkey) {
+                    lit = lit.max(self.row_width(item, hotkey, false));
                     None
                 } else {
                     menu_row_key(letters.letter(index, None), hotkey)
@@ -783,7 +787,7 @@ impl SidebarMenuPanel {
                 widest = widest.max(self.row_width(item, key.as_deref(), end_column));
             }
         }
-        (widest + CHROME).ceil()
+        (width_with_hidden_hotkeys(widest, lit) + CHROME).ceil()
     }
 
     /// What one row's parts take side by side, as menus/panels.rs draws them.

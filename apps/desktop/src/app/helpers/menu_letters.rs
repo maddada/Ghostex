@@ -27,9 +27,17 @@ pub(crate) fn menu_row_key(
 /// Whether a row's hotkey shows only while the row is under the pointer or the keyboard.
 ///
 /// CDXC:ContextMenus 2026-12-27 DECISION:
-/// User: "for longer hotkeys that have modifiers like ctrl alt shift etc please don't show the hotkey unless when i hover on that action". Letters and single keys stay in view. A menu keeps no room for the hidden hotkey: the row's name gives way to it, and nothing else moves.
+/// User: "for longer hotkeys that have modifiers like ctrl alt shift etc please don't show the hotkey unless when i hover on that action". Letters and single keys stay in view. The hotkey shows in the space the row has left, the empty arrow column too, and hidden hotkeys widen a menu by [`HIDDEN_HOTKEY_ROOM`] at most; past that the row's name gives way, and nothing else moves.
 pub(crate) fn hotkey_waits_for_pointer(hotkey: Option<&str>) -> bool {
     hotkey.is_some_and(ghostex_settings_catalog::key_icons::has_modifier)
+}
+
+/// The most a menu widens for hotkeys that are not in view.
+const HIDDEN_HOTKEY_ROOM: f32 = 24.0;
+
+/// The width of a menu whose rows need `resting`, and `lit` with their hidden hotkeys in view.
+pub(crate) fn width_with_hidden_hotkeys(resting: f32, lit: f32) -> f32 {
+    lit.clamp(resting, resting + HIDDEN_HOTKEY_ROOM)
 }
 
 /// A row's letter as a capital, drawn like its hotkey would be.

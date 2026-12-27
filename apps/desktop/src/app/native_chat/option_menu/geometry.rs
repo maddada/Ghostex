@@ -1,5 +1,7 @@
 use super::super::appearance::ChatAppearance;
-use crate::app::helpers::menu_letters::{hotkey_waits_for_pointer, menu_row_key};
+use crate::app::helpers::menu_letters::{
+    hotkey_waits_for_pointer, menu_row_key, width_with_hidden_hotkeys,
+};
 use ghostex_gx_core::menu_letters::{MenuLetter, MenuRowLetters};
 use gpui::{App, TextRun, WindowTextSystem, px};
 use serde_json::Value;
@@ -192,6 +194,7 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
                 .width,
         )
     };
+    let mut lit: f32 = 0.0;
     let widest = rows
         .iter()
         .enumerate()
@@ -240,11 +243,19 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
             } else {
                 0.0
             };
-            m.row_x * 2.0 + icon + (label + badge).max(description) + info + detail + accessory
+            let width =
+                m.row_x * 2.0 + icon + (label + badge).max(description) + info + detail + accessory;
+            if let Some(hotkey) = row_hotkey(row).filter(|key| hotkey_waits_for_pointer(Some(key)))
+            {
+                // It takes the arrow's column in a row with no arrow (`render.rs`).
+                let spare = if has_right_mark(row) { 0.0 } else { accessory };
+                lit = lit.max(width - spare + text_width(hotkey) + KEY_GAP + m.row_gap);
+            }
+            width
         })
         .fold(0.0, f32::max);
     // Room for a trailing glyph's rounding, so the label never ellipsizes at its own width.
-    widest.ceil() + 2.0 + m.chrome()
+    width_with_hidden_hotkeys(widest, lit).ceil() + 2.0 + m.chrome()
 }
 
 pub(super) fn measure_rows(

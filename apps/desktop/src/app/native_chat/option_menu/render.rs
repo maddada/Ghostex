@@ -1090,7 +1090,9 @@ impl Render for ChatOptionMenuPanel {
                     )
                     .flex_shrink_0(),
                 );
-            } else if arrows || row["checked"] == true && !tick_before_key {
+            } else if arrows && !(key_waits && lit && !children)
+                || row["checked"] == true && !tick_before_key
+            {
                 item = item.child(div().flex_shrink_0().size(px(m.icon * scale)).when(
                     children || row["checked"] == true,
                     |item| {
