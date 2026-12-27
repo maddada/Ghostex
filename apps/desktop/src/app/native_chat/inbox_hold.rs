@@ -19,8 +19,9 @@ use serde_json::Value;
 pub(super) struct InboxHold {
     rows: Vec<String>,
     statuses: Vec<String>,
-    /// The least height the list keeps meanwhile (`keep_inbox_height`).
-    height: Option<f32>,
+    /// The least height the list keeps meanwhile, and how tall the chat's queue was then
+    /// (`keep_inbox_height`).
+    height: Option<(f32, f32)>,
 }
 
 impl NativeChatView {
@@ -98,16 +99,35 @@ impl NativeChatView {
     ///
     /// CDXC:Coordinators 2026-12-26 WHY: the list stands on the chat box, so a row that leaves
     /// moved the ones above it down: after Queue it the pointer was on the row before it, or on
-    /// the section's header. With the height kept the rows below move up under the pointer.
+    /// the section's header. With the height kept the rows below move up under the pointer. What
+    /// was queued makes the queue under the list taller, which the list gives up for the same
+    /// reason ([`Self::inbox_queue_growth`]), also when more rows wait to fill it.
     pub(super) fn keep_inbox_height(&mut self) {
-        let height = self.board.inbox_list_height.get();
+        let now = (self.board.inbox_list_height.get(), self.queue_height());
         if let Some(hold) = &mut self.board.inbox_hold {
-            hold.height.get_or_insert(height);
+            hold.height.get_or_insert(now);
+        }
+    }
+
+    /// The user opened or folded something in the list, which takes the room it needs.
+    pub(in crate::app::native_chat) fn free_inbox_height(&mut self) {
+        if let Some(hold) = &mut self.board.inbox_hold {
+            hold.height = None;
         }
     }
 
     pub(super) fn kept_inbox_height(&self) -> Option<f32> {
-        self.board.inbox_hold.as_ref()?.height
+        let (height, _) = self.board.inbox_hold.as_ref()?.height?;
+        Some((height - self.inbox_queue_growth()).max(0.0))
+    }
+
+    /// How much taller the queue above the chat box is than when the list's height was kept.
+    pub(super) fn inbox_queue_growth(&self) -> f32 {
+        let hold = self.board.inbox_hold.as_ref();
+        let Some((_, before)) = hold.and_then(|hold| hold.height) else {
+            return 0.0;
+        };
+        (self.queue_height() - before).max(0.0)
     }
 
     /// The pill's click: shows the waiting rows and holds again from there.

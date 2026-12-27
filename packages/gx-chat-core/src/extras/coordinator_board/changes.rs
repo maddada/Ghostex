@@ -282,9 +282,6 @@ fn settle_one(
                 }
                 state.core.request_publish();
             }
-            crate::state::PendingBoardChange::SendQueued => {
-                crate::extras::suggestion_queue::sent(state)
-            }
             _ => {}
         }
         return Some(Vec::new());
@@ -307,10 +304,6 @@ fn settle_one(
             }
         }
         crate::state::PendingBoardChange::Generic => "Board not changed",
-        crate::state::PendingBoardChange::SendQueued => {
-            crate::extras::suggestion_queue::sent(state);
-            "Not sent"
-        }
         crate::state::PendingBoardChange::Approve => "The agent was not told",
         crate::state::PendingBoardChange::UndoApprove => "Approval not undone",
         // Only the row's dimming, which holds here anyway.

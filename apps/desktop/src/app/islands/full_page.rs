@@ -114,7 +114,7 @@ impl GhostexGpuiApp {
                 self.render_native_automate_all_projects_surface(window, cx)
             }
             TakeoverPage::Usage => self.usage_takeover_view(window, cx).into_any_element(),
-            TakeoverPage::Storage => self.storage_takeover_view(window, cx).into_any_element(),
+            TakeoverPage::Storage => self.render_storage_page(window, cx),
             TakeoverPage::MediaGen => self.media_gen_takeover_view(window, cx).into_any_element(),
             TakeoverPage::Inbox | TakeoverPage::Web(_) => return None,
         };

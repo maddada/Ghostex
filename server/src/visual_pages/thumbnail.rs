@@ -7,6 +7,7 @@
 //! User picked "B · Window preview" for the card a published page gets in the chat (docs/2026-10-10/chat-cards-questions/01-page-card.html): a window bar with dots and the file name, a scaled-down picture of the page fading out at its bottom, then the title, "Interactive page · file.html" and Open; the green Answered pill stays. For the picture the user chose "the desktop app snapshots it". An answered page is pictured again the next time it is opened (a republished page is a new page with a new id). Until a page has a picture its card shows a plain placeholder: the window bar, the file name and a page icon.
 //! CDXC:SessionChat 2026-11-02 DECISION:
 //! User: "we don't show the preview until after i open it. let's please open it in the bg just to capture the screenshot (if cef is already installed). but only do this for new ones that come into view in the active session basically not old ones before this update so we dont go and capture a ton of old ones and slow the machine". This supersedes the 2026-10-11 rule that a page is pictured only from the floating page window the user opened (no hidden browser, no runtime start for it): a page published since this change carries `pictureInBackground` in its record, and while it has no picture this read answers `backgroundPicture: true`, which the desktop takes as leave to load the page in a hidden browser and picture it once its card is drawn in the chat on screen (apps/desktop/src/app/visual_page_background_pictures.rs). Pages published before carry no mark and are still pictured only when opened.
+//! Since 2026-12-27 gxserver takes the picture itself, once per published page and again when a card is on screen after the two-week clean-up (picture_maker.rs); the desktop app's hidden browser is left for a computer where gxserver has none.
 //! CDXC:SessionChat 2026-10-11 SEE-ALSO:
 //! The capture is apps/desktop/src/app/visual_page_thumbnails.rs (with apps/desktop/src/cef/shell/page_screenshot.rs); the card's asking rules are packages/gx-chat-core/src/transcript/page_thumbnails.rs and visual/page-card.json; the cards are drawn by apps/desktop/src/app/native_chat/page_card.rs and apps/mobile/app/src/chat/native/transcript/PageCard.tsx.
 //! CDXC:ServerApi 2026-10-11 WHY:
@@ -24,6 +25,7 @@ use crate::{
     server::{domain_error_response, routed_json, AppState, RoutedResponse},
 };
 
+use super::picture_maker::{self, Asked};
 use super::store::{is_page_id, note_thumbnail, read_record, visual_pages_dir, StoreAnswersError};
 
 pub(crate) const READ_VISUAL_PAGE_THUMBNAIL_ENDPOINT: &str = "/api/readVisualPageThumbnail";
@@ -31,7 +33,7 @@ pub(crate) const STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT: &str = "/api/storeVisualP
 
 /// A picture larger than this is refused; the desktop stores up to a 1600×1000 PNG, well under it.
 /// As base64 in a JSON body it still fits the general 1 MiB request limit.
-const THUMBNAIL_MAX_BYTES: usize = 600 * 1024;
+pub(super) const THUMBNAIL_MAX_BYTES: usize = 600 * 1024;
 /// The largest picture side accepted, in pixels.
 const THUMBNAIL_MAX_SIDE: u32 = 2000;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -207,10 +209,26 @@ fn encode_stored_webp(decoded: &image::DynamicImage, preserve_alpha: bool) -> Op
 /// The page was answered, or refreshed from its file (`source.rs`), after its picture was taken.
 fn answered_since_picture(record: &Value) -> bool {
     (is_answered(record) && record.get("thumbnailAnswered").and_then(Value::as_bool) != Some(true))
-        || record.get("thumbnailOutdated").and_then(Value::as_bool) == Some(true)
+        || is_outdated(record)
 }
 
-fn is_answered(record: &Value) -> bool {
+/// The page was refreshed from its file since its picture.
+fn is_outdated(record: &Value) -> bool {
+    record.get("thumbnailOutdated").and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether gxserver should picture page `id` itself (picture_maker.rs): a picture is missing in
+/// either theme, or shows what the page was before a refresh.
+pub(super) fn wants_picture(state_dir: &Path, id: &str, record: &Value) -> bool {
+    record.get("pictureInBackground").and_then(Value::as_bool) == Some(true)
+        && (record.get("thumbnailAt").and_then(Value::as_str).is_none()
+            || is_outdated(record)
+            || ["dark", "light"]
+                .iter()
+                .any(|theme| existing_themed_thumbnail_path(state_dir, id, theme).is_none()))
+}
+
+pub(super) fn is_answered(record: &Value) -> bool {
     record.get("answeredAt").and_then(Value::as_str).is_some()
 }
 
@@ -285,76 +303,7 @@ pub(crate) fn handle_store_http(
         .get("primary")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png).ok();
-    let written = (|| {
-        let fallback_webp = thumbnail_webp_path(state_dir, &id);
-        let fallback_png = thumbnail_png_path(state_dir, &id);
-        let fallback_exists = fallback_webp.is_file() || fallback_png.is_file();
-        match theme {
-            Some(theme) => {
-                let themed_webp = themed_thumbnail_webp_path(state_dir, &id, theme);
-                let themed_png = themed_thumbnail_png_path(state_dir, &id, theme);
-                if let Some(webp_bytes) = decoded
-                    .as_ref()
-                    .and_then(|img| encode_stored_webp(img, transparent))
-                {
-                    write_atomic(&themed_webp, &webp_bytes).map_err(StoreAnswersError::Io)?;
-                    let _ = fs::remove_file(&themed_png);
-                } else {
-                    write_atomic(&themed_png, &png).map_err(StoreAnswersError::Io)?;
-                    let _ = fs::remove_file(&themed_webp);
-                }
-                if primary || !fallback_exists {
-                    let fallback_webp_bytes = decoded.as_ref().and_then(|img| {
-                        if transparent {
-                            let rgb = flatten_transparent_image(img, theme);
-                            encode_webp_rgb(&rgb).filter(|bytes| bytes.len() <= THUMBNAIL_MAX_BYTES)
-                        } else {
-                            encode_stored_webp(img, false)
-                        }
-                    });
-                    if let Some(webp_bytes) = fallback_webp_bytes {
-                        write_atomic(&fallback_webp, &webp_bytes).map_err(StoreAnswersError::Io)?;
-                        let _ = fs::remove_file(&fallback_png);
-                    } else {
-                        let fallback_png_bytes = if transparent {
-                            decoded
-                                .as_ref()
-                                .map(|img| flatten_transparent_image(img, theme))
-                                .and_then(|rgb| {
-                                    encode_png_from_dynamic(&image::DynamicImage::ImageRgb8(rgb))
-                                })
-                                .filter(|bytes| bytes.len() <= THUMBNAIL_MAX_BYTES)
-                                .unwrap_or_else(|| png.clone())
-                        } else {
-                            png.clone()
-                        };
-                        write_atomic(&fallback_png, &fallback_png_bytes)
-                            .map_err(StoreAnswersError::Io)?;
-                        let _ = fs::remove_file(&fallback_webp);
-                    }
-                }
-                note_thumbnail(state_dir, &id, answered, Some(theme), transparent)
-            }
-            None => {
-                if let Some(webp_bytes) = decoded
-                    .as_ref()
-                    .and_then(|img| encode_stored_webp(img, false))
-                {
-                    write_atomic(&fallback_webp, &webp_bytes).map_err(StoreAnswersError::Io)?;
-                    let _ = fs::remove_file(&fallback_png);
-                } else {
-                    write_atomic(&fallback_png, &png).map_err(StoreAnswersError::Io)?;
-                    let _ = fs::remove_file(&fallback_webp);
-                }
-                for old_theme in ["dark", "light"] {
-                    let _ = fs::remove_file(themed_thumbnail_png_path(state_dir, &id, old_theme));
-                    let _ = fs::remove_file(themed_thumbnail_webp_path(state_dir, &id, old_theme));
-                }
-                note_thumbnail(state_dir, &id, answered, None, false)
-            }
-        }
-    })();
+    let written = store(state_dir, &id, &png, theme, transparent, primary, answered);
     match written {
         Ok(_) => {
             let mut result = json!({ "pageId": id, "stored": true });
@@ -389,6 +338,87 @@ pub(crate) fn handle_store_http(
     }
 }
 
+/// Stores a picture of page `id` (a PNG that fits [`THUMBNAIL_MAX_BYTES`]) and notes it on the
+/// page's record. `answered` says whether it shows the page's answers.
+pub(super) fn store(
+    state_dir: &Path,
+    id: &str,
+    png: &[u8],
+    theme: Option<&str>,
+    transparent: bool,
+    primary: bool,
+    answered: bool,
+) -> Result<Value, StoreAnswersError> {
+    let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok();
+    let fallback_webp = thumbnail_webp_path(state_dir, id);
+    let fallback_png = thumbnail_png_path(state_dir, id);
+    let fallback_exists = fallback_webp.is_file() || fallback_png.is_file();
+    match theme {
+        Some(theme) => {
+            let themed_webp = themed_thumbnail_webp_path(state_dir, id, theme);
+            let themed_png = themed_thumbnail_png_path(state_dir, id, theme);
+            if let Some(webp_bytes) = decoded
+                .as_ref()
+                .and_then(|img| encode_stored_webp(img, transparent))
+            {
+                write_atomic(&themed_webp, &webp_bytes).map_err(StoreAnswersError::Io)?;
+                let _ = fs::remove_file(&themed_png);
+            } else {
+                write_atomic(&themed_png, png).map_err(StoreAnswersError::Io)?;
+                let _ = fs::remove_file(&themed_webp);
+            }
+            if primary || !fallback_exists {
+                let fallback_webp_bytes = decoded.as_ref().and_then(|img| {
+                    if transparent {
+                        let rgb = flatten_transparent_image(img, theme);
+                        encode_webp_rgb(&rgb).filter(|bytes| bytes.len() <= THUMBNAIL_MAX_BYTES)
+                    } else {
+                        encode_stored_webp(img, false)
+                    }
+                });
+                if let Some(webp_bytes) = fallback_webp_bytes {
+                    write_atomic(&fallback_webp, &webp_bytes).map_err(StoreAnswersError::Io)?;
+                    let _ = fs::remove_file(&fallback_png);
+                } else {
+                    let fallback_png_bytes = if transparent {
+                        decoded
+                            .as_ref()
+                            .map(|img| flatten_transparent_image(img, theme))
+                            .and_then(|rgb| {
+                                encode_png_from_dynamic(&image::DynamicImage::ImageRgb8(rgb))
+                            })
+                            .filter(|bytes| bytes.len() <= THUMBNAIL_MAX_BYTES)
+                            .unwrap_or_else(|| png.to_vec())
+                    } else {
+                        png.to_vec()
+                    };
+                    write_atomic(&fallback_png, &fallback_png_bytes)
+                        .map_err(StoreAnswersError::Io)?;
+                    let _ = fs::remove_file(&fallback_webp);
+                }
+            }
+            note_thumbnail(state_dir, id, answered, Some(theme), transparent)
+        }
+        None => {
+            if let Some(webp_bytes) = decoded
+                .as_ref()
+                .and_then(|img| encode_stored_webp(img, false))
+            {
+                write_atomic(&fallback_webp, &webp_bytes).map_err(StoreAnswersError::Io)?;
+                let _ = fs::remove_file(&fallback_png);
+            } else {
+                write_atomic(&fallback_png, png).map_err(StoreAnswersError::Io)?;
+                let _ = fs::remove_file(&fallback_webp);
+            }
+            for old_theme in ["dark", "light"] {
+                let _ = fs::remove_file(themed_thumbnail_png_path(state_dir, id, old_theme));
+                let _ = fs::remove_file(themed_thumbnail_webp_path(state_dir, id, old_theme));
+            }
+            note_thumbnail(state_dir, id, answered, None, false)
+        }
+    }
+}
+
 /// `/api/readVisualPageThumbnail` `{pageId, withPicture?, theme?}`: the page's picture for its
 /// chat card, as `{pageId, png, capturedAt, stale, gone, backgroundPicture, theme, transparent}`.
 /// `png` is base64 or null (always null with `withPicture: false`, which the desktop uses to ask
@@ -397,6 +427,10 @@ pub(crate) fn handle_store_http(
 /// published late enough to be pictured without being opened. When `theme` (`"dark"` or `"light"`)
 /// is requested and a matching themed picture exists, that picture is returned with its
 /// `transparent` flag; otherwise the opaque fallback `<id>.png` is returned.
+///
+/// A missing picture is made here (picture_maker.rs): `pictureComing` says it is on its way and
+/// `pictureFailed` that it could not be made for now. `backgroundPicture` is then left for what the
+/// desktop app has to take itself.
 pub(crate) fn handle_read_http(
     state: &AppState,
     endpoint_path: String,
@@ -418,6 +452,8 @@ pub(crate) fn handle_read_http(
     let accept_webp = params.get("acceptWebp").and_then(Value::as_bool) == Some(true);
     let theme = theme_param(&params);
     let mut result = picture_state(&state.paths.root_dir, &id, with_picture, theme, accept_webp);
+    let wanted = result["backgroundPicture"] == json!(true) || result["outdated"] == json!(true);
+    let mut asked = None;
     if broadcasting(state) {
         // Stale with no picture, so every client's card asks again on its waits and gets the
         // picture back soon after Broadcast mode turns off.
@@ -427,7 +463,20 @@ pub(crate) fn handle_read_http(
         if result["gone"] != json!(true) {
             result["stale"] = json!(true);
         }
+    } else if wanted {
+        // A card asks with its picture; the desktop app's own look before it takes one does not.
+        asked = Some(if with_picture {
+            picture_maker::ask(&state.paths, &id)
+        } else {
+            picture_maker::seen(&id)
+        });
+        if asked == Some(Asked::Coming) {
+            // gxserver makes it, so no desktop app needs to.
+            result["backgroundPicture"] = json!(false);
+        }
     }
+    result["pictureComing"] = json!(asked == Some(Asked::Coming));
+    result["pictureFailed"] = json!(asked == Some(Asked::Failed));
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,
@@ -484,7 +533,6 @@ fn picture_state(
             };
             let missing_themed = theme.is_some() && resolved_theme.is_none();
             let recorded_thumbnail_at = record.get("thumbnailAt").and_then(Value::as_str);
-            let never_pictured = recorded_thumbnail_at.is_none();
             let captured_at = recorded_thumbnail_at.filter(|_| chosen_path.is_some());
             let (png, format) = match (captured_at.filter(|_| with_picture), chosen_path.as_ref()) {
                 (Some(_), Some(path)) => match fs::read(path) {
@@ -517,11 +565,8 @@ fn picture_state(
                 _ => (None, None),
             };
             let needs_themed = missing_themed && captured_at.is_some();
-            // Only pages never pictured yet (or needing a themed copy of an existing picture)
-            // trigger background captures: a 14-day-expired thumbnail stays quiet on scroll and
-            // re-captures only if the user opens the page again.
-            let background_picture = ((captured_at.is_none() && never_pictured) || needs_themed)
-                && record.get("pictureInBackground").and_then(Value::as_bool) == Some(true);
+            let marked = record.get("pictureInBackground").and_then(Value::as_bool) == Some(true);
+            let background_picture = marked && (captured_at.is_none() || needs_themed);
             json!({
                 "pageId": id,
                 "png": png,
@@ -531,6 +576,7 @@ fn picture_state(
                 "gone": false,
                 "backgroundPicture": background_picture,
                 "needsThemedPicture": needs_themed,
+                "outdated": marked && is_outdated(&record),
                 "theme": resolved_theme,
                 "transparent": transparent,
             })

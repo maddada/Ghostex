@@ -774,6 +774,15 @@ fn error_row(error: &StepError) -> Value {
 /// The whole mirror for a raw log and the error steps it leaves out. Only complete lines are
 /// read: the CLI appends a step in one write, but a torn tail would otherwise be mirrored as a
 /// parse failure and never revisited.
+/// Context tokens used by an Antigravity `PLANNER_RESPONSE` step (same formula as
+/// `session_chat_antigravity_status.rs`), returning `(input_plus_cache, total_with_output)`.
+fn step_token_counts(record: &Map<String, Value>) -> Option<(u64, u64)> {
+    let count = |key: &str| record.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let input = count("input_tokens") + count("cache_read_tokens");
+    let total = input + count("output_tokens");
+    (total > 0).then_some((input, total))
+}
+
 /// Turns a conversation's steps into the mirror's rows, going on where it stopped when the log
 /// gained steps.
 #[derive(Default)]
@@ -788,12 +797,18 @@ struct MirrorRows {
     parent: Option<String>,
     /// How many of the conversation's errors have found their place among the steps.
     errors_placed: usize,
+    /// The context's size at the newest model step since the last compaction.
+    last_total_tokens: Option<u64>,
+    /// A compaction row waits for the size the next model step reports (`tokensAfter`), so the
+    /// rows written so far are not final.
+    compaction_unmeasured: bool,
 }
 
 impl MirrorRows {
     /// The rows of `steps`, whole lines of the log.
     fn of_steps(&mut self, steps: &[u8], errors: &[StepError]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(steps.len());
+        let mut out_rows: Vec<Value> = Vec::new();
+        let mut pending_compactions: Vec<usize> = Vec::new();
         for line in String::from_utf8_lossy(steps).lines() {
             if line.trim().is_empty() {
                 continue;
@@ -801,6 +816,22 @@ impl MirrorRows {
             let Some(record) = parse_json_object(line) else {
                 continue;
             };
+            // Track pre-compaction context size and backfill `tokensAfter` on any preceding
+            // CHECKPOINT compaction row once the next model step reports its real post-compact input
+            // size (CDXC:Coordinators 2026-12-27 Q1135 RT-5).
+            if let Some((input_tokens, total_tokens)) = step_token_counts(&record) {
+                let after = if input_tokens > 0 {
+                    input_tokens
+                } else {
+                    total_tokens
+                };
+                for idx in pending_compactions.drain(..) {
+                    if let Some(obj) = out_rows.get_mut(idx).and_then(Value::as_object_mut) {
+                        obj.insert("tokensAfter".into(), Value::from(after));
+                    }
+                }
+                self.last_total_tokens = Some(total_tokens);
+            }
             let step_index = record.get("step_index").and_then(Value::as_u64);
             // An error the model went on from did not end the turn, so it is no row of the chat.
             let model_went_on = record.get("source").and_then(Value::as_str) == Some("MODEL");
@@ -810,7 +841,7 @@ impl MirrorRows {
             {
                 self.errors_placed += 1;
                 if !model_went_on {
-                    push_row(&mut out, &error_row(error));
+                    out_rows.push(error_row(error));
                 }
             }
             // A task that ended in this step no longer holds the step's own prose open.
@@ -827,6 +858,8 @@ impl MirrorRows {
                     ));
                 }
             }
+            let is_checkpoint = record.get("source").and_then(Value::as_str) == Some("SYSTEM")
+                && record.get("type").and_then(Value::as_str) == Some("CHECKPOINT");
             rows.extend(mirror_rows_for_step(
                 &record,
                 self.background_tasks.any_running(),
@@ -845,9 +878,22 @@ impl MirrorRows {
                 }
                 _ => {}
             }
-            for row in rows {
-                push_row(&mut out, &row);
+            for mut row in rows {
+                if is_checkpoint && row.get("part").and_then(Value::as_str) == Some("compaction") {
+                    if let Some(before) = self.last_total_tokens.take() {
+                        if let Some(obj) = row.as_object_mut() {
+                            obj.insert("tokensBefore".into(), Value::from(before));
+                        }
+                    }
+                    pending_compactions.push(out_rows.len());
+                }
+                out_rows.push(row);
             }
+        }
+        self.compaction_unmeasured = !pending_compactions.is_empty();
+        let mut out = Vec::with_capacity(steps.len());
+        for row in &out_rows {
+            push_row(&mut out, row);
         }
         out
     }
@@ -1105,7 +1151,11 @@ fn sync_antigravity_transcript_mirror(
     let mut log = std::mem::take(&mut state.log);
     let mut rows = std::mem::take(&mut state.rows);
     let errors = new_errors.as_ref().unwrap_or(&state.errors);
-    if state.output_len == 0 || *errors != state.errors || rows.errors_placed != errors.len() {
+    let goes_on = state.output_len > 0
+        && *errors == state.errors
+        && rows.errors_placed == errors.len()
+        && !rows.compaction_unmeasured;
+    if !goes_on {
         log = ReadOn::default();
     }
     let steps = log.lines(&raw_path).ok()?;

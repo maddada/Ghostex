@@ -1406,6 +1406,14 @@ pub(crate) fn run_coordinator_import_in_transaction(
     } else {
         Default::default()
     };
+    if extra.queued_suggestions_moved {
+        let record = |key: &SessionKey| {
+            let session = repository.get_session(&key.0, &key.1)?;
+            Ok::<_, DomainStateError>(session.map(|session| NeedsYouRecord::of(&session)))
+        };
+        needs_you_source_changed = record(source_key)?.or(needs_you_source_changed);
+        needs_you_dest_changed = record(dest_key)?.or(needs_you_dest_changed);
+    }
     receipt.moved.extend(extra.receipt_entries.moved);
     receipt
         .already_owned

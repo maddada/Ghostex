@@ -21,6 +21,8 @@
 //! ask), apps/mobile/app/src/screens/sessions-screen/close-confirm.ts (the phone's words), server/src/server/coordinator_close.rs
 //! (closing a coordinator closes its open threads).
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use crate::core::Core;
@@ -110,20 +112,21 @@ const OPEN_THREAD_STATES: [&str; 4] = ["waiting", "working", "finished", "sleepi
 /// Closing it closes Done ones too (CDXC:Coordinators 2026-12-05 DECISION in
 /// server/src/server/coordinator_close.rs); its restore brings back only the others.
 fn open_thread_counts(core: &Core, coordinator: &SessionKey) -> (usize, usize) {
-    let is_done =
-        |row: &PresentationSession| row.coordinator_thread_state.as_deref() == Some("done");
-    let open = super::bulk::coordinator_thread_keys(core, coordinator, |row| {
-        row.coordinator_thread_state
-            .as_deref()
-            .is_some_and(|state| OPEN_THREAD_STATES.contains(&state))
-            || (is_done(row) && row.lifecycle_state != LifecycleState::Stopped)
-    })
-    .len();
-    let done = super::bulk::coordinator_thread_keys(core, coordinator, |row| {
-        is_done(row) && row.lifecycle_state != LifecycleState::Stopped
-    })
-    .len();
+    let open = super::bulk::coordinator_thread_keys(core, coordinator, is_open_thread).len();
+    let done = super::bulk::coordinator_thread_keys(core, coordinator, is_open_done_thread).len();
     (open, done)
+}
+
+fn is_open_done_thread(row: &PresentationSession) -> bool {
+    row.coordinator_thread_state.as_deref() == Some("done")
+        && row.lifecycle_state != LifecycleState::Stopped
+}
+
+fn is_open_thread(row: &PresentationSession) -> bool {
+    row.coordinator_thread_state
+        .as_deref()
+        .is_some_and(|state| OPEN_THREAD_STATES.contains(&state))
+        || is_open_done_thread(row)
 }
 
 fn busy(core: &Core, session: &SessionKey, row: &PresentationSession) -> Option<Busy> {
@@ -202,6 +205,54 @@ fn reason(name: &str, busy: Busy) -> String {
     }
 }
 
+/// What closing `sessions` closes, in true numbers: "1 coordinator and its 2 workers", "3 sessions",
+/// "4 sessions, 2 coordinators and their 5 workers". A coordinator takes its open threads along, so
+/// they count whether or not they are among `sessions`, each once.
+///
+/// CDXC:Sidebar 2026-12-27 WHY: The number beside Parked counts a coordinator with its workers as one (sidebar_view/own_rows.rs), so its Close All has to say where the rest of a larger number comes from.
+fn what_closes(core: &Core, sessions: &[SessionKey]) -> String {
+    let mut closing: Vec<SessionKey> = Vec::new();
+    let mut coordinators: HashSet<SessionKey> = HashSet::new();
+    let mut workers: HashSet<SessionKey> = HashSet::new();
+    let mut next = sessions.to_vec();
+    while let Some(key) = next.pop() {
+        if closing.contains(&key) {
+            continue;
+        }
+        let row = core.presentation().session(&key);
+        if row.is_some_and(|row| row.coordinator_role.as_deref() == Some("coordinator")) {
+            let threads = super::bulk::coordinator_thread_keys(core, &key, is_open_thread);
+            if !threads.is_empty() {
+                coordinators.insert(key.clone());
+                workers.extend(threads.iter().cloned());
+                next.extend(threads);
+            }
+        }
+        closing.push(key);
+    }
+    // A coordinator under another one that closes is one of its workers.
+    coordinators.retain(|key| !workers.contains(key));
+    let others = closing.len() - coordinators.len() - workers.len();
+    let plural = ghostex_gx_protocol::plural;
+    if coordinators.is_empty() {
+        return plural(others, "session", "sessions");
+    }
+    let crew = plural(coordinators.len(), "coordinator", "coordinators");
+    let its = if coordinators.len() == 1 {
+        "its"
+    } else {
+        "their"
+    };
+    let workers = plural(workers.len(), "worker", "workers");
+    match others {
+        0 => format!("{crew} and {its} {workers}"),
+        others => format!(
+            "{}, {crew} and {its} {workers}",
+            plural(others, "session", "sessions")
+        ),
+    }
+}
+
 /// The question for closing `sessions` (every session the close takes, in order), or `None` when
 /// none of them is busy and the close runs as it always has.
 pub fn close_confirmation(core: &Core, sessions: &[SessionKey]) -> Option<CloseConfirmation> {
@@ -274,7 +325,7 @@ pub fn close_confirmation_for(
     }
     lines.push(KEEP.to_string());
     Some(CloseConfirmation {
-        title: format!("Close {} sessions?", sessions.len()),
+        title: format!("Close {}?", what_closes(core, sessions)),
         message: lines.join("\n"),
         confirm_label: "Close all".to_string(),
     })
@@ -455,8 +506,17 @@ mod tests {
             &[key("Idle"), key("Busy"), key("Main Coordinator")],
         )
         .expect("asks");
-        assert_eq!(asked.title, "Close 3 sessions?");
+        assert_eq!(
+            asked.title,
+            "Close 2 sessions, 1 coordinator and its 4 workers?"
+        );
         assert_eq!(asked.confirm_label, "Close all");
+        // Its threads picked with it (Close All on Parked) count once.
+        let parked = [key("Main Coordinator"), key("t-working"), key("t-done")];
+        assert_eq!(
+            close_confirmation(&core(), &parked).expect("asks").title,
+            "Close 1 coordinator and its 4 workers?"
+        );
     }
 
     #[test]
