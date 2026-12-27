@@ -6,6 +6,34 @@ use std::{
 
 use super::*;
 
+pub(crate) const CODE_GRAMMARS_COMPONENT_NAME: &str = "code-grammars";
+pub(crate) const CEF_COMPONENT_NAME: &str = "cef";
+
+fn cef_main_library_relpath(platform: &str) -> Option<&'static str> {
+    if platform.starts_with("linux-") {
+        Some("libcef.so")
+    } else if platform.starts_with("windows-") {
+        Some("libcef.dll")
+    } else if platform.starts_with("darwin-") {
+        Some("Chromium Embedded Framework.framework/Chromium Embedded Framework")
+    } else {
+        None
+    }
+}
+
+fn report_damaged_component(name: &str, version: &str, reason: &str) {
+    log::warn!("component {name} {version} is damaged on the disk: {reason}");
+    crate::support_logs::append_always(
+        crate::support_logs::GpuiSupportLog::HostLifecycle,
+        "componentStore.damagedOnDisk",
+        serde_json::json!({
+            "component": name,
+            "version": version,
+            "reason": reason,
+        }),
+    );
+}
+
 pub struct ComponentStore {
     manifest: OnDemandManifest,
     root: PathBuf,
@@ -220,6 +248,15 @@ impl ComponentStore {
         let previous = self
             .previous_install_for_platform(&component.name, platform)
             .filter(|previous| previous.sha256 == asset.sha256)?;
+        if !self.verify_component_integrity(
+            &component.name,
+            &previous.version,
+            platform,
+            &previous.path,
+            false,
+        ) {
+            return None;
+        }
         fs::create_dir_all(version_root).ok()?;
         let unique = unique_suffix();
         let staged = version_root.join(format!(".install-{}-{unique}", std::process::id()));
@@ -241,6 +278,7 @@ impl ComponentStore {
         let mut replacement =
             AtomicPathReplacement::prepare(&version_root.join(platform), &backup).ok()?;
         replacement.install(&staged).ok()?;
+        flush_folder(version_root);
         let installed = self
             .query_for_platform(&component.name, &component.component_version, platform)
             .ok()
@@ -342,16 +380,61 @@ impl ComponentStore {
         Ok(component)
     }
 
-    /// Whether `version` is installed on `platform` (its marker matches, and a Windows
-    /// code-server's payload checks out), and its folder. This reads the whole WSL editor
-    /// archive, which takes seconds: a status read uses `present_at`.
+    /// Checks unpacked files against `.ghostex-component-files.json`.
+    ///
+    /// - `code-grammars`: requires the record and checks every file's SHA-256 (or sizes on cheap
+    ///   status checks), so a half-written or corrupted library is never passed to `dlopen`.
+    /// - `cef`: keeps existing pre-record installs working without a forced re-download; when the
+    ///   record is present, checks all file sizes and (outside `sizes_only`) hashes `libcef`.
+    /// - `code-server` and others: keeps pre-record installs working; when the record is present
+    ///   and not a cheap status read, checks recorded file sizes.
+    fn verify_component_integrity(
+        &self,
+        name: &str,
+        version: &str,
+        platform: &str,
+        path: &Path,
+        sizes_only: bool,
+    ) -> bool {
+        let outcome = if name == CODE_GRAMMARS_COMPONENT_NAME {
+            verify_recorded_files(path, true, !sizes_only)
+        } else if name == CEF_COMPONENT_NAME {
+            if sizes_only {
+                verify_recorded_files(path, false, false)
+            } else if let Some(main_lib) = cef_main_library_relpath(platform) {
+                verify_recorded_sizes_and_hashes(path, &[main_lib])
+            } else {
+                verify_recorded_files(path, false, false)
+            }
+        } else if sizes_only {
+            // Avoid walking thousands of code-server files on periodic UI status checks
+            // (CDXC:Updates 2026-12-19).
+            return true;
+        } else {
+            verify_recorded_files(path, false, false)
+        };
+        match outcome {
+            IntegrityOutcome::Intact | IntegrityOutcome::MissingRecord => true,
+            IntegrityOutcome::Damaged(reason) => {
+                report_damaged_component(name, version, &reason);
+                false
+            }
+        }
+    }
+
+    /// Whether `version` is installed on `platform` (its marker matches, unpacked files pass
+    /// integrity checks, and a Windows code-server's payload checks out), and its folder. This
+    /// reads the whole WSL editor archive, which takes seconds: a status read uses `present_at`.
     fn installed_at(
         &self,
         name: &str,
         version: &str,
         platform: &str,
     ) -> Result<(bool, PathBuf), String> {
-        let (installed, path) = self.marked_at(name, version, platform)?;
+        let (mut installed, path) = self.marked_at(name, version, platform)?;
+        if installed && !self.verify_component_integrity(name, version, platform, &path, false) {
+            installed = false;
+        }
         if installed && name == CODE_SERVER_COMPONENT_NAME && platform.starts_with("windows-") {
             verify_installed_windows_code_server(&path, version, platform)?;
         }
@@ -367,7 +450,10 @@ impl ComponentStore {
         version: &str,
         platform: &str,
     ) -> Result<(bool, PathBuf), String> {
-        let (installed, path) = self.marked_at(name, version, platform)?;
+        let (mut installed, path) = self.marked_at(name, version, platform)?;
+        if installed && !self.verify_component_integrity(name, version, platform, &path, true) {
+            installed = false;
+        }
         if installed && name == CODE_SERVER_COMPONENT_NAME && platform.starts_with("windows-") {
             check_installed_windows_code_server_files(&path, version, platform)?;
         }
@@ -516,6 +602,21 @@ impl ComponentStore {
             version_root.join(format!(".download-{}-{unique}.sha256", std::process::id()));
         let install_path = version_root.join(format!(".install-{}-{unique}", std::process::id()));
         let destination = version_root.join(platform);
+        // Throw away a damaged Ghostex-owned download before fetching so a broken file never
+        // lingers on disk even if this download fails offline.
+        if destination.symlink_metadata().is_ok() {
+            if let Err(error) = remove_owned_component_install(
+                &self.root,
+                &component.name,
+                &version_dir_name,
+                platform,
+            ) {
+                log::warn!(
+                    "Could not remove damaged component {} before reinstall: {error}",
+                    destination.display()
+                );
+            }
+        }
         let previous_path = version_root.join(format!(".previous-{}-{unique}", std::process::id()));
         let _cleanup = ScopedPathCleanup::new([
             archive_path.clone(),
@@ -601,6 +702,7 @@ impl ComponentStore {
                 platform,
             )?;
         }
+        record_and_flush_staging(&install_path)?;
         write_install_marker(
             &install_path,
             &component.name,
@@ -610,9 +712,17 @@ impl ComponentStore {
         )?;
         let mut replacement = AtomicPathReplacement::prepare(&destination, &previous_path)?;
         replacement.install(&install_path)?;
+        flush_folder(&version_root);
+        flush_folder(&component_root);
 
         let installed =
             self.query_for_platform(&component.name, &component.component_version, platform)?;
+        if !installed.installed {
+            return Err(format!(
+                "Installed component {} {} failed post-install verification",
+                component.name, component.component_version
+            ));
+        }
         replacement.commit()?;
 
         /*
@@ -742,9 +852,11 @@ impl ComponentStore {
         );
         verify_file(&temporary, &asset.sha256, asset.bytes)?;
         remove_macos_quarantine(&temporary)?;
+        flush_file_best_effort(&temporary);
         let mut replacement = AtomicPathReplacement::prepare(&destination, &previous)?;
         replacement.install(&temporary)?;
         replacement.commit()?;
+        flush_folder(&cache_dir);
         emit(
             progress,
             &compatibility_component,

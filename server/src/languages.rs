@@ -73,15 +73,25 @@ fn version_dir(name: &str, version: &str) -> PathBuf {
         .join(ANY_PLATFORM)
 }
 
+/// Whether a downloaded language folder is intact: matches its recorded size/SHA-256 when a
+/// record is present, or (for installs from before records existed) still parses as a JSON object.
+fn language_dir_intact(dir: &std::path::Path) -> bool {
+    match components::integrity::verify_installed_dir(dir, false, true) {
+        components::integrity::IntegrityOutcome::Intact => dir.join(FILE_NAME).is_file(),
+        components::integrity::IntegrityOutcome::Damaged(_) => false,
+        components::integrity::IntegrityOutcome::MissingRecord => check_staging(dir).is_ok(),
+    }
+}
+
 /// The file in use for `language`: the sealed version's when it is there, else the newest other
 /// downloaded version (an update's new file is still on its way), else a local build's own copy.
 fn installed(language: Language) -> Option<(String, PathBuf)> {
     let name = language.component_name()?;
     let sealed = sealed(language);
     if let Some(sealed) = &sealed {
-        let file = version_dir(&name, &sealed.component_version).join(FILE_NAME);
-        if file.is_file() {
-            return Some((sealed.component_version.clone(), file));
+        let dir = version_dir(&name, &sealed.component_version);
+        if language_dir_intact(&dir) {
+            return Some((sealed.component_version.clone(), dir.join(FILE_NAME)));
         }
     }
     let newest = std::fs::read_dir(components::component_root(&name))
@@ -93,7 +103,11 @@ fn installed(language: Language) -> Option<(String, PathBuf)> {
             if version.starts_with('.') {
                 return None;
             }
-            let file = version_dir(&name, &version).join(FILE_NAME);
+            let dir = version_dir(&name, &version);
+            if !language_dir_intact(&dir) {
+                return None;
+            }
+            let file = dir.join(FILE_NAME);
             let modified = std::fs::metadata(&file).ok()?.modified().ok()?;
             Some((modified, version, file))
         })
@@ -144,10 +158,17 @@ pub(crate) fn ensure(language: Language, retry: bool) {
         return;
     };
     let destination = version_dir(&name, &sealed.component_version);
-    if destination.join(FILE_NAME).is_file() {
+    if language_dir_intact(&destination) {
         components::prune_other_versions(&name, &destination);
         set_phase(language, Phase::Idle);
         return;
+    }
+    if destination.symlink_metadata().is_ok() {
+        components::integrity::remove_owned_install(
+            &components::component_root(&name),
+            &sealed.component_version,
+            ANY_PLATFORM,
+        );
     }
     {
         let mut downloads = downloads();
@@ -287,5 +308,43 @@ pub(crate) async fn handle_http(
             StatusCode::BAD_REQUEST,
             crate::protocol::rpc_error("badRequest", message, Some(request_id)),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_written_or_empty_language_file_is_rejected_while_valid_pre_record_copy_stays_usable() {
+        let dir = std::env::temp_dir().join(format!(
+            "ghostex-lang-integrity-{}-{}",
+            std::process::id(),
+            components::unique()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Pre-14.4 valid strings.json without .ghostex-component-files.json stays usable.
+        let valid = br#"{"open":"Oeffnen"}"#;
+        std::fs::write(dir.join(FILE_NAME), valid).unwrap();
+        assert!(language_dir_intact(&dir));
+
+        // Pre-14.4 half-written or empty strings.json is caught as damaged.
+        std::fs::write(dir.join(FILE_NAME), &valid[..valid.len() / 2]).unwrap();
+        assert!(!language_dir_intact(&dir));
+        std::fs::write(dir.join(FILE_NAME), b"").unwrap();
+        assert!(!language_dir_intact(&dir));
+
+        // With record written, same-size byte corruption is also caught.
+        std::fs::write(dir.join(FILE_NAME), valid).unwrap();
+        components::integrity::record_and_flush_staging(&dir).unwrap();
+        assert!(language_dir_intact(&dir));
+        let mut flipped = valid.to_vec();
+        flipped[2] = b'X';
+        std::fs::write(dir.join(FILE_NAME), &flipped).unwrap();
+        assert!(!language_dir_intact(&dir));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

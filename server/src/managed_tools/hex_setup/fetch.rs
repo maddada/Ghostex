@@ -203,11 +203,32 @@ pub(super) fn fetch_small(target: &Target) -> Result<Vec<u8>, Stop> {
     Ok(bytes)
 }
 
-/// Copies the checked download to `to` (another name, or another folder).
+/// Moves the checked download to `to` atomically (across filesystems: writes a sibling temp file
+/// beside `to`, flushes it, then renames into place).
 pub(super) fn place(part: &Path, to: &Path) -> Result<(), Stop> {
     let copy = || -> std::io::Result<()> {
         if fs::rename(part, to).is_err() {
-            std::io::copy(&mut File::open(part)?, &mut File::create(to)?)?;
+            let parent = to.parent().unwrap_or(Path::new("."));
+            fs::create_dir_all(parent)?;
+            let temp = to.with_file_name(format!(
+                ".{}.part-{}",
+                to.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("hex"),
+                uuid::Uuid::new_v4()
+            ));
+            let moved = (|| -> std::io::Result<()> {
+                let mut src = File::open(part)?;
+                let mut dst = File::create(&temp)?;
+                std::io::copy(&mut src, &mut dst)?;
+                dst.sync_all()?;
+                drop(dst);
+                fs::rename(&temp, to)
+            })();
+            if moved.is_err() {
+                let _ = fs::remove_file(&temp);
+                return moved;
+            }
             fs::remove_file(part)?;
         }
         Ok(())

@@ -61,8 +61,15 @@ pub(super) fn cache_dir(state: &AppState) -> PathBuf {
 /// The installed scanner: the sealed version's when it is there, else the newest other one.
 pub(crate) fn installed() -> Option<Installed> {
     let read = |version: &str| {
-        let binary = version_dir(version).join(binary_name());
-        binary.is_file().then(|| Installed {
+        let root = version_dir(version);
+        let binary = root.join(binary_name());
+        let ok = binary
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+            && (version == "dev"
+                || !crate::components::integrity::verify_installed_dir(&root, false, false)
+                    .is_damaged());
+        ok.then(|| Installed {
             version: version.to_string(),
             binary,
         })

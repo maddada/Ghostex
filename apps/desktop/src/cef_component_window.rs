@@ -580,9 +580,12 @@ fn bundled_cef_runtime_dir() -> Option<PathBuf> {
 #[cfg(any(target_os = "linux", test))]
 fn verify_cef_runtime_files(runtime_dir: &Path) -> Result<(), String> {
     let library_path = runtime_dir.join("libcef.so");
-    if !library_path.is_file() {
+    if !library_path
+        .metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    {
         return Err(format!(
-            "The verified CEF component is missing its runtime library at {}.",
+            "The verified CEF component is missing or empty at {}.",
             library_path.display()
         ));
     }
@@ -593,6 +596,13 @@ fn verify_cef_runtime_files(runtime_dir: &Path) -> Result<(), String> {
                 required.display()
             ));
         }
+    }
+    if let component_store::IntegrityOutcome::Damaged(reason) =
+        component_store::verify_recorded_sizes_and_hashes(runtime_dir, &["libcef.so"])
+    {
+        return Err(format!(
+            "The verified CEF component is damaged on disk: {reason}."
+        ));
     }
     Ok(())
 }
@@ -605,9 +615,12 @@ fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), CefRuntimeProblem> {
     #[cfg(target_os = "windows")]
     let library_path = runtime_dir.join("libcef.dll");
     #[cfg(not(target_os = "linux"))]
-    if !library_path.is_file() {
+    if !library_path
+        .metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    {
         return Err(CefRuntimeProblem::files_unusable(format!(
-            "The verified CEF component is missing its runtime library at {}.",
+            "The verified CEF component is missing or empty at {}.",
             library_path.display()
         )));
     }
@@ -619,6 +632,14 @@ fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), CefRuntimeProblem> {
                 required.display()
             )));
         }
+    }
+    #[cfg(target_os = "windows")]
+    if let component_store::IntegrityOutcome::Damaged(reason) =
+        component_store::verify_recorded_sizes_and_hashes(runtime_dir, &["libcef.dll"])
+    {
+        return Err(CefRuntimeProblem::files_unusable(format!(
+            "The verified CEF component is damaged on disk: {reason}."
+        )));
     }
     #[cfg(target_os = "macos")]
     {
