@@ -9325,7 +9325,7 @@
  "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "Включите Ghostex Flow, где чаты, терминалы и веб-страницы стоят рядом, и выберите, как по нему перемещаться.",
  "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs.": "Ваши чаты, терминалы и веб-страницы стоят рядом, и вы листаете их жестом. У каждого проекта боковой панели своя лента. Выключите, чтобы вернуть «Классический», окно с одним чатом и его вкладками.",
  "You are in Flow": "Вы во Flow",
- "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail.": "Чтобы вернуться, откройте три точки на панели значков и выберите «Классический». Булавка закрепит его на панели.",
+ "To go back, open the three dots on the rail and pick Classic. If you don't see them, click the rail's arrow first.": "Чтобы вернуться, откройте три точки на панели значков и выберите «Классический». Если их не видно, сначала нажмите стрелку на панели.",
  "To go back to Classic, turn off Ghostex Flow in Settings > Flow.": "Чтобы вернуться в «Классический», выключите Ghostex Flow в Настройки > Flow.",
  "Click twice to turn it off. Your chats stay, in Classic.": "Нажмите дважды, чтобы выключить. Ваши чаты останутся в окне «Классический»."
 }

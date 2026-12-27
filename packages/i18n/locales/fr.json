@@ -9322,7 +9322,7 @@
  "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "Activez Ghostex Flow, avec vos chats, terminaux et pages web côte à côte, et choisissez comment vous y déplacer.",
  "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs.": "Vos chats, terminaux et pages web sont côte à côte, et vous les parcourez d'un balayage. Chaque projet de la barre latérale a sa propre bande. Désactivez-le pour retrouver Classique, la fenêtre avec un chat et ses onglets.",
  "You are in Flow": "Vous êtes dans Flow",
- "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail.": "Pour revenir, ouvrez les trois points du rail et choisissez Classique. Son épingle le place sur le rail.",
+ "To go back, open the three dots on the rail and pick Classic. If you don't see them, click the rail's arrow first.": "Pour revenir, ouvrez les trois points du rail et choisissez Classique. Si vous ne les voyez pas, cliquez d'abord sur la flèche du rail.",
  "To go back to Classic, turn off Ghostex Flow in Settings > Flow.": "Pour revenir à Classique, désactivez Ghostex Flow dans Paramètres > Flow.",
  "Click twice to turn it off. Your chats stay, in Classic.": "Cliquez deux fois pour le désactiver. Vos chats restent, dans Classique."
 }

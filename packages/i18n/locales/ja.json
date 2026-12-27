@@ -9326,7 +9326,7 @@
  "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "チャット、ターミナル、Web ページを横に並べる Ghostex Flow をオンにして、移動方法を選びます。",
  "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs.": "チャット、ターミナル、Web ページが横に並び、スワイプで移動します。サイドバーの各プロジェクトに専用のストリップがあります。オフにすると、チャット1つとそのタブを表示する「クラシック」になります。",
  "You are in Flow": "Flow を表示しています",
- "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail.": "戻るには、レールの3つの点を開いて「クラシック」を選びます。ピンを押すとレールに置けます。",
+ "To go back, open the three dots on the rail and pick Classic. If you don't see them, click the rail's arrow first.": "戻るには、レールの3つの点を開いて「クラシック」を選びます。見えないときは、先にレールの矢印をクリックします。",
  "To go back to Classic, turn off Ghostex Flow in Settings > Flow.": "「クラシック」に戻るには、設定 > Flow で Ghostex Flow をオフにします。",
  "Click twice to turn it off. Your chats stay, in Classic.": "2回クリックするとオフになります。チャットは「クラシック」に残ります。"
 }

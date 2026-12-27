@@ -287,6 +287,10 @@ impl GhostexGpuiApp {
         }
         let mut patch = serde_json::Map::new();
         flow::turn_on_for_install(&mut patch);
+        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+        flow::keep_classic_in_reach(settings.object(), &mut patch);
+        // Said to them even if another computer of theirs heard it already.
+        patch.insert(flow::WAY_BACK_SHOWN_KEY.to_string(), Value::Bool(false));
         self.save_flow_settings(patch, cx);
         let show = |app: &mut Self, cx: &mut Context<Self>| {
             app.islands_settings_changed(cx);
@@ -314,7 +318,7 @@ impl GhostexGpuiApp {
         let way_back = if off_the_rail {
             "To go back to Classic, turn off Ghostex Flow in Settings > Flow."
         } else {
-            "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail."
+            "To go back, open the three dots on the rail and pick Classic. If you don't see them, click the rail's arrow first."
         };
         self.upsert_gpui_app_toast(
             GpuiAppToast {

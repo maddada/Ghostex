@@ -9323,7 +9323,7 @@
  "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "Sohbetlerini, terminallerini ve web sayfalarını yan yana gösteren Ghostex Flow'u aç ve içinde nasıl gezineceğini seç.",
  "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs.": "Sohbetlerin, terminallerin ve web sayfaların yan yana durur, aralarında kaydırarak gezersin. Kenar çubuğundaki her projenin kendi şeridi vardır. Tek sohbet ve sekmelerini gösteren pencere olan Klasik için kapat.",
  "You are in Flow": "Flow'dasın",
- "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail.": "Geri dönmek için raydaki üç noktayı aç ve Klasik'i seç. İğnesi onu raya koyar.",
+ "To go back, open the three dots on the rail and pick Classic. If you don't see them, click the rail's arrow first.": "Geri dönmek için raydaki üç noktayı aç ve Klasik'i seç. Göremiyorsan önce raydaki oka tıkla.",
  "To go back to Classic, turn off Ghostex Flow in Settings > Flow.": "Klasik'e dönmek için Ayarlar > Flow'da Ghostex Flow'u kapat.",
  "Click twice to turn it off. Your chats stay, in Classic.": "Kapatmak için iki kez tıkla. Sohbetlerin Klasik'te kalır."
 }

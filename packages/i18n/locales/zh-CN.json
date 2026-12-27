@@ -9328,7 +9328,7 @@
  "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "开启 Ghostex Flow，让聊天、终端和网页并排显示，并选择如何在其中移动。",
  "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs.": "你的聊天、终端和网页并排显示，你可以滑动浏览。侧边栏中的每个项目都有自己的一条。关闭后使用“经典”，即只显示一个聊天及其标签页的窗口。",
  "You are in Flow": "你在 Flow 中",
- "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail.": "要返回，请打开图标栏的三个点并选择“经典”。点它的图钉可把它放到图标栏上。",
+ "To go back, open the three dots on the rail and pick Classic. If you don't see them, click the rail's arrow first.": "要返回，请打开图标栏的三个点并选择“经典”。如果看不到，请先点击图标栏上的箭头。",
  "To go back to Classic, turn off Ghostex Flow in Settings > Flow.": "要返回“经典”，请在 设置 > Flow 中关闭 Ghostex Flow。",
  "Click twice to turn it off. Your chats stay, in Classic.": "点击两次即可关闭。你的聊天会保留在“经典”中。"
 }
