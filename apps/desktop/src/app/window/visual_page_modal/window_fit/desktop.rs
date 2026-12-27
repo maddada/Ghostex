@@ -6,7 +6,6 @@
 
 use gpui::{App, AsyncWindowContext, Bounds, Pixels, Task, Window};
 
-#[cfg(not(target_os = "linux"))]
 use crate::app::ghostex_capture::platform;
 use crate::app::helpers::{cef_parent_native_view, main_window_handle};
 
@@ -55,6 +54,13 @@ pub(super) fn before_opening(
     cx: &App,
 ) -> Desktop {
     os::before_opening(main_native, main, page, last, cx)
+}
+
+/// Asks the system for the frame the window should already have.
+pub(super) fn ask_again(frame: Bounds<Pixels>, cx: &mut AsyncWindowContext) {
+    if let Ok(Some(native)) = cx.update(|window, _| native(window)) {
+        platform::set_window_frame(native, frame, 1.0);
+    }
 }
 
 pub(super) use os::{look, place};
