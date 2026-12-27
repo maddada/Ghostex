@@ -32,6 +32,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 pub(crate) mod global_shortcut;
 pub(crate) mod keyboard;
 mod minimize_places;
+pub(crate) mod usable_areas;
 pub(crate) use minimize_places::{
     learn_active_window, omarchy_minimizes_window, watch_minimize_places,
 };

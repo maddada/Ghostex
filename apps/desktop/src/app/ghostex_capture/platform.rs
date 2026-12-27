@@ -79,6 +79,8 @@ unsafe extern "C" {
     fn GhostexGpuiDetachChildWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiDetachChildWindowWhileDragged(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiWindowHasParent(native_view: *mut std::ffi::c_void) -> bool;
+    fn GhostexGpuiWindowMinimized(native_view: *mut std::ffi::c_void) -> bool;
+    fn GhostexGpuiRejoinCarryingWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiAttachPageWindowToMainWindow(
         native_view: *mut std::ffi::c_void,
         main_native_view: *mut std::ffi::c_void,
@@ -267,12 +269,14 @@ pub(crate) fn window_frame(native: NativeWindow) -> Option<Bounds<Pixels>> {
     }
 }
 
-/// Whether the window is minimised. Only Windows minimises the floating page window on its own
-/// (it is a child window everywhere else), so elsewhere this is false.
+/// Whether the window is minimised, on Windows and macOS; elsewhere this is false. (Only Windows
+/// minimises the floating page window on its own: it is a child window everywhere else.)
 pub(crate) fn window_minimized(native: NativeWindow) -> bool {
+    #[cfg(target_os = "macos")]
+    return unsafe { GhostexGpuiWindowMinimized(native as *mut std::ffi::c_void) };
     #[cfg(target_os = "windows")]
     return unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(native as _) } != 0;
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = native;
         false
@@ -318,6 +322,13 @@ pub(crate) fn detach_from_parent(native: NativeWindow) {
     };
     #[cfg(not(target_os = "macos"))]
     let _ = native;
+}
+
+/// After the app moved a page window to another display: puts one that stood on its own there back
+/// on the main window when it is on the main window's display now. macOS only.
+#[cfg(target_os = "macos")]
+pub(crate) fn rejoin_carrying_window(native: NativeWindow) {
+    unsafe { GhostexGpuiRejoinCarryingWindow(native as *mut std::ffi::c_void) };
 }
 
 /// Takes a child window off its parent for a drag of its own and puts it back once the mouse

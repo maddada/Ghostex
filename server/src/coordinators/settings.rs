@@ -361,10 +361,10 @@ fn read_view(
         },
         "coordinators": coordinators_view(db, repository)?,
         "flowPageSeen": super::flow_page_seen(db)?.is_some(),
-        // "Use Coordinator v2" (a settings-file key the phone shows and saves with
-        // `updateSettingsPatch`); a gxserver from before 2026-12-07 answers no such field.
-        "useCoordinatorV2": super::new_coordinator_generation() == super::CoordinatorVersion::V2,
-        // "Continue worker threads after Ghostex closes", the same way (W541).
+        // No `useCoordinatorV2`: every new coordinator is v2 (versions.rs), and a phone hides its
+        // "Use Coordinator v2" row when the field is missing.
+        // "Continue worker threads after Ghostex closes", a settings-file key the phone shows and
+        // saves with `updateSettingsPatch` (W541).
         "continueWorkersAfterRestart": super::continue_workers_after_restart(
             &crate::paths::get_gxserver_paths(None)
         ),
@@ -515,7 +515,7 @@ pub(super) fn apply_change(
 }
 
 /// `/api/readCoordinatorSettings` `{}` answers `{ setup, agents, lowUsageChoices, computers,
-/// coordinators, flowPageSeen, useCoordinatorV2 }` (`{ flowPage: true }` also writes the How
+/// coordinators, flowPageSeen }` (`{ flowPage: true }` also writes the How
 /// coordinators work page and adds `flowPagePath`); `/api/setCoordinatorSettings` takes one change (see
 /// [`apply_change`]) and answers the same. `/api/tellCoordinatorReread` is routed with the chat
 /// queue (server/route_http/sessions.rs), which [`tell_coordinator_reread`] checks for.
