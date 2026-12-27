@@ -87,8 +87,18 @@ impl AccountsTab {
                 if state.starts_with("accounts-token") && state != "accounts-token-cover-list" =>
             {
                 self.pane = Some(Pane::Account("claude-1".into()));
-                if state == "accounts-token-ending" {
-                    self.preview_token_ending("claude-1");
+                match state {
+                    "accounts-token-ending" => self.preview_token_ending("claude-1"),
+                    "accounts-token-paste" => {
+                        self.preview_token_paste("claude-1", None, window, cx)
+                    }
+                    "accounts-token-paste-refused" => self.preview_token_paste(
+                        "claude-1",
+                        Some("Claude didn't accept this token. Check that you copied all of it, or make a new one."),
+                        window,
+                        cx,
+                    ),
+                    _ => {}
                 }
             }
             "accounts-antigravity" | "accounts-antigravity-signed-out" => {
