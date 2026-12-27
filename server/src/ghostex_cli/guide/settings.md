@@ -477,6 +477,7 @@ How to use this file:
 - **sidebarRailPins** `sidebarRailPins` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **sidebarRailKept** `sidebarRailKept` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **sidebarRailOff** `sidebarRailOff` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
+- **sidebarRailStartedNew** `sidebarRailStartedNew` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **nativeModeIntro** `nativeModeIntro` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **unifiedProjectOrder** `unifiedProjectOrder` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **experienceLevel** `experienceLevel` (text, default (empty)) [not agent-writable]: App-managed state saved with the settings; not a user preference.
@@ -510,6 +511,7 @@ How to use this file:
 
 - **Broadcast mode** `screenshotMode` (boolean, default false): Hide emails, keys, IPs, hosts, pairing codes, account names and your home folder on screen while you stream, record or take screenshots, and cover web pages and the Code tab until you allow them. Agents still get the real text and Copy copies it. A Broadcasting pill shows while it is on. It syncs to your other computers and your phone. It can't catch everything: pictures, other apps and passwords that look like words still show.
 - **Turn on Broadcast mode automatically** `broadcastAutoOn` (boolean, default true) [not agent-writable]: Broadcast mode turns on by itself while Ghostex shares this computer's screen or your phone records its screen, and off again when that stops. Off: only you turn it on. It syncs to your other computers and your phone.
+- **Agents hide private things in pictures** `agentsHideInPictures` (boolean, default false): On, agents blur or cover names, emails and keys in the pictures they show you. Off, pictures stay as they are, which saves tokens. It syncs to your other computers and your phone.
 - **Hide emails** `hideAccountEmails` (boolean, default false) [not agent-writable]: Mask your account email addresses in Ghostex, also while Broadcast mode is off. Account names stay.
 ## Flow (tab `flow`)
 
@@ -556,7 +558,6 @@ How to use this file:
 - **Accounts threads may use** `coordinatorAccounts` (Settings UI row without a settings key; use `ghostex settings open`): Set on each account in Settings > Accounts.
 ### Playbook
 
-- **Use Coordinator v2** `coordinatorUseV2` (boolean, default false): New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator shows Coordinator v2 is out! above its chat box.
 - **Continue worker threads after Ghostex closes** `coordinatorContinueWorkersAfterRestart` (boolean, default false): Worker threads that were working when Ghostex or the computer closed continue by themselves when it starts again, compacting long ones first. Off, their coordinator asks you first with Continue and Not now.
 - **Close finished workers** `closeFinishedWorkers` (boolean, default true): A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.
 - **Customize coordinator** `orchestratorPlaybook` (Settings UI row without a settings key; use `ghostex settings open`): Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files.

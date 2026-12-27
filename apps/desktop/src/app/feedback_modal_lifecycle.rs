@@ -32,7 +32,8 @@ impl GhostexGpuiApp {
             ),
             agent_machine: self.feedback_agent_machine(),
             #[cfg(not(ghostex_web))]
-            offline_diagnostics: Some(feedback_offline_diagnostics),
+            offline_diagnostics: (!crate::crash_report::test_copy_blocks_send())
+                .then_some(feedback_offline_diagnostics),
             #[cfg(ghostex_web)]
             offline_diagnostics: None,
             scrub_context: feedback_scrub_context(),

@@ -24,6 +24,7 @@ mod local_provider;
 pub(crate) mod long_token;
 mod ops;
 mod params;
+pub(crate) mod pasted_token;
 pub(crate) mod presentation;
 mod project;
 mod providers;

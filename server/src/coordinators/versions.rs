@@ -425,20 +425,12 @@ pub(crate) fn is_version_update(text: &str) -> bool {
     after_version_update(text) == Some("")
 }
 
-/// The settings-file key of "Use Coordinator v2" (Settings > Coordinators).
-pub const USE_COORDINATOR_V2_SETTING: &str = "coordinatorUseV2";
-
 /// The generation a coordinator created now starts on.
 ///
-/// CDXC:Coordinators 2026-12-07 DECISION:
-/// User: "have coordinator v2 available and have a toggle in settings called "Use coordinator v2" when enabled we use it for all new ones". Picked: on, every new coordinator starts on v2; off, on v1; coordinators that exist keep their version either way. Off by default for everyone, so customers stay on v1 until the user has tested v2. Replaces stamping every new coordinator v2 (2026-12 v2 rollout). A v1 coordinator moved with Upgrade to v2 is v2 whatever the switch says.
+/// CDXC:Coordinators 2026-12-27 DECISION:
+/// User, about the "Use Coordinator v2" switch: "turn it on to be by default for all users and even hide the toggle so always has to use this please". Every new or promoted coordinator starts on v2 and nothing can pick v1; `coordinatorUseV2` is retired and a saved value is ignored. Coordinators that exist keep their version until someone moves them. Supersedes the 2026-12-07 switch that was off by default.
 pub fn new_coordinator_generation() -> CoordinatorVersion {
-    let paths = crate::paths::get_gxserver_paths(None);
-    if crate::session_chat_catch_up::chat_setting_enabled(&paths, USE_COORDINATOR_V2_SETTING) {
-        CoordinatorVersion::V2
-    } else {
-        CoordinatorVersion::V1
-    }
+    CoordinatorVersion::V2
 }
 
 /// The model family a coordinator runs on, for telemetry: a closed set, never the model's own

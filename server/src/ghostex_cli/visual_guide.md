@@ -814,6 +814,7 @@ works.
    device can play (H.264 first on phones) and tries the others if it fails.
    Web videos load from their host on Play. Avoid private URLs and filenames
    in labels. Share the Live page link so recipients can stream its recordings.
+   Passwords, keys and tokens never go to GitHub, Discord or a public share link.
 2. The page runs in a sandbox with no origin of its own: `localStorage`,
    cookies and requests to `http://` or `localhost` don't work. Keep state in
    memory. The one way back to you is the reader's answers (below).

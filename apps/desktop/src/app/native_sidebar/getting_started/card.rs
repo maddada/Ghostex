@@ -8,6 +8,7 @@ use super::steps::{Opens, STEPS, Step};
 use crate::{GhostexGpuiApp, app::helpers::*};
 use ghostex_gx_core::MachineId;
 use ghostex_gx_core::extension_panel::panel_project_coordinator;
+use ghostex_i18n::tr;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement, Stateful,
@@ -124,7 +125,7 @@ impl GhostexGpuiApp {
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(name),
+                                    .child(tr(name)),
                             )
                             .child(percent_label(percent, appearance)),
                     )
@@ -179,7 +180,7 @@ impl GhostexGpuiApp {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(name),
+                    .child(tr(name)),
             )
             .child(percent_label(percent, appearance))
             .child(
@@ -262,15 +263,15 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         let scale = appearance.scale;
         let hover = appearance.hover;
-        let hint = format!("{}: {}", step.badge, step.hint);
+        let hint = format!("{}: {}", tr(step.badge), tr(step.hint));
         let count = count.filter(|(progress, _)| !earned && *progress > 0);
         h_flex()
             .id(step.id)
             .role(gpui::Role::Button)
             .aria_label(if earned {
-                format!("{}, done", step.label)
+                format!("{}, done", tr(step.label))
             } else {
-                step.label.to_string()
+                tr(step.label).to_string()
             })
             .h(px(28.0 * scale))
             .px(px(5.0 * scale))
@@ -297,7 +298,7 @@ impl GhostexGpuiApp {
                     .flex_shrink_0()
                     .size(px(21.0 * scale)),
             )
-            .child(div().flex_1().min_w_0().truncate().child(step.label))
+            .child(div().flex_1().min_w_0().truncate().child(tr(step.label)))
             .children(count.map(|(progress, needed)| {
                 div()
                     .flex_shrink_0()
@@ -419,11 +420,11 @@ impl GhostexGpuiApp {
         self.act_on_getting_started("remove_asked", None, |_| {}, cx);
         self.gx_store_confirm_in_app_or(
             ghostex_gx_core::CloseConfirmation {
-                title: "Remove Getting started?".to_owned(),
-                message: REMOVE_ADVICE.to_owned(),
-                confirm_label: "Remove".to_owned(),
+                title: tr("Remove Getting started?").to_owned(),
+                message: tr(REMOVE_ADVICE).to_owned(),
+                confirm_label: tr("Remove").to_owned(),
             },
-            "Keep it",
+            tr("Keep it"),
             Box::new(|app, cx| {
                 let remove = |state: &mut super::state::CardState| {
                     if let Some(board) = state.board.as_mut() {
@@ -451,7 +452,13 @@ impl GhostexGpuiApp {
             ),
             Opens::Ask(words) => match self.getting_started_coordinator() {
                 Some((project_id, session_id)) => {
-                    self.open_local_chat_with_draft(&project_id, &session_id, words, window, cx);
+                    self.open_local_chat_with_draft(
+                        &project_id,
+                        &session_id,
+                        tr(words),
+                        window,
+                        cx,
+                    );
                 }
                 None => self.start_new_coordinator_draft(None, cx),
             },
@@ -503,6 +510,7 @@ fn icon_button(
     label: &'static str,
     appearance: &SidebarAppearance,
 ) -> Stateful<gpui::Div> {
+    let label = tr(label);
     let scale = appearance.scale;
     let hover = appearance.hover;
     div()
@@ -527,6 +535,7 @@ fn last_row_button(
     label: &'static str,
     appearance: &SidebarAppearance,
 ) -> Stateful<gpui::Div> {
+    let label = tr(label);
     let scale = appearance.scale;
     let hover = appearance.hover;
     h_flex()

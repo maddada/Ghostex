@@ -681,14 +681,15 @@ pub(super) fn remember_retired(id: &str) {
 
 /// Clears `id` from the in-memory retirement cache (used when the user undoes "Withdraw page"
 /// within the 10-second Undo window).
-pub(super) fn forget_retired(id: &str) {
+pub(crate) fn forget_retired(id: &str) {
     if let Ok(mut memo) = retired_memo().lock() {
         memo.insert(id.to_string(), false);
     }
 }
 
+/// Whether page `id` was retired or is deleted: either way it waits on nobody.
 pub(crate) fn is_page_retired(dir: &std::path::Path, id: &str) -> bool {
-    page_retired(dir, id)
+    page_retired(dir, id) || super::gone::has_note(dir, id)
 }
 
 fn page_retired(dir: &std::path::Path, id: &str) -> bool {
@@ -719,8 +720,17 @@ pub(crate) fn take_back_retired_pages<'a>(
 ) -> Vec<String> {
     let dir = &state.paths.root_dir;
     let mut taken = Vec::new();
+    let noted = read_retired_page_ids(db, project_id, session_id);
     for id in waiting {
-        if !page_retired(dir, id) {
+        if !is_page_retired(dir, id) {
+            continue;
+        }
+        // Both lists are bounded: a page either has dropped is not put back, or two pages would
+        // push each other out on every refresh.
+        if noted.iter().any(|known| known == id)
+            || (noted.len() >= RETIRED_LIMIT && super::gone::has_note(dir, id))
+        {
+            taken.push(id.to_string());
             continue;
         }
         let result = note_retired_in_session(db, project_id, session_id, id).and_then(|()| {

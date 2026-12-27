@@ -448,6 +448,43 @@ pub(crate) fn mark_entries_withdrawn(
     }
 }
 
+/// Settles the stored waiting entries of the deleted pages `ids` and answers the chats that had one.
+pub(crate) fn settle_gone_pages(
+    db: &rusqlite::Connection,
+    root_dir: &std::path::Path,
+    ids: &[String],
+) -> Vec<(String, String)> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let chats: Vec<(String, String)> = db
+        .prepare(
+            "SELECT projectId, sessionId FROM session_chat_resources
+            WHERE instr(pagesJson, '\"status\":\"waiting\"') > 0",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        })
+        .unwrap_or_default();
+    let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    chats
+        .into_iter()
+        .filter(|(project_id, session_id)| {
+            let mut entries = read_entries(db, project_id, session_id);
+            let waiting = entries.iter().any(|entry| {
+                entry.kind == "page" && entry.status == "waiting" && ids.contains(entry.id.as_str())
+            });
+            if !waiting {
+                return false;
+            }
+            repair_linked_pages(root_dir, &mut entries);
+            write_entries(db, project_id, session_id, &entries).is_ok()
+        })
+        .collect()
+}
+
 /// Restores a withdrawn Live page entry in `session_chat_resources` back to `"waiting"` when the
 /// user undoes "Withdraw page" within the 10-second Undo window.
 pub(crate) fn restore_withdrawn_page(
@@ -502,7 +539,12 @@ pub(crate) fn reopen_answered_page(
 
 /// Pushes a state frame to the session's open chats, and to its coordinator's when it is a thread
 /// (its pages are listed there).
-fn announce(state: &AppState, db: &rusqlite::Connection, project_id: &str, session_id: &str) {
+pub(crate) fn announce(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) {
     let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
     let mut targets = vec![(project_id.to_string(), session_id.to_string())];
     if let Ok(Some(thread)) = crate::coordinators::read_thread(db, project_id, session_id) {
@@ -515,8 +557,8 @@ fn announce(state: &AppState, db: &rusqlite::Connection, project_id: &str, sessi
     }
 }
 
-/// A waiting page this gxserver stored itself (`linked_from`) always has an address, and leaves the
-/// list once its files are gone.
+/// A waiting page this gxserver stored itself (`linked_from`) always has an address, and any waiting
+/// page leaves the list once its files are deleted here (visual_pages/gone.rs).
 ///
 /// CDXC:LivePages 2026-12-24 WHY:
 /// Only a running session's chat is read again on its own, so a sleeping coordinator kept the rows written before linked pages had an address (session_chat_open_questions.rs `linked_pages`), and a tap on them still said "That question isn't in this chat any more." after the update. So the rows are put right as they are sent, too.
@@ -533,9 +575,18 @@ fn repair_linked_pages(root_dir: &std::path::Path, entries: &mut [ResourceEntry]
             ))
         })
         .collect();
-    for entry in entries.iter_mut().filter(|entry| {
-        entry.kind == "page" && entry.status == "waiting" && entry.linked_from.is_some()
-    }) {
+    for entry in entries
+        .iter_mut()
+        .filter(|entry| entry.kind == "page" && entry.status == "waiting")
+    {
+        if crate::visual_pages::has_gone_note(root_dir, &entry.id) {
+            let answered = crate::visual_pages::page_answered(root_dir, &entry.id);
+            entry.status = if answered { "answered" } else { "withdrawn" }.to_string();
+            continue;
+        }
+        if entry.linked_from.is_none() {
+            continue;
+        }
         if crate::visual_pages::is_page_gone(root_dir, &entry.id) {
             entry.status = "withdrawn".to_string();
         } else if entry.url.is_none() {

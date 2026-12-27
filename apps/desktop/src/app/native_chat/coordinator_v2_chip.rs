@@ -67,7 +67,7 @@ impl NativeChatView {
             (
                 ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
                 "Coordinator v2 is out!",
-                "See what's new in Coordinator v2 and migrate this coordinator.".to_string(),
+                "New coordinators start on v2. This one keeps working as it is. Click to see what's new or migrate it.".to_string(),
                 tone,
                 tone.opacity(if p.light { 0.1 } else { 0.14 }),
                 tone.opacity(0.4),
