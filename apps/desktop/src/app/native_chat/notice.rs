@@ -1007,7 +1007,9 @@ impl NativeChatView {
             button.on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    this.menu_toggle.arm(NOTICE_OTHER_AGENTS_TRIGGER);
+                    if this.chat_menu_toggled_shut(NOTICE_OTHER_AGENTS_TRIGGER, cx) {
+                        return;
+                    }
                     this.show_chat_menu_at(rows.clone(), event.position(), 240.0, window, cx);
                 }),
             )

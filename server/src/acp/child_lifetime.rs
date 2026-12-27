@@ -120,12 +120,28 @@ pub(super) struct ChildLifetime {
     job: Option<std::os::windows::io::OwnedHandle>,
 }
 
+/// The agent child this host is running, 0 when it has none (`stop_attached_child`).
+#[cfg(unix)]
+static ATTACHED_CHILD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Stops the agent child of a host that exits while the agent is still starting, with all it
+/// started: `PR_SET_PDEATHSIG` reaches only the child itself, so a start script's own programs
+/// would stay behind.
+#[cfg(unix)]
+pub(super) fn stop_attached_child() {
+    terminate_child_on_host_signal(
+        ATTACHED_CHILD.swap(0, std::sync::atomic::Ordering::AcqRel),
+        None,
+    );
+}
+
 impl ChildLifetime {
     /// Attach platform lifetime protection to a freshly spawned agent `child`.
     pub(super) fn attach(child: &Child, target: Option<&ChildRecordTarget>) -> Self {
         #[cfg(unix)]
         {
             let child_pid = child.id();
+            ATTACHED_CHILD.store(child_pid, std::sync::atomic::Ordering::Release);
             let host_pid = std::process::id();
             let host_start = unix_impl::process_start_id(host_pid);
             let child_start = unix_impl::process_start_id(child_pid);
@@ -187,8 +203,11 @@ impl ChildLifetime {
             let _ = watcher.wait();
         }
         #[cfg(unix)]
-        if let Some(record) = self.record.take() {
-            record.remove();
+        {
+            ATTACHED_CHILD.store(0, std::sync::atomic::Ordering::Release);
+            if let Some(record) = self.record.take() {
+                record.remove();
+            }
         }
         #[cfg(windows)]
         {
