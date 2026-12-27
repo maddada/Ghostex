@@ -26,7 +26,7 @@ pub(crate) struct PrepaintState {
     /// Per-line fenced-code-block background (rounded full-width box).
     backgrounds: Vec<Option<CodeBg>>,
     /// `Some` for a line painted as a table-grid row instead of source.
-    tables: Vec<Option<TableRow>>,
+    tables: Vec<Option<std::rc::Rc<TableRow>>>,
     /// Per-line display→source byte map for marker-hidden rows (W6).
     maps: Vec<Option<std::rc::Rc<Vec<usize>>>>,
     /// Per-line gutter decoration (blockquote / list / checkbox).
@@ -249,7 +249,7 @@ impl Element for EditorElement {
                 let mut needed = px(0.);
                 let mut new_tops: Vec<Pixels> = Vec::with_capacity(heights.len());
                 for (i, h) in heights.iter().enumerate() {
-                    let tbl = tables.get(i).and_then(Option::as_ref);
+                    let tbl = tables.get(i).and_then(Option::as_deref);
                     let (top, bot) = line_pads(
                         backgrounds[i],
                         tbl,
@@ -332,7 +332,10 @@ impl Element for EditorElement {
                 // Hand the shaping to this frame's prepaint (see ShapeMemo).
                 if !intrinsic {
                     editor.wrapped_height.set(Some(total));
-                    *editor.shape_memo.borrow_mut() = Some(ShapeMemo {
+                    let mut memos = editor.shape_memo.borrow_mut();
+                    memos.retain(|memo| memo.pass == pass);
+                    memos.push(ShapeMemo {
+                        pass,
                         wrap_width,
                         caret_row,
                         selection,
@@ -391,12 +394,29 @@ impl Element for EditorElement {
         let sf = window.scale_factor();
         // The measure pass already shaped these exact inputs this frame — use
         // its result instead of shaping the whole document a second time.
-        let memo = editor.shape_memo.borrow_mut().take().filter(|m| {
-            m.wrap_width == wrap_width
-                && m.caret_row == caret_row
-                && m.selection == selection
-                && m.font_size == font_size
-        });
+        // Local change (Ghostex Docs): the measure shaped the rows around where the viewport was a
+        // frame ago. A jump lands past them, so its rows are shaped here instead of drawn empty.
+        {
+            let view = f32::from(window.viewport_size().height);
+            let top = -f32::from(bounds.origin.y);
+            let height = f32::from(bounds.size.height);
+            if let Some((lo, hi)) = editor.shape_band.get()
+                && (top.max(0.) < lo || (top + view).min(height) > hi)
+            {
+                editor.shape_memo.borrow_mut().clear();
+                editor.shape_band.set(Some(shape_band(top, view)));
+            }
+        }
+        // Local change (Ghostex Docs): each width measured this frame kept its shaping, and the
+        // width drawn is not always the one measured last.
+        let memo = std::mem::take(&mut *editor.shape_memo.borrow_mut())
+            .into_iter()
+            .find(|m| {
+                m.wrap_width == wrap_width
+                    && m.caret_row == caret_row
+                    && m.selection == selection
+                    && m.font_size == font_size
+            });
         let ShapedDoc {
             extra_top,
             wrapped,
@@ -485,10 +505,7 @@ impl Element for EditorElement {
         {
             let vh = f32::from(window.viewport_size().height).max(1.);
             let top = -f32::from(bounds.origin.y);
-            let q = 512.0;
-            let lo = (((top - vh) / q).floor() * q).max(0.);
-            let hi = ((top + 2. * vh) / q).ceil() * q;
-            editor.shape_band.set(Some((lo, hi)));
+            editor.shape_band.set(Some(shape_band(top, vh)));
         }
 
         // Top offset of each logical line (running sum of variable wrap heights),
@@ -502,7 +519,7 @@ impl Element for EditorElement {
             // and neither table affordance overlaps the adjacent line.
             let (top_pad, bot_pad) = line_pads(
                 backgrounds.get(idx).copied().flatten(),
-                tables.get(idx).and_then(Option::as_ref),
+                tables.get(idx).and_then(Option::as_deref),
                 extra_top.get(idx).copied().unwrap_or(px(0.)),
             );
             y += top_pad;
@@ -828,7 +845,7 @@ impl Element for EditorElement {
             for (i, line_shaped) in wrapped.iter().enumerate() {
                 if widgets.get(i).and_then(Option::as_ref).is_some()
                     || backgrounds.get(i).and_then(Option::as_ref).is_some()
-                    || tables.get(i).and_then(Option::as_ref).is_some()
+                    || tables.get(i).and_then(Option::as_deref).is_some()
                     || !on_screen(i)
                 {
                     continue;
@@ -1080,7 +1097,7 @@ impl Element for EditorElement {
                 if let Some((crow, ccell, _)) = caret_pos
                     && crow >= tbl_header
                     && crow <= i
-                    && let Some(rt) = tables.get(crow).and_then(Option::as_ref)
+                    && let Some(rt) = tables.get(crow).and_then(Option::as_deref)
                     && !rt.col_widths.is_empty()
                 {
                     let cc = ccell.min(rt.col_widths.len() - 1);
@@ -1126,7 +1143,7 @@ impl Element for EditorElement {
                     // gutter, not over the note column's edge.
                     let pill_x = if t.rtl { left + width } else { left };
                     for line in tbl_header..=i {
-                        let Some(rt) = tables.get(line).and_then(Option::as_ref) else {
+                        let Some(rt) = tables.get(line).and_then(Option::as_deref) else {
                             continue;
                         };
                         if rt.is_separator || rt.is_header {
@@ -1238,7 +1255,7 @@ impl Element for EditorElement {
                     let b = e.min(editor.line_end(row)) - line_start;
                     // Table row: highlight between the cell positions of the selection
                     // ends (not raw-source geometry).
-                    if let Some(t) = tables.get(row).and_then(Option::as_ref) {
+                    if let Some(t) = tables.get(row).and_then(Option::as_deref) {
                         let table_w: Pixels = t.col_widths.iter().copied().sum();
                         let tleft = editor.table_left(t, row, &bounds);
                         // Endpoint x's: inside a cell, the exact caret x; at
@@ -1467,7 +1484,7 @@ impl Element for EditorElement {
                     text_color,
                 );
                 (Some(c), Vec::new())
-            } else if let Some(t) = tables.get(row).and_then(Option::as_ref)
+            } else if let Some(t) = tables.get(row).and_then(Option::as_deref)
                 && let Some((x, y_off, _, _)) = table_caret_pos(
                     t,
                     col,
@@ -1527,7 +1544,7 @@ impl Element for EditorElement {
                 Some((rows, first, last)) => {
                     let mut quads = Vec::new();
                     for row in rows {
-                        let Some(t) = tables.get(row).and_then(Option::as_ref) else {
+                        let Some(t) = tables.get(row).and_then(Option::as_deref) else {
                             continue;
                         };
                         let lh = line_heights.get(row).copied().unwrap_or(base_lh);
@@ -2061,7 +2078,7 @@ impl Element for EditorElement {
                     markdown_syntax::TaskState::Open => {}
                 }
             }
-            if let Some(t) = prepaint.tables.get(i).and_then(Option::as_ref) {
+            if let Some(t) = prepaint.tables.get(i).and_then(Option::as_deref) {
                 // A wide table keeps natural columns, scrolled by sx and
                 // clipped to the viewport — rows paint shifted under a mask.
                 let table_w: Pixels = t.col_widths.iter().copied().sum();
@@ -2081,7 +2098,7 @@ impl Element for EditorElement {
                 if t.is_header && matches!(t.style, markdown_syntax::TableStyle::Grid) {
                     let mut total_h = px(0.);
                     for j in i..prepaint.tables.len() {
-                        match prepaint.tables[j].as_ref() {
+                        match prepaint.tables[j].as_deref() {
                             Some(tr) => {
                                 total_h += prepaint.line_heights[j];
                                 if tr.is_last {
@@ -3408,8 +3425,8 @@ fn shape_document(
         let hit = caches
             .region_cols
             .borrow()
-            .as_ref()
-            .filter(|(k, cols)| *k == cols_key && cols.len() == regions.len())
+            .iter()
+            .find(|(k, cols)| *k == cols_key && cols.len() == regions.len())
             .map(|(_, cols)| cols.clone());
         match hit {
             Some(cols) => cols,
@@ -3432,7 +3449,7 @@ fn shape_document(
                         })
                         .collect(),
                 );
-                *caches.region_cols.borrow_mut() = Some((cols_key, cols.clone()));
+                keep_newest(&mut caches.region_cols.borrow_mut(), (cols_key, cols.clone()));
                 cols
             }
         }
@@ -3517,12 +3534,27 @@ fn shape_document(
         wrap_width.map(f32::from).unwrap_or(-1.).to_bits().hash(&mut h);
         tab_indent.hash(&mut h);
         md.is_some().hash(&mut h);
+        caches.highlighter_gen.get().hash(&mut h);
+        if let Some(r) = col_resize {
+            r.header_row.hash(&mut h);
+            r.col.hash(&mut h);
+            r.width.to_bits().hash(&mut h);
+        }
         h.finish()
     };
+    // This width's rows go in front, so the rest of the call finds them there.
     {
-        let mut rows = caches.plain_rows.borrow_mut();
-        if rows.0 != plain_epoch || rows.1.len() != lines.len() {
-            *rows = (plain_epoch, vec![None; lines.len()]);
+        let mut kept = caches.plain_rows.borrow_mut();
+        match kept
+            .iter()
+            .position(|(epoch, rows)| *epoch == plain_epoch && rows.len() == lines.len())
+        {
+            Some(at) => kept.swap(0, at),
+            None => {
+                keep_newest(&mut kept, (plain_epoch, vec![None; lines.len()]));
+                let last = kept.len() - 1;
+                kept.swap(0, last);
+            }
         }
     }
     let folded_rows: Option<Vec<bool>> = (!alert_folds.is_empty()).then(|| {
@@ -3549,7 +3581,7 @@ fn shape_document(
         if idx > 0 {
             let (tp, bp) = line_pads(
                 out.backgrounds[idx - 1],
-                out.tables[idx - 1].as_ref(),
+                out.tables[idx - 1].as_deref(),
                 out.extra_top[idx - 1],
             );
             y_acc += tp + bp + out.heights[idx - 1] * out.wrap_rows[idx - 1] as f32;
@@ -3559,20 +3591,37 @@ fn shape_document(
         // and any fold, stands in with its kept height and mark before any of the parsing below,
         // so a scroll costs the rows near the viewport rather than the whole document.
         if let Some((lo, hi)) = band
-            && !in_fence
             && caret_row != Some(idx)
             && scan.plain_rows.get(idx).copied().unwrap_or(false)
             && !sel_rows.as_ref().is_some_and(|rows| rows.contains(&idx))
             && !folded_rows.as_ref().is_some_and(|rows| rows[idx])
-            && let Some(row) = caches.plain_rows.borrow().1.get(idx).copied().flatten()
+            && let Some(row) = caches.plain_rows.borrow()[0].1.get(idx).cloned().flatten()
+            && row.code.is_some() == in_fence
             && (y_acc > hi || y_acc + row.height * (row.rows as f32) < lo)
+            // The caret on a table's `|---|` line shows the whole table as source.
+            && !(row.table.is_some()
+                && caret_row.is_some_and(|caret| {
+                    regions
+                        .iter()
+                        .any(|r| r.lines.contains(&idx) && r.lines.start + 1 == caret)
+                }))
         {
-            close_code_block(&mut out, &mut code_block, &mut code_w, wrap_width);
+            if row.code.is_none() {
+                close_code_block(&mut out, &mut code_block, &mut code_w, wrap_width);
+            }
             alert_run = None;
             if let Some(rtl) = row.strong_rtl {
                 last_strong_rtl = rtl;
             }
             out.push_offscreen(row.height, row.mark, row.rows);
+            if let Some((mut background, width)) = row.code {
+                background.top = code_block.is_empty();
+                background.bottom = false;
+                *out.backgrounds.last_mut().expect("the row just pushed") = Some(background);
+                code_block.push(out.backgrounds.len() - 1);
+                code_w = code_w.max(width);
+            }
+            *out.tables.last_mut().expect("the row just pushed") = row.table;
             line_start = line_end + 1;
             continue;
         }
@@ -3879,7 +3928,7 @@ fn shape_document(
                     (caret_row == Some(idx) && selection.0 == selection.1)
                         .then(|| selection.0.saturating_sub(line_start)),
                 );
-                TableRow {
+                std::rc::Rc::new(TableRow {
                     cells,
                     views,
                     cell_ranges,
@@ -3894,7 +3943,7 @@ fn shape_document(
                     border: md.map_or(base_color, |m| m.marker),
                     shade: md.map_or(hsla(0., 0., 0., 0.), |m| m.code_bg),
                     rtl: r.rtl,
-                }
+                })
             });
 
         // A line shows full source while a non-empty selection touches it (so the
@@ -4585,17 +4634,19 @@ fn shape_document(
                 && caret_row != Some(idx)
                 && !sel_hits(&(idx..idx + 1))
                 && widget.is_none()
-                && table.is_none()
-                && bg.is_none()
+                // A table shown as source (the caret is on its `|---|` line) draws other rows.
+                && (table.is_some() || !regions.iter().any(|r| r.lines.contains(&idx)))
                 && line_inline_math.is_empty()
                 && !collapse_marker
-                && let Some(slot) = caches.plain_rows.borrow_mut().1.get_mut(idx)
+                && let Some(slot) = caches.plain_rows.borrow_mut()[0].1.get_mut(idx)
             {
                 *slot = Some(PlainRow {
                     height: h,
                     rows: span,
                     mark,
                     strong_rtl,
+                    code: bg.map(|bg| (bg, line_w)),
+                    table: table.clone(),
                 });
             }
             out.wrap_rows.push(span);
@@ -4640,6 +4691,28 @@ fn shape_document(
         }
     }
     out
+}
+
+/// The rows to shape for a viewport `height` tall that starts at `top`: one more screen each side,
+/// in steps, so it stays the same over small scrolls.
+fn shape_band(top: f32, height: f32) -> (f32, f32) {
+    const STEP: f32 = 512.0;
+    (
+        (((top - height) / STEP).floor() * STEP).max(0.),
+        ((top + 2. * height) / STEP).ceil() * STEP,
+    )
+}
+
+/// Local change (Ghostex Docs): adds `entry` to what is kept per width, letting the oldest go. One
+/// frame measures the document at more than one width, and with room for a single one each measure
+/// threw away what the other had kept: a scroll laid the whole document out three times a frame.
+fn keep_newest<T>(kept: &mut Vec<T>, entry: T) {
+    const WIDTHS: usize = 4;
+    if kept.len() >= WIDTHS {
+        // The front one is in use now.
+        kept.remove(1);
+    }
+    kept.push(entry);
 }
 
 /// Ends the code block being collected, if any: sizes its card to its widest line (plus the inset
