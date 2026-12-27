@@ -44,12 +44,18 @@ impl GpuiRemoteReverseTunnel {
     }
 
     pub(crate) fn terminate(&mut self) {
-        if let Some(child) = self.child.as_mut() {
+        if let Some(mut child) = self.child.take() {
             gpui_forget_remote_tunnel(child.id());
             let _ = child.kill();
             let _ = child.wait();
         }
         self.forward = None;
+    }
+}
+
+impl Drop for GpuiRemoteReverseTunnel {
+    fn drop(&mut self) {
+        self.terminate();
     }
 }
 
