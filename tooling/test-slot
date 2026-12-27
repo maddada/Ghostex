@@ -33,7 +33,7 @@ import contextlib, fcntl, json, os, subprocess, sys, time
 
 CORES = {"app": 3, "emulator": 4, "browser": 3, "build": 0, "windows": 4}      # builds share what the others leave
 MEMORY = {"app": 3, "emulator": 6, "browser": 2, "build": 6, "windows": 8}     # GB from which its own limit slows it down
-NEEDS = {"app": 1.5, "emulator": 5, "browser": 1, "build": 5, "windows": 8}    # GB it is expected to need (measured 28 Dec 2026)
+NEEDS = {"app": 1.5, "emulator": 5, "browser": 1, "build": 5, "windows": 6}    # GB it is expected to need (measured 28 Dec 2026)
 OVER = 4                                             # GB that one build, and what has waited longest, may go over the total, so nothing waits for good
 QUIET_MINUTES = 10                                   # a thread whose test did nothing for this long is asked once to stop it when others wait
 ONE = {"emulator": "one Android emulator at a time", "windows": "one Windows VM at a time"}
