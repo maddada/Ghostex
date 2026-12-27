@@ -505,7 +505,7 @@ impl GhostexGpuiApp {
                                                 })
                                                 .child(label),
                                         )
-                                        // A row's small chip ("New" on Import Chats...), in the
+                                        // A row's small chip ("main" on a project's main folder), in the
                                         // onboarding New chip's look: neutral, never a colour.
                                         .when_some(item["tag"].as_str(), |row, tag| {
                                             let light = crate::app::helpers::chrome_palette::chrome_uses_light_appearance();

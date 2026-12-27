@@ -12,7 +12,7 @@
 //! Consent (Q4282, the user's note): "agent asks but I don't need to allow; Unlink is fine to add but
 //! I don't want linking sessions to be a context menu item at all; it's a niche use case, keep the
 //! lead thing in the guide", and "agents shouldn't have unneeded info/context about this". So there
-//! is no approval step and no Link menu item; the app offers only Unlink and Stop leading, and agents
+//! is no approval step and no Link menu item; the app offers only Unlink (Stop leading is `ghostex lead stop`), and agents
 //! learn about leads only from `ghostex agents guide leads`, which opens with "Only when the user
 //! says 'use ghostex leads command'" (CDXC:LeadLinks 2026-12-16 in ghostex_cli/agents/command.rs). A session may only make itself a lead; the user's own terminal or the app may link
 //! any two. Neither side may be a coordinator or a coordinator's thread (those have threads).

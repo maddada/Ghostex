@@ -1211,8 +1211,6 @@ pub struct SessionRow {
     /// its linked sessions nest under it, folding and counted like a coordinator's threads
     /// (`folds_threads`).
     pub is_lead: bool,
-    /// How many sessions are linked to this lead.
-    pub lead_link_count: u16,
     /// `coordinator_parent` is a lead, not a coordinator: the row is an ordinary session (no Mark
     /// Thread Done) whose menu offers Unlink from its lead.
     pub lead_linked: bool,
