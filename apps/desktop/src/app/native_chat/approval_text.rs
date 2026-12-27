@@ -184,6 +184,7 @@ pub(super) fn command_box_display(
     fallback: &str,
     shell: bool,
     expanded: bool,
+    whole: bool,
     p: &ChatAppearance,
 ) -> AnyElement {
     let s = p.scale;
@@ -202,8 +203,7 @@ pub(super) fn command_box_display(
         .child(
             div()
                 .id("tone-command")
-                .max_h(px(160.0 * s))
-                .overflow_y_scroll()
+                .when(!whole, |row| row.max_h(px(160.0 * s)).overflow_y_scroll())
                 .font_family(super::fonts::CHAT_MONO)
                 .text_size(px(12.6 * s))
                 .line_height(px(20.0 * s))

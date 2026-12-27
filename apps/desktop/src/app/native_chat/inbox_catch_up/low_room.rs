@@ -66,6 +66,53 @@ impl ReadOn {
     ) -> gpui::Div {
         let id = id.into();
         let more = gpui::ElementId::from((id.clone(), "more"));
+        self.scrolled(id, content, edge, p, redraw)
+            .children(self.more.get().then(|| self.fade(more, into, p)))
+    }
+
+    /// [`Self::around`] with More alone and no fade, for a menu: its window's own picture is not
+    /// there to fade into.
+    pub(crate) fn in_menu(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        content: gpui::Div,
+        edge: f32,
+        p: &ChatAppearance,
+        redraw: impl Fn(&mut gpui::App) + 'static,
+    ) -> gpui::Div {
+        let id = id.into();
+        let more = gpui::ElementId::from((id.clone(), "more"));
+        self.scrolled(id, content, edge, p, redraw)
+            .children(self.more.get().then(|| {
+                // The button's fill is thin, and what it covers would show through its word.
+                div()
+                    .absolute()
+                    .bottom(px(6.0 * p.scale))
+                    // At the right end, where a choice's row has no words.
+                    .right(px((edge + 8.0) * p.scale))
+                    .child(
+                        div()
+                            .rounded_full()
+                            .bg(p.menu_opaque())
+                            .child(self.more_button(more, px(36.0 * p.scale), p)),
+                    )
+            }))
+    }
+
+    /// Back to the first line, for the next thing it shows.
+    pub(crate) fn to_top(&self) {
+        self.handle.set_offset(gpui::point(px(0.0), px(0.0)));
+        self.more.set(false);
+    }
+
+    fn scrolled(
+        &self,
+        id: gpui::ElementId,
+        content: gpui::Div,
+        edge: f32,
+        p: &ChatAppearance,
+        redraw: impl Fn(&mut gpui::App) + 'static,
+    ) -> gpui::Div {
         div()
             .relative()
             .w_full()
@@ -81,7 +128,6 @@ impl ReadOn {
                     .track_scroll(&self.handle),
             )
             .child(self.watch(px(edge * p.scale), redraw))
-            .children(self.more.get().then(|| self.fade(more, into, p)))
     }
 
     /// Looks after each layout whether it goes on below, and draws again when that changed.
@@ -125,7 +171,6 @@ impl ReadOn {
                     .opacity(shown),
             }
         });
-        let handle = self.handle.clone();
         div()
             .absolute()
             .left(px(into.side * s))
@@ -143,43 +188,49 @@ impl ReadOn {
                     .w_full()
                     .flex()
                     .justify_center()
-                    .child(
-                        div()
-                            .id(id)
-                            .role(gpui::Role::Button)
-                            .aria_label("More below")
-                            // An answer under it is not pressed with it.
-                            .block_mouse_except_scroll()
-                            .h(px(24.0 * s))
-                            .pl(px(10.0 * s))
-                            .pr(px(8.0 * s))
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0 * s))
-                            .rounded_full()
-                            .text_size(px(12.0 * s))
-                            .line_height(px(16.0 * s))
-                            .text_color(p.foreground)
-                            .chat_filled(p.neutral_button_fills(), true)
-                            .chat_cursor_pointer()
-                            .child("More")
-                            .child(
-                                svg()
-                                    .path("titlebar/chevron-down.svg")
-                                    .size(px(12.0 * s))
-                                    .text_color(p.card_muted),
-                            )
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                // What was in the fade is on top then.
-                                let on = (handle.bounds().size.height - px(height)).max(px(24.0));
-                                let mut to = handle.offset();
-                                to.y = (to.y - on).max(-handle.max_offset().y);
-                                handle.set_offset(to);
-                                window.refresh();
-                            }),
-                    ),
+                    .child(self.more_button(id, px(height), p)),
             )
+            .into_any_element()
+    }
+
+    /// More: scrolls on by what is seen, less the `covered` end of it.
+    fn more_button(&self, id: gpui::ElementId, covered: Pixels, p: &ChatAppearance) -> AnyElement {
+        let s = p.scale;
+        let handle = self.handle.clone();
+        div()
+            .id(id)
+            .role(gpui::Role::Button)
+            .aria_label("More below")
+            // An answer under it is not pressed with it.
+            .block_mouse_except_scroll()
+            .h(px(24.0 * s))
+            .pl(px(10.0 * s))
+            .pr(px(8.0 * s))
+            .flex()
+            .items_center()
+            .gap(px(4.0 * s))
+            .rounded_full()
+            .text_size(px(12.0 * s))
+            .line_height(px(16.0 * s))
+            .text_color(p.foreground)
+            .chat_filled(p.neutral_button_fills(), true)
+            .chat_cursor_pointer()
+            .child("More")
+            .child(
+                svg()
+                    .path("titlebar/chevron-down.svg")
+                    .size(px(12.0 * s))
+                    .text_color(p.card_muted),
+            )
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                // What was in the fade is on top then.
+                let on = (handle.bounds().size.height - covered).max(px(24.0));
+                let mut to = handle.offset();
+                to.y = (to.y - on).max(-handle.max_offset().y);
+                handle.set_offset(to);
+                window.refresh();
+            })
             .into_any_element()
     }
 }
