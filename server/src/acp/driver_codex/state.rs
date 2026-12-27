@@ -333,10 +333,15 @@ impl CodexActivityReporter {
                         } else {
                             "idle"
                         };
+                        // Do not publish an unprompted fresh thread's id before the first turn:
+                        // Codex writes no rollout yet and may replace this thread on an early
+                        // approval/profile reload (`restart_codex_process`). `recovery::start`
+                        // clears `unprompted` right before syncing on the first turn.
+                        let publish_identity = !s.unprompted;
                         (
                             act,
-                            s.thread_id.clone(),
-                            s.thread_path.clone(),
+                            publish_identity.then(|| s.thread_id.clone()).flatten(),
+                            publish_identity.then(|| s.thread_path.clone()).flatten(),
                             front,
                             s.last_turn_interrupted,
                             s.last_turn_stop_error.clone(),
