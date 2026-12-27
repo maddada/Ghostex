@@ -385,8 +385,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("showNotificationOnTerminalBell", J::Bool(false)),
     ("createSessionOnSidebarDoubleClick", J::Bool(false)),
     ("sidebarSessionCycleSkipsSleeping", J::Bool(false)),
-    // CDXC:Sessions 2026-09-10 DECISION:
-    // User: enable parking by default, but keep sleep on park disabled by default.
+    // CDXC:Sessions 2026-12-27 DECISION:
+    // User: "please make park enabled by defualt in ghostex settings i had disabled it before but i think it's useful actually so let's bring it back". Parking is on unless someone turned it off themselves. A parked session also sleeps by default since the settings review of 2026-11-22; both supersede the 2026-09-10 wording.
     ("enableSessionParking", J::Bool(true)),
     ("sleepSessionWhenParking", J::Bool(true)),
     // CDXC:Sessions 2026-12-03 DECISION in server/src/server/session_auto_park.rs: tidy idle chats.

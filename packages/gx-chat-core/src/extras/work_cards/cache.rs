@@ -322,7 +322,6 @@ pub struct DockInputs {
     inbox_statuses_all: bool,
     inbox_review: super::inbox_review::ReviewState,
     inbox_statuses_section_all: std::collections::BTreeMap<String, bool>,
-    suggestion_queue: crate::extras::suggestion_queue::SuggestionQueueState,
     being_built_reading: Option<String>,
     being_built_dropped: std::collections::BTreeSet<String>,
     being_built_restarted: std::collections::BTreeSet<String>,
@@ -402,7 +401,6 @@ impl DockInputs {
             inbox_statuses_all: p.inbox_statuses.all,
             inbox_review: p.inbox_review.clone(),
             inbox_statuses_section_all: p.inbox_statuses.all_map(),
-            suggestion_queue: p.suggestion_queue.clone(),
             being_built_reading: p.being_built.reading.clone(),
             being_built_dropped: p.being_built.dropped.clone(),
             being_built_restarted: p.being_built.restarted.clone(),
@@ -474,7 +472,6 @@ impl DockInputs {
             inbox_statuses_all,
             inbox_review,
             inbox_statuses_section_all,
-            suggestion_queue,
             being_built_reading,
             being_built_dropped,
             being_built_restarted,
@@ -556,7 +553,6 @@ impl DockInputs {
             || *inbox_statuses_all != p.inbox_statuses.all
             || *inbox_review != p.inbox_review
             || *inbox_statuses_section_all != p.inbox_statuses.all_map()
-            || *suggestion_queue != p.suggestion_queue
             || *being_built_reading != p.being_built.reading
             || *being_built_dropped != p.being_built.dropped
             || *being_built_restarted != p.being_built.restarted

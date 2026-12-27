@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use super::inputs::{SectionCollapse, SectionId};
+use super::own_rows::own_row_count;
 use super::view::{NeedsYou, SectionView, SessionRow, SessionView};
 
 /// What `projectSessionSections` returns.
@@ -55,7 +56,7 @@ pub(crate) fn project_session_sections(
             Some(SectionView {
                 id,
                 collapsed: !lone_sessions && collapse.get(id),
-                count: members.len(),
+                count: own_row_count(members.iter().map(|index| &sessions[*index])),
                 contains_active_session: is_active_group
                     && members.iter().any(|index| sessions[*index].is_focused),
                 working_count: members
