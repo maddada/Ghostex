@@ -658,6 +658,8 @@ impl GhostexGpuiApp {
     fn first_setup_decided(&mut self, cx: &mut gpui::Context<Self>) {
         FIRST_SETUP_DECIDED.store(true, std::sync::atomic::Ordering::Relaxed);
         self.islands_put_message_box(cx);
+        // What waits for this looks again (`maybe_open_flow_hello`).
+        cx.notify();
     }
 
     /// The first setup is open, or this launch may still open it.

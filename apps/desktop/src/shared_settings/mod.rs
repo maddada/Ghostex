@@ -40,6 +40,7 @@ pub(crate) mod dark_look_default;
 pub(crate) mod defaults;
 pub(crate) mod delayed_actions_default;
 pub(crate) mod experimental_switches;
+pub(crate) mod flow_hello;
 pub(crate) mod ghostty_config_file;
 pub(crate) mod ghostty_config_migration;
 pub(crate) mod ghostty_config_values;
