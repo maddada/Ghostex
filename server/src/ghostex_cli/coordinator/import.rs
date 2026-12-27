@@ -183,6 +183,18 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
             agents::text(row, "title")
         )
     });
+    print_group(
+        &result["scheduledReminders"],
+        "Scheduled reminders",
+        |row| {
+            format!(
+                "{}: {} (due {})",
+                agents::text(row, "tag"),
+                agents::text(row, "message"),
+                agents::text(row, "dueAt")
+            )
+        },
+    );
     print_group(&result["statuses"], "Unread statuses", |row| {
         format!(
             "{}: {}",
@@ -199,6 +211,41 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
             "Sleeping threads left behind ({}): pass --include-sleeping to move them too.",
             sleeping.len()
         );
+    }
+
+    if let Some(skipped) = result.pointer("/receipt/skipped").and_then(Value::as_array) {
+        let extra_skipped: Vec<&Value> = skipped
+            .iter()
+            .filter(|row| !matches!(row["kind"].as_str(), Some("policy" | "thread" | "workItem")))
+            .collect();
+        if !extra_skipped.is_empty() {
+            println!("Skipped ({}):", extra_skipped.len());
+            for row in extra_skipped {
+                println!(
+                    "  - {} ({}): {} [{}]",
+                    agents::text(row, "id"),
+                    agents::text(row, "kind"),
+                    agents::text(row, "title"),
+                    agents::text(row, "reason"),
+                );
+            }
+        }
+    }
+    if let Some(blocked) = result
+        .pointer("/receipt/blocked")
+        .and_then(Value::as_array)
+        .filter(|arr| !arr.is_empty())
+    {
+        println!("Blocked ({}):", blocked.len());
+        for row in blocked {
+            println!(
+                "  - {} ({}): {} [{}]",
+                agents::text(row, "id"),
+                agents::text(row, "kind"),
+                agents::text(row, "title"),
+                agents::text(row, "reason"),
+            );
+        }
     }
 
     let policy = &result["skippedPolicy"];
