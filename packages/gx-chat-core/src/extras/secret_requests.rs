@@ -110,6 +110,64 @@ pub fn receive(state: &mut ChatState, requests: Value) {
         });
     }
     state.session.secret_requests = Some(requests);
+    crate::extras::relayed_approvals::forget_dismissals(state);
+}
+
+/// Whether the user put the request `row` away in this chat (`relayed_approvals::dismiss`).
+fn is_dismissed(state: &ChatState, row: &Value) -> bool {
+    let key = format!("{ROW_KEY}{}", text(row, "id"));
+    crate::extras::relayed_approvals::dismissed_here(state, &key)
+        .unwrap_or_else(|| row["dismissedAtMs"].is_i64())
+}
+
+/// The open requests as gxserver sent them.
+fn pending(state: &ChatState) -> impl Iterator<Item = &Value> {
+    (state.session.secret_requests.as_ref())
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| text(row, "status") == "pending")
+}
+
+/// Whether the open request `id` is dismissed here; `None` for one that has no Dismiss.
+pub(crate) fn dismissed(state: &ChatState, id: &str) -> Option<bool> {
+    pending(state)
+        .find(|row| text(row, "id") == id && row["canDismiss"] == true)
+        .map(|row| is_dismissed(state, row))
+}
+
+/// The open requests of the thread, each with whether it is dismissed.
+pub(crate) fn thread_waits(state: &ChatState, project_id: &str, session_id: &str) -> Vec<bool> {
+    pending(state)
+        .filter(|row| {
+            text(row, "fromProjectId") == project_id && text(row, "fromSessionId") == session_id
+        })
+        .map(|row| is_dismissed(state, row))
+        .collect()
+}
+
+/// What gxserver's last frame says of each open request's Dismiss, by its row's key.
+pub(crate) fn sent_dismissals(state: &ChatState) -> Vec<(String, bool)> {
+    pending(state)
+        .map(|row| {
+            let key = format!("{ROW_KEY}{}", text(row, "id"));
+            (key, row["dismissedAtMs"].is_i64())
+        })
+        .collect()
+}
+
+/// The dismissed requests for the Inbox's Recent: when each was put away, its key and its label.
+pub(crate) fn dismissed_rows(state: &ChatState, now_ms: i64) -> Vec<(i64, String, String)> {
+    pending(state)
+        .filter(|row| is_dismissed(state, row))
+        .map(|row| {
+            (
+                row["dismissedAtMs"].as_i64().unwrap_or(now_ms),
+                format!("{ROW_KEY}{}", text(row, "id")),
+                text(row, "label").to_string(),
+            )
+        })
+        .collect()
 }
 
 /// What the Keep choice `value` is called.
@@ -148,7 +206,8 @@ fn reply_of(row: &Value) -> Value {
 /// new type of ping that appears top of "pings" area". An open request is a ping of its own kind,
 /// first of all pings, the oldest first when there are several. It is listed and counted once: in
 /// Pings, in Catch up and in the Inbox of every project, for a worker thread in its coordinator's.
-/// It has no Dismiss (an agent is stopped on it), and an Inbox folded to a line opens for it. Since
+/// Your own agent's has no Dismiss (it is stopped on it); a thread's does since 2026-12-27
+/// (`relayed_approvals::dismiss_command`). An Inbox folded to a line opens for it. Since
 /// 2026-12-27 it can be snoozed (CDXC:Coordinators in `inbox_snooze_all`): the agent keeps waiting,
 /// for as long as its request lasts.
 /// SEE-ALSO: `work_cards::dock`, `inbox_catch_up::items` (the Inbox of every project),
@@ -168,12 +227,17 @@ pub(crate) fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {
                 && !id.is_empty()
                 && !text(row, "label").is_empty()
                 && !closed.contains_key(id)
+                && !is_dismissed(state, row)
         })
         .map(|row| {
             let id = text(row, "id");
             let at = row["createdAtMs"].as_f64().unwrap_or_default() as i64;
+            let key = format!("{ROW_KEY}{id}");
+            let dismiss = (row["canDismiss"] == true)
+                .then(|| crate::extras::relayed_approvals::dismiss_command(&key, true));
             let shown = json!({
-                "key": format!("{ROW_KEY}{id}"),
+                "key": key,
+                "dismiss": dismiss,
                 "kind": "secret",
                 "status": "needs",
                 "requestId": id,
@@ -276,6 +340,7 @@ pub fn project(state: &ChatState) -> Value {
                 .get(id)
                 .map(String::as_str)
                 != Some("dismiss")
+                && !is_dismissed(state, row)
         })
         .filter(|row| {
             let answered = panels
@@ -379,6 +444,12 @@ pub fn project(state: &ChatState) -> Value {
                 "saved": saved,
                 "dismissible": saved && row.get("dismissible") == Some(&Value::Bool(true)),
                 "closeLabel": "Got it",
+                // The × of a thread's open card: puts it away here, unanswered.
+                "dismiss": (open && !busy && row.get("canDismiss") == Some(&Value::Bool(true)))
+                    .then(|| crate::extras::relayed_approvals::dismiss_command(
+                        &format!("{ROW_KEY}{id}"),
+                        true,
+                    )),
                 "busy": busy,
                 "error": panels.secret_request_errors.get(id).cloned().unwrap_or_default(),
                 "note": note,

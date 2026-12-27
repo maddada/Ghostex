@@ -277,6 +277,13 @@ async fn submit_inner(
         );
     }
     note_answered(&record, &id, seen_only);
+    // Autopilot answering for the user is not the user replying.
+    if !origin.is_autopilot() {
+        crate::achievements::note(&state, "first-look");
+        if !seen_only {
+            crate::achievements::note(&state, "talking-back");
+        }
+    }
     {
         let mut details = serde_json::Map::new();
         details.insert("pageId".to_string(), json!(id));
@@ -438,6 +445,11 @@ pub(super) fn refresh_after_answers(
             json!({"pageId": id}),
         );
     });
+}
+
+/// Whether the reader said something on an answered page, more than that they saw it.
+pub(crate) fn has_real_answers(record: &Value) -> bool {
+    record["answers"].is_object() && !is_seen_only_answers(&record["answers"])
 }
 
 /// Whether `answers` is only a seen/archive acknowledgement with no typed reply, note, or other

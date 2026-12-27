@@ -297,6 +297,12 @@ regenerates it (`~/.local/share/agent-work/Ghostex/security-b/release-steps.md`)
 Accounts and Remote pages, and keys holding a secret, stay out of the API as before: they are
 account or pairing state, not preferences.
 
+An agent's Default model has one way in from outside: `/api/agentDefaultModelMenu` with
+`op: "save"` (`server/src/server/agent_default_model_menu.rs`), for the user's own callers
+(`is_users_own_caller`), one agent's model and effort from this computer's own list.
+`updateSettingsPatch` refuses `agentDefaultModels` and `agentDefaultEfforts` from every caller. Test:
+`server/src/server/tests/agent_default_model_saves.rs`.
+
 ## The gate: `require_owner_presence`
 
 In a route handler (`crate::server::require_owner_presence`):

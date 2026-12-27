@@ -32,6 +32,18 @@ pub struct SettingsRead {
 /// Sync needs to distinguish this install's starting value from a user edit on an older one.
 pub const SPACES_OPT_IN_INSTALL: &str = "fresh install, native defaults applied, Spaces off";
 
+/// Whether anything beside the settings file `path` says that Ghostex was used on this computer: an
+/// earlier copy of that file, or what the first macOS app kept its settings in. Asked where a
+/// missing settings file alone would make an old install look new; what can't be read counts as yes.
+pub fn used_before(path: &Path, home_dir: &Path) -> bool {
+    [
+        sibling(path, ".bak"),
+        home_dir.join("Library/WebKit/com.madda.ghostex.host"),
+    ]
+    .iter()
+    .any(|trace| !matches!(trace.try_exists(), Ok(false)))
+}
+
 impl SettingsRead {
     /// Only the first launch can seed opt-in defaults. A repaired file or an interrupted
     /// onboarding still belongs to an existing profile, even if there is no saved value.

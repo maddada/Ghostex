@@ -1496,6 +1496,7 @@ fn prepare_change_request_sync(
             .ok_or_else(|| conflict("Could not record the change request on this page."));
     };
     note_active_change_request(dir, id, req_ms);
+    crate::achievements::note(state, "second-draft");
 
     // Move coordinator work item back to In progress and note an Updating coming page.
     let chats = chats_for_page(&db, id, &updated);

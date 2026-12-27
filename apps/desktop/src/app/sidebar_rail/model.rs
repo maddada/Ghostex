@@ -83,8 +83,9 @@ pub(crate) fn sidebar_rail_pins() -> Vec<String> {
 pub(crate) fn rail_item_icon(key: &str) -> &'static str {
     match key {
         "search" => "titlebar/search.svg",
-        "mainHub" => crate::app::native_sidebar::chief_row_view::FLOWER_ICON,
         "agentsHub" => "titlebar/users-group.svg",
+        "classic" => "titlebar/app-window.svg",
+        "flow" => "titlebar/islands.svg",
         "allAutomations" => "titlebar/clock.svg",
         "commands" => "titlebar/bolt.svg",
         "remote" => "titlebar/devices.svg",
@@ -98,6 +99,7 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "codexWeb" => "agent-icons/codex.svg",
         "voiceCall" => "titlebar/headset.svg",
         "freefall" => "titlebar/parachute.svg",
+        "heyGhostex" => "titlebar/microphone.svg",
         "settings" => "titlebar/settings.svg",
         "theme" => "titlebar/palette.svg",
         "usage" => "titlebar/chart-line.svg",
@@ -237,6 +239,8 @@ pub(super) struct RailEntry {
     pub(super) height: f32,
     pub(super) place: RailPlace,
     pub(super) separator: bool,
+    /// Classic or Flow, which a line sets apart from the icons under them.
+    pub(super) window_kind: bool,
     /// Something it shows needs the user.
     pub(super) dot: bool,
 }

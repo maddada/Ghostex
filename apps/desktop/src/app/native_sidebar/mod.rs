@@ -31,6 +31,7 @@ mod gbots_departments;
 mod gbots_main_card;
 pub(crate) mod gbots_rows;
 pub(crate) mod gbots_space;
+pub(crate) mod getting_started;
 pub(crate) mod github_star;
 mod hint_rows;
 mod host;
@@ -50,7 +51,9 @@ mod menu_tile_fit;
 mod move_to_project;
 mod own_line;
 /// The sidebar menu's row metrics, which the coordinator board's card menu takes too.
-pub(crate) use menu_state::{SIDEBAR_MENU_ROW_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIGHT};
+pub(crate) use menu_state::{
+    MENU_MAX_WIDTH, MENU_MIN_WIDTH, SIDEBAR_MENU_ROW_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIGHT,
+};
 mod feedback_bar;
 pub(crate) mod menus;
 pub(crate) mod model;

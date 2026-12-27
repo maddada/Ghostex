@@ -156,7 +156,12 @@ impl GhostexGpuiApp {
             let mut rows: Vec<Value> = views.into_iter().map(row).collect();
             if !more.is_empty() {
                 let more: Vec<Value> = more.into_iter().map(row).collect();
-                rows.push(json!({ "label": "More views", "icon": "dots", "children": more }));
+                rows.push(json!({
+                    "label": "More views",
+                    "icon": "dots",
+                    "presentation": "beside",
+                    "children": more,
+                }));
             }
             rows
         });

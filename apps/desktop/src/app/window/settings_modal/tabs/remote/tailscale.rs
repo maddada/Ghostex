@@ -6,17 +6,17 @@
 //! CDXC:RemotePairing 2026-09-03 DECISION:
 //! User: "please add a toggle for tailscale. if tailscale is disabled …" (the sentence was cut off; the off behaviour below is the assumed reading).
 //! The header switch sits in the same spot as Easy Connect's, beside the header button, so toggling never expands the card. It writes Settings.remoteTailscaleEnabled; nothing is sent to gxserver because Tailscale itself is not managed by Ghostex. Off: the card is collapsed and cannot be expanded (no chevron), it is dimmed like a hidden machine tile, the status badge reads Off, and no QR is rendered because the body never mounts.
-//! (Revised 2026-10-24, then 2026-11-10: it sits behind the Remote page's Tailscale row, with the switch as the first row inside; switched off, the rest is a one-line note instead of the checklist and code.)
+//! (Revised 2026-10-24, then 2026-11-10: it sits behind the Remote page's Tailscale row, with the switch as the first row inside; switched off, the checklist and code are gone. Since 2026-12-27 what it is for sits behind the switch's info icon.)
 //!
 //! CDXC:RemotePairing 2026-10-24 DECISION:
 //! User (about Easy Connect, applied here too): "let's please not show the real qr here", "this is so when im in settings we dont show my real QR until i click on "Show QR" which opens it in a pop up".
 //! The card never encodes or draws the Tailscale pairing payload: it reuses Easy Connect's clickable placeholder tile (`easy_connect::hidden_qr`), which opens the shared Show QR dialog with this card's code, and Copy as text under them.
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::{settings_icon, switch_control};
-use super::easy_connect::{
-    QR_PLACEHOLDER_SIZE, hidden_qr, path_card, path_head, qr_block, qr_meta, qr_pending,
+use super::super::super::fields::{
+    RowSpec, card_inset, reset_key, settings_icon, toggle_field_with,
 };
-use super::model::{AccessStatus, BadgeTone, read_remote_access_status_result};
+use super::easy_connect::{QR_PLACEHOLDER_SIZE, hidden_qr, qr_block, qr_meta, qr_pending};
+use super::model::{AccessStatus, read_remote_access_status_result};
 use super::style::*;
 use super::{PathCard, RemoteTab};
 use gpui::{
@@ -99,71 +99,43 @@ pub(crate) fn tailscale_checklist_of_status(
     read_remote_access_status_result(answer).map(|access| tailscale_checklist(Some(&access)))
 }
 
-/// The card's status badge (Off, Detected, Not running, Not installed), also shown on its tab;
-/// `None` until the first status read.
-pub(super) fn tailscale_status_badge(
-    tab: &RemoteTab,
-    cx: &gpui::App,
-) -> Option<(&'static str, BadgeTone)> {
-    if !tab.store.read(cx).bool("remoteTailscaleEnabled") {
-        return Some(("Off", BadgeTone::Disabled));
-    }
-    let status = tab.access.as_ref()?.tailscale.as_ref()?;
-    Some(if status.running {
-        ("Detected", BadgeTone::Active)
-    } else if status.installed {
-        ("Not running", BadgeTone::NeedsSetup)
-    } else {
-        ("Not installed", BadgeTone::Disabled)
-    })
-}
-
-/// The Tailscale row's line: what was found, and that it is another way in.
-pub(super) fn tailscale_summary(tab: &RemoteTab, cx: &gpui::App) -> String {
-    match tailscale_status_badge(tab, cx) {
-        Some(("Off", _)) => "Off. Another way in, if you already use it.".to_string(),
-        Some((label, _)) => format!("{label}. Another way in, if you already use it."),
-        None => "Another way in, if you already use it.".to_string(),
-    }
-}
-
-/// What the Tailscale row opens to: its switch, then the checklist and code (or a note while off).
-pub(super) fn tailscale_panel(
+/// Tailscale's sections: its switch, then the checklist with its code (only while it is on).
+pub(super) fn tailscale_sections(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
     cx: &mut Context<RemoteTab>,
-) -> AnyElement {
-    let enabled = tab.store.read(cx).bool("remoteTailscaleEnabled");
-    let head = path_head(
-        t,
-        "remote-tailscale-toggle",
-        ICON_SHIELD,
-        false,
-        "Offer Tailscale",
-        Vec::new(),
-    );
-    let switch = switch_control(
+) -> Vec<AnyElement> {
+    const KEY: &str = "remoteTailscaleEnabled";
+    let enabled = tab.store.read(cx).bool(KEY);
+    let toggle = toggle_field_with(
         &t.p,
-        "remote-tailscale-switch",
-        "Tailscale",
+        KEY,
+        RowSpec::new("Offer Tailscale")
+            .description("Another way in, if you already use it: your phone connects over your tailnet. Nothing is installed or changed on this machine.")
+            .keyed(&tab.store.read(cx).values(), KEY),
         enabled,
-        false,
-        None,
+        Some(reset_key(KEY)),
         |tab: &mut RemoteTab, checked, _window, cx| tab.set_tailscale_enabled(checked, cx),
         cx,
     );
-    let body = Some(if enabled {
-        tailscale_body(tab, t, cx)
+    let steps = if enabled {
+        tailscale_steps(tab, t, cx)
     } else {
-        div()
-            .w_full()
-            .text_size(px(13.0))
-            .line_height(px(19.5))
-            .text_color(hsla(t.muted))
-            .child(TAILSCALE_OFF_NOTE)
-            .into_any_element()
-    });
-    path_card(t, "remote-tailscale-card", head, switch, body)
+        Vec::new()
+    };
+    [
+        devices_section(t, "", None, None, vec![toggle]),
+        devices_section(
+            t,
+            "Connect your phone",
+            Some("Your phone joins your tailnet and connects over SSH.".into()),
+            None,
+            steps,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// `TailscaleStep`: the numbered (or checked) circle, the title, its detail and extra content.
@@ -184,7 +156,7 @@ fn step(
     } else {
         (t.card(0.58), t.edge(0.76), t.muted)
     };
-    h_flex()
+    let row = h_flex()
         .w_full()
         .min_w_0()
         .items_start()
@@ -222,17 +194,18 @@ fn step(
                         .text_color(hsla(t.foreground))
                         .child(title),
                 )
-                .child(detail(t, detail_text, false))
+                .child(detail(t, detail_text, true))
                 .children(children),
-        )
-        .into_any_element()
+        );
+    card_inset(row)
 }
 
-fn tailscale_body(
+/// The checklist's rows, the code under the last one.
+fn tailscale_steps(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
     cx: &mut Context<RemoteTab>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     let access = tab.access.clone();
     let tailscale = access.as_ref().and_then(|access| access.tailscale.clone());
     let code = tab
@@ -350,62 +323,40 @@ fn tailscale_body(
         }
         meta = meta.child(values);
     }
-    let steps = v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(8.0))
-        .px(px(12.0))
-        .py(px(10.0))
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .border_1()
-        .border_color(hsla(t.edge(0.76)))
-        .bg(hsla(t.card(0.28)))
-        .child(step(
+    vec![
+        step(
             t,
             1,
             running_check.done,
             running_check.title,
             running_check.detail,
             None,
-        ))
-        .child(step(
+        ),
+        step(
             t,
             2,
             ssh_check.done,
             ssh_check.title,
             ssh_check.detail,
             ssh_step_children,
-        ))
-        .child(step(
+        ),
+        step(
             t,
             3,
             phone_check.done,
             phone_check.title,
             phone_check.detail,
             None,
-        ))
-        .child(step(
+        ),
+        step(
             t,
             4,
             scan_check.done,
             scan_check.title,
             scan_check.detail,
-            Some(qr_block(t, qr_left, meta.into_any_element())),
-        ));
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .gap(px(10.0))
-        .child(
-            div()
-                .w_full()
-                .text_size(px(13.0))
-                .line_height(px(19.5))
-                .text_color(hsla(t.muted))
-                .child(ghostex_i18n::tr("Your phone joins your tailnet and connects over SSH. Nothing to enable here; follow the checklist, then scan the code at the end with the app.")),
-        )
-        .child(steps)
-        .into_any_element()
+            Some(qr_block(qr_left, meta.into_any_element())),
+        ),
+    ]
 }
 
 /// This computer's Tailscale name, address and signed-in account, and its user name, for

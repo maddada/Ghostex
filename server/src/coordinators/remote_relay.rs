@@ -184,6 +184,7 @@ pub fn read_remote_thread_wait(
     if !started_by_peer_coordinator(&session, &sender, &coordinator) {
         return Err(not_a_thread());
     }
+    super::dismissed_cards::note_peer(&sender, &thread, params);
     let mut read = peer_read(thread.clone(), &session);
     super::remote_agent_change::insert_agent_change(&mut read, &thread, params);
     Ok(read)

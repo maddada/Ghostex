@@ -154,7 +154,8 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     reopening: bool,
     /// A side panel is opening (`open_side_panel`): it goes left of the menu when there is room.
     side_left: bool,
-    /// The hint card being opened goes under or above the whole menu (`open_row_hint`).
+    /// The panel being opened goes under, above or over the whole menu (`open_row_hint`,
+    /// `open_accounts_panel`).
     side_stacked: bool,
     /// The panel opening is one of the model picker's side lists (`open_side_list`).
     side_list: bool,
@@ -164,8 +165,8 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     /// Where each depth's panel was anchored, so a panel can reopen in place.
     /// Each open panel's anchor, width, whether it drops below its trigger, and whether a dropped
     /// list lines its right edge up with the trigger's instead of its left, then whether it is a
-    /// side list (`side_list`).
-    anchors: Vec<(Bounds<Pixels>, f32, bool, bool, bool)>,
+    /// side list (`side_list`) and whether it is stacked on the menu (`side_stacked`).
+    anchors: Vec<(Bounds<Pixels>, f32, bool, bool, bool, bool)>,
     /// The id of the row a reopened mode list or plain model menu keeps highlighted.
     reselect: Option<Value>,
     parent: *mut std::ffi::c_void,
@@ -201,6 +202,8 @@ pub(super) struct ChatOptionMenuPanel {
     pub(super) keyed: bool,
     /// The tile the arrow keys are on while the selected row is a quick row.
     pub(super) selected_tile: usize,
+    /// The row under the pointer, if its hotkey shows only then.
+    pub(super) hovered: Option<usize>,
     pub(super) scroll: ScrollHandle,
     pub(super) child: Option<usize>,
     /// The Switch Account panel's Customize state (`SessionAccountsPanel`'s local `customize`).
@@ -686,6 +689,33 @@ impl ChatOptionMenu {
         self.side_stacked = false;
     }
 
+    /// Accounts & limits beside the menu's `panel`, level with its row at `anchor`. With too little
+    /// room on both sides it keeps its width and opens under the whole menu, above it, or in its
+    /// place, since clamped beside the menu it covered part of it.
+    pub(super) fn open_accounts_panel(
+        &mut self,
+        rows: Vec<Value>,
+        anchor: Bounds<Pixels>,
+        panel: Bounds<Pixels>,
+        depth: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let scale = self.appearance.scale;
+        let width = super::accounts::ACCOUNT_PANEL_WIDTH;
+        let needed = px((width + 4.0 + 12.0) * scale);
+        let available = self.source_bounds;
+        self.side_stacked =
+            panel.left() - available.left() < needed && available.right() - panel.right() <= needed;
+        // In the menu's place it hides all of it.
+        let (anchor, width) = if self.side_stacked {
+            (panel, width.max(f32::from(panel.size.width) / scale))
+        } else {
+            (anchor, width)
+        };
+        self.open_panel(rows, anchor, width, depth, cx);
+        self.side_stacked = false;
+    }
+
     /// One of the model picker's side lists, at `depth`: placed by `side_list_place`, and it takes
     /// the keyboard, unlike `open_side_panel`.
     pub(super) fn open_side_list(
@@ -740,11 +770,13 @@ impl ChatOptionMenu {
     /// Reopens the panel at `depth` with new rows, re-placed against its original anchor.
     /// The Switch Account panel uses this when it grows past the room below its top edge.
     pub(super) fn reopen(&mut self, depth: usize, rows: Vec<Value>, cx: &mut Context<Self>) {
-        if let Some(&(anchor, width, below, right, side_list)) = self.anchors.get(depth) {
+        if let Some(&(anchor, width, below, right, side_list, stacked)) = self.anchors.get(depth) {
             self.reopening = true;
             self.side_list = side_list;
+            self.side_stacked = stacked;
             self.open_panel_at(rows, anchor, width, depth, below, right, cx);
             self.side_list = false;
+            self.side_stacked = false;
             self.reopening = false;
         }
     }
@@ -763,8 +795,14 @@ impl ChatOptionMenu {
             return;
         }
         self.anchors.truncate(depth);
-        self.anchors
-            .push((anchor, width, below, right_aligned, self.side_list));
+        self.anchors.push((
+            anchor,
+            width,
+            below,
+            right_aligned,
+            self.side_list,
+            self.side_stacked,
+        ));
         let reselect = self.reselect.take();
         for row in &mut rows {
             if let Some(action) = row["hotkeyAction"].as_str() {
@@ -952,6 +990,12 @@ impl ChatOptionMenu {
         } else if depth == 0 || below || self.side_stacked {
             if anchor.bottom() + px(4.0 * scale) + height < available.bottom() - margin {
                 anchor.bottom() + px(4.0 * scale)
+            } else if self.side_stacked
+                && rows.first().is_some_and(|row| row["accounts"].is_object())
+                && anchor.top() - px(4.0 * scale) - height < available.top() + margin
+            {
+                // No room above the menu either: in its place, kept inside the chat below.
+                anchor.top()
             } else {
                 anchor.top() - height - px(4.0 * scale)
             }
@@ -1262,6 +1306,7 @@ impl ChatOptionMenu {
                                 selected,
                                 keyed,
                                 selected_tile: 0,
+                                hovered: None,
                                 scroll: Default::default(),
                                 child: None,
                                 accounts_customize,

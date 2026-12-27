@@ -19,9 +19,9 @@ const TILE: f32 = 48.0;
 /// and the buttons.
 fn note(answer: Answer) -> &'static str {
     match answer {
-        Answer::Rarely => "You only see chats. Agents that need a terminal stay hidden.",
-        Answer::Sometimes => "You see chats, which work much better than a terminal.",
-        Answer::Daily => "You also see the agents that only run in a terminal.",
+        Answer::Rarely => "Your agents work in chats. You never need a terminal.",
+        Answer::Sometimes => "Your agents work in chats. You can still open a terminal.",
+        Answer::Daily => "You can run agents in a terminal too, not only in chats.",
     }
 }
 

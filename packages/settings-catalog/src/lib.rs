@@ -20,6 +20,7 @@ mod data;
 pub mod default_agent;
 pub mod download_proxy;
 pub mod file_opening;
+pub mod flow;
 pub mod folder_trust;
 mod general;
 pub mod header_pins;
@@ -652,6 +653,27 @@ pub fn pin_docs_on_saved_rail_pins(
     true
 }
 
+/// Pins Flow first on the rail's saved pins (`sidebarRailPins`), once, and keeps it in view
+/// (`sidebarRailKept`). Returns whether it changed anything. Until 2026-12-27 the rail drew Classic
+/// and Flow above its pins; both are ordinary icons since (gx-core `RAIL_FLOW_ITEM`), and Classic
+/// starts behind the three dots. The desktop runs this behind its own marker file
+/// (`migrate_sidebar_rail_flow_once`), so unpinning or moving Flow afterwards sticks.
+pub fn pin_flow_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let mut changed = false;
+    for key in ["sidebarRailPins", "sidebarRailKept"] {
+        let Some(serde_json::Value::Array(keys)) = settings.get_mut(key) else {
+            continue;
+        };
+        if !keys.iter().any(|saved| saved == "flow") {
+            keys.insert(0, serde_json::Value::from("flow"));
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Moves Docs and Usage, where they are pinned, to the end of the rail's upper icons, in that order.
 /// Returns whether it changed anything. Until 2026-12-27 both were drawn at the rail's foot whatever
 /// their places in `sidebarRailPins` (CDXC:Sidebar 2026-12-27 on gx-core `RAIL_FOOT_ITEM`), so those
@@ -810,6 +832,27 @@ pub fn pin_freefall_on_saved_rail_pins(
         .or_else(|| after("slot:bottom"))
         .unwrap_or(pins.len());
     pins.insert(at, serde_json::Value::String("freefall".to_string()));
+    true
+}
+
+/// Pins Hey Ghostex on the rail's saved pins (`sidebarRailPins`), once: right after Agents Hub when
+/// it is pinned, else at the end of the top group. Returns whether it changed anything. The button is
+/// `heyGhostex` in gx-core `sidebar_rail.rs`, and unpinning it afterwards sticks.
+pub fn pin_hey_ghostex_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
+        return false;
+    };
+    if pins.iter().any(|pin| pin.as_str() == Some("heyGhostex")) {
+        return false;
+    }
+    let after = |key: &str| pins.iter().position(|pin| pin.as_str() == Some(key));
+    let at = after("agentsHub")
+        .map(|index| index + 1)
+        .or_else(|| after("slot:bottom"))
+        .unwrap_or(pins.len());
+    pins.insert(at, serde_json::Value::String("heyGhostex".to_string()));
     true
 }
 

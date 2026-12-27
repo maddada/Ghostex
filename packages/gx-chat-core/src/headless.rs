@@ -106,7 +106,17 @@ impl HeadlessChat {
             command
         };
         match serde_json::from_value::<UserAction>(command.clone()) {
-            Ok(action) => self.drive(Event::Action(Box::new(action))),
+            Ok(action) => {
+                self.refusal = crate::extras::relayed_approvals::only_in_the_chat(
+                    self.core.state(),
+                    &action,
+                    &self.context,
+                );
+                if self.refusal.is_some() {
+                    return Vec::new();
+                }
+                self.drive(Event::Action(Box::new(action)))
+            }
             Err(_) => Vec::new(),
         }
     }

@@ -1060,10 +1060,10 @@ pub(crate) fn move_draft_session(
         // Preserve independent queued options and the selection's scope. An applying pick on
         // the old host is still pending on the new one.
         transaction.execute(
-            "INSERT INTO session_chat_model_selections (projectId, sessionId, selectionId, model, effort)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO session_chat_model_selections (projectId, sessionId, selectionId, model, effort, failingSince)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0)
              ON CONFLICT(projectId,sessionId) DO UPDATE SET
-               model = excluded.model, effort = excluded.effort, state = 'queued', errorMessage = NULL, retryAt = 0",
+               model = excluded.model, effort = excluded.effort, state = 'queued', errorMessage = NULL, retryAt = 0, failingSince = 0",
             rusqlite::params![&target_project_id, &lifecycle.session_id, uuid::Uuid::new_v4().to_string(), model, effort],
         ).map_err(crate::domain::sql_error)?;
         crate::session_chat_queue::bump_queue_version(

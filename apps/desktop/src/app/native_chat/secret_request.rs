@@ -525,7 +525,12 @@ impl NativeChatView {
                     .in_inbox
                     .contains(&text(card, "id"))
             })
-            .filter_map(|card| self.secret_request_card(card, true, Vec::new(), p, cx))
+            .filter_map(|card| {
+                let dismiss = card["dismiss"].is_object().then(|| {
+                    self.dismiss_card_button(&text(card, "id"), card["dismiss"].clone(), p, cx)
+                });
+                self.secret_request_card(card, true, dismiss.into_iter().collect(), p, cx)
+            })
             .collect();
         (!cards.is_empty()).then(|| {
             div()

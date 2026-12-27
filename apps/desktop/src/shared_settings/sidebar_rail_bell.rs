@@ -168,6 +168,13 @@ pub fn migrate_sidebar_rail_storage_once() {
     );
 }
 
+/// The marker of [`migrate_sidebar_rail_hey_ghostex_once`].
+pub(super) fn sidebar_rail_hey_ghostex_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-hey-ghostex-pinned")
+}
+
 /// The marker of [`migrate_sidebar_rail_storage_once`].
 pub(crate) fn sidebar_rail_storage_marker_file() -> std::path::PathBuf {
     ghostex_storage_paths()
@@ -213,6 +220,27 @@ pub(crate) fn sidebar_rail_docs_and_usage_marker_file() -> std::path::PathBuf {
         .join("sidebar-rail-docs-and-usage-up")
 }
 
+/// Pins Flow first on `sidebarRailPins` in an existing settings file, once, when its button became
+/// an ordinary rail icon (`pin_flow_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs).
+pub fn migrate_sidebar_rail_flow_once() {
+    edit_rail_pins_once(
+        sidebar_rail_flow_marker_file(),
+        ghostex_settings_catalog::pin_flow_on_saved_rail_pins,
+        (
+            "saved rail pins, flow pinned",
+            "no saved rail pins without flow",
+        ),
+        "pin Flow on the rail",
+    );
+}
+
+/// The marker of [`migrate_sidebar_rail_flow_once`].
+pub(crate) fn sidebar_rail_flow_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-flow-pinned")
+}
+
 /// Pins Media Gen on `sidebarRailPins` in an existing settings file, once.
 pub fn migrate_sidebar_rail_media_gen_once() {
     edit_rail_pins_once(
@@ -225,6 +253,20 @@ pub fn migrate_sidebar_rail_media_gen_once() {
             "no saved rail pins without mediaGen",
         ),
         "pin Media Gen on the rail",
+    );
+}
+
+/// Pins Hey Ghostex on `sidebarRailPins` in an existing settings file, once, when its button arrived
+/// (CDXC:HeyGhostex 2026-12-27 in app/hey_ghostex/rail.rs).
+pub fn migrate_sidebar_rail_hey_ghostex_once() {
+    edit_rail_pins_once(
+        sidebar_rail_hey_ghostex_marker_file(),
+        ghostex_settings_catalog::pin_hey_ghostex_on_saved_rail_pins,
+        (
+            "saved rail pins, heyGhostex pinned",
+            "no saved rail pins without heyGhostex",
+        ),
+        "pin Hey Ghostex on the rail",
     );
 }
 

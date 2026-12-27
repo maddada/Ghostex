@@ -416,11 +416,9 @@ impl IslandsStage {
             Action::CloseTile(tile) => (lanes.tile(tile), None),
             _ => return Vec::new(),
         };
-        let tabs = tile
-            .into_iter()
-            .flat_map(|tile| tile.tabs.iter().enumerate());
-        tabs.filter(|(i, _)| tab.is_none_or(|tab| tab == *i))
-            .map(|(_, tab)| tab.content)
+        let tabs = tile.into_iter().flat_map(|tile| &tile.tabs);
+        tabs.filter(|open| tab.is_none_or(|tab| tab == open.id))
+            .map(|open| open.content)
             .collect()
     }
 

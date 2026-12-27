@@ -397,6 +397,7 @@ impl GhostexGpuiApp {
     /// With nothing open the window is an empty message box.
     ///
     /// CDXC:Islands 2026-12-23 DECISION: User (Q17): a new person sees just a message box.
+    /// WHY: it waits for the first setup, which opens a chat with the agent picked there. A box made behind it is one with the agent from before the pick, and stays in the sidebar as a second empty chat.
     pub(crate) fn islands_put_message_box(&mut self, cx: &mut Context<Self>) {
         // The box would take the Inbox's place; it comes once the strip is back.
         if self.islands_covered() {
@@ -406,7 +407,10 @@ impl GhostexGpuiApp {
         let empty = empty.is_some_and(|stage| stage.read(cx).scene.lanes.list().is_empty());
         if !empty {
             self.islands.lanes.boxed = false;
-        } else if !self.islands.lanes.boxed && self.gx_store_flow_chat_can_start() {
+        } else if !self.islands.lanes.boxed
+            && self.gx_store_flow_chat_can_start()
+            && !self.in_first_setup()
+        {
             self.islands.lanes.boxed = true;
             // A new chat of a Space without projects is at Home, so going to look at one would lead
             // straight there.
@@ -416,6 +420,11 @@ impl GhostexGpuiApp {
                 self.gx_store_start_flow_chat(cx);
             }
         }
+    }
+
+    /// The setup opens a chat itself, so the strip needs no message box.
+    pub(crate) fn islands_expect_chat(&mut self) {
+        self.islands.lanes.boxed = true;
     }
 
     /// With nothing open: whether its message box is on the way. The first chat of an agent takes

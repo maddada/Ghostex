@@ -152,6 +152,25 @@ pub(super) async fn route_control_http(
         "/api/recordClientEvent" => {
             handle_record_client_event_http(&caller, endpoint.path, request_id, &body_json)
         }
+        crate::achievements::ACHIEVEMENTS_ENDPOINT => {
+            let answered = match crate::domain::read_domain_rpc_params(&body_json) {
+                Err(error) => Err(error),
+                Ok(params) => {
+                    crate::server::blocking_section(|| {
+                        crate::achievements::handle_achievements_http(&state.paths, &params)
+                    })
+                    .await
+                }
+            };
+            match answered {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
         super::telemetry_http::TELEMETRY_PREVIEW_ENDPOINT => {
             handle_telemetry_preview_http(&state, &caller, endpoint.path, request_id).await
         }
@@ -364,7 +383,14 @@ pub(super) async fn route_control_http(
                 .await
         }
         super::AGENT_DEFAULT_MODEL_MENU_ENDPOINT => {
-            super::handle_agent_default_model_menu_http(endpoint.path, request_id, &body_json).await
+            super::handle_agent_default_model_menu_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
         }
         super::TITLE_AGENT_MENU_ENDPOINT => {
             super::handle_title_agent_menu_http(&state, endpoint.path, request_id, &body_json).await

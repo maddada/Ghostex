@@ -611,9 +611,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "sidebarRailPins",
         J::Arr(&[
+            J::Str("flow"),
             J::Str("search"),
-            J::Str("mainHub"),
-            J::Str("agentsHub"),
+            J::Str("heyGhostex"),
             J::Str("allAutomations"),
             J::Str("hermes"),
             J::Str("autopilot"),
@@ -629,12 +629,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Sidebar 2026-12-22 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_DEFAULT_KEPT`, the same list): the rail's icons that stay in view while the others are tucked away.
     (
         "sidebarRailKept",
-        J::Arr(&[
-            J::Str("search"),
-            J::Str("mainHub"),
-            J::Str("agentsHub"),
-            J::Str("settings"),
-        ]),
+        J::Arr(&[J::Str("flow"), J::Str("search"), J::Str("settings")]),
     ),
     // CDXC:Sidebar 2026-12-27 SEE-ALSO: gx-core sidebar_rail_off.rs: what the x in the rail's ⋯ menu turned off, by key. Per computer, like the pins.
     ("sidebarRailOff", J::Obj(&[])),
@@ -1020,8 +1015,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("terminalCursorStyleBlink", J::Bool(true)),
     // macOS Metal terminal effect; ordinary rendering remains the default.
     ("terminalShadersEnabled", J::Bool(false)),
-    // Ghostex Flow and its two rail buttons (macOS).
-    ("islandsEnabled", J::Bool(false)),
+    // Ghostex Flow (macOS). A new install there saves it on: flow.rs, which says why this stays off.
+    (crate::flow::SWITCH_KEY, J::Bool(false)),
+    (crate::flow::OPENS_WINDOWS_KEY, J::Bool(false)),
+    (crate::flow::WAY_BACK_SHOWN_KEY, J::Bool(false)),
     // Flow's Back and Forward buttons (pages/flow.rs).
     (crate::pages::FLOW_BACK_FORWARD, J::Bool(false)),
     ("gxAirEnabled", J::Bool(false)),
@@ -1346,6 +1343,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("remoteScreenLockOnEnd", J::Bool(false)),
     ("remoteScreenNotificationTarget", J::Str("windowOnly")),
     ("remoteScreenAgentAccess", J::Bool(false)),
+    // CDXC:RemoteScreen 2026-12-27: only the person's own choices are kept, by "macos>linux" (apps/desktop/src/app/window/remote_screen/key_map.rs has the standard ones).
+    ("remoteScreenKeys", J::Obj(&[])),
+    ("remoteScreenShareClipboard", J::Bool(true)),
     ("remoteScreenReverseMouseScroll", J::Bool(false)),
     ("remoteScreenReverseTrackpadScroll", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),

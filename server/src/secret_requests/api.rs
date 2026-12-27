@@ -117,6 +117,7 @@ pub(crate) fn insert_secret_requests(
             view.dismissible = false;
             view.can_reply = false;
             view.last_reply = None;
+            view.can_dismiss = false;
         }
     }
     frame.insert(
@@ -140,7 +141,7 @@ pub(crate) fn frame_for_guest(event: crate::events::EventPayload) -> crate::even
         .get_mut("secretRequests")
         .and_then(Value::as_array_mut);
     for row in rows.into_iter().flatten().filter_map(Value::as_object_mut) {
-        for field in ["dismissible", "canReply", "lastReply"] {
+        for field in ["dismissible", "canReply", "lastReply", "canDismiss"] {
             row.remove(field);
         }
     }
@@ -153,7 +154,13 @@ pub(crate) fn secret_requests_identity(project_id: &str, session_id: &str) -> u6
     for view in store::list_for_session(project_id, session_id) {
         view.id.hash(&mut hasher);
         status_text(view.status).to_string().hash(&mut hasher);
-        (view.reason, view.placeholder, view.last_reply).hash(&mut hasher);
+        (
+            view.reason,
+            view.placeholder,
+            view.last_reply,
+            view.dismissed_at_ms,
+        )
+            .hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -235,6 +242,7 @@ pub(super) fn resolve_forwarded_target(
         coordinator_session_id: coord_session,
         thread_title,
         global_ref,
+        dismissed_at_ms: None,
     })
 }
 

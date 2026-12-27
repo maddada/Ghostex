@@ -228,8 +228,7 @@ impl GhostexGpuiApp {
         cx: &gpui::App,
     ) {
         // CDXC:Sidebar 2026-11-25 DECISION:
-        // User: "if i pin something pls hide it from inside the 3 dots menu for pinned items (hide the header if all are pinned please)". ⋯ lists only what is not on the rail: a pinned item (Settings, Theme and links too) leaves it, and a heading goes when every item under it is pinned. Unpinning, from the icon's right-click menu, puts the row back. An item pinned but not drawn on the rail stays listed, so it can still be reached and unpinned (Main Hub while the Unified sidebar shows its row, `sidebar_rail_main_hub_in_sidebar`). Supersedes the filled pin on pinned rows.
-        let main_hub_in_sidebar = self.sidebar_rail_main_hub_in_sidebar();
+        // User: "if i pin something pls hide it from inside the 3 dots menu for pinned items (hide the header if all are pinned please)". ⋯ lists only what is not on the rail: a pinned item (Settings, Theme and links too) leaves it, and a heading goes when every item under it is pinned. Unpinning, from the icon's right-click menu, puts the row back. Supersedes the filled pin on pinned rows.
         // Storage is listed, pinned or not, until it is installed (CDXC:Storage 2026-12-19 on
         // gx-core `RAIL_ITEMS`). Not while its page is open: the row would close it.
         let install_storage = crate::app::native_storage::storage_to_install_here(cx)
@@ -238,11 +237,7 @@ impl GhostexGpuiApp {
             .iter()
             // The gear is always on the rail (CDXC:Sidebar 2026-12-27 on gx-core `RAIL_FOOT_ITEM`).
             .filter(|item| item.group == group && !is_rail_foot_item(item.key))
-            .filter(|item| {
-                !layout.contains(item.key)
-                    || (item.key == "mainHub" && main_hub_in_sidebar)
-                    || (item.key == "storage" && install_storage)
-            })
+            .filter(|item| !layout.contains(item.key) || (item.key == "storage" && install_storage))
             .filter(|item| {
                 self.sidebar_rail_item_state(item.key, cx).available
                     || (item.key == "storage" && install_storage && !super::rail_item_off(item.key))
@@ -382,6 +377,10 @@ impl GhostexGpuiApp {
             return Value::Array(rows);
         }
         let mut rows = Vec::new();
+        #[cfg(not(ghostex_web))]
+        if key == crate::app::hey_ghostex::rail::RAIL_KEY {
+            rows = crate::app::hey_ghostex::rail::menu_rows();
+        }
         if let Some(id) = rail_link_pin_id(key) {
             rows.push(json!({
                 "label": "Edit…",
@@ -707,7 +706,7 @@ impl GhostexGpuiApp {
     /// Both are saved together: until the user chooses, what stays in view follows the pins
     /// (gx-core `rail_kept`), so a change of the pins alone could bring another icon into view.
     #[cfg(not(ghostex_web))]
-    pub(super) fn save_sidebar_rail(
+    pub(crate) fn save_sidebar_rail(
         &mut self,
         layout: &RailLayout,
         kept: &RailKept,

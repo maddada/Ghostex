@@ -40,8 +40,12 @@ use crate::workspace_groups::{SessionGroupOp, SessionGroupRequest};
 /// was removed on 2026-11-28 (user: "take it out no need anymore").
 /// SEE-ALSO: apps/desktop/src/app/native_mode_intro.rs (`open_native_mode_intro_preview`),
 /// server/src/ghostex_cli/debug.rs.
-pub const DEBUG_SHOW_MODALS: [&str; 3] =
-    ["native-mode-intro", "coordinators-v2-intro", "ghostex-way"];
+pub const DEBUG_SHOW_MODALS: [&str; 4] = [
+    "native-mode-intro",
+    "coordinators-v2-intro",
+    "ghostex-way",
+    "flow-hello",
+];
 
 /// The pages of the app `ghostex open-page <page>` may open, by the word the command takes, with
 /// what the user calls each. Settings and the docs have their own commands.
@@ -60,6 +64,11 @@ pub const APP_PAGES: [(&str, &str); 13] = [
     ("gbots", "GBots"),
     ("ask-ghostex", "Ask Ghostex AI"),
 ];
+
+/// Whether `ghostex open-page <page>` offers `page` in this version.
+pub fn app_page_ready(page: &str) -> bool {
+    page != "automations" || crate::sidebar_rail::rail_item_ready("allAutomations")
+}
 
 const RENAME_TITLE_MAX_UTF16: usize = 120;
 const OPEN_BROWSER_URL_MAX_UTF16: usize = 16 * 1024;
