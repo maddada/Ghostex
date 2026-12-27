@@ -1096,7 +1096,7 @@ impl NativeChatView {
     /// User, of an opened card showing the "#433" chip and an "Open issue #433" button under it: "I
     /// don't like the #433 pill AND the open issue 433 both being shown when card in board is
     /// expanded. pls make this better, we shouldn't show same button/info twice like this". Each
-    /// thing shows once (AGENTS.md "Show each thing once"): the chip is the link's open button and
+    /// thing shows once (ai/ui-rules.md "Show each thing once"): the chip is the link's open button and
     /// the agent button the thread's, so the opened card adds only Mention. Open stays in the card's
     /// menu, a surface of its own. Same on the phone. Supersedes the open card's Open button.
     fn board_card_buttons(

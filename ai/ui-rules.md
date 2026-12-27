@@ -6,6 +6,11 @@ paths:
   - "apps/desktop/src/app/window/**"
   - "apps/desktop/src/app/islands/**"
   - "apps/desktop/src/app/render/**"
+  - "apps/desktop/src/app/drag_resize/**"
+  - "apps/desktop/src/app/focus/**"
+  - "apps/desktop/src/app/workarea/**"
+  - "apps/desktop/src/app/titlebar/**"
+  - "apps/desktop/native/macos/**"
   - "apps/mobile/app/src/**"
 ---
 

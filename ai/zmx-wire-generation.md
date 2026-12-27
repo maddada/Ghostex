@@ -5,6 +5,8 @@ paths:
   - ".dependencies/zmx/**"
   - ".dependencies/wmx/**"
   - "server/src/zmx/**"
+  - "server/src/terminal_ws.rs"
+  - "apps/desktop/src/terminal_model.rs"
 ---
 
 # zmx wire generation and the wire-cycle pass (plus wmx parity)

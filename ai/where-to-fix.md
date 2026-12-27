@@ -39,7 +39,7 @@ How a terminal session is held (attach and detach, resize, the 200-column restin
 - **zmx** (`.dependencies/zmx/`) on macOS, Linux, and Windows under WSL.
 - **wmx** (`.dependencies/wmx/`) on native Windows (PowerShell, ConPTY).
 
-Change both, or say why the other is unaffected. Ghostex-specific startup and paths stay in gxserver (`server/src/zmx/`, `server/src/zmx/scripts_windows.rs`), never in the daemons. Read the zmx wire-generation rules in AGENTS.md before touching zmx IPC.
+Change both, or say why the other is unaffected. Ghostex-specific startup and paths stay in gxserver (`server/src/zmx/`, `server/src/zmx/scripts_windows.rs`), never in the daemons. Read `ai/zmx-wire-generation.md` before touching zmx IPC.
 
 ### 3. Platform-neutral Rust cores (`packages/`)
 

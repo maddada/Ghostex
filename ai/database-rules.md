@@ -61,3 +61,7 @@ The check then passes, and that version (and every later one, until the field ch
 back to anything older than `noGoBackBelow`: the message after crashes and Settings > Updates hide
 it. Going back between later versions still works (12.1.0 back to 12.0.0). The desktop app reads
 the file at build time (`apps/desktop/src/go_back/mod.rs`).
+
+## Client storage
+
+Storage ownership, validation, budgets, revision checks and recovery rules live in `packages/client-storage/`; saved data must survive migrations. More: "Chat and sidebar" in `ai/repository-map.md`.
