@@ -119,8 +119,8 @@ impl KeptFit {
 
 /// Where a page window opens after one the button gave its frame, over the main window
 /// `main_native` at `main`, both in points in the space all displays share. `None` when the last
-/// one was placed by hand, or when the screens are not known yet; `hold_window_fit` then puts the
-/// window right once it is open.
+/// one was placed by hand, or when the main window is on no screen; `hold_window_fit` puts the
+/// window right once it is open in any case.
 pub(crate) fn opening_frame(
     main_native: usize,
     main: Bounds<Pixels>,
