@@ -272,7 +272,6 @@ impl GhostexGpuiApp {
     /// Turns Flow on for this install and shows it in every window: for someone who used Ghostex
     /// before and says yes to Flow. A new install starts that way by itself
     /// (packages/settings-catalog/src/flow.rs). Nothing happens on a computer without Flow.
-    #[allow(dead_code)]
     pub(crate) fn turn_flow_on_for_install(&mut self, cx: &mut Context<Self>) {
         let platform = ghostex_settings_catalog::Platform::current();
         if !ghostex_settings_catalog::built_in_extensions::available_on(ISLANDS, platform) {

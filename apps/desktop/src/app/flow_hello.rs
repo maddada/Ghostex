@@ -99,7 +99,7 @@ impl GhostexGpuiApp {
 
     fn open_flow_hello(&mut self, kind: FlowHelloKind, preview: bool, cx: &mut Context<Self>) {
         if kind == FlowHelloKind::Switched && !preview {
-            self.turn_on_flow_for_install(cx);
+            self.turn_flow_on_for_install(cx);
         }
         let config = FlowHelloModalConfig {
             palette: self.gpui_native_dialog_palette(),
@@ -115,9 +115,13 @@ impl GhostexGpuiApp {
                 return;
             }
             match (kind, command) {
-                (FlowHelloKind::Offer, FlowHelloCommand::Flow) => app.turn_on_flow_for_install(cx),
+                (FlowHelloKind::Offer, FlowHelloCommand::Flow) => {
+                    app.turn_flow_on_for_install(cx);
+                    // Says once where Classic went.
+                    app.choose_window_kind(true, cx);
+                }
                 (FlowHelloKind::Switched, FlowHelloCommand::Classic) => {
-                    app.set_islands_on(false, cx)
+                    app.choose_window_kind(false, cx)
                 }
                 _ => {}
             }
@@ -136,26 +140,5 @@ impl GhostexGpuiApp {
                 );
             });
         });
-    }
-
-    /// Flow on for this install, and this window in it.
-    fn turn_on_flow_for_install(&mut self, cx: &mut Context<Self>) {
-        let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
-            .object()
-            .clone();
-        // TODO before the merge: flow::turn_on_for_install of feat/flow-default.
-        settings.insert("islandsEnabled".into(), true.into());
-        if let Err(error) = crate::shared_settings::write_shared_sidebar_settings_object(settings) {
-            log::error!("Flow hello: could not turn on Flow: {error:?}");
-            self.dispatch_gpui_app_modal_toast(
-                "error",
-                "Could not turn on Flow",
-                "Your settings could not be saved. Turn it on in Settings > Interface > Flow.",
-                cx,
-            );
-            return;
-        }
-        self.islands_settings_changed(cx);
-        self.set_islands_on(true, cx);
     }
 }
