@@ -487,6 +487,8 @@ How to use this file:
 - **coordinatorChecksByProject** `coordinatorChecksByProject` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **coordinatorBoardCollapsedColumns** `coordinatorBoardCollapsedColumns` (text, default done) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **customSidebarTitlebarLightBackgroundColor** `customSidebarTitlebarLightBackgroundColor` (text, default #f4f4f5) [not agent-writable]: App-managed state saved with the settings; not a user preference.
+- **flowOpensWindows** `flowOpensWindows` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
+- **flowWayBackShown** `flowWayBackShown` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **hotkeys** `hotkeys` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **customViewTemplates** `customViewTemplates` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
 - **viewScopes** `viewScopes` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
@@ -514,7 +516,7 @@ How to use this file:
 
 ### Flow
 
-- **Ghostex Flow** `islandsEnabled` (boolean, default false): A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version. Only on macOS.
+- **Ghostex Flow** `islandsEnabled` (boolean, default false): Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs. Only on macOS.
 - **Back and forward buttons** `flowBackForwardButtons` (boolean, default false) [power user flag]: Show Back and Forward in Flow, as in Classic. They go to the pane you were in before, in any project. They are at the top of the sidebar, or of the pane you are in while the sidebar is closed. Only on macOS.
 ### Moving around
 

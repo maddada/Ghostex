@@ -293,6 +293,67 @@ impl GhostexGpuiApp {
             })
     }
 
+    /// Settings > Accounts of the computer a coordinator's thread runs on, on the account that is
+    /// signed out with its sign-in started (gx-chat-core extras/relayed_approvals.rs
+    /// `open_on_its_computer`). Connects to that computer first when it is not connected.
+    pub(crate) fn open_accounts_of_thread_computer(
+        &mut self,
+        message: &serde_json::Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let field = |name: &str| {
+            message[name]
+                .as_str()
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let account = Some(field("accountId")).filter(|account| !account.is_empty());
+        match self.machine_for_server_session(
+            &field("serverId"),
+            &field("projectId"),
+            &field("sessionId"),
+        ) {
+            Some(MachineId::Local) => {
+                self.open_gpui_settings_accounts_on(account.as_deref(), None, true, None, cx)
+            }
+            Some(MachineId::Remote(machine_id)) => {
+                let machine = MachineId::Remote(machine_id.clone());
+                let live = self.gx_store.core.presentation().loaded_live(&machine);
+                if live.is_some() {
+                    self.open_gpui_settings_accounts_on(
+                        account.as_deref(),
+                        Some(&machine_id),
+                        true,
+                        None,
+                        cx,
+                    );
+                    return;
+                }
+                self.when_remote_machine_live(
+                    machine_id.clone(),
+                    move |this, cx| {
+                        this.open_gpui_settings_accounts_on(
+                            account.as_deref(),
+                            Some(&machine_id),
+                            true,
+                            None,
+                            cx,
+                        )
+                    },
+                    cx,
+                );
+            }
+            None => {
+                let (title, detail) =
+                    ghostex_gx_chat_core::extras::relayed_approvals::sign_in_there(&field(
+                        "computer",
+                    ));
+                self.dispatch_gpui_app_modal_toast("warning", &title, &detail, cx);
+            }
+        }
+    }
+
     /// A worker on a machine this app holds only last run's rows of: connects to it, then opens
     /// the worker (`when_remote_machine_live`).
     fn open_worker_once_connected(

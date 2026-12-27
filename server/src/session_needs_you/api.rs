@@ -663,6 +663,9 @@ pub(crate) fn handle_needs_you_request_with_window(
             }
             store::write(db, &owner.0, &owner.1, &record)?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
+            if !note.review_why.is_empty() {
+                crate::achievements::note(state, "for-your-eyes");
+            }
             if let Some(thread) = &thread {
                 crate::coordinators::note_thread_status_posted(&key, &note.title);
                 let label = if from_thread.is_empty() {

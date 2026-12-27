@@ -24,7 +24,7 @@ mod hermes;
 pub(crate) use hermes::HERMES_INJECTED_PREFIXES;
 mod opencode;
 mod own_folders;
-pub(crate) use own_folders::remove_scratch_projects_at_startup;
+pub(crate) use own_folders::{is_scratch_folder, remove_scratch_projects_at_startup};
 mod scan_cache;
 use scan_cache::ScanCache;
 #[cfg(test)]

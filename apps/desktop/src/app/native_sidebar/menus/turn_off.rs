@@ -44,10 +44,8 @@ impl GhostexGpuiApp {
             .h(px(22.0 * scale))
             .mr(px(-4.0 * scale))
             .rounded(px(4.0 * scale))
-            .hover(|button| button.bg(hover))
-            .when(armed, |button| {
-                button.bg(red).hover(move |button| button.bg(red))
-            })
+            .when(armed, |button| button.bg(red))
+            .hover(move |button| button.bg(if armed { red.into() } else { hover }))
             .when(!lit && !armed, |button| {
                 button
                     .opacity(0.0)

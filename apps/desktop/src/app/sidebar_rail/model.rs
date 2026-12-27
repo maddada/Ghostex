@@ -84,6 +84,8 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
     match key {
         "search" => "titlebar/search.svg",
         "agentsHub" => "titlebar/users-group.svg",
+        "classic" => "titlebar/app-window.svg",
+        "flow" => "titlebar/islands.svg",
         "allAutomations" => "titlebar/clock.svg",
         "commands" => "titlebar/bolt.svg",
         "remote" => "titlebar/devices.svg",
@@ -237,6 +239,8 @@ pub(super) struct RailEntry {
     pub(super) height: f32,
     pub(super) place: RailPlace,
     pub(super) separator: bool,
+    /// Classic or Flow, which a line sets apart from the icons under them.
+    pub(super) window_kind: bool,
     /// Something it shows needs the user.
     pub(super) dot: bool,
 }

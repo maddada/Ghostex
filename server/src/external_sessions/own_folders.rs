@@ -12,7 +12,7 @@ use std::path::Path;
 /// The folder agent_model_pickers.rs runs the agents' /model pickers in.
 pub(crate) const MODEL_PICKER_SCRATCH: &str = "model-picker-scratch";
 
-fn is_scratch_folder(path: &Path) -> bool {
+pub(crate) fn is_scratch_folder(path: &Path) -> bool {
     path.file_name().and_then(|name| name.to_str()) == Some(MODEL_PICKER_SCRATCH)
 }
 
