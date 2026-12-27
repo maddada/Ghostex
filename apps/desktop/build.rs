@@ -1176,10 +1176,6 @@ fn main() {
                 libghostty_vt.archive.display()
             );
         }
-        println!(
-            "cargo:rustc-link-arg-tests={}",
-            libghostty_vt.archive.display()
-        );
         let windows_manifest = manifest_dir
             .join("native")
             .join("windows")
