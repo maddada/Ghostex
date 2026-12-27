@@ -1361,6 +1361,35 @@ pub fn answer(
     })
 }
 
+/// What to say instead of a card's button that only opens a place in the app, where there is no chat
+/// to open it from: the full Inbox runs its answers without a window (headless.rs).
+pub(crate) fn only_in_the_chat(
+    state: &ChatState,
+    action: &UserAction,
+    context: &crate::state::ChatContext,
+) -> Option<String> {
+    if action.kind != crate::action::ActionKind::AnswerRelayedApproval {
+        return None;
+    }
+    let key = action.param("key").and_then(Value::as_str)?;
+    let choice = action.param("choice").and_then(Value::as_u64)? as usize;
+    let card = relayed_cards(state)
+        .into_iter()
+        .find(|card| text(card, "key") == key && text(card, "status") == "open")?;
+    let picked = choices_in(&card, CardView::of(state, context))
+        .into_iter()
+        .nth(choice)
+        .filter(|picked| only_opens(&picked.answer))?;
+    let place = match text(&card, "serverId") {
+        "" => String::new(),
+        _ => format!("This is on {}. ", computer_of(&card)),
+    };
+    Some(format!(
+        "{place}Open the chat and press {} there.",
+        picked.label
+    ))
+}
+
 /// Whether `answerRelayedApproval` ends its card (Catch up holds only those behind an Undo): a key
 /// for a thread's screen or an account turned on leaves it open, and some buttons only open a place.
 pub(crate) fn is_final(

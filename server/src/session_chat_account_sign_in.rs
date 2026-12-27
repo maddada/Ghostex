@@ -512,6 +512,7 @@ fn sessions_to_restart(
     };
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
     let home = crate::resume_lookup::home_dir();
+    let detector = crate::session_chat_options::SessionChatOptionDetector::new(state);
     let Ok(registry) = crate::accounts::store::read(&db) else {
         return sessions;
     };
@@ -530,8 +531,14 @@ fn sessions_to_restart(
                 &session,
                 &home,
             ) != Some(account.id.as_str())
-            || !crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
-                .is_some_and(|notice| notice.sign_in_error())
+        {
+            continue;
+        }
+        // Saving the login forgot what these chats show (accounts/endpoint.rs, `register`).
+        let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
+        detector.detect_blocking(pid, sid, agent.as_deref(), false);
+        if !crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
+            .is_some_and(|notice| notice.sign_in_error())
         {
             continue;
         }
