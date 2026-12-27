@@ -641,7 +641,7 @@ impl UnifiedSidebarHost {
             }
             moved = true;
             let menus = SidebarMenus::new(core, lane.model.view(), &lane.inputs, menu_host, now_ms);
-            let snapshot_groups = snapshot_groups_from_view(
+            let (snapshot_groups, retired_snapshot) = snapshot_groups_from_view(
                 lane.model.view(),
                 &SnapshotInput {
                     menus: &menus,
@@ -660,7 +660,7 @@ impl UnifiedSidebarHost {
                 },
                 &mut lane.cache,
             );
-            if let Some(retired) = lane.cache.take_retired() {
+            if let Some(retired) = retired_snapshot {
                 self.retired_drops.snapshots.push(retired);
             }
             lane.cached_groups.clear();

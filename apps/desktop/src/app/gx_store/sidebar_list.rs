@@ -824,7 +824,7 @@ impl GhostexGpuiApp {
             let (search_shortcut, commands_shortcut) = list.shortcuts();
             let menus =
                 SidebarMenus::new(core, list.model.view(), &list.last_inputs, &host, now_ms);
-            let snapshot = snapshot_from_view(
+            snapshot_from_view(
                 list.model.view(),
                 &SnapshotInput {
                     menus: &menus,
@@ -842,9 +842,7 @@ impl GhostexGpuiApp {
                     now_ms,
                 },
                 &mut list.snapshot_cache,
-            );
-            let retired = list.snapshot_cache.take_retired();
-            (snapshot, retired)
+            )
         };
         if let Some(retired) = retired_snapshot_cache {
             super::defer_background_drop(retired, cx);

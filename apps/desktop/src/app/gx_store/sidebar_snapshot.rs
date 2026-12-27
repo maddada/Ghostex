@@ -141,13 +141,18 @@ struct MenuKey {
 }
 
 /// Retired snapshot cache entries (`CachedRow` / `CachedGroupMenus` holding `Arc<GroupCore>` and
-/// menu JSON) drained by the host and dropped on a background thread when the menu key rotates.
+/// menu JSON) returned directly from snapshot builders so desktop callers can drop them on a
+/// background thread without any retained queue that a caller could forget to drain.
 #[derive(Default)]
 pub(super) struct RetiredSnapshotCache {
-    rows: Vec<HashMap<String, CachedRow>>,
-    groups: Vec<HashMap<String, CachedGroupMenus>>,
-    collections: Vec<HashMap<String, CachedCollectionMenu>>,
-    more_menus: Vec<CachedMoreMenu>,
+    #[allow(dead_code)]
+    rows: HashMap<String, CachedRow>,
+    #[allow(dead_code)]
+    groups: HashMap<String, CachedGroupMenus>,
+    #[allow(dead_code)]
+    collections: HashMap<String, CachedCollectionMenu>,
+    #[allow(dead_code)]
+    more_menu: Option<CachedMoreMenu>,
 }
 
 const _: fn() = || {
@@ -167,15 +172,6 @@ pub(super) struct SnapshotCache {
     key: Option<MenuKey>,
     /// Where the newest install's time went, and how much of it the caches saved.
     pub(super) phases: InstallPhases,
-    /// Cleared caches waiting to be dropped off the UI main thread.
-    retired: Option<RetiredSnapshotCache>,
-}
-
-impl SnapshotCache {
-    #[cfg_attr(ghostex_web, allow(dead_code))]
-    pub(super) fn take_retired(&mut self) -> Option<RetiredSnapshotCache> {
-        self.retired.take()
-    }
 }
 
 /// Per-phase microseconds and cache hits of one install, so a rise in `installUs` says which part
@@ -299,7 +295,7 @@ pub(super) fn snapshot_groups_from_view(
     view: &SidebarView,
     input: &SnapshotInput<'_>,
     cache: &mut SnapshotCache,
-) -> Vec<NativeSidebarGroup> {
+) -> (Vec<NativeSidebarGroup>, Option<RetiredSnapshotCache>) {
     let SnapshotInput { menus, now_ms, .. } = *input;
 
     let started = web_time::Instant::now();
@@ -312,6 +308,7 @@ pub(super) fn snapshot_groups_from_view(
             && key.host == *input.host
     });
     cache.phases.key_reused = same_key;
+    let mut retired: Option<RetiredSnapshotCache> = None;
     if !same_key {
         cache.key = Some(MenuKey {
             settings: input.settings.clone(),
@@ -319,28 +316,31 @@ pub(super) fn snapshot_groups_from_view(
             host: input.host.clone(),
             context,
         });
-        let old_rows = std::mem::take(&mut cache.rows);
-        let old_groups = std::mem::take(&mut cache.groups);
-        let old_collections = std::mem::take(&mut cache.collections);
-        let old_more = cache.more_menu.take();
-        if !old_rows.is_empty()
-            || !old_groups.is_empty()
-            || !old_collections.is_empty()
-            || old_more.is_some()
+        #[cfg(not(ghostex_web))]
         {
-            let retired = cache.retired.get_or_insert_with(Default::default);
-            if !old_rows.is_empty() {
-                retired.rows.push(old_rows);
+            let old_rows = std::mem::take(&mut cache.rows);
+            let old_groups = std::mem::take(&mut cache.groups);
+            let old_collections = std::mem::take(&mut cache.collections);
+            let old_more = cache.more_menu.take();
+            if !old_rows.is_empty()
+                || !old_groups.is_empty()
+                || !old_collections.is_empty()
+                || old_more.is_some()
+            {
+                retired = Some(RetiredSnapshotCache {
+                    rows: old_rows,
+                    groups: old_groups,
+                    collections: old_collections,
+                    more_menu: old_more,
+                });
             }
-            if !old_groups.is_empty() {
-                retired.groups.push(old_groups);
-            }
-            if !old_collections.is_empty() {
-                retired.collections.push(old_collections);
-            }
-            if let Some(more) = old_more {
-                retired.more_menus.push(more);
-            }
+        }
+        #[cfg(ghostex_web)]
+        {
+            cache.rows.clear();
+            cache.groups.clear();
+            cache.collections.clear();
+            cache.more_menu = None;
         }
     }
     cache.phases.key_us = started.elapsed().as_micros() as u64;
@@ -380,16 +380,17 @@ pub(super) fn snapshot_groups_from_view(
         .retain(|group_id, _| drawn.contains(group_id.as_str()));
     cache.phases.groups_us =
         (phase.elapsed().as_micros() as u64).saturating_sub(cache.phases.rows_us);
-    groups
+    (groups, retired)
 }
 
-/// Builds the list the renderer draws from the view model and the menus.
+/// Builds the list the renderer draws from the view model and the menus, returning any retired
+/// cache maps evicted by a menu-key rotation so the caller can drop them off the UI main thread.
 pub(super) fn snapshot_from_view(
     view: &SidebarView,
     input: &SnapshotInput<'_>,
     cache: &mut SnapshotCache,
-) -> NativeSidebarSnapshot {
-    let groups = snapshot_groups_from_view(view, input, cache);
+) -> (NativeSidebarSnapshot, Option<RetiredSnapshotCache>) {
+    let (groups, retired) = snapshot_groups_from_view(view, input, cache);
     let menus = input.menus;
     let phase = web_time::Instant::now();
     let collections: Vec<NativeSidebarCollection> = view
@@ -522,7 +523,7 @@ pub(super) fn snapshot_from_view(
         commands_shortcut: input.commands_shortcut.clone(),
     };
     cache.phases.tail_us = phase.elapsed().as_micros() as u64;
-    snapshot
+    (snapshot, retired)
 }
 
 /// The sidebar's own menu, kept until one of the four things it reads beyond the shared key moves.
