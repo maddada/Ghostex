@@ -100,7 +100,7 @@ pub(crate) fn remote_screen_settings_changed(
 ) {
     super::clipboard_sync::read(settings);
     let scrolling = scroll_direction::read(settings);
-    if !key_map::read(settings) && !scrolling {
+    if !key_map::read(settings.object()) && !scrolling {
         return;
     }
     // The Linux viewer looks both up as it sends.

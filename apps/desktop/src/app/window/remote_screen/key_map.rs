@@ -19,8 +19,6 @@ use std::sync::{LazyLock, Mutex};
 
 use serde_json::{Map, Value, json};
 
-use crate::shared_settings::SharedSidebarSettingsSnapshot;
-
 pub(crate) const SETTING: &str = "remoteScreenKeys";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,8 +168,8 @@ fn pair(viewed: System) -> String {
 static SAVED: LazyLock<Mutex<Option<Value>>> = LazyLock::new(Mutex::default);
 
 /// Takes the choices from the saved settings, and says whether they changed.
-pub(super) fn read(settings: &SharedSidebarSettingsSnapshot) -> bool {
-    let next = settings.object().get(SETTING).cloned();
+pub(super) fn read(settings: &Map<String, Value>) -> bool {
+    let next = settings.get(SETTING).cloned();
     let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
     let changed = *saved != next;
     *saved = next;
