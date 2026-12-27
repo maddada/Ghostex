@@ -27,6 +27,9 @@ use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_focus_ring_ins
 
 pub(super) const PROJECTS_MENU: &str = "inbox-projects";
 
+/// Makes a menu's rows when it opens: they are far more work than the button that opens them.
+pub(super) type MenuItems = std::rc::Rc<dyn Fn() -> Vec<Value>>;
+
 fn machine_of(command: &Value) -> MachineId {
     match command["machineId"].as_str() {
         Some(id) => MachineId::Remote(id.to_string()),
@@ -558,7 +561,7 @@ impl InboxPage {
         &self,
         id: gpui::SharedString,
         group: Option<gpui::SharedString>,
-        items: Vec<Value>,
+        items: MenuItems,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -571,7 +574,7 @@ impl InboxPage {
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         let Some(bounds) = owner.get() else { return };
                         let press = press_position(event);
-                        this.show_menu(id.to_string(), items.clone(), bounds, press, window, cx);
+                        this.show_menu(id.to_string(), items(), bounds, press, window, cx);
                     }),
                 ),
             record,
@@ -643,7 +646,7 @@ impl InboxPage {
         &self,
         id: gpui::SharedString,
         label: &'static str,
-        items: Vec<Value>,
+        items: MenuItems,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -655,7 +658,7 @@ impl InboxPage {
                     let Some(bounds) = owner.get() else { return };
                     this.show_menu(
                         id.to_string(),
-                        items.clone(),
+                        items(),
                         bounds,
                         press_position(event),
                         window,

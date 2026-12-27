@@ -60,19 +60,9 @@ fn over(at: f32, (start, end): (f32, f32)) -> f32 {
     ((at - start) / (end - start)).clamp(0.0, 1.0)
 }
 
-/// A row at rest in its list: where its title is from the top of the list's content, and how high
-/// the row is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Spot {
-    title: Pixels,
-    height: Pixels,
-}
-
 /// Where the rows stand, by name.
 #[derive(Default)]
 struct Places {
-    /// Where each list's rows are at rest, as they were last laid out.
-    spots: [HashMap<SharedString, Spot>; 2],
     /// Where each list's rows were last drawn, from the top left of its content, which scrolling
     /// moves without drawing the rows again.
     drawn: [HashMap<SharedString, Point<Pixels>>; 2],
@@ -84,9 +74,6 @@ struct Places {
     content: Point<Pixels>,
     /// How far the row before was moved: one the other list does not have goes along with it.
     carry: Point<Pixels>,
-    /// The same for a row that is not built, to tell whether it has to be: how far it starts and
-    /// how far it ends from its place at rest.
-    carry_unbuilt: (Pixels, Pixels),
     /// How far the list that comes was scrolled since its rows were noted in `landing`.
     scrolled: Pixels,
     /// The rows of which the first one found keeps its place on screen, by scrolling the list.
@@ -227,7 +214,7 @@ impl SplitMotion {
             if !open {
                 self.leaving = None;
             }
-            self.places.borrow_mut().rest(to);
+            self.places.borrow_mut().rest();
         }
         self.places.borrow_mut().start_frame();
         SplitFrame {
@@ -282,8 +269,7 @@ impl Places {
         self.hold.clear();
     }
 
-    fn rest(&mut self, on: Side) {
-        self.spots[on as usize].clear();
+    fn rest(&mut self) {
         self.scrolled = px(0.0);
         self.from.clear();
         self.landing.clear();
@@ -330,51 +316,6 @@ impl Rows {
             point(at(title.0), at(title.1)),
             child.into_any_element(),
         )
-    }
-
-    /// Empty room in place of a row that is not seen in this frame of the way, so a long list costs
-    /// what is seen of it. `usual` is how high such a row is, where that is known before it
-    /// was ever laid out.
-    pub(super) fn space(
-        &self,
-        name: SharedString,
-        title: (f32, f32),
-        usual: Option<f32>,
-    ) -> Option<AnyElement> {
-        let way = self.way?;
-        let height = {
-            let mut places = self.places.borrow_mut();
-            let places = &mut *places;
-            let spot = places.spots[self.side as usize].get(&name).copied();
-            let height = spot.map(|spot| spot.height).or(usual.map(at))?;
-            if self.seen {
-                let view = self.scroll.bounds();
-                let rests = view.top() + self.scroll.offset().y + spot?.title;
-                let from = places.from.get(&name).map(|from| from.y);
-                let lands = (places.landing.get(&name)).map(|lands| lands.y + places.scrolled);
-                let (starts, ends) = match (self.comes, from, lands) {
-                    (true, Some(from), _) => (from - rests, px(0.0)),
-                    (false, Some(from), Some(lands)) => (from - rests, lands - rests),
-                    (false, Some(from), None) if places.landing.is_empty() => {
-                        (from - rests, from - rests)
-                    }
-                    _ => places.carry_unbuilt,
-                };
-                places.carry_unbuilt = (starts, ends);
-                let top = rests + starts + (ends - starts) * way - at(title.1);
-                let near = at(48.0);
-                if top + height > view.top() - near && top < view.bottom() + near {
-                    return None;
-                }
-            }
-            height
-        };
-        let room = div().flex_shrink_0().w_full().h(height);
-        Some(self.wrap(
-            Some(name),
-            point(at(title.0), at(title.1)),
-            room.into_any_element(),
-        ))
     }
 
     fn wrap(
@@ -500,7 +441,6 @@ impl Element for Moved {
             let mut places = self.rows.places.borrow_mut();
             places.content = bounds.origin;
             places.carry = Point::default();
-            places.carry_unbuilt = Default::default();
             if self.rows.comes {
                 places.scrolled = px(0.0);
             }
@@ -510,13 +450,8 @@ impl Element for Moved {
         };
         let rests = bounds.origin + self.title;
         let shift = self.rows.shift(name, rests);
-        {
-            let mut places = self.rows.places.borrow_mut();
-            let spot = Spot {
-                title: rests.y - places.content.y,
-                height: bounds.size.height,
-            };
-            places.spots[self.rows.side as usize].insert(name.clone(), spot);
+        if !self.rows.seen {
+            return false;
         }
         if self.rows.way.is_some() {
             let drawn = Bounds::new(bounds.origin + shift, bounds.size);

@@ -1,6 +1,8 @@
 //! The Inbox beside an item: Urgent, every project, then Suggestions, with what is open now
 //! highlighted, what is done checked, and a section that is done folded to one line.
 
+use std::rc::Rc;
+
 use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{
     InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunGroup, InboxRunPhase, InboxRunProject,
@@ -16,7 +18,7 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 
 use super::parts::{key_of, tick_box};
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
-use crate::app::element::count_badge;
+use crate::app::element::{count_badge, on_screen};
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::done_menu;
 use crate::app::native_inbox::motion::{
@@ -50,7 +52,7 @@ impl InboxPage {
 
     pub(super) fn render_run_list(
         &self,
-        run: &InboxRun,
+        run: &Rc<InboxRun>,
         split: &SplitFrame,
         p: &ModalPalette,
         cx: &mut Context<Self>,
@@ -97,7 +99,7 @@ impl InboxPage {
     /// A section's head and its rows; the head alone for a project that is done or left out.
     fn run_section(
         &self,
-        run: &InboxRun,
+        run: &Rc<InboxRun>,
         section: &InboxRunSection<'_>,
         place: &Rows,
         p: &ModalPalette,
@@ -421,7 +423,7 @@ impl InboxPage {
 
     fn run_rows(
         &self,
-        run: &InboxRun,
+        run: &Rc<InboxRun>,
         section: &InboxRunSection<'_>,
         place: &Rows,
         p: &ModalPalette,
@@ -439,10 +441,21 @@ impl InboxPage {
                     true => finished_name(&entry.project),
                     false => row_name(&entry.key),
                 };
-                if let Some(space) = place.space(name.clone(), ROW_TITLE, Some(ROW)) {
-                    return space;
-                }
-                place.row(name, ROW_TITLE, self.run_row(run, entry, p, cx))
+                // The one that is open scrolls itself into view.
+                let open = (run.current()).is_some_and(|id| id.0 == entry.key);
+                let (page, run, p) = (cx.entity(), run.clone(), *p);
+                let key = entry.key.clone();
+                let line = on_screen(at(ROW), move |_, cx| {
+                    page.update(cx, |page, cx| match run.entry(&key) {
+                        Some(entry) => page.run_row(&run, entry, &p, cx),
+                        None => div().into_any_element(),
+                    })
+                })
+                .always(open)
+                .follows_focus(&self.run_view.list_scroll, &self.run_view.follows_focus);
+                let line =
+                    (self.run_view.steady).row(row_name(&entry.key), line.into_any_element());
+                place.row(name, ROW_TITLE, line)
             })
             .collect()
     }
@@ -535,8 +548,7 @@ impl InboxPage {
         let review = &entry.row["review"];
         let quiet = done || (entry.part == InboxPart::Finished) || review["opened"] == true;
         let dim = !done && !run.in_scope(entry);
-        let row = self
-            .run_line(run, id, on, dim, title.clone(), p, cx)
+        self.run_line(run, id, on, dim, title.clone(), p, cx)
             .child(icon_at(icon, 14.0, color))
             .children(suggestion_word(&entry.row, p))
             .child(
@@ -551,8 +563,8 @@ impl InboxPage {
             .map(|row| match entry.mark {
                 Some(_) => self.done_row(run, entry, row, p, cx),
                 None => row.child(row_age(entry.row["at"].as_i64(), p)),
-            });
-        (self.run_view.steady).row(row_name(&entry.key), row.into_any_element())
+            })
+            .into_any_element()
     }
 }
 

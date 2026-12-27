@@ -11,10 +11,11 @@ use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, ScrollHandle, WeakEnt
 use serde_json::Value;
 use web_time::{Duration, Instant};
 
-use super::motion::SplitMotion;
+use super::motion::{Rows, SplitMotion};
 use super::parts::at;
 use super::run::RunView;
 use crate::GhostexGpuiApp;
+use crate::app::element::{FollowsFocus, on_screen};
 use crate::app::gx_store::InboxItemRef;
 use crate::app::native_sidebar::images::sidebar_image;
 use crate::app::native_sidebar::project_tile::{ProjectMark, project_icon_element};
@@ -30,6 +31,7 @@ pub(crate) struct InboxPage {
     pub(super) app: WeakEntity<GhostexGpuiApp>,
     pub(crate) focus: FocusHandle,
     pub(super) scroll: ScrollHandle,
+    pub(super) follows_focus: FollowsFocus,
     /// The projects whose rows are folded away, by `InboxProject::key`.
     pub(super) folded: HashSet<String>,
     /// The projects whose finished work is unfolded.
@@ -43,8 +45,9 @@ pub(crate) struct InboxPage {
     pub(super) row_focus: std::cell::RefCell<std::collections::HashMap<String, FocusHandle>>,
     pub(super) snoozed_open: bool,
     pub(super) muted_open: bool,
-    /// The rows as last drawn, and when they last moved.
-    drawn: Vec<String>,
+    /// The rows of the list as last drawn, seen or not, each with its offer, and when they last
+    /// moved.
+    drawn: Vec<(String, String)>,
     moved: Instant,
     /// Queue it or Dismiss was pressed on a row, so the next move of the rows is the reader's own.
     own_move: bool,
@@ -80,6 +83,66 @@ pub(super) fn row_key(project: &InboxProject, row: &Value) -> String {
     )
 }
 
+/// A project of the list by its place there, for what runs after the page was drawn: a line that is
+/// built only where it is seen, a menu that is made when it opens.
+#[derive(Clone)]
+pub(super) struct ListedProject {
+    list: Rc<InboxList>,
+    at: usize,
+}
+
+impl ListedProject {
+    /// `project` is borrowed from `list`.
+    pub(super) fn of(list: &Rc<InboxList>, project: &InboxProject) -> Option<Self> {
+        let at = (list.projects.iter()).position(|other| std::ptr::eq(other, project))?;
+        let list = list.clone();
+        Some(Self { list, at })
+    }
+
+    pub(super) fn list(&self) -> &Rc<InboxList> {
+        &self.list
+    }
+
+    pub(super) fn get(&self) -> &InboxProject {
+        &self.list.projects[self.at]
+    }
+}
+
+/// A row of the list by its place there, as [`ListedProject`].
+#[derive(Clone)]
+pub(super) struct ListedRow {
+    pub(super) project: ListedProject,
+    part: usize,
+    at: usize,
+}
+
+impl ListedRow {
+    /// `project` and `row` are borrowed from `list`.
+    pub(super) fn of(list: &Rc<InboxList>, project: &InboxProject, row: &Value) -> Option<Self> {
+        let parts = Self::parts(project).into_iter().enumerate();
+        let (part, at) = parts.into_iter().find_map(|(part, rows)| {
+            let at = rows.iter().position(|other| std::ptr::eq(other, row))?;
+            Some((part, at))
+        })?;
+        let project = ListedProject::of(list, project)?;
+        Some(Self { project, part, at })
+    }
+
+    pub(super) fn get(&self) -> &Value {
+        &Self::parts(self.project.get())[self.part][self.at]
+    }
+
+    fn parts(project: &InboxProject) -> [&[Value]; 5] {
+        [
+            &project.pings,
+            &project.review,
+            &project.finished,
+            &project.suggestions,
+            &project.snoozed,
+        ]
+    }
+}
+
 pub(super) fn session_of(project: &InboxProject, row: &Value) -> SessionKey {
     SessionKey {
         machine: project.machine.clone(),
@@ -103,6 +166,7 @@ impl InboxPage {
             app,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            follows_focus: Default::default(),
             folded: HashSet::new(),
             finished: HashSet::new(),
             whole: HashSet::new(),
@@ -168,16 +232,29 @@ impl InboxPage {
 
     /// Notes the row the keyboard is in, before the rows are drawn.
     pub(super) fn note_focused_row(&mut self, window: &gpui::Window, cx: &gpui::App) {
-        let rows = self.row_focus.get_mut();
         self.focused_row = (window.last_input_was_keyboard())
             .then(|| {
-                rows.iter()
-                    .find(|(_, row)| row.contains_focused(window, cx))
+                (self.row_focus.get_mut().iter()).find(|(_, row)| row.contains_focused(window, cx))
             })
             .flatten()
             .map(|(key, _)| key.clone());
-        // A row that left the list is let go.
-        rows.retain(|key, _| self.drawn.contains(key) || self.focused_row.as_ref() == Some(key));
+    }
+
+    /// A line of the list called `name`, `height` high, which `build` makes where it is seen.
+    /// `always` builds it out of sight too.
+    pub(super) fn line(
+        &self,
+        (name, title, height): (gpui::SharedString, (f32, f32), f32),
+        always: bool,
+        rows: &Rows,
+        cx: &mut Context<Self>,
+        build: impl FnOnce(&mut Self, &mut Context<Self>) -> AnyElement + 'static,
+    ) -> AnyElement {
+        let page = cx.entity();
+        let line = on_screen(at(height), move |_, cx| page.update(cx, build))
+            .always(always)
+            .follows_focus(&self.scroll, &self.follows_focus);
+        rows.row(name, title, line)
     }
 
     pub(super) fn list(&self, cx: &gpui::App) -> Rc<InboxList> {
@@ -221,14 +298,11 @@ impl InboxPage {
     /// Notes the rows this draw shows; whether they moved since the last one.
     pub(super) fn note_rows(&mut self, list: &InboxList) {
         let print = |project: &InboxProject, row: &Value| {
-            format!(
-                "{}:{}",
-                row_key(project, row),
-                row["offer"].as_str().unwrap_or_default()
-            )
+            let offer = row["offer"].as_str().unwrap_or_default();
+            (row_key(project, row), offer.to_string())
         };
         let suggestions = list.suggestions();
-        let rows: Vec<String> = list
+        let rows: Vec<(String, String)> = list
             .shown()
             .flat_map(|project| {
                 let finished = self.finished.contains(&project.key());
@@ -242,6 +316,11 @@ impl InboxPage {
             .chain((suggestions.iter()).map(|(project, row)| print(project, row)))
             .collect();
         if rows != self.drawn {
+            // A row that left the list is let go.
+            let listed: HashSet<&String> = rows.iter().map(|(key, _)| key).collect();
+            let focused = self.focused_row.as_ref();
+            (self.row_focus.get_mut())
+                .retain(|key, _| listed.contains(key) || focused == Some(key));
             self.drawn = rows;
             if !std::mem::take(&mut self.own_move) {
                 self.moved = Instant::now();
