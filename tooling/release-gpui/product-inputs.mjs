@@ -24,7 +24,7 @@ export const TOOLCHAIN = Object.freeze({
   androidBuildTools: '37.0.0',
   androidNdk: '29.0.14206865',
   androidPlatform: 'android-37.0',
-  bun: '1.4.5',
+  bun: '1.5.0',
   dotnet: '8.0.x',
   java: '17.0.19+10',
   node: '24.24.0',
