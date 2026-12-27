@@ -348,24 +348,29 @@ impl GhostexGpuiApp {
                 // that had one; the release smoke test drives Move to New Group, Ungroup, Close
                 // Group, Snooze, Park and Advanced from here. Headings stay out: they act on nothing.
                 let order_value = super::menu_state::order_menu_command(item).is_some();
-                let row_key = menu_row_key(
-                    letter,
-                    item["keyLabel"]
-                        .as_str()
-                        .filter(|_| !panel.row_confirm_is_armed(item)),
-                );
+                let hotkey = item["keyLabel"]
+                    .as_str()
+                    .filter(|_| !panel.row_confirm_is_armed(item));
+                let key_waits = hotkey_waits_for_pointer(hotkey);
+                let lit = selected || menu.hovered == Some((panel_index, item_index));
+                let row_key = if key_waits && !lit {
+                    None
+                } else {
+                    menu_row_key(letter, hotkey)
+                };
                 // A row without a key gives the arrow's column to its label.
                 let has_key = row_key.is_some();
                 let key_cell = row_key.map(|key| menu_key_cell(key, foreground, scale));
-                // Its pin shows in the key's place, so the key is drawn with it, further down.
+                // Its pin shows in the key's place, so the key is drawn with it, further down. A
+                // hotkey that shows no sooner than the pin stands beside it.
                 let hover_pin = row_has_hover_pin(item);
-                let (key_cell, key_under_pin) = if hover_pin {
+                let (key_cell, key_under_pin) = if hover_pin && !key_waits {
                     (None, key_cell)
                 } else {
                     (key_cell, None)
                 };
                 let ticked = item["checked"] == true && item["secondary"]["confirm"] != true;
-                let tick_before_key = ticked && has_key && !end_column;
+                let tick_before_key = ticked && has_key && !end_column && !key_waits;
                 let tick = || titlebar_svg_icon("titlebar/check.svg", 14.0 * scale, foreground);
                 let lines = item["lines"].as_array().map(|lines| {
                     let count = |at: usize| lines.get(at).and_then(Value::as_u64).unwrap_or(0);
@@ -854,6 +859,11 @@ impl GhostexGpuiApp {
                         .when(confirm, |row| {
                             row.group(MENU_ROW_GROUP).on_hover(cx.listener(
                                 move |app, hovered: &bool, _, cx| {
+                                    app.set_native_sidebar_menu_hovered_row(
+                                        (panel_index, item_index),
+                                        *hovered,
+                                        cx,
+                                    );
                                     if !*hovered {
                                         app.disarm_native_sidebar_menu_row(panel_index, None, cx);
                                     }
@@ -870,6 +880,18 @@ impl GhostexGpuiApp {
                                     hint,
                                     cx,
                                 )
+                            },
+                        )
+                        .when(
+                            key_waits && !confirm && !item["tooltip"].is_string(),
+                            |row| {
+                                row.on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                                    app.set_native_sidebar_menu_hovered_row(
+                                        (panel_index, item_index),
+                                        *hovered,
+                                        cx,
+                                    );
+                                }))
                             },
                         )
                         .when(ticked && !tick_before_key, |row| row.child(tick()))

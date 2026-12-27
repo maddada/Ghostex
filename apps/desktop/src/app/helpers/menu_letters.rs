@@ -24,6 +24,14 @@ pub(crate) fn menu_row_key(
         .or_else(|| letter.map(|letter| menu_letter_label(letter).into()))
 }
 
+/// Whether a row's hotkey shows only while the row is under the pointer or the keyboard.
+///
+/// CDXC:ContextMenus 2026-12-27 DECISION:
+/// User: "for longer hotkeys that have modifiers like ctrl alt shift etc please don't show the hotkey unless when i hover on that action". Letters and single keys stay in view. A menu keeps no room for the hidden hotkey: the row's name gives way to it, and nothing else moves.
+pub(crate) fn hotkey_waits_for_pointer(hotkey: Option<&str>) -> bool {
+    hotkey.is_some_and(ghostex_settings_catalog::key_icons::has_modifier)
+}
+
 /// A row's letter as a capital, drawn like its hotkey would be.
 fn menu_letter_label(letter: MenuLetter) -> String {
     crate::hotkey_label::key_cap_label(&letter.letter.to_ascii_uppercase().to_string())

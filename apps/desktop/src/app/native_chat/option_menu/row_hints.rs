@@ -70,6 +70,16 @@ pub(super) fn row_hint_height(
 }
 
 impl ChatOptionMenuPanel {
+    /// The pointer came to the row `index` or left it, which shows or hides its hotkey.
+    pub(super) fn hover_row_key(&mut self, index: usize, hovered: bool, cx: &mut Context<Self>) {
+        if hovered {
+            self.hovered = Some(index);
+        } else if self.hovered == Some(index) {
+            self.hovered = None;
+        }
+        cx.notify();
+    }
+
     /// The pointer went onto (or off) row `index`, which has a `tooltip`: its card opens beside
     /// the menu after the tooltip delay, and closes when the pointer leaves the row. A submenu a
     /// press opened stays, and no card opens while it is up.

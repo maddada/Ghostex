@@ -1,7 +1,8 @@
 use super::super::{appearance::ChatAppearance, mode_section};
 use super::window::ChatOptionMenuPanel;
 use crate::app::helpers::menu_letters::{
-    menu_key_cell, menu_row_key, menu_tile_letter, picked_menu_letter, types_a_character,
+    hotkey_waits_for_pointer, menu_key_cell, menu_row_key, menu_tile_letter, picked_menu_letter,
+    types_a_character,
 };
 use crate::app::window::native_modal_kit::SideListPlace;
 use ghostex_gx_core::menu_letters::MenuRowLetters;
@@ -756,6 +757,9 @@ impl Render for ChatOptionMenuPanel {
             }
             let disabled = row["disabled"] == true;
             let selected = self.selected == Some(index);
+            let hotkey = super::geometry::row_hotkey(row);
+            let key_waits = hotkey_waits_for_pointer(hotkey);
+            let lit = selected || self.hovered == Some(index);
             let children = row["children"].is_array();
             let mut item = div()
                 .id(format!("option-menu-row-{index}"))
@@ -808,7 +812,13 @@ impl Render for ChatOptionMenuPanel {
                 // A row's `tooltip` shows in a card beside the menu (row_hints.rs).
                 .when(tooltip, |item| {
                     item.on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                        this.hover_row_key(index, *hovered, cx);
                         this.hover_row_hint(index, *hovered, window, cx);
+                    }))
+                })
+                .when(key_waits && !tooltip, |item| {
+                    item.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        this.hover_row_key(index, *hovered, cx);
                     }))
                 });
             // A pick-several ask's box: an outline, filled with a check once ticked.
@@ -913,7 +923,16 @@ impl Render for ChatOptionMenuPanel {
                             .flex()
                             .items_center()
                             .gap(px(6.0 * scale))
-                            .child(div().min_w_0().text_ellipsis().child(label))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_ellipsis()
+                                    // The hotkey that just showed never wraps the name.
+                                    .when(key_waits && lit, |name| {
+                                        name.overflow_hidden().whitespace_nowrap()
+                                    })
+                                    .child(label),
+                            )
                             // A pick-several ask's recommended answer keeps its star.
                             .when(row["pick"] == true && row["recommended"] == true, |this| {
                                 this.child(
@@ -1027,9 +1046,13 @@ impl Render for ChatOptionMenuPanel {
                         .child(value.to_owned()),
                 );
             }
-            let key = menu_row_key(letter, super::geometry::row_hotkey(row));
+            let key = if key_waits && !lit {
+                None
+            } else {
+                menu_row_key(letter, hotkey)
+            };
             // In a menu without arrows the key ends the row, after the row's tick.
-            let tick_before_key = key.is_some() && !arrows && row["checked"] == true;
+            let tick_before_key = key.is_some() && !key_waits && !arrows && row["checked"] == true;
             if tick_before_key && row["toggle"] != true {
                 item = item.child(
                     svg()

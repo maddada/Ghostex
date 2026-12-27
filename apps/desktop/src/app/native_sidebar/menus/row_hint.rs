@@ -28,6 +28,7 @@ impl GhostexGpuiApp {
         let drawn = bounds.clone();
         row.on_prepaint(move |bounds, _, _| drawn.set(bounds))
             .on_hover(cx.listener(move |app, hovered: &bool, window, cx| {
+                app.set_native_sidebar_menu_hovered_row(at, *hovered, cx);
                 if *hovered {
                     app.show_native_sidebar_menu_row_hint(
                         at,
@@ -41,6 +42,24 @@ impl GhostexGpuiApp {
                     app.leave_native_sidebar_menu_row_hint(at, window, cx);
                 }
             }))
+    }
+
+    /// The pointer came to the row `at` or left it, which shows or hides its hotkey.
+    pub(super) fn set_native_sidebar_menu_hovered_row(
+        &mut self,
+        at: (usize, usize),
+        hovered: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(menu) = self.native_sidebar.menu.as_mut() else {
+            return;
+        };
+        if hovered {
+            menu.hovered = Some(at);
+        } else if menu.hovered == Some(at) {
+            menu.hovered = None;
+        }
+        cx.notify();
     }
 
     fn show_native_sidebar_menu_row_hint(

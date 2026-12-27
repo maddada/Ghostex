@@ -1,6 +1,6 @@
 use super::super::appearance::ChatAppearance;
-use crate::app::helpers::menu_letters::menu_row_key;
-use ghostex_gx_core::menu_letters::MenuRowLetters;
+use crate::app::helpers::menu_letters::{hotkey_waits_for_pointer, menu_row_key};
+use ghostex_gx_core::menu_letters::{MenuLetter, MenuRowLetters};
 use gpui::{App, TextRun, WindowTextSystem, px};
 use serde_json::Value;
 
@@ -133,6 +133,16 @@ pub(super) fn row_hotkey(row: &Value) -> Option<&str> {
         .filter(|_| row["hotkeyAction"].is_string())
 }
 
+/// The key a row shows while the pointer is elsewhere: no hotkey with a modifier.
+fn resting_key(row: &Value, letter: Option<MenuLetter>) -> Option<gpui::SharedString> {
+    let hotkey = row_hotkey(row);
+    if hotkey_waits_for_pointer(hotkey) {
+        None
+    } else {
+        menu_row_key(letter, hotkey)
+    }
+}
+
 /// The value a row shows before its key ("Normal" on View): a `detail` that is no hotkey.
 pub(super) fn row_value(row: &Value) -> Option<&str> {
     row["detail"]
@@ -198,7 +208,7 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
             } else {
                 0.0
             };
-            let detail = menu_row_key(letters.letter(index, None), row_hotkey(row))
+            let detail = resting_key(row, letters.letter(index, None))
                 .map_or(0.0, |key| text_width(&key) + KEY_GAP + m.row_gap)
                 + row_value(row).map_or(0.0, |value| text_width(value) + m.row_gap);
             let badge = if row["badge"].is_string() {
@@ -356,7 +366,7 @@ pub(super) fn measure_rows(
             } else {
                 0.0
             };
-            let detail = menu_row_key(letters.letter(index, None), row_hotkey(row))
+            let detail = resting_key(row, letters.letter(index, None))
                 .map_or(0.0, |key| text_width(&key) + KEY_GAP + m.row_gap)
                 + row_value(row).map_or(0.0, |value| text_width(value) + m.row_gap);
             let content_width =
