@@ -588,7 +588,7 @@ impl GpuiOnboardingWindow {
     ///
     /// CDXC:Onboarding 2026-10-28 WHY:
     /// Closing with no project keeps setup unfinished and opens Add Project so the
-    /// user never lands in an empty app. The explicit Skip on Welcome finishes instead.
+    /// user never lands in an empty app.
     fn leave(&mut self, cx: &mut Context<Self>) {
         if self.closed {
             return;
@@ -613,8 +613,19 @@ impl GpuiOnboardingWindow {
         self.has_projects
     }
 
+    /// A new user's setup: only its last screen closes it.
+    fn must_finish(&self) -> bool {
+        self.first_run && self.air.is_none()
+    }
+
     /// The window's close control: finishes setup once a project exists, otherwise leaves it.
+    ///
+    /// CDXC:Onboarding 2026-12-27 DECISION:
+    /// User, on the first setup: "pls remove skip for now, they have to do this onboarding". So a first setup has no Skip and no X, and the window manager's close does nothing; quitting brings it back at the same screen on the next start. A setup opened again later still closes.
     pub(crate) fn close_from_chrome(&mut self, cx: &mut Context<Self>) {
+        if self.must_finish() {
+            return;
+        }
         if self.has_projects {
             self.finish(FinishTarget::None, cx);
         } else {
@@ -1065,5 +1076,9 @@ impl super::native_modal_kit::ModalCornerClose for GpuiOnboardingWindow {
     fn close_from_corner(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         // Escape never closes onboarding; the corner button is the window's close.
         self.close_from_chrome(cx);
+    }
+
+    fn shows_corner_close(&self, _cx: &gpui::App) -> bool {
+        !self.must_finish()
     }
 }

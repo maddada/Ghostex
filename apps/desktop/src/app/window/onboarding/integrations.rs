@@ -366,14 +366,20 @@ impl GpuiOnboardingWindow {
         let mut cards = div()
             .w_full()
             .flex()
+            .flex_col()
             .gap(px(14.0))
             .when(helper_shown, |cards| cards.child(helper));
         if self.macos_permissions {
             let granted = self.integrations.granted();
-            let pill = match granted {
-                0 => "None granted yet".to_string(),
-                3 => "All granted".to_string(),
-                count => format!("{count} of 3 granted"),
+            let status: AnyElement = if granted == 3 {
+                status_pill(&p, "All granted", true)
+            } else {
+                div()
+                    .text_size(px(13.0))
+                    .line_height(px(18.0))
+                    .text_color(hsla(p.muted))
+                    .child(tr_text(format!("{granted} of 3 granted")))
+                    .into_any_element()
             };
             let button = ui::big_button(
                 &p,
@@ -398,8 +404,8 @@ impl GpuiOnboardingWindow {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
-                    .child(status_pill(&p, &pill, granted == 3))
+                    .gap(px(14.0))
+                    .child(status)
                     .child(button)
                     .into_any_element(),
             ));
@@ -421,7 +427,6 @@ impl GpuiOnboardingWindow {
             .unwrap_or(1);
         let ask_row = div()
             .id("onboarding-how-agents-ask")
-            .group("onboarding-how-agents-ask")
             .w_full()
             .px(px(18.0))
             .py(px(14.0))
@@ -444,10 +449,10 @@ impl GpuiOnboardingWindow {
                             .font_weight(FontWeight::MEDIUM)
                             .child(tr_text("How agents ask")),
                     )
-                    .child(ui::info_icon(
+                    // CDXC:Onboarding 2026-12-27 DECISION: User, on this row: "pls put i icon next to the how agents ask text". It always shows here, unlike the icons that wait for a hover (ui.rs `info_icon`).
+                    .child(ui::info_icon_shown(
                         &p,
                         "onboarding-how-agents-ask-info",
-                        "onboarding-how-agents-ask",
                         format!(
                             "{} Pairing and Collab approvals always ask. You can change this in Settings > Agent Permissions.",
                             picked.description()
@@ -750,7 +755,10 @@ fn permission_button_id(permission: MacPermission) -> &'static str {
     }
 }
 
-/// A card on the step: icon, name (with an optional chip), one line, and its action at the bottom.
+/// A row on the step: icon, name (with an optional chip) over one line, and its action at the end.
+///
+/// CDXC:Onboarding 2026-12-27 DECISION:
+/// User, on the Permissions screen: "lets pls put the title and subtitle there next to the shield icon would look better". Every box on the screen is such a row, on macOS, Windows and Linux.
 fn integration_card(
     p: &ModalPalette,
     id: &'static str,
@@ -762,19 +770,18 @@ fn integration_card(
 ) -> AnyElement {
     div()
         .id(id)
-        .flex_1()
-        .min_w_0()
-        .h(px(196.0))
+        .w_full()
         .p(px(18.0))
         .flex()
-        .flex_col()
-        .gap(px(8.0))
+        .items_center()
+        .gap(px(14.0))
         .rounded(px(12.0))
         .border_1()
         .border_color(hsla(p.hairline))
         .bg(hsla(p.panel))
         .child(
             div()
+                .flex_none()
                 .size(px(40.0))
                 .flex()
                 .items_center()
@@ -785,39 +792,43 @@ fn integration_card(
         )
         .child(
             div()
-                .mt(px(4.0))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
+                .flex_1()
+                .min_w_0()
                 .child(
                     div()
-                        .text_size(px(16.0))
-                        .line_height(px(22.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr_text(name)),
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_size(px(15.0))
+                                .line_height(px(22.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(tr_text(name)),
+                        )
+                        .children(chip.map(|chip| {
+                            div()
+                                .px(px(7.0))
+                                .py(px(1.0))
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(hsla(rgba_of(p.foreground, 0.28)))
+                                .text_size(px(11.0))
+                                .line_height(px(16.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(tr_text(chip))
+                        })),
                 )
-                .children(chip.map(|chip| {
+                .child(
                     div()
-                        .px(px(7.0))
-                        .py(px(1.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(hsla(rgba_of(p.foreground, 0.28)))
-                        .text_size(px(11.0))
-                        .line_height(px(16.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(tr_text(chip))
-                })),
+                        .mt(px(2.0))
+                        .text_size(px(13.0))
+                        .line_height(px(18.0))
+                        .text_color(hsla(p.muted))
+                        .child(tr_text(about)),
+                ),
         )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .line_height(px(18.0))
-                .text_color(hsla(p.muted))
-                .child(tr_text(about)),
-        )
-        .child(div().flex_1())
-        .child(div().flex().child(action))
+        .child(div().flex_none().child(action))
         .into_any_element()
 }
 

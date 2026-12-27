@@ -59,7 +59,7 @@ Six steps that show how Ghostex works best: start a coordinator, ask it for a Li
 
 - **Open / enable**: At the bottom of the sidebar. A click on a step opens where you do it. The arrow folds the card to one line with the percent; with the sidebar hidden, the percent is a ring at the bottom of the rail. The `✕` removes the steps after asking.
 - **Key capabilities**: The last row has **Connect phone** (until a phone is paired) and **Feedback or Bug**. It stays when the steps are done or removed, and has its own `✕` then; both are also in the `☰` menu.
-  - **How Ghostex Works** (`☰ > Ghostex > How Ghostex Works`, or Quick Access) shows six real ways to use Ghostex, step by step.
+  - **How Ghostex Works** (`☰ > Ghostex > How Ghostex Works`, or Quick Access) opens after the first setup and shows one task with a coordinator from start to finish. The first setup has no Skip; quitting brings it back at the same screen.
   - Setup, at the first start, turns on only the agents you pick; turn on more in **Settings > Agents**. It doesn't ask for the phone: use **Connect phone** on this card.
 - **Gotchas**: Steps you did before the card existed are ticked already. Each computer counts its own. The phone app has no such card.
 

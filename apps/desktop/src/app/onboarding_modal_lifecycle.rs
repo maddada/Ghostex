@@ -371,6 +371,8 @@ impl GhostexGpuiApp {
                 let has_projects = self.gpui_onboarding_has_projects(cx);
                 self.complete_first_launch_setup();
                 self.close_gpui_onboarding_window(cx);
+                // How Ghostex works (onboarding_wrap_up.rs).
+                crate::app::onboarding_wrap_up::queue_onboarding_wrap_up();
                 // The picked agent is the one new chats start with, wherever the last pick was
                 // (CDXC:Onboarding 2026-12-09 in window/onboarding/pick.rs).
                 let agent_id = gpui_onboarding_settings().default_agent_id;

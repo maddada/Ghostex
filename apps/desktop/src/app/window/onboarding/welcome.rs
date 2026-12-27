@@ -1,5 +1,5 @@
 //! The Welcome screen: the Ghostex icon, "Get started with Ghostex", the intro video as a card,
-//! Continue and Skip for now. The anonymous usage switch is on You're all set (finish_step.rs).
+//! Continue. The anonymous usage switch is on You're all set (finish_step.rs).
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
 //! User, on the Welcome options page: "we can still show the video there as call to action to click on to show it in a pop up". Q1183 picked the video card (the video's still with a play button between the line and Continue) and Q1184 the popup: pressing it plays the video in the system's own web view inside the setup window (WKWebView on macOS, WebView2 on Windows, intro_web_view.rs), with a Close button and Escape; Linux has no system web view, so the card opens the video in the browser.
@@ -234,23 +234,7 @@ impl GpuiOnboardingWindow {
             false,
             bind_press(cx, |this: &mut Self, _, cx| this.go(Screen::Look, cx)),
         );
-        let skip = ui::link_button(
-            &p,
-            "onboarding-welcome-skip",
-            "Skip for now",
-            bind_press(cx, |this: &mut Self, _, cx| {
-                this.finish(super::FinishTarget::None, cx)
-            }),
-        );
-        let footer = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(8.0))
-            .child(footer_row(None, vec![next]))
-            .child(skip)
-            .into_any_element();
+        let footer = footer_row(None, vec![next]);
         (body, footer)
     }
 

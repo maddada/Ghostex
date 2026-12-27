@@ -1,83 +1,81 @@
-//! The first chat, then a walkthrough pairing each short request with its result.
+//! One task from start to finish with a coordinator, then what else a coordinator can do.
+//!
+//! CDXC:Onboarding 2026-12-27 DECISION:
+//! User: "focus on 1 flow, coordinator -> ask for live page -> get page in inbox -> answer it -> get live page to review. can ask coordintoat for man things and it can use multiple subs and spawn wrokers on many machines and with many subs". Supersedes the 2026-12-12 guide's "Your first chat, step by step" and its six unrelated examples.
 use super::super::native_modal_kit::{css_mix, hsla, modal_icon, words::tr_text};
 use super::hero::margin;
 use super::window::GpuiGhostexWayModalWindow;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Context, Div, FontWeight, InteractiveElement as _, ObjectFit, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img, px,
+    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, img, px,
 };
 
-const START: [(&str, &str, &str); 3] = [
-    (
-        "titlebar/message-plus.svg",
-        "Open a chat",
-        "Click New session in the sidebar. Pick a project and an agent, like Claude Code or Codex.",
-    ),
+const MORE: [(&str, &str, &str); 3] = [
     (
         "titlebar/git-branch.svg",
-        "Choose how to work",
-        "For a single task, just type in a regular thread. For ongoing work, we recommend one coordinator per project.",
+        "Many agents at once",
+        "Claude, Codex and others work side by side, each on its own part.",
     ),
     (
-        "titlebar/send.svg",
-        "Start a coordinator",
-        "Turn on Coordinator above the chat box. Tell it your goal. Keep coming back to this chat for new tasks and follow-ups.",
+        "titlebar/browser.svg",
+        "On all your computers",
+        "It can start agents on your other computers and on cloud machines.",
+    ),
+    (
+        "titlebar/chart-bar.svg",
+        "With all your subscriptions",
+        "It can use several Claude and Codex accounts, so one limit doesn’t stop the work.",
     ),
 ];
 
 #[derive(Clone, Copy)]
 enum Picture {
     Threads,
-    Designs,
+    Ask,
     Inbox,
-    Report,
-    Phones,
+    Designs,
+    Review,
 }
 
 struct Lesson {
     title: &'static str,
-    prompt: &'static str,
+    /// What the user types or picks; the Inbox step has nothing to say.
+    prompt: Option<&'static str>,
     explanation: &'static str,
     picture: Picture,
-    caption: &'static str,
 }
 
 const GUIDE: [Lesson; 5] = [
     Lesson {
-        title: "Start with the goal",
-        prompt: "Get Juniper 3.0 ready for Friday.",
-        explanation: "Your coordinator briefs a thread for each task. Separate tasks can run at the same time. If two need to change the same code, it can have one wait for the other.",
+        title: "Start a coordinator",
+        prompt: Some("Get Juniper 3.0 ready for Friday."),
+        explanation: "Turn on Coordinator above the chat box and say your goal. It gives each part to an agent of its own.",
         picture: Picture::Threads,
-        caption: "The threads report back to one chat. You can keep talking there as they work.",
     },
     Lesson {
-        title: "Follow up in the same chat",
-        prompt: "Show me ways to link a bank.",
-        explanation: "Ask for options right here. Your coordinator can send the request back to the bank sync thread, so you don’t have to find it or explain the feature again.",
-        picture: Picture::Designs,
-        caption: "On the Live page, compare the designs, pick one and send your choice.",
+        title: "Ask for a Live page",
+        prompt: Some("How should linking a bank look? Show me options on a Live page."),
+        explanation: "Ask for one any time you would rather look than read.",
+        picture: Picture::Ask,
     },
     Lesson {
-        title: "Say when to ask you",
-        prompt: "Always ask before posting release notes.",
-        explanation: "Confirm the preference to save it for future tasks. When it’s time to publish, answer Yes or No in the Inbox above the chat box. Other threads can keep going while you decide.",
+        title: "It comes to your Inbox",
+        prompt: None,
+        explanation: "Pages, questions and to-dos wait there for you. The other agents keep working.",
         picture: Picture::Inbox,
-        caption: "The Inbox also holds design choices, questions and to-dos.",
     },
     Lesson {
-        title: "Get a report you can scan",
-        prompt: "Show unstarted issues on a Live page.",
-        explanation: "Ask for a Live page to see what’s left. Click Open to read the report, then tell your coordinator which issue to tackle next.",
-        picture: Picture::Report,
-        caption: "This report found 12 open GitHub issues nobody had started.",
+        title: "Answer on the page",
+        prompt: Some("Search first, please."),
+        explanation: "Pick a design, add a note and send. The right agent gets your answer.",
+        picture: Picture::Designs,
     },
     Lesson {
-        title: "Pick up from your phone",
-        prompt: "Tell me when the bank tests finish.",
-        explanation: "Choose Connect a Phone in the sidebar menu and scan the code. Open the same chat on your phone to answer questions and review Live pages while your computer works.",
-        picture: Picture::Phones,
-        caption: "Choose which banks to ship from your iPhone or Android phone.",
+        title: "Review the result",
+        prompt: Some("Looks good, ship it."),
+        explanation: "When it’s built, a new page shows you how it looks. Say yes, or ask for changes.",
+        picture: Picture::Review,
     },
 ];
 
@@ -123,7 +121,7 @@ impl GpuiGhostexWayModalWindow {
         } else {
             (available - 48.) / 3.
         };
-        let steps = START.iter().enumerate().map(|(i, &(icon, title, body))| {
+        let steps = MORE.iter().enumerate().map(|(i, &(icon, title, body))| {
             let step = div()
                 .w(px(step_width))
                 .flex_none()
@@ -139,8 +137,7 @@ impl GpuiGhostexWayModalWindow {
                         .gap(px(9.))
                         .text_color(hsla(p.accent))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(modal_icon(icon, 24., p.accent))
-                        .child(format!("{:02}", i + 1)),
+                        .child(modal_icon(icon, 24., p.accent)),
                 )
                 .child(
                     div()
@@ -159,24 +156,24 @@ impl GpuiGhostexWayModalWindow {
             .pt(px(30.))
             .flex()
             .flex_col()
-            .child(self.heading(0, "Start here", "Your first chat, step by step"))
+            .child(self.heading(0, "With a coordinator", "One task, start to finish"))
+            .children(
+                GUIDE
+                    .iter()
+                    .enumerate()
+                    .map(|(i, lesson)| self.lesson(i, lesson, available, narrow)),
+            )
+            .child(div().mt(px(40.)).child(self.heading(
+                1,
+                "The same coordinator",
+                "Ask it for much more",
+            )))
             .child(
                 div()
                     .flex()
                     .when(narrow, |row| row.flex_col())
                     .gap(px(24.))
                     .children(steps),
-            )
-            .child(div().mt(px(66.)).child(self.heading(
-                1,
-                "Try it with a coordinator",
-                "Get an app ready for launch",
-            )))
-            .children(
-                GUIDE
-                    .iter()
-                    .enumerate()
-                    .map(|(i, lesson)| self.lesson(i, lesson, available, narrow)),
             )
     }
 
@@ -198,18 +195,20 @@ impl GpuiGhostexWayModalWindow {
         } else {
             available - gap - text_width
         };
-        let bubble = div().flex().justify_end().w_full().child(
-            div()
-                .max_w_full()
-                .bg(hsla(p.card))
-                .rounded(px(17.))
-                .rounded_br(px(4.))
-                .px(px(16.))
-                .py(px(11.))
-                .text_size(px(15.))
-                .line_height(px(22.))
-                .child(tr_text(lesson.prompt)),
-        );
+        let bubble = lesson.prompt.map(|prompt| {
+            div().flex().justify_end().w_full().child(
+                div()
+                    .max_w_full()
+                    .bg(hsla(p.card))
+                    .rounded(px(17.))
+                    .rounded_br(px(4.))
+                    .px(px(16.))
+                    .py(px(11.))
+                    .text_size(px(15.))
+                    .line_height(px(22.))
+                    .child(tr_text(prompt)),
+            )
+        });
         let title = div()
             .flex()
             .flex_col()
@@ -234,7 +233,10 @@ impl GpuiGhostexWayModalWindow {
             .flex()
             .flex_col()
             .child(self.enter(("way-title", i), 0, title))
-            .child(self.enter(("way-bubble", i), 1, bubble.mt(px(18.)).mb(px(8.))))
+            .children(
+                bubble
+                    .map(|bubble| self.enter(("way-bubble", i), 1, bubble.mt(px(18.)).mb(px(8.)))),
+            )
             .child(self.enter(("way-detail", i), 2, self.explanation(lesson.explanation)));
         let picture = div()
             .w(px(image_width))
@@ -247,20 +249,7 @@ impl GpuiGhostexWayModalWindow {
                 ("way-picture", i),
                 2,
                 self.picture(lesson.picture, image_width),
-            ))
-            .child(
-                self.enter(
-                    ("way-caption", i),
-                    1,
-                    div()
-                        .w_full()
-                        .text_center()
-                        .text_size(px(13.))
-                        .line_height(px(19.))
-                        .text_color(hsla(p.muted))
-                        .child(tr_text(lesson.caption)),
-                ),
-            );
+            ));
         let row = div()
             .w_full()
             .flex()
@@ -303,19 +292,16 @@ impl GpuiGhostexWayModalWindow {
                 desktop,
                 (580., 410., 780., 464.),
             ),
-            Picture::Report => (
-                "onboarding/way-coordinator.webp",
-                (1920., 1199.),
-                (682., 372., 900., 337.),
+            Picture::Ask => (
+                "onboarding/way-page-card.webp",
+                (1432., 492.),
+                (0., 0., 1432., 492.),
             ),
-            Picture::Phones => {
-                let width = width.min(390.);
-                return frame.w(px(width)).h(px(width * 1.037)).child(
-                    img("onboarding/way-phones.webp")
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
-                );
-            }
+            Picture::Review => (
+                "onboarding/way-page-review.webp",
+                (1560., 1320.),
+                (0., 0., 1560., 1320.),
+            ),
         };
         let scale = width / crop_w;
         frame.w(px(width)).h(px(crop_h * scale)).child(
