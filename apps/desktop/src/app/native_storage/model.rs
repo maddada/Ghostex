@@ -197,6 +197,10 @@ pub(crate) struct StoragePage {
     pub(crate) hovered: Option<usize>,
     pub(crate) tiles: Rc<Vec<Tile>>,
     pub(crate) layout_key: Option<LayoutKey>,
+    /// The boxes the legend was made from and what they were laid out for (legend.rs).
+    pub(super) legend: Option<(LayoutKey, Rc<Vec<Tile>>)>,
+    /// The legend's height as last painted.
+    pub(super) legend_height: Rc<std::cell::Cell<gpui::Pixels>>,
     /// The map's bounds as last painted, in window pixels.
     pub(crate) map_bounds: Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// The Ghostex space groups opened to list their items.
@@ -232,6 +236,8 @@ impl StoragePage {
             hovered: None,
             tiles: Rc::new(Vec::new()),
             layout_key: None,
+            legend: None,
+            legend_height: Rc::default(),
             map_bounds: Rc::default(),
             open_groups: BTreeSet::new(),
             anchor: None,
@@ -421,37 +427,45 @@ impl StoragePage {
         cx.notify();
     }
 
-    /// Lays the map out again when what it shows or its size changed.
-    pub(crate) fn tiles_for(&mut self, width: f32, height: f32) -> Rc<Vec<Tile>> {
-        let Some(data) = self.data.get(&self.selected) else {
-            return Rc::new(Vec::new());
-        };
-        let (Some(scan), Some(root)) = (data.scan(), data.root.clone()) else {
-            return Rc::new(Vec::new());
-        };
-        let key = LayoutKey {
+    /// What a map of `width` by `height` would be laid out for; None without a scan to show.
+    pub(super) fn layout_key_for(&self, width: f32, height: f32) -> Option<LayoutKey> {
+        let data = self.data.get(&self.selected)?;
+        Some(LayoutKey {
             computer: self.selected.clone(),
-            root,
-            scanned_at_ms: scan.scanned_at_ms,
+            root: data.root.clone()?,
+            scanned_at_ms: data.scan()?.scanned_at_ms,
             crumbs: data.crumbs.clone(),
             measure: self.metric.measure(),
             width: width as i32,
             height: height as i32,
-        };
-        if self.layout_key.as_ref() == Some(&key) {
-            return self.tiles.clone();
-        }
-        let tiles = match treemap::node_at(&scan.tree, &data.crumbs) {
-            Some(node) if width > 8.0 && height > 8.0 => treemap::layout(
+        })
+    }
+
+    pub(super) fn lay_out(&self, key: &LayoutKey) -> Vec<Tile> {
+        let node = (self.data.get(&key.computer))
+            .and_then(ComputerData::scan)
+            .and_then(|scan| treemap::node_at(&scan.tree, &key.crumbs));
+        match node {
+            Some(node) if key.width > 8 && key.height > 8 => treemap::layout(
                 node,
-                &data.crumbs,
-                treemap::Rect::new(0.0, 0.0, width, height),
+                &key.crumbs,
+                treemap::Rect::new(0.0, 0.0, key.width as f32, key.height as f32),
                 key.measure,
                 &treemap::LayoutOptions::default(),
             ),
             _ => Vec::new(),
+        }
+    }
+
+    /// Lays the map out again when what it shows or its size changed.
+    pub(crate) fn tiles_for(&mut self, width: f32, height: f32) -> Rc<Vec<Tile>> {
+        let Some(key) = self.layout_key_for(width, height) else {
+            return Rc::new(Vec::new());
         };
-        self.tiles = Rc::new(tiles);
+        if self.layout_key.as_ref() == Some(&key) {
+            return self.tiles.clone();
+        }
+        self.tiles = Rc::new(self.lay_out(&key));
         self.layout_key = Some(key);
         self.hovered = None;
         self.tiles.clone()
