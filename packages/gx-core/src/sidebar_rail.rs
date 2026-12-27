@@ -177,6 +177,21 @@ pub fn extension_place(owner: &str) -> Option<&'static ExtensionPlace> {
     EXTENSION_PLACES.iter().find(|place| place.owner == owner)
 }
 
+/// Whether rail item `key` exists in this version: `false` while its extension is `unreleased` or
+/// not made for this platform (packages/settings-catalog/src/data/official_extensions.rs). All
+/// Automations, for now (CDXC:Automations 2026-12-27 there). Its pins are kept, not drawn.
+pub fn rail_item_ready(key: &str) -> bool {
+    EXTENSION_PLACES
+        .iter()
+        .find(|place| place.key == key)
+        .is_none_or(|place| {
+            ghostex_settings_catalog::built_in_extensions::available_on(
+                place.owner,
+                ghostex_settings_catalog::Platform::current(),
+            )
+        })
+}
+
 /// Where rail item or panel `key` is now, for the line beside its Open button.
 pub fn rail_place_line(settings: &Map<String, Value>, key: &str) -> &'static str {
     let layout = rail_layout(settings);
@@ -228,10 +243,15 @@ pub const RAIL_KEPT_SETTINGS_KEY: &str = "sidebarRailKept";
 
 /// What stays in view until the user chooses (`RAIL_KEPT_SETTINGS_KEY`). The same list is the
 /// setting's default in packages/settings-catalog/src/data/defaults.rs.
-pub const RAIL_DEFAULT_KEPT: &[&str] = &["search", "mainHub", "agentsHub", "settings"];
+///
+/// CDXC:Sidebar 2026-12-27 DECISION:
+/// User: "also let's please unpin agents hub from the sidebar so it shows hidden". It starts behind the arrow, with the other tucked away icons. Only for a rail nobody has changed: one with saved pins keeps the icons it shows (`RAIL_KEPT_BESIDE_SAVED_PINS`). Supersedes Agents Hub among the icons that stay, in the 2026-12-22 decision above.
+pub const RAIL_DEFAULT_KEPT: &[&str] = &["search", "mainHub", "settings"];
 
-/// How many top icons stay in view until the user chooses.
-const RAIL_DEFAULT_KEPT_TOP: usize = 3;
+/// What stays in view on a rail whose pins the user changed before choosing what stays: the
+/// defaults of 2026-12-22, and as many top icons as they had.
+const RAIL_KEPT_BESIDE_SAVED_PINS: &[&str] = &["search", "mainHub", "agentsHub", "settings"];
+const RAIL_TOP_BESIDE_SAVED_PINS: usize = 3;
 
 /// The item with `key`.
 pub fn rail_item(key: &str) -> Option<RailItem> {
@@ -567,10 +587,14 @@ pub fn rail_kept(settings: &Map<String, Value>, layout: &RailLayout) -> RailKept
                 .collect(),
         );
     }
-    let mut kept: Vec<String> = RAIL_DEFAULT_KEPT
-        .iter()
-        .map(|key| key.to_string())
-        .collect();
+    let list = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
+    let pins_saved = settings
+        .get(RAIL_PINS_SETTINGS_KEY)
+        .is_some_and(Value::is_array);
+    if !pins_saved {
+        return RailKept(list(RAIL_DEFAULT_KEPT));
+    }
+    let mut kept = list(RAIL_KEPT_BESIDE_SAVED_PINS);
     let of_top = |kept: &[String]| {
         layout
             .top
@@ -579,7 +603,7 @@ pub fn rail_kept(settings: &Map<String, Value>, layout: &RailLayout) -> RailKept
             .count()
     };
     for key in &layout.top {
-        if of_top(&kept) >= RAIL_DEFAULT_KEPT_TOP {
+        if of_top(&kept) >= RAIL_TOP_BESIDE_SAVED_PINS {
             break;
         }
         if !kept.contains(key) && !is_rail_separator_key(key) && !is_rail_foot_item(key) {

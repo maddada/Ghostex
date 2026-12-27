@@ -102,7 +102,7 @@ impl GhostexGpuiApp {
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::AgentsHub);
             }
             "allAutomations" => {
-                state.available = true;
+                state.available = ghostex_gx_core::sidebar_rail::rail_item_ready(key);
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::AllAutomations);
             }
             "hermes" => {

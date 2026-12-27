@@ -40,7 +40,7 @@ Project-scoped side panel beside your agent sessions. Each project remembers its
 
 Always-visible narrow icon column at the left edge for app-wide tools, hubs, bots, saved links, Docs, Usage, and Settings (even while the sidebar is hidden).
 
-- **Open / enable**: Always on. Default 7 icons: **Toggle sidebar**, **Search**, **Ask Ghostex AI**, **Agents Hub**, expand **arrow**, and at the foot the **account usage switch** and **Settings**. Click the arrow (**Show X more**) to reveal tucked icons (GBots, All Automations, Remote screen, Hermes bots, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web, Freefall, Storage, Media Gen, Docs, and Usage) plus `⋯` (Theme Floating Editor, Commands, Devices, Extensions, Dev servers, Resources, Storage installer, custom **Links**). Right-click icons to **Keep in rail**, **Tuck away**, or **Unpin**; drag them to reorder.
+- **Open / enable**: Always on. Default 6 icons: **Toggle sidebar**, **Search**, **Ask Ghostex AI**, expand **arrow**, and at the foot the **account usage switch** and **Settings**. Click the arrow (**Show X more**) to reveal tucked icons (Agents Hub, GBots, Remote screen, Hermes bots, Autopilot, Claude, Grok Bot, Codex Web, Hermes Web, Freefall, Storage, Media Gen, Docs, and Usage) plus `⋯` (Theme Floating Editor, Commands, Devices, Extensions, Dev servers, Resources, Storage installer, custom **Links**). Right-click icons to **Keep in rail**, **Tuck away**, or **Unpin**; drag them to reorder.
 - **Keep the tucked icons open**: The arrow becomes a pin once they are open: click it again to keep them open (also after a restart), and once more to fold them. Unpinned, they fold after a pick or 8 seconds after the pointer leaves the rail.
 - **CLI & settings**: `sidebarRailKept`, `sidebarRailPins` (per computer, not synced).
 - **Gotchas**: A red dot on the expand arrow means a tucked icon needs attention. On macOS (non-fullscreen), traffic lights occupy the top row. Side-panel views and the Notifications bell never go on the rail. The account usage switch and Settings are always there and can't be unpinned, tucked away or moved; with no account to show, the switch opens **Settings > Accounts**.
@@ -284,10 +284,9 @@ Scheduled (timer, once, interval, daily, weekly, cron with timezone) and event-t
 
 - **Open / enable**:
   - **Automate view** (per-project): **Off by default** on new installs (**Settings > Extensions > Views** or `ghostex features on Automate`, `automateViewTabHidden`).
-  - **All Automations** (project-less, on rail): **Preview, off by default** (**Settings > Extensions > Staff picks / Beta**, `allAutomationsEnabled`).
   - Phone: `Menu > More > Automations`.
 - **Key capabilities**: Event triggers fire on turn end, needs input, linked PR changes, or manual CI/script calls (`ghostex automation-fire`). Runs in local checkout, fresh worktree (with optional setup script), or an existing Thread, reporting to Ghostex AI, a coordinator, or a chosen chat. Agents schedule self-reminders (`ghostex reminder add`) that wake sleeping or closed sessions.
-- **CLI & settings**: `ghostex automations --help`, `ghostex automation-save|state|run-now|fire|set-enabled|archive-run|mark-run-read`, `ghostex reminder add|list|cancel`. Settings: `automateViewTabHidden`, `allAutomationsEnabled`.
+- **CLI & settings**: `ghostex automations --help`, `ghostex automation-save|state|run-now|fire|set-enabled|archive-run|mark-run-read`, `ghostex reminder add|list|cancel`. Settings: `automateViewTabHidden`.
 - **Gotchas**:
   - Phone can create/toggle/run basic scheduled automations, while cron, event triggers, model/effort, Report to, setup scripts, and existing-thread targets are configured on the computer.
   - An automation never triggers itself or overlaps an already-running instance.
@@ -594,7 +593,7 @@ Repo cloning, single- and multi-repo worktrees, branch switching, Issues Workflo
 Central hub for built-in feature toggles, third-party extensions, Usage meters, embedded AI web views, Open In, skills, Computer Use, Browser Use, developer tools, and Connectors.
 
 - **Open / enable**: **Settings > Extensions** (tabs: Staff picks, On, Built-in, Views, Panels & menus, Installed, Community, Beta) or `ghostex features [on|off <name>]`.
-  - **Key off-by-default built-ins**: **Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **GBots**, **Freefall**, **Beads**, **Automate**, **VS Code**, **Gx Air**, **Ghostex Flow** (macOS), **Ghostex Apps**, **Floating Capture**, **Delayed Send**, **Close After Done**, **Session Tags**, **Session notes**, **Read aloud**, **Chat Status Line**, **Tool call lines**, **Catch Me Up**, **All Automations**, **Low memory & disk warnings**, **Terminal shaders** (macOS), **Default Apps**, **CLIProxyAPI**, **Claude**, **Codex Web**, **Hermes Web**, **Grok Bot Embed**, **Bots**.
+  - **Key off-by-default built-ins**: **Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **GBots**, **Freefall**, **Beads**, **Automate**, **VS Code**, **Gx Air**, **Ghostex Flow** (macOS), **Ghostex Apps**, **Floating Capture**, **Delayed Send**, **Close After Done**, **Session Tags**, **Session notes**, **Read aloud**, **Chat Status Line**, **Tool call lines**, **Catch Me Up**, **Low memory & disk warnings**, **Terminal shaders** (macOS), **Default Apps**, **CLIProxyAPI**, **Claude**, **Codex Web**, **Hermes Web**, **Grok Bot Embed**, **Bots**.
   - **On by default**: **Open In**, **Voice agent**, **Grok Bot Integration**, **Debugging**, **Quick Compact**.
 - **Key capabilities**:
   - **Extensions & scoping**: Explicit install permissions, **Install from folder…**, per-project/Space visibility rules, and four extension types: Sidebar (e.g., Workbench), Chat (Prompt Enhancer, Follow-ups), View (Canvas, Tower, Mobile Emulators), and Terminal-pane (Lazygit, btop; local only). **Work items** extension gives ordinary sessions a Work panel.

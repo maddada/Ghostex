@@ -421,11 +421,13 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     // CDXC:Sidebar 2026-11-11 DECISION: User (sidebar bottom page, Q2530 A and Q2531): the row of buttons under the usage meters goes away, and Commands, its lightning button, becomes a row of this menu, above Agents Hub, with its hotkey as the hint. Settings, the gear of that row, is already this menu's last row.
     more.push(intent("Commands", "bolt", COMMANDS_ACTION));
     more.push(intent("Agents Hub", "users-group", "agentsHub"));
-    more.push(MenuItem::row(
-        "All Automations",
-        "clock",
-        MenuCommand::command(message::open_automations_page()),
-    ));
+    if crate::sidebar_rail::rail_item_ready("allAutomations") {
+        more.push(MenuItem::row(
+            "All Automations",
+            "clock",
+            MenuCommand::command(message::open_automations_page()),
+        ));
+    }
     // CDXC:RemotePairing 2026-11-14 DECISION: User, on the Easy Connect page (Q4 "Two items"):
     // separate Connect a Phone and Connect a Computer, here and on Settings > Devices. Connect a
     // Computer opens the Connect a computer window. Supersedes the 2026-11-11 single "Connect a

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A calmer window to start with.** Agents Hub now starts behind the arrow on the left rail, and Open and Commit start in the three dots above a chat. Whatever you pinned or unpinned stays as you set it. To put one back, open the three dots, point at its row and press the pin; for Agents Hub, open the arrow, right-click it and choose Keep in rail.
+- **A new browser page opens your project's GitHub page.** Also from a project's New Browser Tab and in Ghostex Flow, where it was always Google. A project without a repository online still opens Google.
+- **All Automations is hidden until it is ready.** Each project's own Automate view stays as it is, and what you scheduled keeps running.
 - **Ghostex Flow has its own page in Settings.** Settings > Interface > Flow turns Flow on, as Settings > Extensions does, and has the keys that move around it, which were under Hotkeys. Under Power User Flags you can show the Back and Forward buttons in Flow. They go through every pane you were in, web pages and Files too, across projects.
 - **Allow and Deny work from the Inbox again.** In the full Inbox and on the phone, answering an agent that wanted to run a command said "Your answer didn't go through" in 14.2.0. In the chat it worked.
 - **What Autopilot holds back comes to your Inbox.** A step it won't allow by itself keeps its card for 30 minutes, then the agent goes on with the rest. The step stands first in your Inbox, under Urgent, whichever chat, project or computer it is from: **Allow it now**, or **Leave it out**. Before, it was refused and you had to find out yourself.

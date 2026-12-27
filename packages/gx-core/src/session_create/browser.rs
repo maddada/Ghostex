@@ -19,8 +19,58 @@ use crate::sidebar_actions::{
 
 use super::target::group_project;
 
-/// `DEFAULT_BROWSER_LAUNCH_URL` in packages/shared/sidebar-commands.ts (deleted 2026-10-01).
+/// The page a new browser page opens where its project has no repository page.
 pub const DEFAULT_BROWSER_LAUNCH_URL: &str = "https://www.google.com";
+
+/// The address of a browser open that names no page: a new page, which opens on
+/// [`new_browser_page_url`]. Empty, so that a link to Google itself is never taken for one.
+pub const NEW_BROWSER_PAGE: &str = "";
+
+/// Where a new browser page of `project` opens; `None` is a page of no project.
+///
+/// CDXC:Browser 2026-12-27 DECISION:
+/// User: "yes browser should open the project's github by default but if no project then opens google". Only a page opened without an address: saved pages, links and an address typed or named by an agent open as they are. A repository somewhere else (GitLab and the like) opens its own page, as the Browser's Home button does.
+pub fn new_browser_page_url(
+    presentation: &PresentationStore,
+    project: Option<&ProjectKey>,
+) -> String {
+    project
+        .and_then(|project| presentation.project(project))
+        .and_then(|project| project.git_remote_origin_url.value())
+        .and_then(|remote| repository_web_url(remote))
+        .unwrap_or_else(|| DEFAULT_BROWSER_LAUNCH_URL.to_string())
+}
+
+/// The web page of the repository a git remote names, without the sign-in details a remote may
+/// carry. `None` for a remote that has no page (a folder, another protocol).
+pub fn repository_web_url(remote: &str) -> Option<String> {
+    let remote = remote.trim().trim_end_matches('/').trim_end_matches(".git");
+    let (scheme, host, repository) = if let Some(path) = remote.strip_prefix("git@") {
+        let (host, repository) = path.split_once(':')?;
+        ("https", host, repository)
+    } else if let Some(path) = remote.strip_prefix("ssh://git@") {
+        let (host, repository) = path.split_once('/')?;
+        ("https", host, repository)
+    } else {
+        let (scheme, path) = remote.split_once("://")?;
+        if !matches!(scheme, "http" | "https") {
+            return None;
+        }
+        let (authority, repository) = path.split_once('/')?;
+        let host = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        (scheme, host, repository)
+    };
+    // A second GitHub account is usually an ssh host alias (`github.com-work`), which has no page.
+    let host = if host.starts_with("github.com-") {
+        "github.com"
+    } else {
+        host
+    };
+    let repository = repository.trim_start_matches('/');
+    (!host.is_empty() && !repository.is_empty()).then(|| format!("{scheme}://{host}/{repository}"))
+}
 
 /// What a project header's New Browser Tab does.
 #[derive(Clone, Debug, PartialEq, Eq)]

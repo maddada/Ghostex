@@ -26,6 +26,9 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if !ghostex_gx_core::app_page_ready(page) {
+            return Err("This page is not in this version of Ghostex.".into());
+        }
         match page {
             "usage" => _ = self.show_takeover_page(TakeoverPage::Usage, cx),
             "agents-hub" => _ = self.show_takeover_page(TakeoverPage::AgentsHub, cx),

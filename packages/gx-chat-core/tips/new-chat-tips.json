@@ -277,7 +277,7 @@
       "id": "schedule-recurring-agent-work",
       "icon": "clock",
       "title": "Schedule recurring agent work",
-      "body": "Open the Automate view to run an agent on a schedule. The sidebar's menu > All Automations lists them all.",
+      "body": "Open the Automate view to run an agent on a schedule.",
       "requires": "automate"
     },
     {
