@@ -187,7 +187,7 @@ fn refresh(state: &AppState, account: &SavedAccount) -> Result<String, String> {
         &row["lastGoodUsage"]
     };
     let usage = usage_json(&windows, previous, Timestamp::now());
-    let outcome = import(home, &row, usage, read_at.elapsed().as_secs_f64())?;
+    let outcome = import(home, &row, usage, read_at.elapsed().as_secs_f64(), None)?;
     // From the moment Claude Swap holds the reading: a discovery that began while the screen was
     // being read (a client's poll) predates it, and standing in for a new one it kept the old
     // limits on account 5's popover after its reset on 2026-11-13.
@@ -446,8 +446,14 @@ fn usage_json(windows: &[ScreenWindow], previous: &Value, now: Timestamp) -> Val
 }
 
 /// Gives the reading to Claude Swap as the account's newest (`cswap import-usage`, which keeps a
-/// newer reading of its own).
-fn import(home: &Path, row: &Value, usage: Value, age_seconds: f64) -> Result<String, String> {
+/// newer reading of its own). `hold`: for how long Claude Swap keeps going by it.
+pub(super) fn import(
+    home: &Path,
+    row: &Value,
+    usage: Value,
+    age_seconds: f64,
+    hold: Option<Duration>,
+) -> Result<String, String> {
     let document = json!({
         "schemaVersion": 1,
         "accounts": [{
@@ -463,6 +469,7 @@ fn import(home: &Path, row: &Value, usage: Value, age_seconds: f64) -> Result<St
     let mut command = crate::platform::process::background_command(binary);
     command
         .args(["import-usage", "-"])
+        .args(hold.map(|hold| format!("--hold={}", hold.as_secs())))
         .env("HOME", home)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

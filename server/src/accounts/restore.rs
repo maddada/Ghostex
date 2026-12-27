@@ -300,21 +300,24 @@ fn read_state(home: &Path, slot: &ClaudeSlot) -> SlotState {
 
 /// cswap's saved copy of the slot's login: its `claude-swap` Keychain item, else its file store.
 fn saved_copy(home: &Path, slot: &ClaudeSlot) -> Result<Option<Generation>, ()> {
-    let account = format!("account-{}-{}", slot.selector(), slot.email());
-    if let Some(text) = keychain("claude-swap", &account)? {
-        return Ok(Generation::read(&text));
+    Ok(saved_login(home, slot.selector(), slot.email())?
+        .as_deref()
+        .and_then(Generation::read))
+}
+
+/// The credentials text of cswap's saved copy for `selector`, filed under `email`.
+pub(super) fn saved_login(home: &Path, selector: &str, email: &str) -> Result<Option<String>, ()> {
+    if let Some(text) = keychain("claude-swap", &format!("account-{selector}-{email}"))? {
+        return Ok(Some(text));
     }
-    let vault = super::claude_resets::swap_root(home).join(format!(
-        "credentials/.creds-{}-{}.enc",
-        slot.selector(),
-        slot.email()
-    ));
+    let vault = super::claude_resets::swap_root(home)
+        .join(format!("credentials/.creds-{selector}-{email}.enc"));
     Ok(std::fs::read_to_string(vault).ok().and_then(|text| {
         use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(text.trim())
             .ok()?;
-        Generation::read(&String::from_utf8(bytes).ok()?)
+        String::from_utf8(bytes).ok()
     }))
 }
 

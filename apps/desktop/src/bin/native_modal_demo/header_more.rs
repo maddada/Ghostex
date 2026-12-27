@@ -176,17 +176,23 @@ fn build_menu(
             .min_w(px(MENU_WIDTH))
             .max_w(px(MENU_WIDTH))
             .check_side(Side::Right);
+        let selected = std::rc::Rc::new(std::cell::Cell::new(None));
+        menu = menu.track_selection(selected.clone());
+        let mut entry = 0;
         for (index, rows) in sections.iter().cloned().enumerate() {
             if index > 0 {
                 menu = menu.separator();
+                entry += 1;
             }
             for row in rows {
                 let action = RunWorkareaHeaderSlot {
                     slot: row.slot.key().to_string(),
                 };
+                let (place, selected) = (entry, selected.clone());
                 menu = menu.menu_element(Box::new(action), move |_, _| {
-                    header_more_row(row.clone(), None)
+                    header_more_row(row.clone(), None, selected.get() == Some(place))
                 });
+                entry += 1;
             }
         }
         menu.separator()

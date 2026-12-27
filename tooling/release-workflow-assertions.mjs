@@ -707,6 +707,13 @@ function windowsRuntimeJobs(document) {
   return { build, runtime };
 }
 
+/*
+ CDXC:Release 2026-12-27 WHY:
+ A healthy compile was stopped by its own limit twice: 12.13.0 (gxserver, 15 silent minutes) and run 50741785232 (the x64 desktop crate, the same), and 14.2.0's server job ended 6 minutes before its limit. Each crate is one silent rustc run that grows with the code. The job limit must also leave room for one watchdog kill and its retry, so raising the window alone would only move the failure. Raise WINDOWS_RUNTIME_SLOWEST_MINUTES when a release's native runtime job takes longer.
+*/
+const WINDOWS_COMPILE_SILENCE_SECONDS = 2400;
+const WINDOWS_RUNTIME_SLOWEST_MINUTES = 55;
+
 const runsPhase = (step, phase) =>
   step &&
   typeof step.run === 'string' &&
@@ -779,6 +786,47 @@ export function windowsNativeRuntimeAssertions() {
           kacheSetupProblem(runtime.steps, compileIndex, 'jobs.runtime') ??
           ok(`${KACHE_ACTION}@${KACHE_ACTION_REF} kache ${KACHE_VERSION}`)
         );
+      },
+    },
+    {
+      ...shared,
+      id: 'windows-runtime/time-limits',
+      requirement: `both Windows compile phases allow at least ${WINDOWS_COMPILE_SILENCE_SECONDS} silent seconds on every architecture, and jobs.runtime's limit covers its slowest run (${WINDOWS_RUNTIME_SLOWEST_MINUTES} minutes) plus one such window`,
+      verify(document) {
+        const { problem, build, runtime } = windowsRuntimeJobs(document);
+        if (problem) {
+          return problem;
+        }
+        let runtimeWindow = 0;
+        for (const [name, job, phase] of [
+          ['jobs.build', build, 'compile-app'],
+          ['jobs.runtime', runtime, 'compile-runtime'],
+        ]) {
+          const step = job.steps.find((candidate) => runsPhase(candidate, phase));
+          if (!step) {
+            return regressed(REGRESSION_ABSENT, `${name} has no step running -Phase ${phase} under the watchdog.`);
+          }
+          const configured = step.env?.GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS;
+          const seconds = Number(configured);
+          if (!(seconds >= WINDOWS_COMPILE_SILENCE_SECONDS)) {
+            return regressed(
+              REGRESSION_VALUE,
+              `${name} lets -Phase ${phase} be silent for ${JSON.stringify(configured)} seconds; a healthy compile of one crate needs a plain number of at least ${WINDOWS_COMPILE_SILENCE_SECONDS}.`
+            );
+          }
+          if (phase === 'compile-runtime') {
+            runtimeWindow = seconds / 60;
+          }
+        }
+        const limit = Number(runtime.job['timeout-minutes']);
+        const needed = WINDOWS_RUNTIME_SLOWEST_MINUTES + runtimeWindow;
+        if (!(limit >= needed)) {
+          return regressed(
+            REGRESSION_VALUE,
+            `jobs.runtime stops after ${JSON.stringify(runtime.job['timeout-minutes'])} minutes; its slowest run plus one silent window needs ${needed}.`
+          );
+        }
+        return ok(`${limit} minutes, ${runtimeWindow} of them may be silent`);
       },
     },
     {

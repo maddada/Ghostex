@@ -1,9 +1,9 @@
-//! The rows under the sidebar's top row (New session, New pane, Inbox): one drawing for all of
+//! The rows under the sidebar's top row (New session, Inbox): one drawing for both of
 //! them, so their edges, icons and words are the same by construction.
 //!
 //! CDXC:Sidebar 2026-12-26 DECISION:
-//! User, of New session, New pane and Inbox in Ghostex Flow: "these buttons here at the top are abysmal please fix this. They aren't aligned with each other and don't look alike at all", and of the three filled alike: "but please only new session has the bg". So in Flow they share New session's text, icon place, hover and press, with the second buttons at their ends on one line (New session's arrow, Inbox's play), and New pane and Inbox have no fill until the pointer is there. Classic, which has no New pane, keeps its Inbox as it was.
-//! SEE-ALSO: new_session_row.rs, flow/new_pane_row.rs, inbox_row.rs.
+//! User, of New session, New pane and Inbox in Ghostex Flow: "these buttons here at the top are abysmal please fix this. They aren't aligned with each other and don't look alike at all", and of the three filled alike: "but please only new session has the bg". So in Flow they share New session's text, icon place, hover and press, with the second buttons at their ends on one line (New session's arrow, Inbox's play), and Inbox has no fill until the pointer is there. Classic keeps its Inbox as it was. New pane has since left the sidebar (islands/new_pane_menu.rs).
+//! SEE-ALSO: new_session_row.rs, inbox_row.rs.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
