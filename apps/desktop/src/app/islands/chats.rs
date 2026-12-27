@@ -382,7 +382,7 @@ impl GhostexGpuiApp {
                 true => self.islands.seen_at_rest = Some(key.clone()),
                 false => self.gx_store_acknowledge_attention(key.clone(), cx),
             }
-            if self.gx_store.core.focus().focused_session.as_ref() != Some(&key) {
+            if self.gx_store.session_in_front() != Some(&key) {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);
             }

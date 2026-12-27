@@ -1663,6 +1663,16 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// Whether its message box holds something of the user's: text, or a picture or file.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn holds_something_unsent(&self) -> bool {
+        let full = |list: &Value| list.as_array().is_some_and(|list| !list.is_empty());
+        !self.draft.trim().is_empty()
+            || !self.failed_uploads.is_empty()
+            || full(&self.snapshot["attachments"])
+            || full(&self.snapshot["composer"]["attachments"])
+    }
+
     /// Whether this chat is still an untouched draft: no text typed, no setup options changed,
     /// nothing sent, queued, or attached.
     pub(crate) fn is_untouched_draft(&self) -> bool {

@@ -405,6 +405,8 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_list.note_changes(&output.changes);
             self.gx_store_update_sidebar_list(cx);
         }
+        // It may have been the one in front.
+        self.gx_store.refresh_row_focus_cache();
     }
 
     /// Closes a staged pending row directly from the sidebar (middle-click or Close menu) before

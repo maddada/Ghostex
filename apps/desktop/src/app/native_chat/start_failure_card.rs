@@ -51,6 +51,8 @@ impl StartFailurePane {
 
 pub(crate) struct StartFailureCard {
     words: StartFailureWords,
+    /// Text of the user's that waits for the chat and has no message box to be seen in.
+    waits: Option<String>,
     /// It is being tried again: the card stays until that is answered.
     trying: bool,
     details_open: bool,
@@ -70,6 +72,7 @@ impl StartFailureCard {
     ) -> Self {
         Self {
             words,
+            waits: None,
             trying: false,
             details_open: false,
             try_again,
@@ -85,6 +88,11 @@ impl StartFailureCard {
         if let Some(words) = words {
             self.words = words;
         }
+        cx.notify();
+    }
+
+    pub(crate) fn show_waiting_text(&mut self, text: Option<String>, cx: &mut Context<Self>) {
+        self.waits = text;
         cx.notify();
     }
 
@@ -172,6 +180,18 @@ impl StartFailureCard {
         Some(body.into_any_element())
     }
 
+    fn waiting_text(&self, p: &ChatAppearance) -> Option<AnyElement> {
+        let text = self.waits.clone()?;
+        let s = p.scale;
+        let label = div()
+            .text_size(px(13.0 * s))
+            .text_color(p.muted)
+            .child(tr("Your unsent text"));
+        let text = div().line_clamp(3).child(text);
+        let both = div().flex().flex_col().gap(px(2.0 * s));
+        Some(both.child(label).child(text).into_any_element())
+    }
+
     fn card(&self, p: &ChatAppearance, cx: &mut Context<Self>) -> AnyElement {
         let button = |id, label, kind, act: &StartFailureAct, disabled| {
             let act = act.clone();
@@ -214,6 +234,7 @@ impl StartFailureCard {
             detail: String::new(),
             trailing: Vec::new(),
             body: std::iter::once(sentence)
+                .chain(self.waiting_text(p))
                 .chain(self.details(p, cx))
                 .collect(),
             footer_start: Vec::new(),

@@ -133,6 +133,25 @@ pub(super) struct LocalSelectionOutcome {
 }
 
 impl GxStoreHost {
+    /// The chat or terminal that did not start and has the focus. No session has its card, so the
+    /// core's focus is still what was in front before it.
+    #[cfg(not(ghostex_web))]
+    fn failed_start_in_front(&self) -> Option<&SessionKey> {
+        let pending = self.core.pending_focus()?;
+        self.create.has_failed_start(pending).then_some(pending)
+    }
+
+    #[cfg(ghostex_web)]
+    fn failed_start_in_front(&self) -> Option<&SessionKey> {
+        None
+    }
+
+    /// Whose row the sidebar draws focused.
+    pub(crate) fn session_in_front(&self) -> Option<&SessionKey> {
+        let focused = self.core.focus().focused_session.as_ref();
+        self.failed_start_in_front().or(focused)
+    }
+
     /// Applies a local selection to the core. Memory only.
     pub(super) fn apply_local_selection(
         &mut self,
@@ -167,6 +186,7 @@ impl GxStoreHost {
     fn selection_is_current(&self, session: &SessionKey, visible: &[SessionKey]) -> bool {
         let focus = self.core.focus();
         self.local_focus.pending_finish.is_none()
+            && self.failed_start_in_front().is_none()
             && !self.local_focus.drawn_focus.store_rows_unfocused()
             && focus.focused_session.as_ref() == Some(session)
             && focus.visible_sessions == visible
@@ -176,16 +196,16 @@ impl GxStoreHost {
     /// Rebuilds the row ids the sidebar compares against. Returns `true` when they changed. A
     /// remote session's row id is its machine-scoped id, so one cache serves every machine's rows.
     pub(super) fn refresh_row_focus_cache(&mut self) -> bool {
-        let focus = self.core.focus();
-        let focused = focus
-            .focused_session
-            .as_ref()
+        let focused = self
+            .session_in_front()
             .map(SessionKey::to_sidebar_session_id);
-        let visible = focus
-            .visible_sessions
-            .iter()
-            .map(SessionKey::to_sidebar_session_id)
-            .collect::<Vec<_>>();
+        let visible = match self.failed_start_in_front() {
+            Some(failed) => vec![failed.to_sidebar_session_id()],
+            None => {
+                let visible = self.core.focus().visible_sessions.iter();
+                visible.map(SessionKey::to_sidebar_session_id).collect()
+            }
+        };
         let changed = self.local_focus.focused_row_id != focused
             || self.local_focus.visible_row_ids != visible
             || self.local_focus.cached_drawn_focus != self.local_focus.drawn_focus;

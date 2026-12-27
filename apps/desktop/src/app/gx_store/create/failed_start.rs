@@ -20,7 +20,7 @@ use gpui::{Context, Entity, FocusHandle, Subscription};
 use serde::{Deserialize, Serialize};
 
 use super::super::host::now_ms;
-use super::claim::PendingCreate;
+use super::claim::{CreateHost, PendingCreate};
 use super::start::{Landed, Start, StartProblem, StartWhat};
 use crate::GhostexGpuiApp;
 use crate::app::model::TerminalSessionId;
@@ -34,7 +34,7 @@ pub(crate) struct FailedStart {
     pub(super) key: SessionKey,
     pub(super) start: Start,
     pub(super) words: StartFailureWords,
-    pub(super) trying: bool,
+    pub(in crate::app::gx_store) trying: bool,
     pane: StartFailurePane,
     /// The tab that was put up for it, of a project that is not shown (`hand_over_staged_tabs`).
     staged: Option<TerminalSessionId>,
@@ -42,6 +42,8 @@ pub(crate) struct FailedStart {
     boxed: bool,
     /// What is typed in the message box that was there before the chat was, in Classic.
     typed: String,
+    /// Only a picture or a file is in there.
+    attached: bool,
     _box: Option<Subscription>,
 }
 
@@ -78,8 +80,8 @@ impl FailedStart {
         &self.start.title
     }
 
-    /// Text of the user's that only this holds.
-    fn unsent(&self) -> bool {
+    /// The text that the chat was to open with.
+    fn handed(&self) -> Option<&str> {
         let handed = match &self.start.what {
             // Its old draft still has it.
             StartWhat::Agent {
@@ -89,7 +91,12 @@ impl FailedStart {
             } => first_input_draft.as_deref(),
             _ => None,
         };
-        !self.typed.trim().is_empty() || handed.is_some_and(|text| !text.trim().is_empty())
+        handed.filter(|text| !text.trim().is_empty())
+    }
+
+    /// Something of the user's that only this holds.
+    fn unsent(&self) -> bool {
+        self.attached || !self.typed.trim().is_empty() || self.handed().is_some()
     }
 }
 
@@ -117,6 +124,12 @@ fn read_saved() -> Vec<Saved> {
         log::warn!("the chats that did not start could not be read: {error}");
         Vec::new()
     })
+}
+
+impl CreateHost {
+    pub(in crate::app::gx_store) fn has_failed_start(&self, key: &SessionKey) -> bool {
+        self.failed_starts.iter().any(|failed| failed.key == *key)
+    }
 }
 
 impl GhostexGpuiApp {
@@ -209,7 +222,7 @@ impl GhostexGpuiApp {
         let pane = StartFailurePane::new(words.clone(), try_again, close, cx);
         let ids = &mut self.gx_store.create.failed_starts_saved;
         ids.insert(key.session_id.clone());
-        self.gx_store.create.failed_starts.push(FailedStart {
+        let failed = FailedStart {
             key,
             start,
             words,
@@ -218,8 +231,14 @@ impl GhostexGpuiApp {
             staged,
             boxed: false,
             typed: String::new(),
+            attached: false,
             _box: None,
-        });
+        };
+        let waits = failed.handed().map(str::to_string);
+        failed
+            .card()
+            .update(cx, |card, cx| card.show_waiting_text(waits, cx));
+        self.gx_store.create.failed_starts.push(failed);
     }
 
     fn row_of_failed_start(failed: &FailedStart) -> PresentationSession {
@@ -462,12 +481,15 @@ impl GhostexGpuiApp {
         };
         let its = key.clone();
         let watch = cx.observe(&chat, move |app, chat, cx| {
-            let typed = chat.read(cx).draft.clone();
-            app.note_typed_in_failed_start(&its, typed, cx);
+            let chat = chat.read(cx);
+            let (typed, more) = (chat.draft.clone(), chat.holds_something_unsent());
+            app.note_typed_in_failed_start(&its, typed, more, cx);
         });
-        let typed = chat.read(cx).draft.clone();
+        let chat = chat.read(cx);
+        let (typed, more) = (chat.draft.clone(), chat.holds_something_unsent());
         if let Some(failed) = self.failed_start_mut(key) {
             failed._box = Some(watch);
+            failed.attached = more && typed.trim().is_empty();
             failed.typed = typed;
         }
     }
@@ -476,12 +498,14 @@ impl GhostexGpuiApp {
         &mut self,
         key: &SessionKey,
         typed: String,
+        more: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(failed) = self
-            .failed_start_mut(key)
-            .filter(|failed| failed.typed != typed)
-        {
+        let Some(failed) = self.failed_start_mut(key) else {
+            return;
+        };
+        failed.attached = more && typed.trim().is_empty();
+        if failed.typed != typed {
             failed.typed = typed;
             let pause = cx.background_executor().timer(TYPING_PAUSE);
             self.gx_store.create.failed_starts_due = Some(cx.spawn(async move |app, cx| {
