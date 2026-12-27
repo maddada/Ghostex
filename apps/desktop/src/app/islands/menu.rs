@@ -289,7 +289,7 @@ impl IslandsStage {
         let id = TileId(command["island"].as_u64()?);
         let island = self.scene.lanes.tile(id)?;
         let tab = match command["tab"].as_u64() {
-            Some(tab) => Some(island.tabs.iter().position(|other| other.id.0 == tab)?),
+            Some(tab) => Some(island.tabs.iter().find(|other| other.id.0 == tab)?.id),
             None => None,
         };
         match command["do"].as_str()? {

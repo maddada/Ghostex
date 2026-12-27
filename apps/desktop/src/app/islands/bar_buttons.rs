@@ -75,7 +75,7 @@ pub(super) struct DrawnBar {
     /// Its three dots.
     pub(super) more: MenuOwner,
     /// Where each of its tabs is.
-    pub(super) tabs: Rc<RefCell<Vec<(usize, Bounds<Pixels>)>>>,
+    pub(super) tabs: Rc<RefCell<Vec<(TabId, Bounds<Pixels>)>>>,
     /// Where it is itself, and what in it a middle click leaves alone (middle_click.rs).
     pub(super) place: MenuOwner,
     pub(super) buttons: Rc<RefCell<Vec<BarButton>>>,

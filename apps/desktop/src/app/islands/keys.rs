@@ -156,7 +156,7 @@ impl GhostexGpuiApp {
             // Named, so it is still this one after a question.
             let focused = stage.read(cx).scene.lanes.current();
             let focused = focused.and_then(|lane| lane.focused());
-            if let Some((tile, tab)) = focused.map(|tile| (tile.id, tile.active)) {
+            if let Some((tile, tab)) = focused.map(|tile| (tile.id, tile.tab().id)) {
                 self.islands_close(Action::CloseTab(tile, tab), "tabShortcut", cx);
             }
             return;
