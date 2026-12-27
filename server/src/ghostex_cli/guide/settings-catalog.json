@@ -11616,6 +11616,18 @@
       "agentWritable": false
     },
     {
+      "key": "agentsHideInPictures",
+      "title": "Agents hide private things in pictures",
+      "subtitle": "On, agents blur or cover names, emails and keys in the pictures they show you. Off, pictures stay as they are, which saves tokens. It syncs to your other computers and your phone.",
+      "tab": "broadcastMode",
+      "tabTitle": "Broadcast Mode",
+      "section": "broadcastMode",
+      "sectionTitle": "Broadcast Mode",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "hideAccountEmails",
       "title": "Hide emails",
       "subtitle": "Mask your account email addresses in Ghostex, also while Broadcast mode is off. Account names stay.",
