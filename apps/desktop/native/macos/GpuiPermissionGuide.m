@@ -239,7 +239,7 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
 // is on cannot be read without a prompt, so the "All set" card asks to check it once.
 @property(nonatomic) BOOL remoteDesktop;
 @property(nonatomic) NSRect target;
-// Settings > macOS Permissions' card (GhostexAllowCardShow): Rust writes its words, for whichever
+// Settings > System > Permissions' card (GhostexAllowCardShow): Rust writes its words, for whichever
 // app the step is about. `cardStep` of `cardSteps` when Allow all walks through several.
 @property(nonatomic, copy) NSString *cardTitle;
 @property(nonatomic, copy) NSString *cardBody;
@@ -578,7 +578,7 @@ void GhostexScreenGuideShow(const char *bundle, bool recording, bool stale, bool
   [screenGuide update];
 }
 
-/// Settings > macOS Permissions' card, in the same window as Remote screen's guide, so there is
+/// Settings > System > Permissions' card, in the same window as Remote screen's guide, so there is
 /// never more than one beside System Settings. `drag`: the icon can be dragged into the list (the
 /// lists that only have switches take nothing). Showing the same step again only moves its words.
 void GhostexAllowCardShow(const char *bundle, const char *title, const char *body, bool drag,

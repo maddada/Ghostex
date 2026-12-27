@@ -175,7 +175,7 @@ pub fn rows_split(
             "age": crate::transcript::message_time::age_label(now_ms, at),
             "detail": [],
             "buttons": buttons,
-            "reply": { "item": tag, "key": key, "tag": "", "name": reply_name(title) },
+            "reply": { "item": tag, "key": key, "tag": "", "name": reply_name(title), "title": super::work_cards::reply_title(title) },
             // Its question by its words (`transcript/item_references.rs`).
             "mention": super::work_cards::question_links(state, title, &[tag.to_string()]).0,
             "reference": super::work_cards::question_links(state, title, &[tag.to_string()]).1,

@@ -2139,7 +2139,7 @@ async fn answer_session_chat_prompt(
                             request_id,
                             DomainStateError {
                                 code: "invalidState",
-                                message: "The session's terminal could not be read, so the answer was not sent."
+                                message: "Your answer was not sent. The agent's terminal could not be read."
                                     .to_string(),
                             },
                         );

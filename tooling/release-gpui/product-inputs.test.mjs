@@ -187,6 +187,7 @@ describe('release product input map', () => {
     ]) {
       /* Rule 1: protocol coupling and the embedded gxserver payload. */
       expect(specs(desktop)).toContain('server/**');
+      expect(specs(desktop)).toContain('apps/tray-helper/**');
       expect(specs(desktop)).toContain('packages/paths/**');
       /* Rule 2: CEF surfaces are built from the shared React trees. */
       expect(specs(desktop)).toContain('packages/shared/**');
@@ -203,6 +204,10 @@ describe('release product input map', () => {
     /* Rule 3: packages/shared/** is deliberately absent from the remote Linux package. */
     expect(specs('gxserver-linux-x64')).not.toContain('packages/shared/**');
     expect(specs('gxserver-linux-arm64')).not.toContain('packages/shared/**');
+    /* The remote Linux gxserver package also compiles and ships bin/ghostex-tray. */
+    expect(specs('gxserver-linux-x64')).toContain('apps/tray-helper/**');
+    expect(specs('gxserver-linux-arm64')).toContain('apps/tray-helper/**');
+    expect(specs('android')).not.toContain('apps/tray-helper/**');
     /* Rule 5: a gxserver rebuild forces every desktop rebuild through composition. */
     expect(productDefinition('macos-arm64').composedFrom).toEqual([
       'gxserver-linux-x64',

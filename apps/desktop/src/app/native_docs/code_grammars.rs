@@ -43,14 +43,14 @@ use std::{
     ffi::c_void,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::Duration,
 };
 
 use gpui::{App, AsyncApp};
-use gpui_component::highlighter::{LanguageConfig, LanguageRegistry};
+use gpui_component::highlighter::{LanguageConfig, LanguageRegistry, prepare_language};
 
 /// The on-demand component's name in the sealed manifest.
 pub(crate) const COMPONENT: &str = "code-grammars";
@@ -217,7 +217,7 @@ fn start_loading(
         .name(pack.component.into())
         .spawn(move || match load(pack) {
             Ok((source, count)) => {
-                pack.state.store(READY, Ordering::Release);
+                pack_ready(pack);
                 LOADED.fetch_add(1, Ordering::AcqRel);
                 log_event(
                     "codeGrammars.loaded",
@@ -247,6 +247,44 @@ fn start_loading(
             "codeGrammars.unavailable",
             serde_json::json!({ "pack": pack.component, "stage": "thread", "error": error.to_string() }),
         );
+    }
+}
+
+/// Languages a chat has code in whose pack is still to come (see [`prepare`]).
+static WANTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Compiles the colouring rules of `names`, so the first code drawn in them does not wait for that
+/// (`prepare_code` in gx_chat/platform.rs). A language whose pack is still to come is prepared as
+/// soon as the pack is registered: before that there is nothing to compile. Blocks.
+pub(crate) fn prepare(names: impl IntoIterator<Item = String>) {
+    let ready: Vec<String> = {
+        let mut wanted = WANTED.lock().unwrap_or_else(|wanted| wanted.into_inner());
+        names
+            .into_iter()
+            .filter_map(|name| match pack_of(&name) {
+                Some(pack) if pack.state.load(Ordering::Acquire) != READY => {
+                    wanted.push(name);
+                    None
+                }
+                _ => Some(name),
+            })
+            .collect()
+    };
+    for name in ready {
+        prepare_language(&name);
+    }
+}
+
+/// Marks `pack` as registered and prepares what waited for it.
+fn pack_ready(pack: &'static Pack) {
+    let waiting: Vec<String> = {
+        let mut wanted = WANTED.lock().unwrap_or_else(|wanted| wanted.into_inner());
+        // Under the lock, so no name is added for this pack after its names were taken.
+        pack.state.store(READY, Ordering::Release);
+        wanted.extract_if(.., |name| pack.has(name)).collect()
+    };
+    for name in waiting {
+        prepare_language(&name);
     }
 }
 

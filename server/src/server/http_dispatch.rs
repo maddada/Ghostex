@@ -242,9 +242,9 @@ fn blocked_section_semaphore() -> &'static tokio::sync::Semaphore {
 }
 
 /// Marks this thread as off its worker for the section, so its busy waits queue; put back after.
-pub(super) struct OffWorker(bool);
+pub(crate) struct OffWorker(bool);
 
-pub(super) fn mark_off_worker() -> OffWorker {
+pub(crate) fn mark_off_worker() -> OffWorker {
     OffWorker::mark()
 }
 

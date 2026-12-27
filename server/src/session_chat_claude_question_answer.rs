@@ -85,7 +85,7 @@ pub(crate) async fn cancel_claude_question(
         }
         let Some(capture) = capture_session_terminal_text(zmx_name).await else {
             return Err(
-                "The session's terminal could not be read, so the answer was not sent.".to_string(),
+                "Your answer was not sent. The agent's terminal could not be read.".to_string(),
             );
         };
         if !claude_question_dialog_at_bottom(questions, &capture) {

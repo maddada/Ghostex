@@ -802,7 +802,9 @@ works.
    image by its path, inline scripts and styles, what Ghostex adds), so you
    know what to shrink before `ghostex show` refuses it. Embed screenshots with
    `<img>`, at full size while the page fits that limit: the reader can open such
-   a picture and zoom in (not a CSS background), and a shrunken one stays blurry. Every other request must be
+   a picture and zoom in (not a CSS background), and a shrunken one stays blurry. On macOS, photograph the
+   part of the screen (`screencapture -x -R x,y,w,h`), not one window (`-l`): alone, a
+   see-through window loses what is behind it and its dark panels turn grey. Every other request must be
    https. Video and audio never play on their own (on Ghostex newer than
    12.8.0 `autoplay` and a `play()` the reader didn't start are refused), so
    give every `<video>` and `<audio>` `controls`.

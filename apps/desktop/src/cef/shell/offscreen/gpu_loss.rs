@@ -36,10 +36,12 @@ pub(crate) fn note_child_process_launch(command_line: &cef::CommandLine) {
         return;
     }
     // The first one replaces none.
-    if GPU_PROCESS_STARTS.fetch_add(1, Ordering::AcqRel) > 0
-        && let Some(losses) = LOSSES.get()
-    {
-        let _ = losses.unbounded_send(());
+    let starts = GPU_PROCESS_STARTS.fetch_add(1, Ordering::AcqRel);
+    if starts > 0 {
+        crate::crash_report::record_gpu_helper_crash("gpuProcessRestarted", starts);
+        if let Some(losses) = LOSSES.get() {
+            let _ = losses.unbounded_send(());
+        }
     }
 }
 
@@ -59,6 +61,10 @@ pub(crate) fn watch_for_repeated_losses(cx: &mut gpui::App, on_repeated: fn(&mut
             recent.push_back(Instant::now());
             recent.retain(|at| at.elapsed() < LOSS_WINDOW);
             if recent.len() >= TOO_MANY_LOSSES {
+                crate::crash_report::record_gpu_helper_crash(
+                    "gpuRepeatedLossFallback",
+                    GPU_PROCESS_STARTS.load(Ordering::Acquire).saturating_sub(1),
+                );
                 eprintln!(
                     "Ghostex: Chromium's GPU process keeps crashing; switching web pages back"
                 );
@@ -124,6 +130,15 @@ impl GpuLoss {
     }
 }
 
+/// The page is on the way to its first address, whose document gets a new view by itself.
+///
+/// CDXC:Browser 2026-12-28 WHY:
+/// Chromium starts its GPU process again at the start of the app where there is no graphics card, and a page that opens then is slow, not lost. Reloading it loaded the `about:blank` it is made with and dropped the address it was on the way to, so it stayed empty.
+fn opens_its_first_page(browser: &cef::Browser) -> bool {
+    cef::ImplBrowser::is_loading(browser) != 0
+        && !crate::cef::shell::browser_committed_a_page(browser)
+}
+
 /// Called with each BeginFrame a page on screen is asked for.
 pub(super) fn check(
     loss: &std::sync::Mutex<GpuLoss>,
@@ -131,10 +146,16 @@ pub(super) fn check(
     host: &cef::BrowserHost,
     now: Instant,
 ) {
-    let step = loss
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .step(GPU_PROCESS_STARTS.load(Ordering::Acquire), now);
+    let starts = GPU_PROCESS_STARTS.load(Ordering::Acquire);
+    let step = {
+        let mut loss = loss.lock().unwrap_or_else(|poison| poison.into_inner());
+        if starts > loss.drew_with.max(1) && opens_its_first_page(browser) {
+            // Its time starts once the page is there.
+            loss.asked_first = None;
+            return;
+        }
+        loss.step(starts, now)
+    };
     match step {
         Step::Nothing => {}
         Step::AskToDraw => {

@@ -1367,7 +1367,7 @@ fn main() {
         .file(gpui_permission_guide)
         .compile("ghostex_gpui_permission_guide");
 
-    // Settings > macOS Permissions: the microphone prompt and the login item's switch
+    // Settings > System > Permissions: the microphone prompt and the login item's switch
     // (app/mac_permissions/).
     let gpui_mac_permissions = manifest_dir.join("native/macos/GpuiMacPermissions.m");
     println!("cargo:rerun-if-changed={}", gpui_mac_permissions.display());

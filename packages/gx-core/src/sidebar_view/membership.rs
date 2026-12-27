@@ -87,11 +87,7 @@ pub(crate) fn project_members(
                 .collect(),
         });
     }
-    for group in loaded
-        .groups()
-        .iter()
-        .filter(|group| group.project_id == project_id)
-    {
+    for group in loaded.project_groups(project_id) {
         for session_id in &group.session_ids {
             let listed = machine
                 .effective_session(project_id, session_id)

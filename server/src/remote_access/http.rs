@@ -780,6 +780,20 @@ pub(crate) async fn handle_remote_access_http(
             })
             .await
         }
+        "/api/cancelPairing" => {
+            let ask = match parse_signed_ask(&params) {
+                Ok(ask) => ask,
+                Err(error) => {
+                    return RemoteAccessHttpError::from(error)
+                        .into_response(endpoint_path, request_id);
+                }
+            };
+            tokio::task::spawn_blocking(move || {
+                let cancelled = cancel_pairing(&pairing_runtime, &security, &ask)?;
+                Ok(json!({ "cancelled": cancelled }))
+            })
+            .await
+        }
         // The connecting computer's side of pairing through Easy Connect (computer_pairing.rs).
         "/api/pairComputer" => {
             let code = match super::computer_pairing::parse_computer_pairing_code(&params) {

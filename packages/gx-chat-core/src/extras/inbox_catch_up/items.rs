@@ -142,8 +142,8 @@ pub(super) fn is_urgent(state: &ChatState, row: &Value) -> bool {
         || page_holds(state, row)
 }
 
-fn reply_of(id: &str, name: &str) -> Value {
-    json!({ "name": name, "command": { "type": REPLY, "id": id } })
+fn reply_of(id: &str, name: &str, title: &str) -> Value {
+    json!({ "name": name, "title": title, "command": { "type": REPLY, "id": id } })
 }
 
 fn dismiss_of(row: &Value) -> Value {
@@ -355,7 +355,11 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         // A secret is answered and written back about straight to its session's gxserver
         // (`answerSecretRequest`), with nothing of it passing through the Inbox's own answers.
         "reply": if row["reply"].is_object() && !secret.is_object() {
-            reply_of(text(row, "key"), text(&row["reply"], "name"))
+            reply_of(
+                text(row, "key"),
+                text(&row["reply"], "name"),
+                text(&row["reply"], "title"),
+            )
         } else {
             Value::Null
         },
@@ -568,7 +572,11 @@ fn question_card(state: &ChatState, context: &ChatContext) -> Option<Value> {
         count => format!("{count} questions"),
     };
     let reply = if words {
-        reply_of(&id, &work_cards::reply_name(title))
+        reply_of(
+            &id,
+            &work_cards::reply_name(title),
+            &work_cards::reply_title(title),
+        )
     } else {
         Value::Null
     };
@@ -679,7 +687,11 @@ fn finished(state: &ChatState, row: &Value) -> Value {
         "pageMenu": row["pageMenu"],
         "reference": reference_of(row),
         "reply": if row["reply"].is_object() {
-            reply_of(id, text(&row["reply"], "name"))
+            reply_of(
+                id,
+                text(&row["reply"], "name"),
+                text(&row["reply"], "title"),
+            )
         } else {
             Value::Null
         },
@@ -740,7 +752,11 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "pageMenu": row["pageMenu"],
         "reference": reference_of(row),
         "reply": if own["reply"].is_object() {
-            reply_of(id, text(&own["reply"], "name"))
+            reply_of(
+                id,
+                text(&own["reply"], "name"),
+                text(&own["reply"], "title"),
+            )
         } else {
             Value::Null
         },

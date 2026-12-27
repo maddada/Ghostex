@@ -4,7 +4,7 @@
 //! put back.
 //!
 //! CDXC:SettingsSync 2026-12-19 DECISION:
-//! User (Live page Q1965, Q1966, after "we want to encourage stuff being set once on main machine basically and all other machines just get settings"): every Sync switch starts on for a new install; an existing install keeps its switches and gets one card offering to turn them all on; a computer that starts following the main computer takes its values and keeps a backup of its own, with a way to restore it. Supersedes "only Spaces (and Boosts) on by default" (2026-12-05, 2026-12-12 in gx-core settings_sync/mod.rs) for new installs only. A new install is one whose gxserver never saved settings sync state.
+//! User (Live page Q1965, Q1966, after "we want to encourage stuff being set once on main machine basically and all other machines just get settings"): every Sync switch starts on for a new install; an existing install keeps its switches and gets one card offering to turn them all on; a computer that starts following the main computer takes its values and keeps a backup of its own, with a way to restore it. Supersedes "only Spaces (and Boosts) on by default" (2026-12-05, 2026-12-12 in gx-core settings_sync/mod.rs) for new installs only. A new install is one whose gxserver never saved settings sync state. Since 2026-12-24 (Q2693, apps/mobile/app/src/settingsSync/settingsSync.ts) a new install paired with a phone takes the main computer's settings through that phone only after a yes there.
 //! SEE-ALSO: packages/gx-core/src/settings_sync/mod.rs (SYNC_CATEGORIES), apps/desktop/src/app/window/settings_modal/tabs/sync.rs (the card and Restore), apps/mobile/app/src/settingsSync/primary.ts.
 
 use ghostex_gx_core::settings_sync::SYNC_CATEGORIES;

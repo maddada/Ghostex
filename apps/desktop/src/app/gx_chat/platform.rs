@@ -26,6 +26,30 @@ pub(super) fn uuid_v4() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// Gets the colours of the code in new rows ready before they are drawn.
+///
+/// CDXC:SessionChat 2026-12-27 WHY: a language's colouring rules are compiled the first time code in it is drawn, which held the window for up to 50 ms: a chat stopped for a moment whenever a scroll reached the first block of Rust or TypeScript. The rows pass here before the view has them, so a thread compiles the rules meanwhile. Only the languages a chat really has: all of them would cost memory nobody uses.
+pub(super) fn prepare_code(rows: &ghostex_gx_chat_core::ItemsSplice) {
+    use std::collections::HashSet;
+    use std::sync::{LazyLock, Mutex};
+    static SEEN: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+    /// More names than there are languages: past it, what comes is made up.
+    const MOST: usize = 200;
+
+    let mut found = HashSet::new();
+    ghostex_gx_chat_core::transcript::code_languages::collect(&rows.items, &mut found);
+    {
+        let mut seen = SEEN.lock().unwrap_or_else(|seen| seen.into_inner());
+        found.retain(|name| seen.len() < MOST && seen.insert(name.clone()));
+    }
+    if found.is_empty() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("code-colours".into())
+        .spawn(move || crate::app::native_docs::code_grammars::prepare(found));
+}
+
 /// How this computer writes dates and times, for the chat's timestamps (GitHub #1417).
 ///
 /// Read from the OS at most once a minute, so a changed region or 24-hour switch shows within a
