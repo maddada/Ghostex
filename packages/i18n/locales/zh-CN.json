@@ -1080,7 +1080,6 @@
  "Fixing…": "正在修复…",
  "Flaky test hunt": "排查不稳定测试",
  "Floating Editor": "浮动编辑器",
- "Flow (beta)": "Flow（测试版）",
  "Flow is looking": "Flow 正在查看",
  "Flow puts a new chat that has no lane in the lane it clearly belongs to, and now and then suggests lanes that belong together. It reads the names of your lanes and projects, chat titles and the start of a new chat's first message. Every move is in the lanes' history with Undo.": "Flow 会把没有泳道的新聊天放入明显所属的泳道，并不时建议合并属于一起的泳道。它会读取你的泳道和项目名称、聊天标题，以及新聊天第一条消息的开头。每次移动都记录在泳道的历史中，并可撤销。",
  "Flow, the agent that keeps your lanes organized": "Flow，帮你整理泳道的智能体",
@@ -1178,7 +1177,7 @@
  "Ghostex opens Hex by itself when you dictate.": "你听写时，Ghostex 会自动打开 Hex。",
  "Ghostex opens a new issue on GitHub with this theme’s colours filled in. Once it is accepted, everyone sees it under Community themes.": "Ghostex 会在 GitHub 上打开一个已填好此主题颜色的新议题。被接受后，所有人都能在“社区主题”下看到它。",
  "Ghostex options": "Ghostex 选项",
- "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow (beta) at the top of the rail.": "在 Flow 中打开网页时，Ghostex 两次意外退出。要返回 Flow，请点击图标栏顶部的“Flow（测试版）”。",
+ "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow on the rail.": "在 Flow 中打开网页时，Ghostex 两次意外退出。要返回 Flow，请点击图标栏上的“Flow”。",
  "Ghostex restarts and opens your pages again.": "Ghostex 会重启并重新打开你的页面。",
  "Ghostex status updates": "Ghostex 状态更新",
  "Ghostex uses": "Ghostex 使用",
@@ -4250,7 +4249,7 @@
  "Every session in one list, the ones that need you on top.": "所有会话在一个列表中，需要你处理的在最上面。",
  "Every session, coordinators and threads included. A project's right-click menu (Advanced > Autopilot) or a session's Autopilot pill takes it out; what is left out is listed below.": "所有会话，包括协调器和线程。项目的右键菜单（高级 > 自动驾驶）或会话的自动驾驶标签可将其排除；被排除的会在下方列出。",
  "Every session, only the projects you pick (and their worktrees), or only sessions you pick one by one. A session's Autopilot pill in its chat takes it out or puts it back; a project's right-click menu, More > Autopilot, does the same for the project and its worktrees. The projects and sessions left out are listed here, each with a switch to put it back.": "所有会话、只限你选的项目（及其工作树），或只限你逐个选的会话。在聊天中点会话的自动驾驶标签可将其排除或重新加入；项目的右键菜单（更多 > 自动驾驶）对项目及其工作树起同样作用。被排除的项目和会话在这里列出，每项都有开关可重新加入。",
- "Every setting and the app icon go back to their defaults. Your saved remote machines and your analytics choice are kept. This can't be undone.": "所有设置和应用图标都会恢复为默认值。你保存的远程机器和分析选项会保留。此操作无法撤销。",
+ "Every setting and the app icon go back to their defaults. Your saved remote machines, your analytics choice and Ghostex Flow are kept. This can't be undone.": "所有设置和应用图标都会恢复为默认值。你保存的远程机器、分析选项和 Ghostex Flow 会保留。此操作无法撤销。",
  "Every shared skill gets its own link inside it, so the agent sees the same skills as before.": "每个共享技能在其中都有自己的链接，因此智能体看到的技能和之前一样。",
  "Every thread it starts from now on gets the goal and these instructions with its task.": "它从现在起启动的每个线程，任务中都会带上目标和这些指令。",
  "Everything": "全部",
@@ -9284,5 +9283,9 @@
  "Moving around": "移动",
  "Show Back and Forward in Flow, as in Classic. They go to the pane you were in before, in any project. They are at the top of the sidebar, or of the pane you are in while the sidebar is closed.": "在 Flow 中显示后退和前进，与 Classic 相同。它们会带你回到之前所在的面板，不限项目。按钮位于侧边栏顶部；侧边栏关闭时，位于你当前所在面板的顶部。",
  "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "开启 Ghostex Flow，让聊天、终端和网页并排显示，并选择如何在其中移动。",
- "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version.": "一种新的工作方式：聊天、终端和网页并排显示，你可以滑动浏览。侧边栏中的每个项目都有自己的一条。会在侧栏导轨顶部添加两个按钮：Classic 是你熟悉的窗口，Flow 是新窗口。早期版本。"
+ "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs.": "你的聊天、终端和网页并排显示，你可以滑动浏览。侧边栏中的每个项目都有自己的一条。关闭后使用“经典”，即只显示一个聊天及其标签页的窗口。",
+ "You are in Flow": "你在 Flow 中",
+ "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail.": "要返回，请打开图标栏的三个点并选择“经典”。点它的图钉可把它放到图标栏上。",
+ "To go back to Classic, turn off Ghostex Flow in Settings > Flow.": "要返回“经典”，请在 设置 > Flow 中关闭 Ghostex Flow。",
+ "Click twice to turn it off. Your chats stay, in Classic.": "点击两次即可关闭。你的聊天会保留在“经典”中。"
 }

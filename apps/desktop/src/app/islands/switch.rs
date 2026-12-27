@@ -2,9 +2,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use ghostex_gx_core::sidebar_rail::{RAIL_CLASSIC_ITEM, rail_layout};
 use ghostex_gx_core::{ProjectKey, SessionKey};
 use ghostex_islands_core::{ContentId, LaneId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
+use ghostex_settings_catalog::flow;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Styled as _, Task, Window, div,
@@ -39,7 +41,11 @@ use crate::app::model::{
 use crate::app::native_inbox::InboxPage;
 use crate::app::native_sidebar::drag::SidebarDrag;
 use crate::app::titlebar::open_targets_and_window_controls::built_in_extension_enabled;
+use crate::app::window::toast::{GpuiAppToast, GpuiAppToastLevel};
 use crate::cef;
+
+/// How long the notice that says where Classic is stays.
+const WAY_BACK_SHOWN_MS: u64 = 12_000;
 
 pub(crate) struct Islands {
     /// Islands is on in Settings, on a computer that has it.
@@ -104,17 +110,19 @@ pub(crate) struct Islands {
     keyboard_left_behind: bool,
 }
 
+/// Off on every system it isn't ready on (`READY_ON` in packages/settings-catalog/src/flow.rs).
 fn islands_available() -> bool {
-    cfg!(target_os = "macos") && built_in_extension_enabled(ISLANDS)
+    !cfg!(ghostex_web) && built_in_extension_enabled(ISLANDS)
 }
 
 impl Islands {
     /// From the window's saved layout. A window left in Islands comes back in today's window when
-    /// Islands was turned off since; the strip stays saved.
-    pub(crate) fn restored(saved: Option<&Value>) -> Self {
+    /// Islands was turned off since; the strip stays saved. One that never showed them, a new
+    /// window too, opens in them with `opens_windows` (packages/settings-catalog/src/flow.rs).
+    pub(crate) fn restored(saved: Option<&Value>, opens_windows: bool) -> Self {
         let saved = saved.cloned().unwrap_or_default();
         let available = islands_available();
-        let was_on = available && saved::was_on(&saved);
+        let was_on = available && saved::was_on(&saved).unwrap_or(opens_windows);
         let kept_out = was_on && cef::flow_pages_gave_up();
         Self {
             available,
@@ -238,6 +246,87 @@ impl GhostexGpuiApp {
         if self.sidebar_collapsed == shown {
             self.toggle_gpui_sidebar_collapsed(cx);
         }
+    }
+
+    /// The user picked Classic or Flow on the rail: this window shows it, and new windows open in it.
+    pub(crate) fn choose_window_kind(&mut self, flow: bool, cx: &mut Context<Self>) {
+        self.set_islands_on(flow, cx);
+        if self.islands.on != flow {
+            return;
+        }
+        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+        let settings = settings.object();
+        let mut patch = serde_json::Map::new();
+        if flow::opens_windows(settings) != flow {
+            patch.insert(flow::OPENS_WINDOWS_KEY.to_string(), Value::Bool(flow));
+        }
+        // Classic's icon leaves the rail with Classic, so say once where it went.
+        let classic_off = crate::app::sidebar_rail::rail_item_off(RAIL_CLASSIC_ITEM);
+        let classic_out_of_sight =
+            classic_off || !rail_layout(settings).contains(RAIL_CLASSIC_ITEM);
+        let shown = settings.get(flow::WAY_BACK_SHOWN_KEY) == Some(&Value::Bool(true));
+        if flow && classic_out_of_sight && !shown {
+            patch.insert(flow::WAY_BACK_SHOWN_KEY.to_string(), Value::Bool(true));
+            self.say_where_classic_is(classic_off, cx);
+        }
+        self.save_flow_settings(patch, cx);
+    }
+
+    /// Turns Flow on for this install and shows it in every window: for someone who used Ghostex
+    /// before and says yes to Flow. A new install starts that way by itself
+    /// (packages/settings-catalog/src/flow.rs). Nothing happens on a computer without Flow.
+    #[allow(dead_code)]
+    pub(crate) fn turn_flow_on_for_install(&mut self, cx: &mut Context<Self>) {
+        let platform = ghostex_settings_catalog::Platform::current();
+        if !ghostex_settings_catalog::built_in_extensions::available_on(ISLANDS, platform) {
+            return;
+        }
+        let mut patch = serde_json::Map::new();
+        flow::turn_on_for_install(&mut patch);
+        self.save_flow_settings(patch, cx);
+        let show = |app: &mut Self, cx: &mut Context<Self>| {
+            app.islands_settings_changed(cx);
+            app.set_islands_on(true, cx);
+        };
+        show(self, cx);
+        self.update_other_workspace_windows(cx, show);
+    }
+
+    fn save_flow_settings(
+        &mut self,
+        patch: serde_json::Map<String, Value>,
+        cx: &mut Context<Self>,
+    ) {
+        if patch.is_empty() {
+            return;
+        }
+        self.handle_gpui_app_modal_update_settings_patch_message(
+            &serde_json::json!({ "patch": patch, "source": "rail:windowKind" }),
+            cx,
+        );
+    }
+
+    fn say_where_classic_is(&mut self, off_the_rail: bool, cx: &mut Context<Self>) {
+        let way_back = if off_the_rail {
+            "To go back to Classic, turn off Ghostex Flow in Settings > Flow."
+        } else {
+            "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail."
+        };
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                id: "flow-way-back".to_string(),
+                level: GpuiAppToastLevel::Info,
+                title: ghostex_i18n::tr("You are in Flow").to_string(),
+                description: Some(ghostex_i18n::tr(way_back).to_string()),
+                copy_text: None,
+                action: None,
+                loading: false,
+                persistent: false,
+                duration_ms: WAY_BACK_SHOWN_MS,
+                epoch: 0,
+            },
+            cx,
+        );
     }
 
     /// The user asked for today's window for this (a page's menu).
