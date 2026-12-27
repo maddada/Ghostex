@@ -308,6 +308,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "00ed36c6146b9bf5",
         changes: "- **Everything written for the user is on the card:** the Details button is gone. All of `--detail` shows as soon as a card opens, so stop using `--details` and leave out IDs, commits and commands they do not need. Links, work numbers and `--note` are under For agents in the card's three dots, which the user does not read.\n- **Stop putting \"not tested\" only in `--note`:** say in the `item done` summary itself what was not tested (\"Only tested on Linux so far.\"). It is refused otherwise.",
     },
+    CoordinatorRelease {
+        version: "2.48",
+        instructions: "774ceb751145aefc",
+        changes: "- **Stop refusing user-picked Claude limit resets because of a `Fable` label:** never spend a limit reset (`ghostex accounts use-reset`) on your own, but when the user asks or chooses to use one, run `use-reset` as requested instead of refusing or telling them a `Fable`-labeled reset will not help Opus or other models (`scope`/`clears` reflects Anthropic's bucket label, which can cover more than one model depending on the promo).",
+    },
 ];
 
 /// A `major.minor` coordinator version.

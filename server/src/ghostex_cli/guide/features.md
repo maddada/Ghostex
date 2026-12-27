@@ -130,6 +130,7 @@ Native chat interface for every supported agent: composer, prompt queue, Unsend,
   - Never sign the same Claude/Codex account into both a CLIProxyAPI hub and `cswap`/`xswap` (causes `invalid_grant`). Antigravity allows only one Google account per computer.
   - **Read aloud** works on macOS, web, and mobile (no Windows/Linux desktop voice yet). **Hey Ghostex** is desktop-only and skips Bluetooth headsets by default.
   - Security-sensitive toggles (`heyGhostexEnabled`, `trustProjectFoldersAutomatically`, `chatStatusLineCommandEnabled`, `agentSignIns`) are owner-only in Settings and cannot be enabled by agents.
+  - Never spend a limit reset (`ghostex accounts use-reset`) without explicit user instruction; when the user asks or chooses to use one, run `use-reset` as requested rather than refusing based on a `scope` label like `Fable` (Anthropic's bucket labels can cover more than one model, such as Fable and Opus shared/overage usage depending on the promo).
 
 ---
 

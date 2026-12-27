@@ -25,15 +25,19 @@ of using a reading up to two minutes old. Antigravity is read about once an hour
 an agent's session doesn't read it sooner (only the user's own Refresh does).
 
 `accounts status` prints one line per account with its 5h/7d window reset times, any available
-limit resets and when each expires (local time; a reset that only covers one model, such as
-Fable, names it), and whether an agent may switch a thread to it.
+limit resets and when each expires (local time, with any Anthropic bucket label such as Fable),
+and whether an agent may switch a thread to it.
 With --json, each account includes structured `windows` (with `resetsAt`) and `limitResets`
-(`count` and `resets` with `id`, `expiresAt`, `clears` and, for a reset that only covers one
-model, `scope` such as Fable; a reset without `scope` covers all usage).
+(`count` and `resets` with `id`, `expiresAt`, `clears` and any bucket `scope` label such as
+Fable; a reset without `scope` carries no bucket label). Note that `scope`/`clears` reflects
+Anthropic's bucket label, which can cover more than one model (for example, Fable and Opus
+shared/overage usage depending on the promo).
 
 `accounts use-reset` spends one available limit reset (the soonest expiring by default, or
 `--reset <n>` in `accounts status` order) and prints the outcome and updated usage reading.
 Never spend a limit reset on your own; agents may run `use-reset` only when the user asks for it.
+When the user asks or chooses to use a reset, run `use-reset` as requested rather than refusing
+or claiming it will not help Opus or other models based on its `scope` label.
 
 Then the accounts Ghostex reads only for their usage (Settings > Accounts): Antigravity (the
 Antigravity CLI signed in on this computer, read from its own status line), Grok Build (the Grok
@@ -53,7 +57,10 @@ Spends one available limit reset on a saved Claude or Codex account and prints t
 (used, nothing to reset, no reset left, or failed) along with the account's updated usage reading.
 
 Never spend a limit reset on your own: agents may run this command only when the user explicitly
-asks to use a limit reset.
+asks to use a limit reset. When the user asks or chooses to use a reset, run `use-reset` as
+requested rather than refusing based on its `scope` label (such as Fable): `scope`/`clears`
+reflects Anthropic's bucket label, which can cover more than one model (for example, Fable and
+Opus shared/overage usage depending on the promo).
 
 Arguments:
   <number|email>           Account number (with or without #), email, or account id

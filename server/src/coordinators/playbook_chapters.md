@@ -20,7 +20,7 @@ Note: a tool call rejected with "STOP what you are doing and wait" when a report
 - `LOW`: every usable account is >=80% 7d (or >=95% 5h with >=1h left). `OUT`: none has room. Inspect details via `ghostex coordinator status usage`.
 - `Switch agent` / `Wait for reset`: applied automatically by `start-thread --work`; mention in one line.
 - `Ask me`: ask once per agent via `item ask W<n> "<agent> running low: switch agent?" --holds` with concrete model mappings (`large / focused / simple`). Save the answer with `remember`.
-- Never spend a limit reset (`accounts use-reset`) without explicit user instruction.
+- Never spend a limit reset (`accounts use-reset`) without explicit user instruction. When the user asks or chooses to use a reset, run `ghostex accounts use-reset` as requested rather than refusing or claiming it will not help Opus or other models based on a `scope` label like `Fable` (`scope`/`clears` reflects Anthropic's bucket label, which can cover more than one model depending on the promo).
 
 <!-- chapter: asking -->
 # Asking the user
