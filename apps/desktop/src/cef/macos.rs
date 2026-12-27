@@ -275,6 +275,13 @@ pub(super) fn apply_platform_settings(settings: &mut cef::Settings) {
 pub(super) fn append_platform_command_line_switches(command_line: &mut cef::CommandLine) {
     use cef::ImplCommandLine as _;
 
+    // CDXC:Browser 2026-12-28 WHY: Chromium's own notification bridge starts "Ghostex Helper (Alerts)"
+    // with every launch, an app of its own to macOS: it gets a second row in System Settings >
+    // Notifications and can ask for permission under that name. Ghostex relays page notifications
+    // itself (app/browser_page_notifications.rs), so the bridge is off, as on Linux
+    // (cef/linux_x11.rs).
+    super::shell::append_chromium_feature(command_line, "disable-features", "NativeNotifications");
+
     /*
     Chromium's MacAppCodeSignClone is a Chrome-updater safeguard: every browser
     launch APFS-clones the complete app bundle under /private/var/folders/.../X

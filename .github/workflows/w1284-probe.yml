@@ -1,0 +1,83 @@
+name: W1284 notification probe (temporary)
+on:
+  push:
+    branches: [fix/w1284-mac-page-notifications]
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        switch: ["", "--disable-features=NativeNotifications"]
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - name: Released app on a clean Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SWITCH: ${{ matrix.switch }}
+        run: |
+          set -x
+          sw_vers
+          gh release download v14.3.0 -R "$GITHUB_REPOSITORY" -p 'ghostex-14.3.0-arm64.dmg'
+          hdiutil attach -nobrowse -quiet -mountpoint /tmp/gxdmg ghostex-14.3.0-arm64.dmg
+          ditto /tmp/gxdmg/Ghostex.app /Applications/Ghostex.app
+          hdiutil detach -quiet /tmp/gxdmg || true
+          plutil -extract CFBundleIdentifier raw /Applications/Ghostex.app/Contents/Info.plist
+          open /Applications/Ghostex.app --args $SWITCH
+          sleep 40
+          CLI=$(find /Applications/Ghostex.app/Contents/Resources -path '*bin/ghostex' | head -1); echo "$CLI"
+          mkdir -p ~/p; cd ~/p
+          "$CLI" browser open https://example.com --background || true
+          sleep 5
+          "$CLI" browser open https://example.com || true
+          sleep 25
+          screencapture -x /tmp/shot-app.png || true
+          ps axo command | grep '[A]pplications/Ghostex.app' | cut -c1-260
+          open "x-apple.systempreferences:com.apple.Notifications-Settings.extension"; sleep 12
+          screencapture -x /tmp/shot-settings.png || true
+          log show --last 10m --style compact --info --predicate '(process == "usernoted" OR process == "NotificationCenter") AND eventMessage CONTAINS "com.madda.ghostex"' | cut -c1-330 | tee /tmp/un.txt
+          echo "RESULT switch=[$SWITCH] helper_connections=$(grep -c 'Connection com.madda.ghostex.*Alerts' /tmp/un.txt) asks=$(grep -c askpermissions /tmp/un.txt)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-${{ strategy.job-index }}
+          path: /tmp/*.png
+  rows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - name: Rows, unregister, undo
+        run: |
+          set -x
+          sw_vers
+          LS=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          cat > m.m <<'M'
+          #import <Cocoa/Cocoa.h>
+          #import <UserNotifications/UserNotifications.h>
+          int main(void){@autoreleasepool{[NSApplication sharedApplication];
+          [[UNUserNotificationCenter currentNotificationCenter] requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL g,NSError*e){NSLog(@"probe %d %@",g,e);}];
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW,8*NSEC_PER_SEC),dispatch_get_main_queue(),^{exit(0);});[NSApp run];}}
+          M
+          clang -fobjc-arc -framework Cocoa -framework UserNotifications m.m -o probe
+          mk(){ d="$1/Probe.app"; mkdir -p "$d/Contents/MacOS"; cp probe "$d/Contents/MacOS/Probe"
+          plutil -create xml1 "$d/Contents/Info.plist"; for kv in "CFBundleIdentifier $2" "CFBundleName Probe" "CFBundleExecutable Probe" "CFBundlePackageType APPL" "CFBundleVersion 1"; do set -- $1 $2 $kv; plutil -insert "$3" -string "$4" "$d/Contents/Info.plist"; set -- $1 $2; done; codesign -f -s - "$d"; }
+          mkdir -p ~/T/real.noindex ~/T/old.noindex ~/T/gone.noindex
+          mk ~/T/real.noindex com.example.probe.real; mk ~/T/old.noindex com.example.probe.old; mk ~/T/gone.noindex com.example.probe.gone
+          for n in real old gone; do open -n ~/T/$n.noindex/Probe.app; sleep 10; done
+          rows(){ osascript -e 'quit app "System Settings"' || true; sleep 2; open "x-apple.systempreferences:com.apple.Notifications-Settings.extension"; sleep 12; screencapture -x /tmp/$1.png || true
+          osascript -e 'tell application "System Events" to tell process "System Settings" to get name of every button of every UI element of entire contents of window 1' 2>&1 | tr ',' '\n' | grep -c Probe || true
+          defaults read com.apple.ncprefs 2>&1 | grep -c 'com.example.probe' || true; }
+          rows 1-three-asked
+          rm -rf ~/T/gone.noindex; rows 2-one-deleted-from-disk
+          $LS -u ~/T/old.noindex/Probe.app; rows 3-old-unregistered
+          $LS -f ~/T/old.noindex/Probe.app; rows 4-undo-registered-again
+          $LS -dump | grep -A0 -E '^identifier: +com.example.probe' || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.os }}
+          path: /tmp/*.png
