@@ -334,6 +334,10 @@ fn grow(
         .filter(|now| now.identity == version.identity && now.size >= version.size)?;
     let page = std::sync::Arc::new(page);
     let answer = slice_cached_page(agent, &page, kept_limit, limit, None, version.size);
+    let bytes = page_bytes(&page);
+    if bytes > KEPT_BYTES {
+        return Some(answer);
+    }
     if let Ok(mut kept) = kept().lock() {
         // Another reader may have kept a newer page meanwhile.
         let newer = kept.get(key).is_some_and(|entry| {
@@ -347,7 +351,7 @@ fn grow(
                 // Only a Pi page has one, and those never grow.
                 omp_sidecar_len: 0,
                 limit: kept_limit,
-                bytes: page_bytes(&page),
+                bytes,
                 page,
                 growth: Some(growth),
                 asked: limit,
