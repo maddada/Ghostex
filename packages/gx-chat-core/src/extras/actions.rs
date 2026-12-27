@@ -864,6 +864,11 @@ pub fn handle_with_ids(
                 .into_iter()
                 .collect()
         }
+        ActionKind::DismissThreadCard => {
+            crate::extras::relayed_approvals::dismiss(state, action, next_request_id())
+                .into_iter()
+                .collect()
+        }
         ActionKind::AnswerSecretRequest => {
             crate::extras::secret_requests::answer(state, action, next_request_id())
                 .into_iter()

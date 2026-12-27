@@ -187,6 +187,11 @@ pub(super) fn quiet_threads(state: &ChatState, threads: &Value, now_ms: i64) -> 
     for row in rows.into_iter().flatten() {
         if snoozed(row) {
             row["snoozed"] = json!(true);
+            row["dismissed"] = json!(super::relayed_approvals::thread_is_dismissed(
+                state,
+                text(row, "projectId"),
+                text(row, "sessionId"),
+            ));
         }
     }
     Some(threads)
@@ -220,7 +225,7 @@ pub(super) fn board_row_is_quiet(
         })
 }
 
-/// Whether all this thread waits on is snoozed.
+/// Whether all this thread waits on is off the user's list: snoozed, or dismissed here.
 pub(super) fn thread_is_snoozed(
     state: &ChatState,
     project_id: &str,
@@ -228,6 +233,7 @@ pub(super) fn thread_is_snoozed(
     now_ms: i64,
 ) -> bool {
     told(state, &thread_name(project_id, session_id)).is_some_and(|back| back > now_ms)
+        || super::relayed_approvals::thread_is_dismissed(state, project_id, session_id)
 }
 
 /// Snooze for the question card the agent waits on, which is no row of the dock

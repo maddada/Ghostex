@@ -186,10 +186,22 @@ impl GhostexPaths {
         self.state_dir.join("theme-setups-2026-12-03-split")
     }
 
+    /// Written once a dark terminal palette saved as the light one by mistake has been looked for
+    /// (`repair_light_palette_once` in the desktop app).
+    pub fn light_palette_repair_marker_file(&self) -> PathBuf {
+        self.state_dir.join("light-palette-2026-12-27-repaired")
+    }
+
     /// Written once the Native mode first-launch announcement check has run over an existing
     /// settings file (`migrate_native_mode_intro_once` in the desktop app).
     pub fn native_mode_intro_marker_file(&self) -> PathBuf {
         self.state_dir.join("native-mode-intro-migrated-v1")
+    }
+
+    /// Whether "Say hello to Ghostex Flow" is still to be shown on this computer
+    /// (apps/desktop/src/shared_settings/flow_hello.rs).
+    pub fn flow_hello_marker_file(&self) -> PathBuf {
+        self.state_dir.join("flow-hello-v1")
     }
 
     /// Written once the fresh-install Native mode default check has run

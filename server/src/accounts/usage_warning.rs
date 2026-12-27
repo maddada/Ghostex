@@ -499,6 +499,11 @@ pub(crate) fn simulated_card(
                 SessionChatTerminalNoticeSource::Watchdog,
                 "You've hit your limit",
             );
+            // The same limit on every read: a coordinator's card goes by when it was seen, and a new
+            // time each read made it a new card every few seconds.
+            if let Some(since) = wait["since"].as_str() {
+                notice.detected_at = since.to_string();
+            }
             notice.account_wait = Some(wait);
             Some(notice)
         }

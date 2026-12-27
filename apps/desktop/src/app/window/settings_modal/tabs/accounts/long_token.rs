@@ -5,6 +5,8 @@
 //! User picked option B on the page "Claude setup token: what it can do for your accounts" (Q2916,
 //! and "everyone off by default" in Q2918): "In an account's Manage page you make one token and tick
 //! which computers may use it. Boxes use the same one." Nothing is made or sent until the user does it.
+//! They also picked option C, "night cover" ("If a sign-in ends and no other account has room, the chat
+//! carries on with the token and says so."): a switch under the token, off until the user turns it on.
 //! SEE-ALSO: server/src/accounts/long_token/mod.rs, packages/gx-protocol/src/long_token.rs,
 //! tabs/cloud_boxes/cloud_logins.rs (the same token for boxes).
 use super::super::super::fields::{
@@ -27,7 +29,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use web_time::Instant;
 
-const DESCRIPTION: &str = "For your computers without a screen: one approval a year instead of a sign-in there every month. claude.ai connectors and Remote Control don't work with it.";
+const DESCRIPTION: &str = "One approval a year. It can stand in when the sign-in here ends, and run this account on your computers without a screen. claude.ai connectors and Remote Control don't work with it.";
+const NIGHT_COVER_HINT: &str = "When no other account can take its chats, they carry on with the token until you sign in again.";
 const READ_AGAIN_AFTER: Duration = Duration::from_secs(30);
 /// While an approval or a computer's answer is awaited.
 const WATCH_EVERY: Duration = Duration::from_secs(2);
@@ -169,7 +172,9 @@ impl AccountsTab {
             return None;
         }
         let id = account.id();
-        if let Some(held) = account.raw.get("longToken").filter(|held| held.is_object()) {
+        if account.on_token_since().is_none()
+            && let Some(held) = account.raw.get("longToken").filter(|held| held.is_object())
+        {
             return self.render_held_token(p, held);
         }
         let fresh = self
@@ -185,14 +190,13 @@ impl AccountsTab {
             .iter()
             .find(|token| token.account_id == id)?
             .clone();
-        // Without another computer there is nothing to use it on.
-        if token.state == LongTokenState::None && token.computers.is_empty() {
-            return None;
-        }
         if account.user_disabled() && token.state == LongTokenState::None {
             return None;
         }
         let mut rows = vec![self.render_token_row(p, &token, cx)];
+        if token.state == LongTokenState::Ready {
+            rows.push(self.render_night_cover_row(p, &id, token.night_cover, cx));
+        }
         for computer in &token.computers {
             if token.state == LongTokenState::Ready
                 || computer.state == LongTokenComputerState::Removing
@@ -292,7 +296,7 @@ impl AccountsTab {
             LongTokenState::Ended => (
                 ListItemStatus::Warning,
                 "Token ended",
-                "Make a new one to keep your computers without a screen working.".to_string(),
+                "Make a new one to go on using it.".to_string(),
             ),
             LongTokenState::Error => (
                 ListItemStatus::Warning,
@@ -305,7 +309,7 @@ impl AccountsTab {
             _ => (
                 ListItemStatus::Neutral,
                 "No token yet",
-                "Make one, then choose the computers that may use it.".to_string(),
+                "Make one, then choose what may use it.".to_string(),
             ),
         };
         let detail = failed.unwrap_or(detail);
@@ -391,6 +395,44 @@ impl AccountsTab {
                     .children(buttons)
                     .into_any_element(),
             ),
+        )
+    }
+
+    fn render_night_cover_row(
+        &mut self,
+        p: &SettingsPalette,
+        account: &str,
+        allowed: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const LABEL: &str = "Take over when the sign-in ends";
+        let row = SharedString::from(format!("account-{account}-token-night-cover"));
+        let account = account.to_string();
+        setting_row(
+            p,
+            row.clone(),
+            RowSpec::new(LABEL).hint(NIGHT_COVER_HINT),
+            None,
+            switch_control(
+                p,
+                SharedString::from(format!("{row}-switch")),
+                LABEL,
+                allowed,
+                self.long_tokens.changing,
+                None,
+                move |page: &mut Self, allowed, _window, cx| {
+                    page.ask_long_tokens(
+                        json!({
+                            "operation": "longTokenNightCover",
+                            "id": account,
+                            "allowed": allowed,
+                        }),
+                        cx,
+                    )
+                },
+                cx,
+            ),
+            cx,
         )
     }
 

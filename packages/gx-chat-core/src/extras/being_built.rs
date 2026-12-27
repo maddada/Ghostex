@@ -38,13 +38,23 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 /// The pages gxserver says are being built, without those dropped here.
+/// Without the work of a thread whose card waits on the user: that is a row of Pings, and one thing
+/// shows once. It comes back here when the card is answered or dismissed.
 fn pages(state: &ChatState) -> Vec<&Value> {
     let dropped = &state.extras.panels.being_built.dropped;
+    let cards = crate::extras::relayed_approvals::waiting_cards(state);
+    let asks = |page: &Value| {
+        text(page, "kind") == "work"
+            && cards.iter().any(|card| {
+                text(card, "sessionId") == text(&page["builder"], "sessionId")
+                    && text(card, "projectId") == text(&page["builder"], "projectId")
+            })
+    };
     crate::extras::work_source::work_of(state)
         .and_then(|work| work["beingBuilt"].as_array())
         .into_iter()
         .flatten()
-        .filter(|page| !dropped.contains(text(page, "id")))
+        .filter(|page| !dropped.contains(text(page, "id")) && !asks(page))
         .collect()
 }
 

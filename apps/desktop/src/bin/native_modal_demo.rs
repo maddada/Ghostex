@@ -128,6 +128,10 @@ mod delete_worktree_modal;
 mod easy_fallback;
 #[path = "native_modal_demo/extension_menu.rs"]
 mod extension_menu_demo;
+#[path = "native_modal_demo/flow_hello.rs"]
+mod flow_hello_demo;
+#[path = "../app/window/flow_hello_modal/mod.rs"]
+mod flow_hello_modal;
 #[path = "native_modal_demo/gbot_settings.rs"]
 mod gbot_settings_demo;
 #[path = "../app/window/gbot_settings_modal/mod.rs"]
@@ -922,6 +926,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "gbot-team" => gbot_team_demo::open(&demo, cx),
         "new-gbot" => new_gbot_demo::open(&demo, cx),
         "new-bot" => new_bot_demo::open(&demo, cx),
+        "flow-hello" => flow_hello_demo::open(&demo, cx),
         "native-mode-intro" => native_mode_intro_demo::open(&demo, cx),
         "hex-setup" => hex_setup_demo::open(&demo, cx),
         "hey-ghostex-setup" => hey_ghostex_setup_demo::open(&demo, cx),

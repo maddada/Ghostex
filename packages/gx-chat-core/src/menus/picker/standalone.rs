@@ -299,6 +299,25 @@ pub fn standalone_pick_row(
     })
 }
 
+/// Whether `pick` is one of `provider`'s models at a level that model has (or at none, its own).
+pub fn standalone_offers(
+    catalog: &AgentModelCatalog,
+    provider: ModelPickerProvider,
+    pick: &StandalonePick,
+) -> bool {
+    let catalogs = catalogs(catalog, &[provider]);
+    let listed = catalogs
+        .get(provider.as_str())
+        .is_some_and(|lineup| lineup.choices.iter().any(|row| row.value == pick.model));
+    listed
+        && (pick.effort.is_empty()
+            || picked_row(&catalogs, catalog, pick).is_some_and(|row| {
+                row["efforts"]
+                    .as_array()
+                    .is_some_and(|levels| levels.iter().any(|level| level["value"] == pick.effort))
+            }))
+}
+
 /// A footer button's pick: Reasoning sets the effort, Context Window the model variant.
 pub fn standalone_pick_trait(pick: &StandalonePick, id: &str, value: &str) -> StandalonePick {
     let mut next = pick.clone();
