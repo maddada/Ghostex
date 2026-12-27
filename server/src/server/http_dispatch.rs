@@ -240,6 +240,17 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
+    blocking_section_with_semaphore(Arc::clone(blocked_section_semaphore()), work)
+}
+
+fn blocking_section_with_semaphore<R, F>(
+    semaphore: Arc<tokio::sync::Semaphore>,
+    work: F,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = R> + Send>>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
     Box::pin(async move {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return work();
@@ -247,11 +258,15 @@ where
         if runtime.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
             return work();
         }
-        let _permit = blocked_section_semaphore().acquire().await.ok();
+        // Hold the owned permit inside the blocking closure so cancelling the caller future
+        // mid-flight never releases concurrency before the running blocking work completes (and
+        // cancelling while still queued drops the closure and releases the permit immediately).
+        let permit = semaphore.acquire_owned().await.ok();
         let client_address = request_client_address();
         let audit_caller = crate::audit::current_caller();
         let compact_cause = crate::chat_compactions::current_cause();
         super::blocking_pool::run(move || {
+            let _permit = permit;
             let _enter = runtime.enter();
             let _off = OffWorker::mark();
             CLIENT_ADDRESS.sync_scope(client_address, || {
@@ -266,9 +281,9 @@ where
 
 const MAX_BLOCKED_SECTIONS: usize = super::blocking_pool::MAX_POOL_THREADS;
 
-fn blocked_section_semaphore() -> &'static tokio::sync::Semaphore {
-    static SEMAPHORE: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
-    SEMAPHORE.get_or_init(|| tokio::sync::Semaphore::new(MAX_BLOCKED_SECTIONS))
+fn blocked_section_semaphore() -> &'static Arc<tokio::sync::Semaphore> {
+    static SEMAPHORE: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    SEMAPHORE.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(MAX_BLOCKED_SECTIONS)))
 }
 
 /// Marks this thread as off its worker for the section, so its busy waits queue; put back after.
@@ -337,5 +352,49 @@ where
             rpc_success_of(request_id, result),
         ),
         Err(error) => domain_error_response(endpoint_path, request_id, error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_blocking_section_holds_permit_until_running_work_finishes() {
+        let sem = Arc::new(tokio::sync::Semaphore::new(1));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+
+        let task = tokio::spawn(blocking_section_with_semaphore(
+            Arc::clone(&sem),
+            move || {
+                let _ = started_tx.send(());
+                let _ = release_rx.recv();
+            },
+        ));
+        started_rx.await.unwrap();
+        assert_eq!(sem.available_permits(), 0);
+
+        // Cancel the async caller while the blocking closure is still running: the owned permit
+        // must stay held by the running closure rather than dropping early on the async task.
+        task.abort();
+        let _ = task.await;
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        assert_eq!(
+            sem.available_permits(),
+            0,
+            "permit must stay held until running blocking work finishes"
+        );
+
+        let _ = release_tx.send(());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while sem.available_permits() != 1 {
+            assert!(
+                Instant::now() < deadline,
+                "permit was not released after running blocking work finished"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 }

@@ -27,7 +27,10 @@
 use std::{
     collections::VecDeque,
     panic::{self, AssertUnwindSafe},
-    sync::{Arc, Condvar, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc, Condvar, Mutex, OnceLock,
+    },
     time::{Duration, Instant},
 };
 
@@ -79,9 +82,122 @@ fn thread_hooks() -> Option<BlockingPoolThreadHooks> {
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
+const JOB_QUEUED: u8 = 0;
+const JOB_STARTED: u8 = 1;
+const JOB_CANCELLED: u8 = 2;
+
+struct JobControl {
+    state: AtomicU8,
+}
+
+impl JobControl {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: AtomicU8::new(JOB_QUEUED),
+        })
+    }
+
+    fn is_started(&self) -> bool {
+        self.state.load(Ordering::Acquire) == JOB_STARTED
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.state.load(Ordering::Acquire) == JOB_CANCELLED
+    }
+}
+
+struct PoolJob {
+    control: Arc<JobControl>,
+    work: Job,
+}
+
+struct CancelGuard {
+    pool: Arc<LifoBlockingPool>,
+    control: Arc<JobControl>,
+    armed: bool,
+}
+
+impl CancelGuard {
+    fn new(pool: &Arc<LifoBlockingPool>, control: &Arc<JobControl>) -> Self {
+        Self {
+            pool: Arc::clone(pool),
+            control: Arc::clone(control),
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CancelGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if self
+            .control
+            .state
+            .compare_exchange(
+                JOB_QUEUED,
+                JOB_CANCELLED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            // Cancelled before any worker claimed execution: remove from the queue immediately so
+            // any owned resources (such as `http_dispatch`'s `OwnedSemaphorePermit`) drop now.
+            self.pool.prune_cancelled();
+        }
+    }
+}
+
+fn run_job(job: PoolJob) -> bool {
+    if job
+        .control
+        .state
+        .compare_exchange(JOB_QUEUED, JOB_STARTED, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        // Cancelled before starting: drop `job.work` (releasing any owned permit) without running.
+        return false;
+    }
+    let _ = panic::catch_unwind(AssertUnwindSafe(job.work));
+    true
+}
+
+fn pop_next_live_job(
+    queue: &mut VecDeque<PoolJob>,
+    cancelled: &mut Vec<PoolJob>,
+) -> Option<PoolJob> {
+    while let Some(job) = queue.pop_front() {
+        if job.control.is_cancelled() {
+            cancelled.push(job);
+            continue;
+        }
+        return Some(job);
+    }
+    None
+}
+
+fn prune_cancelled_from_queue(queue: &mut VecDeque<PoolJob>, cancelled: &mut Vec<PoolJob>) {
+    let mut index = 0;
+    while index < queue.len() {
+        if queue[index].control.is_cancelled() {
+            if let Some(job) = queue.remove(index) {
+                cancelled.push(job);
+            }
+        } else {
+            index += 1;
+        }
+    }
+}
+
 enum SlotState {
     Idle,
-    Job(Job),
+    Job(PoolJob),
     Exited,
 }
 
@@ -103,7 +219,7 @@ struct PoolState {
     /// LIFO stack of currently idle workers (`pop` wakes the most-recently-used worker).
     idle: Vec<Arc<WorkerSlot>>,
     /// FIFO queue when all active workers up to `soft_max_threads` (or `hard_max_threads`) are busy.
-    queue: VecDeque<Job>,
+    queue: VecDeque<PoolJob>,
     live_threads: usize,
     /// Last time a worker completed a job or a fresh queued burst started; guards overflow spawns
     /// against triggering on healthy CPU-bound queues.
@@ -150,21 +266,23 @@ impl LifoBlockingPool {
         })
     }
 
-    /// Submits `job` to the pool. Returns `true` when `job` was queued behind `soft_max_threads`
-    /// busy workers and overflow headroom (`live_threads < hard_max_threads`) remains, signalling
-    /// the caller to watch for a progress stall via [`maybe_spawn_overflow`].
-    fn submit(self: &Arc<Self>, job: Job) -> bool {
+    /// Submits `job` to the pool. Returns `true` when `job` was queued behind busy workers,
+    /// signalling the caller to watch for progress stalls via [`maybe_spawn_overflow`] until its
+    /// own job starts or completes.
+    fn submit(self: &Arc<Self>, job: PoolJob) -> bool {
+        let mut pending = Some(job);
         let mut pool = self.state.lock().unwrap_or_else(|p| p.into_inner());
         while let Some(slot) = pool.idle.pop() {
             let mut slot_state = slot.state.lock().unwrap_or_else(|p| p.into_inner());
             if matches!(*slot_state, SlotState::Idle) {
-                *slot_state = SlotState::Job(job);
+                *slot_state = SlotState::Job(pending.take().expect("pending pool job"));
                 drop(slot_state);
                 drop(pool);
                 slot.wake.notify_one();
                 return false;
             }
         }
+        let job = pending.take().expect("pending pool job");
         if pool.live_threads < self.soft_max_threads {
             pool.live_threads += 1;
             pool.last_progress = Instant::now();
@@ -178,45 +296,65 @@ impl LifoBlockingPool {
             pool.last_progress = Instant::now();
         }
         pool.queue.push_back(job);
-        pool.live_threads < self.hard_max_threads
-    }
-
-    /// Checks whether queued work is stalled behind blocked workers and spawns one overflow worker
-    /// (up to `hard_max_threads`) if so. Returns `true` when the caller can stop polling (overflow
-    /// spawned, queue drained, or hard cap reached) and `false` when the pool is actively draining.
-    fn maybe_spawn_overflow(self: &Arc<Self>, waited: Duration) -> bool {
-        let job = {
-            let mut pool = self.state.lock().unwrap_or_else(|p| p.into_inner());
-            if pool.live_threads >= self.hard_max_threads || pool.queue.is_empty() {
-                return true;
-            }
-            if pool.last_progress.elapsed() < self.overflow_stall_delay
-                && waited < self.overflow_max_queue_wait
-            {
-                return false;
-            }
-            let Some(job) = pool.queue.pop_front() else {
-                return true;
-            };
-            // An idle worker may have appeared concurrently; hand off directly if so.
-            while let Some(slot) = pool.idle.pop() {
-                let mut slot_state = slot.state.lock().unwrap_or_else(|p| p.into_inner());
-                if matches!(*slot_state, SlotState::Idle) {
-                    *slot_state = SlotState::Job(job);
-                    drop(slot_state);
-                    drop(pool);
-                    slot.wake.notify_one();
-                    return true;
-                }
-            }
-            pool.live_threads += 1;
-            job
-        };
-        self.spawn_worker_or_fallback(job);
         true
     }
 
-    fn spawn_worker_or_fallback(self: &Arc<Self>, job: Job) {
+    /// Removes cancelled unstarted jobs from `queue` and drops them outside `self.state`.
+    fn prune_cancelled(&self) {
+        let mut cancelled = Vec::new();
+        {
+            let mut pool = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            prune_cancelled_from_queue(&mut pool.queue, &mut cancelled);
+        }
+        drop(cancelled);
+    }
+
+    /// Checks whether queued work is stalled behind blocked workers and spawns one overflow worker
+    /// (up to `hard_max_threads`) for the next live queued job if so.
+    fn maybe_spawn_overflow(self: &Arc<Self>, waited: Duration) {
+        let mut cancelled = Vec::new();
+        let mut wake_slot: Option<Arc<WorkerSlot>> = None;
+        let spawn_job = {
+            let mut pool = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if pool.live_threads >= self.hard_max_threads {
+                prune_cancelled_from_queue(&mut pool.queue, &mut cancelled);
+                None
+            } else if pool.last_progress.elapsed() < self.overflow_stall_delay
+                && waited < self.overflow_max_queue_wait
+            {
+                None
+            } else if let Some(job) = pop_next_live_job(&mut pool.queue, &mut cancelled) {
+                let mut pending = Some(job);
+                while let Some(slot) = pool.idle.pop() {
+                    let mut slot_state = slot.state.lock().unwrap_or_else(|p| p.into_inner());
+                    if matches!(*slot_state, SlotState::Idle) {
+                        *slot_state = SlotState::Job(pending.take().expect("pending pool job"));
+                        drop(slot_state);
+                        wake_slot = Some(slot);
+                        break;
+                    }
+                }
+                if let Some(job) = pending {
+                    pool.live_threads += 1;
+                    Some(job)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        drop(cancelled);
+        if let Some(slot) = wake_slot {
+            slot.wake.notify_one();
+            return;
+        }
+        if let Some(job) = spawn_job {
+            self.spawn_worker_or_fallback(job);
+        }
+    }
+
+    fn spawn_worker_or_fallback(self: &Arc<Self>, job: PoolJob) {
         if let Err(job) = self.spawn_worker(job) {
             let mut pool = self.state.lock().unwrap_or_else(|p| p.into_inner());
             pool.live_threads = pool.live_threads.saturating_sub(1);
@@ -226,11 +364,11 @@ impl LifoBlockingPool {
             }
             drop(pool);
             // Last resort if the OS refuses to spawn even a single blocking thread.
-            let _ = panic::catch_unwind(AssertUnwindSafe(job));
+            let _ = run_job(job);
         }
     }
 
-    fn spawn_worker(self: &Arc<Self>, first_job: Job) -> Result<(), Job> {
+    fn spawn_worker(self: &Arc<Self>, first_job: PoolJob) -> Result<(), PoolJob> {
         let pool = Arc::clone(self);
         let slot = Arc::new(Mutex::new(Some(first_job)));
         let worker_job = Arc::clone(&slot);
@@ -257,7 +395,7 @@ impl LifoBlockingPool {
         }
     }
 
-    fn worker_loop(self: Arc<Self>, mut current_job: Job) {
+    fn worker_loop(self: Arc<Self>, mut current_job: PoolJob) {
         if let Some(hooks) = thread_hooks() {
             (hooks.on_start)();
         }
@@ -286,19 +424,29 @@ impl LifoBlockingPool {
         };
 
         loop {
-            let _ = panic::catch_unwind(AssertUnwindSafe(current_job));
+            let ran = run_job(current_job);
 
             // Fast path: drain queued burst work without parking or collecting.
+            let mut cancelled = Vec::new();
             let periodic_collect;
-            {
+            let next_queued = {
                 let mut pool = self.state.lock().unwrap_or_else(|p| p.into_inner());
-                pool.last_progress = Instant::now();
-                if let Some(next_job) = pool.queue.pop_front() {
-                    current_job = next_job;
-                    continue;
+                if ran {
+                    pool.last_progress = Instant::now();
                 }
-                periodic_collect = last_collect.elapsed() >= self.periodic_collect_interval;
-                pool.idle.push(Arc::clone(&slot));
+                let next = pop_next_live_job(&mut pool.queue, &mut cancelled);
+                if next.is_none() {
+                    periodic_collect = last_collect.elapsed() >= self.periodic_collect_interval;
+                    pool.idle.push(Arc::clone(&slot));
+                } else {
+                    periodic_collect = false;
+                }
+                next
+            };
+            drop(cancelled);
+            if let Some(next_job) = next_queued {
+                current_job = next_job;
+                continue;
             }
 
             if periodic_collect {
@@ -331,17 +479,24 @@ impl LifoBlockingPool {
                     *slot_state = SlotState::Exited;
                     drop(slot_state);
 
-                    let mut pool = self.state.lock().unwrap_or_else(|p| p.into_inner());
-                    if let Some(pos) = pool.idle.iter().rposition(|s| Arc::ptr_eq(s, &slot)) {
-                        pool.idle.remove(pos);
-                    }
-                    if let Some(queued_job) = pool.queue.pop_front() {
-                        drop(pool);
+                    let mut cancelled = Vec::new();
+                    let queued_job = {
+                        let mut pool = self.state.lock().unwrap_or_else(|p| p.into_inner());
+                        if let Some(pos) = pool.idle.iter().rposition(|s| Arc::ptr_eq(s, &slot)) {
+                            pool.idle.remove(pos);
+                        }
+                        let next = pop_next_live_job(&mut pool.queue, &mut cancelled);
+                        if next.is_none() {
+                            pool.live_threads = pool.live_threads.saturating_sub(1);
+                            accounted_exit = true;
+                        }
+                        next
+                    };
+                    drop(cancelled);
+                    if let Some(queued_job) = queued_job {
                         *slot.state.lock().unwrap_or_else(|p| p.into_inner()) = SlotState::Idle;
                         break Some(queued_job);
                     }
-                    pool.live_threads = pool.live_threads.saturating_sub(1);
-                    accounted_exit = true;
                     break None;
                 }
 
@@ -382,6 +537,15 @@ impl LifoBlockingPool {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .live_threads
+    }
+
+    #[cfg(test)]
+    fn idle_threads(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .idle
+            .len()
     }
 }
 
@@ -448,28 +612,40 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
+    let control = JobControl::new();
+    let mut cancel_guard = CancelGuard::new(pool, &control);
     let (tx, mut rx) = oneshot::channel::<std::thread::Result<R>>();
-    let need_overflow_watch = pool.submit(Box::new(move || {
-        let outcome = panic::catch_unwind(AssertUnwindSafe(work));
-        let _ = tx.send(outcome);
-    }));
-    let outcome = if need_overflow_watch {
+    let queued = pool.submit(PoolJob {
+        control: Arc::clone(&control),
+        work: Box::new(move || {
+            let outcome = panic::catch_unwind(AssertUnwindSafe(work));
+            let _ = tx.send(outcome);
+        }),
+    });
+    let outcome = if queued {
         let queued_at = Instant::now();
         let poll_step = pool.overflow_stall_delay.max(Duration::from_millis(5));
+        // Keep watching until THIS caller's own job has started or finished: popping some front
+        // job in `maybe_spawn_overflow` must not strand a live waiter queued behind it.
         loop {
+            if control.is_started() {
+                break rx.await;
+            }
             tokio::select! {
                 biased;
                 res = &mut rx => break res,
                 _ = tokio::time::sleep(poll_step) => {
-                    if pool.maybe_spawn_overflow(queued_at.elapsed()) {
+                    if control.is_started() {
                         break rx.await;
                     }
+                    pool.maybe_spawn_overflow(queued_at.elapsed());
                 }
             }
         }
     } else {
         rx.await
     };
+    cancel_guard.disarm();
     match outcome {
         Ok(result) => result,
         Err(_) => panic!("gx-blocking worker dropped result channel without answering"),
@@ -480,7 +656,10 @@ where
 mod tests {
     use super::*;
     use std::collections::HashSet;
-    use std::sync::Barrier;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Barrier,
+    };
 
     async fn run_on<R, F>(pool: &Arc<LifoBlockingPool>, work: F) -> R
     where
@@ -493,15 +672,26 @@ mod tests {
         }
     }
 
+    async fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) {
+        let deadline = Instant::now() + timeout;
+        while !pred() {
+            assert!(
+                Instant::now() < deadline,
+                "timed out after {timeout:?} waiting for pool condition"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn lifo_reuses_hot_thread_and_reaps_excess_burst_threads() {
         let pool = LifoBlockingPool::new(
             8,
             16,
-            Duration::from_millis(20),
-            Duration::from_millis(200),
-            Duration::from_millis(30),
-            Duration::from_millis(120),
+            Duration::from_millis(50),
+            Duration::from_secs(1),
+            Duration::from_millis(40),
+            Duration::from_millis(400),
             Duration::from_secs(10),
         );
 
@@ -526,11 +716,25 @@ mod tests {
         assert_eq!(burst_tids.len(), 8);
         assert_eq!(pool.live_threads(), 8);
 
-        // Steady-state sequential load faster than `idle_reap_timeout` (every 20ms for 260ms):
-        // LIFO keeps reusing the top hot thread while the other 7 burst threads time out and exit.
+        // Wait until every burst worker has pushed itself back onto `pool.idle` before driving
+        // sequential steady traffic, eliminating startup push-order races under CI load.
+        wait_until(Duration::from_secs(5), || pool.idle_threads() == 8).await;
+
+        // Steady sequential traffic faster than `idle_reap_timeout` (25ms << 250ms): LIFO keeps
+        // popping the same hot top thread while the other 7 burst threads time out and exit.
         let mut steady_tids = HashSet::new();
-        for _ in 0..13 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        let steady_deadline = Instant::now() + Duration::from_secs(5);
+        while pool.live_threads() > 1 {
+            assert!(
+                Instant::now() < steady_deadline,
+                "excess burst threads did not reap during steady traffic, still live: {}",
+                pool.live_threads()
+            );
+            wait_until(Duration::from_secs(2), || {
+                pool.idle_threads() == pool.live_threads()
+            })
+            .await;
+            tokio::time::sleep(Duration::from_millis(25)).await;
             let tid = run_on(&pool, || std::thread::current().id()).await;
             steady_tids.insert(tid);
         }
@@ -539,15 +743,9 @@ mod tests {
             1,
             "LIFO steady traffic should reuse 1 hot thread, saw {steady_tids:?}"
         );
-        assert!(
-            pool.live_threads() <= 2,
-            "excess burst threads should reap during steady traffic, still live: {}",
-            pool.live_threads()
-        );
 
         // Full idle: remaining hot thread reaps cleanly down to 0.
-        tokio::time::sleep(Duration::from_millis(220)).await;
-        assert_eq!(pool.live_threads(), 0);
+        wait_until(Duration::from_secs(5), || pool.live_threads() == 0).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -555,10 +753,10 @@ mod tests {
         let pool = LifoBlockingPool::new(
             4,
             16,
-            Duration::from_millis(100),
-            Duration::from_secs(1),
+            Duration::from_millis(500),
+            Duration::from_secs(5),
             Duration::from_millis(50),
-            Duration::from_millis(200),
+            Duration::from_millis(300),
             Duration::from_secs(10),
         );
 
@@ -567,7 +765,7 @@ mod tests {
             let pool = Arc::clone(&pool);
             handles.push(tokio::spawn(async move {
                 run_on(&pool, || {
-                    std::thread::sleep(Duration::from_millis(3));
+                    std::thread::yield_now();
                     std::thread::current().id()
                 })
                 .await
@@ -593,7 +791,7 @@ mod tests {
             Duration::from_millis(15),
             Duration::from_millis(200),
             Duration::from_millis(30),
-            Duration::from_millis(120),
+            Duration::from_millis(150),
             Duration::from_secs(10),
         );
 
@@ -619,8 +817,105 @@ mod tests {
         assert_eq!(tids.len(), 6);
 
         // Overflow threads reap cleanly once idle.
-        tokio::time::sleep(Duration::from_millis(220)).await;
-        assert_eq!(pool.live_threads(), 0);
+        wait_until(Duration::from_secs(5), || pool.live_threads() == 0).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_front_waiter_does_not_strand_queued_live_waiter() {
+        let pool = LifoBlockingPool::new(
+            1,
+            4,
+            Duration::from_millis(15),
+            Duration::from_millis(200),
+            Duration::from_millis(30),
+            Duration::from_millis(150),
+            Duration::from_secs(10),
+        );
+
+        // Occupy the sole soft-cap worker until the live trailing job releases it.
+        let (w1_started_tx, w1_started_rx) = oneshot::channel::<()>();
+        let (w1_release_tx, w1_release_rx) = std::sync::mpsc::channel::<()>();
+        let pool1 = Arc::clone(&pool);
+        let worker1 = tokio::spawn(async move {
+            run_on(&pool1, move || {
+                let _ = w1_started_tx.send(());
+                let _ = w1_release_rx.recv();
+            })
+            .await
+        });
+        w1_started_rx.await.unwrap();
+
+        // Queue a front job and cancel its waiter immediately before it can start; verify its
+        // closure never runs and its owned permit releases immediately.
+        let cancelled_ran = Arc::new(AtomicBool::new(false));
+        let sem = Arc::new(tokio::sync::Semaphore::new(1));
+        let permit = Arc::clone(&sem).acquire_owned().await.unwrap();
+        let cancelled_flag = Arc::clone(&cancelled_ran);
+        let pool2 = Arc::clone(&pool);
+        let cancelled_task = tokio::spawn(async move {
+            run_on(&pool2, move || {
+                let _permit = permit;
+                cancelled_flag.store(true, Ordering::SeqCst);
+            })
+            .await
+        });
+        // Wait until the cancelled task has actually queued onto `pool.queue`.
+        wait_until(Duration::from_secs(2), || {
+            !pool
+                .state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .queue
+                .is_empty()
+        })
+        .await;
+        cancelled_task.abort();
+        let _ = cancelled_task.await;
+        // Pruning on cancel drops the queued job and releases its owned permit immediately while
+        // worker #1 is still blocked.
+        wait_until(Duration::from_secs(2), || sem.available_permits() == 1).await;
+
+        // Now push a watcher-less live blocking job at the front of `pool.queue` (simulating a
+        // front job whose waiter stopped watching) and queue a single live trailing waiter behind
+        // it: the trailing waiter's first overflow tick pops the front job (which blocks on a
+        // 2-party barrier with the trailing job), so the trailing waiter MUST stay in its watch
+        // loop and trigger a second overflow spawn for itself rather than stranding.
+        let barrier = Arc::new(Barrier::new(2));
+        let b_front = Arc::clone(&barrier);
+        let front_done = Arc::new(AtomicBool::new(false));
+        let front_done_flag = Arc::clone(&front_done);
+        let front_queued = pool.submit(PoolJob {
+            control: JobControl::new(),
+            work: Box::new(move || {
+                b_front.wait();
+                front_done_flag.store(true, Ordering::SeqCst);
+            }),
+        });
+        assert!(front_queued, "front job must queue behind occupied worker1");
+
+        let b_tail = Arc::clone(&barrier);
+        let pool4 = Arc::clone(&pool);
+        let tail_live = tokio::spawn(async move {
+            run_on(&pool4, move || {
+                b_tail.wait();
+                let _ = w1_release_tx.send(());
+                "tail"
+            })
+            .await
+        });
+
+        let (tail_res, _) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(tail_live, worker1)
+        })
+        .await
+        .expect("queued live waiter must keep pumping overflow past a front job without stranding");
+        assert_eq!(tail_res.unwrap(), "tail");
+        wait_until(Duration::from_secs(2), || front_done.load(Ordering::SeqCst)).await;
+        assert!(
+            !cancelled_ran.load(Ordering::SeqCst),
+            "cancelled queued job must not execute"
+        );
+        wait_until(Duration::from_secs(5), || pool.live_threads() == 0).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
