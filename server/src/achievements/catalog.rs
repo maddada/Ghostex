@@ -257,7 +257,7 @@ pub(super) const ACHIEVEMENTS: &[Achievement] = &[
         Group::GettingAround,
         "smooth-ride",
         "Smooth Ride",
-        "Swipe in the sidebar to go from one Space to the next.",
+        "Swipe sideways in the sidebar to go to the next Space. With a mouse, drag its empty part.",
         Count::Noted,
     )),
     seen_by_app(badge(
