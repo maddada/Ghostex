@@ -24,6 +24,7 @@
 - **Switching chats in Ghostex Flow stands still.** The text moved down a bit and up again on every click in the sidebar. Now it is in its place at once, and a chat you come back to is where you left it, also when you had scrolled up.
 - **Ghostex Flow has its own page in Settings.** Settings > Interface > Flow turns Flow on, as Settings > Extensions does, and has the keys that move around it, which were under Hotkeys. Under Power User Flags you can show the Back and Forward buttons in Flow. They go through every pane you were in, web pages and Files too, across projects.
 - **Home stays Home in Ghostex Flow.** With nothing of Home open, a click on Home took you back to your last project after a moment, with a new empty chat there. Now you stay on Home, and the new chat is one without a project.
+- **Another Space opens right after a new chat.** Within half a minute of starting a chat, the first click on another Space could jump back and leave the sidebar's list empty.
 - **Two quick middle clicks close one tab, not the pane.** In Ghostex Flow, two very fast middle clicks on the first of two tabs closed both of them and the pane.
 - **Back opens the right pane after a restart.** In Ghostex Flow, Back could go to a pane you had just opened instead of passing over one you closed before the restart.
 - **A chat you close right after sending is let go.** In Ghostex Flow, a chat closed while its message was still on its way stayed in memory until you quit Ghostex, though the agent had the message.

@@ -43,9 +43,9 @@ pub(crate) struct DraftArrivalsHost {
     project_created: DraftArrivals,
     /// Blank drafts opened by the user that are auto-removed on leave if still untouched.
     untouched_drafts: Vec<TrackedUntouchedDraft>,
-    /// The last session this client created that was revealed from outside the drawn list
-    /// (`created_outside_list`), so it is fetched back once and a later Space pick is left alone.
-    revealed_outside_list: Option<String>,
+    /// The last open session the list has drawn, or that was revealed from outside it
+    /// (`created_outside_list`), so a new one is fetched once and a later Space pick is left alone.
+    shown_open: Option<String>,
 }
 
 /// Whether `row` in the presentation store still looks like an untouched draft (no text, no pin,
@@ -525,22 +525,20 @@ impl GhostexGpuiApp {
     /// the sidebar and the old Space still selected: the arrival tracker above only sees drawn rows,
     /// so the reveal that would select the project's Space never ran. The 2026-11-05 decision on
     /// `space_for_new_session` (gx_store/unified_sidebar.rs, "a draft out of the scoped list is a
-    /// draft you can't see") already did this for the Unified sidebar. Revealed once, so picking
-    /// another Space afterwards is not undone.
+    /// draft you can't see") already did this for the Unified sidebar. Revealed once, and
+    /// not at all once the list has drawn it, so picking another Space afterwards is not undone.
     fn created_outside_list(&mut self, rows: &[DraftRow]) -> Option<String> {
         let focused = self.gx_store.core.focus().focused_session.clone()?;
         if !focused.machine.is_local() {
             return None;
         }
         let row_id = focused.to_sidebar_session_id();
-        if rows.iter().any(|row| row.sidebar_session_id == row_id)
-            || self
-                .gx_store
-                .draft_arrivals
-                .revealed_outside_list
-                .as_deref()
-                == Some(&row_id)
-        {
+        let shown = &mut self.gx_store.draft_arrivals.shown_open;
+        if shown.as_deref() == Some(&row_id) {
+            return None;
+        }
+        if rows.iter().any(|row| row.sidebar_session_id == row_id) {
+            *shown = Some(row_id);
             return None;
         }
         let key = crate::app::model::GpuiLocalWorkspaceSessionKey {
@@ -558,7 +556,7 @@ impl GhostexGpuiApp {
         {
             return None;
         }
-        self.gx_store.draft_arrivals.revealed_outside_list = Some(row_id.clone());
+        self.gx_store.draft_arrivals.shown_open = Some(row_id.clone());
         Some(row_id)
     }
 
