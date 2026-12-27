@@ -12,6 +12,9 @@
 //!    (session_chat_first_message.rs), or has its transcript file named and not on disk (agents
 //!    write none before the first prompt). A session whose transcript cannot be named counts only
 //!    through the first-message record.
+//! 3. An agent whose start failed before it ever named a conversation: the message the user sent
+//!    waits in Ghostex's queue, so "Use another agent" on the failed start's card takes it along
+//!    (Q3257 in packages/gx-chat-core/src/questions/other_agent.rs).
 //! Ghostex's own rows in the chat (notices, cards) are not a conversation: none of these reads
 //! them. A session in a box never counts; its agent runs in the box.
 //!
@@ -43,11 +46,23 @@ pub(crate) fn session_has_no_conversation(db: &Connection, session: &Value) -> b
     ) else {
         return false;
     };
+    // The recorded first message is the one still waiting for the agent.
+    if failed_before_any_conversation(session, &project_id, &session_id) {
+        return true;
+    }
     if agent_shows_a_prompt(session) {
         return false;
     }
     crate::session_chat_first_message::read(db, &project_id, &session_id).is_some()
         || runtime_text(session, "agentSessionPath").is_some()
+}
+
+fn failed_before_any_conversation(session: &Value, project_id: &str, session_id: &str) -> bool {
+    runtime_text(session, "agentSessionId").is_none()
+        && runtime_text(session, "agentSessionPath").is_none()
+        && (crate::acp::startup_error::get(project_id, session_id)
+            .is_some_and(|failed| crate::acp::startup_error::keeps_message(&failed))
+            || crate::session_chat_start_failure::start_failed(project_id, session_id))
 }
 
 fn runtime_text<'a>(session: &'a Value, key: &str) -> Option<&'a str> {
