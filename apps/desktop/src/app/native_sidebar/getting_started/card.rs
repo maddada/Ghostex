@@ -373,8 +373,9 @@ impl GhostexGpuiApp {
             h_flex()
                 .id("native-sidebar-last-row")
                 .flex_shrink_0()
-                .ml(px(insets.left))
-                .mr(px(insets.right))
+                // It has no frame, so it may reach a little further out than the card.
+                .ml(px((insets.left - 5.0 * scale).max(0.0)))
+                .mr(px((insets.right - 5.0 * scale).max(0.0)))
                 .my(px(3.0 * scale))
                 .occlude()
                 .child(self.getting_started_last_row(phone, feedback, appearance, cx))
