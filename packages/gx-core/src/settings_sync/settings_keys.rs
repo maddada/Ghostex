@@ -93,10 +93,12 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
 /// the phone follow the switch", superseding the 2026-11-20 "never synced to other computers".
 /// The phone reads and writes both as `always/setting/<key>` (apps/desktop/src/app/screenshot_mode.rs).
 /// Turn on Broadcast mode automatically (`broadcastAutoOn`, 2026-12-19) follows the switch it belongs to.
+/// Agents hide private things in pictures (`agentsHideInPictures`, 2026-12-27) stands on the same page and syncs with it.
 pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "screenshotMode",
     "screenshotModeAuto",
     "broadcastAutoOn",
+    "agentsHideInPictures",
     "memoryGuardEnabled",
     "memoryGuardNotify",
     "grokBotSends",
