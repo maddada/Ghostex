@@ -461,9 +461,10 @@ impl GhostexGpuiApp {
                 // whichever heading it is under.
                 let created = &mut self.gx_store.draft_arrivals.project_created;
                 created.observe(&rows, now_ms);
-                let reveal = created
-                    .take_focused(focused.as_deref(), now_ms)
-                    .or_else(|| self.created_outside_list(&rows));
+                let arrived = created.take_focused(focused.as_deref(), now_ms);
+                // Also asked for one that arrived, so it is known as shown.
+                let outside = self.created_outside_list(&rows);
+                let reveal = arrived.or(outside);
                 let mut intents = open_draft_headings(&arrivals, self.gx_store.sidebar_ui.state());
                 // The open arrival is put on screen the way a notification click puts its row
                 // there: its group, its collection and its Space too, not only the heading.
