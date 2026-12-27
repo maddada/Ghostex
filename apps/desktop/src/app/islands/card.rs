@@ -82,11 +82,18 @@ pub(super) fn stand_in(
 const LINE: f32 = 18.0;
 const BIG_TEXT: f32 = 13.0;
 const BIG_ICON: f32 = 26.0;
+/// The least room a title is worth showing in, and one in which its words can break into lines.
+const WORDS: (f32, f32) = (32.0, 80.0);
 
 impl IslandsStage {
     /// The whole of an island of the overview where there are no pictures: which chat, terminal or
     /// page it is, how that is doing, and what is behind it. Nothing in its bar says it again.
-    pub(super) fn whole_card(&self, tile: &Tile, height: f32, cx: &App) -> Option<Div> {
+    pub(super) fn whole_card(
+        &self,
+        tile: &Tile,
+        (width, height): (f32, f32),
+        cx: &App,
+    ) -> Option<Div> {
         let active = tile.content().id;
         let face = self.face(active)?;
         let sleeps = matches!(&face.body, Some(Body::Terminal(pane)) if pane.read(cx).sleeps());
@@ -121,7 +128,22 @@ impl IslandsStage {
         let room = height - 2.0 * PAD - below;
         let icon = room >= BIG_ICON + 8.0 + LINE;
         let lines = (room - if icon { BIG_ICON + 8.0 } else { 0.0 }) / LINE;
-        let lines = (lines as usize).clamp(1, 3);
+        let wide = width - 2.0 * PAD;
+        let lines = if wide < WORDS.1 { 1 } else { lines as usize }.clamp(1, 3);
+        let title = (wide >= WORDS.0).then(|| {
+            div()
+                .w_full()
+                .text_center()
+                .text_size(px(BIG_TEXT))
+                .line_height(px(LINE))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(titlebar_text_color())
+                .map(|title| match lines {
+                    1 => title.truncate(),
+                    lines => title.line_clamp(lines),
+                })
+                .child(face.title.clone())
+        });
         let speaker =
             sound(face).map(|sound| titlebar_svg_icon(sound.icon(), 14.0, titlebar_icon_color()));
         Some(
@@ -136,17 +158,7 @@ impl IslandsStage {
                 .gap(px(6.0))
                 .overflow_hidden()
                 .children(icon.then(|| tab_icon(face, BIG_ICON)))
-                .child(
-                    div()
-                        .max_w_full()
-                        .text_center()
-                        .text_size(px(BIG_TEXT))
-                        .line_height(px(LINE))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(titlebar_text_color())
-                        .line_clamp(lines)
-                        .child(face.title.clone()),
-                )
+                .children(title)
                 .children(doing.map(|doing| {
                     let doing = ghostex_i18n::tr(doing).to_string().into();
                     row().children(face.dot.map(dot)).child(says(doing))

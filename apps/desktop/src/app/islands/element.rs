@@ -426,7 +426,7 @@ impl IslandsStage {
                     // The bar goes as the card comes, which has all it says.
                     let out = smoothstep(0.0, 0.5, frame.overview);
                     let place = at(Rect::new(slid, -1.0, rect.w, rect.h));
-                    let card = self.whole_card(tile, rect.h, cx);
+                    let card = self.whole_card(tile, (rect.w, rect.h), cx);
                     let card = card.map(|card| place.opacity(out).child(card));
                     let bar = (out < 1.0).then(|| self.small_bar(bar, rect.w, tile, window));
                     body.children(bar.map(|bar| bar.opacity(1.0 - out)))
