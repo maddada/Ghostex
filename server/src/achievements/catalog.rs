@@ -143,7 +143,8 @@ pub(super) const FULL_SET_ID: &str = "admiral";
 /// three funny ones, and "please also add 1 about getting a "sub worker" ... coordiantor -> worker
 /// -> sub worker". Each one is a thing to have done once, so none pays for using more or for
 /// coming every day.
-/// SEE-ALSO: `ACHIEVEMENT_IDS` below, the drawings in apps/desktop/assets/achievements/,
+/// SEE-ALSO: the words in every language (packages/i18n/src/sent.rs, and the phone's
+/// src/i18n/core-strings.json), `ACHIEVEMENT_IDS` below, the drawings in apps/desktop/assets/achievements/,
 /// apps/desktop/src/app/native_sidebar/getting_started/steps.rs (the nine steps).
 pub(super) const ACHIEVEMENTS: &[Achievement] = &[
     step(

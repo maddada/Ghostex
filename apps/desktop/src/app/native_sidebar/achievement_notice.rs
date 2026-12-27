@@ -10,6 +10,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+use ghostex_i18n::{tr, tr_args, tr_sent};
 use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, img, px,
@@ -86,12 +87,16 @@ impl GhostexGpuiApp {
         let scale = appearance.scale;
         let insets = self.native_sidebar_side_insets(scale);
         let id = notice.id.clone();
+        let name = tr_sent(&notice.name);
         let hover = appearance.hover;
         Some(
             h_flex()
                 .id("native-sidebar-achievement")
                 .role(gpui::Role::Button)
-                .aria_label(format!("New badge: {}. Open Achievements", notice.name))
+                .aria_label(tr_args(
+                    "New badge: {name}. Open Achievements",
+                    &[("name", &name)],
+                ))
                 .flex_shrink_0()
                 .ml(px(insets.left))
                 .mr(px(insets.right))
@@ -129,7 +134,7 @@ impl GhostexGpuiApp {
                             div()
                                 .text_size(px(11.5 * scale))
                                 .text_color(appearance.muted)
-                                .child("New badge"),
+                                .child(tr("New badge")),
                         )
                         .child(
                             div()
@@ -137,7 +142,7 @@ impl GhostexGpuiApp {
                                 .text_size(px(13.0 * scale))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(appearance.foreground)
-                                .child(notice.name),
+                                .child(name),
                         ),
                 )
                 .into_any_element(),

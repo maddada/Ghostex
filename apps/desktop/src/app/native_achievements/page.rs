@@ -1,5 +1,6 @@
 //! The page: how many of the twenty are there, the badges by group, and the card of one badge.
 
+use ghostex_i18n::{Language, language, tr, tr_args, tr_sent};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
@@ -125,7 +126,7 @@ impl AchievementsPage {
                             .text_size(px(20.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
-                            .child("Achievements"),
+                            .child(tr("Achievements")),
                     )
                     .child(
                         div()
@@ -133,14 +134,16 @@ impl AchievementsPage {
                             .text_size(px(14.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(format!("{} of {}", board.earned, board.needed)),
+                            .child(count(board.earned, board.needed)),
                     ),
             )
             .child(
                 div()
                     .text_size(px(13.0))
                     .text_color(hsla(p.muted))
-                    .child("Kept on your computers. Nobody else sees them unless you share them."),
+                    .child(tr(
+                        "Kept on your computers. Nobody else sees them unless you share them.",
+                    )),
             )
             .child(
                 div()
@@ -199,7 +202,7 @@ impl AchievementsPage {
                         .mt(px(-4.0))
                         .text_size(px(12.0))
                         .text_color(hsla(p.muted))
-                        .child(format!("{} of {}", badge.progress, badge.needed)),
+                        .child(count(badge.progress, badge.needed)),
                 )
             })
             .into_any_element()
@@ -223,7 +226,7 @@ impl AchievementsPage {
                     .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(p.foreground))
-                    .child(name.to_string()),
+                    .child(tr_sent(name)),
             )
             .child(
                 // The tiles' own inset is outside the column, so the first badge stands under the
@@ -242,14 +245,14 @@ impl AchievementsPage {
     fn render_card(&self, p: &ModalPalette, badge: &Badge, cx: &mut Context<Self>) -> AnyElement {
         let (name, _) = said(badge);
         let how: SharedString = if badge.hidden() {
-            "You find this one by accident.".into()
+            tr("You find this one by accident.").to_string().into()
         } else {
-            badge.how.clone().into()
+            tr_sent(&badge.how).into()
         };
         let state = match &badge.earned_at {
-            Some(at) => format!("Earned on {}", day(at)),
-            None if badge.needed > 1 => format!("{} of {}", badge.progress, badge.needed),
-            None => "Not yet".to_string(),
+            Some(at) => tr_args("Earned on {day}", &[("day", &day(at))]),
+            None if badge.needed > 1 => count(badge.progress, badge.needed),
+            None => tr("Not yet").to_string(),
         };
         let pokes = if self.poked.0 == badge.id {
             self.poked.1
@@ -420,15 +423,22 @@ impl Goes {
 /// A badge's name and its state in words.
 fn said(badge: &Badge) -> (SharedString, &'static str) {
     if badge.hidden() {
-        ("Secret".into(), "not found yet")
+        (tr("Secret").to_string().into(), tr("not found yet"))
     } else if badge.earned() {
-        (badge.name.clone().into(), "earned")
+        (tr_sent(&badge.name).into(), tr("earned"))
     } else {
-        (badge.name.clone().into(), "not earned yet")
+        (tr_sent(&badge.name).into(), tr("not earned yet"))
     }
 }
 
-/// The day of `2026-12-27T…` as "27 December 2026".
+fn count(done: u64, of: u64) -> String {
+    tr_args(
+        "{earned} of {needed}",
+        &[("earned", &done.to_string()), ("needed", &of.to_string())],
+    )
+}
+
+/// The day of `2026-12-27T…` as "27 December 2026"; in another language as it came, 2026-12-27.
 pub(super) fn day(at: &str) -> String {
     const MONTHS: [&str; 12] = [
         "January",
@@ -444,7 +454,11 @@ pub(super) fn day(at: &str) -> String {
         "November",
         "December",
     ];
-    let mut parts = at.get(..10).unwrap_or(at).split('-');
+    let at = at.get(..10).unwrap_or(at);
+    if language() != Language::English {
+        return at.to_string();
+    }
+    let mut parts = at.split('-');
     let mut next = || parts.next().and_then(|part| part.parse::<usize>().ok());
     match (next(), next(), next()) {
         (Some(year), Some(month @ 1..=12), Some(day)) => {
@@ -480,9 +494,9 @@ impl Render for AchievementsPage {
                 .text_size(px(13.0))
                 .text_color(hsla(p.muted))
                 .child(if self.failed {
-                    "Ghostex could not read your badges. Open this page again."
+                    tr("Ghostex could not read your badges. Open this page again.")
                 } else {
-                    "Loading\u{2026}"
+                    tr("Loading\u{2026}")
                 })
                 .into_any_element(),
         };
@@ -534,6 +548,6 @@ fn render_extras_line(p: &ModalPalette) -> AnyElement {
         .text_size(px(13.0))
         .text_color(hsla(p.muted))
         .child(modal_icon("titlebar/lock.svg", 14.0, p.muted))
-        .child("A dozen extras show up here once you have all 20.")
+        .child(tr("A dozen extras show up here once you have all 20."))
         .into_any_element()
 }

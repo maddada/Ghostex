@@ -19,6 +19,7 @@ import { join, relative } from 'node:path';
 
 const root = new URL('../..', import.meta.url).pathname;
 const SOURCES = [
+  'apps/desktop/src/app/native_achievements',
   'apps/desktop/src/app/native_chat/unsend.rs',
   'apps/desktop/src/app/native_inbox/page_actions.rs',
   'apps/desktop/src/app/gx_air',

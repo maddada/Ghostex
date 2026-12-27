@@ -4,6 +4,9 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
+use ghostex_i18n::tr;
+#[cfg(not(ghostex_web))]
+use ghostex_i18n::tr_args;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, Image, ImageFormat, IntoElement, ParentElement as _,
@@ -88,13 +91,13 @@ impl AchievementsPage {
             app.update(cx, |app, cx| match written {
                 Ok(()) => app.dispatch_gpui_app_modal_toast(
                     "success",
-                    "Picture saved",
-                    &format!("Saved to {}", path.display()),
+                    tr("Picture saved"),
+                    &tr_args("Saved to {path}", &[("path", &path.display().to_string())]),
                     cx,
                 ),
                 Err(error) => app.dispatch_gpui_app_modal_toast(
                     "warning",
-                    "The picture could not be saved",
+                    tr("The picture could not be saved"),
                     &error.to_string(),
                     cx,
                 ),
@@ -137,7 +140,7 @@ impl AchievementsPage {
                 .text_size(px(13.5))
                 .line_height(px(20.0))
                 .text_color(hsla(p.foreground).opacity(0.85))
-                .child(text)
+                .child(tr(text))
         };
         h_flex()
             .w_full()
@@ -175,7 +178,7 @@ impl AchievementsPage {
                             .text_size(px(18.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
-                            .child("You have all 20 badges"),
+                            .child(tr("You have all 20 badges")),
                     )
                     .when(board.offer, |words| {
                         words
@@ -186,7 +189,7 @@ impl AchievementsPage {
                                 div()
                                     .text_size(px(12.5))
                                     .text_color(hsla(p.muted))
-                                    .child("Limited time."),
+                                    .child(tr("Limited time.")),
                             )
                     })
                     .when(!board.offer, |words| {
@@ -221,7 +224,7 @@ impl AchievementsPage {
                             div()
                                 .text_size(px(12.5))
                                 .text_color(hsla(p.muted))
-                                .child("Your picture is copied. Paste it into the post."),
+                                .child(tr("Your picture is copied. Paste it into the post.")),
                         )
                     }),
             )
