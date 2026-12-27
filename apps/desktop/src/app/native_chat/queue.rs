@@ -288,7 +288,7 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// How tall `render_queue` is.
+    /// How much room `render_queue` takes in the chat box, with the gap under it.
     pub(super) fn queue_height(&self) -> f32 {
         let prompts = self.snapshot["queue"]["prompts"].as_array();
         let rows = prompts.map_or(0, Vec::len) as f32;
@@ -298,7 +298,7 @@ impl NativeChatView {
         // A row has a border over and under its line.
         let all = rows * (ROW_LINE + ROW_GAP) - ROW_GAP + QUEUE_FOOT;
         let s = ChatAppearance::current(&self.snapshot).scale;
-        (all * s + 2.0 * rows).min(QUEUE_MOST * s)
+        (all * s + 2.0 * rows).min(QUEUE_MOST * s) + super::composer_rows::ROW_GAP * s
     }
 
     pub(super) fn render_queue(
