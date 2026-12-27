@@ -210,7 +210,9 @@ fn app_patch_queue(state: &AppState) -> &tokio::sync::mpsc::UnboundedSender<Patc
                             10_000,
                         )
                         .await
-                        .is_ok();
+                        .is_ok_and(|result| {
+                            result.get("ok").and_then(Value::as_bool) != Some(false)
+                        });
                     // The open app took it: the hold ends once the file gxserver reads says it (on
                     // Windows with WSL the app's copy arrives a moment later), or, when it never
                     // does, after a few seconds, as the app's own file counts (held_settings.rs).

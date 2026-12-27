@@ -43,6 +43,7 @@ pub(crate) fn start_connectors(state: Arc<AppState>) {
     super::resume_waiting_reloads(&state);
     tokio::spawn(async move {
         let _ = shutdown.recv().await;
+        super::executor::stop_retries();
         let _ = tokio::task::spawn_blocking(super::executor::stop_relay).await;
     });
 }
