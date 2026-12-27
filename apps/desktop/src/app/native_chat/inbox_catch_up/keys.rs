@@ -86,6 +86,13 @@ impl NativeChatView {
         }
     }
 
+    /// The keyboard comes back to Catch up at the next draw, as with a new card.
+    #[cfg(not(ghostex_web))]
+    pub(in crate::app::native_chat) fn ask_catch_up_keys_back(&mut self, cx: &mut Context<Self>) {
+        self.board.catch_up_keys.card = None;
+        cx.notify();
+    }
+
     pub(in crate::app::native_chat) fn take_catch_up_keys(
         &mut self,
         window: &mut Window,

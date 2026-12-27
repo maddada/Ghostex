@@ -34,6 +34,7 @@ pub const KNOWN_AGENT_IDS: &[&str] = &[
     "amp",
     "antigravity",
     "claude",
+    "claude-cloud",
     "codebuddy",
     "codex",
     "command-code",
@@ -359,10 +360,8 @@ pub const EVENT_BOOSTS_USED: &str = "boosts.used";
 /// User-created Boosts are never tracked at all.
 pub const BOOST_CATEGORIES: &[&str] = &["actions", "show", "work"];
 pub const EVENT_SETTINGS_SNAPSHOT: &str = "settings.snapshot";
-pub const EVENT_SIDEBAR_LAYOUT_CHANGED: &str = "sidebar_layout.changed";
 pub const EVENT_ONBOARDING_STEP: &str = "onboarding.step";
 pub const EVENT_RELIABILITY_ERROR: &str = "reliability.error";
-pub const EVENT_SESSION_MODE_STATE: &str = "session_mode.state";
 pub const EVENT_SESSION_MODE_SWITCHED: &str = "session_mode.switched";
 pub const EVENT_SESSION_MODE_DAILY_ROLLUP: &str = "session_mode.daily_rollup";
 pub const EVENT_FEATURE_USED: &str = "feature.used";
@@ -441,14 +440,16 @@ pub const ONBOARDING_SCREENS: &[&str] = &[
     "welcome",
 ];
 
+/// Which client emitted an `onboarding.step` milestone. Mobile pairing steps carry `mobile`
+/// and stay separate from the computer's first-run setup funnel and hold.
+pub const ONBOARDING_CLIENTS: &[&str] = &["desktop", "mobile"];
+
 /// Closed set of anonymous reliability failure categories. Never carries raw
 /// paths, prompts, error messages, or stack traces.
 pub const RELIABILITY_ERROR_CATEGORIES: &[&str] = &[
     "cli_not_found",
     "daemon_bootstrap_failed",
-    "loopback_telemetry_failed",
     "mobile_connect_failed",
-    "native_chat_init_failed",
     "prompt_delivery_failed",
     "provider_auth_failed",
     "session_launch_failed",
@@ -486,14 +487,14 @@ pub const MOBILE_CONNECT_FAILURE_REASONS: &[&str] = &[
 /*
 CDXC:Telemetry 2026-11-24:
 Native mode adoption tracking (no PII: closed enums and counts only).
-- `session_mode.state`: per-install setting for each Native-capable agent (`antigravity_mode`,
-  `claude_mode`, `codex_mode` in `SESSION_MODES`) plus `preferred_view`, emitted on app start and
-  whenever those settings change (also written to `$set` person properties).
 - `session_mode.switched`: Terminal <-> Native switches with `agent`, `direction`, `source`
   (`pill`, `more_menu`, `bulk_modal`, `settings`, `unknown`) and `client`, plus an optional
   `chat_state` (`starting`, `start_failed`, `ready`, `working`) on a live Native -> Terminal switch.
 - `session_mode.daily_rollup`: daily counts of live sessions by agent family x mode plus switch
   counts by direction x entry point since the last rollup.
+  Per-install mode settings (`antigravity_mode`, `claude_mode`, `codex_mode`) and their `$set`
+  person properties ride the daily `settings.snapshot` (`interface` rides `heartbeat`); the
+  redundant `session_mode.state` event was retired in Lane 1 of the Dec 2026 analytics overhaul.
 */
 pub const NATIVE_AGENT_FAMILIES: &[&str] = &[
     "antigravity",
@@ -508,40 +509,15 @@ pub const NATIVE_AGENT_FAMILIES: &[&str] = &[
     "pi",
 ];
 pub const SESSION_MODES: &[&str] = &["native", "terminal"];
-pub const SESSION_MODE_STATE_TRIGGERS: &[&str] = &["app_start", "changed"];
 pub const SESSION_MODE_SWITCH_DIRECTIONS: &[&str] = &["native_to_terminal", "terminal_to_native"];
 pub const SESSION_MODE_SWITCH_SOURCES: &[&str] =
     &["bulk_modal", "more_menu", "pill", "settings", "unknown"];
-pub const SESSION_MODE_CLIENTS: &[&str] = &["desktop", "mobile", "server"];
+pub const SESSION_MODE_CLIENTS: &[&str] = &["desktop", "mobile", "server", "unknown"];
 /// What the Native chat was doing when it was switched to Terminal (`session_mode.switched`
 /// `chat_state`, optional): still `starting`, showing its failed-start card (`start_failed`),
 /// `working` on a turn, or `ready` (idle or waiting on the user). Left out when not known or
 /// when the switch has no single chat (a Settings mode toggle, Terminal -> Native).
 pub const SESSION_MODE_CHAT_STATES: &[&str] = &["ready", "start_failed", "starting", "working"];
-
-/*
-CDXC:Telemetry 2026-11-20:
-User (rail build brief): "PostHog: which layout each install uses, switches,
-and the intro's outcome"; then, for the Meet the rail pop-up: "record the
-starting layout, every Switch, and the layout kept on Done". The layout itself
-rides the daily `settings.snapshot` (`sidebar_layout`, also on the person);
-`sidebar_layout.changed` says which layout a switch went to and whether it came
-from Settings or the pop-up's Switch; `rail_intro.shown` carries the layout the
-pop-up opened on and `rail_intro.answered` the one kept on Done. Nothing else
-about the rail (its pins, clicks or order) is sent.
-
-CDXC:Telemetry 2026-11-28: the Meet the rail pop-up was removed (user: "take it
-out no need anymore"), so `rail_intro.shown` and `rail_intro.answered` are gone
-and an older build that still sends them is refused as an unknown client event.
-`sidebar_layout.changed` keeps accepting source `intro`, which such builds send.
-
-CDXC:Telemetry 2026-12-07: the Classic layout is gone (CDXC:Sidebar 2026-12-07
-in gx-core sidebar_rail.rs), so the snapshot no longer carries `sidebar_layout`
-and no current build sends `sidebar_layout.changed`; the event is still accepted
-from older builds.
-*/
-pub const SIDEBAR_LAYOUTS: &[&str] = &["rail", "classic"];
-pub const SIDEBAR_LAYOUT_SOURCES: &[&str] = &["settings", "intro"];
 
 /// PostHog's person-properties key. Overwrite semantics (`$set`), not
 /// `$set_once`: the person record should always show the install's CURRENT
@@ -560,7 +536,6 @@ pub const CLIENT_PING_EVENTS: &[&str] = &[
     EVENT_APP_LAUNCHED,
     EVENT_SURFACE_OPENED,
     EVENT_CLIENT_CONNECTED,
-    EVENT_SIDEBAR_LAYOUT_CHANGED,
     EVENT_ONBOARDING_STEP,
     EVENT_RELIABILITY_ERROR,
     EVENT_SESSION_MODE_SWITCHED,
@@ -651,10 +626,8 @@ pub fn is_known_event(event: &str) -> bool {
             | EVENT_BOOST_USED
             | EVENT_BOOSTS_USED
             | EVENT_SETTINGS_SNAPSHOT
-            | EVENT_SIDEBAR_LAYOUT_CHANGED
             | EVENT_ONBOARDING_STEP
             | EVENT_RELIABILITY_ERROR
-            | EVENT_SESSION_MODE_STATE
             | EVENT_SESSION_MODE_SWITCHED
             | EVENT_SESSION_MODE_DAILY_ROLLUP
             | EVENT_FEATURE_USED
@@ -846,32 +819,17 @@ fn event_property_spec(event: &str, key: &str) -> Option<PropertySpec> {
         (EVENT_BOOSTS_USED, "agent") => Some(PropertySpec::Enum(KNOWN_AGENT_IDS)),
         (EVENT_BOOSTS_USED, "source") => Some(PropertySpec::Enum(PROMPT_SOURCES)),
         (EVENT_BOOSTS_USED, "boosts") => Some(PropertySpec::BoostList),
-        (EVENT_SIDEBAR_LAYOUT_CHANGED, "layout") => Some(PropertySpec::Enum(SIDEBAR_LAYOUTS)),
-        (EVENT_SIDEBAR_LAYOUT_CHANGED, "source") => {
-            Some(PropertySpec::Enum(SIDEBAR_LAYOUT_SOURCES))
-        }
         (EVENT_ONBOARDING_STEP, "step") => Some(PropertySpec::Enum(ONBOARDING_STEPS)),
+        (EVENT_ONBOARDING_STEP, "client") => Some(PropertySpec::Enum(ONBOARDING_CLIENTS)),
         (EVENT_ONBOARDING_STEP, "screen") => Some(PropertySpec::Enum(ONBOARDING_SCREENS)),
-        (EVENT_ONBOARDING_STEP, "platform") => Some(PropertySpec::Enum(PLATFORMS)),
         (EVENT_RELIABILITY_ERROR, "category") => {
             Some(PropertySpec::Enum(RELIABILITY_ERROR_CATEGORIES))
         }
         (EVENT_RELIABILITY_ERROR, "agent_id") => Some(PropertySpec::Enum(KNOWN_AGENT_IDS)),
-        (EVENT_RELIABILITY_ERROR, "platform") => Some(PropertySpec::Enum(PLATFORMS)),
         (EVENT_RELIABILITY_ERROR, "reason") => {
             Some(PropertySpec::Enum(MOBILE_CONNECT_FAILURE_REASONS))
         }
         (EVENT_RELIABILITY_ERROR, "stage") => Some(PropertySpec::Enum(RELIABILITY_ERROR_STAGES)),
-        (EVENT_SESSION_MODE_STATE, "trigger") => {
-            Some(PropertySpec::Enum(SESSION_MODE_STATE_TRIGGERS))
-        }
-        (EVENT_SESSION_MODE_STATE, "client") => Some(PropertySpec::Enum(SESSION_MODE_CLIENTS)),
-        (EVENT_SESSION_MODE_STATE, "preferred_view") => Some(PropertySpec::Enum(INTERFACE_KINDS)),
-        (EVENT_SESSION_MODE_STATE, "antigravity_mode")
-        | (EVENT_SESSION_MODE_STATE, "claude_mode")
-        | (EVENT_SESSION_MODE_STATE, "codex_mode") => Some(PropertySpec::Enum(SESSION_MODES)),
-        (EVENT_SESSION_MODE_STATE, "native_agent_count") => Some(PropertySpec::Number),
-        (EVENT_SESSION_MODE_STATE, PERSON_SET_KEY) => Some(PropertySpec::PersonSet),
         (EVENT_SESSION_MODE_SWITCHED, "agent") => Some(PropertySpec::Enum(NATIVE_AGENT_FAMILIES)),
         (EVENT_SESSION_MODE_SWITCHED, "direction") => {
             Some(PropertySpec::Enum(SESSION_MODE_SWITCH_DIRECTIONS))
