@@ -44,7 +44,7 @@ const STORE_FILE: &str = "cloud-box-logins.json";
 /// How long `claude setup-token` may wait for the browser approval.
 const SETUP_TOKEN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// `sk-ant-oat01-…`, and `oat02-` since Claude Code 2.1.332.
-const CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat";
+pub(super) const CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat";
 /// `claude setup-token` makes a token that works for one year.
 const CLAUDE_TOKEN_DAYS: i64 = 365;
 /// How much of `claude setup-token`'s raw output is kept to find the page's link in.
@@ -68,6 +68,9 @@ pub(super) struct StoredLogin {
     /// Claude only: the sealed box token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) sealed_token: Option<String>,
+    /// As [`Token::made_on`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    made_on: Option<String>,
 }
 
 /// CDXC:CloudBoxes 2026-12-27 WHY:
@@ -89,13 +92,17 @@ pub(super) struct Store {
 /// A Claude account's token.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Token {
+    /// When Ghostex got it, which also tells it apart from the account's token before it.
     pub(super) made_at: String,
+    /// Only for a token the user pasted (pasted_token.rs): the day it was made as they gave it, or
+    /// "" when they didn't know. It then has no end day; never invent one.
+    pub(super) made_on: Option<String>,
     pub(super) sealed: String,
 }
 
 impl Token {
     pub(super) fn ends_at(&self) -> Option<DateTime<Utc>> {
-        Some(made(&self.made_at)? + chrono::Duration::days(CLAUDE_TOKEN_DAYS))
+        made(self.made_on.as_deref().unwrap_or(&self.made_at)).map(ends_after)
     }
 
     pub(super) fn ended(&self) -> bool {
@@ -103,23 +110,34 @@ impl Token {
     }
 }
 
+/// The day a token made at `made` ends.
+pub(super) fn ends_after(made: DateTime<Utc>) -> DateTime<Utc> {
+    made + chrono::Duration::days(CLAUDE_TOKEN_DAYS)
+}
+
 fn made(at: &str) -> Option<DateTime<Utc>> {
     Some(DateTime::parse_from_rfc3339(at).ok()?.with_timezone(&Utc))
+}
+
+impl StoredLogin {
+    fn token(&self) -> Option<Token> {
+        Some(Token {
+            made_at: self.allowed_at.clone(),
+            made_on: self.made_on.clone(),
+            sealed: self.sealed_token.clone()?,
+        })
+    }
 }
 
 impl Store {
     /// The account's one token. An older Ghostex can have made a newer one for boxes only, so the
     /// newest counts.
     pub(super) fn token(&self, account_id: &str) -> Option<Token> {
-        let boxes = self.logins.get(account_id).and_then(|login| {
-            Some(Token {
-                made_at: login.allowed_at.clone(),
-                sealed: login.sealed_token.clone()?,
-            })
-        });
+        let boxes = self.logins.get(account_id).and_then(StoredLogin::token);
         let computers = self.long_tokens.get(account_id).and_then(|long| {
             Some(Token {
                 made_at: long.made_at.clone(),
+                made_on: long.made_on.clone(),
                 sealed: long.sealed_token.clone()?,
             })
         });
@@ -140,12 +158,14 @@ impl Store {
                     agent: "claude".to_string(),
                     allowed_at: token.made_at.clone(),
                     sealed_token: Some(token.sealed.clone()),
+                    made_on: token.made_on.clone(),
                 },
             );
         }
         if uses.computers || self.long_tokens.contains_key(account_id) {
             let long = self.long_tokens.entry(account_id.to_string()).or_default();
             long.made_at = token.made_at.clone();
+            long.made_on = token.made_on.clone();
             long.sealed_token = Some(token.sealed.clone());
         }
     }
@@ -168,7 +188,7 @@ impl Uses {
         computers: true,
     };
 
-    fn with(self, other: Self) -> Self {
+    pub(super) fn with(self, other: Self) -> Self {
         Self {
             boxes: self.boxes || other.boxes,
             computers: self.computers || other.computers,
@@ -277,6 +297,16 @@ fn cancel_run(account_id: &str) -> bool {
     };
     map.remove(account_id);
     waiting
+}
+
+/// Stops the account's run and answers who asked for it: a pasted token took its place.
+pub(super) fn drop_run(account_id: &str) -> Option<Uses> {
+    let asked = match run_for(account_id, Uses::default()) {
+        Some(Run::Waiting { uses, .. }) => Some(uses),
+        _ => None,
+    };
+    cancel_run(account_id);
+    asked
 }
 
 /// The end of the run that `cancel` belongs to: a failure is kept for the row, unless the run was
@@ -472,6 +502,7 @@ pub(super) fn set(
                         agent: "codex".to_string(),
                         allowed_at: crate::domain::params::now_iso(),
                         sealed_token: None,
+                        made_on: None,
                     },
                 );
             })
@@ -543,6 +574,7 @@ pub(super) fn make_token(
             }
             let token = Token {
                 made_at: crate::domain::params::now_iso(),
+                made_on: None,
                 sealed: crate::vault::seal(&state.paths, &token)?,
             };
             // The other page may have joined, or left, while the approval waited.
@@ -800,13 +832,12 @@ pub(crate) fn injected_claude_accounts(state: &AppState) -> Vec<BoxInjectedAccou
         .collect()
 }
 
-fn token_end(login: &StoredLogin) -> Option<chrono::DateTime<chrono::Utc>> {
-    login.sealed_token.as_ref()?;
-    Some(made(&login.allowed_at)? + chrono::Duration::days(CLAUDE_TOKEN_DAYS))
+fn token_end(login: &StoredLogin) -> Option<DateTime<Utc>> {
+    login.token()?.ends_at()
 }
 
 fn token_ended(login: &StoredLogin) -> bool {
-    token_end(login).is_some_and(|at| at <= chrono::Utc::now())
+    login.token().is_some_and(|token| token.ended())
 }
 
 /// The Codex accounts allowed on boxes (their ids), for the boot path. Blocking.

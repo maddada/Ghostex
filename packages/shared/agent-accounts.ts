@@ -215,7 +215,10 @@ export interface AccountLongToken {
   state: 'none' | 'waiting' | 'ready' | 'ended' | 'error';
   authUrl?: string;
   detail?: string;
+  /** Missing for a pasted token whose day the user didn't know, and so is `endsAt`. */
   madeAt?: string;
+  /** When the user pasted it; missing for a token Ghostex made. */
+  addedAt?: string;
   endsAt?: string;
   endsSoon: boolean;
   /** Cloud boxes use the same token. */
@@ -243,6 +246,8 @@ export interface AccountLongTokenComputer {
 export type AccountLongTokensRequest =
   | { operation: 'longTokens' }
   | { operation: 'longTokenMake' | 'longTokenCancel' | 'longTokenEnd'; id: string }
+  /** A token the user already has. `madeOn` is "2026-05-03"; `boxes` adds it for cloud boxes instead of computers. */
+  | { operation: 'longTokenPaste'; id: string; token: string; madeOn?: string; boxes?: boolean }
   | { operation: 'longTokenComputer'; id: string; serverId: string; allowed: boolean }
   | { operation: 'longTokenNightCover'; id: string; allowed: boolean };
 /** What each of them answers. */

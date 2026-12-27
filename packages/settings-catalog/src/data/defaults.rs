@@ -454,6 +454,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("screenshotMode", J::Bool(false)),
     ("screenshotModeAuto", J::Str("")),
     ("broadcastAutoOn", J::Bool(true)),
+    // CDXC:ScreenshotMode 2026-12-27 DECISION in server/src/agents/picture_rule.rs: off by default.
+    ("agentsHideInPictures", J::Bool(false)),
     // CDXC:AgentDataAccess 2026-11-29 DECISION in server/src/agent_data_access.rs: the sign-ins
     // choice (`{}` until someone picks Allow or Don't allow, then `{choice, computer, at}`) and the
     // Read chats from outside Ghostex switch, on by default; both sync to every computer.

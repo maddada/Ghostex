@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::flow_lanes::{FlowLane, flow_lane_projects, flow_worktree_parent};
-use ghostex_gx_core::{ProjectKey, SessionKey, is_pending_session_id};
+use ghostex_gx_core::{LOCAL_MACHINE_ID, MachineId, ProjectKey, SessionKey, is_pending_session_id};
 use serde_json::json;
 
 use super::draft_arrivals::presentation_draft_is_untouched;
@@ -100,12 +100,47 @@ impl GhostexGpuiApp {
                     .is_some_and(|row| presentation_draft_is_untouched(row.as_ref()))
                 && self.gx_store_draft_chat_view_untouched(session, cx)
         });
-        if let Some(empty) = empty.map(SessionKey::to_sidebar_session_id) {
-            self.open_flow_chat(&empty, cx);
+        if let Some(empty) = empty.cloned() {
+            self.gx_store_hand_over_coordinator_mode(&empty, cx);
+            self.open_flow_chat(&empty.to_sidebar_session_id(), cx);
             return;
         }
         self.gx_store.flow_lanes.asked = Some(Instant::now());
         self.start_new_agent_session_in_group(project.to_sidebar_group_id(), cx);
+    }
+
+    /// New coordinator asked for a chat and this empty one is it. One that is not drawn yet takes
+    /// the wish itself once it is (`ensure_island_chat`).
+    fn gx_store_hand_over_coordinator_mode(
+        &mut self,
+        session: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let machine_id = match &session.machine {
+            MachineId::Local => LOCAL_MACHINE_ID,
+            MachineId::Remote(id) => id.as_str(),
+        };
+        let its_view = self.island_chat_views().find(|view| {
+            let config = &view.read(cx).config;
+            config.machine_id == machine_id
+                && config.project_id == session.project_id
+                && config.session_id == session.session_id
+        });
+        let Some(view) = its_view.cloned() else {
+            return;
+        };
+        if self
+            .gx_store
+            .unified_sidebar
+            .carry_coordinator_draft
+            .replace(false)
+        {
+            view.update(cx, |view, cx| {
+                view.draft_coordinator_mode = true;
+                view.draft_setup_changed = true;
+                cx.notify();
+            });
+        }
     }
 
     fn gx_store_flow_project_to_start_in(&self) -> Option<ProjectKey> {

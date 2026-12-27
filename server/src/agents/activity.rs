@@ -827,11 +827,19 @@ fn coordinator_session_start_context_for_key(
                     crate::side_chats::parent_role(repository.connection(), &key.0, &parent),
                 )
             });
+        // Whether pictures go in as they are (agents/picture_rule.rs): a resume or fork still holds it.
+        let picture_line = (!matches!(source.as_str(), "resume" | "fork"))
+            .then(|| {
+                let paths = crate::paths::get_gxserver_paths(None);
+                super::picture_rule::picture_line_at_start(repository.connection(), &paths, &key)
+            })
+            .flatten();
         let combined = [
             side_chat_note.as_deref(),
             base_context.as_deref(),
             codex_workspace_note.as_deref(),
             repos_note.as_deref(),
+            picture_line,
         ]
         .into_iter()
         .flatten()
