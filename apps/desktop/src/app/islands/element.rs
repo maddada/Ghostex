@@ -20,7 +20,7 @@ use super::card::stand_in;
 use super::doorstep::{doorstep, undrawn_keyboard};
 use super::from_sidebar;
 use super::overview::floating;
-use super::picture::{Coming, Look};
+use super::picture::{Coming, Look, PICTURED};
 use super::pointer::{self, Held};
 use super::stage::IslandsStage;
 use crate::app::element::{
@@ -372,7 +372,8 @@ impl IslandsStage {
             .overflow_hidden()
             .child(at(place).child(view))
         });
-        let stand_in = self.face(id).filter(|_| scale != 1.0).and_then(|face| {
+        let small = self.face(id).filter(|_| PICTURED && scale != 1.0);
+        let stand_in = small.and_then(|face| {
             let drawn = self.pictures.borrow().has(id);
             let mut stands = stand_in(face, drawn, rect.w, window, cx)?;
             let place = Rect::new(slid, bar_height, rect.w, rect.h - bar_height);
@@ -419,8 +420,30 @@ impl IslandsStage {
                 if scale == 1.0 {
                     // Past the window's lights.
                     let past = step.map_or(0.0, |step| (step.width - slid - 1.0).max(0.0));
-                    let bar = bar.left(px(slid + past)).w(px(rect.w - past));
-                    body.child(self.bar(bar, rect.w - past, tile, window, cx))
+                    // Before the window's own buttons, for a pane that reaches under them.
+                    let caption = self.size.width.as_f32() - self.place.margin - self.place.caption;
+                    let under = self.place.caption > 0.0 && rect.y < HEADER_H;
+                    let under = if under { rect.right() - caption } else { 0.0 };
+                    let room = (rect.w - past - under.max(0.0)).max(0.0);
+                    // Its padding keeps a bar wider than a sliver of room, so there the room cuts it.
+                    let cut = under > 0.0;
+                    let (x, y) = if cut { (0.0, 0.0) } else { (slid + past, -1.0) };
+                    let bar = bar.left(px(x)).top(px(y)).w(px(room));
+                    let bar = self.bar(bar, room, tile, window, cx);
+                    let place = Rect::new(slid + past, -1.0, room, bar_height);
+                    body.child(match cut {
+                        true => at(place).overflow_hidden().child(bar).into_any_element(),
+                        false => bar.into_any_element(),
+                    })
+                } else if !PICTURED {
+                    // The bar goes as the card comes, which has all it says.
+                    let out = smoothstep(0.0, 0.5, frame.overview);
+                    let place = at(Rect::new(slid, -1.0, rect.w, rect.h));
+                    let card = self.whole_card(tile, (rect.w, rect.h), cx);
+                    let card = card.map(|card| place.opacity(out).child(card));
+                    let bar = (out < 1.0).then(|| self.small_bar(bar, rect.w, tile, window));
+                    body.children(bar.map(|bar| bar.opacity(1.0 - out)))
+                        .children(card)
                 } else {
                     let w = content.w * scale;
                     let place = Rect::new(slid + (rect.w - w) * 0.5, -1.0, w, shrunk);

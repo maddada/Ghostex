@@ -11148,6 +11148,18 @@
       "agentWritable": false
     },
     {
+      "key": "sidebarRailStartedNew",
+      "title": "sidebarRailStartedNew",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "nativeModeIntro",
       "title": "nativeModeIntro",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -11604,6 +11616,18 @@
       "agentWritable": false
     },
     {
+      "key": "agentsHideInPictures",
+      "title": "Agents hide private things in pictures",
+      "subtitle": "On, agents blur or cover names, emails and keys in the pictures they show you. Off, pictures stay as they are, which saves tokens. It syncs to your other computers and your phone.",
+      "tab": "broadcastMode",
+      "tabTitle": "Broadcast Mode",
+      "section": "broadcastMode",
+      "sectionTitle": "Broadcast Mode",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "hideAccountEmails",
       "title": "Hide emails",
       "subtitle": "Mask your account email addresses in Ghostex, also while Broadcast mode is off. Account names stay.",
@@ -12017,18 +12041,6 @@
       "sectionTitle": "Where threads run",
       "type": "ui",
       "agentWritable": false
-    },
-    {
-      "key": "coordinatorUseV2",
-      "title": "Use Coordinator v2",
-      "subtitle": "New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator shows Coordinator v2 is out! above its chat box.",
-      "tab": "coordinators",
-      "tabTitle": "Coordinators",
-      "section": "playbook",
-      "sectionTitle": "Playbook",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
     },
     {
       "key": "coordinatorContinueWorkersAfterRestart",

@@ -30,6 +30,14 @@ pub(super) struct Hold {
     _escape: Subscription,
 }
 
+/// How far the strip goes for the points two fingers scroll. X11 has a touchpad scroll three lines
+/// where a wheel turns one notch, which suits a long chat: the strip shot past every pane but the
+/// last.
+const FINGERS: f32 = if cfg!(target_os = "linux") {
+    1.0 / 3.0
+} else {
+    1.0
+};
 /// Points per notch of a mouse wheel.
 const NOTCH: f32 = 48.0;
 /// The pointer moving this long after the last of a pinch says its end got lost.
@@ -139,7 +147,7 @@ impl IslandsStage {
     ) -> bool {
         let mut phase = gesture_phase(event.touch_phase);
         let (dx, dy) = match event.delta {
-            ScrollDelta::Pixels(delta) => (delta.x.as_f32(), delta.y.as_f32()),
+            ScrollDelta::Pixels(delta) => (delta.x.as_f32() * FINGERS, delta.y.as_f32() * FINGERS),
             ScrollDelta::Lines(delta) => {
                 phase = Phase::Wheel;
                 (delta.x * NOTCH, delta.y * NOTCH)
@@ -190,10 +198,11 @@ impl IslandsStage {
         self.catch_up();
         self.asked = None;
         let delta = event.delta.pixel_delta(gpui::px(NOTCH));
+        let fingers = if event.delta.precise() { FINGERS } else { 1.0 };
         self.scene.scroll(Scroll {
             pos: on_stage(event.position, self.origin),
-            dx: delta.x.as_f32(),
-            dy: delta.y.as_f32(),
+            dx: delta.x.as_f32() * fingers,
+            dy: delta.y.as_f32() * fingers,
             phase,
             shift: event.modifiers.shift,
             always: true,

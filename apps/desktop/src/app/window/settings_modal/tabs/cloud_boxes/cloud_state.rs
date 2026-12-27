@@ -47,6 +47,8 @@ pub(super) struct CloudState {
     /// The Claude account whose Remove was pressed once: its row says the token still works at
     /// Claude and asks again.
     pub(super) removing_login: Option<String>,
+    /// The open form for a Claude token the user already has.
+    pub(super) token_paste: Option<super::super::accounts::token_paste::TokenPaste>,
     pub(super) sizes: Vec<CloudBoxSize>,
     pub(super) prices: Vec<CloudPrices>,
     pub(super) about: Vec<ServiceAbout>,

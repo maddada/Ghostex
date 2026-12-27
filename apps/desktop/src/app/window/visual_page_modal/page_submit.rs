@@ -112,6 +112,7 @@ impl GpuiVisualPageModalWindow {
                         Some("more") => this.toggle_more_menu(window, cx),
                         Some("pin") => this.toggle_keep_open(cx),
                         Some("hide") => (this.host)(super::VisualPageModalCommand::Hide, cx),
+                        Some("fit") => this.toggle_window_fit(window, cx),
                         Some("close") => (this.host)(super::VisualPageModalCommand::Close, cx),
                         _ => {}
                     },

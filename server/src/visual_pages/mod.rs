@@ -23,6 +23,7 @@ mod exported;
 mod file_page;
 mod fit;
 mod forward;
+mod gone;
 mod guards;
 mod guest;
 mod images;
@@ -98,6 +99,9 @@ pub(crate) use forward::{
     read_forwarded_thread_pages, stored_page, with_forward_slashes_if_windows_path, ForwardPage,
     READ_VISUAL_PAGE_ENDPOINT,
 };
+pub(crate) use gone::{
+    has_note as has_gone_note, lines as gone_lines, note_earlier as note_earlier_gone_pages,
+};
 pub(crate) use guards::{
     generic_title_refusal, internal_id_title_refusal, page_look_refusal, question_placement_refusal,
 };
@@ -131,6 +135,8 @@ pub(crate) use questions::{
     page_answered, page_overview, page_question_counts, page_questions, page_title,
     stored_page_tags, written_questions, PageQuestion,
 };
+#[cfg(test)]
+pub(crate) use retire::forget_retired;
 pub use retire::RETIRE_VISUAL_PAGES_ENDPOINT;
 pub(crate) use retire::{
     handle_retire_visual_pages_http, is_page_retired, page_id_of, read_retired_page_ids,

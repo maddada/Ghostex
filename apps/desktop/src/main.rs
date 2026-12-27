@@ -411,6 +411,8 @@ fn main() {
         shared_settings::ghostty_config_migration::migrate_terminal_config_from_ghostty_once();
         // Queue the one-time Native mode announcement modal for existing installs after updating.
         shared_settings::native_mode_intro::migrate_native_mode_intro_once();
+        // The steps below are for rails saved before them, not for one gxserver has just started new.
+        shared_settings::sidebar_rail_bell::skip_rail_steps_on_a_new_rail();
         // Who used Ghostex before is told about Flow once (shared_settings/flow_hello.rs).
         shared_settings::flow_hello::queue_for_existing_install_once();
         // With the rail on, the bell is in the sidebar's top bar; the bell 11.12.0 saved with the

@@ -236,6 +236,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         picks,
         fill,
         adrift,
+        overlap_hints,
         ..
     } = gate;
     // Read from the page's HTML (works for local and `--computer` remote pages alike).
@@ -368,6 +369,11 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         } else {
             format!(",\"outOfLine\":{}", json!(adrift))
         };
+        let overlap_hints = if overlap_hints.is_empty() {
+            String::new()
+        } else {
+            format!(",\"overlapHints\":{}", json!(overlap_hints))
+        };
         let fill = if fill.is_empty() {
             String::new()
         } else {
@@ -424,7 +430,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             .map(|numbers| format!(",\"numbers\":{numbers}"))
             .unwrap_or_default();
         println!(
-            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{numbers}{forwarded_json}{assigned_json}{retired_json}{retire_not_found_json}{retire_forbidden_json}{hint}{repairs}{skipped}{phone}{picks}{media}{videos}{fill}{adrift}}}",
+            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{numbers}{forwarded_json}{assigned_json}{retired_json}{retire_not_found_json}{retire_forbidden_json}{hint}{repairs}{skipped}{phone}{picks}{media}{videos}{fill}{adrift}{overlap_hints}}}",
             json_string(id),
             json_string(title),
             json_string(&url),
@@ -525,6 +531,12 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             eprintln!(
                 "\nOut of line (the page is published; fix it in your next version):\n  - {}",
                 adrift.join("\n  - ")
+            );
+        }
+        if !overlap_hints.is_empty() {
+            eprintln!(
+                "\nCovered text (hint — the page is published; check the screenshot if unintended):\n  - {}",
+                overlap_hints.join("\n  - ")
             );
         }
         if !fill.is_empty() {

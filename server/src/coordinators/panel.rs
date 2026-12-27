@@ -1597,7 +1597,6 @@ fn rebuild_coordinator_panels(
     let mut coming_pages = super::coming_pages::list_open_coming_pages(db);
     let rollout_store = super::v2_rollout::read_store(db);
     let chief = crate::chief::read_record(db).map(|record| record.key());
-    let v2_offered = super::v2_rollout::upgrade_to_v2_offered();
     let generated_at = now_iso();
     let now = chrono::Utc::now();
     let mut previous_rows = rows()
@@ -1778,7 +1777,6 @@ fn rebuild_coordinator_panels(
         let v2_upgrade = super::v2_rollout::v2_upgrade_panel_value_cached(
             &rollout_store,
             chief.as_ref(),
-            v2_offered,
             &key,
             coord_session.as_deref(),
             local_threads,

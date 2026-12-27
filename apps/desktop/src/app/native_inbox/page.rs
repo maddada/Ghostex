@@ -66,6 +66,8 @@ pub(crate) struct InFlow {
     pub(crate) height: f32,
     /// How far it starts past the window's lights.
     pub(crate) past_lights: f32,
+    /// How far the window's own buttons reach in from its end.
+    pub(crate) caption: f32,
 }
 
 /// A row's name in the page's own state.

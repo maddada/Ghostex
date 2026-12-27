@@ -67,8 +67,8 @@ pub(crate) fn start(state: Arc<AppState>) {
     send::start(state);
 }
 
-/// `longTokens`, `longTokenMake`, `longTokenCancel`, `longTokenComputer`, `longTokenNightCover` and
-/// `longTokenEnd`: each answers every account's token. Blocking.
+/// `longTokens`, `longTokenMake`, `longTokenPaste`, `longTokenCancel`, `longTokenComputer`,
+/// `longTokenNightCover` and `longTokenEnd`: each answers every account's token. Blocking.
 pub(super) fn dispatch(
     state: &AppState,
     params: &Map<String, Value>,
@@ -86,12 +86,28 @@ pub(super) fn dispatch(
         "longTokens" => {}
         "longTokenMake" => {
             let account = account()?;
-            if held::find(&account.id).is_some() {
-                return Err(DomainStateError::bad_request(
-                    "This account already runs on a token from another computer. Make the token on the computer where you signed in.",
-                ));
-            }
+            refuse_held(account)?;
             tokens::make(&Arc::new(state.clone()), &account.id)?;
+        }
+        "longTokenPaste" => {
+            let account = account()?;
+            refuse_held(account)?;
+            let made_on = params
+                .get("madeOn")
+                .and_then(Value::as_str)
+                .filter(|day| !day.trim().is_empty());
+            crate::cloud_boxes::pasted_token::save(
+                &Arc::new(state.clone()),
+                &account.id,
+                account.identity.split(':').next().unwrap_or_default(),
+                params
+                    .get("token")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                made_on,
+                params.get("boxes").and_then(Value::as_bool) == Some(true),
+            )
+            .map_err(DomainStateError::bad_request)?;
         }
         "longTokenCancel" => tokens::cancel(&account()?.id),
         "longTokenComputer" => {
@@ -163,6 +179,16 @@ pub(super) fn dispatch(
     serde_json::to_value(view(state, &accounts)).map_err(store::error)
 }
 
+/// The account's login here is itself a token another computer sent.
+fn refuse_held(account: &SavedAccount) -> Result<(), DomainStateError> {
+    if held::find(&account.id).is_none() {
+        return Ok(());
+    }
+    Err(DomainStateError::bad_request(
+        "This account already runs on a token from another computer. Change the token on the computer where you signed in.",
+    ))
+}
+
 fn claude_accounts(state: &AppState) -> Result<Vec<SavedAccount>, DomainStateError> {
     let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
     Ok(store::read(&db)?
@@ -212,9 +238,9 @@ fn row(
         (LongTokenState::Error, Some(failed))
     } else {
         match view.ends_at {
-            None => (LongTokenState::None, None),
+            None if !view.has_token => (LongTokenState::None, None),
             Some(at) if at <= now => (LongTokenState::Ended, None),
-            Some(_) => (LongTokenState::Ready, None),
+            _ => (LongTokenState::Ready, None),
         }
     };
     let mut computers: Vec<LongTokenComputer> = view
@@ -248,6 +274,7 @@ fn row(
         auth_url: view.auth_url,
         detail,
         made_at: view.made_at,
+        added_at: view.added_at,
         ends_soon: super::sign_in_ends::soon(ends_at.as_deref(), now),
         ends_at,
         boxes: view.boxes,
