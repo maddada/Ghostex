@@ -613,6 +613,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         J::Arr(&[
             J::Str("flow"),
             J::Str("search"),
+            J::Str("heyGhostex"),
             J::Str("allAutomations"),
             J::Str("hermes"),
             J::Str("autopilot"),

@@ -11105,6 +11105,7 @@
       "default": [
         "flow",
         "search",
+        "heyGhostex",
         "allAutomations",
         "hermes",
         "autopilot",

@@ -298,11 +298,7 @@ pub(crate) mod tests {
     fn a_kept_queue_is_the_queue_the_database_holds() {
         let folder = tempfile::tempdir().unwrap();
         let paths = a_database(&folder);
-        let (over, looks, kept_looks) = (
-            AtomicBool::new(false),
-            AtomicUsize::new(0),
-            AtomicUsize::new(0),
-        );
+        let (over, looks) = (AtomicBool::new(false), AtomicUsize::new(0));
         let look = |db: &Connection, chat: &str, begun: Option<Mark>| {
             let (read, held) = read_with(db, PROJECT, chat, begun, || {
                 read_from_database(db, PROJECT, chat).unwrap().0
@@ -339,29 +335,32 @@ pub(crate) mod tests {
                 });
             }
             for reader in 0..2_u64 {
-                let (paths, over, look, kept_looks) = (&paths, &over, &look, &kept_looks);
+                let (paths, over, look) = (&paths, &over, &look);
                 threads.spawn(move || {
                     let mut seed = 990 + reader;
                     while !over.load(Ordering::Relaxed) {
                         let mut db = open_gxserver_database(paths).unwrap();
                         look_alone(&mut db, look, &mut seed);
-                        let chat = format!("G{}", pick(&mut seed, CHATS));
-                        let begun = before_read_transaction(&db);
-                        let known = kept_queues()
-                            .get(&(db.path().unwrap().to_string(), PROJECT.to_string(), chat))
-                            .is_some_and(|kept| {
-                                TABLE.still_holds(ROW, kept.mark, kept_rows::view(&db), begun)
-                            });
-                        kept_looks.fetch_add(usize::from(known), Ordering::Relaxed);
                     }
                 });
             }
         });
-        let (looks, kept_looks) = (looks.into_inner(), kept_looks.into_inner());
-        assert!(
-            looks > 2_000 && kept_looks > 50,
-            "{looks} looks, {kept_looks} kept"
-        );
+        assert!(looks.load(Ordering::Relaxed) > 2_000);
+
+        // With nobody writing, the second look at a chat is answered from memory.
+        let db = open_gxserver_database(&paths).unwrap();
+        for chat in (0..CHATS).map(|chat| format!("G{chat}")) {
+            let begun = before_read_transaction(&db);
+            let reading = db.unchecked_transaction().unwrap();
+            look(&reading, &chat, begun);
+            drop(reading);
+            let begun = before_read_transaction(&db);
+            let key = (db.path().unwrap().to_string(), PROJECT.to_string(), chat);
+            let known = kept_queues()
+                .get(&key)
+                .is_some_and(|kept| TABLE.still_holds(ROW, kept.mark, kept_rows::view(&db), begun));
+            assert!(known, "nothing kept of {}", key.2);
+        }
     }
 
     /// Two looks inside one read transaction, with others writing in between.
