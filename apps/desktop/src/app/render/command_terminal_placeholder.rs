@@ -118,7 +118,9 @@ impl GhostexGpuiApp {
             .min_h_0()
             .w_full()
             .overflow_hidden()
-            .bg(command_terminal_placeholder_color())
+            .bg(command_terminal_placeholder_color(
+                gpui_engine_view.is_some(),
+            ))
             .when(body_has_session && terminal_glass_cutout_active(), |this| {
                 this.child(terminal_glass_pane_fill())
             })

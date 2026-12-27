@@ -54,6 +54,16 @@ pub(crate) fn mark(state: &ChatState, rows: &mut [Value]) {
 
 /// What a thread's card asks, in a few words.
 pub(crate) fn title_of(card: &Value) -> String {
+    // A limit in the words of its card, which say whose it is. Every thread at the same limit has the
+    // same ones, so the row says which thread too.
+    if text(card, "kind") == "account" {
+        let title = relayed_approvals::account_title(card);
+        let thread = text(card, "title").trim();
+        return match thread {
+            "" => title,
+            thread => format!("{title}: {thread}"),
+        };
+    }
     // Its computer names it, unless that is one from before 2026-12-26.
     let short = relayed_approvals::short_title(card);
     if !short.is_empty() {
@@ -63,7 +73,7 @@ pub(crate) fn title_of(card: &Value) -> String {
     match text(card, "kind") {
         "connector" if code_label == "Command" => asked(&title, "", &code),
         "connector" => connector(&title),
-        "trust" | "account" | "signIn" | "dialog" | "screen" => title,
+        "trust" | "signIn" | "dialog" | "screen" => title,
         _ => asked(&title, &relayed_approvals::approval_path(card), &code),
     }
 }

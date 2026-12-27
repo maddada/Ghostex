@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::*;
 
 /// The status as the cards word it, and its tone (the renderers' icon and colour).
@@ -334,7 +336,8 @@ pub(crate) fn waits_targets_line_in(item: &Value, all_items: &[&Value]) -> Strin
 /// Whether a thread attached to a work item genuinely requires manual user action in Needs you
 /// (approval, folder trust, sign-in, or an exhausted account pool with no auto-resume).
 /// Calm / auto-recovering usage limits, exited agents, and coordinator-handled questions stay out
-/// of Needs you (CDXC:Coordinators 2026-11-22 DECISION, Q4476-Q4478).
+/// of Needs you (CDXC:Coordinators 2026-11-22 DECISION, Q4476-Q4478), except while the thread's card
+/// here asks something ([`thread_waits`]).
 pub(crate) fn thread_wait_needs_user(thread: &Value) -> bool {
     if let Some(needs) = thread.get("waitNeedsUser").and_then(Value::as_bool) {
         return needs;
@@ -353,6 +356,11 @@ pub(crate) fn thread_wait_needs_user(thread: &Value) -> bool {
 /// The highest-priority attached thread on `item` that genuinely needs the user: approvals and
 /// secret cards first, then sign-in, then exhausted usage limits, then any other user-blocking wait.
 pub(crate) fn waiting_user_thread(item: &Value) -> Option<&Value> {
+    waiting_user_thread_but(item, |_| false)
+}
+
+/// [`waiting_user_thread`], leaving out the threads `away` takes.
+fn waiting_user_thread_but(item: &Value, away: impl Fn(&Value) -> bool) -> Option<&Value> {
     let priority = |thread: &Value| -> u8 {
         if matches!(text(thread, "waitKind"), "secret" | "approval")
             || thread["needsApproval"] == true
@@ -370,8 +378,126 @@ pub(crate) fn waiting_user_thread(item: &Value) -> Option<&Value> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|thread| thread_wait_needs_user(thread))
+        .filter(|thread| thread_wait_needs_user(thread) && !away(thread))
         .min_by_key(|thread| priority(thread))
+}
+
+/// A thread that waits on the user, as one row of Pings: its line of work, itself and its card's
+/// key here (empty when it has none that can be answered from here).
+pub(super) struct ThreadWait<'a> {
+    pub(super) item: Cow<'a, Value>,
+    pub(super) thread: Cow<'a, Value>,
+    pub(super) card: Value,
+}
+
+impl ThreadWait<'_> {
+    /// Since when it waits: since its line of work does, else since its card came.
+    pub(super) fn asked_at(&self, now_ms: i64) -> i64 {
+        let line = Some(&*self.item).filter(|item| text(item, "status") == "needs");
+        line.and_then(|item| at_ms(text(item, "at")))
+            .or_else(|| at_ms(text(&self.card, "askedAt")))
+            .unwrap_or(now_ms)
+    }
+
+    /// Its row's key.
+    pub(super) fn key(&self) -> String {
+        if text(&self.item, "kind") == "thread" {
+            return text(&self.item, "key").to_string();
+        }
+        format!(
+            "work-thread-wait:{}:{}:{}",
+            text(&self.item, "ref"),
+            text(&self.thread, "projectId"),
+            text(&self.thread, "sessionId")
+        )
+    }
+}
+
+/// Every thread wait that is a row of Pings, one each.
+///
+/// CDXC:Inbox 2026-12-27 DECISION:
+/// User, of a thread's usage limit card that filled the transcript: "why is this not showing in
+/// pings? weird". Every card of a thread that waits in this chat is one row in Pings, whatever the
+/// thread's line of work says. The rows went by the work items alone, which call a limit with a known
+/// reset calm (Q4476-Q4478) while its card still asked what to do; the card, the Needs you pill and
+/// the phone went by the cards. The calm rule stays for a limit whose card is gone, because Wait was
+/// picked or it was dismissed.
+pub(super) fn thread_waits<'a>(state: &ChatState, items: &[&'a Value]) -> Vec<ThreadWait<'a>> {
+    use crate::extras::relayed_approvals;
+    let cards = relayed_approvals::waiting_cards(state);
+    let is_of = |card: &Value, thread: &Value| {
+        text(card, "sessionId") == text(thread, "sessionId")
+            && text(card, "projectId") == text(thread, "projectId")
+    };
+    let away = |thread: &Value| {
+        relayed_approvals::thread_is_dismissed(
+            state,
+            text(thread, "projectId"),
+            text(thread, "sessionId"),
+        )
+    };
+    let mut waits: Vec<ThreadWait<'a>> = Vec::new();
+    for item in items.iter().filter(|item| text(item, "status") == "needs") {
+        let Some(thread) = waiting_user_thread_but(item, away) else {
+            continue;
+        };
+        // A local worker's secret request is a ping of its own here
+        // (extras/secret_requests.rs): no redundant "Open thread" row beside it.
+        if text(thread, "waitKind") == "secret"
+            && text(thread, "serverId").is_empty()
+            && crate::extras::secret_requests::come_here_from(
+                state,
+                text(thread, "projectId"),
+                text(thread, "sessionId"),
+            )
+        {
+            continue;
+        }
+        waits.push(ThreadWait {
+            item: Cow::Borrowed(item),
+            thread: Cow::Borrowed(thread),
+            card: (cards.iter().find(|card| is_of(card, thread)))
+                .cloned()
+                .unwrap_or(Value::Null),
+        });
+    }
+    for card in cards {
+        // One line of work can hold its thread twice, and two lines one thread.
+        if waits.iter().any(|wait| wait.card["key"] == card["key"]) {
+            continue;
+        }
+        let found = items
+            .iter()
+            .flat_map(|item| {
+                let threads = item["threads"].as_array().into_iter().flatten();
+                threads.map(move |thread| (*item, thread))
+            })
+            .filter(|(_, thread)| is_of(&card, thread))
+            .min_by_key(|(item, _)| text(item, "status") == "finished");
+        let wait_kind = match text(&card, "kind") {
+            "account" => "usageLimit",
+            "signIn" => "signIn",
+            "connector" | "permission" | "trust" => "approval",
+            _ => "",
+        };
+        let mut thread = found.map_or_else(|| card.clone(), |(_, thread)| thread.clone());
+        thread["serverId"] = card["serverId"].clone();
+        thread["waitKind"] = json!(wait_kind);
+        let item = match found {
+            Some((item, _)) => Cow::Borrowed(item),
+            // On no line of work, as gxserver keys such a thread's own row.
+            None => Cow::Owned(json!({
+                "kind": "thread",
+                "key": format!("thread:{}:{}", text(&card, "projectId"), text(&card, "sessionId")),
+            })),
+        };
+        waits.push(ThreadWait {
+            item,
+            thread: Cow::Owned(thread),
+            card,
+        });
+    }
+    waits
 }
 
 /// The first attached thread on `item` currently paused on a usage limit.
@@ -545,30 +671,18 @@ pub(crate) fn reset_countdown_changes_at(state: &ChatState, now_ms: i64) -> Opti
 /// A Needs you dock row for a thread that genuinely needs the user (approval, folder trust,
 /// sign-in, or exhausted usage-limit pool), derived from the thread's actual wait reason instead
 /// of `item.now` and opening the thread directly instead of showing a bare Done button (Q4477).
-pub(super) fn thread_wait_dock_row(
-    item: &Value,
-    thread: &Value,
-    turns: &[Turn],
-    now_ms: i64,
-) -> Value {
+pub(super) fn thread_wait_dock_row(wait: &ThreadWait, turns: &[Turn], now_ms: i64) -> Value {
+    let (item, thread) = (&*wait.item, &*wait.thread);
     let (title, subtitle, wait_kind, open_label) = thread_wait_copy(Some(item), thread, now_ms);
     let reference = text(item, "ref");
-    let key = if text(item, "kind") == "thread" {
-        text(item, "key").to_string()
-    } else {
-        format!(
-            "work-thread-wait:{reference}:{}:{}",
-            text(thread, "projectId"),
-            text(thread, "sessionId")
-        )
-    };
+    let key = wait.key();
     let open_command = json!({
         "type": "openCoordinatorThread",
         "serverId": text(thread, "serverId"),
         "projectId": text(thread, "projectId"),
         "sessionId": text(thread, "sessionId"),
     });
-    let at = at_ms(text(item, "at")).unwrap_or(now_ms);
+    let at = wait.asked_at(now_ms);
     let changed_at = item["history"]
         .as_array()
         .into_iter()
@@ -603,6 +717,13 @@ pub(super) fn thread_wait_dock_row(
         row["itemRef"] = json!(reference);
     }
     row["showInChat"] = show_in_chat(turns, changed_at, &key);
+    // Its card, when it can be answered from here: Catch up shows it inside
+    // (`inbox_catch_up/answers.rs`), and a snooze covers only this one (`row_snooze`).
+    row["card"] = json!(text(&wait.card, "key"));
+    if wait.card["canDismiss"] == true {
+        row["dismiss"] =
+            crate::extras::relayed_approvals::dismiss_command(text(&wait.card, "key"), true);
+    }
     row
 }
 

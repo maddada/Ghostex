@@ -89,8 +89,13 @@ impl Tile {
         }
     }
 
+    /// The tab in front.
+    pub fn tab(&self) -> &Tab {
+        &self.tabs[self.active.min(self.tabs.len() - 1)]
+    }
+
     pub fn content(&self) -> Content {
-        self.tabs[self.active.min(self.tabs.len() - 1)].content
+        self.tab().content
     }
 
     /// Adds a tab at the end of this island and makes it active.

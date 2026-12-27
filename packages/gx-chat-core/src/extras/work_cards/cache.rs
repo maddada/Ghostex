@@ -196,65 +196,51 @@ pub fn dock_row_keys(
             keys.insert(key);
         }
     }
-    if let Some(items) =
-        crate::extras::work_source::work_of(state).and_then(|work| work["items"].as_array())
-    {
-        for item in items {
-            if text(item, "status") == "dropped" {
+    let items: Vec<&Value> = crate::extras::work_source::work_of(state)
+        .and_then(|work| work["items"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|item| text(item, "status") != "dropped")
+        .collect();
+    keys.extend(thread_waits(state, &items).iter().map(ThreadWait::key));
+    for item in items {
+        let reference = text(item, "ref");
+        for ask in item["asks"].as_array().into_iter().flatten() {
+            if ask["open"] != true {
                 continue;
             }
-            let reference = text(item, "ref");
-            for ask in item["asks"].as_array().into_iter().flatten() {
-                if ask["open"] != true {
-                    continue;
-                }
-                if !open_question_page_ids.is_empty()
-                    && ask_references_any_page(ask, &open_question_page_ids)
-                {
-                    continue;
-                }
-                let key = format!("work-ask:{reference}:{}", text(ask, "tag"));
-                if state
-                    .extras
-                    .panels
-                    .board_answer_for(&key, text(ask, "askedAt"))
-                    .is_some()
-                    || snoozed(ask, &key, state, now_ms)
-                {
-                    continue;
-                }
+            if !open_question_page_ids.is_empty()
+                && ask_references_any_page(ask, &open_question_page_ids)
+            {
+                continue;
+            }
+            let key = format!("work-ask:{reference}:{}", text(ask, "tag"));
+            if state
+                .extras
+                .panels
+                .board_answer_for(&key, text(ask, "askedAt"))
+                .is_some()
+                || snoozed(ask, &key, state, now_ms)
+            {
+                continue;
+            }
+            keys.insert(key);
+        }
+        if let Some(key) = done_answer_key(item) {
+            if !item_covered_by_open_live_page(state, item)
+                && state.extras.panels.board_answer_for(&key, "").is_none()
+            {
                 keys.insert(key);
             }
-            if let Some(key) = done_answer_key(item) {
-                if !item_covered_by_open_live_page(state, item)
-                    && state.extras.panels.board_answer_for(&key, "").is_none()
-                {
-                    keys.insert(key);
-                }
-            }
-            if text(item, "status") == "needs" {
-                if let Some(thread) = waiting_user_thread(item) {
-                    let key = if text(item, "kind") == "thread" {
-                        text(item, "key").to_string()
-                    } else {
-                        format!(
-                            "work-thread-wait:{reference}:{}:{}",
-                            text(thread, "projectId"),
-                            text(thread, "sessionId")
-                        )
-                    };
-                    keys.insert(key);
-                }
-            }
-            if text(item, "status") == "blocked"
-                && !item["asks"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|ask| ask["open"] == true && ask["holds"] == true)
-            {
-                keys.insert(format!("work-dock:{reference}:blocked"));
-            }
+        }
+        if text(item, "status") == "blocked"
+            && !item["asks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|ask| ask["open"] == true && ask["holds"] == true)
+        {
+            keys.insert(format!("work-dock:{reference}:blocked"));
         }
     }
     keys

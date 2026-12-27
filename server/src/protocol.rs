@@ -409,7 +409,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // connected computer reads it too.
         "/api/titleAgentMenu" => remote_allowed(path),
         // Settings > Agents' Default model pickers, which only project the model picker for the
-        // agent and pick the caller sends (server/agent_default_model_menu.rs).
+        // agent and pick the caller sends, and save one from the user's own phone
+        // (server/agent_default_model_menu.rs).
         "/api/agentDefaultModelMenu" => remote_allowed(path),
         // The Boost pill's prompt editor on the phone and on a desktop connected to this
         // computer: the prompts this computer adds under its sessions' messages (boosts.rs).

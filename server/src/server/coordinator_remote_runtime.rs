@@ -705,6 +705,9 @@ fn read_thread_wait(computer: &ConnectedComputer, thread: &RemoteThreadRecord) -
     if let Some(told) = crate::coordinators::told_agent_change(&thread.key()) {
         params[crate::coordinators::AGENT_CHANGE_ACK_PARAM] = json!(told);
     }
+    if let Some(card) = crate::coordinators::dismissed_remote_card(&thread.key()) {
+        params[crate::coordinators::DISMISSED_CARD_PARAM] = json!(card);
+    }
     remote_rpc(
         computer,
         crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT,
