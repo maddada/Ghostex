@@ -745,6 +745,9 @@ pub(crate) struct NativeChatView {
     pub(super) composer_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
     /// Whether this frame overlays `ComposerHost` on top of a fixed-height `TranscriptHost`.
     pub(super) composer_overlay_active: bool,
+    /// The last frame drew rows, so the chat box over them has been measured with what it holds
+    /// beside them (`composer_overlay_active`).
+    pub(super) rows_drawn: bool,
     /// The transcript minimap's dashes, hover and measured column (minimap.rs).
     pub(super) minimap: super::minimap::MinimapState,
     /// The subagent viewer's list, kept apart so opening it never disturbs the main transcript's scroll.
@@ -1234,6 +1237,7 @@ impl NativeChatView {
             composer_outer_bounds: Default::default(),
             composer_outer_height: Default::default(),
             composer_overlay_active: false,
+            rows_drawn: false,
             minimap: Default::default(),
             subagent_list,
             subagent_focus: cx.focus_handle(),
