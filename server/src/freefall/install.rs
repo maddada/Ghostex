@@ -212,7 +212,9 @@ pub(super) fn installed(paths: &GxserverPaths, client: Client) -> bool {
     record.get("commit").and_then(Value::as_str) == Some(pin(client).commit)
         && record.get("driver").and_then(Value::as_str) == Some(driver_fingerprint(client).as_str())
         && brain_python(paths).is_file()
-        && driver_path(paths, client).is_file()
+        && driver_path(paths, client)
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
 }
 
 /// Where an install stands, for Settings and the panel.
@@ -739,7 +741,7 @@ fn download_helper(
     let folder = target.parent().unwrap_or(Path::new("."));
     let partial = folder.join(format!("{file_name}.partial"));
     std::fs::create_dir_all(folder)
-        .and_then(|()| std::fs::write(&partial, &bytes))
+        .and_then(|()| crate::components::integrity::write_and_sync(&partial, &bytes))
         .and_then(|()| make_executable(&partial))
         .and_then(|()| std::fs::rename(&partial, &target))
         .map_err(|error| Failure::plain(format!("Couldn't save Freefall's helper: {error}")))?;

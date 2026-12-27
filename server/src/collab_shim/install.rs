@@ -59,7 +59,13 @@ pub(crate) fn installed() -> Option<Installed> {
     let read = |version: &str| {
         let root = version_dir(version);
         let binary = root.join(binary_name());
-        binary.is_file().then(|| Installed {
+        let ok = binary
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+            && (version == "dev"
+                || !crate::components::integrity::verify_installed_dir(&root, false, false)
+                    .is_damaged());
+        ok.then(|| Installed {
             version: version.to_string(),
             root,
             binary,
