@@ -41,7 +41,12 @@ impl GhostexGpuiApp {
             && (rail_web_place(key).is_some()
                 || matches!(
                     key,
-                    "usage" | "storage" | "mediaGen" | "agentsHub" | "allAutomations"
+                    "usage"
+                        | "storage"
+                        | "mediaGen"
+                        | "achievements"
+                        | "agentsHub"
+                        | "allAutomations"
                 ))
         {
             state.showing = false;
@@ -92,6 +97,10 @@ impl GhostexGpuiApp {
             "mediaGen" => {
                 state.available = true;
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::MediaGen);
+            }
+            "achievements" => {
+                state.available = true;
+                state.showing = self.takeover_page_on() == Some(TakeoverPage::Achievements);
             }
             "agentsHub" => {
                 state.available = true;
@@ -322,6 +331,7 @@ impl GhostexGpuiApp {
         let page = match key {
             "storage" => TakeoverPage::Storage,
             "mediaGen" => TakeoverPage::MediaGen,
+            "achievements" => TakeoverPage::Achievements,
             "allAutomations" => TakeoverPage::AllAutomations,
             _ => {
                 match ghostex_gx_core::sidebar_rail::rail_item(key) {
@@ -420,6 +430,7 @@ impl GhostexGpuiApp {
             "usage" => self.toggle_usage_takeover(cx),
             "storage" => self.toggle_takeover_page(TakeoverPage::Storage, window, cx),
             "mediaGen" => self.toggle_takeover_page(TakeoverPage::MediaGen, window, cx),
+            "achievements" => self.toggle_takeover_page(TakeoverPage::Achievements, window, cx),
             "docs" => self.open_docs_window(None, None, cx),
             // The ☰ menu's Settings row and the Settings hotkey open it the same way.
             "settings" => {

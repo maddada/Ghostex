@@ -720,6 +720,11 @@ pub(crate) async fn dispatch(
             crate::free_computers::note_native_tool(&project_id, &session_id, params);
             Ok(json!({ "recorded": true }))
         }
+        // A Native agent used OpenCode Browse (acp/screen_input.rs).
+        Some("ownBrowser") => {
+            crate::achievements::note(state, "look-no-hands");
+            Ok(json!({ "recorded": true }))
+        }
         Some("rateLimits") => {
             let (project_id, session_id) = channel_key(params)?;
             Ok(crate::accounts::live_usage::record(
@@ -730,7 +735,7 @@ pub(crate) async fn dispatch(
             ))
         }
         _ => Err(DomainStateError::bad_request(
-            "The chat channel action is poll, ack, close, trust, readGrants, startupError, agentUpdating, rateLimits, optionsChanged or screenInput.",
+            "The chat channel action is poll, ack, close, trust, readGrants, startupError, agentUpdating, rateLimits, optionsChanged, screenInput or ownBrowser.",
         )),
     }
 }

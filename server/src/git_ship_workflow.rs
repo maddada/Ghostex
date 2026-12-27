@@ -50,11 +50,21 @@ pub(crate) async fn handle_run_git_ship_workflow_http(
     let workflow =
         tokio::spawn(async move { run_git_ship_workflow(&workflow_state, &params).await });
     match workflow.await {
-        Ok(Ok(result)) => routed_json(
-            Some(endpoint_path),
-            StatusCode::OK,
-            rpc_success(request_id, result),
-        ),
+        Ok(Ok(result)) => {
+            let opened = |row: &Value| row["pullRequest"].is_object();
+            if opened(&result)
+                || result["repos"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(opened))
+            {
+                crate::achievements::note(state, "ship-it");
+            }
+            routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, result),
+            )
+        }
         Ok(Err(error)) => domain_error_response(endpoint_path, request_id, error),
         Err(_) => domain_error_response(
             endpoint_path,

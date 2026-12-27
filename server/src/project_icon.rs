@@ -512,6 +512,7 @@ pub fn discover_project_icon(root: &Path) -> Option<ProjectIcon> {
 mod app_icons;
 mod builtin;
 pub(crate) mod chosen;
+pub(crate) use chosen::fonts as system_fonts;
 mod nested;
 mod pictures;
 

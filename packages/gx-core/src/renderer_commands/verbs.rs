@@ -49,7 +49,7 @@ pub const DEBUG_SHOW_MODALS: [&str; 4] = [
 
 /// The pages of the app `ghostex open-page <page>` may open, by the word the command takes, with
 /// what the user calls each. Settings and the docs have their own commands.
-pub const APP_PAGES: [(&str, &str); 13] = [
+pub const APP_PAGES: [(&str, &str); 14] = [
     ("usage", "Usage"),
     ("notifications", "Notifications"),
     ("inbox", "the Inbox"),
@@ -58,6 +58,7 @@ pub const APP_PAGES: [(&str, &str); 13] = [
     ("automations", "All Automations"),
     ("storage", "Storage"),
     ("media", "Media Gen"),
+    ("achievements", "Achievements"),
     ("devices", "Devices"),
     ("theme", "Theme"),
     ("commands", "Commands"),

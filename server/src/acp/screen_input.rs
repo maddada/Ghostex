@@ -20,6 +20,8 @@ use super::host::{now_ms, GxserverEndpoint};
 use crate::free_computers::drives_this_computer;
 
 struct Notice {
+    /// What the notice says, a `/api/agentChatChannel` action.
+    action: &'static str,
     id: String,
     began: bool,
     at: i64,
@@ -29,6 +31,8 @@ struct Reporter {
     send: mpsc::Sender<Notice>,
     /// Tools reported as started whose end has not come yet.
     open: HashSet<String>,
+    /// The use of OpenCode Browse was reported (achievements/): once is enough.
+    told_own_browser: bool,
 }
 
 static REPORTER: OnceLock<Mutex<Reporter>> = OnceLock::new();
@@ -41,7 +45,7 @@ pub(super) fn install(endpoint: &GxserverEndpoint) {
         thread::spawn(move || {
             while let Ok(notice) = notices.recv() {
                 let mut params = json!({
-                    "action": "screenInput",
+                    "action": notice.action,
                     "sessionRef": endpoint.session_ref,
                     "toolUseId": notice.id,
                     "began": notice.began,
@@ -60,6 +64,7 @@ pub(super) fn install(endpoint: &GxserverEndpoint) {
         Mutex::new(Reporter {
             send,
             open: HashSet::new(),
+            told_own_browser: false,
         })
     });
 }
@@ -73,6 +78,15 @@ pub(super) fn watch(message: &Value) {
         let mut reporter = reporter.lock().unwrap_or_else(|p| p.into_inner());
         let began = match call {
             Some((tool, input)) => {
+                if !reporter.told_own_browser && crate::achievements::is_own_browser_tool(tool) {
+                    reporter.told_own_browser = true;
+                    let _ = reporter.send.send(Notice {
+                        action: "ownBrowser",
+                        id: id.to_string(),
+                        began: true,
+                        at: now_ms(),
+                    });
+                }
                 if !drives_this_computer(tool, input) || !reporter.open.insert(id.to_string()) {
                     return;
                 }
@@ -86,6 +100,7 @@ pub(super) fn watch(message: &Value) {
             }
         };
         let _ = reporter.send.send(Notice {
+            action: "screenInput",
             id: id.to_string(),
             began,
             at: now_ms(),

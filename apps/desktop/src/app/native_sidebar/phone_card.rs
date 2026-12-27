@@ -340,7 +340,7 @@ impl GhostexGpuiApp {
     fn ask_paired_devices(&self, _cx: &mut gpui::Context<Self>) {}
 
     /// Opens the Connect a Phone window, the way the ☰ menu's row does.
-    pub(super) fn open_connect_phone(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn open_connect_phone(&mut self, cx: &mut gpui::Context<Self>) {
         self.dispatch_native_sidebar_ui(
             serde_json::json!({ "type": "sidebarAction", "action": "remoteSetup" }),
             cx,

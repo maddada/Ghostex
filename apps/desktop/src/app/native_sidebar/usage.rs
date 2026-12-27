@@ -516,6 +516,8 @@ impl GhostexGpuiApp {
             .relative()
             .w_full()
             .flex_shrink_0()
+            // A new badge, for a few seconds (achievement_notice.rs).
+            .children(self.render_native_sidebar_achievement_notice(appearance, cx))
             // The steps, Connect phone and Feedback or Bug (getting_started/).
             .children(self.render_native_sidebar_getting_started(notice, appearance, window, cx))
             // A computer short of memory or disk, one row each (bottom_rows.rs).

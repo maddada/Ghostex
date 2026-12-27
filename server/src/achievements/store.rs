@@ -5,7 +5,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::catalog::{find, Achievement, Count, Past, ACHIEVEMENTS};
+use super::catalog::{find, Achievement, Count, Past, ACHIEVEMENTS, FULL_SET_ID};
 use crate::paths::GxserverPaths;
 
 /// The `achievement_state` key set once the past was taken in.
@@ -20,6 +20,8 @@ pub(super) struct Standing {
     pub(super) progress: u32,
     pub(super) earned_at: Option<String>,
     pub(super) from_past: bool,
+    /// An app told about it already.
+    pub(super) noticed: bool,
 }
 
 /// One count at a time, so an achievement is earned once.
@@ -57,15 +59,46 @@ pub(super) fn note(
     paths: &GxserverPaths,
     id: &'static str,
 ) -> rusqlite::Result<()> {
-    let _counting = lock(&COUNTING);
-    // What this happened to may already be on disk: the past goes in before it, so somebody who
-    // did it long ago is not told they just did.
-    take_past(db, paths)?;
     let Some(entry) = find(id) else {
         return Ok(());
     };
-    let before = standing(db, id)?;
-    settle(db, entry, before.progress.saturating_add(1), before, false)
+    // What this happened to may already be on disk: the past goes in before it, so somebody who
+    // did it long ago is not told they just did.
+    exclusively(db, paths, |db| {
+        let before = standing(db, id)?;
+        settle(db, entry, before.progress.saturating_add(1), before, false)?;
+        settle_full_set(db)
+    })
+}
+
+/// Runs `change` as the only count at that moment, after the past was taken in.
+pub(super) fn exclusively<R>(
+    db: &Connection,
+    paths: &GxserverPaths,
+    change: impl FnOnce(&Connection) -> rusqlite::Result<R>,
+) -> rusqlite::Result<R> {
+    let _counting = lock(&COUNTING);
+    take_past(db, paths)?;
+    change(db)
+}
+
+/// Counts the badges of the full set, and earns the one for having them all.
+pub(super) fn settle_full_set(db: &Connection) -> rusqlite::Result<()> {
+    let standings = read(db)?;
+    let earned = ACHIEVEMENTS
+        .iter()
+        .filter(|entry| entry.is_main())
+        .filter(|entry| {
+            standings
+                .get(entry.id)
+                .is_some_and(|standing| standing.earned_at.is_some())
+        })
+        .count() as u32;
+    let Some(entry) = find(FULL_SET_ID) else {
+        return Ok(());
+    };
+    let before = standings.get(FULL_SET_ID).cloned().unwrap_or_default();
+    settle(db, entry, earned, before, false)
 }
 
 /// Counts again what the tables remember, and gives where everything stands.
@@ -73,35 +106,39 @@ pub(super) fn count(
     db: &Connection,
     paths: &GxserverPaths,
 ) -> rusqlite::Result<HashMap<String, Standing>> {
-    let _counting = lock(&COUNTING);
-    take_past(db, paths)?;
-    let standings = read(db)?;
-    for entry in ACHIEVEMENTS {
-        let before = standings.get(entry.id).cloned().unwrap_or_default();
-        if before.earned_at.is_some() {
-            lock(&EARNED).insert(entry.id);
-            continue;
+    exclusively(db, paths, |db| {
+        let standings = read(db)?;
+        for entry in ACHIEVEMENTS {
+            let before = standings.get(entry.id).cloned().unwrap_or_default();
+            if before.earned_at.is_some() {
+                lock(&EARNED).insert(entry.id);
+                continue;
+            }
+            if let Count::Sql(query) = entry.count {
+                settle(db, entry, counted(db, query)?, before, false)?;
+            }
         }
-        if let Count::Sql(query) = entry.count {
-            settle(db, entry, counted(db, query)?, before, false)?;
-        }
-    }
-    read(db)
+        settle_full_set(db)?;
+        read(db)
+    })
 }
 
-fn read(db: &Connection) -> rusqlite::Result<HashMap<String, Standing>> {
-    db.prepare_cached("SELECT id, progress, earnedAt, fromPast FROM achievements")?
-        .query_map([], |row| {
-            Ok((
-                row.get(0)?,
-                Standing {
-                    progress: row.get(1)?,
-                    earned_at: row.get(2)?,
-                    from_past: row.get(3)?,
-                },
-            ))
-        })?
-        .collect()
+pub(super) fn read(db: &Connection) -> rusqlite::Result<HashMap<String, Standing>> {
+    db.prepare_cached(
+        "SELECT id, progress, earnedAt, fromPast, noticeAt IS NOT NULL FROM achievements",
+    )?
+    .query_map([], |row| {
+        Ok((
+            row.get(0)?,
+            Standing {
+                progress: row.get(1)?,
+                earned_at: row.get(2)?,
+                from_past: row.get(3)?,
+                noticed: row.get(4)?,
+            },
+        ))
+    })?
+    .collect()
 }
 
 fn standing(db: &Connection, id: &str) -> rusqlite::Result<Standing> {

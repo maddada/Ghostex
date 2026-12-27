@@ -116,6 +116,8 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item(RAIL_CLASSIC_ITEM, "Classic", "General"),
     item(RAIL_FLOW_ITEM, "Flow", "General"),
     item("allAutomations", "All Automations", "General"),
+    // CDXC:Achievements 2026-12-27 DECISION: User: "we need to have achievements in ghostex in the rail unpinned". Never pinned by default; a click opens the page in the work area (apps/desktop/src/app/native_achievements/).
+    item("achievements", "Achievements", "General"),
     item("commands", "Commands", "General"),
     // CDXC:RemoteMachines 2026-12-14 DECISION:
     // Devices opens Settings › Devices, the one home for computers and phones (Live page option A). Not pinned by default; it keeps the pin, drag and menu behavior of the other buttons so anyone can pin it from ⋯. The key stays `remote` so saved pins keep working. Supersedes the 2026-12-13 Remote rail page.
@@ -194,6 +196,11 @@ pub const EXTENSION_PLACES: &[ExtensionPlace] = &[
         "mediaGen",
         "mediaGen",
         "generate images pictures video gallery",
+    ),
+    place(
+        "achievements",
+        "achievements",
+        "badges trophies progress what have i done learn ghostex",
     ),
     place("gbots", "gbots", "ghostex bots"),
     place("allAutomations", "allAutomations", ""),

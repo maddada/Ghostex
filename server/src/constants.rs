@@ -263,4 +263,5 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0116_session_link_scans",
     "0117_session_chat_model_selection_failing_since",
     "0118_achievements",
+    "0119_achievement_notices",
 ];

@@ -18,6 +18,7 @@ pub(crate) mod chat_working;
 #[include = "files-view/**/*.svg"]
 #[include = "capture/**/*.svg"]
 #[include = "gbots/**/*.svg"]
+#[include = "achievements/*.svg"]
 #[include = "onboarding/*.webp"]
 #[include = "modals/hex-setup/*.webp"]
 struct GhostexEmbeddedAssets;
@@ -64,7 +65,22 @@ impl AssetSource for GhostexAssets {
         if path == "app-icon.png" {
             return Ok(Some(Cow::Borrowed(APP_ICON_PNG)));
         }
+        // A badge on its own card: the same drawing with twice the pixels.
+        if let Some(name) = path
+            .strip_prefix("achievements/")
+            .and_then(|name| name.strip_suffix("@large.svg"))
+        {
+            let badge = GhostexEmbeddedAssets::get(&format!("achievements/{name}.svg"))
+                .ok_or_else(|| anyhow!("unknown badge {name:?}"))?;
+            let svg = String::from_utf8_lossy(&badge.data).replacen(
+                r#"width="96" height="96""#,
+                r#"width="192" height="192""#,
+                1,
+            );
+            return Ok(Some(Cow::Owned(svg.into_bytes())));
+        }
         if path.starts_with("titlebar/")
+            || path.starts_with("achievements/")
             || path.starts_with("modals/")
             || path.starts_with("files-view/")
             || path.starts_with("capture/")

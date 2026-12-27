@@ -222,6 +222,7 @@ impl GhostexGpuiApp {
             match effect {
                 QuickAccessEffect::Update(update) => self.apply_quick_access_update(update, cx),
                 QuickAccessEffect::Post(message) => {
+                    crate::app::native_achievements::note_found_chat(&message, cx);
                     self.defer_in_main_window(cx, move |app, window, cx| {
                         app.handle_gpui_app_modal_sidebar_command(
                             json!({ "message": message }),

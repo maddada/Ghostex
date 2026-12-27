@@ -18,15 +18,23 @@
 //! - `catalog`: the table of achievements. A new one is a row there.
 //! - `store`: the counts in SQLite.
 //! - `past`: what was done before the first count.
+//! - `notices`: the small notice about a new badge, minutes apart.
+//! - `picture`, `offer`: the picture of the full set, and whether the free call is still on.
+//! - `shared`: badges earned on the user's other computers.
 //! - `endpoint`: `/api/achievements`.
 
 mod catalog;
 mod endpoint;
+mod notices;
+mod offer;
 mod past;
+mod picture;
+mod shared;
 mod store;
 
 pub use catalog::{ACHIEVEMENT_IDS, GETTING_STARTED_ACTIONS};
 pub(crate) use endpoint::{handle_achievements_http, ACHIEVEMENTS_ENDPOINT};
+pub(crate) use shared::{synced_values, write_synced, SYNC_PREFIX};
 pub(crate) use store::earned_ids;
 
 use std::sync::Arc;
@@ -49,6 +57,16 @@ pub(crate) fn note(state: &AppState, id: &'static str) {
             eprintln!("[achievements] could not count {id}: {error}");
         }
     });
+}
+
+/// Whether an agent's tool is one of OpenCode Browse's, which drives the user's own browser:
+/// `mcp__browse__execute` in Claude and Codex, `browse_execute` in OpenCode, `browse execute` as a
+/// Native host names it.
+pub(crate) fn is_own_browser_tool(tool: &str) -> bool {
+    let tool = tool.strip_prefix("mcp__").unwrap_or(tool);
+    tool.strip_prefix("browse")
+        .and_then(|rest| rest.strip_prefix(['_', ' ', '.', '/']))
+        .is_some_and(|name| matches!(name.trim_start_matches('_'), "execute" | "tabs" | "handoff"))
 }
 
 /// Counts again in the background, for what the tables do remember.
