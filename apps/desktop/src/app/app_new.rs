@@ -188,6 +188,7 @@ impl GhostexGpuiApp {
                 browser_url,
                 active_mode: shell_layout_state.active_mode,
                 shell_focus: shell_layout_state.shell_focus,
+                shell_focus_since: std::time::Instant::now(),
                 previous_non_command_focus: shell_layout_state.previous_non_command_focus,
                 first_responder_target: FirstResponderTarget::None,
                 first_responder_transition_suppressed_by_programmatic_focus: false,
