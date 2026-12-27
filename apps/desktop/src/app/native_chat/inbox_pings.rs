@@ -1,7 +1,7 @@
 //! The Inbox's Pings header (gx-chat-core `extras::inbox_pings`, the dock's `pings`): "Pings" over
-//! the asks at the top of the open Inbox, drawn as the Statuses header is. It folds the pings and,
-//! while they show, carries a ⋯ left of the chevron with Snooze all (the dock row's snooze lengths
-//! as a submenu, led by "Snooze all N for"), Mark all as read and Dismiss all. What clears or
+//! the asks at the top of the open Inbox, drawn as the Statuses header is. It folds the pings, always
+//! has a clock for Snooze all, and while they show, carries a ⋯ left of the chevron with Snooze all
+//! (the dock row's snooze lengths as a submenu, led by "Snooze all N for"), Mark all as read and Dismiss all. What clears or
 //! approves another section is in its own ⋯ too, but for Finished (`dock_header_clear_button`). The
 //! GPUI web build compiles this file too.
 //!
@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 pub(super) const PINGS_MOTION: &str = "work-dock:pings";
 
 impl NativeChatView {
-    /// The Pings header: its label, then (unfolded) a ⋯ with Snooze all, Mark all as read and Dismiss all, and
+    /// The Pings header: its label, Snooze all's clock, then (unfolded) a ⋯ with Snooze all, Mark all as read and Dismiss all, and
     /// its chevron. A click on the header folds or unfolds the pings; the ⋯ stops the click.
     pub(super) fn work_dock_pings_header(
         &self,
@@ -82,21 +82,7 @@ impl NativeChatView {
                 // lengths), Mark all as read and Dismiss all, which are rare on pings
                 // (CDXC:Coordinators 2026-12-12 in gx-chat-core extras/inbox_pings.rs).
                 let mut rows = Vec::new();
-                if snooze_all.is_object() {
-                    let mut choices = vec![json!({
-                        "label": text(&snooze_all, "heading"),
-                        "heading": true,
-                    })];
-                    choices.extend(super::option_menu::snooze_rows(
-                        &snooze_all["choices"],
-                        Some("modals/settings/moon.svg"),
-                    ));
-                    rows.push(json!({
-                        "label": text(&snooze_all, "label"),
-                        "iconPath": "modals/settings/moon.svg",
-                        "children": choices,
-                    }));
-                }
+                rows.extend(snooze_all_row(&snooze_all));
                 if mark_all.is_object() {
                     rows.push(json!({
                         "label": text(&value["markAllRead"], "label"),
@@ -114,6 +100,12 @@ impl NativeChatView {
                     }));
                 }
                 let mut buttons = Vec::new();
+                buttons.extend(dock_header_snooze_button(
+                    "work-dock-pings-snooze",
+                    &snooze_all,
+                    p,
+                    cx,
+                ));
                 if open && !rows.is_empty() {
                     buttons.push(dock_header_more_button(
                         "work-dock-pings-more",
@@ -137,12 +129,54 @@ impl NativeChatView {
     }
 }
 
+/// Snooze all's lengths under "Snooze all N for", from the core's `{label, heading, choices}`.
+fn snooze_all_choices(all: &Value) -> Vec<Value> {
+    let heading = json!({ "label": text(all, "heading"), "heading": true });
+    let moon = Some("modals/settings/moon.svg");
+    std::iter::once(heading)
+        .chain(super::option_menu::snooze_rows(&all["choices"], moon))
+        .collect()
+}
+
+/// Snooze all as a row of a header's ⋯, its lengths a submenu.
+fn snooze_all_row(all: &Value) -> Option<Value> {
+    all.is_object().then(|| {
+        json!({
+            "label": text(all, "label"),
+            "iconPath": "modals/settings/moon.svg",
+            "children": snooze_all_choices(all),
+        })
+    })
+}
+
+/// Snooze all on a header, folded or not: a clock that opens the lengths. `None` with nothing to
+/// snooze (CDXC:Coordinators 2026-12-27 in gx-chat-core extras/inbox_snooze_all.rs).
+pub(super) fn dock_header_snooze_button(
+    id: impl Into<gpui::SharedString>,
+    all: &Value,
+    p: &ChatAppearance,
+    cx: &mut Context<NativeChatView>,
+) -> Option<AnyElement> {
+    all.is_object().then(|| {
+        dock_header_menu_button(
+            id,
+            "titlebar/clock.svg",
+            ghostex_gx_chat_core::extras::inbox_snooze_all::LABEL,
+            snooze_all_choices(all),
+            200.0,
+            p,
+            cx,
+        )
+    })
+}
+
 /// What a header does with all of its rows at once (`all`, the core's `{label, hint, command}`,
 /// which keeps an Undo): a row with `menu_icon` in a ⋯, or two check marks without one. Never a button in words
 /// (CDXC:Inbox 2026-12-26 on `clear_button` in native_inbox/parts.rs).
 pub(super) fn dock_header_all(
     id: impl Into<gpui::SharedString>,
     menu_icon: Option<&'static str>,
+    snooze_all: &Value,
     queue_all: &Value,
     all: &Value,
     p: &ChatAppearance,
@@ -164,7 +198,8 @@ pub(super) fn dock_header_all(
                 "command": all["command"],
             })
         });
-    dock_header_more_button(id, "More", rows.collect(), 200.0, p, cx)
+    let rows = snooze_all_row(snooze_all).into_iter().chain(rows).collect();
+    dock_header_more_button(id, "More", rows, 200.0, p, cx)
 }
 
 /// Clears a header's rows with one press: two check marks, with its words and what it does (`hint`,
@@ -220,6 +255,19 @@ pub(super) fn dock_header_more_button(
     p: &ChatAppearance,
     cx: &mut Context<NativeChatView>,
 ) -> AnyElement {
+    dock_header_menu_button(id, "titlebar/dots.svg", label, rows, menu_width, p, cx)
+}
+
+/// [`dock_header_more_button`] with an icon of its own.
+fn dock_header_menu_button(
+    id: impl Into<gpui::SharedString>,
+    icon: &'static str,
+    label: &'static str,
+    rows: Vec<Value>,
+    menu_width: f32,
+    p: &ChatAppearance,
+    cx: &mut Context<NativeChatView>,
+) -> AnyElement {
     let s = p.scale;
     div()
         .id(id.into())
@@ -235,12 +283,7 @@ pub(super) fn dock_header_more_button(
         .chat_cursor_pointer()
         .hover(|style| style.bg(p.foreground.opacity(0.08)))
         .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(label).build(window, cx))
-        .child(
-            svg()
-                .path("titlebar/dots.svg")
-                .size(px(14.0 * s))
-                .text_color(p.card_muted),
-        )
+        .child(svg().path(icon).size(px(14.0 * s)).text_color(p.card_muted))
         .on_click(
             cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();

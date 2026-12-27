@@ -185,7 +185,7 @@ impl IslandsStage {
             strip = strip.child(
                 at(self.scene.view())
                     .opacity(there)
-                    .child(self.nothing_open()),
+                    .child(self.nothing_open(cx)),
             );
         }
         if let Some((slot, shown)) = frame.slot {
@@ -258,7 +258,7 @@ impl IslandsStage {
     /// The empty window gets a message box by itself, so for a moment this says nothing.
     ///
     /// CDXC:Islands 2026-12-24 WHY: it said "Pick a chat or a terminal in the sidebar" while an agent's first chat was still being made, which takes seconds, so a new person read that before the message box they should see alone (Q17).
-    fn nothing_open(&self) -> impl IntoElement {
+    fn nothing_open(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (id, says) = match self.chat_comes {
             true => ("islands-chat-comes", "Starting a chat…"),
             false => ("islands-no-chat", "Click New chat to start"),
@@ -266,11 +266,14 @@ impl IslandsStage {
         div()
             .size_full()
             .flex()
+            .flex_col()
+            .gap(px(12.0))
             .items_center()
             .justify_center()
             .text_size(px(14.0))
             .text_color(titlebar_text_color().opacity(0.6))
             .child(ghostex_i18n::tr(says).to_string())
+            .children((!self.chat_comes).then(|| self.first_pane_button(cx)))
             .with_animation(id, Animation::new(SAYS_SO_AFTER), |words, t| {
                 words.opacity(smoothstep(0.75, 1.0, t))
             })

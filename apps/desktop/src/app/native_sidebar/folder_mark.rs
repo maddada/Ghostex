@@ -23,6 +23,7 @@
 
 use super::{appearance::SidebarAppearance, model::NativeSidebarGroup};
 use crate::app::gx_store::gx_rpc;
+use crate::app::window::menu_press::MenuClosed;
 use crate::app::window::native_modal_kit::MODAL_MONO_FONT;
 use crate::{GhostexGpuiApp, app::helpers::*};
 use ghostex_gx_core::{FolderProblemView, ProjectKey};
@@ -43,8 +44,6 @@ pub(crate) const FOLDER_MARK_ICON: &str = "titlebar/device-laptop-off.svg";
 const DESKTOP_FIXES: bool = cfg!(not(ghostex_web));
 /// How long the popover shows a fix before it closes.
 const DONE_FOR: Duration = Duration::from_secs(3);
-/// A click on the mark right after a click outside closed the popover is that same click.
-const REOPEN_GUARD: Duration = Duration::from_millis(300);
 
 /// The open popover: which project's, and what it shows besides the fixes.
 #[derive(Clone, Debug, Default)]
@@ -112,7 +111,7 @@ impl GhostexGpuiApp {
 
     fn close_folder_popover(&mut self, cx: &mut gpui::Context<Self>) {
         if let Some(popover) = self.native_sidebar.folder_popover.take() {
-            self.native_sidebar.folder_popover_closed = Some((popover.group_id, Instant::now()));
+            self.native_sidebar.folder_popover_closed = Some((popover.group_id, MenuClosed::now()));
             cx.notify();
         }
     }
@@ -126,7 +125,7 @@ impl GhostexGpuiApp {
             .native_sidebar
             .folder_popover_closed
             .as_ref()
-            .is_some_and(|(closed, at)| closed == group_id && at.elapsed() < REOPEN_GUARD);
+            .is_some_and(|(closed, at)| closed == group_id && at.by_this_press());
         if just_closed {
             return;
         }

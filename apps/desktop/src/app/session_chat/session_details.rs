@@ -11,15 +11,12 @@ use crate::app::core::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::app_modal_kind::*;
 use crate::app::native_chat::session_details::{DISMISS_SETTLE, SessionDetailsChoices};
+use crate::app::window::menu_press::MenuClosed;
 use serde_json::Value;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-
-/// A press on the button this soon after a click on the chat closed the floating card is that same
-/// click reaching the button: the card stays closed.
-const REOPEN_GUARD: Duration = Duration::from_millis(350);
 
 /// Each chat's choice and where the header's button was painted.
 pub(crate) struct SessionDetailsSwitch {
@@ -31,7 +28,7 @@ pub(crate) struct SessionDetailsSwitch {
     /// The bounds of the header's ⋯, which has Work in it and which the Work panel's floating card opens under
     /// (render/workarea_header/header_pins.rs).
     pub(crate) work_button_bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
-    dismissed_at: Option<Instant>,
+    dismissed_at: Option<MenuClosed>,
     /// The chat session that last had focus, which the button keeps following while focus is
     /// somewhere that is not a chat (the sidebar, Files, a terminal, another window).
     last_chat: Cell<Option<TerminalSessionId>>,
@@ -129,7 +126,7 @@ impl GhostexGpuiApp {
             && self
                 .session_details
                 .dismissed_at
-                .is_some_and(|at| at.elapsed() < REOPEN_GUARD)
+                .is_some_and(MenuClosed::by_this_press)
         {
             return;
         }
@@ -231,7 +228,7 @@ impl GhostexGpuiApp {
         let Some(key) = self.session_details_chat_key(session_id) else {
             return;
         };
-        self.session_details.dismissed_at = Some(Instant::now());
+        self.session_details.dismissed_at = Some(MenuClosed::now());
         self.session_details.choices.dismissed(&key, Instant::now());
         cx.notify();
         cx.spawn(async move |this, cx| {

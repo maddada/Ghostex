@@ -46,6 +46,8 @@ pub mod extension_panel;
 pub mod freefall;
 /// Git hosting provider identity, remote detection, URL validation and host-specific wording.
 pub mod git_provider;
+/// A Claude account's one-year token for the user's other computers; used module-qualified.
+pub mod long_token;
 /// Remote screen's status and its `remoteScreenStateChanged` frame; used module-qualified.
 pub mod mac_permissions;
 /// What gxserver says to an answer for an agent's approval that is already over; used module-qualified.

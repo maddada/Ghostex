@@ -132,7 +132,7 @@ pub(super) fn needs_you(row: &SessionRow) -> bool {
     row.awaiting_approval
         || row.stuck
         || row.has_question()
-        || row.thread_state.as_deref() == Some("waiting")
+        || (row.thread_state.as_deref() == Some("waiting") && !row.wait_snoozed)
         || row.model_selection_failed
         || row.program_status_failed
 }
