@@ -37,6 +37,7 @@ Read this before you start a test server, open a window, drive a page, test a ch
 - **Room is measured, not guessed** (2026-12-28, after the user's computer ran out of memory twice in one night): something new starts when what test work holds, plus what it will need, stays under the slice's `MemoryHigh`, and 8 GB of the computer stay free. One build may go a little over that, so builds never stop altogether.
 - One Android emulator at a time, for all threads together. Two headless browsers always pass, so take screenshots in short runs. What has waited 10 minutes goes before anything newer.
 - Start it in the background, without a short timeout, and don't start it a second time while it waits. `tooling/test-slot status` says who has a turn, who waits and why.
+- `tooling/test-slot next emulator <session>...` lets these sessions go before everybody else, once each. For a coordinator, when a release or an update waits for one test.
 - `tooling/test-slot lease <name>` gives one session something only one can use, such as a Windows VM, until `release <name>` or 15 minutes without use.
 - Set the limit with `MemoryHigh` in `~/.config/systemd/user/ghostex-agent-work.slice` (without one, test work shares 24 GB). A computer with rules of its own keeps its copy of the script in `~/.local/share/agent-work/Ghostex/test-slot`: every checkout then uses that one.
 

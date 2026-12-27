@@ -9,6 +9,8 @@
   test-slot lease <name> [--pid <pid>]                  waits until this session alone has <name> (such as the Windows VM). Each
                                                         call renews it; it ends after 15 unused minutes, or with
   test-slot release <name>
+  test-slot next <kind> [<session>...]                  these sessions go before everybody else, in this order, once each. The next
+                                                        free turn waits for them. Without a session: nobody goes first any more
   test-slot status                                      who has a turn, who waits and for what
   test-slot idle [--tell]                               test servers, web previews and emulators nobody used for two hours.
                                                         --tell asks the thread of each, once, to stop it (so does a
@@ -74,7 +76,7 @@ def entries(sub):
             with open(path) as f: e = json.load(f)
             now = stat(e["pid"])
             if not now or now[1] != e["start"]: os.unlink(path)
-            elif not e.get("pad"): found.append({**e, "kind": e.get("real", e["kind"]), "since": e.get("began", e["since"])})
+            elif not e.get("pad") and not e.get("reserved"): found.append({**e, "kind": e.get("real", e["kind"]), "since": e.get("began", e["since"])})
         except (OSError, ValueError, KeyError): pass   # another test-slot just removed it
     return sorted(found, key=lambda e: e["since"])
 
@@ -157,10 +159,29 @@ def ask_idle(session, held):
         with contextlib.suppress(OSError, subprocess.TimeoutExpired): subprocess.run(["ghostex", "agents", "send", e["session"].replace("-", ":"), text, "--queue"], capture_output=True, timeout=60)
 
 
+def goes_first(kind):
+    """The sessions `next` put before everybody else, those that had their turn left out."""
+    try:
+        with open(f"{FOLDER}/next-{kind}.json") as f: return json.load(f)["sessions"]
+    except (OSError, ValueError, KeyError): return []
+
+
+def put_first(kind, sessions):
+    path = f"{FOLDER}/next-{kind}.json"
+    if not sessions:
+        with contextlib.suppress(OSError): os.unlink(path)
+        return
+    with open(path + ".new", "w") as f: json.dump({"sessions": sessions, "since": time.time()}, f)
+    os.rename(path + ".new", path)
+
+
 def missing(kind, session, held, since=None, own=0):
     """Why this has to wait, or "" when it can start. own: GB it already holds, when it runs and is paused."""
-    since, need = since or time.time(), max(0, NEEDS[kind] - own)
+    since, need, ahead = since or time.time(), max(0, NEEDS[kind] - own), goes_first(kind)
     if kind in ONE and any(e["kind"] == kind for e in held): return ONE[kind]
+    if ahead and session not in ahead: return f"{ahead[0]} goes first"
+    asked = {e.get("session") for e in entries("waiting") if e["kind"] == kind}
+    if before := [s for s in ahead[:ahead.index(session)] if s in asked] if ahead else []: return f"{before[0]} goes first"
     # What a test that just started will take does not show in the free memory yet.
     free = available() - sum(NEEDS[e["kind"]] for e in held if e.get("slot", True) and time.time() - e["since"] < 60)
     if free < need + KEEP_FREE: return f"memory: only {free:.0f} GB of the computer is free, it needs {need + KEEP_FREE:.0f}"
@@ -168,17 +189,17 @@ def missing(kind, session, held, since=None, own=0):
     if kind == "browser":
         mine = total([e for e in held if e["kind"] == "browser" and e.get("slot", True)])
         if mine[0] < FOR_BROWSERS[0] and len([e for e in held if e["kind"] == "browser" and not e.get("idle")]) < 2: return ""       # two always pass
-    elif not first_build:
+    elif not first_build and not ahead:
         for e in entries("waiting"):
             if e["since"] < since and time.time() - e["since"] > PATIENCE and e.get("why", "").startswith("memory") and e["pid"] != os.getpid():
                 return f"memory: the {e['kind']} of {e.get('session') or 'pid ' + str(e['pid'])} has waited longer"
     used, high = group()
     # What is paused does not count: nobody touches its memory, so it is the first to be swapped out.
     used += sum(e.get("memory", 0) for e in held if e.get("outside")) + growth(held) - sum(e.get("memory", 0) for e in entries("waiting") if e.get("paused")) + own
-    if first_build or time.time() - since > PATIENCE: high += OVER
+    if first_build or ahead or time.time() - since > PATIENCE: high += OVER
     # Something always runs, or servers left behind could keep everybody waiting for good.
     if used + need > high and any(not e.get("idle") for e in held): return f"memory: test work holds {used:.0f} of its {high:.0f} GB, it needs {need:.0f}"
-    if second_kind(kind, session, held) or kind == "build": return ""
+    if second_kind(kind, session, held) or kind == "build" or ahead: return ""
     if kind == "browser": return "all slots are taken" if cores + 1 > ALL_CORES else ""
     others = total([e for e in held if e["kind"] != "browser"])[0]
     return "all slots for apps and emulators are taken" if others + CORES[kind] > ALL_CORES - FOR_BROWSERS[0] or cores + CORES[kind] > ALL_CORES else ""
@@ -198,7 +219,7 @@ def take(kind, pid, first=False):
     write("waiting", os.getpid(), kind, **me)
     try:
         # First come, first served, per kind. Not for a session's second kind: it holds a slot others may wait for.
-        with contextlib.nullcontext() if first or second_kind(kind, session, running()) else lock(f"queue-{kind}"):
+        with contextlib.nullcontext() if first or session in goes_first(kind) or second_kind(kind, session, running()) else lock(f"queue-{kind}"):
             while True:
                 if not stat(pid): sys.exit(f"test-slot: process {pid} ended")
                 with lock("held"):
@@ -207,6 +228,7 @@ def take(kind, pid, first=False):
                     if not why and not first and any(e["kind"] == kind and e.get("paused") and e["since"] < began for e in entries("waiting")): why = "one that is paused came first"
                     if not why:
                         write("held", pid, kind, **me)
+                        if session in (ahead := goes_first(kind)): put_first(kind, [s for s in ahead if s != session])
                         return True
                 write("waiting", os.getpid(), kind, **me, why=why, since=began)
                 if time.time() - said > 60:
@@ -288,6 +310,8 @@ def status():
     for e in held: print(" ", line(e))
     for name in sorted(f[6:-5] for f in os.listdir(FOLDER) if f.startswith("lease-") and f.endswith(".json")):
         if e := leased(name): print(f"  {name}: {e['session']} has it{lease_line(e)}")
+    for kind in CORES:
+        if ahead := goes_first(kind): print(f"  the next {kind} goes to {', then '.join(ahead)}")
     print(f"Waiting: {len(waiting)}")
     for e in waiting: print(" ", line(e))
     if left := unused(): print(f"Unused for two hours: {len(left)}, {sum(e['memory'] for e in left):.1f} GB (test-slot idle)")
@@ -328,6 +352,10 @@ def main():
     if args in (["idle"], ["idle", "--tell"]): return idle(args[1:])
     if len(args) in (4, 5) and args[0] == "take" and args[1] in CORES and args[2] == "--pid" and args[3].isdigit() and args[4:] in ([], ["--first"]):
         if set_up() and take(args[1], int(args[3]), bool(args[4:])): print(*limits(args[1]))
+        return
+    if len(args) > 1 and args[0] == "next" and args[1] in CORES:
+        prepare()
+        with lock("held"): put_first(args[1], [s.replace(":", "-") for s in args[2:]])
         return
     if len(args) in (2, 4) and args[0] in ("lease", "release") and args[1].isalnum() and (len(args) == 2 or args[2] == "--pid" and args[3].isdigit()):
         if set_up(): lease(args[1], int(args[3]) if args[3:] else 0) if args[0] == "lease" else release(args[1])
