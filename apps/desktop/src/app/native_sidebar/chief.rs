@@ -1187,9 +1187,11 @@ impl GhostexGpuiApp {
                         ) {
                             return;
                         }
+                        let session = ghostex_gx_core::SessionKey::local(project_id, session_id);
+                        app.claim_agent_launch_placeholder(&session, cx);
                         app.gx_store_open_created_session(
                             &asked,
-                            &ghostex_gx_core::SessionKey::local(project_id, session_id),
+                            &session,
                             false,
                             Some("chat"),
                             cx,
@@ -1203,14 +1205,12 @@ impl GhostexGpuiApp {
                         ) {
                             return;
                         }
-                        app.adopt_remote_agent_launch_placeholder(
-                            &machine, project_id, session_id, cx,
-                        );
                         let session = ghostex_gx_core::SessionKey::remote(
                             machine.clone(),
                             project_id.to_string(),
                             session_id.to_string(),
                         );
+                        app.claim_agent_launch_placeholder(&session, cx);
                         app.gx_store_open_created_session(
                             &asked,
                             &session,

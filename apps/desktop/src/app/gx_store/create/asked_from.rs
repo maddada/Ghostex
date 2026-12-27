@@ -128,6 +128,12 @@ impl GhostexGpuiApp {
         self.still_where_asked(asked, None)
     }
 
+    /// The chat they were on ended by itself and another one is in front: they did not leave.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn gx_store_moved_by_itself(&self, asked: &mut AskedFrom) {
+        asked.stops.push(self.users_stop());
+    }
+
     fn still_where_asked(&self, asked: &AskedFrom, created: Option<&SessionKey>) -> bool {
         let page = self.page_in_front();
         if page.is_some() && page != asked.page {
@@ -175,11 +181,12 @@ impl GhostexGpuiApp {
         if self.islands_on() {
             return self.islands_focused_session().is_some_and(is_it);
         }
+        // The keys may go to the side panel beside it: they still have the chat in front of them.
         let workspace = &self.agents_workspace;
-        match self.focus_beside_the_chats() {
-            None => workspace.active_session_in_pane(workspace.focused_pane) == Some(shell),
-            Some(_) => self.side_panel_chat_key_for_shell_session(shell).is_some(),
-        }
+        let in_front = workspace.active_session_in_pane(workspace.focused_pane) == Some(shell);
+        in_front && self.agents_workspace_visible()
+            || self.focus_beside_the_chats().is_some()
+                && self.side_panel_chat_key_for_shell_session(shell).is_some()
     }
 
     /// The browser build is for tests and shows one chat, which it asks about where it opens one

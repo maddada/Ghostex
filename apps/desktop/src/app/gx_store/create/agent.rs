@@ -809,6 +809,7 @@ impl GhostexGpuiApp {
                     if this.gx_store_finish_pending_create(pending.as_ref(), &real_session, cx) {
                         return;
                     }
+                    this.claim_agent_launch_placeholder(&real_session, cx);
                     if track_untouched {
                         this.gx_store_track_untouched_draft(real_session.clone());
                     }
@@ -1048,12 +1049,7 @@ impl GhostexGpuiApp {
                     return;
                 }
                 if chat {
-                    this.adopt_remote_agent_launch_placeholder(
-                        machine_id.as_str(),
-                        created_project.as_str(),
-                        session_id.as_str(),
-                        cx,
-                    );
+                    this.claim_agent_launch_placeholder(&session, cx);
                 }
                 // `setRemotePresentationSessionFocus` put the session on screen through the tab
                 // reconcile; the native open is that same attach, with the view kept.

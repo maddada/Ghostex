@@ -63,7 +63,24 @@ impl GhostexGpuiApp {
             return Some(view.clone());
         }
         let key = self.workspace_terminal_key_for_shell_session(session_id)?;
-        let sidebar_session_id = match &key {
+        let config = self.native_chat_config(&key, session_id, cx);
+        if let Some(view) = existing {
+            self.agents_chat_page_states
+                .get_mut(&session_id)?
+                .account_key = Some(key);
+            view.update(cx, |view, cx| view.bind_launched_session(config, cx));
+            return Some(view);
+        }
+        Some(self.insert_native_chat(config, Some(key), cx))
+    }
+
+    fn native_chat_config(
+        &mut self,
+        key: &GpuiWorkspaceTerminalSessionKey,
+        session_id: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
+    ) -> NativeChatConfig {
+        let sidebar_session_id = match key {
             GpuiWorkspaceTerminalSessionKey::Local(key) => {
                 gpui_combined_presentation_session_id(&key.project_id, &key.session_id)
             }
@@ -78,7 +95,7 @@ impl GhostexGpuiApp {
         // Mount remote views even before the tunnel connects (`remote: None`) so local
         // `ReadRetainedSnapshot` paints cached messages immediately; `refresh_session_chat_runtime_endpoints`
         // attaches the live target and WebSocket as soon as the tunnel comes up.
-        let (machine_id, project_id, server_session_id, remote) = match &key {
+        let (machine_id, project_id, server_session_id, remote) = match key {
             GpuiWorkspaceTerminalSessionKey::Local(key) => (
                 crate::app::gx_chat::LOCAL_MACHINE_ID.to_string(),
                 key.project_id.clone(),
@@ -92,7 +109,7 @@ impl GhostexGpuiApp {
                 self.gpui_remote_gxserver_request_target(&key.remote_machine_id),
             ),
         };
-        let config = NativeChatConfig {
+        NativeChatConfig {
             machine_id,
             project_id,
             session_id: server_session_id,
@@ -103,18 +120,72 @@ impl GhostexGpuiApp {
             client_id: format!("native-desktop-{}", std::process::id()),
             remote,
             initial_snapshot: None,
-            initial_presentation: self.initial_session_chat_presentation(Some(&key)),
+            initial_presentation: self.initial_session_chat_presentation(Some(key)),
             in_flow: false,
             page_box: None,
-        };
-        if let Some(view) = existing {
-            self.agents_chat_page_states
-                .get_mut(&session_id)?
-                .account_key = Some(key);
-            view.update(cx, |view, cx| view.bind_launched_session(config, cx));
-            return Some(view);
         }
-        Some(self.insert_native_chat(config, Some(key), cx))
+    }
+
+    /// The chat staged in the tab `shell` of a project that is not on screen was made: its box is
+    /// that session's now, and a message that waits in it goes out.
+    pub(crate) fn bind_parked_native_chat(
+        &mut self,
+        project_id: &str,
+        shell: TerminalSessionId,
+        key: GpuiWorkspaceTerminalSessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let config = self.native_chat_config(&key, shell, cx);
+        let parked = self
+            .parked_agents_chat_runtimes_by_project
+            .get_mut(project_id);
+        let Some((view, state)) = parked.and_then(|parked| {
+            let view = parked.native_views.get(&shell)?.clone();
+            Some((view, parked.page_states.get_mut(&shell)?))
+        }) else {
+            return;
+        };
+        state.account_key = Some(key);
+        view.update(cx, |view, cx| view.bind_launched_session(config, cx));
+        Self::send_what_unseen_chat_holds(view, cx);
+        self.refresh_session_chat_runtime_endpoints(false, cx);
+    }
+
+    /// The same for a tab of the project on screen that is behind another one.
+    pub(crate) fn bind_native_chat_behind(
+        &mut self,
+        shell: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let drawn = self.native_chat_visible_sessions.contains(&shell);
+        if drawn || !self.native_chat_views.contains_key(&shell) {
+            return;
+        }
+        if let Some(view) = self.ensure_native_chat(shell, cx) {
+            Self::send_what_unseen_chat_holds(view, cx);
+        }
+    }
+
+    /// Keeps a chat that is not drawn until its messages are out. One that waits for its chat or its
+    /// files goes from the paint, and nothing paints this one.
+    fn send_what_unseen_chat_holds(view: Entity<NativeChatView>, cx: &mut gpui::Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            // Twice in a row, as what was typed last is saved right after.
+            let mut done = 0;
+            while done < 2 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
+                let window = view.read_with(cx, |view, _| view.main_window);
+                let chat = view.clone();
+                Self::update_in_chat_window(&this, window, cx, move |_, window, cx| {
+                    chat.update(cx, |chat, cx| chat.release_held_send(window, cx));
+                });
+                let busy = view.read_with(cx, |view, _| view.has_work_on_its_way());
+                done = if busy { 0 } else { done + 1 };
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn insert_native_chat(
@@ -596,17 +667,7 @@ impl GhostexGpuiApp {
         view.update(cx, |chat, cx| {
             chat.rebind_moved_session(config, Some(send.submission), cx);
         });
-        cx.spawn(async move |_, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(1))
-                    .await;
-                if !view.read_with(cx, |chat, _| chat.has_work_on_its_way()) {
-                    break;
-                }
-            }
-        })
-        .detach();
+        Self::send_what_unseen_chat_holds(view, cx);
         cx.notify();
     }
 

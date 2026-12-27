@@ -121,11 +121,6 @@ impl GhostexGpuiApp {
         preferred_interface: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
-        // Classic's tab for it has been there since the click, maybe with a message in it.
-        if session.machine.is_local() {
-            let message = created_message(&session.project_id, &session.session_id, true, None);
-            self.adopt_agent_launch_placeholder(&message, cx);
-        }
         // Its terminal starts as it opens, and it may have been made to run a command.
         if preferred_interface != Some("chat") {
             let machine_id = session.machine.remote_id();
@@ -195,7 +190,6 @@ impl GhostexGpuiApp {
         self.gx_store.create.counters.created_focuses += 1;
         // A launch staged an instant composer for this project; the created session takes it over,
         // exactly as the runtime's focus post did on arrival.
-        self.adopt_agent_launch_placeholder(&message, cx);
         self.gx_store_take_created_session(&key, cx);
         self.help_chat_timing_session_step(
             project_id,

@@ -215,8 +215,10 @@ impl GhostexGpuiApp {
             return;
         }
         if self.remote_session_row_not_listed_yet(&sidebar_session_id) {
-            let asked = self.gx_store_asked_from().in_its_place();
-            self.focus_remote_session_once_listed(sidebar_session_id, false, Some(asked), cx);
+            let from = self
+                .workspace_terminal_key_for_shell_session(draft)
+                .map(|key| (key, self.gx_store_asked_from().in_its_place()));
+            self.focus_remote_session_once_listed(sidebar_session_id, false, from, cx);
             return;
         }
         self.focus_listed_session_chat_fork_branch(&sidebar_session_id, false, cx);
@@ -235,36 +237,62 @@ impl GhostexGpuiApp {
             && presentation.session(&session).is_none()
     }
 
+    fn gx_store_lists_chat(&self, chat: &crate::GpuiWorkspaceTerminalSessionKey) -> bool {
+        use crate::GpuiWorkspaceTerminalSessionKey::{Local, Remote};
+        let session = match chat {
+            Local(key) => ghostex_gx_core::SessionKey::local(&key.project_id, &key.session_id),
+            Remote(key) => ghostex_gx_core::SessionKey::remote(
+                &key.remote_machine_id,
+                &key.project_id,
+                &key.session_id,
+            ),
+        };
+        let rows = self.gx_store.core.presentation();
+        rows.session(&session).is_some()
+    }
+
     /// Opens the remote session once its row has arrived, or after `REMOTE_ROW_WAIT` as before.
-    /// With `asked` only for a user who is still there by then.
+    /// With `from`, the draft it was and where the user was, only for a user who is still there by
+    /// then. The draft's row may go before the new one arrives, and another chat comes in front by
+    /// itself: that is not the user leaving.
     fn focus_remote_session_once_listed(
         &mut self,
         sidebar_session_id: String,
         terminal: bool,
-        asked: Option<crate::app::gx_store::AskedFrom>,
+        mut from: Option<(
+            crate::GpuiWorkspaceTerminalSessionKey,
+            crate::app::gx_store::AskedFrom,
+        )>,
         cx: &mut gpui::Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
             let started = std::time::Instant::now();
+            let created =
+                ghostex_gx_core::SessionKey::parse_sidebar_session_id(&sidebar_session_id);
+            let mut moved = false;
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(100))
                     .await;
-                let Ok(waiting) = this.update(cx, |this, _| {
-                    this.remote_session_row_not_listed_yet(&sidebar_session_id)
+                let Ok((waiting, left)) = this.update(cx, |this, _| {
+                    let mut left = false;
+                    if let (Some((draft, asked)), Some(created)) = (from.as_mut(), &created)
+                        && !this.gx_store_still_where_asked(&*asked, created)
+                    {
+                        left = moved || this.gx_store_lists_chat(draft);
+                        moved = true;
+                        this.gx_store_moved_by_itself(asked);
+                    }
+                    let waiting = this.remote_session_row_not_listed_yet(&sidebar_session_id);
+                    (waiting, left)
                 }) else {
                     return;
                 };
+                if left {
+                    return;
+                }
                 if !waiting || started.elapsed() >= REMOTE_ROW_WAIT {
                     let _ = this.update(cx, |this, cx| {
-                        let session = ghostex_gx_core::SessionKey::parse_sidebar_session_id(
-                            &sidebar_session_id,
-                        );
-                        if let (Some(asked), Some(session)) = (&asked, &session)
-                            && !this.gx_store_still_where_asked(asked, session)
-                        {
-                            return;
-                        }
                         this.focus_listed_session_chat_fork_branch(
                             &sidebar_session_id,
                             terminal,
