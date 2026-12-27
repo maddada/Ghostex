@@ -11103,6 +11103,7 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [
+        "flow",
         "search",
         "heyGhostex",
         "allAutomations",
@@ -11128,6 +11129,7 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [
+        "flow",
         "search",
         "settings"
       ],
@@ -11263,6 +11265,30 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "string",
       "default": "#f4f4f5",
+      "agentWritable": false
+    },
+    {
+      "key": "flowOpensWindows",
+      "title": "flowOpensWindows",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "flowWayBackShown",
+      "title": "flowWayBackShown",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
       "agentWritable": false
     },
     {
@@ -11592,7 +11618,7 @@
     {
       "key": "islandsEnabled",
       "title": "Ghostex Flow",
-      "subtitle": "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version.",
+      "subtitle": "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs.",
       "tab": "flow",
       "tabTitle": "Flow",
       "section": "flow",

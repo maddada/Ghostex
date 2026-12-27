@@ -513,6 +513,7 @@ impl GhostexGpuiApp {
                 match name.as_str() {
                     "native-mode-intro" => self.open_native_mode_intro_preview(cx),
                     "coordinators-v2-intro" => self.open_coordinators_v2_intro_preview(cx),
+                    "flow-hello" => self.open_flow_hello_preview(cx),
                     "ghostex-way" => self.open_ghostex_way_modal(cx),
                     _ => return Err(RendererCommandError::UnknownDebugModal),
                 }

@@ -289,6 +289,28 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.focus_local_chat(session, window, cx);
+    }
+
+    /// Opens a chat of this computer with `draft` after what its message box has, not sent.
+    pub(crate) fn open_local_chat_with_draft(
+        &mut self,
+        project_id: &str,
+        session_id: &str,
+        draft: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.add_to_native_panel_coordinator_draft(project_id, session_id, draft, cx);
+        self.focus_local_chat(&format!("{project_id}:{session_id}"), window, cx);
+    }
+
+    fn focus_local_chat(
+        &mut self,
+        session: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some((project_id, session_id)) = session.split_once(':') else {
             return;
         };

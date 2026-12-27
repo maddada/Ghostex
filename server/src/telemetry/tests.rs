@@ -39,6 +39,7 @@ fn snapshot(enabled_extensions: EnabledExtensions) -> HeartbeatSnapshot {
         remote_machine_count: 0,
         days_since_install: 4,
         coordinators: Vec::new(),
+        achievements_earned: vec!["captain-on-deck"],
     }
 }
 

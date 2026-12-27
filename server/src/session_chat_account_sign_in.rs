@@ -195,6 +195,16 @@ pub(crate) fn enrich_notice(
     }
 }
 
+/// A Reconnect of this chat: `None` inside while its browser sign-in is open, else why it failed.
+pub(crate) fn progress(project_id: &str, session_id: &str) -> Option<Option<String>> {
+    let sign_ins = SIGN_INS.lock().ok()?;
+    let sign_in = sign_ins.get(&key(project_id, session_id))?;
+    Some(match sign_in.job_id {
+        Some(_) => None,
+        None => Some(sign_in.error.clone().unwrap_or_default()),
+    })
+}
+
 /// What a Reconnect signs in to.
 struct Plan {
     provider: Provider,
@@ -463,6 +473,10 @@ async fn finish(
         Ok(()) => {
             if let Ok(mut sign_ins) = SIGN_INS.lock() {
                 sign_ins.remove(&session_key);
+            }
+            // Its chats ran on the long-lasting token: they all go over to the sign-in there.
+            if crate::accounts::long_token::night_cover::moves_chats(&plan.account.id) {
+                return;
             }
             restart_sessions(state, project_id, session_id, &plan, slept).await;
         }

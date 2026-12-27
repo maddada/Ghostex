@@ -1668,6 +1668,7 @@ pub(crate) fn set_opened(
         page_id,
         true,
     );
+    crate::achievements::note(state, "first-look");
     crate::coordinators::forget_unlinked_coordinator_pages(
         &db,
         &(project_id.to_string(), session_id.to_string()),
