@@ -31,21 +31,18 @@ pub(crate) fn read_agent_restarted_at(
     db: &Connection,
     project_id: &str,
     session_id: &str,
-) -> Vec<i64> {
-    let Ok(mut statement) = db.prepare_cached(
+) -> rusqlite::Result<Vec<i64>> {
+    let mut statement = db.prepare_cached(
         "SELECT restartedAtMs FROM session_agent_restarts WHERE projectId = ?1 AND sessionId = ?2 \
          ORDER BY restartedAtMs DESC LIMIT ?3",
-    ) else {
-        return Vec::new();
-    };
-    let mut times: Vec<i64> = statement
+    )?;
+    let mut times = statement
         .query_map(params![project_id, session_id, KEPT_RESTARTS], |row| {
             row.get(0)
-        })
-        .map(|rows| rows.filter_map(Result::ok).collect())
-        .unwrap_or_default();
+        })?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
     times.reverse();
-    times
+    Ok(times)
 }
 
 /// Settles an open `Working` transcript lifecycle to `Interrupted` when the session is no longer
