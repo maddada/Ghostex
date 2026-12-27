@@ -208,6 +208,8 @@ mod os {
     /// Hyprland, and any window manager after a restore, takes a moment to let go of the maximized
     /// size; a frame asked for before that is dropped.
     const RESTORING: std::time::Duration = std::time::Duration::from_millis(150);
+    /// Hyprland takes the window to its new screen at once.
+    const ARRIVING: std::time::Duration = std::time::Duration::from_millis(40);
 
     pub(in super::super) fn frame(window: &Window, _: bool) -> Bounds<Pixels> {
         let scale = window.scale_factor();
@@ -244,9 +246,16 @@ mod os {
             let _ = cx.update(|window, _| window.zoom_window());
             cx.background_executor().timer(RESTORING).await;
         }
-        let _ = cx.update(|window, _| {
+        let set_frame = |window: &mut Window, _: &mut App| {
             let scale = window.scale_factor();
             window.set_x11_frame(frame.map(|side| side / scale));
-        });
+        };
+        let _ = cx.update(set_frame);
+        // Hyprland reads the size in the scaling of the screen the window comes from. Asked again
+        // once it is there, it reads it in the new screen's; on the same screen nothing changes.
+        if crate::linux_hyprland::running_on_hyprland() {
+            cx.background_executor().timer(ARRIVING).await;
+            let _ = cx.update(set_frame);
+        }
     }
 }
