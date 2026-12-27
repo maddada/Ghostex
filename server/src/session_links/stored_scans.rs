@@ -14,13 +14,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     remember_linear_workspace,
-    transcript_scan::{cache, CachedScan, Scanner, TranscriptLinks},
+    transcript_scan::{cache, Scanner, TranscriptLinks, TranscriptScan},
     SessionLinkRef,
 };
+use crate::{constants::GXSERVER_VERSION, session_chat_rewind_state::SessionChatPendingRewind};
 
-/// Raise it when the scan finds something else in the same words: every transcript is then read in
-/// full once more.
-const SCAN_RULES: u32 = 1;
 /// A transcript that said nothing new is written down again once it grew this much, so a start
 /// reads at most this again of it.
 const WRITE_EVERY_BYTES: u64 = 1024 * 1024;
@@ -28,9 +26,14 @@ const WRITE_EVERY_BYTES: u64 = 1024 * 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StoredScan {
-    rules: u32,
-    length: u64,
+    /// Another version of Ghostex can find something else in the same words, so it reads them all
+    /// once itself.
+    version: String,
+    read_to: u64,
+    seam: u64,
+    len: u64,
     modified_ns: Option<u64>,
+    rewind: Option<SessionChatPendingRewind>,
     opened: Vec<String>,
     mentions: Vec<String>,
     linear_mentions: Vec<String>,
@@ -41,7 +44,7 @@ struct StoredScan {
 }
 
 impl StoredScan {
-    fn of(scan: &CachedScan) -> Self {
+    fn of(scan: &TranscriptScan) -> Self {
         let Scanner {
             links,
             creating_calls,
@@ -50,12 +53,15 @@ impl StoredScan {
         } = &scan.scanner;
         let keys = |links: &[SessionLinkRef]| links.iter().map(SessionLinkRef::key).collect();
         Self {
-            rules: SCAN_RULES,
-            length: scan.len,
+            version: GXSERVER_VERSION.to_string(),
+            read_to: scan.read_to,
+            seam: scan.seam,
+            len: scan.len,
             modified_ns: scan
                 .modified
                 .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
                 .and_then(|at| u64::try_from(at.as_nanos()).ok()),
+            rewind: scan.rewind.clone(),
             opened: keys(&links.opened),
             mentions: keys(&links.mentions),
             linear_mentions: links.linear_mentions.clone(),
@@ -66,14 +72,14 @@ impl StoredScan {
         }
     }
 
-    /// `None` when it was written under other rules or names a link this version cannot read.
-    fn scan(self) -> Option<CachedScan> {
+    /// `None` when another version wrote it, or a link does not read back as it was.
+    fn scan(self) -> Option<TranscriptScan> {
         let links = |keys: Vec<String>| -> Option<Vec<SessionLinkRef>> {
             keys.iter()
-                .map(|key| SessionLinkRef::from_key(key))
+                .map(|key| SessionLinkRef::from_key(key).filter(|link| link.key() == *key))
                 .collect()
         };
-        if self.rules != SCAN_RULES {
+        if self.version != GXSERVER_VERSION {
             return None;
         }
         let links = TranscriptLinks {
@@ -82,12 +88,15 @@ impl StoredScan {
             linear_mentions: self.linear_mentions,
             user_github_mentions: links(self.user_github_mentions)?,
         };
-        Some(CachedScan {
-            len: self.length,
+        Some(TranscriptScan {
+            read_to: self.read_to,
+            seam: self.seam,
+            len: self.len,
             modified: self
                 .modified_ns
                 .and_then(|at| SystemTime::checked_add(&UNIX_EPOCH, Duration::from_nanos(at))),
-            written: Some((self.length, links.clone())),
+            rewind: self.rewind,
+            written: Some((self.read_to, links.clone())),
             scanner: Scanner {
                 links,
                 creating_calls: self.creating_calls,
@@ -98,51 +107,33 @@ impl StoredScan {
     }
 }
 
-/// BLOCKING, once per run: takes up what the last run wrote down.
-pub(crate) fn restore_link_scans(db: &Connection) -> rusqlite::Result<()> {
-    static RESTORED: AtomicBool = AtomicBool::new(false);
-    if !RESTORED.load(Ordering::Acquire) {
-        take_up(db)?;
-        RESTORED.store(true, Ordering::Release);
+/// BLOCKING. What was last written down of the transcript at `path`; `None` when nothing was that
+/// this version can go on from.
+pub(super) fn stored_link_scan(db: &Connection, path: &Path) -> Option<TranscriptScan> {
+    let row: String = db
+        .prepare_cached("SELECT rowJson FROM session_link_scans WHERE path = ?1")
+        .ok()?
+        .query_row([path.to_str()?], |row| row.get(0))
+        .ok()?;
+    let scan = serde_json::from_str::<StoredScan>(&row).ok()?.scan()?;
+    for url in scan.scanner.linear_urls.values() {
+        remember_linear_workspace(url);
     }
-    Ok(())
-}
-
-fn take_up(db: &Connection) -> rusqlite::Result<()> {
-    let mut statement = db.prepare("SELECT path, rowJson FROM session_link_scans")?;
-    let rows = statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
-    let mut cache = cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    for (path, row) in rows {
-        let Some(scan) = serde_json::from_str::<StoredScan>(&row)
-            .ok()
-            .and_then(StoredScan::scan)
-        else {
-            continue;
-        };
-        for url in scan.scanner.linear_urls.values() {
-            remember_linear_workspace(url);
-        }
-        cache.insert(PathBuf::from(path), scan);
-    }
-    Ok(())
+    Some(scan)
 }
 
 /// BLOCKING. Writes down what was read of the open sessions' transcripts since it was last written,
 /// and once per run forgets the transcripts of sessions no longer open.
 pub(crate) fn store_link_scans(db: &Connection, open: &HashSet<PathBuf>) -> rusqlite::Result<()> {
     static SWEPT: AtomicBool = AtomicBool::new(false);
-    let mut changed: Vec<(&Path, StoredScan)> = Vec::new();
+    let mut changed: Vec<(&Path, StoredScan, TranscriptLinks)> = Vec::new();
     {
         let mut cache = cache()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         for path in open {
             if let Some(scan) = cache.get(path).filter(|scan| scan.is_worth_writing()) {
-                changed.push((path, StoredScan::of(scan)));
+                changed.push((path, StoredScan::of(scan), scan.scanner.links.clone()));
             }
         }
     }
@@ -151,7 +142,7 @@ pub(crate) fn store_link_scans(db: &Connection, open: &HashSet<PathBuf>) -> rusq
         return Ok(());
     }
     let transaction = db.unchecked_transaction()?;
-    for (path, scan) in &changed {
+    for (path, scan, _) in &changed {
         let (Some(path), Ok(row)) = (path.to_str(), serde_json::to_string(scan)) else {
             continue;
         };
@@ -177,21 +168,19 @@ pub(crate) fn store_link_scans(db: &Connection, open: &HashSet<PathBuf>) -> rusq
     let mut cache = cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    for (path, stored) in changed {
-        // A pass runs alone, so what was written is what the cache still holds.
-        if let Some(scan) = cache.get_mut(path).filter(|scan| scan.len == stored.length) {
-            scan.written = Some((scan.len, scan.scanner.links.clone()));
+    // A pass runs alone, so what was written is what the cache still holds.
+    for (path, stored, links) in changed {
+        if let Some(scan) = cache.get_mut(path) {
+            scan.written = Some((stored.read_to, links));
         }
     }
     Ok(())
 }
 
-impl CachedScan {
+impl TranscriptScan {
     fn is_worth_writing(&self) -> bool {
-        self.written.as_ref().is_none_or(|(length, links)| {
-            *links != self.scanner.links
-                || self.len < *length
-                || self.len - length > WRITE_EVERY_BYTES
+        self.written.as_ref().is_none_or(|(read_to, links)| {
+            *links != self.scanner.links || self.read_to - read_to > WRITE_EVERY_BYTES
         })
     }
 }
@@ -202,16 +191,18 @@ mod tests {
     use super::*;
     use crate::session_chat::SessionChatTranscriptAgent::Claude;
 
+    fn row(role: &str, content: serde_json::Value) -> String {
+        let message = serde_json::json!({"role": role, "content": content});
+        serde_json::json!({"type": role, "message": message}).to_string() + "\n"
+    }
+
     /// A transcript read in part before a restart gives what one read whole gives, also for a pull
-    /// request whose creation ran across the restart.
+    /// request whose creation ran across the restart and a row that was half written then; one that
+    /// was rewritten since is read from its beginning.
     #[test]
     fn a_scan_goes_on_after_a_restart() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("transcript.jsonl");
-        let row = |role: &str, content: serde_json::Value| {
-            let message = serde_json::json!({"role": role, "content": content});
-            serde_json::json!({"type": role, "message": message}).to_string() + "\n"
-        };
         let call = serde_json::json!([{"type": "tool_use", "id": "c1", "name": "Bash",
             "input": {"command": "gh pr create --fill"}}]);
         let result = serde_json::json!([{"type": "tool_result", "tool_use_id": "c1",
@@ -220,32 +211,47 @@ mod tests {
             "user",
             "GHX-12 and https://linear.app/acme/issue/THE-3/x".into(),
         ) + &row("assistant", call);
-        let after = row("user", result)
-            + &row(
-                "assistant",
-                "see https://github.com/maddada/ghostex/issues/9".into(),
-            );
+        let result = row("user", result);
+        let after = row(
+            "assistant",
+            "see https://github.com/maddada/ghostex/issues/9".into(),
+        );
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!(
             "../storage/migrations/0115_session_link_scans.sql"
         ))
         .unwrap();
         let open = HashSet::from([path.clone()]);
-        let restart = || cache().lock().unwrap().remove(&path);
+        let restart = || drop(cache().lock().unwrap().remove(&path));
+        let scan = |full_reads: usize| {
+            scan_transcript(&db, Claude, &path, "P1", "S1", &mut { full_reads })
+        };
 
-        std::fs::write(&path, &before).unwrap();
-        scan_transcript(Claude, &path, "P1", "S1").unwrap();
+        std::fs::write(&path, before.clone() + &result[..40]).unwrap();
+        assert!(scan(0).is_none(), "a first read counts as a full one");
+        scan(1).unwrap();
         store_link_scans(&db, &open).unwrap();
         restart();
-        take_up(&db).unwrap();
-        let taken_up = cache().lock().unwrap().get(&path).unwrap().len;
-        assert_eq!(taken_up, before.len() as u64);
-        std::fs::write(&path, before + &after).unwrap();
-        let gone_on = scan_transcript(Claude, &path, "P1", "S1").unwrap();
-        restart();
-        let whole = scan_transcript(Claude, &path, "P1", "S1").unwrap();
+        let stored = stored_link_scan(&db, &path).unwrap();
+        assert_eq!(stored.read_to, before.len() as u64);
 
+        std::fs::write(&path, before.clone() + &result + &after).unwrap();
+        let gone_on = scan(0).expect("read on without a full read");
+        restart();
+        db.execute("DELETE FROM session_link_scans", []).unwrap();
+        let whole = scan(1).unwrap();
         assert_eq!(gone_on, whole);
         assert_eq!((whole.opened.len(), whole.linear_mentions.len()), (1, 2));
+
+        store_link_scans(&db, &open).unwrap();
+        restart();
+        let rewritten = row("user", "nothing here".into()).repeat(40);
+        assert!(rewritten.len() > before.len() + result.len() + after.len());
+        std::fs::write(&path, rewritten).unwrap();
+        assert!(
+            scan(0).is_none(),
+            "another text at the place is not read on"
+        );
+        assert_eq!(scan(1).unwrap(), TranscriptLinks::default());
     }
 }

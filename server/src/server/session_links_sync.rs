@@ -21,12 +21,12 @@ use crate::session_git_status::{
     glab_cli_is_available, PullRequestDisposition,
 };
 use crate::session_links::{
-    forget_session_link_mentions_except, gitlab_merge_request_read_due, needs_full_scan,
-    of_linear_team, parse_github_url, parse_pull_request_or_issue_url, presentation_session_links,
-    refresh_gitlab_merge_requests, remember_session_link_mentions, restore_link_scans,
-    scan_transcript, session_link_entries, session_links_read_snapshot, store_link_scans,
-    stored_session_links, write_session_links, SessionLinkKind, SessionLinkRef, SessionLinkSource,
-    StoredSessionLink, MENTIONED_BY_USER,
+    forget_session_link_mentions_except, gitlab_merge_request_read_due, of_linear_team,
+    parse_github_url, parse_pull_request_or_issue_url, presentation_session_links,
+    refresh_gitlab_merge_requests, remember_session_link_mentions, scan_transcript,
+    session_link_entries, session_links_read_snapshot, store_link_scans, stored_session_links,
+    write_session_links, SessionLinkKind, SessionLinkRef, SessionLinkSource, StoredSessionLink,
+    MENTIONED_BY_USER,
 };
 use crate::storage::open_gxserver_database;
 use crate::work_mode::{
@@ -43,7 +43,8 @@ const MAX_GH_CALLS_PER_PASS: usize = 20;
 const MAX_GLAB_READS_PER_PASS: usize = 8;
 /// Requests one pass may send to Linear.
 const MAX_LINEAR_REQUESTS_PER_PASS: usize = 3;
-/// Transcripts one pass may read in full (a first read); later reads only add what is new.
+/// Transcripts one pass may read in full (a first read, or one no longer known); other reads only add
+/// what is new.
 const MAX_FULL_SCANS_PER_PASS: usize = 4;
 
 /// What each open session last published as `links`, so a pass only sends the rows that changed.
@@ -104,7 +105,6 @@ pub(crate) fn run_session_links_refresh_once(
         code: "internalError",
         message: format!("SQLite gxserver state error: {error}"),
     };
-    restore_link_scans(&db).map_err(sqlite)?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     repository.try_with_project_metadata(|projects| {
         let projects_by_id: HashMap<String, &Value> = projects
@@ -242,49 +242,45 @@ pub(crate) fn run_session_links_refresh_once(
             // What the transcript says.
             if let Some((agent, path)) = session_transcript(session) {
                 transcripts.insert(path.clone());
-                let first_read = needs_full_scan(&path);
-                if !first_read || full_scans > 0 {
-                    if first_read {
-                        full_scans -= 1;
+                let scanned =
+                    scan_transcript(&db, agent, &path, &project_id, &session_id, &mut full_scans);
+                if let Some(links) = scanned {
+                    // An orchestrator's own replies only repeat its threads' reports (Q683).
+                    let orchestrator =
+                        crate::coordinators::read_coordinator(&db, &project_id, &session_id)
+                            .ok()
+                            .flatten()
+                            .is_some();
+                    let team_keys = crate::work_mode::project_linear_key(&project_id)
+                        .and_then(cached_linear_team_keys)
+                        .unwrap_or_default();
+                    // A URL of another repo the chat read (research, a dependency) is not offered;
+                    // a Linear ticket only an agent named is offered, never linked (Q666).
+                    remember_session_link_mentions(
+                        &project_id,
+                        &session_id,
+                        links.suggestions(&own_repos, &team_keys, orchestrator),
+                    );
+                    for link in links
+                        .opened
+                        .into_iter()
+                        .filter(|link| link.in_repos(&own_repos))
+                    {
+                        changed |=
+                            stored.add_found(found(link, SessionLinkSource::AgentOpened, None));
                     }
-                    if let Some(links) = scan_transcript(agent, &path, &project_id, &session_id) {
-                        // An orchestrator's own replies only repeat its threads' reports (Q683).
-                        let orchestrator =
-                            crate::coordinators::read_coordinator(&db, &project_id, &session_id)
-                                .ok()
-                                .flatten()
-                                .is_some();
-                        let team_keys = crate::work_mode::project_linear_key(&project_id)
-                            .and_then(cached_linear_team_keys)
-                            .unwrap_or_default();
-                        // A URL of another repo the chat read (research, a dependency) is not offered;
-                        // a Linear ticket only an agent named is offered, never linked (Q666).
-                        remember_session_link_mentions(
-                            &project_id,
-                            &session_id,
-                            links.suggestions(&own_repos, &team_keys, orchestrator),
-                        );
-                        for link in links
-                            .opened
-                            .into_iter()
-                            .filter(|link| link.in_repos(&own_repos))
-                        {
-                            changed |=
-                                stored.add_found(found(link, SessionLinkSource::AgentOpened, None));
-                        }
-                        // Tickets other agents' reports or the agent's replies linked before the
-                        // user's-own-words rule leave (`recheck_mentions`).
-                        changed |= stored.recheck_mentions(&links.linear_mentions);
-                        for identifier in links.linear_mentions {
-                            if of_linear_team(&identifier, &team_keys) {
-                                // Dismissed as a suggestion, then typed by the user: it links.
-                                changed |= stored.relink_typed(&format!("linear:{identifier}"));
-                                changed |= stored.add_found(found(
-                                    SessionLinkRef::Linear { identifier },
-                                    SessionLinkSource::Mentioned,
-                                    Some(MENTIONED_BY_USER.to_string()),
-                                ));
-                            }
+                    // Tickets other agents' reports or the agent's replies linked before the
+                    // user's-own-words rule leave (`recheck_mentions`).
+                    changed |= stored.recheck_mentions(&links.linear_mentions);
+                    for identifier in links.linear_mentions {
+                        if of_linear_team(&identifier, &team_keys) {
+                            // Dismissed as a suggestion, then typed by the user: it links.
+                            changed |= stored.relink_typed(&format!("linear:{identifier}"));
+                            changed |= stored.add_found(found(
+                                SessionLinkRef::Linear { identifier },
+                                SessionLinkSource::Mentioned,
+                                Some(MENTIONED_BY_USER.to_string()),
+                            ));
                         }
                     }
                 }
