@@ -1,7 +1,5 @@
 # UX mockups: one HTML file per screen, annotation-friendly classes
 
-Referenced from `AGENTS.md` ("UX mockups"). Full conventions, moved here verbatim on 2026-09-18.
-
 When asked to mock up a UI or a flow, build it as static HTML, not as product code:
 
 - **Location**: `docs/<today's date, YYYY-MM-DD>/<topic>/`. One folder per mockup topic.

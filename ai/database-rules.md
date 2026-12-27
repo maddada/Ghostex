@@ -64,4 +64,4 @@ the file at build time (`apps/desktop/src/go_back/mod.rs`).
 
 ## Client storage
 
-Storage ownership, validation, budgets, revision checks and recovery rules live in `packages/client-storage/`; saved data must survive migrations. More: "Chat and sidebar" in `ai/repository-map.md`.
+What the app saves on a computer or phone (`client-storage.sqlite3`) has its ownership, validation, budgets, revision checks and recovery rules in `packages/client-storage/`. On the desktop only the Rust storage doors read and write it (`packages/client-storage-native`, `gx_store/sidebar_ui_storage.rs`, `gx_store/records_storage.rs`). Saved data must survive migrations.

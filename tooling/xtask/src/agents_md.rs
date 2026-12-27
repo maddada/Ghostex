@@ -7,8 +7,8 @@ use std::fs;
 use crate::util::{root, Res};
 
 /// CDXC:RepoStructure 2026-12-28 WHY:
-/// AGENTS.md passed Codex's cut on 2026-09-02 and stayed over it until 2026-12-24, then passed its own 32,000 byte rule again within three days, because nothing checked it. Every Antigravity thread since at least 2026-11-22 lost the end of it, and broke rules that stood there. The limit leaves room below Antigravity's 24,000 for a global rules file.
-const LIMIT: usize = 16_000;
+/// AGENTS.md passed Codex's cut on 2026-09-02 and stayed over it until 2026-12-24, then passed its own 32,000 byte rule again within three days, because nothing checked it. Every Antigravity thread since at least 2026-11-22 lost the end of it, and broke rules that stood there. User (2026-12-28): "we don't need all the actual instructions there", so the limit sits just above what every thread needs, far below any cut.
+const LIMIT: usize = 8_000;
 
 /// 1 when AGENTS.md is over the limit or names an `ai/` file that is gone, else 0.
 pub fn check() -> Res<i32> {
