@@ -37,7 +37,7 @@ use crate::{
         DomainRepository, DomainStateError,
     },
     paths::GxserverPaths,
-    session_chat_queue_suggestions::{put_ahead_of_entries, Entry, QueuedSuggestion},
+    session_chat_queue_suggestions::{is_early, put_ahead_of_entries, Entry, QueuedSuggestion},
     storage::open_gxserver_database,
 };
 
@@ -110,9 +110,18 @@ pub struct SessionChatQueuedPrompt {
     /// a message. A client from before it shows the entry as a message with the same words.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub suggestions: Vec<QueuedSuggestion>,
-    /// An entry the user may still be adding to: passed over until its minute is up.
+    /// When the user put the last one in, on an entry only.
     #[serde(skip)]
-    pub early: bool,
+    pub last_suggestion_at: Option<String>,
+}
+
+impl SessionChatQueuedPrompt {
+    /// An entry the user may still be adding to: passed over until its minute is up. Worked out
+    /// when asked, since the row is kept in memory (session_chat_queue_stored.rs) and the minute
+    /// ends without a write.
+    fn is_early(&self) -> bool {
+        self.last_suggestion_at.as_deref().is_some_and(is_early)
+    }
 }
 
 /// What a waiting row shows: the full sentence and the status chip's short label.
@@ -493,7 +502,7 @@ impl SessionChatQueueSnapshot {
             .enumerate()
             .find(|(at, prompt)| {
                 !prompt.paused
-                    && !prompt.early
+                    && !prompt.is_early()
                     && prompt.state != SESSION_CHAT_QUEUE_STATE_FAILED
                     && !held_behind_failed(&self.queue, *at)
             })
@@ -687,7 +696,7 @@ pub fn handle_session_chat_queue_endpoint(
                     compact_reason: None,
                     after_restart: false,
                     suggestions: Vec::new(),
-                    early: false,
+                    last_suggestion_at: None,
                 };
                 let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
                 let mut value = snapshot_value(&snapshot);
@@ -1654,86 +1663,40 @@ pub(crate) fn read_snapshot(
     // Capture BEFORE reading DB rows (linearizable version barrier against concurrent mutations).
     let inbox_version = current_inbox_version(project_id, session_id);
     let begun = before_read_transaction(db);
+    let queue_begun = crate::session_chat_queue_stored::before_read_transaction(db);
     with_read_tx(db, |db| {
-        let pending_model_selection =
-            crate::session_chat_model_selection::read_pending(db, project_id, session_id);
-        let queue_version: i64 = db
-            .query_row(
-                r#"
-                SELECT COALESCE(
-                    (SELECT version FROM session_chat_queue_versions WHERE projectId = ?1 AND sessionId = ?2),
-                    (SELECT MAX(version) FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2),
-                    0
-                )
-                "#,
-                params![project_id, session_id],
-                |row| row.get(0),
-            )
-            .map_err(sql_error)?;
-        let mut statement = db
-            .prepare_cached(
-                r#"
-                SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend,
-                  imagePaths, version, paused, compactReason, suggestions
-                FROM session_chat_queued_prompts
-                WHERE projectId = ?1 AND sessionId = ?2
-                ORDER BY position, createdAt, promptId
-                "#,
-            )
-            .map_err(sql_error)?;
-        let mut queue = statement
-            .query_map(params![project_id, session_id], |row| {
-                let id: String = row.get(0)?;
-                let state: String = row.get(2)?;
-                let version: i64 = row.get(8)?;
-                let paused: bool = row.get(9)?;
-                let entry = Entry::decode(row.get(11)?);
-                let wait = if paused && state != SESSION_CHAT_QUEUE_STATE_FAILED {
-                    Some(QueueWait {
-                        text: PAUSED_WAIT_REASON.to_string(),
-                        label: PAUSED_WAIT_LABEL.to_string(),
-                        send_now: false,
-                    })
-                } else {
-                    queue_wait_reason(&id).or_else(|| {
-                        (entry.is_some() && state == SESSION_CHAT_QUEUE_STATE_QUEUED)
-                            .then(entry_wait)
-                    })
-                };
-                let send_now = wait.as_ref().is_some_and(|wait| wait.send_now);
-                let (wait_reason, wait_label) = wait.map(|wait| (wait.text, wait.label)).unzip();
-                let (error_message, after_restart) = split_restart_mark(&state, row.get(3)?);
-                Ok(SessionChatQueuedPrompt {
-                    send_now,
-                    wait_reason,
-                    wait_label,
-                    id,
-                    text: row.get(1)?,
-                    state,
-                    error_message,
-                    after_restart,
-                    created_at: row.get(4)?,
-                    updated_at: row.get(5)?,
-                    startup_send: row.get(6)?,
-                    image_paths: crate::session_chat_queue_attachments::decode(row.get(7)?),
-                    version: u64::try_from(version).ok(),
-                    paused,
-                    compact_reason: row.get(10)?,
-                    early: entry.as_ref().is_some_and(Entry::is_early),
-                    suggestions: entry.map(|entry| entry.items).unwrap_or_default(),
+        let (stored, session) = crate::session_chat_queue_stored::read_with(
+            db,
+            project_id,
+            session_id,
+            queue_begun,
+            || read_frame_session(db, project_id, session_id, begun),
+        )?;
+        let mut queue = stored.prompts.clone();
+        for prompt in &mut queue {
+            let wait = if prompt.paused && prompt.state != SESSION_CHAT_QUEUE_STATE_FAILED {
+                Some(QueueWait {
+                    text: PAUSED_WAIT_REASON.to_string(),
+                    label: PAUSED_WAIT_LABEL.to_string(),
+                    send_now: false,
                 })
-            })
-            .map_err(sql_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(sql_error)?;
+            } else {
+                queue_wait_reason(&prompt.id).or_else(|| {
+                    (prompt.last_suggestion_at.is_some()
+                        && prompt.state == SESSION_CHAT_QUEUE_STATE_QUEUED)
+                        .then(entry_wait)
+                })
+            };
+            prompt.send_now = wait.as_ref().is_some_and(|wait| wait.send_now);
+            (prompt.wait_reason, prompt.wait_label) =
+                wait.map(|wait| (wait.text, wait.label)).unzip();
+        }
         for at in 0..queue.len() {
             if held_behind_failed(&queue, at) {
                 queue[at].wait_reason = Some(BEHIND_FAILED_WAIT_REASON.to_string());
                 queue[at].wait_label = Some(BEHIND_FAILED_WAIT_LABEL.to_string());
             }
         }
-        let draft = crate::session_chat_draft_versions::read(db, project_id, session_id)?;
-        let session = read_frame_session(db, project_id, session_id, begun);
         let runtime = session
             .as_deref()
             .map_or(&Value::Null, |session| &session["runtimeSettings"]);
@@ -1749,10 +1712,8 @@ pub(crate) fn read_snapshot(
             forked_at: session
                 .as_deref()
                 .and_then(crate::session_chat_open_questions::forked_at),
-            agent_restarted_at: crate::session_chat_agent_restarts::read_agent_restarted_at(
-                db, project_id, session_id,
-            ),
-            secret_lines: crate::secret_requests::read_secret_lines(db, project_id, session_id),
+            agent_restarted_at: stored.agent_restarted_at.clone(),
+            secret_lines: stored.secret_lines.clone(),
             later_question_ids: lists.later,
             later_question_until: lists.until,
             unavailable_modes: session
@@ -1780,11 +1741,13 @@ pub(crate) fn read_snapshot(
             account_switch_queued: crate::accounts::queued_switch::read(runtime),
             api_retry: api_retry(runtime),
             queue,
-            queue_version: u64::try_from(queue_version).ok(),
+            queue_version: u64::try_from(stored.version).ok(),
             inbox_version: Some(inbox_version),
-            draft,
-            pending_model_selection,
-            first_message: crate::session_chat_first_message::read(db, project_id, session_id),
+            draft: stored.draft.clone(),
+            pending_model_selection: stored.model_selection.clone(),
+            first_message: stored.first_message.clone().map(|message| {
+                crate::session_chat_first_message::with_card_words(message, project_id, session_id)
+            }),
         })
     })
 }
@@ -1860,7 +1823,7 @@ pub(crate) fn append_prompt(
             compact_reason: compact_reason.map(str::to_string),
             after_restart: false,
             suggestions: Vec::new(),
-            early: false,
+            last_suggestion_at: None,
         };
         db.execute(
             r#"
@@ -2751,7 +2714,10 @@ fn fail_prompt(
 }
 
 /// A row's `errorMessage` as clients see it, and whether it is the restart's mark on a waiting row instead.
-fn split_restart_mark(state: &str, error_message: Option<String>) -> (Option<String>, bool) {
+pub(crate) fn split_restart_mark(
+    state: &str,
+    error_message: Option<String>,
+) -> (Option<String>, bool) {
     if state != SESSION_CHAT_QUEUE_STATE_FAILED
         && error_message.as_deref() == Some(SESSION_CHAT_QUEUE_RESTART_REASON)
     {
@@ -2792,7 +2758,7 @@ pub(crate) fn read_prompt(
             let (wait_reason, wait_label) = wait.map(|wait| (wait.text, wait.label)).unzip();
             let state: String = row.get(2)?;
             let (error_message, after_restart) = split_restart_mark(&state, row.get(3)?);
-            let entry = Entry::decode(row.get(11)?);
+            let (last_suggestion_at, suggestions) = Entry::decode_parts(row.get(11)?);
             Ok(SessionChatQueuedPrompt {
                 send_now,
                 wait_reason,
@@ -2809,8 +2775,8 @@ pub(crate) fn read_prompt(
                 version: u64::try_from(version).ok(),
                 paused: row.get(9)?,
                 compact_reason: row.get(10)?,
-                early: entry.as_ref().is_some_and(Entry::is_early),
-                suggestions: entry.map(|entry| entry.items).unwrap_or_default(),
+                suggestions,
+                last_suggestion_at,
             })
         },
     )
@@ -2926,7 +2892,7 @@ fn internal_error(error: anyhow::Error) -> DomainStateError {
     }
 }
 
-fn sql_error(error: rusqlite::Error) -> DomainStateError {
+pub(crate) fn sql_error(error: rusqlite::Error) -> DomainStateError {
     DomainStateError {
         code: "internalError",
         message: format!("SQLite session-chat queue state error: {error}"),

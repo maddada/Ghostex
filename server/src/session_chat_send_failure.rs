@@ -798,16 +798,14 @@ fn settle_held_on_closed(state: &AppState) {
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     for ((project_id, session_id), prompt_id, due) in held {
-        let lifecycle = repository
-            .get_session(&project_id, &session_id)
+        let session = repository
+            .get_shared_session(&project_id, &session_id)
             .ok()
-            .flatten()
-            .and_then(|session| {
-                session
-                    .get("lifecycleState")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            });
+            .flatten();
+        let lifecycle = session
+            .as_deref()
+            .and_then(|session| session.get("lifecycleState"))
+            .and_then(Value::as_str);
         let snapshot = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
             &db,
             &project_id,
@@ -815,7 +813,7 @@ fn settle_held_on_closed(state: &AppState) {
         );
         let resolved = is_resolved_coordinator_thread(&db, &project_id, &session_id);
         let waiting = !resolved
-            && lifecycle.as_deref().is_some_and(|state| state != "running")
+            && lifecycle.is_some_and(|state| state != "running")
             && snapshot
                 .queue
                 .iter()
@@ -828,7 +826,15 @@ fn settle_held_on_closed(state: &AppState) {
                     .remove(&(project_id.clone(), session_id.clone()));
             }
             publisher.publish_marker(&project_id, &session_id, HELD_ON_CLOSED_SESSION_KEY, None);
-        } else if due {
+        } else if due
+            // This runs every second, and a write that finds the mark there still makes every
+            // other writer wait for its turn.
+            && !session.is_some_and(|session| {
+                session["runtimeSettings"]
+                    .get(HELD_ON_CLOSED_SESSION_KEY)
+                    .is_some()
+            })
+        {
             publisher.publish_marker(
                 &project_id,
                 &session_id,

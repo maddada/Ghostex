@@ -131,7 +131,7 @@ pub struct Document {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub page_open_questions: BTreeMap<String, usize>,
     /// The question pages and forms put off "For later" that still wait for answers, so their
-    /// cards say so and offer "Back to unanswered" (`questions::later`).
+    /// cards say so and offer "Not for later" (`questions::later`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub later_questions: Vec<String>,
     /// The pages the reader starred, by page id, each star on the newest version of its file

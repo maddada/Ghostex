@@ -297,6 +297,21 @@ pub(crate) struct SidebarRailState {
 }
 
 impl SidebarRailState {
+    /// The rail of a window whose saved layout had its other icons pinned open, or not.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn restored(pinned_open: bool) -> Self {
+        Self {
+            fold: super::fold::RailFold::restored(pinned_open),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the icons behind the arrow are pinned open.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn pinned_open(&self) -> bool {
+        self.fold.pinned
+    }
+
     /// Where item `key`'s button was last painted.
     pub(crate) fn item_bounds(&self, key: &str) -> RailBounds {
         self.items

@@ -82,36 +82,27 @@ pub(crate) fn write(db: &Connection, lines: &[ChatSecretLine]) -> rusqlite::Resu
 }
 
 /// The session's lines, oldest first.
-pub(crate) fn read(db: &Connection, project_id: &str, session_id: &str) -> Vec<SecretLine> {
-    let Ok(mut statement) = db.prepare_cached(
+pub(crate) fn read_stored(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> rusqlite::Result<Vec<SecretLine>> {
+    let mut statement = db.prepare_cached(
         "SELECT lineId, label, outcome, atMs FROM session_secret_lines \
          WHERE projectId = ?1 AND sessionId = ?2 ORDER BY atMs DESC, lineId DESC LIMIT ?3",
-    ) else {
-        return Vec::new();
-    };
-    let mut lines: Vec<SecretLine> = statement
+    )?;
+    let mut lines = statement
         .query_map(params![project_id, session_id, KEPT_LINES], |row| {
-            Ok((
-                row.get::<_, String>(2)?,
-                SecretLine {
-                    id: row.get(0)?,
-                    label: row.get(1)?,
-                    outcome: SecretLineOutcome::Unknown,
-                    at_ms: row.get(3)?,
-                },
-            ))
-        })
-        .map(|rows| {
-            rows.filter_map(Result::ok)
-                .map(|(outcome, line)| SecretLine {
-                    outcome: SecretLineOutcome::parse(&outcome),
-                    ..line
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+            Ok(SecretLine {
+                id: row.get(0)?,
+                label: row.get(1)?,
+                outcome: SecretLineOutcome::parse(&row.get::<_, String>(2)?),
+                at_ms: row.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     lines.reverse();
-    lines
+    Ok(lines)
 }
 
 /// Moves a closed session's lines onto the session that restored it.

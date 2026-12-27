@@ -4,6 +4,9 @@
 //! CDXC:Islands 2026-12-26 DECISION:
 //! User: "in flow mode i can't drag directly from the sidebar onto the main area to place a sessino from sidebar". A strip has one project's sessions only (flow.rs), so a session of another project gets no place between them: letting go opens it in its own strip. Over a message box the row is a link, whatever its project (user, 2026-11-12, gx_store/session_mentions.rs).
 //!
+//! CDXC:Islands 2026-12-27 DECISION:
+//! User, of several selected sessions of which a drag moved one: "i tried select a bunch and drag them to sessinos elow and it didn't work". Several selected rows land here together in the sidebar's order: next to each other beside an island, or as its tabs in the middle of one. Those of another project stay out, and the drag says so.
+//!
 //! SEE-ALSO: apps/desktop/src/app/session_pane_placement.rs, the same drag onto Classic's panes.
 
 use ghostex_gx_core::SessionKey;
@@ -24,6 +27,10 @@ use crate::app::native_sidebar::drag::SidebarDrag;
 /// The row that is over the strip.
 pub(super) struct Carried {
     row: String,
+    /// All the selected rows in the sidebar's order when it is one of several, else none.
+    selection: std::rc::Rc<[String]>,
+    /// What is said of the selected rows that have no place in its strip.
+    stay_out: Option<SharedString>,
     /// What it is in the strip, if it is open there.
     open: Option<ContentId>,
     /// The strip it opens in, and what is said while another one is in view.
@@ -121,6 +128,8 @@ impl GhostexGpuiApp {
                     cx.stop_propagation();
                 }
             }));
+            carried.stay_out = self.says_who_stays_out(&drag.selection, carried.lane, cx);
+            carried.selection = drag.selection.clone();
             stage.update(cx, |stage, _| stage.carried = Some(carried));
         }
         // A click just before the drag can still be opening it.
@@ -193,12 +202,60 @@ impl GhostexGpuiApp {
         };
         Some(Carried {
             row: row.to_string(),
+            selection: [].into(),
+            stay_out: None,
             open,
             lane: strip.lane,
             elsewhere: elsewhere.into(),
             instead,
             into: None,
             escape: None,
+        })
+    }
+
+    /// Those of `rows` that can stand in `lane`.
+    fn rows_along(&mut self, rows: &[String], lane: LaneId, cx: &mut Context<Self>) -> Vec<String> {
+        let mut along = rows.to_vec();
+        along.retain(|row| {
+            let carried = self.carried(row, cx);
+            carried.is_some_and(|carried| carried.lane == lane && carried.instead.is_none())
+        });
+        along
+    }
+
+    /// The line under the drag for those of `rows` that can't stand in `lane`.
+    fn says_who_stays_out(
+        &mut self,
+        rows: &[String],
+        lane: LaneId,
+        cx: &mut Context<Self>,
+    ) -> Option<SharedString> {
+        let out = rows.len() - self.rows_along(rows, lane, cx).len();
+        // One in a window of its own, or that opens as a web page, can be of this project.
+        let elsewhere = |row: &&String| {
+            let carried = self.carried(row, cx);
+            carried.is_some_and(|carried| carried.lane != lane)
+        };
+        let other_projects = rows.iter().filter(elsewhere).count() == out;
+        let count = out.to_string();
+        let count = [("count", count.as_str())];
+        Some(match (out, other_projects) {
+            (0, _) => return None,
+            (1, true) => tr("One chat of another project stays out").into(),
+            (1, false) => tr("One chat can’t open here").into(),
+            (_, true) => tr_args("{count} chats of other projects stay out", &count).into(),
+            (_, false) => tr_args("{count} chats can’t open here", &count).into(),
+        })
+    }
+
+    /// What the strip shows of a row's session, open there already or not.
+    fn row_content(&mut self, row: &str, cx: &mut Context<Self>) -> Option<Content> {
+        let session = SessionKey::parse_sidebar_session_id(row)?;
+        let open = self.islands.contents.id_of(&session);
+        let open = open.and_then(|id| self.island_content(id, cx));
+        open.or_else(|| {
+            let kind = self.island_kind(&session, None)?;
+            Some(self.island_opened(session, kind))
         })
     }
 
@@ -219,16 +276,18 @@ impl GhostexGpuiApp {
             return false;
         }
         // A quick drag begins with the last move before the release, over the row it came from.
+        let mut selection: std::rc::Rc<[String]> = [].into();
         let row = match carried {
             Some(mut carried) => {
                 carried.over_box(None, cx);
+                selection = carried.selection;
                 Some(carried.row)
             }
-            None => self
-                .native_sidebar
-                .dragging
-                .clone()
-                .and_then(|(kind, row)| (kind == "session").then_some(row)),
+            None => {
+                selection = self.native_sidebar.drag_selection.clone();
+                let dragging = self.native_sidebar.dragging.clone();
+                dragging.and_then(|(kind, row)| (kind == "session").then_some(row))
+            }
         };
         // Read again: it can have been opened, or have got a window of its own, on the way here.
         let Some((row, carried)) = row.and_then(|row| {
@@ -243,21 +302,44 @@ impl GhostexGpuiApp {
                 chat.update(cx, |chat, cx| {
                     chat.insert_composer_drop_text(&link, window, cx);
                 });
+                self.dropped_native_sidebar_selection(&row, cx);
             }
             return true;
         }
+        let own = Some(&row).filter(|_| carried.instead.is_none());
+        let content = own.and_then(|row| self.row_content(row, cx));
+        // Where the row lands. In another project's strip it only opens in its own.
+        let (empty, lands) = {
+            let stage = stage.read(cx);
+            let current = stage.scene.lanes.current().map(|lane| lane.id);
+            let empty = stage.takes_whole_strip_of(&carried);
+            let own = current == Some(carried.lane) || stage.scene.in_overview();
+            (empty, empty || own)
+        };
+        let mut all: Vec<Content> = Vec::new();
+        if content.is_some() && lands {
+            for row in self.rows_along(&selection, carried.lane, cx) {
+                all.extend(self.row_content(&row, cx));
+            }
+        }
         let session = SessionKey::parse_sidebar_session_id(&row);
-        let content = session.filter(|_| carried.instead.is_none());
-        let content = content.and_then(|session| {
-            let open = carried.open.and_then(|id| self.island_content(id, cx));
-            open.or_else(|| {
-                let kind = self.island_kind(&session, None)?;
-                Some(self.island_opened(session, kind))
-            })
-        });
-        stage.update(cx, |stage, cx| {
-            stage.row_dropped(carried, content, position, window, cx);
-        });
+        match content.zip(session).filter(|_| empty && !all.is_empty()) {
+            // All of them are in the strip before the click below: it opens the row now or a moment
+            // later, and what has no place in a strip by then is forgotten (`islands_reconcile`).
+            Some((content, session)) => {
+                let (strip, order) = self.islands_row_for(&session, Some(content.id), cx);
+                stage.update(cx, |stage, cx| {
+                    stage.carried = None;
+                    stage.open_content(content, &strip, &order, &[], cx);
+                    stage.scene.gather(&all, content.id, false);
+                    stage.note_change();
+                    stage.announce(cx);
+                });
+            }
+            None => stage.update(cx, |stage, cx| {
+                stage.row_dropped(carried, content, &all, position, window, cx);
+            }),
+        }
         // From here it is a click on the row: it goes there, and wakes it.
         self.dispatch_native_sidebar_ui(
             json!({"type": "selectSession", "sessionId": row, "mode": "focus"}),
@@ -292,9 +374,10 @@ impl IslandsStage {
             return Some(tr(instead).into());
         }
         // With nothing open the whole strip is its place (`takes_whole_strip`).
+        let stay_out = carried.stay_out.clone().filter(|_| !boxed);
         if self.scene.lanes.list().is_empty() {
             cx.notify();
-            return None;
+            return stay_out;
         }
         let current = self.scene.lanes.current().map(|lane| lane.id);
         let own = current == Some(carried.lane);
@@ -302,14 +385,20 @@ impl IslandsStage {
         let elsewhere = carried.elsewhere.clone();
         let lands = (own || self.scene.in_overview()) && self.scene.carry(open, lane, at, boxed);
         self.wake(window, cx);
-        (!lands && !boxed && (!own || self.scene.in_overview())).then_some(elsewhere)
+        match !lands && !boxed && (!own || self.scene.in_overview()) {
+            true => Some(elsewhere),
+            false => stay_out.filter(|_| lands),
+        }
     }
 
     /// Whether a row let go of now has the empty strip to itself.
     pub(super) fn takes_whole_strip(&self) -> bool {
         let carried = self.carried.as_ref();
-        carried.is_some_and(|carried| carried.instead.is_none())
-            && self.scene.lanes.list().is_empty()
+        carried.is_some_and(|carried| self.takes_whole_strip_of(carried))
+    }
+
+    fn takes_whole_strip_of(&self, carried: &Carried) -> bool {
+        carried.instead.is_none() && self.scene.lanes.list().is_empty()
     }
 
     /// The row is not over the strip any more. Returns whether it was.
@@ -334,6 +423,7 @@ impl IslandsStage {
         &mut self,
         carried: Carried,
         content: Option<Content>,
+        all: &[Content],
         position: gpui::Point<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -342,7 +432,11 @@ impl IslandsStage {
         self.row_over(position, window, cx);
         self.carried = None;
         let at = on_stage(position, self.origin);
-        if content.is_some_and(|content| self.scene.carry_end(content, at)) {
+        let tabs = self.scene.lands_as_tab();
+        if let Some(content) = content.filter(|content| self.scene.carry_end(*content, at)) {
+            if !all.is_empty() {
+                self.scene.gather(all, content.id, tabs);
+            }
             self.note_change();
         }
         self.row_put_back(window, cx);

@@ -51,14 +51,21 @@ impl Entry {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
     }
 
-    /// Whether the minute after the last one is still running. A clock that was set back never
-    /// makes it longer.
-    pub(crate) fn is_early(&self) -> bool {
-        chrono::DateTime::parse_from_rfc3339(&self.last_queued_at).is_ok_and(|last| {
-            let since = chrono::Utc::now().signed_duration_since(last).num_seconds();
-            (0..QUIET_SECONDS).contains(&since)
-        })
+    /// When the last one was put in and what is in it, of an entry's column; `None` and nothing for
+    /// a message's.
+    pub(crate) fn decode_parts(column: Option<String>) -> (Option<String>, Vec<QueuedSuggestion>) {
+        let entry = Self::decode(column).map(|entry| (entry.last_queued_at, entry.items));
+        entry.map_or((None, Vec::new()), |(at, items)| (Some(at), items))
     }
+}
+
+/// Whether the minute after the last one is still running. A clock that was set back never makes it
+/// longer.
+pub(crate) fn is_early(last_queued_at: &str) -> bool {
+    chrono::DateTime::parse_from_rfc3339(last_queued_at).is_ok_and(|last| {
+        let since = chrono::Utc::now().signed_duration_since(last).num_seconds();
+        (0..QUIET_SECONDS).contains(&since)
+    })
 }
 
 /// A stored entry.
