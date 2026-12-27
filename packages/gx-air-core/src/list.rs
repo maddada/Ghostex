@@ -227,8 +227,11 @@ pub fn build(
                 icon_tile: project.and_then(|project| project.icon_tile.clone()),
                 ghost_color: project.and_then(|project| project.ghost_color.clone()),
                 icon_data_url: project.and_then(|project| {
-                    let found = project.discovered_icon_data_url.clone();
-                    project.icon_data_url.clone().or(found)
+                    project
+                        .icon_data_url
+                        .as_deref()
+                        .or(project.discovered_icon_data_url.as_deref())
+                        .map(str::to_string)
                 }),
                 main: None,
                 coordinators: Vec::new(),
