@@ -17,7 +17,8 @@
                                                         test-slot that has waited for a minute)
 
 Something new starts only while the group's own memory (caches left out) plus what it will need stays under the group's
-MemoryHigh, and 8 GB of the computer stay free. One Android emulator and one Windows VM at a time.
+MemoryHigh, and 8 GB of the computer stay free. Below 10 GB free nothing new starts. Where agent-guard runs, the limit follows
+what is free: MemoryHigh counts while 14 GB stay free after the start, and the smaller usual limit when not. One Android emulator and one Windows VM at a time.
 A turn ends with its process. A session that holds one kind gets its first of another kind without waiting for the shared cores,
 so two sessions that each need an app and an emulator can't block each other. The total can go over by that.
 Browsers pass: two may always run, apps and emulators leave a part of the total to them, and a browser counts as 1 core in its first minutes.
@@ -49,7 +50,8 @@ SHORT = 5 * 60                                       # seconds a browser counts 
 # record says "browser" (the least memory) and a start 2 hours back (no cores), with the truth in "real" and "began";
 # agent-guard fills up the rest with "pad" records, so that they start one exactly when these rules would.
 OLD_MEMORY, OLD_FORGOTTEN = 18, 2 * 3600
-KEEP_FREE = 8                                        # GB that stay available on the computer after a test took its share
+KEEP_FREE, STOP = 8, 10                              # GB that stay available on the computer after a test took its share; below STOP nothing new starts
+PLENTY = 14                                          # GB that have to stay available for more than the usual limit
 SLICE = "ghostex-agent-work.slice"
 RUNTIME = f"/run/user/{os.getuid()}" if hasattr(os, "getuid") else ""
 FOLDER = os.environ.get("TEST_SLOT_DIR") or RUNTIME + "/ghostex-test-slots"
@@ -129,6 +131,13 @@ def group():
     except (OSError, ValueError, KeyError): return 0, ALL_MEMORY
 
 
+def usual():
+    """The limit when little is free, from agent-guard, which then also lowers MemoryHigh. None: MemoryHigh is the only one."""
+    try:
+        with open(FOLDER + "/usual") as f: return float(f.read())
+    except (OSError, ValueError): return None
+
+
 def growth(held):
     """GB that what started a moment ago will still take."""
     return sum(max(0, NEEDS[e["kind"]] - e.get("memory", 0)) for e in held if not e.get("idle") and time.time() - e["since"] < GROWS)
@@ -183,8 +192,8 @@ def missing(kind, session, held, since=None, own=0):
     asked = {e.get("session") for e in entries("waiting") if e["kind"] == kind}
     if before := [s for s in ahead[:ahead.index(session)] if s in asked] if ahead else []: return f"{before[0]} goes first"
     # What a test that just started will take does not show in the free memory yet.
-    free = available() - sum(NEEDS[e["kind"]] for e in held if e.get("slot", True) and time.time() - e["since"] < 60)
-    if free < need + KEEP_FREE: return f"memory: only {free:.0f} GB of the computer is free, it needs {need + KEEP_FREE:.0f}"
+    free = available() - growth(held)
+    if free < max(STOP, need + KEEP_FREE): return f"memory: only {free:.0f} GB of the computer is free, it needs {max(STOP, need + KEEP_FREE):.0f}"
     cores, first_build = total(held)[0], kind == "build" and not any(e["kind"] == "build" for e in held)
     if kind == "browser":
         mine = total([e for e in held if e["kind"] == "browser" and e.get("slot", True)])
@@ -196,7 +205,8 @@ def missing(kind, session, held, since=None, own=0):
     used, high = group()
     # What is paused does not count: nobody touches its memory, so it is the first to be swapped out.
     used += sum(e.get("memory", 0) for e in held if e.get("outside")) + growth(held) - sum(e.get("memory", 0) for e in entries("waiting") if e.get("paused")) + own
-    if first_build or ahead or time.time() - since > PATIENCE: high += OVER
+    over = OVER if first_build or ahead or time.time() - since > PATIENCE else 0
+    high = high + over if usual() is None else high if free - need >= PLENTY else min(high, usual() + over)
     # Something always runs, or servers left behind could keep everybody waiting for good.
     if used + need > high and any(not e.get("idle") for e in held): return f"memory: test work holds {used:.0f} of its {high:.0f} GB, it needs {need:.0f}"
     if second_kind(kind, session, held) or kind == "build" or ahead: return ""

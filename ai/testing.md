@@ -34,7 +34,7 @@ Read this before you start a test server, open a window, drive a page, test a ch
 
 `tooling/test-slot app|emulator|browser|build <command>` waits for its turn, then runs the command with the same pid, output and exit code. It does something only where the computer has set up `ghostex-agent-work.slice`; anywhere else the command just runs.
 
-- **Room is measured, not guessed** (2026-12-28, after the user's computer ran out of memory twice in one night): something new starts when what test work holds, plus what it will need, stays under the slice's `MemoryHigh`, and 8 GB of the computer stay free. One build may go a little over that, so builds never stop altogether.
+- **Room is measured, not guessed** (2026-12-28, after the user's computer ran out of memory twice in one night): something new starts when what test work holds, plus what it will need, stays under the slice's `MemoryHigh`, and 8 GB of the computer stay free. Below 10 GB free nothing new starts. One build may go a little over that, so builds never stop altogether.
 - One Android emulator at a time, for all threads together. Two headless browsers always pass, so take screenshots in short runs. What has waited 10 minutes goes before anything newer.
 - Start it in the background, without a short timeout, and don't start it a second time while it waits. `tooling/test-slot status` says who has a turn, who waits and why.
 - `tooling/test-slot next emulator <session>...` lets these sessions go before everybody else, once each. For a coordinator, when a release or an update waits for one test.
