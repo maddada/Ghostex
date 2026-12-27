@@ -54,11 +54,12 @@ pub(crate) struct MapColors {
     pub(crate) label_dim: Hsla,
     pub(crate) hatch: Hsla,
     pub(crate) hover: Hsla,
-    pub(crate) marked: Hsla,
+    /// The outline of what is selected.
+    pub(crate) picked: Hsla,
 }
 
 impl MapColors {
-    pub(crate) fn new(light: bool, surface: Hsla, ink: Hsla, danger: Hsla) -> Self {
+    pub(crate) fn new(light: bool, surface: Hsla, ink: Hsla) -> Self {
         Self {
             light,
             surface,
@@ -70,7 +71,7 @@ impl MapColors {
                 ink.opacity(0.14)
             },
             hover: ink.opacity(0.6),
-            marked: danger,
+            picked: ink,
         }
     }
 
@@ -122,8 +123,8 @@ impl MapColors {
         mix(hsla(0.58, s, l, 1.0), self.surface, 0.1)
     }
 
-    /// A marked tile, or one inside a marked folder: it all goes together.
-    pub(crate) fn marked_fill(&self) -> Hsla {
-        mix(self.surface, self.marked, 0.22)
+    /// A tile filled with `fill` once it, or a folder it is in, is selected.
+    pub(crate) fn picked_fill(&self, fill: Hsla) -> Hsla {
+        mix(fill, self.label, 0.18)
     }
 }
