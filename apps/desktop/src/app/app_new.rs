@@ -722,7 +722,7 @@ impl GhostexGpuiApp {
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
                 #[cfg(all(
-                    target_os = "macos",
+                    unix,
                     any(debug_assertions, feature = "freeze-detector")
                 ))]
                 crate::app::islands::control::listen(window, cx);

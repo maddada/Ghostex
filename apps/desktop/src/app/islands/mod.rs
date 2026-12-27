@@ -1,6 +1,7 @@
-//! Islands (macOS): the work area as one long strip for each project, of live chats, terminals and
+//! Islands: the work area as one long strip for each project, of live chats, terminals and
 //! web pages beside each other, in place of today's window. Two icons of the rail, Classic and Flow,
-//! switch between them (`RAIL_FLOW_ITEM` in gx-core sidebar_rail.rs) while Islands is on in Settings. Who starts in it: packages/settings-catalog/src/flow.rs.
+//! switch between them (`RAIL_FLOW_ITEM` in gx-core sidebar_rail.rs) while Islands is on in Settings.
+//! Who starts in it, and the systems it is ready on: packages/settings-catalog/src/flow.rs.
 //!
 //! `packages/islands-core` knows where islands and lanes are and how they move. Here: `switch` (which
 //! of the two this window shows), `saved` (the lanes in the window's saved layout), `open` (what
@@ -36,7 +37,7 @@ mod comeback;
 // Never in a published app: the freeze detector's feature is what sets a local start's build apart
 // from a release's (freeze_detector/heartbeat.rs).
 #[cfg(all(
-    target_os = "macos",
+    unix,
     any(debug_assertions, feature = "freeze-detector")
 ))]
 pub(crate) mod control;

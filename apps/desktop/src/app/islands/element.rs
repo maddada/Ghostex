@@ -92,7 +92,7 @@ impl Element for StageElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         #[cfg(all(
-            target_os = "macos",
+            unix,
             any(debug_assertions, feature = "freeze-detector")
         ))]
         super::control::count_frame();

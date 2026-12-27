@@ -113,7 +113,7 @@ pub const CLI_PROXY_API: &str = "cliProxyApi";
 /// section of Settings > Integrations). Experimental; its switch is `ghostexCaptureEnabled`.
 pub const FLOATING_CAPTURE: &str = "floatingCapture";
 /// Ghostex Flow (the rail's Flow and Classic, and the strips of chats, terminals and web pages Flow
-/// shows); its switch is `islandsEnabled`. macOS only; on for new installs (flow.rs).
+/// shows); its switch is `islandsEnabled`. on the systems in flow.rs, and on for new installs there.
 pub const ISLANDS: &str = "islands";
 /// Gx Air (the simple window over the same chats: apps/desktop/src/app/gx_air/); its switch is
 /// `gxAirEnabled`. Beta, off by default.

@@ -110,8 +110,9 @@ pub(crate) struct Islands {
     keyboard_left_behind: bool,
 }
 
+/// Off on every system it isn't ready on (`READY_ON` in packages/settings-catalog/src/flow.rs).
 fn islands_available() -> bool {
-    cfg!(target_os = "macos") && built_in_extension_enabled(ISLANDS)
+    !cfg!(ghostex_web) && built_in_extension_enabled(ISLANDS)
 }
 
 impl Islands {
