@@ -160,6 +160,15 @@ pub(crate) struct PendingWinChar {
 #[cfg(target_os = "windows")]
 const PENDING_WIN_CHAR_TTL: std::time::Duration = std::time::Duration::from_millis(50);
 
+/// Transient single character just typed on macOS (for Press-and-Hold's
+/// `attributedSubstringForProposedRange:` lookup); tied to its expected confirmed UTF-16 document
+/// range so a canceled keydown or script-moved caret never serves stale text. Never logged.
+#[cfg(target_os = "macos")]
+struct LastTypedChar {
+    text: String,
+    expected_range: Option<Range<usize>>,
+}
+
 /// One page's element state between frames.
 #[derive(Default)]
 pub(crate) struct PageFrame {
@@ -177,10 +186,9 @@ pub(crate) struct PageFrame {
     focused: bool,
     /// An input method's text being composed.
     composing: Option<PageComposition>,
-    /// Transient single character just typed (for macOS Press-and-Hold's
-    /// `attributedSubstringForProposedRange:` lookup); never logged and cleared on click/blur/key.
+    /// Transient single character just typed (for macOS Press-and-Hold); cleared on click/blur/key.
     #[cfg(target_os = "macos")]
-    last_typed: Option<String>,
+    last_typed: Option<LastTypedChar>,
     /// Windows `WM_KEYDOWN` awaiting its paired `WM_CHAR`.
     #[cfg(target_os = "windows")]
     pending_win_char: Option<PendingWinChar>,
@@ -364,7 +372,18 @@ impl PageFrame {
 
     #[cfg(target_os = "macos")]
     pub(crate) fn note_typed_char(&mut self, text: Option<&str>) {
-        self.last_typed = text.map(str::to_string);
+        self.last_typed = text.map(|text| {
+            let utf16_len = text.encode_utf16().count();
+            let expected_range = self
+                .target
+                .as_ref()
+                .and_then(|target| target.view.ime().selection_range)
+                .map(|(sel, _)| sel.start..(sel.start + utf16_len));
+            LastTypedChar {
+                text: text.to_string(),
+                expected_range,
+            }
+        });
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -376,8 +395,8 @@ impl PageFrame {
     }
 
     #[cfg(target_os = "windows")]
-    fn fresh_pending_win_char(&self, browser_id: i32) -> Option<&PendingWinChar> {
-        self.pending_win_char.as_ref().filter(|pending| {
+    fn take_fresh_pending_win_char(&mut self, browser_id: i32) -> Option<PendingWinChar> {
+        self.pending_win_char.take().filter(|pending| {
             pending.browser_id == browser_id && pending.sent_at.elapsed() <= PENDING_WIN_CHAR_TTL
         })
     }
@@ -964,6 +983,9 @@ fn register_pointer(
                 {
                     state.pending_win_char = None;
                 }
+                if state.composing.take().is_some() {
+                    target.ime_finish();
+                }
                 target.set_focus(true);
                 let (x, y) = page_point(bounds, event.position);
                 if button == OffscreenMouseButton::Left {
@@ -1292,20 +1314,25 @@ impl gpui::InputHandler for PageInputHandler {
             && let Some(target) = state.target.as_ref()
             && let Some((selection, _)) = target.view.ime().selection_range
         {
-            let caret = selection.end;
-            let units: Vec<u16> = last_typed.encode_utf16().collect();
-            if caret >= units.len() {
-                let base = caret - units.len();
-                if range_utf16.start >= base
-                    && range_utf16.end <= caret
-                    && range_utf16.start < range_utf16.end
-                {
-                    *adjusted_range = Some(range_utf16.clone());
-                    return String::from_utf16(
-                        &units[(range_utf16.start - base)..(range_utf16.end - base)],
-                    )
-                    .ok();
-                }
+            let units: Vec<u16> = last_typed.text.encode_utf16().collect();
+            let confirmed_range = match last_typed.expected_range.as_ref() {
+                Some(expected) => (selection.start == expected.end
+                    && selection.end == expected.end)
+                    .then(|| expected.clone()),
+                None => (selection.end >= units.len())
+                    .then(|| (selection.end - units.len())..selection.end),
+            };
+            if let Some(base_range) = confirmed_range
+                && range_utf16.start >= base_range.start
+                && range_utf16.end <= base_range.end
+                && range_utf16.start < range_utf16.end
+            {
+                *adjusted_range = Some(range_utf16.clone());
+                return String::from_utf16(
+                    &units[(range_utf16.start - base_range.start)
+                        ..(range_utf16.end - base_range.start)],
+                )
+                .ok();
             }
         }
         None
@@ -1341,7 +1368,7 @@ impl gpui::InputHandler for PageInputHandler {
         if prev_composing.is_none()
             && replacement_range.is_none()
             && text.encode_utf16().count() == 1
-            && let Some(pending) = state.fresh_pending_win_char(target.browser_id())
+            && let Some(pending) = state.take_fresh_pending_win_char(target.browser_id())
         {
             let unit = text.encode_utf16().next().unwrap_or(0);
             let modifiers = if pending.is_altgr {
