@@ -114,6 +114,16 @@ pub(crate) fn detect_agent_start_failure(
     }
 }
 
+/// Whether the card of [`detect_agent_start_failure`] stands for this session: its agent closed
+/// before it wrote any conversation.
+pub(crate) fn start_failed(project_id: &str, session_id: &str) -> bool {
+    FIRST_SEEN
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&format!("{project_id}:{session_id}"))
+        .is_some_and(|since| since.elapsed() >= START_FAILURE_SETTLE)
+}
+
 /// Whether a message the user sent is held for this session's agent to start.
 pub(crate) fn message_waits(
     repository: &DomainRepository<'_>,

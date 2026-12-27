@@ -423,22 +423,28 @@ fn delivery_card(
                 &[],
             ))
         }
-        // The session's own card says the agent did not start, and its Try again sends this.
-        "queued" if start == FailedStart::OnItsCard => None,
+        // The session's own card says the agent did not start, and its Try again sends this: the
+        // message itself says nothing (`onNotice`) and, as nothing is coming, has no spinner
+        // (`agentStopped`). Taking it back stays in the message's own menu.
+        "queued" if start == FailedStart::OnItsCard => {
+            Some(json!({ "onNotice": true, "agentStopped": true }))
+        }
         "queued" if start == FailedStart::CardClosed => {
             let mut menu = Vec::new();
             if can_remove {
                 menu.push(remove(prompt_id));
             }
             menu.push(terminal_view());
-            Some(card(
+            let mut card = card(
                 prompt_id,
                 "needs",
                 "Waiting to send",
                 "The agent couldn’t start. Start it again to send this.",
                 &[start_again()],
                 &menu,
-            ))
+            );
+            card["agentStopped"] = json!(true);
+            Some(card)
         }
         "queued" if delivery.slow_start.is_some() => {
             let agent = delivery.slow_start.as_deref().unwrap_or_default();

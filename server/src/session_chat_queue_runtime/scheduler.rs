@@ -636,6 +636,7 @@ impl SessionChatQueueRuntime {
             || crate::session_chat_slow_start::retrying(project_id, session_id)
         {
             self.reset_gate(key);
+            self.restart_wait_clock(key);
             let snapshot = read_session_chat_queue_snapshot_with(db, project_id, session_id);
             return snapshot
                 .deliverable_head()
@@ -1308,6 +1309,15 @@ impl SessionChatQueueRuntime {
                 .max(delivered_at.unwrap_or_default())
         });
         now.signed_duration_since(since).num_milliseconds() >= SESSION_CHAT_QUEUE_STABILITY_MS
+    }
+
+    /// The head row waits anew: its agent is being started again.
+    fn restart_wait_clock(&self, key: &str) {
+        if let Ok(mut gates) = self.gates.lock() {
+            if let Some(gate) = gates.get_mut(key) {
+                gate.head_wait = None;
+            }
+        }
     }
 
     fn reset_gate(&self, key: &str) {

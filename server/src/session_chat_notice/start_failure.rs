@@ -643,6 +643,7 @@ mod tests {
     fn short_error_lines_are_shown_as_they_are() {
         let notice = agent_start_failure_notice(
             "PS C:\\Users\\me> cswap run 3 --share-history -- claude\n--share-history is not supported on Windows yet\nPS C:\\Users\\me>",
+            || false,
         )
         .expect("a failed start");
         assert_eq!(
@@ -688,6 +689,7 @@ mod missing_command_tests {
     fn a_missing_agent_card_offers_install_or_says_where_it_is() {
         let base = agent_start_failure_notice(
             "$ env DSH_TUI_NO_LAUNCHPAD=1 dsh-tui\nenv: dsh-tui: No such file or directory\nuser@mac ~ % ",
+            || false,
         )
         .expect("a failed start");
         let missing =
