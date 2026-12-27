@@ -44,10 +44,15 @@ impl GhostexGpuiApp {
     /// Whether the user is at the app with the sidebar in view.
     pub(crate) fn sees_achievement_notice(&self, cx: &gpui::App) -> bool {
         #[cfg(not(ghostex_web))]
-        if self.sidebar_collapsed {
-            return false;
+        return !self.sidebar_collapsed && cx.active_window().is_some();
+        // A page has an active window only while something is typed in.
+        #[cfg(ghostex_web)]
+        {
+            let _ = cx;
+            web_sys::window()
+                .and_then(|window| window.document())
+                .is_some_and(|document| !document.hidden())
         }
-        cx.active_window().is_some()
     }
 
     pub(crate) fn show_achievement_notice(&self, notice: Notice, cx: &mut gpui::Context<Self>) {
