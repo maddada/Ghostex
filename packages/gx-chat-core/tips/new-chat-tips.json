@@ -105,7 +105,7 @@
       "id": "ask-ghostex",
       "icon": "help-circle",
       "title": "Ask Ghostex AI anything",
-      "body": "The sidebar's menu > Ask Ghostex AI starts an agent that explains Ghostex or changes a setting.",
+      "body": "Click Ghostex AI in the sidebar. It explains Ghostex and changes settings for you.",
       "requires": "help"
     }
   ]

@@ -137,10 +137,10 @@ pub(crate) struct GpuiSidebarOpenBrowserUrlMessage {
 
 impl GpuiSidebarOpenBrowserUrlMessage {
     /// A New Browser Tab (the ☰ menu's Browser row, a project header's New Browser Tab, Quick
-    /// Access): the launch page in a fresh tab, which the user asked for as a Browser, not a link.
+    /// Access): a fresh tab on no address yet, which the user asked for as a Browser, not a link.
     pub(crate) fn is_new_browser_tab(&self) -> bool {
         self.reuse == GpuiBrowserRendererOpenReuse::None
-            && self.url == ghostex_gx_core::DEFAULT_BROWSER_LAUNCH_URL
+            && self.url == ghostex_gx_core::NEW_BROWSER_PAGE
     }
 }
 
