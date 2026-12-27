@@ -1,4 +1,4 @@
-//! What macOS lets Ghostex do on this Mac, kept current for Settings > macOS Permissions, for the
+//! What macOS lets Ghostex do on this Mac, kept current for Settings > System > Permissions, for the
 //! other computers and phones that look at this Mac (through gxserver), and for the one notice
 //! when something that was allowed goes away.
 //!
@@ -294,7 +294,7 @@ impl GhostexGpuiApp {
         self.allow_mac_permissions(vec![id], WalkFrom::Notice(id), cx);
     }
 
-    /// Settings > macOS Permissions, with `row` open.
+    /// Settings > System > Permissions, with `row` open.
     pub(crate) fn open_mac_permissions_page(
         &mut self,
         row: Option<MacPermissionId>,

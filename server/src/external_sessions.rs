@@ -27,6 +27,9 @@ mod own_folders;
 pub(crate) use own_folders::{is_scratch_folder, remove_scratch_projects_at_startup};
 mod scan_cache;
 use scan_cache::ScanCache;
+pub(crate) use scan_cache::{
+    clear_legacy_state_db_scan_cache, migrate_and_clear_legacy_state_db_scan_cache,
+};
 #[cfg(test)]
 mod tests;
 
@@ -98,7 +101,7 @@ pub(crate) fn discover(
     if !refresh && scanned.contains(&paths.state_db_file) {
         return Ok(());
     }
-    let mut cache = ScanCache::load(db)?;
+    let mut cache = ScanCache::load(Some(&paths.app_cache_dir), db)?;
     let mut conversations = scan(home, paths.isolated_agent_home_dir.is_none(), &mut cache)?;
     conversations.extend(hermes::read_bot_conversations(db, server_id, paths)?);
     db.execute_batch("CREATE TABLE IF NOT EXISTS external_session_receipts (agent TEXT NOT NULL, conversationId TEXT NOT NULL, PRIMARY KEY(agent, conversationId))").map_err(error)?;
@@ -117,7 +120,10 @@ pub(crate) fn discover(
             !receipts.contains(&(conversation.agent.clone(), conversation.id.clone()))
         })
         .collect();
-    if conversations.is_empty() && !cache.has_changes() {
+    if conversations.is_empty() {
+        if cache.save(true).is_ok() {
+            let _ = clear_legacy_state_db_scan_cache(db);
+        }
         scanned.insert(paths.state_db_file.clone());
         return Ok(());
     }
@@ -150,12 +156,6 @@ pub(crate) fn discover(
     };
     let transaction =
         Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(error)?;
-    if conversations.is_empty() {
-        cache.save(&transaction)?;
-        transaction.commit().map_err(error)?;
-        scanned.insert(paths.state_db_file.clone());
-        return Ok(());
-    }
     let repository = DomainRepository::new(&transaction, server_id);
     // Only the conversation ids every row records are needed, so no row is hydrated.
     let known: HashSet<String> = repository
@@ -238,8 +238,10 @@ pub(crate) fn discover(
         }
         repository.import_external_session(imported.as_object().unwrap())?;
     }
-    cache.save(&transaction)?;
     transaction.commit().map_err(error)?;
+    if cache.save(true).is_ok() {
+        let _ = clear_legacy_state_db_scan_cache(db);
+    }
     scanned.insert(paths.state_db_file.clone());
     Ok(())
 }
@@ -348,13 +350,14 @@ fn claude_roots(home: &Path, use_environment: bool) -> Vec<PathBuf> {
 /// left out), read through the discovery scan cache.
 pub(crate) fn scan_claude_conversations(
     db: &Connection,
+    cache_dir: Option<&Path>,
     home: &Path,
     use_environment: bool,
     extra_roots: Vec<PathBuf>,
 ) -> Result<Vec<Conversation>, DomainStateError> {
     let mut roots = claude_roots(home, use_environment);
     roots.extend(extra_roots);
-    scan_agent_conversations(db, "claude", roots)
+    scan_agent_conversations(db, cache_dir, "claude", roots)
 }
 
 /// Codex's own folders for `home`: `~/.codex`, every `~/.codex-profiles/*`, and `CODEX_HOME`
@@ -375,25 +378,29 @@ fn codex_roots(home: &Path, use_environment: bool) -> Vec<PathBuf> {
 /// [`scan_claude_conversations`] reads Claude Code's.
 pub(crate) fn scan_codex_conversations(
     db: &Connection,
+    cache_dir: Option<&Path>,
     home: &Path,
     use_environment: bool,
     extra_roots: Vec<PathBuf>,
 ) -> Result<Vec<Conversation>, DomainStateError> {
     let mut roots = codex_roots(home, use_environment);
     roots.extend(extra_roots);
-    scan_agent_conversations(db, "codex", roots)
+    scan_agent_conversations(db, cache_dir, "codex", roots)
 }
 
 fn scan_agent_conversations(
     db: &Connection,
+    cache_dir: Option<&Path>,
     agent: &'static str,
     roots: Vec<PathBuf>,
 ) -> Result<Vec<Conversation>, DomainStateError> {
-    let mut cache = ScanCache::load(db)?;
+    let mut cache = ScanCache::load(cache_dir, db)?;
     let mut conversations = HashMap::new();
     let mut visited = HashSet::new();
     scan_roots(agent, roots, &mut cache, &mut conversations, &mut visited)?;
-    cache.save(db)?;
+    // Single-agent import scans must never fail because the cache disk is full, and must not
+    // cross-stat/prune entries belonging to other agents.
+    let _ = cache.save(false);
     Ok(conversations.into_values().flatten().collect())
 }
 
@@ -442,10 +449,16 @@ fn scan_roots(
         }
         let mut files = Vec::new();
         let mut titles = HashMap::new();
-        // Account folders often link these to the default agent folder, so each is checked too.
-        let readable = |name: &str| {
-            Some(root.join(name))
-                .filter(|folder| !crate::accounts::test_server_home::outside_test_copy(folder))
+        // Account folders often symlink `projects`/`sessions` to the default agent folder (e.g.
+        // `cswap --share-history` under `~/.claude-swap-backup/sessions/*`). Canonicalizing each
+        // subfolder and deduplicating via `visited` avoids scanning and caching the same shared
+        // directory once per account while still caching genuinely separate account folders.
+        let mut readable_unique = |name: &str| -> Option<PathBuf> {
+            let folder = fs::canonicalize(root.join(name)).ok()?;
+            if crate::accounts::test_server_home::outside_test_copy(&folder) {
+                return None;
+            }
+            visited.insert((agent, folder.clone())).then_some(folder)
         };
         if agent == "codex" {
             let index = root.join("session_index.jsonl");
@@ -455,13 +468,15 @@ fn scan_roots(
         }
         if agent == "claude" {
             for base in ["projects", "projects2"] {
-                for project in readable(base).iter().flat_map(|base| directories(base)) {
-                    collect_files(&project, 0, &mut files);
+                if let Some(base_dir) = readable_unique(base) {
+                    for project in directories(&base_dir) {
+                        collect_files(&project, 0, &mut files);
+                    }
                 }
             }
         } else {
             for folder in ["sessions", "archived_sessions"] {
-                if let Some(folder) = readable(folder) {
+                if let Some(folder) = readable_unique(folder) {
                     collect_files(&folder, 3, &mut files);
                 }
             }
