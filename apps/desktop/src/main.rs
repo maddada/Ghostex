@@ -449,10 +449,10 @@ fn main() {
         // VS Code, Beads and Automate are opt-in for new installs; existing users keep them
         // (shared_settings/heavy_views_default.rs). Before the first settings read too.
         shared_settings::heavy_views_default::keep_old_heavy_views_once();
-        // Someone the 2026-11-27 step set to Advanced from untouched Experience settings goes back to
-        // Regular once, so the Power User Flags hide (shared_settings/experience_level.rs). Before the
-        // first settings read too.
-        shared_settings::experience_level::restore_untouched_level_once();
+        // "How often do you use agents in the terminal?" is answered once for people who already
+        // have Ghostex (shared_settings/agents_in_terminal_default.rs). Before the first settings
+        // read too.
+        shared_settings::agents_in_terminal_default::answer_for_existing_people_once();
         // Cloud Boxes is off for new installs; whoever already set up a box or provider keeps it on
         // (shared_settings/cloud_boxes_default.rs). Before the first settings read too.
         shared_settings::cloud_boxes_default::keep_cloud_boxes_once();

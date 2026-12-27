@@ -1,21 +1,18 @@
-//! Text & Fonts' Terminal text: how the Monospace font draws in terminals (its weight, bold text,
-//! line height and letter spacing). They were rows of the Terminal page until CDXC:Settings
-//! 2026-11-19 in the settings catalog's general/theme.rs.
-use super::super::super::fields::{
-    SliderBinding, reset_key, settings_section, slider_number_field, toggle_field,
-};
+//! How the Monospace font draws in terminals (its weight, bold text, line height and letter
+//! spacing): the first rows of Settings > Terminal's Text and cursor.
+use super::super::super::fields::{SliderBinding, reset_key, slider_number_field, toggle_field};
 use super::{ThemeCx, ThemeTab};
-use gpui::{AnyElement, Context, IntoElement, Window};
+use gpui::{AnyElement, Context, Window};
 
 const BOLD_KEY: &str = "terminalBoldUsesHeavierFont";
 
 impl ThemeTab {
-    pub(super) fn terminal_text_section(
+    pub(super) fn terminal_text_rows(
         &mut self,
         t: &ThemeCx,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Vec<AnyElement> {
         let p = t.p;
         let mut rows = Vec::new();
         let slider = |page: &mut Self,
@@ -88,13 +85,6 @@ impl ThemeTab {
             window,
             cx,
         );
-        settings_section(
-            &p,
-            t.section_title("terminalText", "Terminal text"),
-            None,
-            None,
-            rows,
-        )
-        .map(IntoElement::into_any_element)
+        rows
     }
 }

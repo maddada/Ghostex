@@ -43,24 +43,10 @@ pub(super) fn resolve_staged_agent_row(
             .and_then(Value::as_bool)
             .unwrap_or_else(|| {
                 local_settings.is_some_and(|settings| {
-                    let explicit = settings
-                        .get("agentSessionMode")
-                        .and_then(Value::as_object)
-                        .and_then(|modes| modes.get(family).or_else(|| modes.get(&agent_id)))
-                        .and_then(Value::as_str);
-                    match explicit {
-                        Some(mode) => mode.eq_ignore_ascii_case("non-cli"),
-                        None => {
-                            settings
-                                .get("agentAcpMode")
-                                .and_then(Value::as_object)
-                                .and_then(|modes| {
-                                    modes.get(family).or_else(|| modes.get(&agent_id))
-                                })
-                                .and_then(Value::as_bool)
-                                == Some(true)
-                        }
-                    }
+                    use ghostex_settings_catalog::agents_in_terminal::runs_native;
+                    runs_native(settings, family)
+                        .or_else(|| runs_native(settings, &agent_id))
+                        .unwrap_or(false)
                 })
             });
     let mut default_model = is_local

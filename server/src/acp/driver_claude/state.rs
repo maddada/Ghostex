@@ -36,6 +36,8 @@ pub(super) struct ClaudeState {
     pub(super) current_effort: Option<String>,
     pub(super) available_models: Value,
     pub(super) pending_requests: VecDeque<PendingClaudeRequest>,
+    /// The last thing an MCP server asked that the card couldn't show, until it is closed.
+    pub(super) declined_elicitation: Option<elicitation::DeclinedElicitation>,
     /// How often a safety check stopped this chat (model_switch_question.rs).
     pub(super) safety_stops: u32,
     pub(super) live_stream_text: String,
@@ -125,6 +127,7 @@ impl ClaudeState {
             current_effort: initial_effort,
             available_models: Value::Array(Vec::new()),
             pending_requests: VecDeque::new(),
+            declined_elicitation: None,
             safety_stops: 0,
             live_stream_text: String::new(),
             live_stream_started_at: None,
@@ -254,6 +257,7 @@ impl ClaudeState {
             "configOptions": [],
             "pendingPermission": self.pending_requests.front().map(|p| p.to_ghostex_prompt()),
             "pendingPermissionCount": self.pending_requests.len(),
+            "notices": elicitation::DeclinedElicitation::to_json(self.declined_elicitation.as_ref()),
             "liveActivity": self.live_activity_json(),
             "contextUsage": self.context_usage_json(),
             "promptSuggestion": self.prompt_suggestion,

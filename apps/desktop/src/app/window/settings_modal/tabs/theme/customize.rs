@@ -1,8 +1,10 @@
 //! Themes > Customize this look: the groups under the themes (Colours, Window transparency, Chat
-//! colours, Fine-tune colours, Terminal colours) as folded rows of one card. Each row has the
+//! colours, Fine-tune colours) as folded rows of one card. Terminal colours was the last of them
+//! until it moved to Settings > Terminal (CDXC:Settings 2026-12-27 in the settings catalog's
+//! general/terminal.rs). Each row has the
 //! group's icon, title, a summary of what it is set to and a chevron, and opens in place; a search
 //! opens every group with a hit and leaves the others out. Each group stays its own page block
-//! (`theming`, `transparency`, `chatColours`, `themeColours`, `terminalColours`), joined to the one
+//! (`theming`, `transparency`, `chatColours`, `themeColours`), joined to the one
 //! above it, so deep links and the rail still land on it, and a deep link opens it.
 //!
 //! CDXC:Theming 2026-12-06 DECISION:
@@ -16,7 +18,7 @@ use super::artwork;
 use super::colours::{colourfulness_name, colourfulness_step_index, preset_label};
 use super::controls::{
     CARD_INSET_X, ICON_CHAT, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_COLOURFULNESS, ICON_MORE,
-    ICON_TERMINAL, ICON_TRANSPARENCY,
+    ICON_TRANSPARENCY,
 };
 use super::{ThemeCx, ThemeTab};
 use ghostex_settings_catalog::theme_roles::THEME_ROLES_SETTING;
@@ -36,15 +38,16 @@ pub(super) enum Fold {
     Transparency,
     ChatColours,
     FineTune,
-    Terminal,
 }
 
-const FOLDS: [Fold; 5] = [
+/// How many groups there are.
+pub(super) const FOLD_COUNT: usize = 4;
+
+const FOLDS: [Fold; FOLD_COUNT] = [
     Fold::Colours,
     Fold::Transparency,
     Fold::ChatColours,
     Fold::FineTune,
-    Fold::Terminal,
 ];
 
 impl Fold {
@@ -54,7 +57,6 @@ impl Fold {
             Fold::Transparency => 1,
             Fold::ChatColours => 2,
             Fold::FineTune => 3,
-            Fold::Terminal => 4,
         }
     }
 
@@ -65,7 +67,6 @@ impl Fold {
             Fold::Transparency => "transparency",
             Fold::ChatColours => "chatColours",
             Fold::FineTune => "themeColours",
-            Fold::Terminal => "terminalColours",
         }
     }
 
@@ -75,7 +76,6 @@ impl Fold {
             Fold::Transparency => "Window transparency",
             Fold::ChatColours => "Chat colours",
             Fold::FineTune => "Fine-tune colours",
-            Fold::Terminal => "Terminal colours",
         }
     }
 
@@ -85,7 +85,6 @@ impl Fold {
             Fold::Transparency => ICON_TRANSPARENCY,
             Fold::ChatColours => ICON_CHAT,
             Fold::FineTune => ICON_MORE,
-            Fold::Terminal => ICON_TERMINAL,
         }
     }
 
@@ -97,7 +96,8 @@ impl Fold {
 
 thread_local! {
     /// Each group stays open or closed as it was left for the rest of this app run.
-    static REMEMBERED_FOLDS: Cell<[bool; 5]> = const { Cell::new([false; 5]) };
+    static REMEMBERED_FOLDS: Cell<[bool; FOLD_COUNT]> =
+        const { Cell::new([false; FOLD_COUNT]) };
 }
 
 /// What an open group shows: an optional line about it, then its rows.
@@ -118,7 +118,7 @@ const BODY_INDENT: f32 = 44.0;
 
 impl ThemeTab {
     /// Which groups are open, as remembered for this app run.
-    pub(super) fn remembered_folds() -> [bool; 5] {
+    pub(super) fn remembered_folds() -> [bool; FOLD_COUNT] {
         REMEMBERED_FOLDS.with(Cell::get)
     }
 
@@ -149,7 +149,6 @@ impl ThemeTab {
             Fold::Transparency => self.transparency_section(t, window, cx),
             Fold::ChatColours => self.chat_colours_section(t, window, cx),
             Fold::FineTune => self.theme_colours_section(t, window, cx),
-            Fold::Terminal => self.terminal_colours_section(t, window, cx),
         }
     }
 
@@ -217,23 +216,6 @@ impl ThemeTab {
                     0 => "The theme\u{2019}s own colours".to_string(),
                     1 => "1 colour set".to_string(),
                     count => format!("{count} colours set"),
-                }
-            }
-            Fold::Terminal => {
-                let theme = follows_app(option_label(
-                    "SESSION_CHAT_THEME_OPTIONS",
-                    "terminalColorScheme",
-                ));
-                let palette_key = if light {
-                    "terminalGhosttyLightTheme"
-                } else {
-                    "terminalGhosttyTheme"
-                };
-                let palette = values.string(palette_key);
-                if palette.is_empty() {
-                    format!("{theme}, palette from your terminal config")
-                } else {
-                    format!("{theme}, {palette}")
                 }
             }
         }

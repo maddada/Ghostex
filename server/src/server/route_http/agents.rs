@@ -141,6 +141,19 @@ pub(super) async fn route_agents_http(
                 ),
             ),
         ),
+        "/api/readSettingsPagesInUse" => {
+            let blocking = state.clone();
+            let pages = tokio::task::spawn_blocking(move || {
+                crate::settings_pages_in_use::read_endpoint_value(&blocking)
+            })
+            .await
+            .unwrap_or_default();
+            routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, pages),
+            )
+        }
         crate::acp::command_check::CHECK_ENDPOINT => {
             let params = match read_domain_rpc_params(&body_json) {
                 Ok(params) => params,
