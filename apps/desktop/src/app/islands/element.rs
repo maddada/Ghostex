@@ -419,8 +419,13 @@ impl IslandsStage {
                 if scale == 1.0 {
                     // Past the window's lights.
                     let past = step.map_or(0.0, |step| (step.width - slid - 1.0).max(0.0));
-                    let bar = bar.left(px(slid + past)).w(px(rect.w - past));
-                    body.child(self.bar(bar, rect.w - past, tile, window, cx))
+                    // Before the window's own buttons, for a pane that reaches under them.
+                    let caption = self.size.width.as_f32() - self.place.margin - self.place.caption;
+                    let under = self.place.caption > 0.0 && rect.y < HEADER_H;
+                    let under = if under { rect.right() - caption } else { 0.0 };
+                    let room = (rect.w - past - under.max(0.0)).max(0.0);
+                    let bar = bar.left(px(slid + past)).w(px(room));
+                    body.child(self.bar(bar, room, tile, window, cx))
                 } else {
                     let w = content.w * scale;
                     let place = Rect::new(slid + (rect.w - w) * 0.5, -1.0, w, shrunk);

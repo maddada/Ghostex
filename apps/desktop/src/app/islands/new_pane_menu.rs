@@ -66,6 +66,8 @@ impl IslandsStage {
         let tip = titlebar_tooltip_label(slot.label(), HOTKEY);
         div()
             .id("first-pane")
+            // The ground it lies on moves the window, and Windows gives the press to that.
+            .when(cfg!(target_os = "windows"), |button| button.occlude())
             .role(Role::Button)
             // It lies on ground the window is moved by, which would take its clicks on Windows.
             .when(cfg!(target_os = "windows"), |button| button.occlude())
