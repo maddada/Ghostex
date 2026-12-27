@@ -285,7 +285,12 @@ impl IslandsStage {
     }
 
     /// The stage is drawn here now.
-    pub(super) fn settle_into(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn settle_into(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.origin = bounds.origin;
         self.size = bounds.size;
         let stage = Size {
@@ -313,7 +318,7 @@ impl IslandsStage {
         // Settings' Animations is off, or the system's animations are. Without a graphics card a
         // frame takes about a quarter of a second: a slide is four pictures, a jump is one.
         self.scene.reduce_motion =
-            cx.reduce_motion() || panel_motion_duration().is_zero() || draws_in_software();
+            cx.reduce_motion() || panel_motion_duration().is_zero() || draws_in_software(window);
         self.scene.set_area(stage, view);
         if self.scene.gliding() {
             self.driver.moving = true;
@@ -610,7 +615,16 @@ pub(super) fn on_stage(
 }
 
 /// The same for as long as the app runs. Asked first when the strip is laid out, in an open window.
-fn draws_in_software() -> bool {
+///
+/// CDXC:Islands 2026-12-27 WHY:
+/// Without a graphics driver, Windows draws on its "Microsoft Basic Render Driver" and does not mark it as software, so `gpui_draws_in_software` says no there and the strip crawled at 15 to 20 pictures a second. It is asked by name here and not corrected there, because that answer also decides how web pages are drawn (`windowless_pages`), and those work in the strip on such a computer.
+fn draws_in_software(window: &Window) -> bool {
     static ANSWER: OnceLock<bool> = OnceLock::new();
-    *ANSWER.get_or_init(crate::cef::gpui_draws_in_software)
+    *ANSWER.get_or_init(|| {
+        crate::cef::gpui_draws_in_software()
+            || cfg!(target_os = "windows")
+                && window
+                    .gpu_specs()
+                    .is_some_and(|gpu| gpu.device_name == "Microsoft Basic Render Driver")
+    })
 }
