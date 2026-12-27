@@ -126,19 +126,28 @@ impl crate::GhostexGpuiApp {
         }) else {
             return;
         };
-        self.show_sidebar_undo(id, title, Some(row), cx);
+        self.show_sidebar_undo(id, title, None, Some(row), cx);
     }
 
-    /// The notice for a change to Ghostex Flow's lanes: `text` says what changed, `change` is what
-    /// gxserver knows it by.
-    pub(crate) fn lanes_undo_record(
+    /// The notice for one drop, or a change to Ghostex Flow's lanes: `text` says what changed,
+    /// `stays` which chats could not go, and `lanes` is what gxserver knows a change of places by.
+    pub(crate) fn selection_undo_record(
         &mut self,
-        change: String,
+        steps: Vec<SidebarUndoStep>,
+        lanes: Option<String>,
         text: String,
+        stays: Option<String>,
         row: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.record_one_undo(Vec::new(), Some(change), text, row, cx);
+        self.record_one_undo(steps, lanes, text, stays, row, cx);
+    }
+
+    /// Runs actions that have one Undo together, recorded by the caller.
+    pub(crate) fn without_sidebar_undo(&mut self, run: impl FnOnce(&mut Self)) {
+        let before = STATE.with(|state| std::mem::replace(&mut state.borrow_mut().replaying, true));
+        run(self);
+        STATE.with(|state| state.borrow_mut().replaying = before);
     }
 
     /// The notice for a chat that went to another project (move_to_project.rs): `back` is the
@@ -157,7 +166,7 @@ impl crate::GhostexGpuiApp {
             reverse: vec![back],
             reopen: None,
         };
-        self.record_one_undo(vec![step], None, text, Some(row), cx);
+        self.record_one_undo(vec![step], None, text, None, Some(row), cx);
     }
 
     /// One action with a notice of its own words.
@@ -166,6 +175,7 @@ impl crate::GhostexGpuiApp {
         steps: Vec<SidebarUndoStep>,
         lanes: Option<String>,
         text: String,
+        stays: Option<String>,
         row: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -184,7 +194,7 @@ impl crate::GhostexGpuiApp {
             });
             id
         });
-        self.show_sidebar_undo(id, text, row, cx);
+        self.show_sidebar_undo(id, text, stays, row, cx);
     }
 
     /// `row` is the sidebar row the notice sits beside.
@@ -192,6 +202,7 @@ impl crate::GhostexGpuiApp {
         &mut self,
         id: u64,
         title: String,
+        description: Option<String>,
         row: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -208,7 +219,7 @@ impl crate::GhostexGpuiApp {
                 id: TOAST_ID.to_string(),
                 level: GpuiAppToastLevel::Success,
                 title,
-                description: None,
+                description,
                 copy_text: None,
                 action: Some(GpuiAppToastAction::ChatUndo(Box::new(GpuiChatUndoToast {
                     chat: gpui::WeakEntity::new_invalid(),
