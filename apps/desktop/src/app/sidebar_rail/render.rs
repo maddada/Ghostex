@@ -385,19 +385,17 @@ impl GhostexGpuiApp {
         }
         let switch = self.render_sidebar_rail_usage_toggle(appearance, cx);
         foot.push(rail_drop_slot(switch, None, cx));
-        foot.push(
-            self.render_sidebar_rail_button(
-                RAIL_FOOT_ITEM.to_string(),
-                rail_item_face(RAIL_FOOT_ITEM),
-                RailButtonLook {
-                    on: false,
-                    temporary: false,
-                },
-                None,
-                appearance,
-                cx,
-            ),
-        );
+        foot.push(self.render_sidebar_rail_button(
+            RAIL_FOOT_ITEM.to_string(),
+            rail_item_face(RAIL_FOOT_ITEM),
+            RailButtonLook {
+                on: false,
+                temporary: false,
+            },
+            None,
+            appearance,
+            cx,
+        ));
         foot
     }
 }
