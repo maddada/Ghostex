@@ -150,6 +150,9 @@ const DESKTOP_APP_PATHSPECS = Object.freeze([
   { pathspec: ':(exclude)packages/settings-catalog/target' },
   { pathspec: 'server/**' },
   { pathspec: ':(exclude)server/target' },
+  /* The tray / menu bar helper beside gxserver (apps/tray-helper), shipped on macOS, Windows and Linux. */
+  { pathspec: 'apps/tray-helper/**' },
+  { pathspec: ':(exclude)apps/tray-helper/target' },
   { pathspec: 'packages/shared/**' },
   { pathspec: 'packages/core-ui/**' },
   { pathspec: 'packages/components/**' },
@@ -208,6 +211,9 @@ const GXSERVER_PATHSPECS = Object.freeze([
   { pathspec: 'packages/gx-protocol/**' },
   { pathspec: ':(exclude)packages/gx-protocol/target' },
   { pathspec: '.dependencies/zmx' },
+  /* server/package-remote-linux.mjs builds and bundles bin/ghostex-tray beside gxserver. */
+  { pathspec: 'apps/tray-helper/**' },
+  { pathspec: ':(exclude)apps/tray-helper/target' },
   /* server/package-remote-linux.mjs stages the bundled skills catalog into the package. */
   { pathspec: 'skills/**' },
   { pathspec: 'tooling/build-remote-gxserver-linux-release.sh' },
