@@ -511,6 +511,8 @@ export interface GxserverPresentationSession {
   pendingQuestionCount?: number;
   /** Stuck on a permission prompt or approval card only the user can grant (the red dot); absent when not. */
   awaitingApproval?: boolean;
+  /** Everything it waits for the user on is snoozed in the Inbox: clients draw no needs-you dot for it. */
+  waitSnoozed?: boolean;
   /** Since when a session has shown no progress (the not-moving red dot); absent when not stuck. */
   stuckSince?: string;
   /** `autopilot` while Autopilot heals the stuck session, or `coordinator` for a coordinator's thread its coordinator heals, so its red dot does not alert yet. */

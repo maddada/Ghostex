@@ -47,6 +47,7 @@ mod preferences;
 mod providers;
 mod service_groups;
 
+pub(crate) use cloud_logins::CLAUDE_TOKENS_URL;
 use model::{BoxRow, ProviderKind, StatusSummary, provider_rows, status_summary};
 
 const ICON_BOX: &str = "modals/settings/box.svg";

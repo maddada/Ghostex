@@ -21,6 +21,7 @@ mod http;
 mod kit;
 mod lifecycle;
 mod local_provider;
+pub(crate) mod long_token;
 mod ops;
 mod params;
 pub(crate) mod presentation;
@@ -43,6 +44,11 @@ pub(crate) use runs::{
     raise_asked, raise_refusal, raise_request, starter, Asked, Starter, Told,
 };
 pub(crate) use scheduler::start_cloud_boxes_scheduler;
+
+/// A Claude account's token, or who may use it, changed; clients read the logins again.
+pub(crate) fn logins_changed(state: &crate::server::AppState) {
+    events::broadcast_scope(state, &["agentLogins"]);
+}
 
 /// The daily limit changed; clients read it again.
 pub(crate) fn spend_changed(state: &crate::server::AppState) {

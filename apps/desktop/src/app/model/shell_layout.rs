@@ -18,6 +18,8 @@ pub(crate) struct GpuiShellLayoutState {
     pub(crate) shell_focus: ShellFocusTarget,
     pub(crate) previous_non_command_focus: Option<ShellFocusTarget>,
     pub(crate) sidebar_usage_visible: bool,
+    /// The rail's other icons are pinned open (app/sidebar_rail/fold.rs).
+    pub(crate) sidebar_rail_pinned_open: bool,
     pub(crate) agents_workspace: WorkspaceModel,
     pub(crate) agents_workspace_project_id: Option<String>,
     pub(crate) parked_agents_workspaces_by_project:
@@ -85,6 +87,7 @@ impl GpuiShellLayoutState {
             shell_focus,
             previous_non_command_focus: Some(shell_focus),
             sidebar_usage_visible: true,
+            sidebar_rail_pinned_open: false,
             agents_workspace,
             agents_workspace_project_id: None,
             parked_agents_workspaces_by_project: HashMap::new(),
@@ -426,6 +429,10 @@ impl GpuiShellLayoutState {
             })
             .or(Some(default_non_command_focus));
         let sidebar_usage_visible = sidebar_usage_pinned_from_shell_state(object);
+        let sidebar_rail_pinned_open = object
+            .get("sidebarRailPinnedOpen")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
         /*
         CDXC:Navigation 2026-08-07:
         Same key gate as the parked workspaces: accept a plain local project id
@@ -483,6 +490,7 @@ impl GpuiShellLayoutState {
             shell_focus,
             previous_non_command_focus,
             sidebar_usage_visible,
+            sidebar_rail_pinned_open,
             agents_workspace,
             agents_workspace_project_id,
             parked_agents_workspaces_by_project,

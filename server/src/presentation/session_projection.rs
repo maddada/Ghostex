@@ -345,6 +345,14 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     if awaiting_approval {
         output.insert("awaitingApproval".to_string(), Value::Bool(true));
     }
+    // Present only while everything it waits on is snoozed in the Inbox: its dots stay quiet
+    // (CDXC:SessionStatus 2026-12-27 in server/src/session_snoozed_waits.rs).
+    if owner_asks == 0
+        && allow_local_lookups
+        && crate::session_snoozed_waits::all_snoozed(session, generated_at)
+    {
+        output.insert("waitSnoozed".to_string(), Value::Bool(true));
+    }
     // Present only while the session is stuck: working with no output for long enough, or a
     // thread idle although a background job waits for it, so the sidebar draws the red
     // not-moving dot (server/src/coordinators/stall.rs, idle_wait.rs).

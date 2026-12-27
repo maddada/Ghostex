@@ -71,6 +71,18 @@ pub struct FirstMessage {
 }
 
 pub fn read(db: &Connection, project_id: &str, session_id: &str) -> Option<FirstMessage> {
+    read_stored(db, project_id, session_id)
+        .ok()
+        .flatten()
+        .map(|message| with_card_words(message, project_id, session_id))
+}
+
+/// The record as the database holds it, without a GBot's words for its card.
+pub(crate) fn read_stored(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> rusqlite::Result<Option<FirstMessage>> {
     db.query_row(
         "SELECT text, state, createdAt, updatedAt FROM session_chat_first_messages WHERE projectId = ?1 AND sessionId = ?2",
         params![project_id, session_id],
@@ -86,17 +98,20 @@ pub fn read(db: &Connection, project_id: &str, session_id: &str) -> Option<First
         },
     )
     .optional()
-    .ok()
-    .flatten()
-    .map(|mut message| {
-        if let Some((title, note)) =
-            crate::gbots::handed_card_words(project_id, session_id, &message.text)
-        {
-            message.title = Some(title.to_string());
-            message.note = Some(note.to_string());
-        }
-        message
-    })
+}
+
+pub(crate) fn with_card_words(
+    mut message: FirstMessage,
+    project_id: &str,
+    session_id: &str,
+) -> FirstMessage {
+    if let Some((title, note)) =
+        crate::gbots::handed_card_words(project_id, session_id, &message.text)
+    {
+        message.title = Some(title.to_string());
+        message.note = Some(note.to_string());
+    }
+    message
 }
 
 fn read_now(state: &AppState, project_id: &str, session_id: &str) -> Option<FirstMessage> {

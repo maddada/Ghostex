@@ -122,6 +122,12 @@ pub(crate) fn is_quiet_agent_action(action: &str) -> bool {
     QUIET_AGENT_ACTIONS.contains(&action)
 }
 
+/// CDXC:Security 2026-12-27 WHY:
+/// The user ticks a computer in an account's settings and its gxserver logs the token it gets as
+/// done by the other computer, which would ring the bell and the phone for the user's own click,
+/// once per ticked computer. It is logged only.
+const QUIET_OWN_ACTIONS: &[&str] = &["accounts.longTokenSave"];
+
 /// What Chief's head role does without an approval (`SecurityState::skips_approval`), logged with the
 /// `allowed` outcome.
 const HEAD_STEERING_ACTIONS: &[&str] = &[
@@ -162,6 +168,7 @@ pub(crate) fn notifies(entry: &StoredEntry, earlier: &[StoredEntry]) -> bool {
         // CDXC:Chief 2026-11-08 DECISION: Coordinator, on the user's behalf: Chief's approval-free steering goes into the security log with a quiet outcome and never reaches the bell or the phone, although it is done with an agent's session token (which otherwise always notifies).
         "allowed" if HEAD_STEERING_ACTIONS.contains(&entry.action.as_str()) => false,
         _ if is_quiet_agent_action(&entry.action) => false,
+        _ if QUIET_OWN_ACTIONS.contains(&entry.action.as_str()) => false,
         _ if OTHER_ACTORS.contains(&entry.actor.kind.as_str()) => true,
         _ if !ended => false,
         _ if OPENING_ACTIONS.contains(&entry.action.as_str()) => true,

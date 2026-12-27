@@ -234,6 +234,8 @@ impl AttentionTracker {
         now_ms: u64,
         mut sound: Option<&mut Vec<Effect>>,
     ) {
+        // What is snoozed in the Inbox neither sounds nor shows a banner until its snooze ends.
+        let session = &*session.quieted();
         // CDXC:Coordinators 2026-11-05 DECISION: a session that becomes stuck plays the
         // not-moving sound and shows a banner, on the same live deltas the completion sound
         // plays on (server/src/coordinators/stall.rs).
@@ -538,6 +540,7 @@ fn is_finished_unseen(thread: &PresentationSession) -> bool {
     thread.activity == SessionActivity::Attention
         && !thread.has_question()
         && !thread.awaiting_approval
+        && !thread.wait_snoozed
         && thread.coordinator_thread_state.as_deref() != Some("waiting")
 }
 
