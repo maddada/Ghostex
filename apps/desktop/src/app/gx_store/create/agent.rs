@@ -683,7 +683,7 @@ impl GhostexGpuiApp {
             return gpui::Task::ready(Ok(()));
         }
         let normalized = agent_id.trim().to_string();
-        if cfg!(target_os = "windows") {
+        if self.gx_store_creates_the_windows_way() {
             self.gx_store_cancel_pending_session(pending.as_ref(), cx);
             let Some(project_id) = project_id.filter(|_| !normalized.is_empty()) else {
                 self.gx_store_create_toast("warning", "Agent unavailable", None, cx);
