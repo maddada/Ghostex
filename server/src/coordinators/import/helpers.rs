@@ -562,12 +562,9 @@ pub(super) fn migrate_legacy_board_items(
         } else {
             vec![link.trim().to_string()]
         };
-        let new_num = next_num;
-        next_num += 1;
-        let new_ref = format!("W{new_num}");
-        if !dry_run {
-            let item = WorkItem {
-                number: new_num,
+        let new_ref = if !dry_run {
+            let mut item = WorkItem {
+                number: 0,
                 title: title_trimmed.to_string(),
                 status: status.to_string(),
                 reason: reason.to_string(),
@@ -595,14 +592,19 @@ pub(super) fn migrate_legacy_board_items(
                 updated_at: now.to_string(),
                 ..WorkItem::default()
             };
-            write_work_item(db, dest_key, &item)?;
+            let new_num = insert_new_work_item_in_tx(db, dest_key, &mut item)?;
             db.execute(
                 "UPDATE coordinator_board_items SET removedAt = ?4, updatedAt = ?4 \
                  WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND itemNumber = ?3",
                 params![source_key.0, source_key.1, old_num, now],
             )
             .map_err(sql_error)?;
-        }
+            format!("W{new_num}")
+        } else {
+            let new_num = next_num;
+            next_num += 1;
+            format!("W{new_num}")
+        };
         out.push(json!({
             "from": format!("B{old_num}"),
             "to": new_ref,
