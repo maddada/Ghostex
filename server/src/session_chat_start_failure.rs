@@ -64,10 +64,15 @@ fn report_start_failure_once(key: &str, category: &'static str, session: Option<
 /// The session's agent is being launched again: a failed start after this is a new failure, and is
 /// counted again.
 pub(crate) fn forget_start_failure_report(project_id: &str, session_id: &str) {
+    let key = format!("{project_id}:{session_id}");
     REPORTED
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .remove(&format!("{project_id}:{session_id}"));
+        .remove(&key);
+    FIRST_SEEN
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&key);
 }
 
 /// CDXC:SessionChat 2026-10-16 WHY:

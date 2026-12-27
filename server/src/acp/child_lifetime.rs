@@ -116,11 +116,14 @@ pub(super) struct ChildLifetime {
     watcher: Option<Child>,
     #[cfg(unix)]
     record: Option<ChildRecordGuard>,
+    #[cfg(unix)]
+    child_pid: u32,
     #[cfg(windows)]
     job: Option<std::os::windows::io::OwnedHandle>,
 }
 
-/// The agent child this host is running, 0 when it has none (`stop_attached_child`).
+/// The agent child this host is running, 0 when it has none (`stop_attached_child`). A helper
+/// started beside it (background compaction) never takes its place.
 #[cfg(unix)]
 static ATTACHED_CHILD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -141,7 +144,12 @@ impl ChildLifetime {
         #[cfg(unix)]
         {
             let child_pid = child.id();
-            ATTACHED_CHILD.store(child_pid, std::sync::atomic::Ordering::Release);
+            let _ = ATTACHED_CHILD.compare_exchange(
+                0,
+                child_pid,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            );
             let host_pid = std::process::id();
             let host_start = unix_impl::process_start_id(host_pid);
             let child_start = unix_impl::process_start_id(child_pid);
@@ -179,6 +187,7 @@ impl ChildLifetime {
                 #[cfg(target_os = "macos")]
                 watcher,
                 record,
+                child_pid,
             }
         }
         #[cfg(windows)]
@@ -204,7 +213,12 @@ impl ChildLifetime {
         }
         #[cfg(unix)]
         {
-            ATTACHED_CHILD.store(0, std::sync::atomic::Ordering::Release);
+            let _ = ATTACHED_CHILD.compare_exchange(
+                self.child_pid,
+                0,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            );
             if let Some(record) = self.record.take() {
                 record.remove();
             }
