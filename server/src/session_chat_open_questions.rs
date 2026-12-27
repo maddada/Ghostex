@@ -1220,6 +1220,13 @@ fn published_tag_status(
     PublishedTagStatus::Open
 }
 
+/// Whether `id` is a page that was answered, retired or deleted.
+fn page_is_over(root: &std::path::Path, id: &str) -> bool {
+    crate::visual_pages::page_id_of(id).is_some()
+        && (crate::visual_pages::is_page_retired(root, id)
+            || crate::visual_pages::page_answered(root, id))
+}
+
 /// [`set_removed`]'s lists alone, for a caller that brings the count up to date itself (`refresh`
 /// taking back a page its agent retired elsewhere). `false` when it was already removed.
 pub(crate) fn remove_without_refresh(
@@ -1235,7 +1242,17 @@ pub(crate) fn remove_without_refresh(
     }
     removed.push(id.to_string());
     if removed.len() > REMOVED_LIMIT {
-        removed.drain(..removed.len() - REMOVED_LIMIT);
+        // Pages that are over stay settled without this list, so they go first: one the user only
+        // dismissed would wait again once dropped.
+        let mut excess = removed.len() - REMOVED_LIMIT;
+        removed.retain(|known| {
+            if excess == 0 || known == id || !page_is_over(&state.paths.root_dir, known) {
+                return true;
+            }
+            excess -= 1;
+            false
+        });
+        removed.drain(..excess);
     }
     if read_later_ids(db, project_id, session_id)
         .iter()
