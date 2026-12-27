@@ -715,7 +715,7 @@ pub extern "C" fn GhostexGpuiCEFRefreshSystemPageAppearanceForNativeView(
 CDXC:Hotkeys 2026-10-27 WHY:
 GitHub #326: in the Code view, Up, Down, Page Up, Page Down, Home and End typed 0x1E 0x1F 0x0B 0x0C 0x01 0x04 into the file, and each one typed into the Command Palette's box re-filtered the list, so the arrows never moved its selection. Those are the codes the keyboard layout gives the keys (the same on the British and US layouts), carried by every key event the system makes. When the macOS input method commits that code as text, Chromium's insertText: hands it to the page as committed text, which skips Blink's rule that a key never types a control character. Keys that really type a control character (Enter 0x0D, Tab 0x09, Backspace 0x08, Escape 0x1B, Ctrl+letter) reach the page through Chromium's own key event, which this never touches, so dropping a commit made only of such codes changes nothing a user can type. Tab, line feed and carriage return stay allowed: dictation commits a new line as text.
 */
-fn text_is_stray_key_character(units: &[u16]) -> bool {
+pub(crate) fn text_is_stray_key_character(units: &[u16]) -> bool {
     !units.is_empty()
         && units.iter().all(|&unit| {
             matches!(unit, 0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F | 0x7F | 0xF700..=0xF8FF)

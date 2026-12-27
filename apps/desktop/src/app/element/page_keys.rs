@@ -13,12 +13,19 @@
 //! SEE-ALSO: app/element/page_frame.rs (the frames and the input method), cef/shell/lifecycle.rs
 //! (`GhostexGpuiSurfaceKeyboardHandler`: the chords caught before the page, and `on_key_event`).
 
+#[cfg(target_os = "windows")]
+use super::page_frame::PendingWinChar;
 use super::page_frame::{PageFrame, SharedPageFrame};
 use crate::app::helpers::menu_letters::{KEY_COMES_AGAIN, key_comes_again};
 use crate::app::islands::key_goes_where_a_swipe_stops;
 use crate::cef::{self, OffscreenPageInput as _};
 use futures::StreamExt as _;
-use gpui::{AnyWindowHandle, App, FocusHandle, KeyDownEvent, Keystroke, PlatformInput, Window};
+#[cfg(target_os = "windows")]
+use gpui::InputPreference;
+use gpui::{
+    AnyWindowHandle, App, FocusHandle, KeyDownEvent, Keystroke, KeystrokeEvent, PlatformInput,
+    Window,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -155,7 +162,7 @@ pub(crate) fn install(cx: &mut App) {
             cx.stop_propagation();
             return;
         }
-        if forward_key_down(&frame, &event.keystroke, window) {
+        if forward_key_down(&frame, event, window) {
             cx.stop_propagation();
         }
     })
@@ -182,49 +189,127 @@ fn main_menu_takes_function_chord(_keystroke: &Keystroke) -> bool {
 
 /// Sends a key down to the page. Returns whether the page took it in hand (it always does while
 /// it has a page; a key it leaves alone comes back through `install`'s replay).
-fn forward_key_down(frame: &SharedPageFrame, keystroke: &Keystroke, window: &Window) -> bool {
-    let state = frame.borrow();
-    let Some(target) = state.target() else {
-        return false;
+fn forward_key_down(frame: &SharedPageFrame, event: &KeystrokeEvent, window: &Window) -> bool {
+    let keystroke = &event.keystroke;
+    let target = {
+        let state = frame.borrow();
+        let Some(target) = state.target().cloned() else {
+            return false;
+        };
+        target
     };
     // macOS: Blink reads no Command shortcuts from key events; edit commands run on the frame.
     if let Some(command) = cef::offscreen_edit_command(keystroke) {
+        frame.borrow_mut().finish_composition_before_command();
         target.edit_command(command);
-        target.note_interaction();
-        if target.draws_on_input() {
-            target.view().frames().wake();
-        }
+        target.wake_for_input();
         return true;
     }
-    let events = cef::offscreen_key_events(keystroke, true);
-    if let Some(text) = cef::offscreen_mac_text_command(keystroke)
-        && let Some(first) = events.first()
+    if let Some(text) = cef::offscreen_mac_text_command(keystroke) {
+        frame.borrow_mut().finish_composition_before_command();
+        let events = cef::offscreen_key_events(keystroke, true);
+        if let Some(first) = events.first() {
+            target.key_down_with_command(first, text);
+            target.wake_for_input();
+            return true;
+        }
+    }
+
+    // Linux: XKB dead-key / Compose results and synthetic Unicode keysyms (e.g. `xdotool`) have no
+    // physical VKEY/scan code or span surrogate pairs; commit them via CEF IME so Aura inserts
+    // accented letters and astral emoji intact instead of splitting surrogates across CHAR events.
+    #[cfg(target_os = "linux")]
+    if !keystroke.modifiers.control
+        && !keystroke.modifiers.platform
+        && !keystroke.modifiers.alt
+        && let Some(key_char) = keystroke
+            .key_char
+            .as_deref()
+            .filter(|text| !text.is_empty())
     {
-        target.key_down_with_command(first, text);
-        target.note_interaction();
-        if target.draws_on_input() {
-            target.view().frames().wake();
+        let raw = cef::offscreen_key_down_only(keystroke);
+        if (raw.windows_key_code == 0 && raw.native_key_code == 0)
+            || key_char.encode_utf16().count() > 1
+        {
+            target.ime_commit(key_char, None);
+            target.ask_caret();
+            target.wake_for_input();
+            return true;
         }
-        return true;
     }
+
+    // Windows: for text, dead-key and AltGr `WM_KEYDOWN`s, send `RawKeyDown` now and let Win32's
+    // `TranslateMessage` deliver the real `WM_DEADCHAR` / `WM_CHAR` through `PageInputHandler`.
+    #[cfg(target_os = "windows")]
+    {
+        let modifiers = &keystroke.modifiers;
+        let prefer_char = event.input_preference == InputPreference::CharacterInput
+            && (!modifiers.alt || modifiers.control);
+        let defers_char = !modifiers.platform
+            && (prefer_char
+                || (!modifiers.control && !modifiers.alt && keystroke.key_char.is_some()));
+        if defers_char {
+            let raw = cef::offscreen_key_down_only(keystroke);
+            if could_be_shortcut(keystroke) {
+                note_pending_shortcut(&target, raw.windows_key_code, keystroke, window);
+            }
+            frame
+                .borrow_mut()
+                .note_pending_win_char(Some(PendingWinChar {
+                    browser_id: target.browser_id(),
+                    vk: raw.windows_key_code,
+                    native_key_code: raw.native_key_code,
+                    modifiers: raw.modifiers,
+                    is_altgr: modifiers.control && modifiers.alt,
+                    sent_at: std::time::Instant::now(),
+                }));
+            target.key(&raw);
+            target.wake_for_input();
+            return true;
+        }
+        frame.borrow_mut().note_pending_win_char(None);
+    }
+
+    let events = cef::offscreen_key_events(keystroke, true);
     if could_be_shortcut(keystroke)
         && let Some(first) = events.first()
     {
-        let token = cef::note_forwarded_page_key(target.browser_id(), first.windows_key_code);
-        PENDING.with(|pending| {
-            let mut pending = pending.borrow_mut();
-            if pending.len() > 256 {
-                pending.clear();
-            }
-            pending.insert(token, (window.window_handle(), keystroke.clone()));
-        });
+        note_pending_shortcut(&target, first.windows_key_code, keystroke, window);
+    }
+    {
+        let modifiers = &keystroke.modifiers;
+        let typed = (!modifiers.control && !modifiers.platform && !modifiers.alt)
+            .then(|| {
+                keystroke
+                    .key_char
+                    .as_deref()
+                    .filter(|text| !text.is_empty() && text.chars().all(|c| !c.is_control()))
+            })
+            .flatten();
+        frame.borrow_mut().note_typed_char(typed);
     }
     for key in events {
         target.key(&key);
     }
-    target.note_interaction();
-    if target.draws_on_input() {
-        target.view().frames().wake();
+    if cfg!(target_os = "macos") {
+        target.ask_caret();
     }
+    target.wake_for_input();
     true
+}
+
+fn note_pending_shortcut(
+    target: &super::page_frame::PageTarget,
+    windows_key_code: i32,
+    keystroke: &Keystroke,
+    window: &Window,
+) {
+    let token = cef::note_forwarded_page_key(target.browser_id(), windows_key_code);
+    PENDING.with(|pending| {
+        let mut pending = pending.borrow_mut();
+        if pending.len() > 256 {
+            pending.clear();
+        }
+        pending.insert(token, (window.window_handle(), keystroke.clone()));
+    });
 }
