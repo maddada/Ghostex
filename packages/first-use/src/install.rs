@@ -408,6 +408,15 @@ pub(crate) fn place(
         .map_err(|error| other(format!("Could not save {}: {error}", part.title)))?;
     let version = root.join(&part.name).join(&sealed.version);
     let path = version.join(part.platform());
+    // The desktop and the `ghostex` command can fetch the same part at once. The one that comes
+    // second keeps the first one's copy, which may be running by now.
+    if usable(&path, part) && intact(&path) {
+        return Ok(InstalledPart {
+            version: sealed.version.clone(),
+            path,
+            current: true,
+        });
+    }
     let moved = fs::create_dir_all(&version).and_then(|()| {
         patiently(|| match fs::remove_dir_all(&path) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(error),

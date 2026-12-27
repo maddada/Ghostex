@@ -15,6 +15,8 @@
 //! `browser-profiles`, `browser-profiles-edit` and `browser-profiles-delete` are Settings ›
 //! Browser Profiles (settings_browser_profiles.rs).
 //! `agents-advanced` is Settings › Agents scrolled to its open Advanced fold.
+//! `sounds-downloading` and `sounds-failed` are Settings › Notifications after a sound that isn't here was played
+//! (with `GHOSTEX_NATIVE_MODAL_DEMO_PAGE=notifications`).
 //! `about-reset-confirm` is Settings › About with the Reset all settings? confirmation open.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_GLASS=1` previews the frosted palette.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH=<points>` opens the dialog narrower or wider than its
@@ -201,6 +203,23 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         settings.borrow_mut().extend(server);
     }
     let slot: Slot = Rc::new(RefCell::new(None));
+    // Settings > Notifications while the sounds download (`sounds-downloading`) and after they
+    // didn't (`sounds-failed`).
+    if let Some(phase) = state.strip_prefix("sounds-") {
+        let failed = phase == "failed";
+        let payload = json!({
+            "description": if failed {
+                ghostex_gx_protocol::download_failure::DownloadFailureReason::Offline.sentence_without_details()
+            } else {
+                "42%"
+            },
+            "failed": failed,
+            "sound": "glass",
+            "title": if failed { "The sounds didn't download" } else { "Downloading the sounds" },
+            "type": "soundsDownload",
+        });
+        deliver(&slot, payload, cx);
+    }
     let host_slot = slot.clone();
     let host_settings = settings.clone();
     let host_state = state.clone();

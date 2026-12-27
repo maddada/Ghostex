@@ -143,22 +143,35 @@ fn notice_id(name: &str) -> String {
     format!("gpui-app-toast-first-use-{name}")
 }
 
-/// What the window says about a part someone waits for: a title, a line, and whether it is over.
-fn notice(title: &str, status: &Status) -> Option<(String, Option<String>, bool)> {
-    match &status.phase {
-        Phase::Downloading { .. } => Some((
+/// What is said about a part someone waits for.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Notice {
+    pub(crate) title: String,
+    /// How far it is, or why it didn't come.
+    pub(crate) description: Option<String>,
+    pub(crate) failed: bool,
+}
+
+fn notice(title: &str, status: &Status) -> Option<Notice> {
+    let (title, description, failed) = match &status.phase {
+        Phase::Downloading { .. } => (
             format!("Downloading {title}"),
             Some(format!("{}%", status.percent().unwrap_or(0))),
             false,
-        )),
-        Phase::Installing => Some((format!("Installing {title}"), None, false)),
-        Phase::Failed { failure, .. } => Some((
+        ),
+        Phase::Installing => (format!("Installing {title}"), None, false),
+        Phase::Failed { failure, .. } => (
             format!("{} didn't download", capitalized(title)),
             Some(failure.reason.sentence_without_details().to_string()),
             true,
-        )),
-        Phase::Idle => None,
-    }
+        ),
+        Phase::Idle => return None,
+    };
+    Some(Notice {
+        title,
+        description,
+        failed,
+    })
 }
 
 fn capitalized(text: &str) -> String {
@@ -171,8 +184,8 @@ fn capitalized(text: &str) -> String {
 
 impl crate::GhostexGpuiApp {
     /// Someone asked for what `name` does and it isn't here: downloads it (again, after a failure)
-    /// and says how far it is, then runs `then` with whether it came. `title` is the part in the
-    /// words of a sentence ("the prompt editor").
+    /// and says in the main window how far it is, then runs `then` with whether it came. `title` is
+    /// the part in the words of a sentence ("the prompt editor").
     pub(crate) fn wait_for_first_use_part(
         &mut self,
         name: &'static str,
@@ -180,40 +193,70 @@ impl crate::GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
         then: impl FnOnce(&mut Self, bool, &mut gpui::Context<Self>) + 'static,
     ) {
+        self.follow_first_use_part(
+            name,
+            title,
+            cx,
+            move |this, notice, cx| match notice {
+                Some(Notice {
+                    title,
+                    description,
+                    failed,
+                }) => this.upsert_gpui_app_toast(
+                    GpuiAppToast {
+                        id: notice_id(name),
+                        level: if failed {
+                            GpuiAppToastLevel::Warning
+                        } else {
+                            GpuiAppToastLevel::Info
+                        },
+                        title,
+                        description,
+                        copy_text: None,
+                        action: None,
+                        loading: !failed,
+                        persistent: !failed,
+                        duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS * 2,
+                        epoch: 0,
+                    },
+                    cx,
+                ),
+                None => this.remove_gpui_app_toast(&notice_id(name), cx),
+            },
+            then,
+        );
+    }
+
+    /// [`Self::wait_for_first_use_part`] with the notice where `show` puts it: `None` takes it away.
+    pub(crate) fn follow_first_use_part(
+        &mut self,
+        name: &'static str,
+        title: &'static str,
+        cx: &mut gpui::Context<Self>,
+        show: impl Fn(&mut Self, Option<Notice>, &mut gpui::Context<Self>) + 'static,
+        then: impl FnOnce(&mut Self, bool, &mut gpui::Context<Self>) + 'static,
+    ) {
+        // After a failure the notice says at once that it tries again.
+        let mut shown =
+            matches!(parts().status(name).phase, Phase::Failed { .. }).then(|| Notice {
+                title: format!("Downloading {title}"),
+                description: None,
+                failed: false,
+            });
+        if shown.is_some() {
+            show(self, shown.clone(), cx);
+        }
         parts().again(name);
         cx.spawn(async move |this, cx| {
             let timer = cx.background_executor().clone();
             timer.timer(NOTICE_AFTER).await;
-            let mut shown: Option<(String, Option<String>, bool)> = None;
             loop {
                 let status = parts().status(name);
                 let here = status.installed.is_some();
                 let next = if here { None } else { notice(title, &status) };
-                let over = here || next.as_ref().is_none_or(|(_, _, over)| *over);
+                let over = here || next.as_ref().is_none_or(|notice| notice.failed);
                 if next != shown {
-                    let toast = next.clone();
-                    let updated = this.update(cx, |this, cx| match toast {
-                        Some((title, description, failed)) => this.upsert_gpui_app_toast(
-                            GpuiAppToast {
-                                id: notice_id(name),
-                                level: if failed {
-                                    GpuiAppToastLevel::Warning
-                                } else {
-                                    GpuiAppToastLevel::Info
-                                },
-                                title,
-                                description,
-                                copy_text: None,
-                                action: None,
-                                loading: !failed,
-                                persistent: !failed,
-                                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS * 2,
-                                epoch: 0,
-                            },
-                            cx,
-                        ),
-                        None => this.remove_gpui_app_toast(&notice_id(name), cx),
-                    });
+                    let updated = this.update(cx, |this, cx| show(this, next.clone(), cx));
                     if updated.is_err() {
                         return;
                     }

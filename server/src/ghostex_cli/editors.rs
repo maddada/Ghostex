@@ -736,10 +736,9 @@ fn connect_or_start_ghostex_editor_daemon(
         });
     }
 
-    let Some(editor_executable) = resolve_ghostex_editor_executable() else {
-        return Err(EditorError::unavailable(
-            "Could not find an executable GhostexEditor daemon. Set GHOSTEX_EDITOR_APP or install GhostexEditor.",
-        ));
+    let editor_executable = match resolve_ghostex_editor_executable() {
+        Some(executable) => executable,
+        None => download_ghostex_editor()?,
     };
 
     spawn_ghostex_editor_daemon(&editor_executable);
@@ -1151,7 +1150,9 @@ fn resolve_ghostex_editor_executable() -> Option<String> {
         .ok()
         .and_then(|executable| ghostex_editor_client::bundled_executable(&executable))
         .or_else(ghostex_editor_client::installed_executable)
-        .or_else(|| crate::first_use::prompt_editor().map(|dir| dir.join("GhostexEditor.exe")))
+        .or_else(|| {
+            crate::first_use::prompt_editor::installed().map(|dir| dir.join("GhostexEditor.exe"))
+        })
     {
         return Some(executable.to_string_lossy().into_owned());
     }
@@ -1160,7 +1161,9 @@ fn resolve_ghostex_editor_executable() -> Option<String> {
     #[cfg(target_os = "macos")]
     if let Some(executable) = ghostex_editor_bundled_app_candidates(Some(cli_dir.as_path()))
         .into_iter()
-        .chain(crate::first_use::prompt_editor().map(|dir| dir.join("GhostexEditor.app")))
+        .chain(
+            crate::first_use::prompt_editor::installed().map(|dir| dir.join("GhostexEditor.app")),
+        )
         .map(|app| app.join("Contents/MacOS/GhostexEditor"))
         .map(|path| path.to_string_lossy().into_owned())
         .find(|path| is_executable_file(path))
@@ -1286,14 +1289,53 @@ fn ghostex_editor_unavailable_message(detail: Option<&str>) -> String {
     let detail = detail
         .map(|message| format!(" {message}"))
         .unwrap_or_default();
-    let installation = if cfg!(target_os = "macos") {
-        "install /Applications/GhostexEditor.app"
-    } else {
-        "reinstall Ghostex with its bundled editor"
-    };
-    format!(
-        "Ghostex standalone editor unavailable; using the machine/default editor. Set GHOSTEX_EDITOR_APP or {installation}.{detail}"
-    )
+    format!("The prompt editor didn't open, so this computer's own editor opens instead.{detail}")
+}
+
+/// Whether the editor can be downloaded: a release leaves it out of the app
+/// (packages/first-use/parts.json). `GHOSTEX_EDITOR_APP` names another one, which is never fetched.
+fn ghostex_editor_downloadable() -> bool {
+    #[cfg(any(target_os = "macos", windows))]
+    return normalized_env("GHOSTEX_EDITOR_APP").is_none()
+        && crate::first_use::prompt_editor::offered();
+    #[cfg(not(any(target_os = "macos", windows)))]
+    false
+}
+
+/// The first prompt edited here: the editor downloads, and the terminal says so.
+fn download_ghostex_editor() -> Result<String, EditorError> {
+    #[cfg(any(target_os = "macos", windows))]
+    if ghostex_editor_downloadable() {
+        use ghostex_first_use::NotReady;
+        eprintln!("Downloading the prompt editor…");
+        match crate::first_use::prompt_editor::download() {
+            Ok(_) => {
+                if let Some(executable) = resolve_ghostex_editor_executable() {
+                    return Ok(executable);
+                }
+            }
+            Err(NotReady::Failed(failure)) => {
+                return Err(EditorError::unavailable(
+                    failure.reason.sentence_without_details(),
+                ));
+            }
+            Err(NotReady::StillDownloading) => {
+                return Err(EditorError::unavailable(
+                    "It is still downloading, so try again in a few minutes.",
+                ));
+            }
+            Err(NotReady::NotOffered) => {}
+        }
+    }
+    Err(EditorError::unavailable(
+        "Could not find an executable GhostexEditor daemon. Set GHOSTEX_EDITOR_APP or install GhostexEditor.",
+    ))
+}
+
+/// One line about the download, in the prompt editor's log.
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn log_prompt_editor_download(line: &str) {
+    append_floating_editor_log(json!({ "event": "cli.prompt_editor_download", "line": line }));
 }
 
 fn ghostex_editor_executable_candidate(candidate: &str) -> Option<String> {

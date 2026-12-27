@@ -1,15 +1,21 @@
 //! The System, Notifications and Advanced groups of General: Auto Sleep, Power, Sounds, Sleeping
 //! Sessions and Experimental.
+use super::super::super::super::native_modal_kit::hsla;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     Chip, PageAction, RowSpec, SoundFieldMode, action_buttons_field, chips_field, reset_key,
-    select_field, settings_section, sound_field, toggle_color_field, toggle_field_with,
+    select_field, setting_row, settings_section, sound_field, toggle_color_field,
+    toggle_field_with,
 };
 use super::super::super::page::PageBlock;
+use super::super::super::palette::SettingsPalette;
+use super::super::super::store::post_store_message;
 use super::{GeneralCx, GeneralTab, save};
 use ghostex_settings_catalog::NOTIFICATION_SOUND_VOLUME_KEY;
-use gpui::{AnyElement, Context, Window};
-use serde_json::{Map, json};
+use gpui::{
+    AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
+};
+use serde_json::{Map, Value, json};
 use std::rc::Rc;
 
 fn auto_sleep_section(
@@ -406,7 +412,7 @@ fn power_section(
 
 fn post(page: &mut GeneralTab, kind: &str, cx: &mut Context<GeneralTab>) {
     let store = page.store.clone();
-    super::super::super::store::post_store_message(&store, json!({ "type": kind }), cx);
+    post_store_message(&store, json!({ "type": kind }), cx);
 }
 
 fn sounds_section(
@@ -619,6 +625,7 @@ fn sounds_section(
             cx,
         ));
     }
+    let below_the_sounds = rows.len();
     rows.extend(page.slider(
         g,
         s,
@@ -663,6 +670,11 @@ fn sounds_section(
             cx,
         ));
     }
+    if !rows.is_empty()
+        && let Some(row) = sounds_download_row(page, &p, cx)
+    {
+        rows.insert(below_the_sounds, row);
+    }
     settings_section(
         &p,
         g.section_title("notifications", "Sounds"),
@@ -671,6 +683,54 @@ fn sounds_section(
         rows,
     )
     .map(|section| PageBlock::section("notifications", section))
+}
+
+/// The sounds nobody picked are not in the app (packages/first-use/parts.json): how their download
+/// goes after someone played one, with Try again when it failed (`gpui_sounds_download_message`).
+fn sounds_download_row(
+    page: &GeneralTab,
+    p: &SettingsPalette,
+    cx: &mut Context<GeneralTab>,
+) -> Option<AnyElement> {
+    let download = page.store.read(cx).host_payload("soundsDownload")?;
+    let title = download.get("title")?.as_str()?.to_string();
+    let description = download
+        .get("description")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if download.get("failed").and_then(Value::as_bool) != Some(true) {
+        let done = div()
+            .text_size(px(13.0))
+            .text_color(hsla(p.muted))
+            .child(description.unwrap_or_default())
+            .into_any_element();
+        return Some(setting_row(
+            p,
+            "soundsDownload",
+            RowSpec::new(title),
+            None,
+            done,
+            cx,
+        ));
+    }
+    let sound = download.get("sound").cloned().unwrap_or_default();
+    let again: PageAction<GeneralTab> = Rc::new(move |page: &mut GeneralTab, _window, cx| {
+        let store = page.store.clone();
+        let volume = store.read(cx).f64(NOTIFICATION_SOUND_VOLUME_KEY);
+        post_store_message(
+            &store,
+            json!({ "sound": sound, "type": "playCompletionSoundPreview", "volume": volume }),
+            cx,
+        );
+    });
+    let spec = RowSpec::new(title).hint(description.unwrap_or_default());
+    Some(action_buttons_field(
+        p,
+        "soundsDownload",
+        spec,
+        vec![("Try again", again)],
+        cx,
+    ))
 }
 
 /// What selecting a sleeping session does, on the Sessions page. Its two Dim switches are on the

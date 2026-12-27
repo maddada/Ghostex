@@ -19,24 +19,9 @@ pub(crate) const SCREEN_HELPER: &str = "screen-helper";
 /// Converts a page's videos on a Mac without ffmpeg.
 pub(crate) const VIDEO_CONVERTER: &str = "video-converter";
 
-/// GhostexEditor, which the desktop downloads and `ghostex prompt-editor` opens.
+/// GhostexEditor, for `ghostex prompt-editor`.
 #[cfg(any(target_os = "macos", windows))]
-const PROMPT_EDITOR: &str = "prompt-editor";
-
-/// The prompt editor's folder in the desktop's component store, when the desktop downloaded it.
-#[cfg(any(target_os = "macos", windows))]
-pub fn prompt_editor() -> Option<PathBuf> {
-    #[cfg(not(windows))]
-    let store = Some(components::store_root());
-    // The desktop's store on Windows is its own (component_store_root in
-    // apps/desktop/src/component_store/asset_download.rs).
-    #[cfg(windows)]
-    let store = std::env::var_os("GHOSTEX_COMPONENT_STORE_DIR")
-        .map(PathBuf::from)
-        .or_else(|| ghostex_paths::portable::current().map(|copy| copy.data_dir.join("components")))
-        .or_else(ghostex_paths::windows_component_store_dir);
-    ghostex_first_use::installed_in(&store?, PROMPT_EDITOR).map(|part| part.path)
-}
+pub(crate) mod prompt_editor;
 
 /// Every part gxserver uses.
 const USED: &[&str] = &[SCREEN_HELPER, VIDEO_CONVERTER];
@@ -72,6 +57,51 @@ pub(crate) fn proxy_changed() {
     }
 }
 
+/// Downloads a part's archive with the proxy the user picked.
+fn fetch(part: &SealedPart, to: &Path, progress: &dyn Fn(u64)) -> Result<(), Failure> {
+    let agent =
+        components::proxy::agent().map_err(|error| Failure::new(error.reason, error.message))?;
+    let response = agent
+        .get(&part.url)
+        .config()
+        .timeout_global(None)
+        .timeout_recv_body(Some(Duration::from_secs(60)))
+        .build()
+        .call()
+        .map_err(|error| {
+            Failure::new(reason_for_request(&error), format!("{}: {error}", part.url))
+        })?;
+    let mut reader = response.into_body().into_reader();
+    let other = |error: std::io::Error| {
+        Failure::new(
+            DownloadFailureReason::Other,
+            format!("{}: {error}", to.display()),
+        )
+    };
+    let mut file = std::fs::File::create(to).map_err(other)?;
+    let mut buffer = vec![0_u8; 256 * 1024];
+    let mut done = 0_u64;
+    // More bytes than were sealed are never written; the check that follows refuses the rest.
+    while done <= part.size_bytes {
+        let read = reader.read(&mut buffer).map_err(|error| {
+            let reason = match error.kind() {
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted => {
+                    DownloadFailureReason::Blocked
+                }
+                _ => DownloadFailureReason::Server,
+            };
+            Failure::new(reason, format!("the download stopped: {error}"))
+        })?;
+        if read == 0 {
+            break;
+        }
+        file.write_all(&buffer[..read]).map_err(other)?;
+        done += read as u64;
+        progress(done);
+    }
+    file.flush().map_err(other)
+}
+
 impl Host for Gxserver {
     fn store_root(&self) -> Option<PathBuf> {
         Some(components::store_root())
@@ -82,47 +112,7 @@ impl Host for Gxserver {
     }
 
     fn fetch(&self, part: &SealedPart, to: &Path, progress: &dyn Fn(u64)) -> Result<(), Failure> {
-        let agent = components::proxy::agent()
-            .map_err(|error| Failure::new(error.reason, error.message))?;
-        let response = agent
-            .get(&part.url)
-            .config()
-            .timeout_global(None)
-            .timeout_recv_body(Some(Duration::from_secs(60)))
-            .build()
-            .call()
-            .map_err(|error| {
-                Failure::new(reason_for_request(&error), format!("{}: {error}", part.url))
-            })?;
-        let mut reader = response.into_body().into_reader();
-        let other = |error: std::io::Error| {
-            Failure::new(
-                DownloadFailureReason::Other,
-                format!("{}: {error}", to.display()),
-            )
-        };
-        let mut file = std::fs::File::create(to).map_err(other)?;
-        let mut buffer = vec![0_u8; 256 * 1024];
-        let mut done = 0_u64;
-        // More bytes than were sealed are never written; the check that follows refuses the rest.
-        while done <= part.size_bytes {
-            let read = reader.read(&mut buffer).map_err(|error| {
-                let reason = match error.kind() {
-                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted => {
-                        DownloadFailureReason::Blocked
-                    }
-                    _ => DownloadFailureReason::Server,
-                };
-                Failure::new(reason, format!("the download stopped: {error}"))
-            })?;
-            if read == 0 {
-                break;
-            }
-            file.write_all(&buffer[..read]).map_err(other)?;
-            done += read as u64;
-            progress(done);
-        }
-        file.flush().map_err(other)
+        fetch(part, to, progress)
     }
 
     fn changed(&self, part: &'static Part) {

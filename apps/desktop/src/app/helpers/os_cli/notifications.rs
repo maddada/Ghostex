@@ -198,6 +198,21 @@ pub(crate) fn gpui_sound_preview_status_message(ok: bool, message: &str) -> serd
     })
 }
 
+/// How the download of the sounds goes, for the row Settings > Notifications shows meanwhile
+/// (settings_modal/tabs/general/system.rs). `sound` is the one that was asked for.
+pub(crate) fn gpui_sounds_download_message(
+    sound: &str,
+    notice: Option<&crate::app::first_use::Notice>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "description": notice.and_then(|notice| notice.description.as_deref()),
+        "failed": notice.is_some_and(|notice| notice.failed),
+        "sound": sound,
+        "title": notice.map(|notice| notice.title.as_str()),
+        "type": "soundsDownload",
+    })
+}
+
 pub(crate) fn gpui_ghostex_folder_stats_error_message(message: &str) -> serde_json::Value {
     serde_json::json!({
         "errorMessage": message,

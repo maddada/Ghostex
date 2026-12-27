@@ -169,7 +169,7 @@ Embedded Ghostty terminal surfaces with independent config, Kitty inline images,
 - **CLI & settings**: `ghostex send-text`, `ghostex read-text`, `ghostex wait-for-text`, `ghostex ports`. Settings: `windowsTerminalBackend`, `windowsWslDistribution`, `terminalFontFamily`, `terminalFontSize`, `terminalGhosttyTheme`, `terminalColorScheme`, `terminalGhosttyLightTheme`, `terminalBackgroundMode`, `terminalBackgroundOpacity`, `terminalScrollbackLimitMb`, `terminalCopyOnSelect`, `terminalDevServerDetectionEnabled`, `terminalViewWidthMode`.
 - **Gotchas**:
   - Windows sessions always run with standard user rights (Codex refuses admin); use Windows `sudo` for elevation.
-  - On macOS and Windows the first `Ctrl+G` downloads the Prompt Editor (about 1 MB) and opens it when it is there; it needs internet that once.
+  - On macOS and Windows the first `Ctrl+G` downloads the Prompt Editor (about 1 MB) and opens it when it is there; it needs internet that once. If an agent opens the editor itself, the terminal says it is downloading. If it can't download, your computer's own editor opens instead.
   - Kitty graphics don't render in web terminals and don't survive session reattach.
   - In Codex 0.157+ fullscreen TUI, use `Shift+drag` for normal terminal text selection.
 

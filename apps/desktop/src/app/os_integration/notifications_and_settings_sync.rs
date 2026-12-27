@@ -133,14 +133,22 @@ impl GhostexGpuiApp {
         };
         let normalized_sound = gpui_normalize_completion_sound(resolved_sound.as_deref());
         let volume = volume.unwrap_or_else(SoundVolume::from_settings);
-        // The first pick of a sound that isn't in the app: it plays once the sounds are here.
+        // The first pick of a sound that isn't in the app: it plays once the sounds are here. Only
+        // Settings previews a sound, and it covers the main window's toasts, so its page says how
+        // the download goes.
         if gpui_completion_sound_path(gpui_completion_sound_file_name(normalized_sound)).is_none()
             && crate::app::first_use::obtainable(crate::app::first_use::SOUNDS)
         {
-            self.wait_for_first_use_part(
+            self.follow_first_use_part(
                 crate::app::first_use::SOUNDS,
                 "the sounds",
                 cx,
+                move |this, notice, cx| {
+                    this.dispatch_open_gpui_app_modal_sidebar_state_payload(
+                        gpui_sounds_download_message(normalized_sound, notice.as_ref()),
+                        cx,
+                    );
+                },
                 move |_, came, _| {
                     if came {
                         let _ = gpui_play_completion_sound_at(normalized_sound, volume);
