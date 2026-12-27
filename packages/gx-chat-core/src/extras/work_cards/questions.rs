@@ -323,6 +323,7 @@ fn question_rows_of(
                     "form": asker.id,
                     "tag": question.tag,
                     "name": reply_name(&question.question),
+                    "title": reply_title(&question.question),
                 });
                 let (mention, reference) =
                     question_links(state, &question.question, &[question.tag.clone()]);
@@ -432,6 +433,7 @@ fn question_rows_of(
                     "tag": tags.join(" "),
                     "to": to,
                     "name": reply_name(&title),
+                    "title": reply_title(&title),
                 });
                 // A page's Reply in chat box pill names the page (`regarding:page:<id>`), not its
                 // open tags (CDXC:Coordinators 2026-12-10 in `questions::answer_pills`).
@@ -528,13 +530,18 @@ fn questions_mention(
     }
 }
 
-/// What a Reply box calls the thing it answers (`reply.name`): a page's or form's title, or a
-/// question's own words, as plain text (no leading tag, a Markdown link as its text), cut with …
-/// past 60 characters. The user reads it; the agent gets the tags instead.
-pub(crate) fn reply_name(words: &str) -> String {
+/// What a Reply box calls the thing it answers, whole (`reply.title`): a page's or form's title, or a
+/// question's own words, as plain text (no leading tag, a Markdown link as its text). The user reads
+/// it; the agent gets the tags instead. The phone's Reply sheet shows it over as many lines as it needs.
+pub(crate) fn reply_title(words: &str) -> String {
     let words = crate::transcript::open_questions::strip_leading_tag(words.trim());
     let plain = crate::questions::form_links::plain_words(words).replace(['*', '`'], "");
-    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// [`reply_title`] cut with … past 60 characters (`reply.name`), for where there is one line for it.
+pub(crate) fn reply_name(words: &str) -> String {
+    let plain = reply_title(words);
     if plain.chars().count() <= 60 {
         return plain;
     }
