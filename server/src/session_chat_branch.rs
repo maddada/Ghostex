@@ -307,6 +307,11 @@ impl ActiveBranchScan {
         BranchVerdict::Keep
     }
 
+    /// Whether a rewind or a leaf marker decided what this scan kept.
+    pub(crate) fn has_cutoff(&self) -> bool {
+        self.cutoff.is_some()
+    }
+
     /// Id of the newest row that survived, which is the row an ordinary next
     /// prompt will name as its parent.
     pub(crate) fn newest_kept_row_id(&self) -> Option<String> {

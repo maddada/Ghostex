@@ -14,6 +14,8 @@
 //! rows decode from the file's bytes alone. And when one transcript is asked for more than
 //! `HOT_READS` times in `HOT_WINDOW`, one warning names the callers and how many of the asks
 //! actually read the file, so a loop like #668's names itself in gxserver.jsonl.
+//! A file that only gained rows since costs the reading of those rows
+//! (session_chat_tail_growth.rs).
 
 use std::collections::HashMap;
 use std::panic::Location;
@@ -26,10 +28,11 @@ use serde_json::json;
 use crate::logging::{GxserverLogInput, GxserverLogger, LogLevel};
 use crate::session_chat::{SessionChatTranscriptAgent, TranscriptFileVersion};
 use crate::session_chat_tail::SessionChatTailPage;
+use crate::session_chat_tail_growth::{grown_page, page_bytes, TailGrowth};
 
-/// The bytes of transcript the kept answers may span together; the oldest go first past it.
+/// The bytes the rows of the kept answers may take together; the oldest go first past it.
 const KEPT_BYTES: u64 = 48 * 1024 * 1024;
-/// A page spanning more than this is large: large pages are kept too (the heaviest transcripts
+/// A page taking more than this is large: large pages are kept too (the heaviest transcripts
 /// are the ones worth it, GitHub #668) but within their own budget, `LARGE_PAGES_BYTES`, so they
 /// never push small ones out.
 const LARGE_PAGE_BYTES: u64 = KEPT_BYTES / 4;
@@ -45,6 +48,9 @@ const HISTORICAL_PAGES_BYTES: u64 = KEPT_BYTES / 4;
 const HISTORICAL_PAGES_MAX: usize = 64;
 /// The answers kept at most, whatever their size (`KEPT_BYTES` bounds the memory).
 const KEPT_ANSWERS: usize = 256;
+/// The rows a growing page may always hold: as many as its regular readers ask for. One read wider
+/// than this (a chat being opened, a turn's first count) goes back to it unless asked for again.
+const GROWING_ROWS: usize = 60;
 /// Asks for one transcript within `HOT_WINDOW` past which its callers are logged.
 const HOT_READS: u32 = 40;
 const HOT_WINDOW: Duration = Duration::from_secs(10);
@@ -75,9 +81,25 @@ struct Kept {
     limit: usize,
     /// Shared, so an exact-limit hit returns the Arc with zero cloning.
     page: std::sync::Arc<SessionChatTailPage>,
-    /// The bytes the page was read from, for `KEPT_BYTES`.
+    /// The memory its rows take, for `KEPT_BYTES`.
     bytes: u64,
+    /// What it needs to take in rows added to the file, when it can.
+    growth: Option<TailGrowth>,
+    /// The most rows asked for since the page was read or last grew.
+    asked: usize,
     used: Instant,
+}
+
+impl Kept {
+    /// The rows the page holds once it has grown for a reader of `limit` rows.
+    fn grown_limit(&self, limit: usize) -> usize {
+        let kept = if self.limit <= GROWING_ROWS {
+            self.limit
+        } else {
+            self.asked.max(GROWING_ROWS)
+        };
+        kept.max(limit)
+    }
 }
 
 fn can_satisfy_limit(
@@ -174,12 +196,12 @@ pub(crate) fn tail_page(
     limit: usize,
     before_offset: Option<u64>,
     caller: &'static Location<'static>,
-    read: impl FnOnce() -> std::io::Result<SessionChatTailPage>,
+    read: impl FnOnce() -> std::io::Result<(SessionChatTailPage, Option<TailGrowth>)>,
 ) -> std::io::Result<std::sync::Arc<SessionChatTailPage>> {
     let tail = before_offset.is_none();
     let Ok(version) = crate::session_chat::read_transcript_file_version(path) else {
         note_read(path, caller, true, tail);
-        return read().map(std::sync::Arc::new);
+        return read().map(|(page, _)| std::sync::Arc::new(page));
     };
     let rewinds = crate::session_chat_rewind_state::session_chat_pending_rewind_generation();
     let omp_sidecar_len = if agent == SessionChatTranscriptAgent::Pi {
@@ -201,6 +223,7 @@ pub(crate) fn tail_page(
                 && can_satisfy_limit(agent, entry, limit)
         }) {
             entry.used = Instant::now();
+            entry.asked = entry.asked.max(limit);
             let cached_limit = entry.limit;
             let page = entry.page.clone();
             drop(kept);
@@ -216,7 +239,11 @@ pub(crate) fn tail_page(
         }
     }
     note_read(path, caller, true, tail);
-    let shared = std::sync::Arc::new(read()?);
+    if let Some(page) = grow(agent, limit, &key, &version, rewinds) {
+        return Ok(page);
+    }
+    let (page, growth) = read()?;
+    let shared = std::sync::Arc::new(page);
     // Still the file (and the rewinds) that was read: a change during the read keeps nothing.
     let current_sidecar_len = if agent == SessionChatTranscriptAgent::Pi {
         crate::session_chat_omp_local::sidecar_len_for_transcript(path)
@@ -230,17 +257,7 @@ pub(crate) fn tail_page(
         && crate::session_chat_rewind_state::session_chat_pending_rewind_generation() == rewinds
         && current_sidecar_len == omp_sidecar_len
     {
-        // A cursor past the end (a stitched one encodes its hop) counts as the file's end.
-        let bytes = match &*shared {
-            SessionChatTailPage::Page {
-                before_offset: from,
-                ..
-            } => before_offset
-                .unwrap_or(version.size)
-                .min(version.size)
-                .saturating_sub(*from),
-            SessionChatTailPage::NotFound => 0,
-        };
+        let bytes = page_bytes(&shared);
         // A page larger than its tier's budget is never kept.
         let max_entry_bytes = if tail {
             KEPT_BYTES
@@ -273,6 +290,8 @@ pub(crate) fn tail_page(
                             limit,
                             page: shared.clone(),
                             bytes,
+                            growth,
+                            asked: limit,
                             used: Instant::now(),
                         },
                     );
@@ -282,6 +301,63 @@ pub(crate) fn tail_page(
         }
     }
     Ok(shared)
+}
+
+/// BLOCKING (a read of the added rows). The newest `limit` rows for `key` from the page kept of a
+/// shorter version of the same file, with the rows added since; that page takes the older one's
+/// place. `None` when the page has to be read from the file.
+fn grow(
+    agent: SessionChatTranscriptAgent,
+    limit: usize,
+    key: &Key,
+    version: &TranscriptFileVersion,
+    rewinds: u64,
+) -> Option<std::sync::Arc<SessionChatTailPage>> {
+    let (page, growth, from, kept_limit) = {
+        let kept = kept().lock().ok()?;
+        let entry = kept.get(key).filter(|entry| {
+            entry.version.identity == version.identity
+                && entry.version.size < version.size
+                && entry.rewinds == rewinds
+                && can_satisfy_limit(agent, entry, limit)
+        })?;
+        let growth = entry.growth.clone()?;
+        let kept_limit = entry.grown_limit(limit);
+        (entry.page.clone(), growth, entry.version.size, kept_limit)
+    };
+    let to = version.size;
+    let path = &key.path;
+    let (page, growth) = grown_page(agent, path, &page, &growth, kept_limit, from, to)?;
+    // The same file still, longer or not: what lands meanwhile is the next look's.
+    crate::session_chat::read_transcript_file_version(path)
+        .ok()
+        .filter(|now| now.identity == version.identity && now.size >= version.size)?;
+    let page = std::sync::Arc::new(page);
+    let answer = slice_cached_page(agent, &page, kept_limit, limit, None, version.size);
+    if let Ok(mut kept) = kept().lock() {
+        // Another reader may have kept a newer page meanwhile.
+        let newer = kept.get(key).is_some_and(|entry| {
+            entry.version.identity == version.identity && entry.version.size >= version.size
+        });
+        if !newer {
+            kept.retain(|existing, _| existing.path != key.path);
+            let entry = Kept {
+                version: version.clone(),
+                rewinds,
+                // Only a Pi page has one, and those never grow.
+                omp_sidecar_len: 0,
+                limit: kept_limit,
+                bytes: page_bytes(&page),
+                page,
+                growth: Some(growth),
+                asked: limit,
+                used: Instant::now(),
+            };
+            kept.insert(key.clone(), entry);
+            trim(&mut kept, key);
+        }
+    }
+    Some(answer)
 }
 
 /// Drops answers past the budgets while ensuring historical (`before_offset: Some(_)`) backward

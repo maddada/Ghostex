@@ -1,0 +1,201 @@
+//! A transcript's newest rows, kept up to date by reading only the rows the agent added.
+//!
+//! CDXC:SessionChat 2026-12-27 WHY:
+//! A dozen readers ask for a working chat's newest rows after every row it writes (the coordinator's look at each worker, the Workers row, the stall watch, the queue, the question check), and a kept page (session_chat_tail_cache.rs) only answered while the file did not change. In real Claude histories a tool result takes 92 KB on average, so each look read and parsed megabytes of rows it had read seconds before: 5,300 MB a minute with 40 working agents whose histories grew by 4 MB a minute (2026-12-27). A kept page now takes in the added rows and lets its oldest go. It only does so where the added rows cannot change the ones before them: a prompt can retract a branch, a queue row can take back a waiting message, a leaf marker can move the end, so those, another file at the path, a file that shrank or whose bytes before the added rows changed, a last row without its line end and more than `MOST_BYTES` at once all read the page from the file again, as before.
+//! Codex, Pi and CommandCode pages are always read whole: a Codex page joins thoughts and counts tokens over its rows, the other two are trees read from their root.
+
+use std::{fs::File, path::Path};
+
+use serde_json::Value;
+
+use crate::{
+    session_chat::{
+        decode_lifecycle_with_record, decode_line_with_record, extract_lineage_with_record,
+        read_exact_at, session_chat_lifecycle_decoder, session_chat_line_decoder,
+        session_chat_lineage_extractor, transcript_fallback_id, SessionChatBlock,
+        SessionChatMessage, SessionChatTranscriptAgent, TranscriptTimestampFloor,
+        MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES,
+    },
+    session_chat_branch::transcript_message_is_branch_prompt,
+    session_chat_tail::SessionChatTailPage,
+};
+
+/// The most added at once that is read on; more than this and the page itself is the shorter read.
+const MOST_BYTES: u64 = 8 * 1024 * 1024;
+/// Bytes before the added rows that must still be the same.
+const SEAM_BYTES: u64 = 256;
+
+/// What a page needs to take in the rows its file gained.
+#[derive(Clone, Debug)]
+pub(crate) struct TailGrowth {
+    /// The page's last bytes in the file.
+    seam: Vec<u8>,
+    floor: TranscriptTimestampFloor,
+}
+
+impl TailGrowth {
+    /// For a page that ends at `end`, the end of `file`.
+    pub(crate) fn at(file: &File, end: u64, floor: &TranscriptTimestampFloor) -> Option<Self> {
+        let start = end.saturating_sub(SEAM_BYTES);
+        let mut seam = vec![0; (end - start) as usize];
+        read_exact_at(file, &mut seam, start).ok()?;
+        Some(Self {
+            seam,
+            floor: *floor,
+        })
+    }
+}
+
+/// BLOCKING (a read of the added rows). `page`, which ended at `from`, as the newest `limit` rows
+/// of the file at `path` up to `to`; `None` when it has to be read from the file.
+pub(crate) fn grown_page(
+    agent: SessionChatTranscriptAgent,
+    path: &Path,
+    page: &SessionChatTailPage,
+    growth: &TailGrowth,
+    limit: usize,
+    from: u64,
+    to: u64,
+) -> Option<(SessionChatTailPage, TailGrowth)> {
+    let SessionChatTailPage::Page {
+        codex_stats,
+        messages,
+        lifecycle,
+        has_more,
+        ..
+    } = page
+    else {
+        return None;
+    };
+    if messages.is_empty() || to - from > MOST_BYTES {
+        return None;
+    }
+    let seam = growth.seam.len();
+    let mut bytes = vec![0; seam + (to - from) as usize];
+    let file = File::open(path).ok()?;
+    read_exact_at(&file, &mut bytes, from - seam as u64).ok()?;
+    if !bytes.starts_with(&growth.seam) || bytes.last() != Some(&b'\n') {
+        return None;
+    }
+
+    let decode = session_chat_line_decoder(agent);
+    let decode_lifecycle = session_chat_lifecycle_decoder(agent);
+    let lineage = session_chat_lineage_extractor(agent);
+    let mut floor = growth.floor;
+    let mut lifecycle = lifecycle.clone();
+    let mut added: Vec<SessionChatMessage> = Vec::new();
+    let mut next = from;
+    for line in bytes[seam..].split_inclusive(|byte| *byte == b'\n') {
+        let at = next;
+        next += line.len() as u64;
+        let line = &line[..line.len() - 1];
+        if line.len() > MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES {
+            continue;
+        }
+        let line = String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(line));
+        let Ok(parsed) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let record = parsed.as_object();
+        let fallback_id = transcript_fallback_id(path, at);
+        let state = decode_lifecycle.and_then(|decode_lifecycle| match record {
+            Some(record) => {
+                decode_lifecycle_with_record(decode_lifecycle, &line, record, &fallback_id)
+            }
+            None => decode_lifecycle(&line, &fallback_id),
+        });
+        if state.is_some() {
+            lifecycle = state;
+        }
+        let message = match record {
+            Some(record) => decode_line_with_record(decode, &line, record, &fallback_id),
+            None => decode(&line, &fallback_id),
+        };
+        let place = lineage.and_then(|extract| match record {
+            Some(record) => extract_lineage_with_record(extract, &line, record, &fallback_id),
+            None => extract(&line, &fallback_id),
+        });
+        if place.is_some_and(|place| {
+            place.queue.is_some()
+                || place.leaf_marker.is_some()
+                || transcript_message_is_branch_prompt(message.as_ref())
+        }) || message.as_ref().is_some_and(|message| message.queued)
+        {
+            return None;
+        }
+        if let Some(mut message) = message {
+            message.byte_offset = Some(at);
+            floor.stamp(&mut message);
+            added.push(message);
+        }
+    }
+
+    let gone = (messages.len() + added.len()).saturating_sub(limit);
+    let gone_added = gone.saturating_sub(messages.len());
+    let messages: Vec<SessionChatMessage> = messages
+        .iter()
+        .skip(gone)
+        .cloned()
+        .chain(added.into_iter().skip(gone_added))
+        .collect();
+    let before_offset = messages.first()?.byte_offset?;
+    let seam = bytes[bytes.len().saturating_sub(SEAM_BYTES as usize)..].to_vec();
+    Some((
+        SessionChatTailPage::Page {
+            codex_stats: codex_stats.clone(),
+            messages,
+            lifecycle,
+            has_more: *has_more || gone > 0,
+            before_offset,
+        },
+        TailGrowth { seam, floor },
+    ))
+}
+
+/// About the memory a page's rows take, for the budgets of the kept pages. A row is often far
+/// smaller than its line in the file, which repeats a tool's output and holds what no chat shows.
+pub(crate) fn page_bytes(page: &SessionChatTailPage) -> u64 {
+    fn value_bytes(value: &Value) -> usize {
+        std::mem::size_of::<Value>()
+            + match value {
+                Value::String(text) => text.len(),
+                Value::Array(items) => items.iter().map(value_bytes).sum(),
+                Value::Object(fields) => fields
+                    .iter()
+                    .map(|(key, value)| key.len() + 32 + value_bytes(value))
+                    .sum(),
+                _ => 0,
+            }
+    }
+    let SessionChatTailPage::Page { messages, .. } = page else {
+        return 0;
+    };
+    let block_bytes = |block: &SessionChatBlock| match block {
+        SessionChatBlock::Text { text } => text.len(),
+        SessionChatBlock::ToolCall { input, .. } => value_bytes(input),
+        SessionChatBlock::ToolResult { output, patch, .. } => {
+            let patched = patch.iter().flat_map(|patch| &patch.hunks);
+            let lines = patched.flat_map(|hunk| &hunk.lines);
+            output.len()
+                + lines
+                    .map(|line| std::mem::size_of::<String>() + line.len())
+                    .sum::<usize>()
+        }
+        SessionChatBlock::ImageRef { path, url, alt } => [path, url, alt]
+            .into_iter()
+            .flatten()
+            .map(String::len)
+            .sum(),
+    };
+    messages
+        .iter()
+        .map(|message| {
+            std::mem::size_of::<SessionChatMessage>()
+                + message
+                    .blocks
+                    .iter()
+                    .map(|block| std::mem::size_of::<SessionChatBlock>() + block_bytes(block))
+                    .sum::<usize>()
+        })
+        .sum::<usize>() as u64
+}
