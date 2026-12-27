@@ -317,14 +317,19 @@ fn web_wasm_mode(name: &str, args: &[String]) -> Res<bool> {
     }
 }
 
-/// Compiles apps/gpui-web to wasm (building libghostty-vt for wasm first when missing) and runs wasm-bindgen into www/src/wasm.
+/// Compiles apps/gpui-web to wasm (building libghostty-vt for wasm first when missing or from another Ghostty pin) and runs wasm-bindgen into www/src/wasm.
 fn build_wasm(release: bool) -> Res {
     let web = root().join("apps/gpui-web");
     if cfg!(windows) {
         restore_windows_shared_source_links()?;
     }
     let prefix = web.join("target/libghostty-vt-wasm");
-    if !prefix.join("lib/libghostty-vt.a").exists() {
+    // Which Ghostty the archive was built from: one from an older pin links, but answers differently.
+    let upstream = fs::read_to_string(root().join(".dependencies/ghostty-patches/UPSTREAM"))?;
+    let stamp = prefix.join("UPSTREAM");
+    if !prefix.join("lib/libghostty-vt.a").exists()
+        || fs::read_to_string(&stamp).ok().as_deref() != Some(upstream.as_str())
+    {
         let ghostty = root().join(".dependencies/ghostty");
         let zon = fs::read_to_string(ghostty.join("build.zig.zon"))?;
         let Some(version) = zig_zon_version(&zon) else {
@@ -346,6 +351,7 @@ fn build_wasm(release: bool) -> Res {
                 ])
                 .arg(&prefix),
         )?;
+        fs::write(&stamp, &upstream)?;
     }
     let mut cargo = Command::new("cargo");
     cargo
