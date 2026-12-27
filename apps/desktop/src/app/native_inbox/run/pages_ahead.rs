@@ -560,9 +560,7 @@ impl InboxPage {
                 .is_some_and(|id| id.eq_ignore_ascii_case(&back))
         };
         let live = &mut self.run_view.live;
-        if is_it(&live.view) {
-            live.view.load.clear();
-        }
+        live.view.again = is_it(&live.view);
         if let Some(last) = live.ahead.last.take_if(|last| is_it(&last.view)) {
             cx.defer(move |_| drop(last));
         }

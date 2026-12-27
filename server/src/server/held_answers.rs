@@ -240,7 +240,8 @@ pub(crate) mod pages {
 /// a hold that did neither, so it cannot go after the client took the message back. `body` is the held call's own
 /// params; its session is the outer one, which the client's host stamps on every call. `then` is
 /// the message that follows a board answer, which the client itself sends only once the answer is
-/// recorded: it goes after the copy, unless gxserver already took the answer to a thread.
+/// recorded: it goes after the copy, unless gxserver already took the answer to a thread. With
+/// `leaves` the Inbox of every project leaves the answered row (`item`) out while it waits.
 pub(super) fn handle(
     state: &Arc<AppState>,
     headers: &HeaderMap,
@@ -268,6 +269,9 @@ pub(super) fn handle(
     };
     if text("op") == "cancel" {
         let cancelled = drop_copy(key);
+        if cancelled {
+            crate::inbox_list::put_back(&key);
+        }
         return done(json!({ "cancelled": cancelled, "sent": !cancelled }));
     }
     if text("op") == "check" {
@@ -331,7 +335,20 @@ pub(super) fn handle(
         }
         answer
     };
-    if let Err(full) = send_after(key, held_for, wait, send) {
+    // Before the hold: an Undo that comes right behind it finds the row to put back.
+    if params["leaves"] == true {
+        let item = (
+            held_for.project_id.clone(),
+            held_for.session_id.clone(),
+            held_for.item.clone(),
+        );
+        crate::inbox_list::leave_out(key, item, wait);
+    }
+    let kept = send_after(key, held_for, wait, send);
+    if !matches!(locked().get(&key), Some(Held::Waiting(..))) {
+        crate::inbox_list::put_back(&key);
+    }
+    if let Err(full) = kept {
         return refused(full);
     }
     done(json!({ "held": true }))
@@ -420,6 +437,7 @@ pub(super) async fn claim(
             Some(Held::Sent { answer, .. }) => answer.clone(),
             _ => {
                 holds.insert(key, Held::Dropped(Instant::now()));
+                crate::inbox_list::let_land(&key);
                 return None;
             }
         }

@@ -301,6 +301,7 @@ pub(crate) fn hold(
                 "op": "hold",
                 "holdId": id,
                 "item": item,
+                "leaves": leaves,
                 "forMs": until_ms - now + COPY_GRACE_MS,
                 "method": method.as_str(),
                 "body": body,
