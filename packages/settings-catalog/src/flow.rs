@@ -3,13 +3,29 @@
 //! (`built_in_extensions::ISLANDS`), whose default stays off.
 //!
 //! CDXC:Islands 2026-12-27 DECISION:
-//! User: "pls keep in mind we should use flow by default from 14.3.0 / let's please move classic to be unpinned in the rail (under the 3 dots)". A new user on macOS starts in Flow, and their new windows open in it. Whoever used Ghostex before keeps what they had, also one who never saved the switch, until they turn Flow on.
-//! WHY: the default of `islandsEnabled` stays off, because an install from before that never saved the switch reads the default. So the first start of a new install saves it instead (`seed_new_install`, called where Spaces is seeded: apps/desktop/src/shared_settings/native_mode_intro.rs and server/src/native_mode_default.rs, whichever starts first).
+//! User: "pls keep in mind we should use flow by default from 14.3.0 / let's please move classic to be unpinned in the rail (under the 3 dots)", and "All three" to the question Mac only, or Linux and Windows too. A new user starts in Flow, and their new windows open in it, on every system in `READY_ON`; a system joins that list when Flow works well there. Whoever used Ghostex before keeps what they had, also one who never saved the switch, until they turn Flow on.
+//! WHY: the default of `islandsEnabled` stays off, because an install from before that never saved the switch reads the default. So the first start of a new install saves it instead (`seed_new_install`, called where Spaces is seeded: apps/desktop/src/shared_settings/native_mode_intro.rs and server/src/native_mode_default.rs, whichever starts first). An install made before its system was ready has had its first start, so it stays an old one.
 
 use serde_json::{Map, Value};
 
 use crate::built_in_extensions::{self, ISLANDS};
-use crate::Platform;
+use crate::{Platform, J};
+
+/// A local build with `GHOSTEX_FLOW_EVERYWHERE=1` set has Flow on every system, to test it where
+/// it isn't ready.
+const EVERYWHERE: bool = option_env!("GHOSTEX_FLOW_EVERYWHERE").is_some();
+
+// For local builds only: published apps are built by GitHub Actions, and this stops the build there.
+const _: () = assert!(!EVERYWHERE || option_env!("GITHUB_ACTIONS").is_none());
+
+/// The systems Flow is ready on, and the only list of them: everywhere else it doesn't exist, in
+/// Settings, on the rail and in gxserver (the `platforms` of its card in
+/// data/official_extensions.rs). The browser version never has it (`islands_available` in the app).
+pub const READY_ON: J = if EVERYWHERE {
+    J::Arr(&[J::Str("macos"), J::Str("linux"), J::Str("windows")])
+} else {
+    J::Arr(&[J::Str("macos")])
+};
 
 /// Flow's switch.
 pub const SWITCH_KEY: &str = "islandsEnabled";
@@ -57,6 +73,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const PLATFORMS: [Platform; 3] = [Platform::MacOs, Platform::Linux, Platform::Windows];
+
     fn seeded(settings: Value, platform: Platform, ran_before: bool) -> Value {
         let mut settings = settings.as_object().cloned().unwrap_or_default();
         seed_new_install(&mut settings, platform, ran_before);
@@ -64,12 +82,15 @@ mod tests {
     }
 
     #[test]
-    fn a_new_install_on_macos_starts_in_flow() {
-        let settings = seeded(json!({}), Platform::MacOs, false);
-        assert_eq!(
-            settings,
-            json!({ "islandsEnabled": true, "flowOpensWindows": true })
-        );
+    fn a_new_install_starts_in_flow_where_it_is_ready() {
+        for platform in PLATFORMS {
+            let expected = match built_in_extensions::available_on(ISLANDS, platform) {
+                true => json!({ "islandsEnabled": true, "flowOpensWindows": true }),
+                false => json!({}),
+            };
+            assert_eq!(seeded(json!({}), platform, false), expected);
+        }
+        assert!(built_in_extensions::available_on(ISLANDS, Platform::MacOs));
     }
 
     #[test]
@@ -79,7 +100,9 @@ mod tests {
             json!({ "islandsEnabled": false }),
             json!({ "islandsEnabled": true }),
         ] {
-            assert_eq!(seeded(saved.clone(), Platform::MacOs, true), saved);
+            for platform in PLATFORMS {
+                assert_eq!(seeded(saved.clone(), platform, true), saved);
+            }
         }
         // Never saved reads as off.
         assert_eq!(
@@ -93,12 +116,5 @@ mod tests {
     fn a_saved_switch_is_never_changed() {
         let off = json!({ "islandsEnabled": false });
         assert_eq!(seeded(off.clone(), Platform::MacOs, false), off);
-    }
-
-    #[test]
-    fn no_flow_where_it_does_not_exist() {
-        for platform in [Platform::Linux, Platform::Windows] {
-            assert_eq!(seeded(json!({}), platform, false), json!({}));
-        }
     }
 }

@@ -110,8 +110,9 @@ pub(crate) struct Islands {
     keyboard_left_behind: bool,
 }
 
+/// Off on every system it isn't ready on (`READY_ON` in packages/settings-catalog/src/flow.rs).
 fn islands_available() -> bool {
-    cfg!(target_os = "macos") && built_in_extension_enabled(ISLANDS)
+    !cfg!(ghostex_web) && built_in_extension_enabled(ISLANDS)
 }
 
 impl Islands {
@@ -260,11 +261,13 @@ impl GhostexGpuiApp {
             patch.insert(flow::OPENS_WINDOWS_KEY.to_string(), Value::Bool(flow));
         }
         // Classic's icon leaves the rail with Classic, so say once where it went.
-        let classic_out_of_sight = !rail_layout(settings).contains(RAIL_CLASSIC_ITEM);
+        let classic_off = crate::app::sidebar_rail::rail_item_off(RAIL_CLASSIC_ITEM);
+        let classic_out_of_sight =
+            classic_off || !rail_layout(settings).contains(RAIL_CLASSIC_ITEM);
         let shown = settings.get(flow::WAY_BACK_SHOWN_KEY) == Some(&Value::Bool(true));
         if flow && classic_out_of_sight && !shown {
             patch.insert(flow::WAY_BACK_SHOWN_KEY.to_string(), Value::Bool(true));
-            self.say_where_classic_is(cx);
+            self.say_where_classic_is(classic_off, cx);
         }
         self.save_flow_settings(patch, cx);
     }
@@ -302,18 +305,18 @@ impl GhostexGpuiApp {
         );
     }
 
-    fn say_where_classic_is(&mut self, cx: &mut Context<Self>) {
+    fn say_where_classic_is(&mut self, off_the_rail: bool, cx: &mut Context<Self>) {
+        let way_back = if off_the_rail {
+            "To go back to Classic, turn off Ghostex Flow in Settings > Flow."
+        } else {
+            "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail."
+        };
         self.upsert_gpui_app_toast(
             GpuiAppToast {
                 id: "flow-way-back".to_string(),
                 level: GpuiAppToastLevel::Info,
                 title: ghostex_i18n::tr("You are in Flow").to_string(),
-                description: Some(
-                    ghostex_i18n::tr(
-                        "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail.",
-                    )
-                    .to_string(),
-                ),
+                description: Some(ghostex_i18n::tr(way_back).to_string()),
                 copy_text: None,
                 action: None,
                 loading: false,
