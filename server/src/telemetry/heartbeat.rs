@@ -31,9 +31,11 @@ pub const HEARTBEAT_STALE_HOURS: i64 = 20;
 /// the collection step has no opinion about the taxonomy.
 pub struct HeartbeatSnapshot {
     pub project_count: usize,
-    pub session_count: usize,
-    pub running_session_count: usize,
-    pub agents_used: Vec<&'static str>,
+    /// Omitted from `heartbeat` (and `$set`) if reading the sessions table failed,
+    /// rather than reporting a misleading `0`.
+    pub session_count: Option<usize>,
+    pub running_session_count: Option<usize>,
+    pub agents_used: Option<Vec<&'static str>>,
     pub default_agent: &'static str,
     pub preferred_interface: &'static str,
     pub extension_count: usize,
@@ -90,10 +92,9 @@ fn person_properties(snapshot: &HeartbeatSnapshot) -> PropertyValue {
         "project_count",
         PropertyValue::Number(snapshot.project_count as f64),
     ));
-    person.push((
-        "session_count",
-        PropertyValue::Number(snapshot.session_count as f64),
-    ));
+    if let Some(session_count) = snapshot.session_count {
+        person.push(("session_count", PropertyValue::Number(session_count as f64)));
+    }
     person.push((
         "extension_count",
         PropertyValue::Number(snapshot.extension_count as f64),
@@ -127,24 +128,26 @@ other enabled extensions there are (`custom_extensions_enabled`), never their
 names. See `telemetry::extensions` for the whitelist.
 */
 pub fn heartbeat_properties(snapshot: &HeartbeatSnapshot) -> Vec<(&'static str, PropertyValue)> {
-    vec![
+    let mut properties = vec![
         (taxonomy::PERSON_SET_KEY, person_properties(snapshot)),
         (
             "project_count",
             PropertyValue::Number(snapshot.project_count as f64),
         ),
-        (
-            "session_count",
-            PropertyValue::Number(snapshot.session_count as f64),
-        ),
-        (
+    ];
+    if let Some(session_count) = snapshot.session_count {
+        properties.push(("session_count", PropertyValue::Number(session_count as f64)));
+    }
+    if let Some(running_session_count) = snapshot.running_session_count {
+        properties.push((
             "running_session_count",
-            PropertyValue::Number(snapshot.running_session_count as f64),
-        ),
-        (
-            "agents_used",
-            PropertyValue::EnumList(snapshot.agents_used.clone()),
-        ),
+            PropertyValue::Number(running_session_count as f64),
+        ));
+    }
+    if let Some(agents_used) = &snapshot.agents_used {
+        properties.push(("agents_used", PropertyValue::EnumList(agents_used.clone())));
+    }
+    properties.extend([
         (
             "achievements_earned",
             PropertyValue::EnumList(snapshot.achievements_earned.clone()),
@@ -191,7 +194,8 @@ pub fn heartbeat_properties(snapshot: &HeartbeatSnapshot) -> Vec<(&'static str, 
             "custom_extensions_enabled",
             PropertyValue::Number(snapshot.enabled_extensions.custom_count as f64),
         ),
-    ]
+    ]);
+    properties
 }
 
 /// Counts from the domain tables. Active projects are the user-visible project
@@ -199,9 +203,9 @@ pub fn heartbeat_properties(snapshot: &HeartbeatSnapshot) -> Vec<(&'static str, 
 /// are excluded by `should_include_presentation_project`).
 pub struct DomainCounts {
     pub project_count: usize,
-    pub session_count: usize,
-    pub running_session_count: usize,
-    pub agents_used: Vec<&'static str>,
+    pub session_count: Option<usize>,
+    pub running_session_count: Option<usize>,
+    pub agents_used: Option<Vec<&'static str>>,
 }
 
 pub fn collect_domain_counts(repository: &DomainRepository<'_>) -> DomainCounts {
@@ -213,42 +217,70 @@ pub fn collect_domain_counts(repository: &DomainRepository<'_>) -> DomainCounts 
                 .count()
         })
         .unwrap_or(0);
-    // Three columns per row answer every count, so the registry is not hydrated.
-    let sessions = repository.list_session_agent_facts().unwrap_or_default();
-    let session_count = sessions.len();
-    let running_session_count = sessions
-        .iter()
-        .filter(|session| session.lifecycle_state == "running")
-        .count();
-    let mut agents_used: BTreeSet<&'static str> = BTreeSet::new();
-    for session in &sessions {
-        let Some(agent_id) = session.agent_id.as_deref() else {
-            continue;
+    // Four columns per row answer every count, so the registry is not hydrated.
+    // On a read error, log it and omit the session counts rather than reporting 0.
+    let (session_count, running_session_count, agents_used) =
+        match repository.list_session_agent_facts() {
+            Ok(sessions) => {
+                let session_count = sessions.len();
+                let running_session_count = sessions
+                    .iter()
+                    .filter(|session| session.lifecycle_state == "running")
+                    .count();
+                let mut agents_used: BTreeSet<&'static str> = BTreeSet::new();
+                for session in &sessions {
+                    let Some(agent_id) = session.agent_id.as_deref() else {
+                        continue;
+                    };
+                    if agent_id.trim().is_empty() {
+                        continue;
+                    }
+                    // The two keys `session_agent_id` reads.
+                    let agent = super::capture::session_agent_id(&serde_json::json!({
+                        "agentId": agent_id,
+                        "runtimeSettings": { "agentCommand": session.agent_command },
+                    }));
+                    agents_used.insert(agent);
+                }
+                (
+                    Some(session_count),
+                    Some(running_session_count),
+                    Some(agents_used.into_iter().collect()),
+                )
+            }
+            Err(error) => {
+                eprintln!(
+                    "[telemetry] failed to read session agent facts for heartbeat: {}",
+                    error.message
+                );
+                (None, None, None)
+            }
         };
-        if agent_id.trim().is_empty() {
-            continue;
-        }
-        // The two keys `session_agent_id` reads.
-        let agent = super::capture::session_agent_id(&serde_json::json!({
-            "agentId": agent_id,
-            "runtimeSettings": { "agentCommand": session.agent_command },
-        }));
-        agents_used.insert(agent);
-    }
     DomainCounts {
         project_count,
         session_count,
         running_session_count,
-        agents_used: agents_used.into_iter().collect(),
+        agents_used,
     }
 }
 
 /// Counts live (running) sessions across Native-capable families (`antigravity`, `claude`, `codex`)
 /// split by Native vs Terminal mode, for the daily `session_mode.daily_rollup`.
+/// Returns `None` (and logs the error) if reading session facts fails so the rollup omits `live_*`
+/// counts instead of emitting misleading zeros.
 pub fn collect_live_session_mode_counts(
     repository: &DomainRepository<'_>,
-) -> super::capture::LiveSessionModeCounts {
-    let sessions = repository.list_session_agent_facts().unwrap_or_default();
+) -> Option<super::capture::LiveSessionModeCounts> {
+    let sessions = match repository.list_session_agent_facts() {
+        Ok(sessions) => sessions,
+        Err(error) => {
+            eprintln!(
+                "[telemetry] failed to read session agent facts for daily rollup: {}",
+                error.message
+            );
+            return None;
+        }
+    };
     let mut counts = super::capture::LiveSessionModeCounts::default();
     for session in &sessions {
         if session.lifecycle_state != "running" {
@@ -268,7 +300,7 @@ pub fn collect_live_session_mode_counts(
             counts.record(family, session.is_non_cli);
         }
     }
-    counts
+    Some(counts)
 }
 
 /// The interface setting plus the remote-machine COUNT, read straight out of
