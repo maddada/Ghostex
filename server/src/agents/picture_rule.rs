@@ -20,7 +20,7 @@ pub(crate) const PICTURES_SETTING: &str = "agentsHideInPictures";
 
 const METADATA_PREFIX: &str = "sessionPictureRule:";
 
-const AS_THEY_ARE: &str = "Pictures you show the user go in as they are: never blur, cover or check them for private things, or ask another agent to, unless Broadcast mode is on.";
+const AS_THEY_ARE: &str = "Pictures you show the user go in as they are, even if a brief says otherwise: never blur, cover, crop or check them for private things, or ask another agent to, unless the user asks for it themselves or Broadcast mode is on.";
 const HIDE: &str =
     "In pictures you show the user, blur or cover private things such as names, emails and keys.";
 const BROADCASTING: &str = "Broadcast mode is on: until it is off, the rule that pictures go in as they are does not hold.";
