@@ -37,7 +37,10 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if !self.sidebar_closes_to_column() {
-            self.gx_store.narrow_column = NarrowColumnHost::default();
+            let old = std::mem::take(&mut self.gx_store.narrow_column);
+            if old.other.is_some() {
+                super::defer_background_drop(old.other, cx);
+            }
             return;
         }
         let model = self.gx_store.sidebar_list.model();
@@ -57,15 +60,19 @@ impl GhostexGpuiApp {
         });
         let entries = match &other {
             None => {
-                self.gx_store.narrow_column.other = None;
+                if let Some(old) = self.gx_store.narrow_column.other.take() {
+                    super::defer_background_drop(old, cx);
+                }
                 column_entries(self.gx_store.sidebar_list.view())
             }
             // Nothing shows them while the sidebar is open.
             Some(_) if !self.sidebar_layout_collapsed() => {
-                self.gx_store.narrow_column.other = None;
+                if let Some(old) = self.gx_store.narrow_column.other.take() {
+                    super::defer_background_drop(old, cx);
+                }
                 Vec::new()
             }
-            Some(space) => self.gx_store_column_beside_home(space, changes),
+            Some(space) => self.gx_store_column_beside_home(space, changes, cx),
         };
         let host = &mut self.gx_store.narrow_column;
         if !at_home && picked.is_some() {
@@ -85,14 +92,18 @@ impl GhostexGpuiApp {
         &mut self,
         space: &str,
         changes: &ChangeSummary,
+        cx: &mut gpui::Context<Self>,
     ) -> Vec<ColumnEntry> {
         let now = now_ms();
         let store = &mut self.gx_store;
         let inputs = inputs_in_space(&store.sidebar_list.last_inputs, space);
         let mut model = store.narrow_column.other.take().unwrap_or_default();
-        model.update(&store.core, &inputs, changes, now);
+        let (_, retired) = model.update_deferring_drops(&store.core, &inputs, changes, now);
         let entries = column_entries(model.view());
         store.narrow_column.other = Some(model);
+        if !retired.is_empty() {
+            super::defer_background_drop(retired, cx);
+        }
         entries
     }
 

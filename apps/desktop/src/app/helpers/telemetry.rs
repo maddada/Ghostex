@@ -68,6 +68,7 @@ pub(crate) enum GpuiTelemetrySurface {
     QuickAccess,
     PreviousSessions,
     AgentsHub,
+    Achievements,
 }
 
 impl GpuiTelemetrySurface {
@@ -90,6 +91,7 @@ impl GpuiTelemetrySurface {
             Self::QuickAccess => "quick_access",
             Self::PreviousSessions => "previous_sessions",
             Self::AgentsHub => "agents_hub",
+            Self::Achievements => "achievements",
         }
     }
 
@@ -266,6 +268,20 @@ pub(crate) fn record_gpui_feature_used_telemetry(feature: &'static str, action: 
         "feature.used",
         serde_json::json!({ "feature": feature, "action": action, "client": "desktop" }),
     );
+}
+
+/// User interaction with the Achievements UI (`server/src/achievements/catalog.rs`
+/// `ACHIEVEMENT_ACTIONS`). gxserver re-validates every action and badge ID against its closed
+/// compile-time allowlist before queueing.
+pub(crate) fn record_gpui_achievement_action_telemetry(
+    action: &'static str,
+    achievement: Option<&str>,
+) {
+    let mut properties = serde_json::json!({ "action": action, "client": "desktop" });
+    if let Some(achievement) = achievement {
+        properties["achievement"] = serde_json::Value::String(achievement.to_string());
+    }
+    record_gpui_client_event_on_thread("achievement.action", properties);
 }
 
 /// The user pressed a built-in extension's switch on the Extensions page. The only source of

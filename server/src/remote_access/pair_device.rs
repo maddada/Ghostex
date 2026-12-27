@@ -8,9 +8,9 @@ use ghostex_gx_protocol::approval::{
     SensitiveAction,
 };
 use ghostex_gx_protocol::pairing::{
-    device_token_renew_payload, pairing_match_pin, pairing_match_words, pairing_pin_input,
-    pairing_status_payload, pairing_words_input, pin_for_asker, DeviceKey, PairingStatus,
-    DEVICE_KEY_ALGORITHM,
+    device_token_renew_payload, pairing_cancel_payload, pairing_match_pin, pairing_match_words,
+    pairing_pin_input, pairing_status_payload, pairing_words_input, pin_for_asker, DeviceKey,
+    PairingStatus, DEVICE_KEY_ALGORITHM,
 };
 use rusqlite::Connection;
 use serde::Deserialize;
@@ -1161,6 +1161,61 @@ pub struct PairingStatusAnswer {
     pub approved: Option<Value>,
 }
 
+/// Whether `ask` is newer than the last one of `pending` and signed over `payload` by the key that
+/// is pairing.
+fn check_signed_ask(
+    pending: &PendingPairing,
+    ask: &SignedAskParams,
+    payload: &[u8],
+    now_ms: u64,
+) -> Result<(), PairDeviceError> {
+    if timestamp_is_fresh(ask.timestamp_ms, now_ms)
+        && ask.timestamp_ms > pending.last_ask_ms
+        && verify_device_signature(&pending.device_key.public_key, payload, &ask.signature)
+    {
+        return Ok(());
+    }
+    Err(PairDeviceError::BadSignature(
+        "This ask isn't signed by the phone that is pairing, or its clock is more than five minutes off.".to_string(),
+    ))
+}
+
+/// `/api/cancelPairing`: a pending phone, signing with its device key, takes its request back
+/// (Cancel on the phone): its card goes and nothing pairs, also when the owner's Approve came first
+/// and the phone hasn't picked it up. False when the pairing is being written or just done: then the
+/// phone asks for its answer and pairs, so both sides say the same. Undoing it instead would take
+/// an older pairing of the same phone with it, which the new one replaced. A request not known here
+/// (any more) has nothing left to take back, which is true.
+pub fn cancel_pairing(
+    pairing_runtime: &RemotePairingRuntime,
+    security: &SecurityState,
+    ask: &SignedAskParams,
+) -> Result<bool, PairDeviceError> {
+    let now = now_ms();
+    let Some(pending) = pairing_runtime.pending(&ask.id, now) else {
+        return Ok(true);
+    };
+    check_signed_ask(
+        &pending,
+        ask,
+        &pairing_cancel_payload(&ask.id, ask.timestamp_ms),
+        now,
+    )?;
+    // A computer's ask to link back is settled in more places than its card (server_links.rs), and
+    // a computer has no Cancel that comes here.
+    if pending.kind != PairingDeviceKind::Phone {
+        return Err(PairDeviceError::BadRequest(
+            "Only a phone takes its pairing request back this way.".to_string(),
+        ));
+    }
+    pairing_runtime.note_ask(&ask.id, ask.timestamp_ms);
+    if !pairing_runtime.take_unpaired(&ask.id) {
+        return Ok(false);
+    }
+    security.withdraw_unspent(&pending.approval_id, "cancelled on the phone", now);
+    Ok(true)
+}
+
 /// `/api/pairingStatus`: a pending phone, signing with its device key, asks where its pairing
 /// stands. The ask that finds the approval signed finishes the pairing.
 pub fn pairing_status(
@@ -1175,18 +1230,12 @@ pub fn pairing_status(
             approved: None,
         });
     };
-    if !timestamp_is_fresh(ask.timestamp_ms, now)
-        || ask.timestamp_ms <= pending.last_ask_ms
-        || !verify_device_signature(
-            &pending.device_key.public_key,
-            &pairing_status_payload(&ask.id, ask.timestamp_ms),
-            &ask.signature,
-        )
-    {
-        return Err(PairDeviceError::BadSignature(
-            "This ask isn't signed by the phone that is pairing, or its clock is more than five minutes off.".to_string(),
-        ));
-    }
+    check_signed_ask(
+        &pending,
+        &ask,
+        &pairing_status_payload(&ask.id, ask.timestamp_ms),
+        now,
+    )?;
     runtime.note_ask(&ask.id, ask.timestamp_ms);
     match &pending.state {
         PendingState::Finished { answer, .. } => {

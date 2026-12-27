@@ -49,6 +49,7 @@ mod settings_sync_space_places;
 mod slept_while_waiting;
 mod ssh_pairing_easy_connect;
 mod stall_subagent_output;
+mod theme_save;
 mod tracker_sign_in_gate;
 mod unattended_chat;
 mod voice_remote_sessions;
