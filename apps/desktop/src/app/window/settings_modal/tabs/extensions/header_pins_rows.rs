@@ -33,6 +33,7 @@ impl ExtensionsTab {
     pub(super) fn header_pins_group(
         &self,
         p: &SettingsPalette,
+        first: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if cfg!(ghostex_web) {
@@ -83,6 +84,6 @@ impl ExtensionsTab {
         let about = "What you turn off here moves to the three dots.";
         let rows = settings_section(p, "", Some(about.into()), None, rows.collect())?;
         let title = "Pinned at the top of a chat";
-        Some(card_group(p, title, None, true, rows.into_any_element()))
+        Some(card_group(p, title, None, first, rows.into_any_element()))
     }
 }

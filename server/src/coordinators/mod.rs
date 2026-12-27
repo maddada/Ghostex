@@ -44,6 +44,7 @@ mod link_purpose;
 mod live;
 mod main_coordinator;
 mod open_points;
+mod own_rows;
 mod panel;
 mod playbook;
 mod presentation;
@@ -156,6 +157,7 @@ pub use link_purpose::*;
 pub use live::*;
 pub use main_coordinator::*;
 pub(crate) use open_points::*;
+pub(crate) use own_rows::*;
 pub use panel::*;
 pub use playbook::*;
 pub(crate) use playbook::{read_metadata, write_metadata};
@@ -191,11 +193,11 @@ pub use restore::*;
 pub use role::*;
 pub(crate) use role_addresses::handle_role_addresses_http;
 pub use role_addresses::{
-    carry_role_addresses_on_restore, is_role_address_ref, is_session_retired_owner,
-    is_verified_successor_of, list_role_addresses, read_role_by_id, read_role_by_scope_slug,
-    repoint_roles_for_handoff, resolve_role_query, resolve_verified_successor,
-    roles_pointing_at_target, slugify_role, sync_chief_role_address, PreviousRoleTarget,
-    RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
+    carry_role_addresses_on_restore, ensure_default_coordinator_role_address, is_role_address_ref,
+    is_session_retired_owner, is_verified_successor_of, list_role_addresses, read_role_by_id,
+    read_role_by_scope_slug, repoint_roles_for_handoff, resolve_role_query,
+    resolve_verified_successor, roles_pointing_at_target, slugify_role, sync_chief_role_address,
+    PreviousRoleTarget, RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
 };
 pub use rollover::{lookup_rollover_chain, RolloverHop, ROLLOVER_DIVIDER_TEXT};
 pub(crate) use seen_threads::*;

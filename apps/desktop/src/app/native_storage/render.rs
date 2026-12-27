@@ -1,6 +1,6 @@
 //! What the Storage page draws: the top bar (title, computer dropdown, path, Size/Files/Age,
 //! Rescan), the line under it (totals and legend, or a scan's progress), the map beside its panel,
-//! the hint line, and over it all the review dialog. A computer whose scanner is missing shows the
+//! the bar under them, and over it all the review dialog. A computer whose scanner is missing shows the
 //! Install card instead of the map.
 
 use gpui::prelude::FluentBuilder as _;
@@ -13,8 +13,10 @@ use gpui_component::{h_flex, v_flex};
 
 use super::colors::{LEGEND, MapColors};
 use super::format;
+use super::menu::selection_label;
 use super::model::{ComputerData, InstallPhase, MapMetric, ScanPhase, StoragePage};
 use crate::app::helpers::workspace_column_background;
+use crate::app::native_sidebar::menus::record_menu_owner;
 use crate::app::window::native_modal_kit::{
     ModalButtonTone, ModalPalette, ModalSegmentedItem, hsla, modal_action_button, modal_icon,
     modal_segmented_control,
@@ -161,6 +163,8 @@ impl StoragePage {
             .flex_shrink_1()
             .gap(px(5.0))
             .items_center()
+            // Too long for a narrow window, the path loses its start, not the folder on screen.
+            .justify_end()
             .overflow_hidden()
             .whitespace_nowrap()
             .text_size(px(13.0));
@@ -300,48 +304,93 @@ impl StoragePage {
         line.into_any_element()
     }
 
-    fn render_footer(&self, p: &ModalPalette, data: Option<&ComputerData>) -> AnyElement {
-        let key = |text: &'static str| {
-            div()
-                .px(px(5.0))
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(hsla(p.hairline))
-                .text_color(hsla(p.foreground))
-                .child(text)
-        };
-        let scanned = data
-            .and_then(ComputerData::scan)
-            .map(|scan| {
-                format!(
-                    "Scanned {} \u{b7} {}",
-                    format::ago(scan.scanned_at_ms),
-                    format::elapsed(scan.elapsed_ms)
-                )
-            })
-            .unwrap_or_default();
-        h_flex()
+    /// The bar under the map: what is selected, Clear and Remove…; else the folder under the
+    /// pointer; else when the scan was made. Always there, so selecting doesn't resize the map
+    /// and move its boxes under the pointer.
+    fn render_footer(&self, p: &ModalPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let data = self.current()?;
+        let scan = data.scan()?;
+        let count = data.counted_picks().len();
+        let bar = h_flex()
+            .id("storage-bar")
             .flex_shrink_0()
+            .h(px(48.0))
             .gap(px(8.0))
             .px(px(12.0))
-            .py(px(6.0))
             .items_center()
             .border_t_1()
             .border_color(hsla(p.hairline))
-            .text_size(px(12.0))
-            .text_color(hsla(p.muted))
-            .whitespace_nowrap()
-            .child(key("space"))
-            .child("mark")
-            .child(key("click"))
-            .child("open")
-            .child(key("\u{232b}"))
-            .child("up")
-            .child(key("c"))
-            .child("review")
-            .child(div().flex_1())
-            .child(scanned)
-            .into_any_element()
+            .whitespace_nowrap();
+        let words = |text: String| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(text)
+        };
+        if count > 0 {
+            let button = |child: AnyElement| h_flex().flex_shrink_0().w(px(96.0)).child(child);
+            return Some(
+                bar.child(
+                    words(selection_label(count, data.picked_bytes()))
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(hsla(p.foreground)),
+                )
+                .child(button(modal_action_button(
+                    p,
+                    "storage-clear",
+                    "Clear",
+                    None,
+                    ModalButtonTone::Neutral,
+                    false,
+                    |this: &mut Self, _window, cx| {
+                        this.clear_selection(cx);
+                    },
+                    cx,
+                )))
+                .child(button(modal_action_button(
+                    p,
+                    "storage-remove",
+                    "Remove\u{2026}",
+                    None,
+                    ModalButtonTone::Primary,
+                    false,
+                    |this: &mut Self, _window, cx| this.open_review(this.selection(), cx),
+                    cx,
+                )))
+                .into_any_element(),
+            );
+        }
+        let hovered = self
+            .hovered
+            .and_then(|index| self.tiles.get(index))
+            .and_then(|tile| Some((tile, data.path_of(&tile.crumbs)?)));
+        let text = match hovered {
+            // "12 more": the folder they are in, and what they take together.
+            Some((tile, path)) if tile.others.is_some() => format!(
+                "{} \u{b7} {} \u{b7} {}",
+                crate::app::screenshot_mode::masked_string(path),
+                tile.name,
+                format::bytes(tile.bytes),
+            ),
+            Some((tile, path)) => format!(
+                "{} \u{b7} {} \u{b7} {}",
+                crate::app::screenshot_mode::masked_string(path),
+                format::bytes(tile.bytes),
+                format::files(tile.files),
+            ),
+            None => format!(
+                "Scanned {}, took {}",
+                format::ago(scan.scanned_at_ms),
+                format::elapsed(scan.elapsed_ms)
+            ),
+        };
+        Some(
+            bar.child(words(text).text_size(px(12.0)).text_color(hsla(p.muted)))
+                .into_any_element(),
+        )
     }
 
     /// The line after a removal: what came back and what stayed.
@@ -597,8 +646,9 @@ impl StoragePage {
             .into_any_element()
     }
 
-    /// Escape closes the review, then goes up, then leaves the page; Backspace goes up; Space marks
-    /// the folder under the pointer; Enter opens it; C opens the review.
+    /// Escape closes the review, then clears the selection, then goes up, then leaves the page.
+    /// Backspace goes up and Enter opens the folder under the pointer (both named in the right
+    /// click menu). No letter does anything (CDXC:Storage 2026-12-27 in selection.rs).
     pub(super) fn on_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -620,6 +670,9 @@ impl StoragePage {
                     }
                     return;
                 }
+                if self.clear_selection(cx) {
+                    return;
+                }
                 if !self.up(cx) {
                     let app = self.app.clone();
                     cx.defer(move |cx| {
@@ -632,21 +685,14 @@ impl StoragePage {
                 cx.stop_propagation();
                 self.up(cx);
             }
-            "space" => {
-                if let Some(index) = self.hovered {
-                    cx.stop_propagation();
-                    self.toggle_tile_mark(index, cx);
-                }
-            }
             "enter" => {
-                if let Some(index) = self.hovered {
+                let folder = (self.hovered)
+                    .and_then(|index| self.tiles.get(index))
+                    .and_then(|tile| self.folder_to_open(tile));
+                if let Some(crumbs) = folder {
                     cx.stop_propagation();
-                    self.open_tile(index, cx);
+                    self.open(crumbs, cx);
                 }
-            }
-            "c" => {
-                cx.stop_propagation();
-                self.open_review(cx);
             }
             _ => {}
         }
@@ -656,20 +702,15 @@ impl StoragePage {
 impl Render for StoragePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette(cx);
-        let colors = MapColors::new(
-            p.light,
-            workspace_column_background(),
-            hsla(p.foreground),
-            hsla(p.destructive),
-        );
+        let colors = MapColors::new(p.light, workspace_column_background(), hsla(p.foreground));
         let top = self.render_top(&p, window, cx);
         let outcome = self.render_outcome(&p, cx);
         let body = self.render_body(&p, colors, cx);
-        let footer = self.render_footer(&p, self.current());
+        let footer = self.render_footer(&p, cx);
         let review = self.render_review(&p, cx);
         // The takeover's column (claude_web/column.rs) already sits below the window's floating
         // header and over the window's own art, so the page draws no backdrop of its own.
-        div()
+        let page = div()
             .id("storage-page")
             .relative()
             .size_full()
@@ -681,8 +722,9 @@ impl Render for StoragePage {
             .child(top)
             .children(outcome)
             .child(body)
-            .child(footer)
-            .children(review)
+            .children(footer)
+            .children(review);
+        gpui_component::ElementExt::on_prepaint(page, record_menu_owner(&self.page_bounds))
     }
 }
 

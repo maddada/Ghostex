@@ -40,6 +40,7 @@ pub(crate) mod merged_order;
 mod model;
 pub(crate) mod narrow_column;
 pub(crate) mod ordering;
+mod own_rows;
 mod placed_chats;
 mod program_status;
 mod project_drop_landing;
@@ -136,6 +137,7 @@ pub use narrow_column::{
     inputs_in_space, ColumnEntry,
 };
 pub use ordering::session_is_snoozed;
+pub use own_rows::{own_row_count, own_rows_by_project, ListedSession};
 pub use project_drop_landing::{ProjectDropLanding, ProjectDropRow};
 pub use project_tooltip::{
     ProjectTooltip, ProjectTooltipPart, ProjectTooltipRow, ProjectTooltipTone,

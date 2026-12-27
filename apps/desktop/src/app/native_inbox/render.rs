@@ -1,5 +1,5 @@
 //! What the Inbox page draws: its title with the counts and the Projects menu, every project's
-//! rows, and the foot with what is queued, snoozed or muted. An answer's Undo sits over the foot of the
+//! rows, and the foot with what is snoozed or muted. An answer's Undo sits over the foot of the
 //! page while it can still be taken back.
 
 use ghostex_gx_core::{InboxProject, InboxRunKind, InboxRunPhase};
@@ -20,7 +20,7 @@ use super::parts::{
     LOOK_AT_FINISHED, ROW_TEXT, at, clear_button, finished_to_see, icon_at, icon_button,
     small_button, suggestions_tile, urgent_tile,
 };
-use super::rows::{ages_width, text};
+use super::rows::text;
 use crate::app::element::count_badge;
 use crate::app::gx_store::{InboxSweep, SnoozeSection, can_sweep};
 use crate::app::helpers::floating_glass_active;
@@ -208,8 +208,6 @@ impl InboxPage {
         let wash = ui_hover_wash(p.foreground);
         let group = SharedString::from(format!("inbox-project-{key}"));
         let (fold_key, finished_key) = (key.clone(), key.clone());
-        let more: MenuOwner = MenuOwner::default();
-        let record = record_menu_owner(&more);
         let (menu, menu_name) = (
             project_menu(&self.list(cx), project),
             format!("inbox-more-{key}"),
@@ -311,36 +309,11 @@ impl InboxPage {
             .children(self.snooze_all_button(
                 format!("inbox-snooze-{key}").into(),
                 &section_of(project),
+                group.clone(),
                 p,
                 cx,
             ))
-            .child(
-                div()
-                    .invisible()
-                    .group_hover(group, |more| more.visible())
-                    .child(
-                        icon_button(
-                            SharedString::from(menu_name.clone()),
-                            "titlebar/dots.svg",
-                            "More",
-                            p,
-                        )
-                        .on_prepaint(record)
-                        .on_click(cx.listener(
-                            move |this, event: &gpui::ClickEvent, window, cx| {
-                                let Some(bounds) = more.get() else { return };
-                                this.show_menu(
-                                    menu_name.clone(),
-                                    menu.clone(),
-                                    bounds,
-                                    press_position(event),
-                                    window,
-                                    cx,
-                                );
-                            },
-                        )),
-                    ),
-            );
+            .child(self.more_button(menu_name.into(), Some(group), menu, p, cx));
         let mut column = v_flex()
             .w_full()
             .py(at(8.0))
@@ -360,6 +333,7 @@ impl InboxPage {
             let name = finished_name(&key);
             let within = key.clone();
             let clear = (project.machine.clone(), project.project_id.clone());
+            let line = SharedString::from(format!("inbox-finished-group-{key}"));
             column = column.child(
                 place.row(
                     name,
@@ -374,6 +348,7 @@ impl InboxPage {
                         None,
                         unfolded,
                     )
+                    .group(line.clone())
                     .child(div().flex_1())
                     .child(
                         icon_button(
@@ -382,6 +357,7 @@ impl InboxPage {
                             "Go through what finished",
                             p,
                         )
+                        .map(|play| self.header_button(play, "", Some(line.clone()), p, cx))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             let within = Some(within.clone());
@@ -390,17 +366,17 @@ impl InboxPage {
                             });
                         })),
                     )
-                    .when(can_sweep(project, InboxSweep::ClearFinished), |line| {
+                    .when(can_sweep(project, InboxSweep::ClearFinished), |head| {
                         let id = SharedString::from(format!("inbox-finished-clear-{key}"));
-                        line.child(clear_button(id, p).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                let project = Some(clear.clone());
-                                this.with_app(cx, move |app, cx| {
-                                    app.gx_store_sweep_inbox(InboxSweep::ClearFinished, project, cx)
-                                });
-                            },
-                        )))
+                        let clear_all = clear_button(id, p);
+                        let clear_all = self.header_button(clear_all, "", Some(line), p, cx);
+                        head.child(clear_all.on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            let project = Some(clear.clone());
+                            this.with_app(cx, move |app, cx| {
+                                app.gx_store_sweep_inbox(InboxSweep::ClearFinished, project, cx)
+                            });
+                        })))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.finished.remove(&finished_key) {
@@ -436,13 +412,13 @@ impl InboxPage {
             Group::Urgent => urgent_menu(&self.list(cx)),
             Group::Suggestions => suggestions_menu(rows.iter().map(|(project, _)| *project)),
         };
+        let hovered = SharedString::from(format!("inbox-group-hover-{key}"));
         let snooze = matches!(group, Group::Urgent)
             .then(|| {
                 let id = "inbox-urgent-snooze".into();
-                self.snooze_all_button(id, &SnoozeSection::Urgent, p, cx)
+                self.snooze_all_button(id, &SnoozeSection::Urgent, hovered.clone(), p, cx)
             })
             .flatten();
-        let hovered = SharedString::from(format!("inbox-group-hover-{key}"));
         let color = match group {
             Group::Urgent => gpui::rgb(QUESTION_COLOR),
             Group::Suggestions => p.muted,
@@ -529,12 +505,16 @@ impl InboxPage {
     ) -> AnyElement {
         let session = session_of(project, row);
         let item = row.clone();
-        foot_row(p)
+        let key = format!("snoozed:{}", super::page::row_key(project, row));
+        let at_rest = self.at_rest(&key, cx);
+        self.rests(foot_row(&key), &key, cx)
             .child(icon_at("titlebar/clock.svg", 15.0, p.muted))
             .child(foot_title(masked_string(text(row, "title")), p))
-            .child(foot_note(masked_string(project.name.clone()), p))
+            .when(!at_rest, |line| {
+                line.child(foot_note(masked_string(project.name.clone()), p))
+            })
             .child(foot_note(text(row, "back").to_string(), p))
-            .when(row["unsnooze"].is_object(), |line| {
+            .when(!at_rest && row["unsnooze"].is_object(), |line| {
                 line.child(
                     small_button(
                         SharedString::from(format!(
@@ -552,58 +532,6 @@ impl InboxPage {
                 )
             })
             .into_any_element()
-    }
-
-    /// One suggestion the reader queued, with Take back.
-    fn render_queued(
-        &self,
-        project: &InboxProject,
-        row: &Value,
-        p: &ModalPalette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let session = session_of(project, row);
-        let item = row.clone();
-        let take_back = &row["answers"][0];
-        let command = take_back["command"].clone();
-        foot_row(p)
-            .child(icon_at(
-                crate::app::native_chat::suggestion_icon(row),
-                15.0,
-                p.muted,
-            ))
-            .child(foot_title(masked_string(text(row, "title")), p))
-            .child(foot_note(masked_string(project.name.clone()), p))
-            .child(
-                small_button(
-                    SharedString::from(format!(
-                        "inbox-take-back-{}",
-                        super::page::row_key(project, row)
-                    )),
-                    None,
-                    text(take_back, "label").to_string(),
-                    false,
-                    p,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.answer(session.clone(), &item, command.clone(), None, cx)
-                })),
-            )
-            .into_any_element()
-    }
-
-    /// Send now: every chat with something queued sends its own, through one of its rows.
-    fn send_queued(&mut self, cx: &mut Context<Self>) {
-        let list = self.list(cx);
-        let mut sent = Vec::new();
-        for (project, row) in list.queued() {
-            let session = session_of(project, row);
-            if !sent.contains(&session) {
-                let command = row["answers"][1]["command"].clone();
-                self.answer(session.clone(), row, command, None, cx);
-                sent.push(session);
-            }
-        }
     }
 
     fn render_muted(
@@ -634,14 +562,16 @@ impl InboxPage {
             Some((last, rest)) => format!("{} and {last}, not counted", rest.join(", ")),
         };
         let (machine, project_id) = (project.machine.clone(), project.project_id.clone());
-        foot_row(p)
+        let key = format!("muted:{}", project.key());
+        let at_rest = self.at_rest(&key, cx);
+        self.rests(foot_row(&key), &key, cx)
             .child(self.project_tile(project, p, cx))
             .child(foot_title(masked_string(project.name.clone()), p))
             .when_some(project.computer.clone(), |line, computer| {
                 line.child(foot_note(masked_string(computer), p))
             })
             .child(foot_note(waits, p))
-            .child(
+            .children((!at_rest).then(|| {
                 small_button(
                     SharedString::from(format!("inbox-unmute-{}", project.key())),
                     None,
@@ -658,8 +588,8 @@ impl InboxPage {
                             cx,
                         )
                     });
-                })),
-            )
+                }))
+            }))
             .into_any_element()
     }
 
@@ -667,44 +597,10 @@ impl InboxPage {
         let list = self.list(cx);
         let snoozed: Vec<_> = list.snoozed().collect();
         let muted: Vec<_> = list.muted().collect();
-        let queued: Vec<_> = list.queued().collect();
-        if snoozed.is_empty() && muted.is_empty() && queued.is_empty() {
+        if snoozed.is_empty() && muted.is_empty() {
             return None;
         }
         let mut column = v_flex().w_full().py(at(8.0));
-        if let Some((_, first)) = queued.first() {
-            let send_now = text(&first["answers"][1], "label").to_string();
-            column = column.child(
-                fold_line(
-                    "inbox-queued",
-                    p,
-                    6.0,
-                    "titlebar/playlist-add.svg",
-                    p.muted,
-                    "Queued".to_string(),
-                    Some(queued.len()),
-                    self.queued_open,
-                )
-                .child(div().flex_1())
-                .child(
-                    small_button("inbox-send-queued", None, send_now, false, p).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.send_queued(cx);
-                        }),
-                    ),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.queued_open = !this.queued_open;
-                    cx.notify();
-                })),
-            );
-            if self.queued_open {
-                for (project, row) in queued {
-                    column = column.child(self.render_queued(project, row, p, cx));
-                }
-            }
-        }
         if !snoozed.is_empty() {
             column = column.child(
                 fold_line(
@@ -874,8 +770,10 @@ fn fold_line(
         ))
 }
 
-fn foot_row(_: &ModalPalette) -> gpui::Div {
+/// A line under the list, named by the key its button shows by (`InboxPage::rests`).
+fn foot_row(key: &str) -> gpui::Stateful<gpui::Div> {
     h_flex()
+        .id(SharedString::from(format!("inbox-foot-{key}")))
         .w_full()
         .h(at(36.0))
         .pl(at(30.0))
@@ -1027,23 +925,6 @@ impl InboxPage {
                 project.rows().any(|row| !grouped(row))
             })
             .collect();
-        // The rows that show: neither a folded project's or group's, nor finished ones put away.
-        let open = |key: &str| !self.folded.contains(key);
-        let grouped = [(Group::Urgent, &urgent), (Group::Suggestions, &suggestions)]
-            .into_iter()
-            .filter(|(group, _)| open(group.key()))
-            .flat_map(|(_, rows)| rows.iter().map(|(_, row)| *row));
-        let own = (shown.iter())
-            .filter(|project| open(&project.key()))
-            .flat_map(|project| {
-                let finished = match self.finished.contains(&project.key()) {
-                    true => project.finished.as_slice(),
-                    false => &[],
-                };
-                project.pings.iter().chain(&project.review).chain(finished)
-            })
-            .filter(|row| urgent.is_empty() || row["urgent"] != true);
-        self.ages_width = ages_width(grouped.chain(own), cx);
         let under = !suggestions.is_empty() || foot.is_some();
         if !urgent.is_empty() {
             let line_under = !shown.is_empty() || under;
@@ -1105,6 +986,7 @@ impl Render for InboxPage {
         let run = run.filter(|_| floating.is_none());
         let split = self.step_split(run.as_ref(), cx);
         self.sync_catch_up_look(window, cx);
+        self.note_focused_row(window, cx);
         let card = floating
             .as_ref()
             .map(|run| self.render_floating_notice(run, &p, window, cx));

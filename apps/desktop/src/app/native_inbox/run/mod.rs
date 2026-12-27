@@ -29,7 +29,6 @@ use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{
     InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunKind, InboxRunPhase, InboxStepId,
 };
-use ghostex_gx_protocol::suggestion_types::QUEUED;
 use ghostex_islands_core::spring::Spring;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -670,7 +669,8 @@ impl InboxPage {
         if event.is_held {
             return false;
         }
-        let on_page = self.focus.is_focused(window);
+        let on_page = self.focus.is_focused(window)
+            || (self.row_focus.borrow().values()).any(|row| row.is_focused(window));
         if bound("catchUpUndo", keys) && run.undoable().is_some() {
             self.undo_run(cx);
             return true;
@@ -821,7 +821,7 @@ impl InboxPage {
         let (mark, said) = if answer["approves"] == true {
             (InboxMark::Approved, "Approved".to_string())
         } else if answer["queues"] == true {
-            (InboxMark::Answered, QUEUED.to_string())
+            (InboxMark::Answered, crate::app::gx_store::queued_in(row))
         } else {
             (InboxMark::Answered, format!("Sent: {label}"))
         };
