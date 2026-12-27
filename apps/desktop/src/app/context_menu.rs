@@ -541,6 +541,9 @@ impl GpuiContextMenu {
         cx.defer(move |cx| {
             let _ = source_window.update(cx, |_, window, cx| {
                 app.update(cx, |app, cx| {
+                    if app.close_titlebar_popup_of_pressed_button(window, cx) {
+                        return;
+                    }
                     let already_open = toggle
                         && app.titlebar_popup_menu.as_ref().is_some_and(|state| {
                             state.kind == GpuiTitlebarPopupKind::ContextMenu
