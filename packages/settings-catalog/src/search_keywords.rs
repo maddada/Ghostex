@@ -7,6 +7,8 @@
 //! hotkey id, and Settings search matches each one like a title. `rows::row` copies a row's words
 //! into `SettingRow::keywords`; the Hotkeys page looks a hotkey's up with `search_keywords`.
 
+#![deny(unreachable_patterns)]
+
 const CODE_EDITOR: &[&str] = &["code editor", "editor"];
 
 /// CDXC:Settings 2026-11-11 DECISION:
@@ -782,5 +784,41 @@ pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
             "close",
         ],
         _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::search_keywords;
+
+    #[test]
+    fn islands_and_islands_enabled_share_merged_keywords() {
+        let keywords = search_keywords("islandsEnabled");
+        assert_eq!(search_keywords("islands"), keywords);
+        for expected in [
+            "ghostex flow",
+            "flow",
+            "islands",
+            "infinite canvas",
+            "canvas",
+            "strips",
+            "swipe",
+            "side by side",
+            "classic",
+            "extension",
+        ] {
+            assert!(
+                keywords.contains(&expected),
+                "missing keyword {expected:?} for islandsEnabled"
+            );
+        }
+        let unique: HashSet<&str> = keywords.iter().copied().collect();
+        assert_eq!(
+            unique.len(),
+            keywords.len(),
+            "duplicate keywords in islandsEnabled: {keywords:?}"
+        );
     }
 }

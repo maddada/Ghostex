@@ -495,7 +495,7 @@ pub(crate) fn mark_event_notifications_read(
 }
 
 /// Turns the session's unread turn-end row into a Needs input row with `body`, when its finished
-/// turn left questions waiting (`session_chat_open_questions.rs`). Returns how many rows changed.
+/// turn left questions waiting (`session_chat_open_questions/`). Returns how many rows changed.
 pub(crate) fn mark_unread_session_notification_needs_input(
     db: &Connection,
     session_id: &str,

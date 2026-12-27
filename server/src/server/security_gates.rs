@@ -375,7 +375,7 @@ fn agent_list_refusal(
 ///
 /// CDXC:Security 2026-11-30 WHY:
 /// The rows of Settings > Agents are what every later chat starts with, so from these callers a row keeps its agent on every route: its icon stays, a new or changed command is the CLI of an agent Ghostex knows and of the agent the row is for, with a model and an effort (`acp::approval::agent_command_widens_reach`), and no row is removed from the list. Removal is refused because a removed row can be added again under its id as a new one, with another agent's icon and command. A project that has no list of its own starts its chats from the most recently changed list (`project_with_global_agent_list`), so that list is the one its rows are compared with, and an id that only another project's list has is judged as that project's row. The refusal tells the agent to ask the user to do it in Settings > Agents. An unchanged command passes, so the user's own custom agents keep working.
-/// SEE-ALSO: server/src/sidebar_hud/mutations.rs (`sidebar_agent_row_refusal`), server/src/acp/approval.rs (`guard_create_session_params`, `guard_update_session_params` for a session's own command and icon).
+/// SEE-ALSO: server/src/sidebar_hud/mutations.rs (`sidebar_agent_row_refusal`), server/src/acp/approval/session_params.rs (`guard_create_session_params`, `guard_update_session_params` for a session's own command and icon).
 fn agent_row_change_refusal(
     state: &AppState,
     caller: &Principal,

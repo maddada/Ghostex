@@ -465,7 +465,7 @@ pub(super) fn session_info(
     let (state, waiting) = match thread {
         ThreadState::Working => (VoiceState::Working, None),
         // For the announcements a finished turn that left questions in its chat waits on the user
-        // too (server/src/session_chat_open_questions.rs), but only for the questions of that turn:
+        // too (server/src/session_chat_open_questions/), but only for the questions of that turn:
         // questions from earlier turns are old, the user moved the session on after them. A record
         // from an older gxserver has no turn and counts them all, as before. What the call lists
         // counts every one (`ForYou`).

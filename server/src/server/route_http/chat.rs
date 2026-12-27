@@ -710,7 +710,7 @@ pub(super) async fn route_chat_http(
             .await
         }
         // The question tags the session's chat asked and the next free one
-        // (session_chat_open_questions.rs `read_question_tags`).
+        // (session_chat_open_questions/asked_tags.rs `read_question_tags`).
         "/api/readSessionChatQuestionTags" => {
             handle_domain_http(
                 &state,

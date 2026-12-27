@@ -1,13 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# CDXC:Release 2026-12-27 WHY:
+# build-macos-app.sh exports MACOSX_DEPLOYMENT_TARGET=15.0 before calling this
+# script. Until now, tooling/release-gpui/macos.sh --phase build-desktop ran
+# cargo directly without MACOSX_DEPLOYMENT_TARGET, so assemble invalidated
+# cef-dll-sys, cef, apps/desktop/build.rs, ghostex-gpui-cef-helper and
+# ghostex-gpui and recompiled them a second time (26m50s lost in 14.2.0 run
+# 51663951225; 28m51s lost in 14.3.0 run 52082677066). Owning the deployment
+# target here keeps build-desktop, assemble, warm-rust-build-cache and local
+# starts on one exact environment.
+export MACOSX_DEPLOYMENT_TARGET=15.0
+
 # Builds the two Rust binaries the macOS bundle ships: the app itself and the
-# CEF helper. build-macos-app.sh runs this in the foreground, and
-# `cargo xtask start` runs it in the background while
+# CEF helper. build-macos-app.sh runs this in the foreground,
+# tooling/release-gpui/macos.sh --phase build-desktop runs it before staging,
+# and `cargo xtask start` runs it in the background while
 # prepare-macos-runtime.sh builds gxserver, then hands the result to
 # build-macos-app.sh through GHOSTEX_GPUI_USE_PREBUILT_RUST=1. Keeping the
-# cargo invocation in one file means both callers compile with identical
-# flags and environment, so neither invalidates the other's artifacts.
+# cargo invocation in one file means every caller compiles with identical
+# flags and environment, so none invalidates another's artifacts.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GPUI_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -48,6 +60,11 @@ if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
 else
 	cargo_args+=(--config "$GPUI_DIR/release-size.toml")
 fi
+case "$(printf '%s' "${GHOSTEX_CARGO_TIMINGS:-0}" | tr '[:upper:]' '[:lower:]')" in
+1 | true | yes | on)
+	cargo_args+=(--timings)
+	;;
+esac
 
 cd "$GPUI_DIR"
 # The component signing key (release workflows set it on the steps that publish components) never

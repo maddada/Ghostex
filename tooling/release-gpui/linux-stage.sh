@@ -1,9 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Usage: linux-stage.sh [--phase all|build-desktop|stage] <version> [package-root]
+#
+# CDXC:Release 2026-12-27 WHY:
+# Split into `build-desktop` (references + cargo build of ghostex-gpui and
+# ghostex-gpui-cef-helper, reading no gxserver or code-server archives) and
+# `stage` (the rest of staging). release-gpui-linux.yml runs `build-desktop`
+# before awaiting the gxserver runtime artifact so the Linux desktop compile
+# overlaps gxserver instead of sitting idle for 15-17 minutes (14.2.0 and
+# 14.3.0). Without `--phase` (or with `--phase all`), both halves run in order
+# exactly as before.
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 REPO_ROOT="$(release_gpui_repo_root)"
+PHASE="all"
+if [[ "${1:-}" == "--phase" ]]; then
+	PHASE="${2:-}"
+	[[ -n "$PHASE" ]] || {
+		echo "Usage: linux-stage.sh [--phase all|build-desktop|stage] <version> [package-root]" >&2
+		exit 2
+	}
+	shift 2
+fi
+case "$PHASE" in
+all | build-desktop | stage) ;;
+*)
+	echo "Unknown Linux release phase: $PHASE (expected all, build-desktop, or stage)" >&2
+	exit 2
+	;;
+esac
 VERSION="${1:-}"
 PACKAGE_ROOT="${2:-$REPO_ROOT/build/release-gpui/linux-package-root}"
 release_gpui_require_version "$VERSION"
@@ -17,7 +44,17 @@ release_gpui_require_command cargo
 LINUX_ARCH="$(release_gpui_linux_arch)"
 LINUX_ARCH_UPPER="$(printf '%s' "$LINUX_ARCH" | tr '[:lower:]' '[:upper:]')"
 
-"$SCRIPT_DIR/prepare-references.sh"
+if [[ "$PHASE" == "all" || "$PHASE" == "build-desktop" ]]; then
+	"$SCRIPT_DIR/prepare-references.sh"
+fi
+
+if [[ "$PHASE" == "build-desktop" ]]; then
+	GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
+		GHOSTEX_CARGO_TIMINGS="${GHOSTEX_CARGO_TIMINGS:-0}" \
+		"$REPO_ROOT/apps/desktop/scripts/build-linux-rust.sh"
+	exit 0
+fi
+
 if [[ ! -x "$REPO_ROOT/build/remote-gxserver-linux/$LINUX_ARCH/package/bin/gxserver" ]]; then
 	GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
 		"$REPO_ROOT/tooling/build-remote-gxserver-linux-release.sh" --arch "$LINUX_ARCH"

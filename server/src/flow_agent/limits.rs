@@ -67,7 +67,7 @@ const ONLY_LANES: &str = "Flow only changes the lanes. It doesn't close, rename 
 const LANES_HERE: &str = "The lanes are the same on every computer, so Flow changes them on its own. Run it again without naming another computer.";
 
 /// Why `caller` may not make this request here, when it is Flow's chat. What acts on that chat
-/// itself passes: that it is Flow's stays as stored (acp/approval.rs `FLOW_RUNTIME_KEYS`).
+/// itself passes: that it is Flow's stays as stored (acp/approval/session_params.rs `FLOW_RUNTIME_KEYS`).
 pub(crate) fn refused_request(
     state: &AppState,
     caller: &Principal,

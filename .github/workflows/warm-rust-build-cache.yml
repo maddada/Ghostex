@@ -512,29 +512,16 @@ jobs:
           ZIG_BIN="$HOME/.local/share/mise/installs/zig/0.17.1/bin/zig"
           [[ "$($ZIG_BIN version)" == "0.17.1" ]]
           printf 'ZIG=%s\nGHOSTEX_ZIG=%s\n' "$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"
-      # The release runs this from tooling/release-gpui/linux-stage.sh line 22.
-      - name: Prepare pinned source references
-        run: tooling/release-gpui/prepare-references.sh
       - name: Pre-fetch Zig package dependencies
         run: tooling/release-gpui/fetch-zig-deps.sh ghostty
-      # DUPLICATED CARGO COMMAND. linux-stage.sh cannot be used as the entry
-      # point: it refuses to start without the gxserver runtime package and the
-      # verified code-server archive, neither of which the cargo build reads.
-      # This mirrors build_release_rust in apps/desktop/scripts/build-linux-app.sh
-      # (`cd "$GPUI_DIR"; cargo build --release --bins --config release-size.toml`) as invoked by
-      # tooling/release-gpui/linux-stage.sh lines 35-39, which is the only
-      # place in that chain that sets GHOSTEX_GPUI_MARKETING_VERSION. CEF_PATH
-      # is the job env above, which build-linux-app.sh exports verbatim when
-      # set. The remaining linux-stage.sh env (GHOSTEX_ON_DEMAND_ASSETS,
-      # GHOSTEX_CODE_SERVER_COMPONENT_VERSION,
-      # GHOSTEX_ON_DEMAND_CODE_SERVER_LINUX_X64_ARCHIVE) is read by the staging
-      # steps after cargo, never by build.rs or any env!() in the crates.
-      # Watched for drift by tooling/release-workflow-assertions.mjs.
+      # Same entry point, cwd (repo root) and flags as release-gpui-linux.yml's
+      # "Cargo build ghostex-gpui (desktop crate)" step. linux-stage.sh --phase
+      # build-desktop runs prepare-references.sh and build-linux-rust.sh without
+      # needing the gxserver or code-server archives.
       - name: Cargo build ghostex-gpui (desktop crate)
-        working-directory: apps/desktop
         env:
-          GHOSTEX_GPUI_MARKETING_VERSION: ${{ env.WARM_MARKETING_VERSION }}
-        run: cargo build --release --bins --config release-size.toml
+          GHOSTEX_RELEASE_SKIP_VSCODE_SOURCE: '1'
+        run: tooling/release-gpui/linux-stage.sh --phase build-desktop "$WARM_MARKETING_VERSION"
       - name: Report kache statistics
         if: ${{ always() && steps.kache.conclusion == 'success' }}
         run: kache stats

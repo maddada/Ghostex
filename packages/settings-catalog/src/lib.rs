@@ -37,6 +37,7 @@ pub mod layout;
 pub mod modules;
 pub mod never_stop;
 pub mod new_rail;
+pub mod new_views;
 mod pages;
 pub mod pages_list;
 pub mod permission_level;

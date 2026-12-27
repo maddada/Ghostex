@@ -126,6 +126,25 @@ case "$(printf '%s' "$GHOSTEX_ALLOW_MISSING_OPTIONAL_SUBMODULES" | tr '[:upper:]
 	;;
 esac
 
+GHOSTEX_MACOS_BUILD_NATIVE_BINS_ONLY="${GHOSTEX_MACOS_BUILD_NATIVE_BINS_ONLY:-0}"
+case "$(printf '%s' "$GHOSTEX_MACOS_BUILD_NATIVE_BINS_ONLY" | tr '[:upper:]' '[:lower:]')" in
+1 | true | yes | on)
+	GHOSTEX_MACOS_BUILD_NATIVE_BINS_ONLY=1
+	;;
+*)
+	GHOSTEX_MACOS_BUILD_NATIVE_BINS_ONLY=0
+	;;
+esac
+GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS="${GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS:-0}"
+case "$(printf '%s' "$GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS" | tr '[:upper:]' '[:lower:]')" in
+1 | true | yes | on)
+	GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS=1
+	;;
+*)
+	GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS=0
+	;;
+esac
+
 APP_CAPABILITY_SHARED_NODE_RUNTIME=false
 APP_CAPABILITY_SOURCE_EDITOR=false
 APP_CAPABILITY_ZMX=true
@@ -422,10 +441,19 @@ Initialize or provide gxserver-rs before building the app bundle.
 EOF
 		exit 1
 	fi
-	cargo_bin="$(resolve_gxserver_rust_cargo)"
 	cargo_target="$(gxserver_rust_cargo_target)"
 	output_path="$GXSERVER_RS_ROOT/target/$cargo_target/release/gxserver"
 	GXSERVER_RUST_BIN=""
+	if [[ "$GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS" == "1" ]]; then
+		if [[ ! -x "$output_path" ]] || ! binary_supports_macos_arch "$output_path" "$GHOSTEX_MACOS_ARCH"; then
+			echo "Prebuilt Rust gxserver binary is missing or wrong arch ($GHOSTEX_MACOS_ARCH): $output_path" >&2
+			exit 1
+		fi
+		echo "Using prebuilt Rust gxserver at $output_path"
+		GXSERVER_RUST_BIN="$output_path"
+		return 0
+	fi
+	cargo_bin="$(resolve_gxserver_rust_cargo)"
 	marketing_version="$(resolve_gxserver_marketing_version)"
 	# CDXC:Build 2026-09-05 WHY:
 	# The source-only stamp missed packages/find, packages/paths, build.rs and profile changes, allowing stale server binaries.
@@ -443,6 +471,10 @@ EOF
 	local -a cargo_profile_args=()
 	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
 		cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/local-start/incremental.toml")
+		# `cargo xtask start --debug-info` sets this to keep the symbols.
+		if [[ "${CARGO_PROFILE_RELEASE_STRIP:-}" != "none" ]]; then
+			cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/local-start/stripped.toml")
+		fi
 		# CDXC:Build 2026-09-23 DECISION: local starts build the gxserver crate at opt-level 0 unless `cargo xtask start --optimized`; dependencies keep release optimization. SEE-ALSO: build-macos-rust.sh.
 		if [[ "${GHOSTEX_START_OPTIMIZED:-0}" != "1" ]]; then
 			cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/local-start/opt0.toml")
@@ -450,6 +482,11 @@ EOF
 	else
 		cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/release-size.toml")
 	fi
+	case "$(printf '%s' "${GHOSTEX_CARGO_TIMINGS:-0}" | tr '[:upper:]' '[:lower:]')" in
+	1 | true | yes | on)
+		cargo_profile_args+=(--timings)
+		;;
+	esac
 	(
 		cd "$GXSERVER_RS_ROOT"
 		# The component signing key (release workflows set it on the steps that publish components)
@@ -470,10 +507,19 @@ EOF
 build_tray_helper() {
 	local cargo_bin cargo_target crate_root output_path
 	crate_root="$REPO_ROOT/apps/tray-helper"
-	cargo_bin="$(resolve_gxserver_rust_cargo)"
 	cargo_target="$(gxserver_rust_cargo_target)"
 	output_path="$crate_root/target/$cargo_target/release/ghostex-tray"
 	TRAY_HELPER_BIN=""
+	if [[ "$GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS" == "1" ]]; then
+		if [[ ! -x "$output_path" ]] || ! binary_supports_macos_arch "$output_path" "$GHOSTEX_MACOS_ARCH"; then
+			echo "Prebuilt tray helper binary is missing or wrong arch ($GHOSTEX_MACOS_ARCH): $output_path" >&2
+			exit 1
+		fi
+		echo "Using prebuilt tray helper at $output_path"
+		TRAY_HELPER_BIN="$output_path"
+		return 0
+	fi
+	cargo_bin="$(resolve_gxserver_rust_cargo)"
 	(
 		cd "$crate_root"
 		unset GHOSTEX_COMPONENT_SIGNING_KEY
@@ -953,6 +999,15 @@ JS
 
 # Resolves the one Zig series and builds the pinned zmx submodule for GHOSTEX_MACOS_ARCH.
 build_bundled_zmx() {
+	if [[ "$GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS" == "1" ]]; then
+		local prebuilt_zmx="$ZMX_ROOT/zig-out/bin/zmx"
+		if [[ ! -x "$prebuilt_zmx" ]] || ! binary_supports_macos_arch "$prebuilt_zmx" "$GHOSTEX_MACOS_ARCH"; then
+			echo "Prebuilt zmx binary is missing or wrong arch ($GHOSTEX_MACOS_ARCH): $prebuilt_zmx" >&2
+			exit 1
+		fi
+		echo "Using prebuilt zmx at $prebuilt_zmx"
+		return 0
+	fi
 	# `cargo xtask start` builds zmx and its Ghostty Zig dependency with the one Zig
 	# series the vendored Ghostty requires, resolved the same way as every other build
 	# path (tooling/zig-toolchain.sh), so a PATH `zig` of another version is skipped.
@@ -1020,6 +1075,24 @@ EOF
 if [[ "${GHOSTEX_MACOS_ZMX_ONLY:-0}" == "1" ]]; then
 	build_bundled_zmx
 	printf 'Built zmx only at %s\n' "$ZMX_ROOT/zig-out/bin/zmx"
+	exit 0
+fi
+
+# CDXC:Release 2026-12-27 WHY:
+# release-gpui-macos.yml compiles the native macOS runtime (gxserver, zmx,
+# ghostex-tray) in a parallel jobs.runtime runner while
+# jobs.build compiles ghostex-gpui, mirroring release-gpui-windows.yml's
+# jobs.runtime split (saves ~48 minutes of serial compile on the macOS critical
+# path: 38m36s gxserver + 9m49s zmx/tray/screen in 14.3.0 run 52082677066).
+# Building through this mode reuses the exact same functions and flags as
+# prepare-macos-runtime.sh, then jobs.build stages the downloaded binaries with
+# GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS=1.
+if [[ "$GHOSTEX_MACOS_BUILD_NATIVE_BINS_ONLY" == "1" ]]; then
+	build_bundled_zmx
+	build_gxserver_rust_if_needed
+	build_tray_helper
+	printf 'Built macOS native runtime binaries: zmx=%s gxserver=%s tray=%s\n' \
+		"$ZMX_ROOT/zig-out/bin/zmx" "$GXSERVER_RUST_BIN" "$TRAY_HELPER_BIN"
 	exit 0
 fi
 

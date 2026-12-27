@@ -528,7 +528,7 @@ pub fn asker_entries<'a>(
 /// answered everywhere, the ? pill's count, the coordinator board's Needs you, the sidebar's
 /// question dot and the Q-tag pills, by the same rules the board's items use: written after the
 /// question was asked, not a quoted line, not a thread's report. Supersedes, in part, the
-/// SessionStatus 2026-10-20 rule (server/src/session_chat_open_questions.rs) that only a form's,
+/// SessionStatus 2026-10-20 rule (server/src/session_chat_open_questions/) that only a form's,
 /// a page's or queued answers, a withdrawal or the same tags asked again clear a question.
 pub fn said_in(message: &ChatMessage) -> Vec<String> {
     if crate::transcript::page_answers::is_unsent_or_failed(message) {
@@ -570,7 +570,7 @@ fn tags_answered_in_envelopes(
 ///
 /// CDXC:SessionStatus 2026-11-08 WHY:
 /// The coordinator's sidebar row and the floating button's list showed the pink asking dot with no ? pill in its chat. Its open question was Q1277, a one-click question asked on 2026-11-05 and answered then; 804a8118c (2026-11-07) moved a one-click question's asking line from the sub-bullet holding its links to the tagged bullet above, which changed the question's id, so the answer's envelope (sent under the old id) no longer matched and gxserver's sweep, which reads the whole transcript, counted it open again. The chat's pill missed it only because the reply was older than the rows it had loaded. An envelope's keys name the tags it answers, so they answer those tags as typed words do ([`Found::Said`]) whatever id the asker gets now.
-/// SEE-ALSO: transcript/inline_answers.rs (`asking_line`, `form_body`), server/src/session_chat_open_questions.rs (`Ledger::observe`, `SAVED_LEDGER_FORMAT`).
+/// SEE-ALSO: transcript/inline_answers.rs (`asking_line`, `form_body`), server/src/session_chat_open_questions/chat_ledger.rs (`Ledger::observe`, `SAVED_LEDGER_FORMAT`).
 fn tags_answered_in_envelope(answers: &Value) -> Vec<String> {
     use crate::transcript::question_forms::SKIPPED;
     let Some(values) = answers.as_object() else {
@@ -770,7 +770,7 @@ pub fn settle_askers(found: &[Found], answered: &[String]) -> Vec<Asker> {
 ///
 /// CDXC:SessionChat 2026-11-07 DECISION:
 /// User, of a one-click question (Q1652) the coordinator asked in two messages and the reader answered on the first copy, whose later copy still drew the ? chip, the open pill and a count: "why this showing as unanswered even tho i did answer". A tag answered anywhere is answered everywhere: every copy of it, in any message, earlier or later than the one answered, shows as answered, and the ? pill's count, "Previous question" and gxserver's sidebar count drop it. Refines the 2026-10-14 superseding rule for answers: asking a tag again still moves where it waits, but no longer reopens it once answered.
-/// SEE-ALSO: questions/inline_answers.rs `owner` (which copy a one-click pill follows), server/src/session_chat_open_questions.rs.
+/// SEE-ALSO: questions/inline_answers.rs `owner` (which copy a one-click pill follows), server/src/session_chat_open_questions/.
 pub fn share_answers(askers: &mut [Asker]) {
     // Each answered tag, ASCII-lowercased as `same_tag` compares: where it was answered and whether
     // it was skipped there.

@@ -85,6 +85,16 @@ const RELEASE_BUILD_WORKFLOWS = [
         file: 'apps/desktop/scripts/build-macos-rust.sh',
         literal: 'cargo_args=(build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper)',
       },
+      // Without its size settings a build still passes, only bigger, so each cargo call names them here.
+      {
+        file: 'apps/desktop/scripts/build-macos-rust.sh',
+        literal: 'cargo_args+=(--config "$GPUI_DIR/release-size.toml")',
+      },
+      {
+        file: 'apps/desktop/scripts/prepare-macos-runtime.sh',
+        literal: 'cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/release-size.toml")',
+      },
+      { file: 'tooling/release-gpui/macos.sh', literal: '--config "$gxserver_root/release-size.toml"' },
     ],
     file: '.github/workflows/release-gpui-macos.yml',
     platform: 'macos',
@@ -92,13 +102,29 @@ const RELEASE_BUILD_WORKFLOWS = [
   {
     // The compile step runs windows.ps1 through windows-build-watchdog.ps1.
     compileNeedles: ['windows.ps1', 'windows-build-watchdog.ps1', 'cargo '],
-    contract: [{ file: 'apps/desktop/scripts/build-windows-app.ps1', literal: 'cargo build --release' }],
+    contract: [
+      { file: 'apps/desktop/scripts/build-windows-app.ps1', literal: 'cargo build --release' },
+      {
+        file: 'apps/desktop/scripts/build-windows-app.ps1',
+        literal: '$ReleaseSize = Join-Path $CrateDir "release-size.toml"',
+      },
+    ],
     file: '.github/workflows/release-gpui-windows.yml',
     platform: 'windows',
   },
   {
     compileNeedles: ['linux-stage.sh', 'cargo '],
-    contract: [{ file: 'apps/desktop/scripts/build-linux-app.sh', literal: 'cargo build --release' }],
+    contract: [
+      { file: 'apps/desktop/scripts/build-linux-app.sh', literal: '"$SCRIPT_DIR/build-linux-rust.sh"' },
+      {
+        file: 'apps/desktop/scripts/build-linux-rust.sh',
+        literal: 'cargo_args=(build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper)',
+      },
+      {
+        file: 'apps/desktop/scripts/build-linux-rust.sh',
+        literal: 'cargo_args+=(--config "$GPUI_DIR/release-size.toml")',
+      },
+    ],
     file: '.github/workflows/release-gpui-linux.yml',
     platform: 'linux',
   },
@@ -340,20 +366,7 @@ const WARM_CACHE_JOBS = [
   {
     // release-gpui-linux.yml builds both architectures; this warm job warms the x64 namespace.
     arch: 'x64',
-    // linux-stage.sh refuses to start without the gxserver package and the
-    // code-server archive, so the warm job runs the cargo command itself.
-    duplicatedCargo: {
-      command: 'cargo build --release --bins --config release-size.toml',
-      contract: [
-        {
-          file: 'apps/desktop/scripts/build-linux-app.sh',
-          literal: 'cd "$GPUI_DIR"\n\tcargo build --release --bins --config release-size.toml',
-        },
-        { file: 'tooling/release-gpui/linux-stage.sh', literal: 'GHOSTEX_GPUI_MARKETING_VERSION="$VERSION"' },
-      ],
-      requiredStepEnv: ['GHOSTEX_GPUI_MARKETING_VERSION'],
-      workingDirectory: 'apps/desktop',
-    },
+    compileNeedles: ['linux-stage.sh --phase build-desktop'],
     job: 'linux_x64',
     release: releaseBuildWorkflow('linux'),
   },
@@ -981,10 +994,279 @@ export function warmCacheWorkflowAssertions() {
 }
 
 /** @returns {Array<Record<string, any>>} */
+export function macosNativeRuntimeAssertions() {
+  const file = '.github/workflows/release-gpui-macos.yml';
+  const shared = { contract: [], file, platform: 'macos-runtime', related: [] };
+  const artifact = 'release-macos-native-runtime-arm64';
+  const expectedUploads = [
+    'server/target/aarch64-apple-darwin/release/gxserver',
+    '.dependencies/zmx/zig-out/bin/zmx',
+    'apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray',
+    // The names stripping takes out of zmx; without them a crash report from it names no function.
+    'build/release-symbols/helper-symbols/',
+  ];
+  const minSilenceSeconds = 3600;
+  const locateJobs = (document) => {
+    const build = jobSteps(document, 'build');
+    const runtime = jobSteps(document, 'runtime');
+    if (!build) return { problem: stale(`${file} has no jobs.build; the assertion navigates by that job name.`) };
+    if (!runtime) {
+      return {
+        problem: regressed(
+          REGRESSION_ABSENT,
+          `${file} has no jobs.runtime, so the macOS native runtime compiles serially on the critical path.`
+        ),
+      };
+    }
+    return { build, runtime };
+  };
+  const runsMacosPhase = (step, phase) =>
+    step && typeof step.run === 'string' && step.run.includes('macos.sh') && step.run.includes(`--phase ${phase} `);
+  const usesMacosArtifact = (step, action) =>
+    step && typeof step.uses === 'string' && step.uses.split('@')[0] === action && step.with?.name === artifact;
+
+  return [
+    {
+      ...shared,
+      id: 'macos-runtime/mirrors-build',
+      requirement:
+        'jobs.runtime runs on the same runs-on label as jobs.build and matches its job env for every cargo-affecting variable',
+      verify(document) {
+        const { problem, build, runtime } = locateJobs(document);
+        if (problem) return problem;
+        if (runtime.job['runs-on'] !== build.job['runs-on']) {
+          return regressed(
+            REGRESSION_VALUE,
+            `jobs.runtime runs on ${JSON.stringify(runtime.job['runs-on'])} but jobs.build on ${JSON.stringify(build.job['runs-on'])}.`
+          );
+        }
+        const buildEnv = effectiveJobEnv(document, build.job);
+        const runtimeEnv = effectiveJobEnv(document, runtime.job);
+        const affecting = (name) =>
+          CARGO_AFFECTING_JOB_ENV.includes(name) ||
+          CARGO_AFFECTING_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
+        const names = new Set([...Object.keys(buildEnv), ...Object.keys(runtimeEnv)].filter(affecting));
+        const drift = [...names].filter((name) => String(buildEnv[name]) !== String(runtimeEnv[name]));
+        if (drift.length > 0) {
+          const described = drift.map(
+            (name) => `${name} (${JSON.stringify(runtimeEnv[name])} vs ${JSON.stringify(buildEnv[name])})`
+          );
+          return regressed(REGRESSION_VALUE, `jobs.runtime and jobs.build differ on ${described.join(', ')}.`);
+        }
+        return ok(`runs-on and ${[...names].sort().join(', ')} match`);
+      },
+    },
+    {
+      ...shared,
+      id: 'macos-runtime/action-pin',
+      requirement: `jobs.runtime restores the kache store, then installs ${KACHE_ACTION}@${KACHE_ACTION_REF} with kache ${KACHE_VERSION}, before its build-native-runtime step`,
+      verify(document) {
+        const { problem, runtime } = locateJobs(document);
+        if (problem) return problem;
+        const compileIndex = runtime.steps.findIndex((step) => runsMacosPhase(step, 'build-native-runtime'));
+        if (compileIndex === -1) {
+          return regressed(
+            REGRESSION_ABSENT,
+            'jobs.runtime has no step running macos.sh --phase build-native-runtime.'
+          );
+        }
+        return (
+          kacheSetupProblem(runtime.steps, compileIndex, 'jobs.runtime') ??
+          ok(`${KACHE_ACTION}@${KACHE_ACTION_REF} kache ${KACHE_VERSION}`)
+        );
+      },
+    },
+    {
+      ...shared,
+      id: 'macos-runtime/watchdog-and-limits',
+      requirement: `both macOS compile phases run under build-watchdog.mjs with at least ${minSilenceSeconds} silent seconds, and job timeouts leave room for one retry`,
+      verify(document) {
+        const { problem, build, runtime } = locateJobs(document);
+        if (problem) return problem;
+        for (const { name, job, phase } of [
+          { job: build, name: 'jobs.build', phase: 'build-desktop' },
+          { job: runtime, name: 'jobs.runtime', phase: 'build-native-runtime' },
+        ]) {
+          const step = job.steps.find(
+            (candidate) => runsMacosPhase(candidate, phase) && candidate.run.includes('build-watchdog.mjs')
+          );
+          if (!step) {
+            return regressed(
+              REGRESSION_ABSENT,
+              `${name} has no step running macos.sh --phase ${phase} under build-watchdog.mjs.`
+            );
+          }
+          const seconds = Number(step.env?.GHOSTEX_BUILD_SILENCE_SECONDS);
+          if (!(seconds >= minSilenceSeconds)) {
+            return regressed(
+              REGRESSION_VALUE,
+              `${name} lets --phase ${phase} be silent for ${JSON.stringify(step.env?.GHOSTEX_BUILD_SILENCE_SECONDS)}s; macos-15 needs at least ${minSilenceSeconds}s.`
+            );
+          }
+        }
+        if (!(Number(runtime.job['timeout-minutes']) >= 120)) {
+          return regressed(
+            REGRESSION_VALUE,
+            `jobs.runtime timeout-minutes is ${JSON.stringify(runtime.job['timeout-minutes'])}; expected >= 120.`
+          );
+        }
+        if (!(Number(build.job['timeout-minutes']) >= 180)) {
+          return regressed(
+            REGRESSION_VALUE,
+            `jobs.build timeout-minutes is ${JSON.stringify(build.job['timeout-minutes'])}; expected >= 180.`
+          );
+        }
+        return ok(`watchdog >= ${minSilenceSeconds}s on build-desktop and build-native-runtime`);
+      },
+    },
+    {
+      ...shared,
+      contract: [
+        { file: 'apps/desktop/scripts/build-macos-rust.sh', literal: 'export MACOSX_DEPLOYMENT_TARGET=15.0' },
+        { file: 'tooling/release-gpui/macos.sh', literal: '"$REPO_ROOT/apps/desktop/scripts/build-macos-rust.sh"' },
+      ],
+      id: 'macos-runtime/hand-off',
+      requirement: `jobs.runtime uploads ${artifact} (hidden files included), jobs.build has no needs: runtime, compiles build-desktop before awaiting runtime artifacts, and stages prebuilt native binaries`,
+      verify(document) {
+        const { problem, build, runtime } = locateJobs(document);
+        if (problem) return problem;
+        const upload = runtime.steps.find((step) => usesMacosArtifact(step, 'actions/upload-artifact'));
+        if (!upload) return regressed(REGRESSION_ABSENT, `jobs.runtime uploads no artifact named ${artifact}.`);
+        const uploaded = String(upload.with?.path ?? '')
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean);
+        const missing = expectedUploads.filter((output) => !uploaded.includes(output));
+        if (missing.length > 0) {
+          return regressed(REGRESSION_ABSENT, `jobs.runtime does not upload ${missing.join(', ')}.`);
+        }
+        if (String(upload.with?.['include-hidden-files']) !== 'true') {
+          return regressed(
+            REGRESSION_VALUE,
+            'jobs.runtime uploads without include-hidden-files: true, which drops .dependencies/zmx/zig-out/bin/zmx.'
+          );
+        }
+        if ([build.job.needs ?? []].flat().map(String).includes('runtime')) {
+          return regressed(REGRESSION_VALUE, 'jobs.build needs jobs.runtime, which serialises the two compiles again.');
+        }
+        if (build.steps.some((step) => runsMacosPhase(step, 'build-server'))) {
+          return regressed(
+            REGRESSION_VALUE,
+            'jobs.build still runs --phase build-server on the critical path; jobs.runtime owns it.'
+          );
+        }
+        const desktopIndex = build.steps.findIndex((step) => runsMacosPhase(step, 'build-desktop'));
+        const awaitIndex = build.steps.findIndex(
+          (step) =>
+            step &&
+            typeof step.run === 'string' &&
+            step.run.includes('await-run-artifacts.mjs') &&
+            step.run.includes(artifact)
+        );
+        const downloadIndex = build.steps.findIndex((step) => usesMacosArtifact(step, 'actions/download-artifact'));
+        const stageIndex = build.steps.findIndex((step) => runsMacosPhase(step, 'stage-runtime'));
+        const assembleIndex = build.steps.findIndex((step) => runsMacosPhase(step, 'assemble'));
+        const absent = [
+          desktopIndex === -1 && 'the --phase build-desktop step',
+          awaitIndex === -1 && `the await for ${artifact}`,
+          downloadIndex === -1 && `the download of ${artifact}`,
+          stageIndex === -1 && 'the --phase stage-runtime step',
+          assembleIndex === -1 && 'the --phase assemble step',
+        ].filter(Boolean);
+        if (absent.length > 0) return regressed(REGRESSION_ABSENT, `jobs.build lacks ${absent.join(', ')}.`);
+        if (
+          !(
+            desktopIndex < awaitIndex &&
+            awaitIndex < downloadIndex &&
+            downloadIndex < stageIndex &&
+            stageIndex < assembleIndex
+          )
+        ) {
+          return regressed(
+            REGRESSION_VALUE,
+            'jobs.build must run build-desktop, then await and download the native runtime artifact, then stage-runtime, then assemble.'
+          );
+        }
+        if (String(build.steps[downloadIndex].with?.path ?? '') !== '${{ github.workspace }}') {
+          return regressed(
+            REGRESSION_VALUE,
+            `jobs.build downloads ${artifact} to ${JSON.stringify(build.steps[downloadIndex].with?.path)}, not \${{ github.workspace }}.`
+          );
+        }
+        if (String(build.steps[stageIndex].env?.GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS ?? '') !== '1') {
+          return regressed(
+            REGRESSION_VALUE,
+            'jobs.build stage-runtime lacks GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS: "1", so it would recompile gxserver/zmx/helpers.'
+          );
+        }
+        return ok(`${uploaded.length} macOS native runtime outputs handed from jobs.runtime to jobs.build`);
+      },
+    },
+  ];
+}
+
+/** @returns {Array<Record<string, any>>} */
+export function linuxBuildOrderAssertions() {
+  const file = '.github/workflows/release-gpui-linux.yml';
+  return [
+    {
+      contract: [
+        { file: 'tooling/release-gpui/linux-stage.sh', literal: 'if [[ "$PHASE" == "build-desktop" ]]; then' },
+      ],
+      file,
+      id: 'linux/build-before-await',
+      platform: 'linux',
+      related: [],
+      requirement:
+        'jobs.build compiles ghostex-gpui (--phase build-desktop under build-watchdog.mjs with >= 2400s silence) before awaiting gxserver, then stages (--phase stage)',
+      verify(document) {
+        const build = jobSteps(document, 'build');
+        if (!build) return stale(`${file} has no jobs.build; the assertion navigates by that job name.`);
+        const compileIndex = build.steps.findIndex(
+          (step) =>
+            step &&
+            typeof step.run === 'string' &&
+            step.run.includes('build-watchdog.mjs') &&
+            step.run.includes('linux-stage.sh --phase build-desktop')
+        );
+        const awaitIndex = build.steps.findIndex(
+          (step) => step && typeof step.run === 'string' && step.run.includes('await-run-artifacts.mjs')
+        );
+        const stageIndex = build.steps.findIndex(
+          (step) => step && typeof step.run === 'string' && step.run.includes('linux-stage.sh --phase stage')
+        );
+        const absent = [
+          compileIndex === -1 && 'linux-stage.sh --phase build-desktop under build-watchdog.mjs',
+          awaitIndex === -1 && 'await-run-artifacts.mjs',
+          stageIndex === -1 && 'linux-stage.sh --phase stage',
+        ].filter(Boolean);
+        if (absent.length > 0) return regressed(REGRESSION_ABSENT, `jobs.build lacks ${absent.join(', ')}.`);
+        if (!(compileIndex < awaitIndex && awaitIndex < stageIndex)) {
+          return regressed(
+            REGRESSION_VALUE,
+            'jobs.build must compile desktop before awaiting gxserver and stage after awaiting it.'
+          );
+        }
+        const seconds = Number(build.steps[compileIndex].env?.GHOSTEX_BUILD_SILENCE_SECONDS);
+        if (!(seconds >= 2400)) {
+          return regressed(
+            REGRESSION_VALUE,
+            `jobs.build sets GHOSTEX_BUILD_SILENCE_SECONDS=${JSON.stringify(build.steps[compileIndex].env?.GHOSTEX_BUILD_SILENCE_SECONDS)}; expected >= 2400.`
+          );
+        }
+        return ok(`build-desktop (watchdog ${seconds}s) precedes gxserver await and stage`);
+      },
+    },
+  ];
+}
+
+/** @returns {Array<Record<string, any>>} */
 export function releaseWorkflowAssertions() {
   return [
     ...RELEASE_BUILD_WORKFLOWS.flatMap((workflow) => kacheWorkflowAssertions(workflow)),
     ...windowsNativeRuntimeAssertions(),
+    ...macosNativeRuntimeAssertions(),
+    ...linuxBuildOrderAssertions(),
     ...warmCacheWorkflowAssertions(),
   ];
 }

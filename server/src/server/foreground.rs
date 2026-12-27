@@ -1060,6 +1060,10 @@ pub async fn run_gxserver_foreground(
         step_started.elapsed().as_millis(),
     ));
     let step_started = std::time::Instant::now();
+    crate::remote_access::server_link_dialer::stop_all();
+    crate::connected_computers::mesh::stop_door_tunnels();
+    crate::cloud_boxes::box_link::stop_all();
+    crate::remote_access::computer_pairing::stop_all();
     state.tailcat_runtime.stop();
     shutdown_tail_steps.push(("tailcatStop", step_started.elapsed().as_millis()));
     serve_result.with_context(|| "run gxserver HTTP listener")?;
