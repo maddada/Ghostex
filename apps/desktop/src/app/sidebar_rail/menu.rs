@@ -7,10 +7,9 @@ use serde_json::{Value, json};
 
 use ghostex_gx_core::custom_links::CUSTOM_LINK_COMMAND_TYPE;
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_COMMAND_TYPE, RAIL_KEPT_SETTINGS_KEY, RAIL_MENU_PANELS,
-    RailItem, RailKept, RailLayout, RailSection, is_rail_foot_item, is_rail_separator_key,
-    rail_extension_pin_id, rail_extension_pin_key, rail_item, rail_layout, rail_link_pin_id,
-    rail_menu_groups,
+    RAIL_COMMAND_TYPE, RAIL_KEPT_SETTINGS_KEY, RAIL_MENU_PANELS, RailItem, RailKept, RailLayout,
+    RailSection, is_rail_foot_item, is_rail_separator_key, rail_extension_pin_id,
+    rail_extension_pin_key, rail_item, rail_layout, rail_link_pin_id, rail_menu_groups,
 };
 
 use super::model::{RailDropTarget, sidebar_rail_kept};
