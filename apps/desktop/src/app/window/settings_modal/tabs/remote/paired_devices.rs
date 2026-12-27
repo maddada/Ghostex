@@ -34,15 +34,15 @@ pub(super) fn rows_frame(t: &RemoteTokens, rows: Vec<AnyElement>) -> AnyElement 
         .into_any_element()
 }
 
-/// `.settings-remote-row`: 40px min, 8px/12px padding, the main text left and the value right, or
+/// A device's row, as tall and as inset as every Settings row: the main text left and the value right, or
 /// under the text when it would leave it too little room.
 pub(super) fn remote_row(main: AnyElement, value: Option<AnyElement>) -> AnyElement {
     h_flex()
         .w_full()
         .min_w_0()
-        .min_h(px(40.0))
-        .px(px(12.0))
-        .py(px(8.0))
+        .min_h(px(52.0))
+        .px(px(20.0))
+        .py(px(10.0))
         .flex_wrap()
         .gap_x(px(12.0))
         .gap_y(px(8.0))
@@ -69,7 +69,7 @@ pub(super) fn device_rows(
     t: &RemoteTokens,
     rpc: bool,
     cx: &mut Context<RemoteTab>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     // A confirmation for a device that went away is dropped.
     if let Some(confirming) = tab.confirming_device.clone()
         && tab
@@ -252,7 +252,13 @@ pub(super) fn device_rows(
         .pending_devices
         .clone()
         .into_iter()
-        .map(|device| pending_device_row(tab, t, rpc, device, cx))
+        .map(|device| {
+            // Its own 12px and these make the rows' side space.
+            div()
+                .px(px(8.0))
+                .child(pending_device_row(tab, t, rpc, device, cx))
+                .into_any_element()
+        })
         .collect();
     if !pending.is_empty() {
         // An empty-list placeholder makes no sense beside a phone that is pairing.
@@ -267,7 +273,7 @@ pub(super) fn device_rows(
             .iter()
             .map(|line| remote_row(detail(t, line.clone(), true).into_any_element(), None)),
     );
-    rows_frame(t, rows)
+    rows
 }
 
 /*

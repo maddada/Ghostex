@@ -1,7 +1,7 @@
 //! Which of the header's controls are pinned, and the ⋯ menu that holds the rest.
 //!
 //! CDXC:Titlebar 2026-11-19 DECISION:
-//! User (header page, Q4196 C): "too many buttons here, and some of the icons visually look bigger than others". The header keeps the chat's and project's own controls (Start, Open, Commit, the context ring, the two panel toggles; Work left it on 2026-12-26, below) and a ⋯ menu holds the rest (Grok Bot, Claude, Voice, Share, Open in a popup). Then: "when i hover on one of these pls show the pin icon and i should be able to pin some of these", "please allow unpinning any of the buttons that exist now by right clicking on it", "pleas make the 3 dots dropdown organized well". So every control here can be pinned from its ⋯ row (the pin shows on hover) and unpinned by right-clicking it in the header; the choice is `workareaHeaderPins` (control key → pinned) in this computer's settings file, beside the other header settings, so it stays on this computer. A control that is in use (its bot page on, a voice call open, the chat shared) stays in the header while it is, pinned or not, so it can be turned off where it is seen. The ⋯ menu keeps its rows in groups (this chat, the project, agents, panels), each with what it is doing now. The trailing ⋯ removed on 2026-11-11 (CDXC:Titlebar 2026-11-11 in titlebar/menu_panels.rs) held app menus that stay in the sidebar's menu; this one holds only the header's own controls. This supersedes the 2026-11-10 placement of the bot buttons left of Voice and the 2026-10-20 Voice-first rule while those controls are unpinned; pinned, they keep those places, and Voice keeps its outlined split look ("please keep the voice as it is now when it's pinned").
+//! User (header page, Q4196 C): "too many buttons here, and some of the icons visually look bigger than others". The header keeps the chat's and project's own controls (Start, Open, Commit, the context ring, the two panel toggles; Work left it on 2026-12-26, below, and Open and Commit start in ⋯ since 2026-12-27, `HEADER_PINS` in packages/settings-catalog/src/header_pins.rs) and a ⋯ menu holds the rest (Grok Bot, Claude, Voice, Share, Open in a popup). Then: "when i hover on one of these pls show the pin icon and i should be able to pin some of these", "please allow unpinning any of the buttons that exist now by right clicking on it", "pleas make the 3 dots dropdown organized well". So every control here can be pinned from its ⋯ row (the pin shows on hover) and unpinned by right-clicking it in the header; the choice is `workareaHeaderPins` (control key → pinned) in this computer's settings file, beside the other header settings, so it stays on this computer. A control that is in use (its bot page on, a voice call open, the chat shared) stays in the header while it is, pinned or not, so it can be turned off where it is seen. The ⋯ menu keeps its rows in groups (this chat, the project, agents, panels), each with what it is doing now. The trailing ⋯ removed on 2026-11-11 (CDXC:Titlebar 2026-11-11 in titlebar/menu_panels.rs) held app menus that stay in the sidebar's menu; this one holds only the header's own controls. This supersedes the 2026-11-10 placement of the bot buttons left of Voice and the 2026-10-20 Voice-first rule while those controls are unpinned; pinned, they keep those places, and Voice keeps its outlined split look ("please keep the voice as it is now when it's pinned").
 //!
 //! CDXC:Titlebar 2026-12-05 DECISION:
 //! User, on a screenshot of the ⋯ menu: "please remove the headers for these please". The menu draws no group titles (it had This chat, Project, Agents and Panels); a divider still separates the groups. Supersedes the group titles of the 2026-11-19 decision above.
@@ -48,7 +48,7 @@ use crate::shared_settings;
 pub(crate) use crate::app::helpers::{
     CustomizeWorkareaHeaderButtons, HEADER_ICON_BOX, HeaderMoreRow, HeaderSlot,
     PinWorkareaHeaderSlot, RunWorkareaHeaderSlot, header_icon, header_icon_button,
-    header_more_customize_row, header_more_row,
+    header_more_customize_row, header_more_customize_width, header_more_row, header_more_row_width,
 };
 
 /// Whether `slot` is pinned in `settings` (the shared settings object).
@@ -387,6 +387,20 @@ impl GhostexGpuiApp {
         heights.push(TITLEBAR_POPUP_MENU_SEPARATOR_HEIGHT);
         heights.push(TITLEBAR_POPUP_MENU_ROW_HEIGHT);
         titlebar_popup_menu_height_for_rows(&heights)
+    }
+
+    /// The ⋯ menu's width: its longest row's icon, name, state and letter (or its pin).
+    pub(crate) fn header_more_popup_width(&self, window: &Window) -> f32 {
+        let text = |text: &str, size| {
+            crate::app::native_sidebar::link_chips::ui_text_width(window.text_system(), text, size)
+        };
+        let sections = self.header_pins.more_rows.borrow();
+        let widest = header_more_letters(&sections)
+            .into_iter()
+            .zip(sections.iter().flatten())
+            .map(|(letter, row)| header_more_row_width(row, letter, text))
+            .fold(header_more_customize_width(text), f32::max);
+        titlebar_popup_menu_width_for_rows(widest)
     }
 
     pub(crate) fn build_gpui_header_more_popup_menu(

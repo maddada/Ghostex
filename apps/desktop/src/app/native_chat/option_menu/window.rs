@@ -202,6 +202,8 @@ pub(super) struct ChatOptionMenuPanel {
     pub(super) keyed: bool,
     /// The tile the arrow keys are on while the selected row is a quick row.
     pub(super) selected_tile: usize,
+    /// The row under the pointer, if its hotkey shows only then.
+    pub(super) hovered: Option<usize>,
     pub(super) scroll: ScrollHandle,
     pub(super) child: Option<usize>,
     /// The Switch Account panel's Customize state (`SessionAccountsPanel`'s local `customize`).
@@ -1304,6 +1306,7 @@ impl ChatOptionMenu {
                                 selected,
                                 keyed,
                                 selected_tile: 0,
+                                hovered: None,
                                 scroll: Default::default(),
                                 child: None,
                                 accounts_customize,

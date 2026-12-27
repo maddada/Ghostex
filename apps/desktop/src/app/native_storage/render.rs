@@ -1,5 +1,5 @@
 //! What the Storage page draws: the top bar (title, computer dropdown, path, Size/Files/Age,
-//! Rescan), the line under it (totals and legend, or a scan's progress), the map beside its panel,
+//! Rescan), the line under it (legend.rs), the map beside its panel,
 //! the bar under them, and over it all the review dialog. A computer whose scanner is missing shows the
 //! Install card instead of the map.
 
@@ -7,11 +7,11 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, pattern_slash, px,
+    Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 
-use super::colors::{LEGEND, MapColors};
+use super::colors::MapColors;
 use super::format;
 use super::menu::selection_label;
 use super::model::{ComputerData, InstallPhase, MapMetric, ScanPhase, StoragePage};
@@ -229,81 +229,6 @@ impl StoragePage {
         }
     }
 
-    /// Totals and legend, or how far a scan got.
-    fn render_sub(&self, p: &ModalPalette, colors: MapColors, data: &ComputerData) -> AnyElement {
-        let mut line = h_flex()
-            .flex_shrink_0()
-            .gap(px(14.0))
-            .px(px(12.0))
-            .py(px(6.0))
-            .items_center()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_size(px(12.0))
-            .text_color(hsla(p.muted));
-        if let ScanPhase::Scanning(progress) = &data.phase {
-            line = line.child(progress_text(progress.as_ref()));
-            return line.into_any_element();
-        }
-        if let Some((node, _)) = data.view_node() {
-            line = line.child(format!(
-                "{} \u{b7} {}",
-                format::bytes(node.bytes),
-                format::files(node.files)
-            ));
-        }
-        let swatch = |fill: gpui::Hsla| {
-            div()
-                .flex_shrink_0()
-                .size(px(9.0))
-                .rounded(px(2.0))
-                .bg(fill)
-        };
-        line = line.child(
-            h_flex()
-                .gap(px(5.0))
-                .items_center()
-                .child(
-                    swatch(hsla(p.raised)).child(div().size_full().bg(pattern_slash(
-                        colors.hatch,
-                        1.0,
-                        3.0,
-                    ))),
-                )
-                .child("Can be won back"),
-        );
-        if self.metric == MapMetric::Age {
-            let now = format::now_ms();
-            const DAY: i64 = 86_400_000;
-            for (label, days) in [
-                ("This week", 1),
-                ("This month", 10),
-                ("Half a year", 60),
-                ("This year", 200),
-                ("Older", 500),
-            ] {
-                line = line.child(
-                    h_flex()
-                        .gap(px(5.0))
-                        .items_center()
-                        .child(swatch(colors.age_fill(now - days * DAY, now, 0)))
-                        .child(label),
-                );
-            }
-        } else {
-            for (category, label) in LEGEND {
-                line = line.child(
-                    h_flex()
-                        .gap(px(5.0))
-                        .items_center()
-                        .child(swatch(colors.category_accent(Some(category))))
-                        .child(label),
-                );
-            }
-        }
-        line.into_any_element()
-    }
-
     /// The bar under the map: what is selected, Clear and Remove…; else the folder under the
     /// pointer; else when the scan was made. Always there, so selecting doesn't resize the map
     /// and move its boxes under the pointer.
@@ -504,7 +429,9 @@ impl StoragePage {
                 _ => center(note(p, format!("Reading {name}\u{2026}"))),
             };
         }
-        let sub = self.render_sub(p, colors, data);
+        let legend = self.legend_tiles();
+        let data = self.current().expect("read above");
+        let sub = self.render_sub(p, colors, data, &legend);
         let failed = match &data.phase {
             ScanPhase::Failed(error) => Some(error.clone()),
             _ => None,
@@ -752,7 +679,7 @@ fn crumb(
         .into_any_element()
 }
 
-fn progress_text(
+pub(super) fn progress_text(
     progress: Option<&ghostex_gx_protocol::storage_component::ScanProgress>,
 ) -> String {
     match progress {

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A calmer window to start with.** Agents Hub now starts in the three dots on the left rail, and Open and Commit start in the three dots above a chat. Whatever you pinned or unpinned stays as you set it. To put one back, open its three dots, point at its row and press the pin.
+- **Ghostex AI is only in the sidebar.** It no longer has a second button on the left rail.
+- **No project shows only when it has something in it.** The section appears in the sidebar with its first session and goes with the last one.
+- **A new browser page opens your project's GitHub page.** Also from the New session menu, a project's New Browser Tab and in Ghostex Flow, where it was always Google. A project without a repository online still opens Google.
+- **All Automations is hidden until it is ready.** Each project's own Automate view stays as it is, and what you scheduled keeps running.
 - **Close the Hey Ghostex pill, and turn it on again with one click.** Point at the pill at the screen's edge and press its ×: Hey Ghostex goes off, with Undo for a few seconds. The microphone in the rail on the left turns it on and off. The pill is only a microphone now, and in dark mode it is dark glass.
 - **One question instead of Chill, Regular and Advanced.** "How often do you use agents in the terminal?" Rarely, Sometimes or Daily. With Rarely or Sometimes your agents are chats, and everything about running them in a terminal is out of sight. With Daily it all shows. Terminals for your own commands stay for everyone. If you had no agent in a terminal, Ghostex picks Rarely and tells you at the bottom of the sidebar. Change it in Settings > General. Your other settings stay as they were.
 - **Old terminal chats become chats.** With Rarely or Sometimes, a chat with Claude Code, Codex and the like that still runs in a terminal moves to Ghostex's chat once it is idle. It keeps the whole conversation and what you had typed, and a line in the chat says so. Ghostex asks first when you change the answer.
@@ -164,6 +169,7 @@
 - **Your keys work on the computer you control.** In a remote screen from a Mac to Linux, ⌘ is now Ctrl, ⌃ is Super and ⌥ is Alt, and on Windows ⌃ is the Windows key. From Linux or Windows to a Mac, Ctrl is ⌘. Choose others under **Keys** in Settings > Devices > Remote screen, or with **Change keys…** in the screen's own Keys menu. In full screen, shortcuts such as ⌘Tab, ⌘Space and the Windows key go over too.
 - **One clipboard for both computers.** When you open a remote screen, what you copied is there, and every new copy follows, both ways, between Mac, Windows and Linux: text with its formatting, and pictures. What a password manager copied stays where it is. Turn off **Share the clipboard** in Settings > Devices > Remote screen on either computer if you don't want it.
 - **Letters such as é and € arrive in a remote screen of Hyprland.** They were lost before.
+- **Settings > Devices looks like the rest of Settings.** One card per group, one line per setting, and each explanation behind its info icon. **Remote screen** starts with its main switch, then has what counts when this screen is shared apart from what counts when you control another computer.
 
 ## 14.2.0 - 2026-12-25
 
