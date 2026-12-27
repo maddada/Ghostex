@@ -195,7 +195,10 @@ impl AccountsTab {
         if account.user_disabled() {
             return Some(air_small(p, tr_text("Turned off")).into_any_element());
         }
-        if account.needs_sign_in() || account.sign_in_ends_soon() {
+        if account.needs_sign_in()
+            || account.sign_in_ends_soon()
+            || account.on_token_since().is_some()
+        {
             let signed_out = account.clone();
             let press = bind_press(cx, move |page: &mut Self, _, cx| {
                 page.select_pane(Pane::Account(signed_out.id()), cx);

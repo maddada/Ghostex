@@ -670,6 +670,20 @@ async fn send_message_attempt(
         }
         return queued;
     }
+    // The chat sleeps while its account's sign-in is judged, and a Claude started now would hold that
+    // up (accounts/long_token/night_cover.rs).
+    if crate::accounts::long_token::night_cover::checks_chat(&target.project_id, &target.session_id)
+    {
+        return crate::session_chat_send_wake::queue_startup_send_with_reason(
+            state,
+            endpoint_path,
+            request_id,
+            &params,
+            &target,
+            &text,
+            Some("accountRecovery"),
+        );
+    }
     let waits_for_account =
         !interrupt && crate::accounts::limit_hold::hold_sent(state, &target.session, &text).await;
     // A message never reaches the agent ahead of the model change the user picked before it
