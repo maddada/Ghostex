@@ -5,6 +5,7 @@
 //!
 //! {"islands":true}                    the rail's switch
 //! {"open":"<sidebar session id>"}     what clicking that row opens
+//! {"open_beside":"<the same>"}        what Option- or Alt-clicking it opens
 //! {"page":"http://localhost:8000"}    a page beside what is focused
 //! {"do":"FocusRight"}                 one of the strip's actions, or for whole strips: LaneNext,
 //!                                     LanePrev, Lane 2, Overview
@@ -127,6 +128,7 @@ struct Pinch {
 enum Command {
     Islands(bool),
     Open(String),
+    OpenBeside(String),
     Page(String),
     Do(String),
     Key(String),
@@ -417,8 +419,10 @@ async fn run(
             app.update(cx, |app, cx| app.set_islands_on(*on, cx))?;
             Ok(did)
         }
-        Command::Open(row) => {
+        Command::Open(row) | Command::OpenBeside(row) => {
+            let beside = matches!(command, Command::OpenBeside(_));
             let known = app.update(cx, |app, cx| {
+                app.note_row_click(row, beside);
                 app.gx_store_focus_session_row(row, RowFocusOptions::default(), cx)
             })?;
             Ok(json!({ "ok": known }))
