@@ -180,6 +180,59 @@ if (count === 1) {
     expect(result.stdout).toContain('tick 6');
     expect(result.stdout).not.toContain('restarting');
   });
+
+  test('returns exit 0 promptly when the build exits cleanly even if a background helper keeps stdout open', () => {
+    const root = temporaryRoot();
+    const helperPidFile = path.join(root, 'helper.pid');
+    const counterFile = path.join(root, 'attempts.txt');
+    const workerScript = path.join(root, 'worker-leaky-helper.cjs');
+    writeFileSync(
+      workerScript,
+      `
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(counterFile)}, '1\\n');
+const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+  detached: true,
+  stdio: ['ignore', 'inherit', 'inherit'],
+});
+fs.writeFileSync(${JSON.stringify(helperPidFile)}, String(helper.pid));
+helper.unref();
+console.log('build finished cleanly');
+process.exit(0);
+`
+    );
+
+    try {
+      const result = runWatchdog([
+        '--label',
+        'leaky-helper-test',
+        '--silence-seconds',
+        '0.3',
+        '--poll-seconds',
+        '0.05',
+        '--close-grace-seconds',
+        '0.15',
+        '--',
+        process.execPath,
+        workerScript,
+      ]);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('build finished cleanly');
+      expect(result.stdout).not.toContain('assuming wedged runner');
+      expect(result.stdout).not.toContain('restarting');
+      expect(readFileSync(counterFile, 'utf8').trim().split('\n')).toHaveLength(1);
+    } finally {
+      if (existsSync(helperPidFile)) {
+        const helperPid = Number(readFileSync(helperPidFile, 'utf8').trim());
+        try {
+          process.kill(helperPid, 'SIGKILL');
+        } catch {
+          /* Already gone. */
+        }
+      }
+    }
+  });
 });
 
 describe('release build speed and watchdog contracts', () => {

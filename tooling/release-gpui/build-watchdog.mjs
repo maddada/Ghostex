@@ -22,6 +22,7 @@
  *     [--retry-delay-seconds 15] \
  *     [--poll-seconds 5] \
  *     [--kill-grace-seconds 10] \
+ *     [--close-grace-seconds 2] \
  *     -- <command> [args...]
  */
 
@@ -34,10 +35,12 @@ export const DEFAULT_MAX_ATTEMPTS = 2;
 export const DEFAULT_RETRY_DELAY_SECONDS = 15;
 export const DEFAULT_POLL_SECONDS = 5;
 export const DEFAULT_KILL_GRACE_SECONDS = 10;
+export const DEFAULT_CLOSE_GRACE_SECONDS = 2;
 
 export function parseWatchdogArgs(argv, env = process.env) {
   const envSilence = Number(env.GHOSTEX_BUILD_SILENCE_SECONDS);
   const options = {
+    closeGraceSeconds: DEFAULT_CLOSE_GRACE_SECONDS,
     command: [],
     killGraceSeconds: DEFAULT_KILL_GRACE_SECONDS,
     label: '',
@@ -65,6 +68,7 @@ export function parseWatchdogArgs(argv, env = process.env) {
     else if (arg === '--retry-delay-seconds') options.retryDelaySeconds = Number(next());
     else if (arg === '--poll-seconds') options.pollSeconds = Number(next());
     else if (arg === '--kill-grace-seconds') options.killGraceSeconds = Number(next());
+    else if (arg === '--close-grace-seconds') options.closeGraceSeconds = Number(next());
     else throw new Error(`Unknown option: ${arg}`);
     index += 1;
   }
@@ -86,6 +90,9 @@ export function parseWatchdogArgs(argv, env = process.env) {
   }
   if (!Number.isFinite(options.killGraceSeconds) || options.killGraceSeconds <= 0) {
     throw new Error('--kill-grace-seconds must be > 0');
+  }
+  if (!Number.isFinite(options.closeGraceSeconds) || options.closeGraceSeconds < 0) {
+    throw new Error('--close-grace-seconds must be >= 0');
   }
   return options;
 }
@@ -121,6 +128,7 @@ function runAttempt(options, attempt) {
     const silenceMs = options.silenceSeconds * 1000;
     const pollMs = Math.max(25, Math.round(options.pollSeconds * 1000));
     const killGraceMs = Math.max(100, Math.round(options.killGraceSeconds * 1000));
+    const closeGraceMs = Math.max(0, Math.round(options.closeGraceSeconds * 1000));
 
     process.stdout.write(
       `::group::${options.label} attempt ${attempt} of ${options.maxAttempts} (stdout-silence watchdog: ${options.silenceSeconds}s)\n`
@@ -136,8 +144,10 @@ function runAttempt(options, attempt) {
     let lastOutputAt = Date.now();
     let wedged = false;
     let settled = false;
+    let exitResult = null;
     let sigkillTimer = null;
     let hardExitTimer = null;
+    let closeGraceTimer = null;
 
     const onOutput = (target) => (chunk) => {
       lastOutputAt = Date.now();
@@ -156,6 +166,7 @@ function runAttempt(options, attempt) {
       clearInterval(interval);
       if (sigkillTimer) clearTimeout(sigkillTimer);
       if (hardExitTimer) clearTimeout(hardExitTimer);
+      if (closeGraceTimer) clearTimeout(closeGraceTimer);
       process.off('SIGINT', forwardSignal);
       process.off('SIGTERM', forwardSignal);
     };
@@ -186,6 +197,9 @@ function runAttempt(options, attempt) {
         signalProcessGroup(child.pid, 'SIGKILL');
         hardExitTimer = setTimeout(() => {
           process.stdout.write(`::warning::${options.label}: the wedged process tree did not exit after SIGKILL\n`);
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          child.unref();
           finish({ exitCode: 124, signal: 'SIGKILL', wedged: true });
         }, 5000);
       }, killGraceMs);
@@ -196,9 +210,35 @@ function runAttempt(options, attempt) {
       finish({ exitCode: 127, signal: null, wedged: false });
     });
 
-    child.on('close', (code, signal) => {
+    child.on('exit', (code, signal) => {
+      if (settled) return;
       const exitCode = code !== null ? code : signal ? 128 : 1;
-      finish({ exitCode, signal, wedged });
+      exitResult = { exitCode, signal, wedged };
+      if (wedged) {
+        // Wait for `close` (or sigkill/hard-exit timers) so every process in
+        // the wedged process group is gone before attempt 2 starts.
+        return;
+      }
+      // CDXC:Release 2026-12-27 WHY:
+      // Node emits `close` only after every descendant holding stdout/stderr
+      // exits. A finished build that leaves a background helper inheriting
+      // stdio would never emit `close` and would be misclassified as hung for
+      // the full silence window. Stop the silence timer on `exit`, allow a
+      // brief drain window for buffered output, then close our pipe ends and
+      // return the child's real exit result.
+      clearInterval(interval);
+      closeGraceTimer = setTimeout(() => {
+        if (settled) return;
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        child.unref();
+        finish(exitResult);
+      }, closeGraceMs);
+    });
+
+    child.on('close', (code, signal) => {
+      const result = exitResult ?? { exitCode: code !== null ? code : signal ? 128 : 1, signal, wedged };
+      finish(result);
     });
   });
 }
