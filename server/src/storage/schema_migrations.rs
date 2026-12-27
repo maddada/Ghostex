@@ -1508,4 +1508,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0114_suggestion_lines",
         sql: include_str!("migrations/0114_suggestion_lines.sql"),
     },
+    Migration {
+        id: "0115_session_link_scans",
+        sql: include_str!("migrations/0115_session_link_scans.sql"),
+    },
 ];

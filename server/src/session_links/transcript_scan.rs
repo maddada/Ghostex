@@ -8,9 +8,9 @@
 //! User: "pls check why are we linking those SPX linear tickets even tho they're fully unrelated? pls fix". Their 2026-10-24 rule stays ("if the user added linear api key and the linear issue id or link is mentioned in the thread"), and "mentioned in the thread" now means the user's own words: a Linear ID or URL links by itself only from the text of a user row the user wrote. The orchestrator "Mr Big Chungus" (G14iv) had SPX tickets from a thread report and from its own replies ("your SPX-123 session", a dozen times). Then, on agent-written IDs (Q666): "just show them as suggested, dont auto link those". An ID only the session's own agent wrote in its reply is offered under Suggested like a GitHub mention and never linked. Then, after another agent's IDs crowded an orchestrator's Suggested list (Q668, "Only the session's own agent's replies"): another agent's message, a Ghostex thread report and a forwarded brief (all reach the agent as user rows) give no suggestion at all, Linear or GitHub; Suggested comes from the agent's own replies (Linear and GitHub) and the user's own words (GitHub URLs; the user's Linear IDs link). Then, as the orchestrator still collected every ticket its threads' reports named by repeating them to the user (Q683, "No, not an orchestrator's replies"): an orchestrator's own replies suggest nothing, Linear or GitHub, and only the GitHub URLs the user wrote are suggested there; an ordinary session's agent replies keep suggesting. Machine text counts for nothing, neither link nor suggestion: harness text (system reminders, hooks, command output, a compaction summary, injected instructions and memory), tool calls and results, a fenced block and a `>` quoted line. A paste still counts as the user's words, since Chat sends every multi-line message as a paste. GitHub URLs stay suggestions from the project's own repos only. The pass keeps only IDs of the Linear teams the project's key sees; Ghostex knows no narrower team for a project. Supersedes linking every ID the user or the agent wrote.
 //!
 //! CDXC:SessionLinks 2026-10-24 WHY:
-//! A transcript is read once in full and then only from where the last read stopped (rows at or past the length it had), so a long session costs a full read once per gxserver run and a page or two per pass after that.
+//! A transcript is read once in full and then only from where the last read stopped (rows at or past the length it had), so a long session costs a full read once and a page or two per pass after that. What was found and how far it was read outlive a gxserver run (stored_scans.rs).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
@@ -128,13 +128,16 @@ impl TranscriptLinks {
 
 /// The scan's state for one transcript, so the next pass continues where this one stopped.
 #[derive(Default)]
-struct Scanner {
-    links: TranscriptLinks,
+pub(super) struct Scanner {
+    pub(super) links: TranscriptLinks,
     /// Tool calls that create a PR or issue, waiting for their result.
-    creating_calls: HashSet<String>,
+    pub(super) creating_calls: HashSet<String>,
     /// The last tool call created something and recorded no call id (agents that pair a result
     /// with the call right before it).
-    creating_without_id: bool,
+    pub(super) creating_without_id: bool,
+    /// The newest Linear issue URL seen of each Linear team, which says the team's workspace
+    /// (linear_workspaces.rs).
+    pub(super) linear_urls: HashMap<String, String>,
 }
 
 /// The tool input of a call that creates a PR or an issue: `gh pr create`, `gh issue create`, or a
@@ -220,6 +223,10 @@ impl Scanner {
         }
         for url in urls_in(text, "https://linear.app/") {
             super::remember_linear_workspace(&url);
+            if let Some((_, identifier)) = super::linear_url_parts(&url) {
+                let team = identifier.split('-').next().unwrap_or_default();
+                self.linear_urls.insert(team.to_string(), url.clone());
+            }
             if let Some(SessionLinkRef::Linear { identifier }) = parse_linear_url(&url) {
                 self.links.mention_linear(identifier, writer);
             }
@@ -315,13 +322,15 @@ fn bare_linear_identifiers(text: &str) -> impl Iterator<Item = String> + '_ {
         })
 }
 
-struct CachedScan {
-    len: u64,
-    modified: Option<SystemTime>,
-    scanner: Scanner,
+pub(super) struct CachedScan {
+    pub(super) len: u64,
+    pub(super) modified: Option<SystemTime>,
+    pub(super) scanner: Scanner,
+    /// The length and links last written to the database (stored_scans.rs).
+    pub(super) written: Option<(u64, TranscriptLinks)>,
 }
 
-fn cache() -> &'static Mutex<LruMap<PathBuf, CachedScan>> {
+pub(super) fn cache() -> &'static Mutex<LruMap<PathBuf, CachedScan>> {
     static CACHE: OnceLock<Mutex<LruMap<PathBuf, CachedScan>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(LruMap::new(CACHE_ENTRIES)))
 }
@@ -358,6 +367,7 @@ pub(crate) fn scan_transcript(
             return Some(links);
         }
     }
+    let written = previous.as_mut().and_then(|cached| cached.written.take());
     // A shrunk file was rewritten: read it again from the start.
     let (mut scanner, from) = match previous {
         Some(cached) if cached.len <= len => (cached.scanner, cached.len),
@@ -374,6 +384,7 @@ pub(crate) fn scan_transcript(
                 len,
                 modified,
                 scanner,
+                written,
             },
         );
     }

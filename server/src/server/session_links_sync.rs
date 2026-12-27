@@ -23,9 +23,10 @@ use crate::session_git_status::{
 use crate::session_links::{
     forget_session_link_mentions_except, gitlab_merge_request_read_due, needs_full_scan,
     of_linear_team, parse_github_url, parse_pull_request_or_issue_url, presentation_session_links,
-    refresh_gitlab_merge_requests, remember_session_link_mentions, scan_transcript,
-    session_link_entries, session_links_read_snapshot, stored_session_links, write_session_links,
-    SessionLinkKind, SessionLinkRef, SessionLinkSource, StoredSessionLink, MENTIONED_BY_USER,
+    refresh_gitlab_merge_requests, remember_session_link_mentions, restore_link_scans,
+    scan_transcript, session_link_entries, session_links_read_snapshot, store_link_scans,
+    stored_session_links, write_session_links, SessionLinkKind, SessionLinkRef, SessionLinkSource,
+    StoredSessionLink, MENTIONED_BY_USER,
 };
 use crate::storage::open_gxserver_database;
 use crate::work_mode::{
@@ -99,6 +100,11 @@ pub(crate) fn run_session_links_refresh_once(
         code: "internalError",
         message: format!("SQLite gxserver state error: {error}"),
     })?;
+    let sqlite = |error: rusqlite::Error| DomainStateError {
+        code: "internalError",
+        message: format!("SQLite gxserver state error: {error}"),
+    };
+    restore_link_scans(&db).map_err(sqlite)?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     repository.try_with_project_metadata(|projects| {
         let projects_by_id: HashMap<String, &Value> = projects
@@ -165,6 +171,7 @@ pub(crate) fn run_session_links_refresh_once(
         });
         let mut full_scans = MAX_FULL_SCANS_PER_PASS;
         let mut open_sessions: HashSet<(String, String)> = HashSet::new();
+        let mut transcripts: HashSet<std::path::PathBuf> = HashSet::new();
         for session in &sessions {
             let Some((project_id, session_id)) = ids(session) else {
                 continue;
@@ -234,6 +241,7 @@ pub(crate) fn run_session_links_refresh_once(
 
             // What the transcript says.
             if let Some((agent, path)) = session_transcript(session) {
+                transcripts.insert(path.clone());
                 let first_read = needs_full_scan(&path);
                 if !first_read || full_scans > 0 {
                     if first_read {
@@ -405,7 +413,7 @@ pub(crate) fn run_session_links_refresh_once(
         for (project_id, session_id) in changed {
             schedule_presentation_session_delta(state, &db, &repository, &project_id, &session_id)?;
         }
-        Ok(())
+        store_link_scans(&db, &transcripts).map_err(sqlite)
     })
 }
 
