@@ -66,11 +66,9 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        let Some(key) = self
-            .local_workspace_session_mappings
-            .iter()
-            .find_map(|(key, session_id)| (*session_id == shell_session_id).then(|| key.clone()))
-        else {
+        // Also a terminal of Ghostex Flow's, which has no tab in Classic.
+        let key = self.workspace_terminal_key_for_shell_session(shell_session_id);
+        let Some(key) = key.as_ref().and_then(|key| key.as_local()).cloned() else {
             return;
         };
         if !local_workspace_ids_allowed(&key.project_id, &key.session_id) {
