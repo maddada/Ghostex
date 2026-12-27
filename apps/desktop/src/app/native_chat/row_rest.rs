@@ -1,0 +1,80 @@
+//! An Inbox row and an Inbox header while nothing points at them (gx-chat-core `extras::row_asks`).
+//! The all-projects Inbox (native_inbox/) uses the same words.
+
+use super::appearance::ChatAppearance;
+use super::state::NativeChatView;
+use ghostex_gx_chat_core::extras::row_asks::{Asks, asks};
+use ghostex_i18n::{tr, tr_args};
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, Styled as _, div, px,
+};
+use serde_json::Value;
+
+/// The word a row at rest shows at its right: what it asks, else its time (`age`).
+pub(crate) fn rest_word(row: &Value, age: String) -> String {
+    match asks(row) {
+        Some(Asks::Allow) => tr("Allow?").to_string(),
+        Some(Asks::Secret) => tr("Secret").to_string(),
+        Some(Asks::Choices(count)) => tr_args("{count} choices", &[("count", &count.to_string())]),
+        Some(Asks::ToDo) => tr("To do").to_string(),
+        Some(Asks::Answer) => tr("To answer").to_string(),
+        Some(Asks::Check) => tr("To check").to_string(),
+        None => age,
+    }
+}
+
+/// Whether this screen has a pointer that can rest on something. A touch screen's browser has none:
+/// a tap opens the row's card, and the headers keep their buttons.
+pub(crate) fn pointer_can_hover() -> bool {
+    #[cfg(ghostex_web)]
+    return !web_sys::window()
+        .and_then(|window| window.match_media("(hover: none)").ok().flatten())
+        .is_some_and(|query| query.matches());
+    #[cfg(not(ghostex_web))]
+    true
+}
+
+/// A header's `buttons`, seen while the pointer is on the header (`group`). Their room stays, so its
+/// name never moves.
+pub(super) fn header_buttons(
+    buttons: Vec<AnyElement>,
+    group: SharedString,
+    p: &ChatAppearance,
+) -> Vec<AnyElement> {
+    if buttons.is_empty() || !pointer_can_hover() {
+        return buttons;
+    }
+    vec![
+        div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(super::work_cards::HEAD_GAP * p.scale))
+            .opacity(0.0)
+            .group_hover(group, |buttons| buttons.opacity(1.0))
+            .children(buttons)
+            .into_any_element(),
+    ]
+}
+
+impl NativeChatView {
+    /// Whether the row named `name` shows its buttons: the pointer is on it.
+    pub(super) fn row_pointed_at(&self, name: &str) -> bool {
+        self.board.done_hovered.as_deref() == Some(name)
+    }
+
+    /// An `on_hover` for the row named `name`, which [`Self::row_pointed_at`] answers by.
+    pub(super) fn point_at_row(
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&bool, &mut gpui::Window, &mut gpui::App) + 'static {
+        cx.listener(move |this, on: &bool, _, cx| {
+            let own = this.board.done_hovered.as_ref() == Some(&name);
+            if *on != own {
+                this.board.done_hovered = on.then(|| name.clone());
+                this.notify_composer(cx);
+            }
+        })
+    }
+}

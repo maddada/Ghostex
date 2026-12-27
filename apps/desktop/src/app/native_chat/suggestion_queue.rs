@@ -121,6 +121,7 @@ impl NativeChatView {
         }));
         let header = div()
             .id("work-dock-queued")
+            .group("work-dock-queued")
             .role(gpui::Role::Button)
             .aria_label(text(value, "countLabel"))
             .aria_expanded(open)
@@ -160,7 +161,15 @@ impl NativeChatView {
                             .build(window, cx)
                     }),
             )
-            .child(dock_header_end(vec![send_now.into_any_element()], turn, p))
+            .child(dock_header_end(
+                super::row_rest::header_buttons(
+                    vec![send_now.into_any_element()],
+                    "work-dock-queued".into(),
+                    p,
+                ),
+                turn,
+                p,
+            ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let next = this.toggle_optimistic_dock_section(QUEUED_SECTION, core_open, cx);
                 let op = if next { "openQueue" } else { "closeQueue" };
@@ -206,6 +215,7 @@ impl NativeChatView {
         let whole = title.clone();
         div()
             .id(SharedString::from(format!("dock-queued:{id}")))
+            .group(SharedString::from(format!("dock-queued:{id}")))
             .w_full()
             .min_w_0()
             .flex()
@@ -234,14 +244,18 @@ impl NativeChatView {
                         })
                     }),
             )
-            .child(
-                quiet_button(format!("dock-queued-back:{id}"), &label, String::new(), p).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.invoke(command.clone(), cx);
-                    }),
-                ),
-            )
+            .children(super::row_rest::header_buttons(
+                vec![
+                    quiet_button(format!("dock-queued-back:{id}"), &label, String::new(), p)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.invoke(command.clone(), cx);
+                        }))
+                        .into_any_element(),
+                ],
+                format!("dock-queued:{id}").into(),
+                p,
+            ))
             .into_any_element()
     }
 
@@ -250,7 +264,7 @@ impl NativeChatView {
     /// row's card has both.
     ///
     /// CDXC:Coordinators 2026-12-26 DECISION:
-    /// User, shown Queue it as a word on a row: "i dont want queue it as a word button it should be icon button always pls and dismiss also should be there". Queue it is an icon with its name in the tooltip wherever a suggestion has it (rows here and in the Inbox of all projects, the card, both Catch ups), and every row has Dismiss beside it, without hovering. The phone does the same (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx, src/screens/InboxScreen.tsx).
+    /// User, shown Queue it as a word on a row: "i dont want queue it as a word button it should be icon button always pls and dismiss also should be there". Queue it is an icon with its name in the tooltip wherever a suggestion has it (rows here and in the Inbox of all projects, the card, both Catch ups) and every row has Dismiss beside it, both under the pointer (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs, which supersedes "without hovering"). The phone does the same (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx, src/screens/InboxScreen.tsx).
     pub(super) fn row_suggestion_buttons(
         &self,
         row: &Value,

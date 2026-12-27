@@ -628,17 +628,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let pinned = self
-            .board
-            .dock_menu_row
-            .as_ref()
-            .is_some_and(|(row, menu)| {
-                row == key
-                    && self
-                        .option_menu
-                        .as_ref()
-                        .is_some_and(|open| open.entity_id() == *menu)
-            });
+        let pinned = self.dock_row_menu_open(key);
         let row = row.clone();
         let menu_key = key.to_owned();
         let (button_id, label, icon) = (
@@ -697,6 +687,13 @@ impl NativeChatView {
                     ),
             )
             .into_any_element()
+    }
+
+    /// Whether the ⋯ menu of the row `key` is open.
+    pub(in crate::app::native_chat) fn dock_row_menu_open(&self, key: &str) -> bool {
+        (self.board.dock_menu_row.as_ref()).is_some_and(|(row, menu)| {
+            row == key && (self.option_menu.as_ref()).is_some_and(|open| open.entity_id() == *menu)
+        })
     }
 
     /// Opens a dock row's menu at `at` with the app's dropdown, inside the window it was pressed

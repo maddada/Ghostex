@@ -141,6 +141,12 @@ impl NativeChatView {
         // Every line is one line, so the rows keep one height; a cut title or description shows
         // its whole text on hover (CDXC:Coordinators 2026-12-09 in work_cards/sizes.rs `dock_text_cut`).
         let lines_room = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - ICON - DOCK_GAP;
+        // At rest one word at its right: its state, or its age without one. Pointed at, both, or its
+        // buttons (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
+        let rest_name = format!("built:{index}");
+        let at_rest = super::row_rest::pointer_can_hover() && !self.row_pointed_at(&rest_name);
+        let has_buttons = (entry["buttons"].as_array()).is_some_and(|all| !all.is_empty());
+        let states = entry["stateShown"] != false && (at_rest || !has_buttons);
         let title = text(entry, "title").to_string();
         let tag = text(entry, "tag");
         let age = text(entry, "age");
@@ -212,7 +218,7 @@ impl NativeChatView {
                     }),
             )
             // A page that is simply in progress says nothing here: the list's header says it.
-            .when(entry["stateShown"] != false, |top| {
+            .when(states, |top| {
                 top.child(
                     div()
                         .flex_shrink_0()
@@ -228,7 +234,11 @@ impl NativeChatView {
         // full "asked 33m ago" and why a page stopped are in its tooltip (core `ageTooltip`).
         let agent = text(entry, "agent");
         let agent_icon = crate::app::helpers::workspace_tab_agent_icon_path(&agent);
-        let top = top.when(!age.is_empty() || agent_icon.is_some(), |top| {
+        let ages = match at_rest {
+            true => !states,
+            false => !has_buttons,
+        };
+        let top = top.when(ages && (!age.is_empty() || agent_icon.is_some()), |top| {
             let tooltip = text(entry, "ageTooltip").to_string();
             top.child(
                 div()
@@ -261,8 +271,43 @@ impl NativeChatView {
         let open = entry["open"].clone();
         let thread = entry["thread"].clone();
         let fills = p.neutral_button_fills();
+        let top = top.when(!at_rest && !buttons.is_empty(), |top| {
+            top.child(
+                div()
+                    // No taller than the title's line, so the row keeps its height.
+                    .h(px(super::chat_text_look::PROSE_LINE_HEIGHT * s))
+                    .items_center()
+                    .flex_shrink_0()
+                    .flex()
+                    .gap(px(6.0 * s))
+                    .children(buttons.into_iter().enumerate().map(|(at, button)| {
+                        use super::appearance::ChatFilledButton as _;
+                        let command = button["command"].clone();
+                        div()
+                            .id(("being-built-button", index * 4 + at))
+                            .aria_label(text(&button, "label").to_string())
+                            .role(gpui::Role::Button)
+                            .h(px(24.0 * s))
+                            .px(px(9.0 * s))
+                            .flex()
+                            .items_center()
+                            .rounded(px(6.0 * s))
+                            .border_1()
+                            .text_size(px(12.5 * s))
+                            .text_color(p.foreground)
+                            .chat_filled(fills, true)
+                            .chat_cursor_pointer()
+                            .child(text(&button, "label").to_string())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.invoke(command.clone(), cx);
+                            }))
+                    })),
+            )
+        });
         div()
             .id(("being-built-row", index))
+            .on_hover(Self::point_at_row(rest_name, cx))
             .aria_label(format!(
                 "{}, {}",
                 text(entry, "title"),
@@ -320,38 +365,6 @@ impl NativeChatView {
                         let id = text(&open, "id").to_string();
                         this.open_being_built_panel(open.clone(), &id, cx);
                     }))
-            })
-            .when(!buttons.is_empty(), |column| {
-                column.child(
-                    div()
-                        .pl(indent)
-                        .pt(px(4.0 * s))
-                        .flex()
-                        .gap(px(6.0 * s))
-                        .children(buttons.into_iter().enumerate().map(|(at, button)| {
-                            use super::appearance::ChatFilledButton as _;
-                            let command = button["command"].clone();
-                            div()
-                                .id(("being-built-button", index * 4 + at))
-                                .aria_label(text(&button, "label").to_string())
-                                .role(gpui::Role::Button)
-                                .h(px(24.0 * s))
-                                .px(px(9.0 * s))
-                                .flex()
-                                .items_center()
-                                .rounded(px(6.0 * s))
-                                .border_1()
-                                .text_size(px(12.5 * s))
-                                .text_color(p.foreground)
-                                .chat_filled(fills, true)
-                                .chat_cursor_pointer()
-                                .child(text(&button, "label").to_string())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.invoke(command.clone(), cx);
-                                }))
-                        })),
-                )
             })
             .into_any_element()
     }
