@@ -17,6 +17,7 @@ pub(crate) mod node;
 pub(crate) mod paths;
 pub(crate) mod platform;
 pub(crate) mod powershell;
+pub(crate) mod probe_cache;
 #[cfg(all(test, unix))]
 mod probe_tests;
 pub(crate) mod run;

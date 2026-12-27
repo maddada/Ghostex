@@ -21,5 +21,5 @@ mod tool_list;
 pub(crate) use legacy::remove as remove_old_executor;
 pub(crate) use relay::stop as stop_relay;
 pub(crate) use signin::{cancel_sign_in, sign_in, sign_out, use_this_computer};
-pub(crate) use status::{install, set_changed_listener, status};
+pub(crate) use status::{install, set_changed_listener, status, stop_retries};
 pub(crate) use tool_list::known_apps as known_executor_apps;
