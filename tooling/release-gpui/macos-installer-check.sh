@@ -6,8 +6,8 @@ set -euo pipefail
 # Usage: macos-installer-check.sh <published ghostex-<version>-arm64.dmg> <installer.dmg> <report folder>
 #
 # For a throwaway Mac only (the trial workflow's runner): it installs, closes and replaces /Applications/Ghostex.app.
-# What it can't see is on the real-Mac list in ai/mac-installer.md: Apple's "downloaded from the internet" question,
-# Mac permissions, an account without administrator rights, and Ghostex updating itself.
+# What it can't see is on the real-Mac list in ai/mac-installer.md: permissions a person already gave Ghostex, and a
+# restart of the computer.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
@@ -23,11 +23,12 @@ source "$SCRIPT_DIR/common.sh"
 PUBLISHED="$1"
 INSTALLER_DMG="$2"
 REPORT="$3"
+DOWNLOADED_AT=/Volumes/Ghostex
 APP=/Applications/Ghostex.app
-MAIN="$APP/Contents/MacOS/Ghostex"
 WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/installer-check-XXXXXX")"
-mkdir -p "$REPORT" "$WORK/published" "$WORK/installer"
+mkdir -p "$REPORT" "$WORK/published" "$WORK/installer" "$WORK/project"
 FAILED=0
+KEPT_PID=""
 
 pass() { printf 'PASS  %s\n' "$1" | tee -a "$REPORT/report.txt"; }
 fail() {
@@ -44,19 +45,21 @@ try() {
 cleanup() {
 	hdiutil detach -quiet -force "$WORK/published" 2>/dev/null || true
 	hdiutil detach -quiet -force "$WORK/installer" 2>/dev/null || true
+	hdiutil detach -quiet -force "$DOWNLOADED_AT" 2>/dev/null || true
+	[[ -z "$KEPT_PID" ]] || kill "$KEPT_PID" 2>/dev/null || true
 	rm -rf "$WORK"
 }
 trap cleanup EXIT
 
 main_pid() { pgrep -xo Ghostex || true; }
 
-# Waits until the Ghostex in Applications runs under a pid other than $1, taking a picture each second.
+# Waits until the Ghostex at $APP runs under a pid other than $1, taking a picture each second.
 wait_for_ghostex() {
 	local before="$1" name="$2" started=$SECONDS pid
 	while ((SECONDS - started < 120)); do
 		screencapture -x "$REPORT/$name-$(printf '%03d' "$((SECONDS - started))").png" 2>/dev/null || true
 		pid="$(main_pid)"
-		if [[ -n "$pid" && "$pid" != "$before" && "$(ps -o comm= -p "$pid")" == "$MAIN" ]]; then
+		if [[ -n "$pid" && "$pid" != "$before" && "$(ps -o comm= -p "$pid")" == "$APP/Contents/MacOS/Ghostex" ]]; then
 			pass "$name: Ghostex was open $((SECONDS - started)) s after the double-click"
 			return 0
 		fi
@@ -67,19 +70,20 @@ wait_for_ghostex() {
 }
 
 look_at_installed_app() {
-	local name="$1" difference
+	local name="$1" difference marks
 	try "$name: signature is whole" codesign --verify --deep --strict "$APP"
 	try "$name: Apple's approval is attached to the app" xcrun stapler validate "$APP"
 	try "$name: macOS would let it open" spctl --assess --type execute -vv "$APP"
 	# Stapling adds one file, Contents/CodeResources; everything else is the published app.
-	difference="$(diff -r "$WORK/published/Ghostex.app" "$APP" | grep -v '^Only in /Applications/Ghostex.app/Contents: CodeResources$' || true)"
+	difference="$(diff -r "$WORK/published/Ghostex.app" "$APP" | grep -vxF "Only in $APP/Contents: CodeResources" || true)"
 	if [[ -z "$difference" ]]; then
 		pass "$name: same files as the published app"
 	else
 		fail "$name: files differ from the published app"
 		printf '%s\n' "$difference" | head -50 >>"$REPORT/details.txt"
 	fi
-	if xattr -r "$APP" | grep -q com.apple.quarantine; then
+	marks="$(xattr -r "$APP")"
+	if [[ "$marks" == *com.apple.quarantine* ]]; then
 		fail "$name: files are marked as downloaded"
 	else
 		pass "$name: no file is marked as downloaded"
@@ -106,11 +110,124 @@ look_at_processes() {
 	done
 	if [[ ! -s "$REPORT/responsible.txt" ]]; then
 		note "$name: this macOS did not say which app the server belongs to"
-	elif grep -i responsible "$REPORT/responsible.txt" | grep -q 'Install Ghostex'; then
+	elif [[ "$(grep -i responsible "$REPORT/responsible.txt")" == *'Install Ghostex'* ]]; then
 		fail "$name: the server or Ghostex belongs to the installer"
 	else
 		pass "$name: neither the server nor Ghostex belongs to the installer"
 	fi
+}
+
+# Opens the installer the way a person does after downloading it: the disk image carries a browser's mark, so macOS asks
+# before it opens the app in it. Apple's servers can't be reached meanwhile, so only the attached approvals count.
+open_as_downloaded() {
+	local copy="$WORK/downloaded.dmg" hosts="$WORK/hosts" started
+	cp "$INSTALLER_DMG" "$copy"
+	xattr -w com.apple.quarantine "0083;$(printf '%08x' "$(date +%s)");Safari;$(uuidgen)" "$copy"
+	cp /etc/hosts "$hosts"
+	printf '127.0.0.1 %s\n' api.apple-cloudkit.com ocsp.apple.com ocsp2.apple.com crl.apple.com |
+		sudo tee -a /etc/hosts >/dev/null
+	sudo dscacheutil -flushcache
+	sudo killall -HUP mDNSResponder || true
+	if curl -s --max-time 5 -o /dev/null https://api.apple-cloudkit.com; then
+		note "downloaded: Apple's servers could still be reached"
+	else
+		pass "downloaded: Apple's servers can't be reached during this install"
+	fi
+
+	open "$copy"
+	started=$SECONDS
+	while [[ ! -d "$DOWNLOADED_AT/$NAME.app" ]] && ((SECONDS - started < 60)); do sleep 1; done
+	sleep 3
+	screencapture -x "$REPORT/disk-image.png" 2>/dev/null || true
+	if [[ ! -d "$DOWNLOADED_AT/$NAME.app" ]]; then
+		fail "downloaded: the disk image did not open"
+		return 1
+	fi
+	open "$DOWNLOADED_AT/$NAME.app" >>"$REPORT/details.txt" 2>&1 &
+	started=$SECONDS
+	while ((SECONDS - started < 40)); do
+		if pgrep -xq "$NAME"; then
+			note "downloaded: macOS opened the installer without asking"
+			return 0
+		fi
+		if osascript -e 'tell application "System Events" to tell process "CoreServicesUIAgent" to get {name of buttons, value of static texts} of window 1' >>"$REPORT/details.txt" 2>&1; then
+			sleep 1
+			screencapture -x "$REPORT/downloaded-question.png" 2>/dev/null || true
+			osascript -e 'tell application "System Events" to tell process "CoreServicesUIAgent" to click button "Open" of window 1' >>"$REPORT/details.txt" 2>&1 || true
+			sleep 1
+			if pgrep -xq "$NAME"; then
+				pass "downloaded: macOS asks once, and Open starts the installer"
+				return 0
+			fi
+		fi
+		sleep 1
+	done
+	screencapture -x "$REPORT/downloaded-question.png" 2>/dev/null || true
+	note "downloaded: not tested, the question could not be answered on this Mac"
+	return 1
+}
+
+reach_apple_again() {
+	sudo cp "$WORK/hosts" /etc/hosts
+	sudo dscacheutil -flushcache
+	sudo killall -HUP mDNSResponder || true
+}
+
+# A program left running in a Ghostex terminal has to live through the change of app, as it does through an update.
+leave_a_session_running() {
+	local cli="$APP/Contents/Resources/CLI/ghostex" started=$SECONDS
+	{
+		"$cli" create-session kept --no-project --start --cwd "$WORK/project" &&
+			sleep 3 &&
+			"$cli" send-text kept 'echo $$ >kept.pid; exec sleep 9000' &&
+			"$cli" send-enter kept
+	} >>"$REPORT/details.txt" 2>&1 || true
+	while [[ ! -s "$WORK/project/kept.pid" ]] && ((SECONDS - started < 30)); do sleep 1; done
+	KEPT_PID="$(cat "$WORK/project/kept.pid" 2>/dev/null || true)"
+	[[ -n "$KEPT_PID" ]] || fail "session: no program could be left running in a Ghostex terminal"
+}
+
+look_at_the_kept_session() {
+	local name="$1" cli="$APP/Contents/Resources/CLI/ghostex" started=$SECONDS sessions
+	[[ -n "$KEPT_PID" ]] || return 0
+	if [[ "$(ps -o comm= -p "$KEPT_PID")" == *sleep ]]; then
+		pass "$name: the program in an open terminal kept running"
+	else
+		fail "$name: the program in an open terminal ended"
+	fi
+	while ((SECONDS - started < 30)); do
+		sessions="$("$cli" sessions 2>&1 || true)"
+		printf '%s\n' "$sessions" >>"$REPORT/details.txt"
+		if [[ "$(grep -A1 -w kept <<<"$sessions")" == *running* ]]; then
+			pass "$name: its session is still in Ghostex"
+			return 0
+		fi
+		sleep 2
+	done
+	fail "$name: its session is gone from Ghostex"
+}
+
+# What an account without administrator rights meets: it can't change Applications, where Ghostex already is.
+look_at_locked_applications() {
+	local name=for-me-only shared="$APP" inode
+	inode="$(stat -f %i "$shared")"
+	sudo chown root:wheel /Applications && sudo chmod 755 /Applications || true
+	if [[ -w /Applications ]]; then
+		note "$name: not tested, Applications could not be locked on this Mac"
+		return 0
+	fi
+	open "$INSTALLER"
+	sleep 5
+	screencapture -x "$REPORT/locked-question.png" 2>/dev/null || true
+	osascript -e 'tell application "System Events" to keystroke return' >>"$REPORT/details.txt" 2>&1 || true
+	APP="$HOME/Applications/Ghostex.app"
+	if wait_for_ghostex "" "$name"; then
+		look_at_installed_app "$name"
+		[[ "$(stat -f %i "$shared")" == "$inode" ]] && pass "$name: the Ghostex in Applications was not touched" ||
+			fail "$name: the Ghostex in Applications changed"
+	fi
+	APP="$shared"
+	sudo chown root:admin /Applications && sudo chmod 775 /Applications || true
 }
 
 # Homebrew closes an app by its bundle id before it uninstalls or upgrades it, with the two requests below, for up to
@@ -173,22 +290,32 @@ look_at_homebrew_quit() {
 	fi
 }
 
-sw_vers >>"$REPORT/details.txt"
+NAME="Install Ghostex"
+INSTALLER="$WORK/installer/$NAME.app"
+sw_vers | tee -a "$REPORT/details.txt"
+spctl --status >>"$REPORT/details.txt" 2>&1 || true
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$WORK/published" "$PUBLISHED"
-try "disk image: signed and approved" xcrun stapler validate "$INSTALLER_DMG"
+rm -rf "$APP"
+
+# First, while this Mac has never seen the installer: an approval macOS looked up earlier would be remembered.
+OPENED=0
+open_as_downloaded && OPENED=1
+if [[ "$OPENED" == 0 ]]; then
+	reach_apple_again
+	killall CoreServicesUIAgent 2>/dev/null || true
+fi
 
 hdiutil attach -quiet -noautoopen -readonly -mountpoint "$WORK/installer" "$INSTALLER_DMG"
-INSTALLER="$WORK/installer/Install Ghostex.app"
-try "installer: signature is whole" codesign --verify --deep --strict "$INSTALLER"
-try "installer: macOS would let it open" spctl --assess --type execute -vv "$INSTALLER"
-
-rm -rf "$APP"
-open "$INSTALLER"
-if wait_for_ghostex "" first-install; then
+[[ "$OPENED" == 1 ]] || open "$INSTALLER"
+INSTALLED=0
+wait_for_ghostex "" first-install && INSTALLED=1
+[[ "$OPENED" == 0 ]] || reach_apple_again
+if [[ "$INSTALLED" == 1 ]]; then
 	look_at_installed_app first-install
 	look_at_processes first-install
 
 	# Again with Ghostex open: the installer asks first, and Return presses its first button.
+	leave_a_session_running
 	before="$(main_pid)"
 	inode="$(stat -f %i "$APP")"
 	sleep 5
@@ -201,14 +328,19 @@ if wait_for_ghostex "" first-install; then
 				fail "over-an-open-ghostex: the old app is still there"
 			look_at_installed_app over-an-open-ghostex
 			look_at_processes over-an-open-ghostex
+			look_at_the_kept_session over-an-open-ghostex
 		fi
 	else
 		note "over-an-open-ghostex: not tested, this Mac does not allow pressing keys"
 	fi
 fi
+try "disk image: signed and approved" xcrun stapler validate "$INSTALLER_DMG"
+try "installer: signature is whole" codesign --verify --deep --strict "$INSTALLER"
+try "installer: macOS would let it open" spctl --assess --type execute -vv "$INSTALLER"
 
-# Last, because it closes Ghostex.
+# Near the end, because it closes Ghostex.
 look_at_homebrew_quit
+look_at_locked_applications
 
 cat "$REPORT/report.txt"
 exit "$FAILED"

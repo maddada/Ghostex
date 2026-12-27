@@ -28,6 +28,8 @@ jobs:
   trial:
     runs-on: macos-15
     timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
       REQUESTED_VERSION: ${{ inputs.version }}
     steps:
@@ -36,10 +38,12 @@ jobs:
           submodules: false
           persist-credentials: false
       - name: Read the version
+        id: version
         run: |
           VERSION="${REQUESTED_VERSION:-${GITHUB_REF_NAME#mac-installer-trial/}}"
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version: $VERSION"; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       # The two steps below are release-gpui-macos.yml's own.
       - name: Import Developer ID certificate
         env:
@@ -91,15 +95,38 @@ jobs:
           path: build/release-gpui/${{ env.VERSION }}/macos-installer/ghostex-${{ env.VERSION }}-arm64-installer.dmg
           if-no-files-found: error
           retention-days: 14
+
+  # On Macs that never saw the installer, one for each macOS Ghostex runs on.
+  look:
+    needs: trial
+    strategy:
+      fail-fast: false
+      matrix:
+        # xcode-27 is GitHub's name for its macOS 27.
+        runner: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.trial.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ghostex-${{ env.VERSION }}-mac-installer-trial
+          path: ${{ runner.temp }}/trial
       - name: Install it here and look at the result
         run: |
-          OUT="build/release-gpui/$VERSION/macos-installer"
-          tooling/release-gpui/macos-installer-check.sh "$OUT/ghostex-$VERSION-arm64.dmg" "$OUT/ghostex-$VERSION-arm64-installer.dmg" "$RUNNER_TEMP/installer-report"
+          PUBLISHED="$RUNNER_TEMP/ghostex-$VERSION-arm64.dmg"
+          curl -fsSL --retry 4 -o "$PUBLISHED" "https://github.com/maddada/Ghostex/releases/download/v$VERSION/ghostex-$VERSION-arm64.dmg"
+          tooling/release-gpui/macos-installer-check.sh "$PUBLISHED" "$RUNNER_TEMP/trial/ghostex-$VERSION-arm64-installer.dmg" "$RUNNER_TEMP/installer-report"
       - name: Keep the report and pictures
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ghostex-${{ env.VERSION }}-mac-installer-report
+          name: ghostex-${{ env.VERSION }}-mac-installer-report-${{ matrix.runner }}
           path: ${{ runner.temp }}/installer-report
           if-no-files-found: ignore
           retention-days: 14
