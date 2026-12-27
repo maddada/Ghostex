@@ -29,7 +29,12 @@ pub(crate) struct FrameDeflater {
 impl FrameDeflater {
     pub(crate) fn new() -> Self {
         Self {
-            encoder: DeflateEncoder::new(Vec::new(), Compression::new(6)),
+            // CDXC:StateSync 2026-12-28 WHY:
+            // Level 6 (`Compression::default()`) burned significant CPU compressing high-rate WS
+            // JSON frames across 60+ active chats. Level 1 (`Compression::fast()`) keeps the exact
+            // same RFC 1951 / RFC 7692 raw deflate + sync-flush wire format (100% compatible with
+            // v11.2.1+ phones and desktop) while sharply cutting per-frame compression CPU.
+            encoder: DeflateEncoder::new(Vec::new(), Compression::fast()),
         }
     }
 
@@ -97,4 +102,96 @@ pub(crate) async fn gzip_answer(wanted: bool, response: Response<Body>) -> Respo
         .headers
         .append(header::VARY, HeaderValue::from_static("accept-encoding"));
     Response::from_parts(parts, Body::from(gzipped))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::write::DeflateDecoder;
+
+    const SYNC_FLUSH_TRAILER: [u8; 4] = [0x00, 0x00, 0xff, 0xff];
+
+    fn sample_ws_frames() -> Vec<String> {
+        let mut frames = Vec::with_capacity(64);
+        frames.push(
+            serde_json::json!({
+                "type": "stateSnapshot",
+                "sessions": (0..64).map(|idx| serde_json::json!({
+                    "projectId": format!("P{:04}", idx / 8),
+                    "sessionId": format!("G{:04x}", idx),
+                    "title": format!("Session {idx} investigation"),
+                    "activity": if idx % 3 == 0 { "working" } else { "idle" },
+                    "lifecycleState": "running",
+                    "agent": "claude",
+                    "updatedAt": 1_798_416_000_000_i64 + idx as i64 * 1000,
+                })).collect::<Vec<_>>(),
+            })
+            .to_string(),
+        );
+        for idx in 0..63 {
+            frames.push(
+                serde_json::json!({
+                    "type": "sessionChatDelta",
+                    "projectId": format!("P{:04}", idx / 8),
+                    "sessionId": format!("G{:04x}", idx),
+                    "revision": idx + 1,
+                    "activity": if idx % 5 == 0 { "waiting" } else { "working" },
+                    "delta": format!(
+                        "Streaming assistant reply chunk #{idx}: inspecting server/src/server/link_compression.rs and verifying permessage-deflate sync-flush framing across 60+ active chats."
+                    ),
+                })
+                .to_string(),
+            );
+        }
+        frames
+    }
+
+    fn inflate_frames(encoded_frames: &[Vec<u8>]) -> Vec<String> {
+        let mut decoder = DeflateDecoder::new(Vec::new());
+        let mut decoded = Vec::with_capacity(encoded_frames.len());
+        for frame in encoded_frames {
+            assert!(
+                frame.ends_with(&SYNC_FLUSH_TRAILER),
+                "deflated frame must end with RFC 7692 sync flush trailer 00 00 ff ff"
+            );
+            decoder.write_all(frame).expect("inflate write");
+            decoder.flush().expect("inflate flush");
+            let bytes = std::mem::take(decoder.get_mut());
+            decoded.push(String::from_utf8(bytes).expect("valid utf-8"));
+        }
+        decoded
+    }
+
+    #[test]
+    fn frame_deflater_round_trips_multi_frame_stream_with_sync_flush_trailers() {
+        let input = sample_ws_frames();
+        let mut deflater = FrameDeflater::new();
+        let encoded: Vec<Vec<u8>> = input
+            .iter()
+            .map(|frame| deflater.frame(frame).expect("deflate frame"))
+            .collect();
+        let decoded = inflate_frames(&encoded);
+        assert_eq!(decoded, input);
+    }
+
+    #[test]
+    fn frame_deflater_fast_stream_matches_default_level_decoded_output() {
+        let input = sample_ws_frames();
+        let mut fast = FrameDeflater::new();
+        let mut default_encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+        let fast_encoded: Vec<Vec<u8>> = input
+            .iter()
+            .map(|frame| fast.frame(frame).expect("fast deflate"))
+            .collect();
+        let default_encoded: Vec<Vec<u8>> = input
+            .iter()
+            .map(|frame| {
+                default_encoder.write_all(frame.as_bytes()).unwrap();
+                default_encoder.flush().unwrap();
+                std::mem::take(default_encoder.get_mut())
+            })
+            .collect();
+        assert_eq!(inflate_frames(&fast_encoded), input);
+        assert_eq!(inflate_frames(&default_encoded), input);
+    }
 }
