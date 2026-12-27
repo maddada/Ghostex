@@ -180,7 +180,7 @@ impl GhostexGpuiApp {
     fn open_chat_of(
         &self,
         session: &ghostex_gx_core::SessionKey,
-    ) -> Option<gpui::Entity<crate::app::native_chat::NativeChatView>> {
+    ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
         self.native_chats.get(session).map(|(_, view)| view.clone())
     }
 
@@ -188,7 +188,7 @@ impl GhostexGpuiApp {
     fn open_chat_of(
         &self,
         session: &ghostex_gx_core::SessionKey,
-    ) -> Option<gpui::Entity<crate::app::native_chat::NativeChatView>> {
+    ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
         self.native_chat_view_for_shell_session(self.session_popup_shell_session(session)?)
     }
 }
