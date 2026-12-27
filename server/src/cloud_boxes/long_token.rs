@@ -21,6 +21,9 @@ use crate::server::AppState;
 pub(super) struct LongToken {
     #[serde(default)]
     pub(super) made_at: String,
+    /// As [`Token::made_on`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) made_on: Option<String>,
     /// Gone once the user ended the token, while a computer still has to drop it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) sealed_token: Option<String>,
@@ -402,7 +405,12 @@ pub(crate) struct TokenView {
     pub(crate) waiting: bool,
     pub(crate) auth_url: Option<String>,
     pub(crate) failed: Option<String>,
+    /// There is a token, ended or not.
+    pub(crate) has_token: bool,
+    /// The day it was made; `None` for a pasted token whose day the user didn't know.
     pub(crate) made_at: Option<String>,
+    /// Set for a pasted token: when it was added.
+    pub(crate) added_at: Option<String>,
     pub(crate) ends_at: Option<DateTime<Utc>>,
     pub(crate) boxes: bool,
     pub(crate) night_cover: bool,
@@ -420,11 +428,24 @@ pub(crate) fn views(paths: &GxserverPaths) -> BTreeMap<String, TokenView> {
         if token.is_none() && computers.is_empty() {
             continue;
         }
+        let has_token = token.is_some();
+        let ends_at = token.as_ref().and_then(Token::ends_at);
+        let (made_at, added_at) = match token {
+            Some(Token {
+                made_at,
+                made_on: Some(day),
+                ..
+            }) => (Some(day).filter(|day| !day.is_empty()), Some(made_at)),
+            Some(token) => (Some(token.made_at), None),
+            None => (None, None),
+        };
         views.insert(
             account_id.clone(),
             TokenView {
-                ends_at: token.as_ref().and_then(Token::ends_at),
-                made_at: token.map(|token| token.made_at),
+                has_token,
+                ends_at,
+                made_at,
+                added_at,
                 boxes: store.logins.contains_key(account_id),
                 night_cover: long.is_some_and(|long| long.night_cover),
                 computers,

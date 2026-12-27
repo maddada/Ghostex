@@ -38,6 +38,7 @@ mod remembered_form;
 mod rules;
 pub(crate) mod sign_in_code_box;
 mod sign_in_watch;
+pub(crate) mod token_paste;
 mod usage_flow;
 mod views;
 pub(crate) mod widgets;
@@ -207,10 +208,11 @@ pub(crate) enum Pane {
 }
 
 impl super::HoldsUnsavedInput for AccountsTab {
-    /// A Remove confirmation or an Uninstall confirmation is open (account edits save as they are
+    /// A Remove confirmation, an Uninstall confirmation or a pasted token is open (account edits save as they are
     /// made, and adding an account asks nothing to type).
-    fn holds_unsaved_input(&self, _cx: &gpui::App) -> bool {
+    fn holds_unsaved_input(&self, cx: &gpui::App) -> bool {
         self.editors.values().any(|draft| draft.remove)
+            || self.long_tokens.holds_unsaved_input(cx)
             || self.helpers.confirm_uninstall.is_some()
             || self.hub_drafts.values().any(|draft| draft.remove)
             || self.hub_drafts.get("new").is_some_and(|draft| {

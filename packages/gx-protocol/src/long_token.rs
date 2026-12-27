@@ -96,10 +96,13 @@ pub struct LongToken {
     pub auth_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// RFC3339.
+    /// RFC3339. Missing for a pasted token whose day the user didn't know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made_at: Option<String>,
-    /// RFC3339: a year after it was made.
+    /// RFC3339: when the user pasted it (`longTokenPaste`); missing for a token Ghostex made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<String>,
+    /// RFC3339: a year after it was made. Missing while that day isn't known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends_at: Option<String>,
     /// `endsAt` is within a week.
