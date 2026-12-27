@@ -57,11 +57,13 @@ impl GhostexGpuiApp {
     }
 
     /// `left` is where the strip rests from the sidebar's edge. Like an island, the Inbox steps around
-    /// the window's lights (`notch`) with nothing beside the rail under them.
+    /// the window's lights (`notch`) with nothing beside the rail under them, and its top row ends
+    /// before the window's own buttons (`caption`).
     pub(super) fn render_islands_inbox(
         &mut self,
         left: f32,
         notch: Option<WorkAreaCardNotch>,
+        caption: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -70,6 +72,7 @@ impl GhostexGpuiApp {
         let in_flow = Some(InFlow {
             height: HEADER_H - 2.0 * WORK_AREA_FRAME_BORDER,
             past_lights: notch.map_or(0.0, |notch| notch.width),
+            caption,
         });
         if full.is_none() {
             self.islands_inbox()?.clone().update(cx, |page, cx| {
@@ -88,6 +91,7 @@ impl GhostexGpuiApp {
                 .flex()
                 .flex_col()
                 .when_some(notch, |page, notch| page.pt(px(notch.height)))
+                .when(caption > 0.0, |page| page.pt(px(HEADER_H)))
                 .child(div().flex().flex_1().min_h_0().w_full().child(page))
                 .into_any_element(),
             None => self.render_inbox_page(window, cx),
