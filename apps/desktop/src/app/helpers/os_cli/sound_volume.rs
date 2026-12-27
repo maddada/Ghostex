@@ -36,6 +36,10 @@ impl SoundVolume {
         self.percent <= 0.0
     }
 
+    pub(crate) fn percent(self) -> u8 {
+        self.percent.round() as u8
+    }
+
     /// rodio's gain: 1.0 is the file's own loudness.
     #[cfg(any(target_os = "linux", target_os = "windows", test))]
     pub(crate) fn rodio_gain(self) -> f32 {

@@ -211,7 +211,6 @@ pub(super) struct OpenCodeState {
     pub(super) last_auth_error: Option<String>,
     pub(super) last_error: Option<(Option<String>, String)>,
     pub(super) fatal_error: Option<String>,
-    pub(super) external_form_url: Option<String>,
     pub(super) approval_level: AcpApprovalLevel,
     /// Keep default with no Mode-menu pick yet: OpenCode's own `permission` config decides what
     /// asks, so Ghostex adds no rules of its own (CDXC:NativeApprovals 2026-11-25 in
@@ -286,7 +285,6 @@ impl OpenCodeState {
             last_auth_error: None,
             last_error: None,
             fatal_error: None,
-            external_form_url: None,
             approval_level,
             cli_default: false,
             read_only,
@@ -523,7 +521,6 @@ impl OpenCodeState {
             "authError": self.last_auth_error,
             "fatalError": self.fatal_error,
             "lastError": last_error,
-            "externalFormUrl": self.external_form_url,
         })
     }
 }

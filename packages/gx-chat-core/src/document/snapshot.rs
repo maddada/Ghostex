@@ -206,7 +206,7 @@ pub struct Document {
     pub sends_taken: Vec<String>,
     pub composer_overflow: ComposerOverflow,
     pub composer_actions: ComposerActions,
-    /// What the chat box row leaves out (Settings > Experience, `composer/row.rs`).
+    /// What the chat box row leaves out (Settings > Chat Box, `composer/row.rs`).
     #[serde(default)]
     pub composer_row: crate::composer::row::ComposerRow,
     pub composer_chrome: ComposerChrome,

@@ -20,6 +20,7 @@ pub use config::{
     allowed_folders_now, apply_patch, read_config, update_config, AutopilotConfig, FlaggedRemovals,
     GhCommands, HardLimits, Membership, Scope, SupervisorPick, Tier, ANSWER_WAITS, CHECKUP_MINUTES,
 };
+pub(crate) use log::used_before;
 pub use log::{append as append_log, read_recent as read_log, summary, LogEntry, Outcome};
 pub use notes::{ensure_notes, next_wake_number, notes_dir, write_wake};
 pub use supervisor::{

@@ -643,6 +643,15 @@ pub(crate) fn gpui_native_hotkey_text(
 /// terminal or page like any unbound key.
 pub(crate) fn gpui_hotkey_feature_enabled(action_id: &str) -> bool {
     let snapshot = shared_settings::shared_sidebar_settings_snapshot();
+    if ghostex_settings_catalog::agents_in_terminal::row_hidden(action_id, || {
+        snapshot
+            .object()
+            .get(ghostex_settings_catalog::agents_in_terminal::KEY)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    }) {
+        return false;
+    }
     ghostex_settings_catalog::built_in_extensions::hotkey_shown_with(action_id, |key| {
         snapshot
             .object()

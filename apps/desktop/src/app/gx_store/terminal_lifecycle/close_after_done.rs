@@ -42,7 +42,7 @@ impl GhostexGpuiApp {
         let Some(session) = SessionKey::parse_sidebar_session_id(sidebar_session_id) else {
             self.dispatch_gpui_app_modal_toast(
                 "info",
-                "Close After Done is only available for terminal sessions.",
+                "Close After Done works only on chats and terminals.",
                 "",
                 cx,
             );
@@ -56,7 +56,7 @@ impl GhostexGpuiApp {
                     None => {
                         self.dispatch_gpui_app_modal_toast(
                             "info",
-                            "Close After Done is only available for terminal sessions.",
+                            "Close After Done works only on chats and terminals.",
                             "",
                             cx,
                         );
@@ -73,7 +73,7 @@ impl GhostexGpuiApp {
                 Ok(true) => this.dispatch_gpui_app_modal_toast(
                     "info",
                     "Close After Done enabled",
-                    "The terminal closes 3 minutes after it finishes.",
+                    "It closes 3 minutes after it finishes.",
                     cx,
                 ),
                 Ok(false) => {

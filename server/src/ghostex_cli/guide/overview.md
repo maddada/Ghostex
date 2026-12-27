@@ -32,15 +32,15 @@ Run `ghostex guide <chapter>` for the installed chapters:
 - **Work area header**: Frameless top bar with Back/Forward, project/session breadcrumb, **Start** (while the Actions extension is on), **Session Details** (context ring), **⋯** (**Work**, which opens the chat's work items, **Open** (while Open In is on), **Commit**, the other unpinned controls and **Customize**), and command terminal / view panel toggles. Right-click a control to unpin it into **⋯**; point at its row there and press the pin to put it back. **Customize** has a switch for each too, and one that turns **Work** off. Pins are per computer.
 - **Work area & Views**: Session grid on the left (each pane shows a chat or terminal) and a project-scoped **View panel** on the right (`Cmd+Option+B`) holding **Changes**, **Files**, **Browser**, **Issues**, **Terminal**, **GitHub/Linear/Jira/Storybook**, plus opt-in **VS Code**, **Beads**, and **Automate** views (**Settings > Extensions**). Drag the divider, expand over sessions (`Cmd+Ctrl+E`), or pop views/sessions out into their own windows.
 - **Search / Quick Access** (`Cmd+K` / `Ctrl+K`): Finds chats and message text, projects, files, Inbox items, commands, settings, and saved prompts (`Cmd+P` Chats, `Cmd+Shift+P` Commands, `Cmd+O` Files).
-- **Settings** (`Cmd+,`): Standalone window with an icon rail and unified search across all pages:
-  - Top standalone pages: **Updates** (with pending count), **Experience** (Chill / Regular / Advanced + Language).
+- **Settings** (`Cmd+,`): Standalone window with an icon rail and unified search across all pages. The rail lists a page about something optional (an extension, Dictation, Autopilot, Secrets, Sync and the like) only once it is turned on or set up; until then search finds it, and **Settings > Extensions > More settings** opens it:
+  - Top standalone pages: **Updates** (with pending count), **General** (Language, and how often you use agents in the terminal).
   - **Interface**: Themes, Text & Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions, **Broadcast Mode** (hides secrets/emails/IPs while streaming or recording).
   - **Working**: Chat, Chat Box, Chat Transcript, Boosts, Terminal, Files & Links, Browser, Browser Profiles, Projects.
   - **Input**: Hotkeys, Dictation (Hex 3 / Hey Ghostex), Voice Agent.
   - **Agents**: Agents, **Background model** (fast model for auto-naming, commit messages, Catch Me Up, GBot memory), **Media Gen** (image/edit/video providers & spending caps), Coordinators, Agent Permissions, Autopilot, Secrets (1Password), Integrations, Browser Use, Computer Use, Grok Bot.
   - Standalone: **Accounts** (Claude/Codex multi-account, usage limits, Privacy, CLIProxyAPI hubs).
   - **Devices**: Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote screen, Advanced.
-  - **Connections**: Sync, Shared Chats (Collab), Share Links.
+  - **Connect**: Sync, Shared Chats (Collab), Share Links.
   - **System**: macOS Permissions (Mac only), Notifications, Power & Sleep (start at login, Keep Awake, Memory guard).
   - **Extensions**: Extensions catalog (**Built-in**, **Views**, **Panels & menus**, **Staff picks**, **Beta**, **Community**) plus each enabled feature's own page: **Workspaces**, **Cloud Boxes**, **Connectors**, **Actions**, **Open In**, **Beads**, **Storage** (disk treemap & auto-cleanups), **Grok Bot Embed**, **Freefall** (voice & screen agent), **Default Apps**, and **Debugging**.
   - Bottom standalone page: **About** (usage analytics, Reset all settings).

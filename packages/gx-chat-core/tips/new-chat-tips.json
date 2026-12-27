@@ -40,12 +40,6 @@
       "body": "Type * or click Boost above the chat box to ask for a Live page, a chart, a diagram, or a browser run in one click."
     },
     {
-      "id": "quiet-view",
-      "icon": "eye-off",
-      "title": "Read chats in Quiet View",
-      "body": "More actions (⋯) > View > Quiet View folds the work between two replies into one line you can open."
-    },
-    {
       "id": "coordinator-needs-you-list",
       "icon": "chat-card-checklist",
       "title": "Everything waiting on you",
@@ -58,32 +52,6 @@
       "body": "Press the microphone beside Send and talk. Your words land in the chat box for you to check."
     },
     {
-      "id": "talk-to-the-voice-agent",
-      "icon": "headset",
-      "title": "Talk to your agents",
-      "body": "Press the headset at the top of the window and ask out loud what your sessions are doing.",
-      "requires": "voiceAgent",
-      "flow": false
-    },
-    {
-      "id": "group-projects-into-spaces",
-      "icon": "layout-dashboard",
-      "title": "Group projects into Spaces",
-      "body": "Turn on Spaces in Settings > Sidebar, then swipe sideways on the sidebar to switch."
-    },
-    {
-      "id": "unified-sidebar",
-      "icon": "layout-sidebar",
-      "title": "Every session in one list",
-      "body": "The sidebar's menu > Sort & Filter > Switch to Unified View lists every session from every project."
-    },
-    {
-      "id": "command-palette-all-actions",
-      "icon": "bolt",
-      "title": "Find any command fast",
-      "body": "Open the sidebar's menu > Commands to search every Ghostex action and setting by name."
-    },
-    {
       "id": "quick-access-sessions-and-files",
       "icon": "search",
       "title": "Jump to sessions and files",
@@ -94,31 +62,10 @@
       }
     },
     {
-      "id": "find-in-chat",
-      "icon": "search",
-      "title": "Search inside a chat",
-      "body": "Press {key:findInFocusedView} in a chat to find any word. Enter goes to older matches and Shift+Enter comes back."
-    },
-    {
-      "id": "stash-and-reuse-prompts",
-      "icon": "stack-push",
-      "title": "Stash a prompt for later",
-      "body": "More actions (⋯) > More > Stash Prompt saves your draft, or opens Saved Prompts when the chat box is empty."
-    },
-    {
       "id": "account-usage-meters",
       "icon": "chart-bar",
       "title": "Watch your plan limits",
       "body": "The meters at the bottom of the sidebar show each account's usage. Click one for its limits and reset times."
-    },
-    {
-      "id": "switch-account-mid-session",
-      "icon": "switch-horizontal",
-      "title": "Switch accounts mid-session",
-      "body": "Hit a limit? In a Claude or Codex chat, More actions (⋯) > Switch Account moves to another account.",
-      "flow": {
-        "title": "Switch accounts mid-chat"
-      }
     },
     {
       "id": "autopilot-while-away",
@@ -136,120 +83,16 @@
       "body": "Open the sidebar's menu > Connect a Computer to add another computer. Its projects and sessions join your sidebar."
     },
     {
-      "id": "run-in-a-cloud-box",
-      "icon": "cloud",
-      "title": "Run sessions in the cloud",
-      "body": "Connect a provider in Settings > Cloud Boxes, then pick Cloud Box in a new chat's bar.",
-      "requires": "cloudBoxes",
-      "flow": false
-    },
-    {
-      "id": "extensions-on-tab",
-      "icon": "puzzle",
-      "title": "See what you turned on",
-      "body": "Settings > Extensions > On lists everything you switched on. The other tabs have more to add."
-    },
-    {
-      "id": "jump-to-latest-unread",
-      "icon": "bell",
-      "title": "Jump to what's waiting",
-      "body": "Press {key:jumpToLatestUnreadNotification} to jump to your latest unread notification's session, or click the bell at the top.",
-      "requires": "notifications",
-      "flow": {
-        "body": "Press {key:jumpToLatestUnreadNotification} to jump to the chat of your latest unread notification."
-      }
-    },
-    {
-      "id": "focus-sidebar-hotkey",
-      "icon": "layout-sidebar-left-expand",
-      "title": "Drive the sidebar by keyboard",
-      "body": "{key:focusSidebar} moves the keyboard to the sidebar: arrows move, Enter opens a session, Escape gives the keyboard back.",
-      "flow": {
-        "body": "{key:focusSidebar} moves the keyboard to the sidebar: arrows move, Enter opens a chat, Escape gives the keyboard back."
-      }
-    },
-    {
-      "id": "model-and-effort-picker",
-      "icon": "brain",
-      "title": "Change model and effort",
-      "body": "Click the model in the chat bar to open the model picker. Click sets the default; right-click uses it here only."
-    },
-    {
-      "id": "focus-mode",
-      "icon": "focus-2",
-      "title": "Focus on one pane",
-      "body": "When the screen is split, {key:toggleAgentsFocusMode} shows only the pane you are in. Press it again to bring the rest back.",
-      "flow": {
-        "title": "Fill the window with one chat",
-        "body": "{key:toggleAgentsFocusMode} fills the window with the chat you are in. Press it again to bring the rest back."
-      }
-    },
-    {
-      "id": "see-every-hotkey",
-      "icon": "keyboard",
-      "title": "See every shortcut",
-      "body": "Open Settings > Hotkeys to see every shortcut in one place and change any key."
-    },
-    {
-      "id": "copy-last-reply",
-      "icon": "copy",
-      "title": "Copy the last reply",
-      "body": "{key:copyLastChatReply} copies the agent's last reply in this chat, and {key:copyLastChatCodeBlock} the last code block it wrote."
-    },
-    {
-      "id": "cli-ghostex-guide",
-      "icon": "terminal-2",
-      "title": "Ghostex's manual in a terminal",
-      "body": "Run ghostex guide features in any terminal to read the Ghostex manual. Your agents can read it too."
-    },
-    {
-      "id": "cli-ghostex-settings",
-      "icon": "terminal-2",
-      "title": "Change settings from a terminal",
-      "body": "Run ghostex settings list to see every setting, and ghostex settings set <key> <value> to change one."
-    },
-    {
-      "id": "cli-gx-f",
-      "icon": "terminal-2",
-      "title": "Find prompts from a terminal",
-      "body": "Type gx f in any terminal to search every prompt you sent an agent. Pick one and Enter resumes that session.",
-      "flow": {
-        "body": "Type gx f in any terminal to search every prompt you sent an agent. Pick one and Enter resumes that chat."
-      }
-    },
-    {
       "id": "ghostex-pages-and-forms",
       "icon": "file-type-html",
       "title": "Ask for pages and forms",
       "body": "Ask an agent for a Live page (a mockup or a report) or a gx form (questions with choices)."
     },
     {
-      "id": "ghostex-visuals",
-      "icon": "chart-bar",
-      "title": "Charts right in the chat",
-      "body": "Ask an agent to show its numbers as gx visuals and it draws charts, tables and stat tiles in the chat."
-    },
-    {
-      "id": "files-and-links",
-      "icon": "link",
-      "title": "Every file the chat touched",
-      "body": "Open More actions (⋯) > Files and links to see every picture, file and link this session used.",
-      "flow": {
-        "body": "Open More actions (⋯) > Files and links to see every picture, file and link this chat used."
-      }
-    },
-    {
       "id": "new-worktree-with-base-branch",
       "icon": "git-branch",
       "title": "Work on a fresh branch",
       "body": "In a new chat's bar, pick New worktree and its base branch. Your first message creates it."
-    },
-    {
-      "id": "share-a-chat",
-      "icon": "users",
-      "title": "Share a chat by link",
-      "body": "Press Share at the top of a chat, then Create link. Anyone with the link and code can follow along.",
-      "flow": false
     },
     {
       "id": "find-session-by-prompt-text",
@@ -259,139 +102,11 @@
       "body": "Type words from a chat in Search > Chats to find it, even when its title doesn't say them."
     },
     {
-      "id": "star-prompts-you-want-again",
-      "icon": "star",
-      "title": "Star prompts you want again",
-      "body": "In Search by Prompt, star the prompts you reuse so they stay at the top every time you search."
-    },
-    {
-      "id": "keep-awake",
-      "icon": "coffee",
-      "title": "Keep your computer awake",
-      "body": "The sidebar's menu > Keep Awake stops your computer from sleeping for hours, or until you turn it off.",
-      "platforms": [
-        "macos"
-      ]
-    },
-    {
-      "id": "schedule-recurring-agent-work",
-      "icon": "clock",
-      "title": "Schedule recurring agent work",
-      "body": "Open the Automate view to run an agent on a schedule.",
-      "requires": "automate"
-    },
-    {
-      "id": "add-todos-to-kanban-page",
-      "icon": "layout-board-split",
-      "title": "Keep todos in Beads",
-      "body": "Add your todos as beads in the Beads view, then ask an agent to work on the ready ones with high priority.",
-      "requires": "kanban"
-    },
-    {
-      "id": "changes-view",
-      "icon": "file-diff",
-      "title": "Review changes in one scroll",
-      "body": "The Changes view shows your branch's changes as one diff. Comment on a line for your agent.",
-      "requires": "changes"
-    },
-    {
-      "id": "catch-me-up",
-      "icon": "history",
-      "title": "Catch up on a session",
-      "body": "Turn on Catch Me Up in Settings > Extensions, then click it in an empty chat box for a summary.",
-      "flow": {
-        "title": "Catch up on a chat"
-      }
-    },
-    {
-      "id": "read-replies-aloud",
-      "icon": "volume",
-      "title": "Hear replies read aloud",
-      "body": "Point at an agent's reply and press the speaker. Auto-read in More actions (⋯) reads each new one.",
-      "requires": "readAloud",
-      "platforms": [
-        "macos"
-      ]
-    },
-    {
-      "id": "marked-handovers",
-      "icon": "list-details",
-      "title": "Replies you can scan",
-      "body": "Turn on Settings > Chat > Marked handovers in every session for replies in parts: Done, Needs you."
-    },
-    {
-      "id": "agents-hub",
-      "icon": "users-group",
-      "title": "Manage your agents' skills",
-      "body": "The sidebar's menu > Agents Hub lets you edit your agents' skills, instruction files, hooks and MCP."
-    },
-    {
       "id": "ask-ghostex",
       "icon": "help-circle",
       "title": "Ask Ghostex AI anything",
       "body": "The sidebar's menu > Ask Ghostex AI starts an agent that explains Ghostex or changes a setting.",
       "requires": "help"
-    },
-    {
-      "id": "sleep-idle-sessions-from-resources",
-      "icon": "moon",
-      "title": "Sleep idle sessions",
-      "body": "The sidebar's menu > Tools > Resources shows each session's CPU and memory, and puts idle ones to sleep.",
-      "requires": "resources",
-      "flow": {
-        "title": "Sleep idle chats",
-        "body": "The sidebar's menu > Tools > Resources shows each chat's CPU and memory, and puts idle ones to sleep."
-      }
-    },
-    {
-      "id": "fork-a-session",
-      "icon": "git-fork",
-      "title": "Fork a session",
-      "body": "Right-click a session > More > Fork to copy it into a new session and try another direction.",
-      "flow": {
-        "title": "Fork a chat",
-        "body": "Right-click a chat > More > Fork to copy it into a new chat and try another direction."
-      }
-    },
-    {
-      "id": "delayed-send",
-      "icon": "clock-check",
-      "title": "Send a message later",
-      "body": "Type a message, then right-click the session > More > Delayed Send to send it later.",
-      "requires": "delayedSend",
-      "flow": {
-        "body": "Type a message, then right-click the chat > More > Delayed Send to send it later."
-      }
-    },
-    {
-      "id": "session-notes",
-      "icon": "note",
-      "title": "Leave notes on sessions",
-      "body": "Right-click a session > More > Note to write down what's next. The note stays when you resume.",
-      "requires": "sessionNotes",
-      "flow": {
-        "title": "Leave notes on chats",
-        "body": "Right-click a chat > More > Note to write down what's next. The note stays when you resume."
-      }
-    },
-    {
-      "id": "use-ghostex-computer-use-skill",
-      "icon": "device-desktop",
-      "title": "Let agents use your apps",
-      "body": "Install Fast Computer Use in Settings > Computer Use, then add the Computer use Boost (type *). It uses many tokens."
-    },
-    {
-      "id": "use-ghostex-embedded-browser-use-skill",
-      "icon": "browser",
-      "title": "Agents that drive the Browser",
-      "body": "Agents can click and read Browser tabs: ask one to use the Ghostex browser, and it reads ghostex browser --help.",
-      "requires": "browser"
-    },
-    {
-      "id": "floating-capture",
-      "icon": "camera",
-      "title": "Prompt from any app",
-      "body": "Turn on Floating Capture in Settings > Extensions > Beta for a small button over every app that sends a prompt."
     }
   ]
 }

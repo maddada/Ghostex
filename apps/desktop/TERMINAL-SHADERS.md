@@ -11,19 +11,13 @@ terminal's final GPU texture.
 
 1. List `custom-shader` files in the normal Ghostty config. They run in the
    configured order. `?`-prefixed optional paths are skipped when missing.
-2. Turn on **Enable Experimental Features**, then **Settings → General →
-   Terminal → Custom shaders (experimental)** (`terminalShadersEnabled`,
-   default `false`).
+2. Turn on **Settings > Terminal > Customize the terminal > Terminal shaders**
+   (`terminalShadersEnabled`, default `false`).
 3. Turning it off restores the ordinary renderer in the same sessions. No agent
    restart is needed.
 
-Enable Experimental Features controls whether this setting is visible,
-including in search. Hiding the setting preserves its saved choice; turn
-Custom shaders off before hiding experimental controls if you want ordinary
-rendering.
-
-While Custom shaders is on, **Terminal background** and **Terminal background
-color** are disabled with an explanation. Their saved values are preserved.
+While Terminal shaders is on, **Terminal background** and **Terminal background
+color** are hidden. Their saved values are preserved.
 The chain uses the background in your Ghostty config instead. Background images,
 fonts, cursor controls and terminal interactions remain available. Glass affects
 the content behind transparent shader output; shaders that write opaque alpha

@@ -63,7 +63,7 @@ pub struct CatalogEntry {
     /// Folded into its page's Advanced section, which always shows.
     #[serde(default)]
     pub advanced: Option<bool>,
-    /// In its page's Power User Flags section, shown on Experience > Advanced
+    /// In its page's Power User Flags section
     /// (packages/settings-catalog power_user_flags.rs).
     #[serde(default)]
     pub power_user_flag: Option<bool>,
