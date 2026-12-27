@@ -23,6 +23,8 @@ pub(crate) const REMOTE_SCREEN_AGENT_ACCESS_SETTING: &str = "remoteScreenAgentAc
 /// Clipboard on phones: a paired phone may copy from and paste to this computer (off by default;
 /// computers always may).
 pub(crate) const REMOTE_SCREEN_CLIPBOARD_SETTING: &str = "remoteScreenClipboard";
+/// For computers; [`REMOTE_SCREEN_CLIPBOARD_SETTING`] is for phones.
+pub(crate) const REMOTE_SCREEN_SHARE_CLIPBOARD_SETTING: &str = "remoteScreenShareClipboard";
 /// Allow a viewer to send microphone audio into this computer's virtual microphone (off by default).
 pub(crate) const REMOTE_SCREEN_MIC_SETTING: &str = "remoteScreenMic";
 /// Lock this computer automatically when the last remote screen session ends (off by default).
@@ -76,6 +78,11 @@ pub(crate) fn remote_screen_clipboard_setting(paths: &GxserverPaths) -> Option<b
         .as_ref()
         .and_then(|settings| settings.get(REMOTE_SCREEN_CLIPBOARD_SETTING))
         .and_then(Value::as_bool)
+}
+
+/// Whether this computer shares its clipboard with a computer that views it (`remoteScreenShareClipboard`).
+pub(crate) fn remote_screen_shares_clipboard(paths: &GxserverPaths) -> bool {
+    read_bool_setting(paths, REMOTE_SCREEN_SHARE_CLIPBOARD_SETTING, true)
 }
 
 pub(crate) fn remote_screen_clipboard_enabled(paths: &GxserverPaths) -> bool {

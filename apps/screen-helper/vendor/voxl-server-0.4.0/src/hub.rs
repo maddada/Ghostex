@@ -9,6 +9,10 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 /// Sustained weak-link duration before raising a viewer's `weak_link` flag.
+/// Ghostex: the largest text (with its formatting) and picture the shared clipboard takes.
+pub const MAX_COPIED_TEXT: usize = 5 << 20;
+pub const MAX_COPIED_PICTURE: usize = 15 << 20;
+
 pub const WEAK_LINK_ONSET_HOLD: Duration = Duration::from_millis(1500);
 /// Sustained clear-link duration before clearing a viewer's `weak_link` flag.
 pub const WEAK_LINK_CLEAR_HOLD: Duration = Duration::from_secs(3);
@@ -1348,7 +1352,9 @@ pub struct Hub {
     /// Wakes the capture thread (acks, joins, keyframe requests).
     pub waker: Wake,
     pub input: Mutex<Option<std::sync::mpsc::Sender<crate::input::InputEvent>>>,
-    pub last_clipboard: Mutex<Option<String>>,
+    /// Ghostex: what the viewers were told of last, so that a program that copies the same thing
+    /// twice is heard once. Nothing once a viewer copied, whose copy is newer.
+    last_clipboard: Mutex<Option<u64>>,
     /// Desktop size a client asked for (dynamic resolution), applied by the video thread.
     pub resize_req: Mutex<Option<(u32, u32)>>,
     /// Set when a viewer lowers or clears its capture pixel cap (`px,<maxPixels>`), triggering
@@ -1498,6 +1504,69 @@ impl Hub {
             .collect()
     }
 
+    /// Ghostex: text copied on this desktop, with its formatting when it has one. Both together
+    /// stay within what the clipboard shares as text; formatting that is larger stays here.
+    pub fn send_copied_text(&self, text: &str, html: Option<&str>) {
+        if text.is_empty() {
+            return;
+        }
+        if text.len() > MAX_COPIED_TEXT {
+            return self.send_copy_too_large();
+        }
+        // Formatting that would make it too large stays here, and the text goes.
+        let html =
+            html.filter(|html| !html.is_empty() && html.len() + text.len() <= MAX_COPIED_TEXT);
+        if !self.is_new_copy(&(text, html)) {
+            return;
+        }
+        let mut message = serde_json::json!({ "t": "clip", "d": text });
+        if let Some(html) = html {
+            message["html"] = html.into();
+        }
+        let message = message.to_string();
+        self.broadcast(|| Out::Text(message.clone()));
+    }
+
+    /// Ghostex: a PNG that was copied on this desktop.
+    pub fn send_copied_picture(&self, png: &[u8]) {
+        if png.is_empty() {
+            return;
+        }
+        if png.len() > MAX_COPIED_PICTURE {
+            return self.send_copy_too_large();
+        }
+        if !self.is_new_copy(&png) {
+            return;
+        }
+        let mut message = Vec::with_capacity(1 + png.len());
+        message.push(0x04);
+        message.extend_from_slice(png);
+        let message = Bytes::from(message);
+        self.broadcast(|| Out::Bin(message.clone()));
+    }
+
+    /// Ghostex: what was copied on this desktop stays there, and the viewers say so.
+    pub fn send_copy_too_large(&self) {
+        *self.last_clipboard.lock() = None;
+        self.broadcast(|| Out::Text(r#"{"t":"clipTooLarge"}"#.into()));
+    }
+
+    /// Ghostex: this desktop's clipboard has a viewer's copy now.
+    pub fn viewer_copied(&self) {
+        *self.last_clipboard.lock() = None;
+    }
+
+    fn is_new_copy(&self, copy: &impl std::hash::Hash) -> bool {
+        use std::hash::Hasher;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        copy.hash(&mut hasher);
+        let copy = Some(hasher.finish());
+        let mut last = self.last_clipboard.lock();
+        let new = *last != copy;
+        *last = copy;
+        new
+    }
+
     /// Sends one client the `hello` message. Built under the client lock, as `allow_audio` sends
     /// its message, so a hello never brings back an older answer about sound.
     pub fn send_hello(&self, c: &Client) {
@@ -1509,6 +1578,8 @@ impl Hub {
     fn hello(&self) -> String {
         let mut m = self.hello_extra.lock().clone();
         m.insert("t".into(), "hello".into());
+        // Ghostex: takes `cf` (formatted text) and sends the `html` of a `clip`.
+        m.insert("clipHtml".into(), true.into());
         if !crate::audio_out::allowed() {
             m.insert("audio".into(), false.into());
         }
