@@ -724,17 +724,6 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
-        key: "terminalShadersEnabled",
-        tab: EXTENSIONS,
-        group: None,
-        section: "official",
-        section_title: "Beta",
-        title: "Terminal shaders",
-        subtitle: "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
-        options: &[],
-        user_only: false,
-    },
-    Supplemental {
         key: "gxAirEnabled",
         tab: EXTENSIONS,
         group: None,

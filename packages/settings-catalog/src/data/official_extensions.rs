@@ -528,7 +528,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsPages", J::Arr(&[J::Str("grokWeb")])),
     ]),
     // CDXC:GrokBot 2026-11-19 DECISION:
-    // User (Q4206 = A, the checklist), with: "don't put this under integrations put this as a new page in settings below integrations make it an enabled by default extension but allow people to disable this extension with a button at the top of the settings page". A whole-feature entry, on by default (`grokBotHidden`, default false; agents may switch it like any setting, Q2140). It owns no `settingsPages`: its Settings page (Settings > Grok Bot, right below Integrations) stays in the rail while it is off and shows only the switch, so the page is where it is turned back on. Off, gxserver refuses connect, test and notes, stops sending, and agents' launch notes and coordinators' guides leave out the Grok Bot line (server/src/grokbot/feature.rs); the saved connection is kept. Titled "Grok Bot Integration" (2026-11-19 rename) beside "Grok Bot Embed", the grok.com view above.
+    // User (Q4206 = A, the checklist), with: "don't put this under integrations put this as a new page in settings below integrations make it an enabled by default extension but allow people to disable this extension with a button at the top of the settings page". A whole-feature entry, on by default (`grokBotHidden`, default false; agents may switch it like any setting, Q2140). It owns no `settingsPages`: its Settings page (Settings > Grok Bot, right below Integrations) stays in the rail while it is off and shows only the switch, so the page is where it is turned back on. Since 2026-12-27 the rail lists it only once Grok Bot is connected or the page has a changed setting (CDXC:Settings in the desktop's settings_modal/page_listing.rs); until then search and Settings > Extensions > More settings open it. Off, gxserver refuses connect, test and notes, stops sending, and agents' launch notes and coordinators' guides leave out the Grok Bot line (server/src/grokbot/feature.rs); the saved connection is kept. Titled "Grok Bot Integration" (2026-11-19 rename) beside "Grok Bot Embed", the grok.com view above.
     // SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/grok_bot.rs (the page), server/src/grokbot/ (the connection).
     J::Obj(&[
         ("description", J::Str("Control your agents from a \"Ghostex\" bot in xAI's Grok Bot app on your phone, and get their notes there. Settings > Grok Bot walks you through the setup.")),
@@ -588,7 +588,8 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // and move toggling each of those individually here instead". Enable Experimental Features
     // (`showBetaFeatures`) is gone; everything it turned on is its own switch in the Experimental
     // tab, off by default. All Automations (projectless automations, a coming-soon overlay while
-    // off) and Terminal shaders (macOS) are new entries; Read aloud, Connectors and OS
+    // off) and Terminal shaders (macOS; a row of Settings > Terminal since 2026-12-27,
+    // general/terminal.rs) were new entries; Read aloud, Connectors and OS
     // Integration lost their gate. Someone who had the old switch on keeps what it showed:
     // `migrate_experimental_features_switch` in lib.rs.
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake (Q829) left Experimental so every Mac user
@@ -628,6 +629,9 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("description", J::Str("Automations that belong to no project, in Automate's All Automations board. While this is off the board shows that it is coming soon.")),
         ("category", J::Str("experimental")),
         ("id", J::Str("allAutomations")),
+        // CDXC:Automations 2026-12-27 DECISION:
+        // User, on the page "A calmer first window", picked "Hide All Automations until it is ready". The coordinator's brief reads that as everywhere: sidebar, rail, menus, command search, Settings and Help. This line is the one switch: take it out and the page and its beta card are back, for everyone who had it pinned or turned on too. The menus and the rail ask gx-core `rail_item_ready`, which reads it. Each project's own Automate view is not part of it.
+        ("unreleased", J::Bool(true)),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("allAutomationsEnabled")),
         ("settingsKeyEnables", J::Bool(true)),
@@ -645,21 +649,10 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("appWide", J::Bool(true)),
         ("title", J::Str("Low memory and disk warnings")),
     ]),
+    // CDXC:Islands 2026-12-23 DECISION: User: "i want you to go ahead and build the gpui islands into a button on the sidebar of ghostex but keep the current ui we have as another button in the sidebar so they live side by side for a bit while i work on the new beta infinite ui that you showed me". So this switch only adds two buttons at the top of the rail, today's window and Islands, and today's window stays as it is. macOS only for now. Since 2026-12-27 new installs start in Flow, Classic starts behind the rail's three dots (flow.rs), and it is no longer called a beta.
     J::Obj(&[
-        ("description", J::Str("Apply the shaders from Ghostex's terminal config in order. Metal only; tested on Apple Silicon, not yet on Intel Macs. Turn off to restore ordinary rendering in the same sessions.")),
-        ("category", J::Str("experimental")),
-        ("id", J::Str("terminalShaders")),
-        ("placement", J::Str("feature")),
-        ("settingsKey", J::Str("terminalShadersEnabled")),
-        ("settingsKeyEnables", J::Bool(true)),
-        ("appWide", J::Bool(true)),
-        ("title", J::Str("Terminal shaders")),
-        ("platforms", J::Arr(&[J::Str("macos")])),
-    ]),
-    // CDXC:Islands 2026-12-23 DECISION: User: "i want you to go ahead and build the gpui islands into a button on the sidebar of ghostex but keep the current ui we have as another button in the sidebar so they live side by side for a bit while i work on the new beta infinite ui that you showed me". So this switch only adds two buttons at the top of the rail, today's window and Islands, and today's window stays as it is. macOS only for now.
-    J::Obj(&[
-        ("description", J::Str("A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version.")),
-        ("category", J::Str("experimental")),
+        ("description", J::Str("Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Flow is at the top of the sidebar's rail. Classic, the window with one chat and its tabs, is in the rail's three dots.")),
+        ("category", J::Str("features")),
         ("id", J::Str("islands")),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("islandsEnabled")),
@@ -669,7 +662,6 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsKeyEnables", J::Bool(true)),
         ("appWide", J::Bool(true)),
         ("title", J::Str("Ghostex Flow")),
-        ("badge", J::Str("Beta")),
         ("platforms", J::Arr(&[J::Str("macos")])),
     ]),
     // CDXC:GxAir 2026-12-26 DECISION: User, on the Gx Air prototype: "please build this and merge it directly into main but put it as disabled beta extension". Off, nothing in the window changes; on, it only adds Switch to Gx Air to the sidebar's menu.

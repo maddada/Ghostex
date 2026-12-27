@@ -9,8 +9,8 @@ use ghostex_settings_catalog::built_in_extensions;
 use serde_json::{Map, Value};
 
 use crate::sidebar_rail::{
-    rail_extension_pin_id, rail_item, rail_link_pin_id, RAIL_FOOT_ITEM, RAIL_ITEMS,
-    RAIL_MENU_PANELS,
+    rail_extension_pin_id, rail_item, rail_item_ready, rail_link_pin_id, RAIL_CLASSIC_ITEM,
+    RAIL_FLOW_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RAIL_MENU_PANELS,
 };
 
 /// The settings key holding what was turned off from ⋯: each one's key, with whether turning it on
@@ -51,11 +51,12 @@ pub fn rail_switch(key: &str) -> Option<&'static str> {
         "grok" => Some(built_in_extensions::GROK_WEB),
         "voiceCall" => Some(built_in_extensions::VOICE_AGENT),
         "freefall" => Some(built_in_extensions::FREEFALL),
+        RAIL_FLOW_ITEM => Some(built_in_extensions::ISLANDS),
         _ => None,
     }
 }
 
-/// Whether `key`'s row has an x.
+/// Whether `key`'s row has an x. Classic has none: it is the way back out of Flow.
 pub fn rail_can_turn_off(key: &str) -> bool {
     if rail_link_pin_id(key).is_some() || rail_extension_pin_id(key).is_some() {
         return true;
@@ -63,7 +64,7 @@ pub fn rail_can_turn_off(key: &str) -> bool {
     if rail_panel_id(key).is_some() {
         return true;
     }
-    key != RAIL_FOOT_ITEM && rail_item(key).is_some()
+    key != RAIL_FOOT_ITEM && key != RAIL_CLASSIC_ITEM && rail_item(key).is_some()
 }
 
 /// What the x on `key`'s row says the second click does. `running`: a call or Freefall is on.
@@ -80,6 +81,7 @@ pub fn rail_turn_off_hint(key: &str, running: bool) -> &'static str {
         "gbots" => "Click twice to turn it off. Your bots stop until you turn it on again.",
         "hermes" => "Click twice to turn it off. Your Hermes bots keep running.",
         "allAutomations" => "Click twice to turn it off. Your automations keep running.",
+        RAIL_FLOW_ITEM => "Click twice to turn it off. Your chats stay, in Classic.",
         "autopilot" => "Click twice to hide it here. Autopilot keeps running.",
         _ if rail_switch(key).is_some() => "Click twice to turn it off. Nothing is deleted.",
         _ => "Click twice to hide it here. Nothing is deleted.",
@@ -108,12 +110,14 @@ pub fn rail_is_off(settings: &Map<String, Value>, key: &str) -> bool {
         && rail_switch(key).is_none_or(|id| !switch_on(settings, id))
 }
 
-/// The keys of the menu's items and panels that have an x, in its order.
+/// The keys of the menu's items and panels that have an x and exist in this version, in its order.
 pub fn rail_entry_keys() -> impl Iterator<Item = String> {
     let items = RAIL_ITEMS.iter().map(|item| item.key.to_string());
     let panels = RAIL_MENU_PANELS.iter();
     let panels = panels.map(|(_, _, panel)| rail_panel_key(panel));
-    items.chain(panels).filter(|key| rail_can_turn_off(key))
+    items
+        .chain(panels)
+        .filter(|key| rail_can_turn_off(key) && rail_item_ready(key))
 }
 
 /// Everything `rail_is_off` names, in the menu's order, installed extensions last.

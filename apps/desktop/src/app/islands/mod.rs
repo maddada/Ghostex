@@ -1,6 +1,6 @@
-//! Islands (beta, macOS): the work area as one long strip for each project, of live chats, terminals and
-//! web pages beside each other, in place of today's window. Two buttons at the top of the rail switch between them
-//! (app/sidebar_rail/window_modes.rs); they show once Islands is turned on in Settings.
+//! Islands (macOS): the work area as one long strip for each project, of live chats, terminals and
+//! web pages beside each other, in place of today's window. Two icons of the rail, Classic and Flow,
+//! switch between them (`RAIL_FLOW_ITEM` in gx-core sidebar_rail.rs) while Islands is on in Settings. Who starts in it: packages/settings-catalog/src/flow.rs.
 //!
 //! `packages/islands-core` knows where islands and lanes are and how they move. Here: `switch` (which
 //! of the two this window shows), `saved` (the lanes in the window's saved layout), `open` (what
@@ -12,7 +12,7 @@
 //! `popouts` (the chats and terminals in windows of their own), `project` (whose files and changes its views show), `view_pages` with `code_runtimes` (the web pages of its views, and VS Code's servers), `finishing` (chats that left the strip while a message was on its way), `doorstep` (typing into a chat that is not drawn yet), `inbox` (the Inbox in the strip's place), `keys`, and `control` (tests).
 //!
 //! CDXC:Islands 2026-12-23 DECISION:
-//! The user calls today's window "Ghostex Classic" and this one "Ghostex Flow", so that is what people read: Classic and Flow (beta) on the rail's buttons, Ghostex Flow in Settings, the guide and `TERMS.md`. In code it stays Islands (`islandsEnabled` is saved in people's settings); an island is one panel of it.
+//! The user calls today's window "Ghostex Classic" and this one "Ghostex Flow", so that is what people read: Classic and Flow on the rail's buttons (Flow (beta) until 2026-12-27), Ghostex Flow in Settings, the guide and `TERMS.md`. In code it stays Islands (`islandsEnabled` is saved in people's settings); an island is one panel of it.
 //!
 //! CDXC:Islands 2026-12-23 DECISION:
 //! User: "i want you to go ahead and build the gpui islands into a button on the sidebar of ghostex but keep the current ui we have as another button in the sidebar so they live side by side for a bit while i work on the new beta infinite ui that you showed me". So Islands changes nothing in today's window, which keeps its panes, tabs and views while Islands is on screen and comes back as it was left. Since 2026-12-25 nothing in Islands sends the user there: they were worried (2026-12-25) "how we'll lose some features of ghostex due to it like the files thing, vs code, terminal and some others too", so every view opens in the strip, or in its place (full_page.rs).

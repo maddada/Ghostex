@@ -17,8 +17,6 @@ mod model;
 mod off;
 mod render;
 mod tooltip;
-#[cfg(not(ghostex_web))]
-mod window_modes;
 
 pub(crate) use model::*;
 pub(crate) use off::rail_item_off;

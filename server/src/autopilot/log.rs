@@ -70,6 +70,12 @@ fn at_ms(entry: &LogEntry) -> i64 {
         .unwrap_or_default()
 }
 
+/// Whether Autopilot is on, was turned on before, or did anything here.
+pub(crate) fn used_before(paths: &GxserverPaths) -> bool {
+    let config = super::read_config(paths);
+    config.enabled || config.enabled_at.is_some() || paths.app_state_dir.join(LOG_FILE).is_file()
+}
+
 /// Adds a line, and trims lines older than 30 days once the file grows.
 pub fn append(paths: &GxserverPaths, entry: &LogEntry) {
     let _guard = lock().lock().unwrap_or_else(PoisonError::into_inner);

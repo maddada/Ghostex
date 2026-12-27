@@ -611,9 +611,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "sidebarRailPins",
         J::Arr(&[
+            J::Str("flow"),
             J::Str("search"),
-            J::Str("mainHub"),
-            J::Str("agentsHub"),
             J::Str("allAutomations"),
             J::Str("hermes"),
             J::Str("autopilot"),
@@ -629,12 +628,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Sidebar 2026-12-22 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_DEFAULT_KEPT`, the same list): the rail's icons that stay in view while the others are tucked away.
     (
         "sidebarRailKept",
-        J::Arr(&[
-            J::Str("search"),
-            J::Str("mainHub"),
-            J::Str("agentsHub"),
-            J::Str("settings"),
-        ]),
+        J::Arr(&[J::Str("flow"), J::Str("search"), J::Str("settings")]),
     ),
     // CDXC:Sidebar 2026-12-27 SEE-ALSO: gx-core sidebar_rail_off.rs: what the x in the rail's ⋯ menu turned off, by key. Per computer, like the pins.
     ("sidebarRailOff", J::Obj(&[])),
@@ -710,15 +704,16 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-11-02 DECISION: User: "in settings i think we have setting for verbose, make that about defaulting to detailed view but make sure it's in advanced". Off, new chats open Normal (supersedes 2026-09-27's Simple mode by default, which this inherits as the off state); a saved `sessionChatVerboseMode` true or `sessionChatSimpleMode` false reads as on (`migrate_chat_view_default`).
     ("sessionChatDetailedView", J::Bool(false)),
     ("sessionChatFileEditPreviews", J::Bool(false)),
-    // CDXC:Experience 2026-11-15 SEE-ALSO: the chat box switches and Chill's Quiet View that Settings > Experience sets (packages/settings-catalog/src/experience.rs, where the user's decisions are). On by default except the calm Quiet View, so nothing moves on update (Q3287).
+    // CDXC:Experience 2026-12-27 SEE-ALSO: agents_in_terminal.rs. Empty reads as Daily until the setup, the update step or the user answers.
+    ("agentsInTerminal", J::Str("")),
     // CDXC:SessionChat 2026-12-23 DECISION: User, on whether the two-row chat box with the mode in the model list should be a setting: "No, change it for everyone". `chatComposerModePicker` (Mode in the chat box) is retired; a saved value is ignored.
     ("chatComposerTerminalButton", J::Bool(true)),
     ("chatComposerContextRing", J::Bool(true)),
     ("chatComposerMaximize", J::Bool(true)),
     ("chatQuietViewCalm", J::Bool(false)),
     ("chatVariedWorkingWords", J::Bool(false)),
-    // CDXC:Settings 2026-11-27: the Experience level last picked for the whole app; Advanced shows
-    // the Power User Flags (power_user_flags.rs). Empty until a level is picked.
+    // CDXC:Experience 2026-12-27 WHY: Chill, Regular and Advanced are gone and nothing here reads
+    // this; it stays saved so a person who goes back to an older version finds their level.
     ("experienceLevel", J::Str("")),
     // CDXC:SessionChat 2026-10-16 DECISION: User, on a tester's request to draw the agent's thinking grey and its output white as terminals do: "Sure please do it as a toggle (disabled by default) so we can check how it looks." Off keeps the unified look; on, thinking takes the theme's muted text colour and replies its full foreground, in the desktop, web and phone chats.
     ("sessionChatMutedThinking", J::Bool(true)),
@@ -739,6 +734,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("backgroundCompactionEnabled", J::Bool(true)),
     // CDXC:Onboarding 2026-11-11 SEE-ALSO: the tips card under a new chat's headline (packages/gx-chat-core/src/extras/new_chat_tips.rs, where the user's decision is); on by default, off from the card's Hide tips.
     ("newChatTips", J::Bool(true)),
+    // CDXC:Onboarding 2026-12-27 SEE-ALSO: whether the new chat tip is open or folded to one line, remembered from its last click; no Settings row (apps/desktop/src/app/native_chat/new_chat_tips.rs, where the user's decision is).
+    ("newChatTipsOpen", J::Bool(false)),
     ("sessionDetailsClaudeTaskTools", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-14 SEE-ALSO: Claude Code's own idle compaction and prompt cache length, set per launch (server/src/agents/claude_idle_compaction.rs, where the user's decision is). Claude's defaults: on, 200K, its automatic cache length.
     ("claudeIdleCompaction", J::Bool(true)),
@@ -1017,8 +1014,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("terminalCursorStyleBlink", J::Bool(true)),
     // macOS Metal terminal effect; ordinary rendering remains the default.
     ("terminalShadersEnabled", J::Bool(false)),
-    // Ghostex Flow and its two rail buttons (macOS).
-    ("islandsEnabled", J::Bool(false)),
+    // Ghostex Flow (macOS). A new install there saves it on: flow.rs, which says why this stays off.
+    (crate::flow::SWITCH_KEY, J::Bool(false)),
+    (crate::flow::OPENS_WINDOWS_KEY, J::Bool(false)),
+    (crate::flow::WAY_BACK_SHOWN_KEY, J::Bool(false)),
     // Flow's Back and Forward buttons (pages/flow.rs).
     (crate::pages::FLOW_BACK_FORWARD, J::Bool(false)),
     ("gxAirEnabled", J::Bool(false)),

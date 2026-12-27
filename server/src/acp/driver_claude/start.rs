@@ -395,6 +395,7 @@ pub(super) fn spawn_and_init_claude(
                                     raw_input: input,
                                     reason,
                                     is_question,
+                                    elicitation: None,
                                 };
                                 let was_empty = {
                                     let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
@@ -433,6 +434,7 @@ pub(super) fn spawn_and_init_claude(
                                     raw_input: input,
                                     reason: None,
                                     is_question: true,
+                                    elicitation: None,
                                 };
                                 st_out
                                     .lock()
@@ -441,18 +443,7 @@ pub(super) fn spawn_and_init_claude(
                                     .push_back(pending);
                                 act_out.sync();
                             } else if subtype == "elicitation" {
-                                // An MCP server asked for input Native chat cannot show yet.
-                                // Cancel it (the server goes on without the answer) instead of
-                                // failing the request, which Claude Code reports as an error in
-                                // the tool call.
-                                let _ = t_out.write_json(&json!({
-                                    "type": "control_response",
-                                    "response": {
-                                        "subtype": "success",
-                                        "request_id": req_id,
-                                        "response": { "action": "cancel" },
-                                    }
-                                }));
+                                elicitation::on_request(&t_out, &st_out, &act_out, req_id, req);
                             } else {
                                 let _ = t_out.write_json(&json!({
                                     "type": "control_response",
@@ -481,6 +472,9 @@ pub(super) fn spawn_and_init_claude(
                         "rate_limit_event" => super::live_rate_limits::claude_event(&msg),
                         "system" => {
                             let subtype = msg.get("subtype").and_then(Value::as_str);
+                            if subtype == Some("elicitation_complete") {
+                                elicitation::on_page_finished(&t_out, &st_out, &act_out, &msg);
+                            }
                             if subtype == Some("init") {
                                 let _mode_guard =
                                     mode_lock_out.lock().unwrap_or_else(|p| p.into_inner());

@@ -312,7 +312,6 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "agentManagerZoomPercent"
         | "sessionChatZoomPercent"
         | "filesZoomPercent"
-        | "terminalFontSize"
         | "linuxDisplayScale" => INTERFACE_SCALE,
         // What people call it, its names until 2026-12-25 among them, and the buttons of its card.
         "computerMesh" => &[
@@ -477,6 +476,10 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "canvas",
             "strips",
             "swipe",
+            "islands",
+            "side by side",
+            "classic",
+            "extension",
         ],
         "claudeWeb" | "claudeWebHidden" => &["claude.ai", "claude web", "browser claude"],
         "codexWeb" | "codexWebHidden" => &["chatgpt.com", "codex web", "chatgpt codex"],
@@ -641,16 +644,39 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "auto lock",
             "end session",
         ],
+        // The names of the agents that only run in a terminal lead here while they are hidden
+        // (agents_in_terminal.rs), and so do the levels this question replaced.
+        crate::agents_in_terminal::KEY => &[
+            "cli",
+            "tui",
+            "command line",
+            "terminal-based",
+            "switch to terminal",
+            "terminal view",
+            "session mode",
+            "experience",
+            "chill",
+            "regular",
+            "advanced",
+            "amp",
+            "codebuddy",
+            "command code",
+            "copilot",
+            "deepseek harness",
+            "devin",
+            "droid",
+            "factory",
+            "empryo",
+            "freebuff",
+            "kimi",
+            "mastra",
+            "openclaude",
+            "qoder",
+            "rovo dev",
+            "zcode",
+        ],
         "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
         // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
-        "islandsEnabled" => &[
-            "islands",
-            "canvas",
-            "side by side",
-            "classic",
-            "beta",
-            "extension",
-        ],
         crate::pages::FLOW_BACK_FORWARD => &[
             "navigation",
             "history",
@@ -711,6 +737,10 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
 pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
     match section_id {
         "sidebarTags" => &["sidebar tags"],
+        // Terminal's Colors and Text and cursor were Terminal colours (Themes) and Terminal text
+        // (Text & Fonts) until 2026-12-27.
+        "terminalColours" => &["terminal colours", "terminal colors"],
+        "terminalText" => &["terminal text"],
         "terminalBehavior" => &["terminal behavior"],
         "terminalScrolling" => &["terminal scrolling"],
         "dictations" => &["dictation history"],

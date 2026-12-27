@@ -12,14 +12,15 @@
 //! To add a setting: give it a default in `data/defaults.rs`, a row in the `general/` or `pages/`
 //! file of the page that shows it, and run `cargo xtask help-generate`.
 
+pub mod agents_in_terminal;
 pub mod availability;
 pub mod built_in_extensions;
 pub mod dark_chrome;
 mod data;
 pub mod default_agent;
 pub mod download_proxy;
-pub mod experience;
 pub mod file_opening;
+pub mod flow;
 pub mod folder_trust;
 mod general;
 pub mod header_pins;
@@ -46,6 +47,7 @@ mod search_keywords;
 pub mod setups;
 pub mod spaces;
 pub mod swipe_keys;
+pub mod terminal_look;
 pub mod theme_colours;
 pub mod theme_roles;
 pub mod update_checks;
@@ -390,19 +392,64 @@ pub fn keep_old_heavy_views_for_existing_settings(
     changed
 }
 
-/// Agent families that currently support Native mode (`agentSessionMode = "non-cli"`).
-pub const NATIVE_MODE_FAMILIES: [&str; 10] = [
-    "antigravity",
-    "claude",
-    "codex",
-    "opencode",
-    "grok",
-    "hermes",
-    "pi",
-    "omp",
-    "kiro",
-    "muse",
+/// An agent Ghostex can run Native as well as Terminal-based.
+pub struct NativeAgent {
+    pub family: &'static str,
+    pub name: &'static str,
+    /// The other ids it goes by.
+    pub aliases: &'static [&'static str],
+}
+
+const fn native_agent_entry(
+    family: &'static str,
+    name: &'static str,
+    aliases: &'static [&'static str],
+) -> NativeAgent {
+    NativeAgent {
+        family,
+        name,
+        aliases,
+    }
+}
+
+/// CDXC:AgentProviders 2026-12-27 SEE-ALSO:
+/// The one list of agents with both modes: the Settings defaults, the hidden terminal agents (`agents_in_terminal.rs`) and the chat's Switch to Native offer (packages/gx-chat-core/src/extras/native_switch.rs) read it. The hosts themselves are server/src/acp/spec.rs. fx is not here: it only runs Native, so it has no mode to pick.
+pub const NATIVE_AGENTS: [NativeAgent; 10] = [
+    native_agent_entry("antigravity", "Antigravity", &["antigravity-cli", "agy"]),
+    native_agent_entry("claude", "Claude Code", &["claude-code"]),
+    native_agent_entry("codex", "Codex", &["codex-cli"]),
+    native_agent_entry("opencode", "OpenCode", &["opencode-cli", "neon-hub"]),
+    native_agent_entry("grok", "Grok Build", &["grok-build"]),
+    native_agent_entry("hermes", "Hermes Agent", &["hermes-agent"]),
+    native_agent_entry("pi", "Pi", &["pi-cli", "pi-agent"]),
+    native_agent_entry("omp", "OMP", &["omp-cli", "oh-my-pi"]),
+    native_agent_entry("kiro", "Kiro CLI", &["kiro-cli"]),
+    native_agent_entry("muse", "Muse Code", &["muse-code"]),
 ];
+
+/// Agent families that currently support Native mode (`agentSessionMode = "non-cli"`).
+pub const NATIVE_MODE_FAMILIES: [&str; NATIVE_AGENTS.len()] = {
+    let mut families = [""; NATIVE_AGENTS.len()];
+    let mut index = 0;
+    while index < families.len() {
+        families[index] = NATIVE_AGENTS[index].family;
+        index += 1;
+    }
+    families
+};
+
+/// The entry of [`NATIVE_AGENTS`] an agent id or alias names, in any case.
+pub fn native_agent(raw: &str) -> Option<&'static NativeAgent> {
+    static AGENTS: [NativeAgent; NATIVE_AGENTS.len()] = NATIVE_AGENTS;
+    let raw = raw.trim();
+    AGENTS.iter().find(|agent| {
+        agent.family.eq_ignore_ascii_case(raw)
+            || agent
+                .aliases
+                .iter()
+                .any(|alias| alias.eq_ignore_ascii_case(raw))
+    })
+}
 
 /// True when `preferredAgentInterface` selects Chat (or is absent, since Chat is the default).
 pub fn preferred_interface_is_chat(settings: &serde_json::Map<String, serde_json::Value>) -> bool {
@@ -604,6 +651,27 @@ pub fn pin_docs_on_saved_rail_pins(
     }
     pins.push(serde_json::Value::String("docs".to_string()));
     true
+}
+
+/// Pins Flow first on the rail's saved pins (`sidebarRailPins`), once, and keeps it in view
+/// (`sidebarRailKept`). Returns whether it changed anything. Until 2026-12-27 the rail drew Classic
+/// and Flow above its pins; both are ordinary icons since (gx-core `RAIL_FLOW_ITEM`), and Classic
+/// starts behind the three dots. The desktop runs this behind its own marker file
+/// (`migrate_sidebar_rail_flow_once`), so unpinning or moving Flow afterwards sticks.
+pub fn pin_flow_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let mut changed = false;
+    for key in ["sidebarRailPins", "sidebarRailKept"] {
+        let Some(serde_json::Value::Array(keys)) = settings.get_mut(key) else {
+            continue;
+        };
+        if !keys.iter().any(|saved| saved == "flow") {
+            keys.insert(0, serde_json::Value::from("flow"));
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Moves Docs and Usage, where they are pinned, to the end of the rail's upper icons, in that order.

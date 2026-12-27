@@ -26,6 +26,9 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if !ghostex_gx_core::app_page_ready(page) {
+            return Err("This page is not in this version of Ghostex.".into());
+        }
         match page {
             "usage" => _ = self.show_takeover_page(TakeoverPage::Usage, cx),
             "agents-hub" => _ = self.show_takeover_page(TakeoverPage::AgentsHub, cx),
@@ -45,7 +48,13 @@ impl GhostexGpuiApp {
             ),
             "theme" => self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx),
             "commands" => self.run_sidebar_rail_item("commands", None, window, cx),
-            "ask-ghostex" => self.run_sidebar_rail_item("mainHub", None, window, cx),
+            "ask-ghostex" => self.handle_native_sidebar_action(
+                &crate::app::native_sidebar::actions::NativeSidebarAction {
+                    command: json!({ "type": "chief", "op": "open" }),
+                },
+                window,
+                cx,
+            ),
             "gbots" => self.dispatch_native_sidebar_ui(
                 json!({ "type": "setSidebarMode", "mode": "gbots" }),
                 cx,

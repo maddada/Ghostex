@@ -26,10 +26,12 @@ use crate::*;
 impl GhostexGpuiApp {
     /// The app for one workspace window: a window reopened from its saved slot, the first of which
     /// runs the app-wide work, or a New Window on a fresh slot, which starts on the project it was
-    /// opened from with no tabs open (app/workspace_windows/).
+    /// opened from with no tabs open (app/workspace_windows/). `side_panel`: it holds one project's
+    /// side panel (app/side_panel_window/), which is never Flow.
     pub(crate) fn new_workspace_window(
         window: &mut Window,
         start: &crate::app::workspace_windows::WorkspaceWindowStart,
+        side_panel: bool,
         cx: &mut App,
     ) -> Result<Entity<Self>> {
         use crate::app::workspace_windows::{WorkspaceWindowStart, workspace_window_state_path};
@@ -93,7 +95,11 @@ impl GhostexGpuiApp {
         let sidebar_visibility_memory =
             GpuiSidebarVisibilityMemory::from_shared_settings(&shared_settings_snapshot);
         let gx_air = crate::app::gx_air::GxAir::restored(&mut shell_layout_state);
-        let islands = crate::app::islands::Islands::restored(shell_layout_state.islands.as_ref());
+        let islands = crate::app::islands::Islands::restored(
+            shell_layout_state.islands.as_ref(),
+            !side_panel
+                && ghostex_settings_catalog::flow::opens_windows(shared_settings_snapshot.object()),
+        );
         let restored_panes = shell_layout_state
             .view_pane_layouts
             .get(islands.view_pane_layout_kind(shell_layout_state.active_mode));
@@ -315,6 +321,7 @@ impl GhostexGpuiApp {
                     shell_layout_state.sidebar_rail_pinned_open,
                 ),
                 view_picker_scroll: ScrollHandle::new(),
+                view_picker_more_open: false,
                 view_strip_drop_index: None,
                 browser_page_row_drop_index: None,
                 view_strip_layout: shell_layout_state.view_strip_layout,

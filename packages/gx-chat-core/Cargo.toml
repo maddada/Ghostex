@@ -13,6 +13,9 @@ path = "src/lib.rs"
 
 [dependencies]
 ghostex-gx-protocol = { path = "../gx-protocol" }
+# Plain data and its lookups (the agents with a Native mode): no I/O, already in every build that
+# embeds this crate.
+ghostex-settings-catalog = { path = "../settings-catalog" }
 # CDXC:SessionChat 2026-10-06 SEE-ALSO:
 # The visual-block drawing crate. The core marks ```visual fences and answers the phone's
 # `renderVisual` query with it; GPUI renderers reach it through the `visual` re-export.

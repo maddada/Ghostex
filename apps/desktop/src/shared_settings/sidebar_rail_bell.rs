@@ -213,6 +213,27 @@ pub(crate) fn sidebar_rail_docs_and_usage_marker_file() -> std::path::PathBuf {
         .join("sidebar-rail-docs-and-usage-up")
 }
 
+/// Pins Flow first on `sidebarRailPins` in an existing settings file, once, when its button became
+/// an ordinary rail icon (`pin_flow_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs).
+pub fn migrate_sidebar_rail_flow_once() {
+    edit_rail_pins_once(
+        sidebar_rail_flow_marker_file(),
+        ghostex_settings_catalog::pin_flow_on_saved_rail_pins,
+        (
+            "saved rail pins, flow pinned",
+            "no saved rail pins without flow",
+        ),
+        "pin Flow on the rail",
+    );
+}
+
+/// The marker of [`migrate_sidebar_rail_flow_once`].
+pub(crate) fn sidebar_rail_flow_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-flow-pinned")
+}
+
 /// Pins Media Gen on `sidebarRailPins` in an existing settings file, once.
 pub fn migrate_sidebar_rail_media_gen_once() {
     edit_rail_pins_once(
