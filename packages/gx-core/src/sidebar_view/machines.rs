@@ -139,6 +139,7 @@ pub(crate) fn machine_tab_summary(
             let Some(session) = machine.effective_session(project_id, session_id) else {
                 continue;
             };
+            let session = session.quieted();
             let side_chats = side_chat_needs
                 .get(&(session.project_id.clone(), session.session_id.clone()))
                 .copied()

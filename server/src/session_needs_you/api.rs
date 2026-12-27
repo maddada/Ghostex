@@ -1630,11 +1630,10 @@ pub(crate) fn route_board_answer(
                 Some(length) => length,
                 None => SnoozeFor::Hours(1),
             };
-            let until = store::snooze_end_iso(
-                length
-                    .ends_at(chrono::Utc::now().timestamp_millis())
-                    .map_err(bad)?,
-            );
+            let back = length
+                .ends_at(chrono::Utc::now().timestamp_millis())
+                .map_err(bad)?;
+            let until = store::snooze_end_iso(back);
             // A to-do closed meanwhile (answered elsewhere, taken back) has nothing to snooze and
             // is already off the list: done, quietly (CDXC:Coordinators 2026-12-08 in `status_seen`).
             if !record.set_snoozed(&tag, Some(until.clone())) {
@@ -1643,7 +1642,9 @@ pub(crate) fn route_board_answer(
                 ));
             }
             store::write(db, &project_id, &session_id, &record)?;
+            crate::session_snoozed_waits::wake_at(&project_id, &session_id, back);
             changed(state, db, repository, &project_id, &session_id, &record);
+            crate::notification_feed::broadcast_notification_feed_changed(state);
             return Ok(Some(json!({ "item": tag, "snoozedUntil": until })));
         }
         "unsnooze" => {
@@ -1654,6 +1655,7 @@ pub(crate) fn route_board_answer(
             }
             store::write(db, &project_id, &session_id, &record)?;
             changed(state, db, repository, &project_id, &session_id, &record);
+            crate::notification_feed::broadcast_notification_feed_changed(state);
             return Ok(Some(json!({ "item": tag, "snoozedUntil": Value::Null })));
         }
         "restore" => {

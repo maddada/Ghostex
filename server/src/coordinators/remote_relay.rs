@@ -211,9 +211,16 @@ pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
             "needsUser": info.needs_user,
         })
     });
-    let card = (state == ThreadState::Waiting && !answered_lately(&thread))
+    let mut card = (state == ThreadState::Waiting && !answered_lately(&thread))
         .then(|| super::relay::relay_card(session))
         .flatten();
+    // Snoozed here, so its coordinator's chat puts it off too (session_snoozed_waits.rs).
+    if let (Some(card), Some(back)) = (
+        card.as_mut(),
+        crate::session_snoozed_waits::thread_back_at(session),
+    ) {
+        card["snoozedUntil"] = json!(back);
+    }
     peer_watches()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -328,14 +335,21 @@ fn remote_reads() -> &'static Mutex<HashMap<RemoteThreadKey, (Value, i64)>> {
     READS.get_or_init(Default::default)
 }
 
+/// Which card it is and whether it is snoozed there: what a coordinator's chat is told of at once.
+pub(crate) fn card_state(card: &Value) -> [Value; 2] {
+    [card["key"].clone(), card["snoozedUntil"].clone()]
+}
+
 /// Records the supervisor's read of the thread `key` (`None`: nothing to show from it).
 pub fn note_remote_thread_read(key: &RemoteThreadKey, read: Option<Value>) {
     let mut reads = remote_reads()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    let card_key = |read: Option<&Value>| read.map(|read| read["card"]["key"].clone());
-    let shown = card_key(reads.get(key).map(|(read, _)| read)).unwrap_or_default();
-    if shown != card_key(read.as_ref()).unwrap_or_default() {
+    let card = |read: Option<&Value>| {
+        read.map(|read| card_state(&read["card"]))
+            .unwrap_or_default()
+    };
+    if card(reads.get(key).map(|(read, _)| read)) != card(read.as_ref()) {
         super::card_wake::thread_card_changed();
     }
     match read {
@@ -384,6 +398,15 @@ pub(crate) fn remote_threads_with_cards() -> std::collections::HashSet<RemoteThr
         .filter(|(_, (read, _))| read["card"].is_object())
         .map(|(key, _)| key.clone())
         .collect()
+}
+
+/// Whether a thread's card from another computer is snoozed there, which hardly ever is so.
+pub(crate) fn any_remote_card_snoozed() -> bool {
+    remote_reads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .any(|(read, _)| read["card"]["snoozedUntil"].is_i64())
 }
 
 /// The card the thread `key` on another computer waits on, from the supervisor's last read.

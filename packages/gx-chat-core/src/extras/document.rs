@@ -42,10 +42,15 @@ pub fn document_with_board(
     into.native_switch = crate::extras::native_switch::project(state);
 
     let (fleet_strip, tasks_panel, _) = panels::project(state, context);
+    let threads = state.session.coordinator_threads.as_deref();
+    let all_threads = extras.panels.threads_all.as_ref().map(|(_, rows)| rows);
+    let now_ms = context.now_millis();
+    let quiet = |threads| crate::extras::row_snooze::quiet_threads(state, threads, now_ms);
+    let (quiet_threads, quiet_all) = (threads.and_then(quiet), all_threads.and_then(quiet));
     let threads_panel = coordinator_threads::project(
-        state.session.coordinator_threads.as_deref(),
+        quiet_threads.as_ref().or(threads),
         extras.panels.threads_step,
-        extras.panels.threads_all.as_ref().map(|(_, rows)| rows),
+        quiet_all.as_ref().or(all_threads),
         &state.transcript_view.session_directory,
     );
 
@@ -114,7 +119,7 @@ pub fn document_with_board(
     }
     // The Needs you pill leads the panel pills while a thread's relayed card waits on the user.
     let approvals = relayed_approvals::project(state, context);
-    if let Some(pill) = relayed_approvals::pill(&approvals) {
+    if let Some(pill) = relayed_approvals::pill(state, &approvals, now_ms) {
         into.chat_pills.insert(0, pill);
     }
     // The Low effort warning comes first of all, right after the renderers' History pill

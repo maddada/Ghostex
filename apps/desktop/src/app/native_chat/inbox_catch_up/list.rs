@@ -62,6 +62,7 @@ impl NativeChatView {
                             format!("inbox-catch-up-read-all:{kind}"),
                             (kind == "review").then_some("titlebar/checks.svg"),
                             &serde_json::Value::Null,
+                            &serde_json::Value::Null,
                             &section["readAll"],
                             p,
                             cx,
