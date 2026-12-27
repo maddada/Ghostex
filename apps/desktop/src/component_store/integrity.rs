@@ -182,11 +182,26 @@ pub(crate) fn flush_folder(folder: &Path) {
 #[cfg(not(unix))]
 pub(crate) fn flush_folder(_folder: &Path) {}
 
+fn sync_file_ignoring_unsupported(file: &File) -> io::Result<()> {
+    match file.sync_all() {
+        Ok(()) => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
+            ) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Writes `bytes` to `path` and flushes it to disk before returning.
 pub(crate) fn write_and_sync(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create(path)?;
     file.write_all(bytes)?;
-    file.sync_all()
+    sync_file_ignoring_unsupported(&file)
 }
 
 fn should_sync_in_large_tree(relative: &str) -> bool {
@@ -278,26 +293,25 @@ pub(crate) fn record_and_flush_staging(staging: &Path) -> Result<(), String> {
     for (file_path, relative) in regular_files {
         let should_sync = sync_every_file || should_sync_in_large_tree(&relative);
         let (mut opened, can_sync) = if should_sync && cfg!(windows) {
-            match OpenOptions::new().read(true).write(true).open(&file_path) {
+            match retry_transient_io(|| OpenOptions::new().read(true).write(true).open(&file_path))
+            {
                 Ok(file) => (file, true),
-                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => (
-                    File::open(&file_path).map_err(|open_err| {
+                Err(write_err) => {
+                    // On Windows a virus scanner commonly holds a newly unpacked file open with
+                    // FILE_SHARE_READ only (ERROR_SHARING_VIOLATION = 32, which does not map to
+                    // ErrorKind::PermissionDenied in std). Fall back to read-only (with retries)
+                    // and skip the flush instead of failing a verified install.
+                    let file = retry_transient_io(|| File::open(&file_path)).map_err(|open_err| {
                         format!(
-                            "Could not open unpacked component file {}: {open_err}",
+                            "Could not open unpacked component file {}: {open_err} (write open failed: {write_err})",
                             file_path.display()
                         )
-                    })?,
-                    false,
-                ),
-                Err(error) => {
-                    return Err(format!(
-                        "Could not open unpacked component file {}: {error}",
-                        file_path.display()
-                    ));
+                    })?;
+                    (file, false)
                 }
             }
         } else {
-            let file = File::open(&file_path).map_err(|error| {
+            let file = retry_transient_io(|| File::open(&file_path)).map_err(|error| {
                 format!(
                     "Could not open unpacked component file {}: {error}",
                     file_path.display()
@@ -318,7 +332,7 @@ pub(crate) fn record_and_flush_staging(staging: &Path) -> Result<(), String> {
             )
         })?;
         if can_sync {
-            opened.sync_all().map_err(|error| {
+            sync_file_ignoring_unsupported(&opened).map_err(|error| {
                 format!(
                     "Could not flush unpacked component file {}: {error}",
                     file_path.display()
@@ -1242,5 +1256,312 @@ mod tests {
             );
             assert!(!version_root.join("linux-x64").exists());
         }
+    }
+
+    #[test]
+    fn record_and_flush_staging_succeeds_when_file_held_read_shared() {
+        let dir = TempDir::new("staging-held-read-shared");
+        let lib_path = dir.0.join("libcef.dll");
+        let lib_bytes: Vec<u8> = (0..(512 * 1024)).map(|i| ((i * 19) % 251) as u8).collect();
+        fs::write(&lib_path, &lib_bytes).unwrap();
+        fs::write(dir.0.join("icudtl.dat"), b"icu-payload").unwrap();
+
+        #[cfg(windows)]
+        let _held = {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            // FILE_SHARE_READ (1) only: blocks write-open with ERROR_SHARING_VIOLATION (32) for
+            // the entire call (longer than the retry window), as a Windows virus scanner does.
+            OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&lib_path)
+                .expect("open libcef.dll with FILE_SHARE_READ only")
+        };
+
+        record_and_flush_staging(&dir.0)
+            .expect("record_and_flush_staging must fall back to read-only and finish");
+        #[cfg(windows)]
+        drop(_held);
+
+        assert_eq!(
+            verify_recorded_sizes_and_sample(&dir.0, &["libcef.dll"]),
+            IntegrityOutcome::Intact
+        );
+    }
+
+    #[test]
+    fn post_swap_verification_keeps_install_when_file_is_held_open() {
+        let platform = if cfg!(windows) {
+            "windows-x64"
+        } else {
+            "linux-x64"
+        };
+        let lib_name = if cfg!(windows) {
+            "libcef.dll"
+        } else {
+            "libcef.so"
+        };
+        let root = TempDir::new("post-swap-held");
+        let archive = b"dummy-cef-archive";
+        let manifest = test_manifest(
+            "cef",
+            "158.0.7-test",
+            platform,
+            "cef-158.0.7-test.tar.gz",
+            archive,
+        );
+        let store = ComponentStore::with_root(manifest, root.0.clone());
+        let version_root = root.0.join("cef").join("158.0.7-test");
+        fs::create_dir_all(&version_root).unwrap();
+        let destination = version_root.join(platform);
+        let lib_bytes: Vec<u8> = (0..(512 * 1024)).map(|i| ((i * 23) % 251) as u8).collect();
+
+        let prepare_staging = |label: &str, payload: &[u8]| -> PathBuf {
+            let staging = version_root.join(format!(".install-test-{label}"));
+            let _ = fs::remove_dir_all(&staging);
+            fs::create_dir_all(&staging).unwrap();
+            fs::write(staging.join(lib_name), payload).unwrap();
+            fs::write(staging.join("icudtl.dat"), b"icu").unwrap();
+            record_and_flush_staging(&staging).unwrap();
+            crate::component_store::write_install_marker(
+                &staging,
+                "cef",
+                "158.0.7-test",
+                platform,
+                &sha256_hex(archive),
+            )
+            .unwrap();
+            staging
+        };
+
+        // 1. FILE_SHARE_READ only held across post-swap verification (Windows antivirus case).
+        let staging_read_shared = prepare_staging("read-shared", &lib_bytes);
+        let backup1 = version_root.join(".previous-test-1");
+        #[cfg(windows)]
+        let held_read_shared: Mutex<Option<File>> = Mutex::new(None);
+        let installed = store
+            .swap_and_commit_staged_install(
+                "cef",
+                "158.0.7-test",
+                platform,
+                &sha256_hex(archive),
+                &staging_read_shared,
+                &destination,
+                &backup1,
+                |dest, _backup| {
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::fs::OpenOptionsExt as _;
+                        let handle = OpenOptions::new()
+                            .read(true)
+                            .share_mode(1)
+                            .open(dest.join(lib_name))
+                            .expect("hold FILE_SHARE_READ");
+                        *held_read_shared.lock().unwrap() = Some(handle);
+                    }
+                    #[cfg(not(windows))]
+                    let _ = dest;
+                },
+            )
+            .expect("install must finish while file is held FILE_SHARE_READ");
+        assert!(installed.installed);
+        #[cfg(windows)]
+        drop(held_read_shared);
+
+        // 2. Exclusive lock / unreadable past all retries right after swap: must count as
+        //    installed and NOT roll back or delete the newly checked copy.
+        let staging_unreadable = prepare_staging("unreadable", &lib_bytes);
+        let backup2 = version_root.join(".previous-test-2");
+        #[cfg(windows)]
+        let held_exclusive: Mutex<Option<File>> = Mutex::new(None);
+        let installed = store
+            .swap_and_commit_staged_install(
+                "cef",
+                "158.0.7-test",
+                platform,
+                &sha256_hex(archive),
+                &staging_unreadable,
+                &destination,
+                &backup2,
+                |dest, _backup| {
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::fs::OpenOptionsExt as _;
+                        let handle = OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .share_mode(0)
+                            .open(dest.join(lib_name))
+                            .expect("hold FILE_SHARE_NONE");
+                        *held_exclusive.lock().unwrap() = Some(handle);
+                    }
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt as _;
+                        let _ = fs::set_permissions(
+                            dest.join(lib_name),
+                            fs::Permissions::from_mode(0o000),
+                        );
+                    }
+                },
+            )
+            .expect("install must finish when newly swapped file is momentarily unreadable");
+        assert!(installed.installed);
+        #[cfg(windows)]
+        drop(held_exclusive);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = fs::set_permissions(
+                destination.join(lib_name),
+                fs::Permissions::from_mode(0o644),
+            );
+        }
+        assert!(
+            store
+                .query_for_platform("cef", "158.0.7-test", platform)
+                .unwrap()
+                .installed
+        );
+
+        // 3. Real damage (truncated file right after swap) MUST fail and roll back to previous.
+        let staging_damaged = prepare_staging("damaged", &lib_bytes);
+        let backup3 = version_root.join(".previous-test-3");
+        let err = store.swap_and_commit_staged_install(
+            "cef",
+            "158.0.7-test",
+            platform,
+            &sha256_hex(archive),
+            &staging_damaged,
+            &destination,
+            &backup3,
+            |dest, _backup| {
+                fs::write(dest.join(lib_name), &lib_bytes[..64]).unwrap();
+            },
+        );
+        assert!(
+            err.is_err(),
+            "real post-swap damage must fail and roll back"
+        );
+        assert_eq!(
+            fs::metadata(destination.join(lib_name)).unwrap().len(),
+            lib_bytes.len() as u64,
+            "previous good install must be restored on real damage"
+        );
+    }
+
+    #[test]
+    fn reinstall_commit_keeps_new_install_when_old_copy_cannot_be_deleted() {
+        let platform = if cfg!(windows) {
+            "windows-x64"
+        } else {
+            "linux-x64"
+        };
+        let lib_name = if cfg!(windows) {
+            "libcef.dll"
+        } else {
+            "libcef.so"
+        };
+        let root = TempDir::new("commit-old-held");
+        let archive = b"dummy-cef-archive";
+        let manifest = test_manifest(
+            "cef",
+            "158.0.7-test",
+            platform,
+            "cef-158.0.7-test.tar.gz",
+            archive,
+        );
+        let store = ComponentStore::with_root(manifest, root.0.clone());
+        let version_root = root.0.join("cef").join("158.0.7-test");
+        let destination = version_root.join(platform);
+        fs::create_dir_all(&destination).unwrap();
+        let old_bytes = vec![0x11u8; 512 * 1024];
+        let new_bytes = vec![0x22u8; 512 * 1024];
+        fs::write(destination.join(lib_name), &old_bytes).unwrap();
+        record_and_flush_staging(&destination).unwrap();
+        crate::component_store::write_install_marker(
+            &destination,
+            "cef",
+            "158.0.7-test",
+            platform,
+            &sha256_hex(archive),
+        )
+        .unwrap();
+
+        let staging = version_root.join(".install-99999-new");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join(lib_name), &new_bytes).unwrap();
+        record_and_flush_staging(&staging).unwrap();
+        crate::component_store::write_install_marker(
+            &staging,
+            "cef",
+            "158.0.7-test",
+            platform,
+            &sha256_hex(archive),
+        )
+        .unwrap();
+
+        // Use a foreign PID prefix so prune_temporary_install_artifacts clears it below.
+        let backup = version_root.join(".previous-99999-old");
+        #[cfg(windows)]
+        let held_old: Mutex<Option<File>> = Mutex::new(None);
+        let installed = store
+            .swap_and_commit_staged_install(
+                "cef",
+                "158.0.7-test",
+                platform,
+                &sha256_hex(archive),
+                &staging,
+                &destination,
+                &backup,
+                |_dest, backup_dir| {
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::fs::OpenOptionsExt as _;
+                        // Hold a file inside the old backup with FILE_SHARE_READ only (no
+                        // FILE_SHARE_DELETE) so deleting `backup_dir` during commit() fails.
+                        let handle = OpenOptions::new()
+                            .read(true)
+                            .share_mode(1)
+                            .open(backup_dir.join(lib_name))
+                            .expect("hold old backup file open");
+                        *held_old.lock().unwrap() = Some(handle);
+                    }
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt as _;
+                        let _ = fs::set_permissions(backup_dir, fs::Permissions::from_mode(0o555));
+                    }
+                },
+            )
+            .expect("commit must ignore a failed delete of the old copy and keep the new install");
+        assert!(installed.installed);
+        assert_eq!(
+            fs::read(destination.join(lib_name)).unwrap(),
+            new_bytes,
+            "new install must stay in place even when deleting the old copy failed"
+        );
+        #[cfg(windows)]
+        assert!(
+            backup.exists(),
+            "old backup must still be present while held open, proving commit ignored the failed delete"
+        );
+
+        // Release the lock / restore permissions, then confirm a later start cleans up the backup.
+        #[cfg(windows)]
+        drop(held_old);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            if backup.exists() {
+                let _ = fs::set_permissions(&backup, fs::Permissions::from_mode(0o755));
+            }
+        }
+        crate::component_store::prune_temporary_install_artifacts(&version_root);
+        assert!(
+            !backup.exists(),
+            "a later start must clear the leftover .previous-* directory"
+        );
+        assert_eq!(fs::read(destination.join(lib_name)).unwrap(), new_bytes);
     }
 }

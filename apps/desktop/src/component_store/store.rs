@@ -108,18 +108,17 @@ impl AtomicPathReplacement {
         Ok(())
     }
 
-    fn commit(mut self) -> Result<(), String> {
+    fn commit(mut self) {
+        self.committed = true;
         if self.previous_moved {
-            remove_component_store_path(&self.backup).map_err(|error| {
-                format!(
-                    "Could not remove replaced component store path {}: {error}",
+            if let Err(error) = remove_component_store_path(&self.backup) {
+                log::warn!(
+                    "Could not remove replaced component store path {} (a later start will clear it): {error}",
                     self.backup.display()
-                )
-            })?;
+                );
+            }
             self.previous_moved = false;
         }
-        self.committed = true;
-        Ok(())
     }
 }
 
@@ -283,10 +282,15 @@ impl ComponentStore {
         replacement.install(&staged).ok()?;
         flush_folder(version_root);
         let installed = self
-            .query_for_platform(&component.name, &component.component_version, platform)
-            .ok()
-            .filter(|installed| installed.installed)?;
-        replacement.commit().ok()?;
+            .verify_after_swap(
+                &component.name,
+                &component.component_version,
+                platform,
+                &version_root.join(platform),
+                &asset.sha256,
+            )
+            .ok()?;
+        replacement.commit();
         Some(installed)
     }
 
@@ -395,15 +399,14 @@ impl ComponentStore {
     ///   and not a cheap status read, checks recorded file sizes.
     /// - Transient open/read errors return `Err(...)` (never `Ok(false)`) so a momentarily locked
     ///   file is never treated as damaged or deleted.
-    fn verify_component_integrity(
+    fn verify_component_integrity_outcome(
         &self,
         name: &str,
-        version: &str,
         platform: &str,
         path: &Path,
         sizes_only: bool,
-    ) -> Result<bool, String> {
-        let outcome = if name == CODE_GRAMMARS_COMPONENT_NAME {
+    ) -> IntegrityOutcome {
+        if name == CODE_GRAMMARS_COMPONENT_NAME {
             verify_recorded_files(path, true, !sizes_only)
         } else if name == CEF_COMPONENT_NAME {
             if sizes_only {
@@ -416,11 +419,21 @@ impl ComponentStore {
         } else if sizes_only {
             // Avoid walking thousands of code-server files on periodic UI status checks
             // (CDXC:Updates 2026-12-19).
-            return Ok(true);
+            IntegrityOutcome::Intact
         } else {
             verify_recorded_files(path, false, false)
-        };
-        match outcome {
+        }
+    }
+
+    fn verify_component_integrity(
+        &self,
+        name: &str,
+        version: &str,
+        platform: &str,
+        path: &Path,
+        sizes_only: bool,
+    ) -> Result<bool, String> {
+        match self.verify_component_integrity_outcome(name, platform, path, sizes_only) {
             IntegrityOutcome::Intact | IntegrityOutcome::MissingRecord => Ok(true),
             IntegrityOutcome::Damaged(reason) => {
                 report_damaged_component(name, version, &reason);
@@ -430,6 +443,93 @@ impl ComponentStore {
                 "Could not verify installed component {name} {version}: {reason}"
             )),
         }
+    }
+
+    /// Checks a newly swapped component install. Every file was hashed right before the swap, so
+    /// only a wrong marker or confirmed damage (`Damaged`) fails and rolls back the swap; a
+    /// transient read lock (`Unreadable`, e.g., virus scanner holding a newly unpacked DLL) counts
+    /// as installed with a warning log instead of discarding the verified download.
+    fn verify_after_swap(
+        &self,
+        name: &str,
+        version: &str,
+        platform: &str,
+        destination: &Path,
+        expected_sha256: &str,
+    ) -> Result<InstalledComponent, String> {
+        match installed_marker_matches(destination, name, version, platform, Some(expected_sha256))
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(format!(
+                    "Installed component {name} {version} failed post-install marker verification"
+                ));
+            }
+            Err(reason) => {
+                log::warn!(
+                    "Post-install marker check for {name} {version} could not read the marker right now (keeping newly hashed install): {reason}"
+                );
+                return Ok(InstalledComponent {
+                    installed: true,
+                    name: name.to_string(),
+                    version: version.to_string(),
+                    platform: platform.to_string(),
+                    path: destination.to_path_buf(),
+                    size_bytes: 0,
+                });
+            }
+        }
+        match self.verify_component_integrity_outcome(name, platform, destination, false) {
+            IntegrityOutcome::Intact | IntegrityOutcome::MissingRecord => {}
+            IntegrityOutcome::Damaged(reason) => {
+                report_damaged_component(name, version, &reason);
+                return Err(format!(
+                    "Installed component {name} {version} failed post-install verification: {reason}"
+                ));
+            }
+            IntegrityOutcome::Unreadable(reason) => {
+                log::warn!(
+                    "Post-install check for {name} {version} could not read a file right now (keeping newly hashed install): {reason}"
+                );
+            }
+        }
+        if name == CODE_SERVER_COMPONENT_NAME && platform.starts_with("windows-") {
+            check_installed_windows_code_server_files(destination, version, platform)?;
+        }
+        Ok(InstalledComponent {
+            installed: true,
+            name: name.to_string(),
+            version: version.to_string(),
+            platform: platform.to_string(),
+            path: destination.to_path_buf(),
+            size_bytes: 0,
+        })
+    }
+
+    pub(crate) fn swap_and_commit_staged_install(
+        &self,
+        name: &str,
+        version: &str,
+        platform: &str,
+        expected_sha256: &str,
+        install_path: &Path,
+        destination: &Path,
+        previous_path: &Path,
+        after_swap: impl FnOnce(&Path, &Path),
+    ) -> Result<InstalledComponent, String> {
+        let mut replacement = AtomicPathReplacement::prepare(destination, previous_path)?;
+        replacement.install(install_path)?;
+        if let Some(version_root) = destination.parent() {
+            flush_folder(version_root);
+            if let Some(component_root) = version_root.parent() {
+                flush_folder(component_root);
+            }
+        }
+        after_swap(destination, previous_path);
+        let installed =
+            self.verify_after_swap(name, version, platform, destination, expected_sha256)?;
+        replacement.commit();
+        Ok(installed)
     }
 
     /// Whether `version` is installed on `platform` (its marker matches, unpacked files pass
@@ -761,20 +861,16 @@ impl ComponentStore {
             platform,
             &asset.sha256,
         )?;
-        let mut replacement = AtomicPathReplacement::prepare(&destination, &previous_path)?;
-        replacement.install(&install_path)?;
-        flush_folder(&version_root);
-        flush_folder(&component_root);
-
-        let installed =
-            self.query_for_platform(&component.name, &component.component_version, platform)?;
-        if !installed.installed {
-            return Err(format!(
-                "Installed component {} {} failed post-install verification",
-                component.name, component.component_version
-            ));
-        }
-        replacement.commit()?;
+        let installed = self.swap_and_commit_staged_install(
+            &component.name,
+            &component.component_version,
+            platform,
+            &asset.sha256,
+            &install_path,
+            &destination,
+            &previous_path,
+            |_, _| {},
+        )?;
 
         /*
         CDXC:Extensions 2026-08-09:
@@ -906,7 +1002,7 @@ impl ComponentStore {
         flush_file_best_effort(&temporary);
         let mut replacement = AtomicPathReplacement::prepare(&destination, &previous)?;
         replacement.install(&temporary)?;
-        replacement.commit()?;
+        replacement.commit();
         flush_folder(&cache_dir);
         emit(
             progress,

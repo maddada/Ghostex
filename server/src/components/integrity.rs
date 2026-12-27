@@ -109,10 +109,25 @@ pub(crate) fn flush_folder(folder: &Path) {
 #[cfg(not(unix))]
 pub(crate) fn flush_folder(_folder: &Path) {}
 
+fn sync_file_ignoring_unsupported(file: &File) -> io::Result<()> {
+    match file.sync_all() {
+        Ok(()) => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
+            ) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn write_and_sync(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create(path)?;
     file.write_all(bytes)?;
-    file.sync_all()
+    sync_file_ignoring_unsupported(&file)
 }
 
 fn valid_sha256(value: &str) -> bool {
@@ -171,20 +186,23 @@ pub(crate) fn record_and_flush_staging(staging: &Path) -> Result<(), String> {
                 continue;
             }
             let (mut opened, can_sync) = if cfg!(windows) {
-                match OpenOptions::new().read(true).write(true).open(&path) {
+                match retry_transient_io(|| OpenOptions::new().read(true).write(true).open(&path)) {
                     Ok(file) => (file, true),
-                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => (
-                        File::open(&path).map_err(|open_err| open_err.to_string())?,
+                    Err(_) => (
+                        retry_transient_io(|| File::open(&path))
+                            .map_err(|open_err| open_err.to_string())?,
                         false,
                     ),
-                    Err(error) => return Err(error.to_string()),
                 }
             } else {
-                (File::open(&path).map_err(|error| error.to_string())?, true)
+                (
+                    retry_transient_io(|| File::open(&path)).map_err(|error| error.to_string())?,
+                    true,
+                )
             };
             let (size, sha256) = digest_file(&mut opened).map_err(|error| error.to_string())?;
             if can_sync {
-                opened.sync_all().map_err(|error| error.to_string())?;
+                sync_file_ignoring_unsupported(&opened).map_err(|error| error.to_string())?;
             }
             records.push(InstalledFileRecord {
                 path: relative,
@@ -469,5 +487,32 @@ mod tests {
             assert!(keep.is_file(), "external file must never be deleted");
             assert!(!version_root.join("any").exists());
         }
+    }
+
+    #[test]
+    fn record_and_flush_staging_succeeds_when_file_held_read_shared() {
+        let dir = TempDir::new("staging-held-read-shared");
+        let file_path = dir.0.join("strings.json");
+        fs::write(&file_path, br#"{"hello":"Hallo"}"#).unwrap();
+
+        #[cfg(windows)]
+        let _held = {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&file_path)
+                .expect("open strings.json with FILE_SHARE_READ only")
+        };
+
+        record_and_flush_staging(&dir.0)
+            .expect("record_and_flush_staging must fall back to read-only and finish");
+        #[cfg(windows)]
+        drop(_held);
+
+        assert_eq!(
+            verify_installed_dir(&dir.0, true, true),
+            IntegrityOutcome::Intact
+        );
     }
 }
