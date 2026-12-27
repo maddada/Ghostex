@@ -277,6 +277,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     counted_press: Option<Instant>,
     /// The page's right-click menu, while it may still be open (`open_page_context_menu`).
     page_context_menu: Option<PageContextMenu>,
+    /// The Escape pressed in the page just now closed that menu, so it closes nothing else.
+    escape_closed_menu: bool,
     /// This window, which the app's right-click menu names as the window it opened over.
     window_handle: gpui::AnyWindowHandle,
     _source_watch: Option<Task<()>>,
@@ -471,6 +473,7 @@ impl GpuiVisualPageModalWindow {
             refreshing: false,
             counted_press: None,
             page_context_menu: None,
+            escape_closed_menu: false,
             window_handle: gpui::Window::window_handle(window),
             _source_watch: None,
             glass: glass::PageGlass::new(palette.light),
@@ -645,7 +648,7 @@ impl GpuiVisualPageModalWindow {
                         foreground
                             .spawn(async move {
                                 let _ = modal.update(&mut async_cx, |this, cx| {
-                                    this.dismiss_page_context_menu(cx);
+                                    this.escape_closed_menu = this.dismiss_page_context_menu(cx);
                                 });
                             })
                             .detach();
@@ -784,8 +787,7 @@ impl GpuiVisualPageModalWindow {
                     self.page_url.clone(),
                     VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
                     // The colour the browser starts from, unseen while the page is held until its
-                    // first paint (`hold_until_first_paint` below); where it cannot be held
-                    // (Linux), the top colour of the page's dusk or dawn.
+                    // first paint (`hold_until_first_paint` below).
                     0xff00_0000 | page_top,
                     false,
                     // Nothing under the page's view: the window's own backdrop shows there.
@@ -827,6 +829,7 @@ impl GpuiVisualPageModalWindow {
                     })
                 };
                 self.install_page_bridge(&surface, shown, window, cx);
+                close_on_page_escape(&surface, window, cx);
                 surface.update(cx, |surface, _| {
                     surface.show_when_placed();
                     if !view_waits_for_load() {
@@ -1082,6 +1085,26 @@ impl GpuiVisualPageModalWindow {
             if self.dismiss_page_context_menu(cx) {
                 return;
             }
+            (self.host)(VisualPageModalCommand::Close, cx);
+        }
+    }
+
+    /// Escape in the page, which left it alone. The first one closes the right-click menu or the
+    /// find bar, or leaves a text field; otherwise it closes the window, as the window's own does.
+    fn page_escaped(&mut self, in_field: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hidden || std::mem::take(&mut self.escape_closed_menu) {
+            return;
+        }
+        if self.find.is_open() {
+            let surface = self.surface.clone();
+            self.find.close_to_page(surface.as_ref(), window, cx);
+            cx.notify();
+        } else if in_field {
+            if let Ok(root) = cef_parent_native_view(window) {
+                cef::focus_gpui_root_view(root);
+            }
+            self.focus_handle.focus(window, cx);
+        } else {
             (self.host)(VisualPageModalCommand::Close, cx);
         }
     }
@@ -1677,6 +1700,37 @@ impl GpuiVisualPageModalWindow {
         );
         true
     }
+}
+
+/// Once the page has the keyboard, by a click in it, this window hears no Escape of its own
+/// (CDXC:FocusRouting 2026-12-28 in cef/shell/lifecycle.rs).
+fn close_on_page_escape(
+    surface: &Entity<CefSurface>,
+    window: &mut Window,
+    cx: &mut Context<GpuiVisualPageModalWindow>,
+) {
+    let modal = cx.weak_entity();
+    let own_window = gpui::Window::window_handle(window);
+    let async_cx = cx.to_async();
+    let foreground = cx.foreground_executor().clone();
+    surface
+        .read(cx)
+        .set_find_callbacks(Some(cef::BrowserFindCallbacks {
+            // This window's find goes through its page metadata handler.
+            requested: Rc::new(|| {}),
+            result: Rc::new(|_, _, _| {}),
+            escaped: Rc::new(move |in_field| {
+                let modal = modal.clone();
+                let mut async_cx = async_cx.clone();
+                foreground
+                    .spawn(async move {
+                        let _ = own_window.update(&mut async_cx, |_, window, cx| {
+                            modal.update(cx, |this, cx| this.page_escaped(in_field, window, cx))
+                        });
+                    })
+                    .detach();
+            }),
+        }));
 }
 
 /// A press in the page is one GPUI never sees. Linux reports it from Chromium's X11 child and
