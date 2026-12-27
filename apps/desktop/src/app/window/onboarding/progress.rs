@@ -58,7 +58,7 @@ impl SetupProgress {
             .filter(|id| !self.skipped.contains(id))
             .position(|id| Some(id) == signing_in.as_ref());
         self.sign_in_index = current.unwrap_or(0);
-        if !matches!(self.screen, Screen::Welcome | Screen::Look | Screen::Terminal | Screen::Pick)
+        if !matches!(self.screen, Screen::Welcome | Screen::Look | Screen::Pick)
             // Set up agents later can leave every picked agent out; past Setting your agents
             // up that is a real place to resume.
             && ((self.screen == Screen::SettingUp
@@ -119,10 +119,7 @@ impl GpuiOnboardingWindow {
         saved.validate_picks();
         self.picked = saved.picked;
         self.picked_by_user = saved.picked_by_user
-            || !matches!(
-                saved.screen,
-                Screen::Welcome | Screen::Look | Screen::Terminal | Screen::Pick
-            );
+            || !matches!(saved.screen, Screen::Welcome | Screen::Look | Screen::Pick);
         self.more_open = saved.more_open;
         self.setup.skipped = saved.skipped;
         self.cli_detected_reported = saved.cli_detected;

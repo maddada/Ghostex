@@ -1,5 +1,6 @@
 //! Screen 1, Pick your agents: four big cards, the More agents card under them (every other agent
-//! Ghostex supports, model.rs `more_agents_from_hud_answer`), Next.
+//! Ghostex supports, model.rs `more_agents_from_hud_answer`), how often agents run in a terminal
+//! under a separator line (terminal_row.rs), Next.
 //!
 //! CDXC:Onboarding 2026-12-09 DECISION:
 //! User (onboarding v2 brief): "If the picked agent isn't installed, Next installs it automatically. Show a loading screen that says 'Setting your agents up' while that runs." And, of the Discord report where Codex picked in onboarding never became the default: "After onboarding, the picked agent must be the default, be on, and a chat must open." Next saves the first agent picked as `defaultPromptAgentId` and turns every picked agent on for new chats before anything else (setting_up.rs); Finish remembers the default as the agent new chats start with (app/onboarding_modal_lifecycle.rs). Supersedes CDXC:Onboarding 2026-11-21 (Q4369), which saved whichever installed agent the old Agents step showed. Superseded for failed installs by CDXC:Onboarding 2026-12-15 in setting_up.rs (Q1590: Continue without it, Set up agents later).
@@ -142,7 +143,7 @@ impl GpuiOnboardingWindow {
 
     /// The More agents the list shows: an agent Ghostex has no way to install here only once the
     /// agent check finds it installed (CDXC:Onboarding 2026-12-09 in model.rs), and one that only
-    /// runs in a terminal only for those who use agents there (terminal_step.rs).
+    /// runs in a terminal only for those who use agents there (terminal_row.rs).
     fn more_agents_shown(&self) -> Vec<&MoreAgent> {
         let terminal_shown = self
             .settings
@@ -280,6 +281,7 @@ impl GpuiOnboardingWindow {
                     .children(grid_rows(cards, 2, 14.0))
                     .children(self.render_more_card(cx)),
             )
+            .child(self.render_terminal_row(cx))
             .child(div().flex_1())
             .children(self.render_background_notice())
             .into_any_element();

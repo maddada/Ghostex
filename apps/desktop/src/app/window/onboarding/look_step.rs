@@ -393,7 +393,7 @@ impl GpuiOnboardingWindow {
             "Continue",
             false,
             false,
-            bind_press(cx, |this: &mut Self, _, cx| this.go(Screen::Terminal, cx)),
+            bind_press(cx, |this: &mut Self, _, cx| this.go(Screen::Pick, cx)),
         );
         (body, footer_row(Some(back), vec![next]))
     }
