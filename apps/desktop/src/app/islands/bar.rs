@@ -1,10 +1,10 @@
 //! An island's bar: which chat, terminal or page it shows and how that is doing, its tabs when it holds several, and
-//! its three dots and its close button. The one the user is in has the controls of Classic's header too (`bar_buttons`).
+//! New pane, its three dots and its close button. The one the user is in has the controls of Classic's header too (`bar_buttons`).
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
-//! User: "for the flow panes we should never have them show the close button on the left side, it should always be on the top right pls even no matter the setting about placement of close button". So the close button is last in every bar, after the three dots, and Close buttons on the right (`closeButtonsOnRight`) has no say here. Since it is always in sight in the pane the user is in, it closes only the tab in front, and the pane with its last one; the three dots close all. Supersedes the same day's icon at the bar's start that turned into the close button under the pointer.
+//! User: "for the flow panes we should never have them show the close button on the left side, it should always be on the top right pls even no matter the setting about placement of close button". So the close button is last in every bar, and Close buttons on the right (`closeButtonsOnRight`) has no say here. Since it is always in sight in the pane the user is in, it closes only the tab in front, and the pane with its last one; the three dots close all. Supersedes the same day's icon at the bar's start that turned into the close button under the pointer.
 
-use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, TileId};
+use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, TileId, Width};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Hsla, InteractiveElement as _, IntoElement as _,
     MouseButton, MouseDownEvent, ParentElement as _, Role, SharedString, Stateful,
@@ -16,15 +16,15 @@ use super::back_forward::BackForwardPlace;
 use super::bar_buttons::{self, SlotLook};
 use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
-use super::tabs::{BETWEEN, readable};
+use super::tabs::{BETWEEN, FROM_EDGE, readable};
 use crate::GhostexGpuiApp;
-use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_TERMINAL};
+use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_MAXIMIZE, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
 use crate::app::model::TabSound;
 use crate::navigation_history::{BACK_FORWARD_WIDTH, GpuiNavigationHistoryState};
 
 pub(super) const TEXT: f32 = 13.5;
-const BUTTON: f32 = 26.0;
+pub(super) const BUTTON: f32 = 26.0;
 pub(super) const DOT: f32 = 8.0;
 const ICON: f32 = 15.4;
 /// Between an island's icon, title, dot and speaker.
@@ -41,10 +41,14 @@ const LEAST: f32 = 0.2;
 /// What a chat's title or an island's tabs keep beside the header's controls, and the tabs beside a
 /// page's Annotate.
 const NAME_LEAST: f32 = 120.0;
+/// Kept free beside an island's tabs, to pick the island up by.
+const GRIP: f32 = 20.0;
 const BAR_GROUP: &str = "island-bar";
+/// keys.rs's.
+pub(super) const FILL_KEYS: &str = "cmd+alt+enter";
 
 /// CDXC:Islands 2026-12-25 DECISION:
-/// User: "what i wanted to show in these 3 dots at the top is the stuff related to the pane itself only (i saw these appear when i right clicked on the pane basically)" and "the 3 dots at the top need to come after the maximise/tile button there (from the left)". So they open the very menu a right-click on the bar does (`menu_items` in menu.rs). Supersedes 2026-12-24, when a chat's opened the chat's own menu. Since 2026-12-26 (bar_buttons.rs) every island has them, beside its close button, and fill is a row of theirs.
+/// User: "what i wanted to show in these 3 dots at the top is the stuff related to the pane itself only (i saw these appear when i right clicked on the pane basically)" . Where they are: `bar_buttons.rs`, 2026-12-27. They open the very menu a right-click on the bar does (`menu_items` in menu.rs). Supersedes 2026-12-24, when a chat's opened the chat's own menu. Since 2026-12-26 (bar_buttons.rs) every island has them. Fill was a row of theirs for a day and is a button again (`fill_button`).
 pub(super) fn menu_trigger(id: TileId) -> String {
     format!("island-menu:{}", id.0)
 }
@@ -67,6 +71,7 @@ pub(super) struct BarLook {
     /// The user is in it, and then what it has of the header's controls.
     current: bool,
     slots: Vec<SlotLook>,
+    filled: Option<bool>,
     /// It has Back and Forward, and which of them has somewhere to go.
     back_forward: Option<GpuiNavigationHistoryState>,
     /// The theme's.
@@ -100,6 +105,14 @@ pub(super) fn face_icon(face: &Face, size: f32) -> Option<AnyElement> {
         }
     };
     Some(div().flex_none().child(icon).into_any_element())
+}
+
+/// The same in a bar, where a chat without an agent yet has one too.
+pub(super) fn tab_icon(face: &Face, size: f32) -> AnyElement {
+    face_icon(face, size).unwrap_or_else(|| {
+        let path = "titlebar/message-circle.svg";
+        titlebar_svg_icon(path, size, titlebar_icon_color()).into_any_element()
+    })
 }
 
 /// What a page's speaker says, while it has one.
@@ -233,10 +246,10 @@ impl IslandsStage {
             };
             self.app.update(cx, buttons).ok()
         });
-        let start = if alone && back_forward.is_none() {
-            14.0
-        } else {
-            8.0
+        let start = match back_forward {
+            Some(_) => 8.0,
+            None if alone => 14.0,
+            None => FROM_EDGE,
         };
         // The space a title or the tabs begin with stays right of the two buttons.
         let before = if back_forward.is_some() {
@@ -246,14 +259,16 @@ impl IslandsStage {
         };
         let add_tab_room = if has_view { BUTTON + GAP } else { 0.0 };
         let menu_open = self.open_menu_trigger.as_deref() == Some(menu_trigger(id).as_str());
+        let picking = self.picks_new_pane(Some(id));
         let room = width - 2.0 - start - before - END;
         // In a narrow bar a page's address gets shorter first, then the header's controls go, then
         // the default browser's button, then its title, and Annotate, which has its shortcut too,
         // goes last.
         let heard = page.is_some_and(|page| page.sound.is_some());
         let marks = ICON + if heard { ICON_GAP + SPEAKER } else { 0.0 };
-        // The three dots and the close button.
-        let ends = 2.0 * BUTTON + GAP;
+        let filled = self.fills_window(id);
+        // The three dots, fill and the close button.
+        let ends = 2.0 * BUTTON + GAP + filled.map_or(0.0, |_| BUTTON + GAP);
         let free = room - ends - GAP - add_tab_room;
         let name = match (page, alone) {
             (Some(_), true) => page_controls_least(true) + GAP + room * LEAST,
@@ -307,11 +322,7 @@ impl IslandsStage {
                     let Some(face) = self.face(content) else {
                         return what;
                     };
-                    // A chat without an agent yet has none.
-                    let icon = face_icon(face, ICON).unwrap_or_else(|| {
-                        let path = "titlebar/message-circle.svg";
-                        titlebar_svg_icon(path, ICON, titlebar_icon_color()).into_any_element()
-                    });
+                    let icon = tab_icon(face, ICON);
                     let shows = page.is_none_or(|page| {
                         // It has the space left of a page's buttons and address, which are in the
                         // middle, and a fifth of the bar at least.
@@ -331,9 +342,9 @@ impl IslandsStage {
                 } else {
                     let page =
                         page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
-                    let room = (room - buttons - GAP - page - add_tab_room).max(0.0);
+                    let room = (room - buttons - GAP - page - add_tab_room - GRIP).max(0.0);
                     what.gap(px(BETWEEN))
-                        .children(self.tabs(tile, room, window, cx))
+                        .child(self.tabs(tile, room, window, cx))
                         .children(add_tab_btn)
                 }
             });
@@ -380,12 +391,11 @@ impl IslandsStage {
                     .flex()
                     .items_center()
                     .gap(px(GAP))
-                    .when(!menu_open && !current, |buttons| {
+                    .when(!menu_open && !picking && !current, |buttons| {
                         buttons
                             .opacity(0.0)
                             .group_hover(BAR_GROUP, |buttons| buttons.opacity(1.0))
                     })
-                    .children(slots)
                     .child({
                         let anchor = more_owner.clone();
                         button("more", TITLEBAR_ICON_DOTS, 15.0, BUTTON, "More", "")
@@ -400,6 +410,8 @@ impl IslandsStage {
                                 }
                             })
                     })
+                    .children(slots)
+                    .children(filled.map(|filled| self.fill_button(id, filled, current, cx)))
                     .child({
                         // What the keys do too: of several tabs the one in front.
                         let (label, front) =
@@ -413,6 +425,40 @@ impl IslandsStage {
                         )
                     }),
             )
+    }
+
+    /// Whether the pane has the window to itself, or nothing when it is the only column of its
+    /// strip, which has the window anyway.
+    pub(super) fn fills_window(&self, id: TileId) -> Option<bool> {
+        let lane = self.scene.lanes.lane_of(id)?;
+        if lane.columns.len() < 2 {
+            return None;
+        }
+        let column = lane.columns.get(lane.find(id)?.col)?;
+        Some(column.width == Width::Fill)
+    }
+
+    /// CDXC:Islands 2026-12-27 DECISION:
+    /// User: "please put the maximize button here to the left of the x button exactly". So fill is a button right before the close button, with nothing ever between the two, and it stays in a narrow bar and can't be unpinned, like the three dots and the close button. Supersedes 2026-12-26, when it was a row of the three dots.
+    fn fill_button(
+        &self,
+        id: TileId,
+        filled: bool,
+        current: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (label, icon) = if filled {
+            ("Share the window", "titlebar/minimize.svg")
+        } else {
+            ("Fill the window", TITLEBAR_ICON_MAXIMIZE)
+        };
+        // The keys fill the pane the user is in.
+        let keys = if current { FILL_KEYS } else { "" };
+        button("fill", icon, 15.0, BUTTON, label, keys).on_click(cx.listener(
+            move |stage, _, _, cx| {
+                stage.toggle_fill(id, cx);
+            },
+        ))
     }
 
     /// Whether the bar has Back and Forward, and which of them has somewhere to go.
@@ -437,6 +483,7 @@ impl IslandsStage {
             active: tile.active,
             current: self.is_current(tile),
             slots: self.bar_slots(tile, cx),
+            filled: self.fills_window(tile.id),
             back_forward: self.bar_back_forward(tile, cx),
             ink: titlebar_text_color(),
         }

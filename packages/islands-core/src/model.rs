@@ -126,6 +126,19 @@ impl Tile {
         }
     }
 
+    /// Adds a tab before the one at `at`. The one in front stays in front.
+    pub(crate) fn insert(&mut self, at: usize, content: Content) {
+        let tab = Tab {
+            id: TabId(fresh()),
+            content,
+            from: None,
+        };
+        self.tabs.insert(at, tab);
+        if at <= self.active {
+            self.active += 1;
+        }
+    }
+
     /// Takes a tab out. The one in front goes back to the tab it was opened from, if that is here.
     pub(crate) fn remove(&mut self, index: usize) -> Tab {
         let tab = self.tabs.remove(index);
@@ -169,6 +182,8 @@ pub struct Column {
     pub id: ColumnId,
     pub tiles: Vec<Tile>,
     pub width: Width,
+    /// The width it goes back to when it no longer fills the view.
+    pub unfilled: Width,
 }
 
 impl Column {
@@ -177,6 +192,7 @@ impl Column {
             id: ColumnId(fresh()),
             tiles,
             width,
+            unfilled: Width::Auto,
         }
     }
 }

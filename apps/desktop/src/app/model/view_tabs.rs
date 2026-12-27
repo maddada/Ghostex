@@ -318,6 +318,8 @@ pub(crate) struct ViewTabDragPreview {
     /// An extension view's own manifest icon, drawn instead of `icon` (render/view_tab_strip.rs).
     pub(crate) image: Option<std::sync::Arc<gpui::Image>>,
     pub(crate) label: String,
+    /// As wide as the tab is in its strip.
+    pub(crate) width: f32,
 }
 
 impl Render for ViewTabDragPreview {
@@ -325,7 +327,7 @@ impl Render for ViewTabDragPreview {
         drag_ghost_surface(div(), 1.0)
             .flex()
             .h(px(WORKAREA_VIEW_TAB_HEIGHT))
-            .w(px(WORKAREA_VIEW_TAB_WIDTH))
+            .w(px(self.width))
             .items_center()
             .gap(px(6.0))
             .overflow_hidden()

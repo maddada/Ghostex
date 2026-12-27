@@ -34,14 +34,17 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::{Arc, LazyLock, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, LazyLock, Mutex, MutexGuard,
+    },
     time::{Duration, Instant},
 };
 
 use rusqlite::{Connection, Row, TransactionState};
 
 /// How often a kept table is read whole although no write was seen.
-const RECHECK_EVERY: Duration = Duration::from_secs(300);
+pub(crate) const RECHECK_EVERY: Duration = Duration::from_secs(300);
 /// Databases kept at once per table (parallel tests open many in one process).
 const MAX_DATABASES: usize = 4;
 /// More changed rows than this are read with one query over the table.
@@ -55,9 +58,13 @@ pub(crate) enum FollowedTable {
     Coordinators,
     Sessions,
     SessionChatResources,
+    RemoteThreads,
+    /// What is waiting in each chat (`session_chat_queue_stored`): nine small tables followed as
+    /// one, with every row as row 0.
+    ChatQueues,
 }
 
-const TABLES: [(&str, FollowedTable); 5] = [
+const TABLES: [(&str, FollowedTable); 15] = [
     ("coordinator_threads", FollowedTable::CoordinatorThreads),
     (
         "coordinator_work_items",
@@ -69,6 +76,16 @@ const TABLES: [(&str, FollowedTable); 5] = [
         "session_chat_resources",
         FollowedTable::SessionChatResources,
     ),
+    ("coordinator_remote_threads", FollowedTable::RemoteThreads),
+    ("session_chat_queued_prompts", FollowedTable::ChatQueues),
+    ("session_chat_queue_versions", FollowedTable::ChatQueues),
+    ("session_chat_model_selections", FollowedTable::ChatQueues),
+    ("session_chat_drafts", FollowedTable::ChatQueues),
+    ("session_chat_draft_versions", FollowedTable::ChatQueues),
+    ("session_chat_delivered_drafts", FollowedTable::ChatQueues),
+    ("session_agent_restarts", FollowedTable::ChatQueues),
+    ("session_secret_lines", FollowedTable::ChatQueues),
+    ("session_chat_first_messages", FollowedTable::ChatQueues),
 ];
 
 #[derive(Default)]
@@ -129,6 +146,32 @@ impl FollowedTable {
         (!changes.renumbering).then_some(Mark(changes.at))
     }
 
+    /// The moment a read transaction on `db` is about to begin, for `still_holds` inside it. `None`
+    /// when a read is already going on, which fixed an earlier moment.
+    pub(crate) fn before_read_transaction(self, db: &Connection) -> Option<Mark> {
+        (view(db) == Some(View::Latest))
+            .then(|| self.mark())
+            .flatten()
+    }
+
+    /// Whether `row`, read after `mark`, is what a connection with this `view` would read now.
+    /// `begun` is from `before_read_transaction`, for the transaction it is in.
+    pub(crate) fn still_holds(
+        self,
+        row: i64,
+        mark: Mark,
+        view: Option<View>,
+        begun: Option<Mark>,
+    ) -> bool {
+        let since = match view {
+            Some(View::Latest | View::Writing) => Some(mark),
+            // Unchanged up to now since both moments: the same in between, where this read is.
+            Some(View::Fixed) => begun.map(|begun| begun.min(mark)),
+            None => None,
+        };
+        since.is_some_and(|since| self.unchanged(row, since))
+    }
+
     /// Whether nobody wrote `row` since `mark`, and nobody is writing it now.
     pub(crate) fn unchanged(self, row: i64, mark: Mark) -> bool {
         let changes = changes(self);
@@ -157,7 +200,7 @@ pub(crate) fn view(db: &Connection) -> Option<View> {
     db.path().filter(|path| !path.is_empty())?;
     if !followed_connections()
         .as_ref()
-        .is_some_and(|followed| followed.contains(&handle(db)))
+        .is_some_and(|followed| followed.contains_key(&handle(db)))
     {
         return None;
     }
@@ -173,18 +216,26 @@ pub(crate) fn view(db: &Connection) -> Option<View> {
 /// The rows one pooled connection has written since its marks were last released.
 pub(super) struct RowWrites {
     connection: usize,
+    /// This connection's number in `FOLLOWED`.
+    number: u64,
     rows: Mutex<HashSet<(FollowedTable, i64)>>,
 }
 
-/// The connections whose writes are followed, by their SQLite handle.
-static FOLLOWED: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+/// The connections whose writes are followed, by their SQLite handle, each with a number of its own.
+///
+/// CDXC:ServerDaemon 2026-12-27 WHY:
+/// SQLite gives a closed connection's memory to the next one, which can be on this list before the
+/// closed one is taken off. Taken off by its handle alone, the closed one took the new one with it,
+/// and that connection read everything from the database for as long as it lived.
+static FOLLOWED: Mutex<Option<HashMap<usize, u64>>> = Mutex::new(None);
+static NEXT_NUMBER: AtomicU64 = AtomicU64::new(0);
 
 fn handle(db: &Connection) -> usize {
     // SAFETY: the pointer is only compared, never followed.
     unsafe { db.handle() as usize }
 }
 
-fn followed_connections() -> MutexGuard<'static, Option<HashSet<usize>>> {
+fn followed_connections() -> MutexGuard<'static, Option<HashMap<usize, u64>>> {
     FOLLOWED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -193,11 +244,13 @@ fn followed_connections() -> MutexGuard<'static, Option<HashSet<usize>>> {
 impl RowWrites {
     pub(super) fn of(db: &Connection) -> Arc<Self> {
         let connection = handle(db);
+        let number = NEXT_NUMBER.fetch_add(1, Ordering::Relaxed);
         followed_connections()
-            .get_or_insert_with(HashSet::new)
-            .insert(connection);
+            .get_or_insert_with(HashMap::new)
+            .insert(connection, number);
         Arc::new(Self {
             connection,
+            number,
             rows: Mutex::default(),
         })
     }
@@ -206,6 +259,10 @@ impl RowWrites {
     pub(super) fn note(&self, table: &str, row: i64) {
         let Some((_, table)) = TABLES.iter().find(|(name, _)| *name == table) else {
             return;
+        };
+        let row = match table {
+            FollowedTable::ChatQueues => 0,
+            _ => row,
         };
         let mut rows = self
             .rows
@@ -241,7 +298,9 @@ impl Drop for RowWrites {
     fn drop(&mut self) {
         self.finish();
         if let Some(followed) = followed_connections().as_mut() {
-            followed.remove(&self.connection);
+            if followed.get(&self.connection) == Some(&self.number) {
+                followed.remove(&self.connection);
+            }
         }
     }
 }
@@ -435,7 +494,7 @@ fn read_one<T: KeptTable>(db: &Connection, row: i64) -> Option<Option<T::Row>> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
 
     use super::*;
     use crate::storage::{pool::borrow_gxserver_database, GxserverDatabase};
@@ -475,6 +534,20 @@ mod tests {
 
     fn ask(db: &Connection) -> BTreeMap<i64, i64> {
         kept::<Goals>(db).expect("a pooled connection").0.clone()
+    }
+
+    /// Which of two connections SQLite gives the same memory is luck, so this puts both on the list
+    /// by hand, in the order that took the living one off.
+    #[test]
+    fn a_closed_connection_takes_only_itself_off_the_list() {
+        let folder = tempfile::tempdir().unwrap();
+        let db = Connection::open(folder.path().join("state.db")).unwrap();
+        let closed = RowWrites::of(&db);
+        let living = RowWrites::of(&db);
+        drop(closed);
+        assert_eq!(view(&db), Some(View::Latest));
+        drop(living);
+        assert_eq!(view(&db), None);
     }
 
     /// A row kept too long would show an old state for minutes and nobody could tell why, so this

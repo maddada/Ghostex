@@ -7,10 +7,9 @@ use serde_json::{Value, json};
 
 use ghostex_gx_core::custom_links::CUSTOM_LINK_COMMAND_TYPE;
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_ACCOUNT_USAGE_ITEM, RAIL_COMMAND_TYPE, RAIL_ITEMS, RAIL_KEPT_SETTINGS_KEY,
-    RAIL_MENU_GROUPS, RAIL_MENU_PANELS, RailKept, RailLayout, RailSection, is_rail_foot_item,
-    is_rail_separator_key, rail_extension_pin_id, rail_extension_pin_key, rail_item, rail_layout,
-    rail_link_pin_id,
+    RAIL_COMMAND_TYPE, RAIL_ITEMS, RAIL_KEPT_SETTINGS_KEY, RAIL_MENU_GROUPS, RAIL_MENU_PANELS,
+    RailKept, RailLayout, RailSection, is_rail_foot_item, is_rail_separator_key,
+    rail_extension_pin_id, rail_extension_pin_key, rail_item, rail_layout, rail_link_pin_id,
 };
 
 use super::model::{RailDropTarget, sidebar_rail_kept};
@@ -189,7 +188,8 @@ impl GhostexGpuiApp {
             && !self.sidebar_rail_item_state("storage", cx).showing;
         let items: Vec<_> = RAIL_ITEMS
             .iter()
-            .filter(|item| item.group == group)
+            // The gear is always on the rail (CDXC:Sidebar 2026-12-27 on gx-core `RAIL_FOOT_ITEM`).
+            .filter(|item| item.group == group && !is_rail_foot_item(item.key))
             .filter(|item| {
                 !layout.contains(item.key)
                     || (item.key == "mainHub" && main_hub_in_sidebar)
@@ -299,14 +299,14 @@ impl GhostexGpuiApp {
     /// - A separator: Remove, plus Move to top for a bottom separator.
     /// - A pinned link: Edit…, Change icon…, Add separator, Unpin from rail.
     /// - A pinned built-in rail item or extension view: Add separator, Unpin from rail.
-    /// - The Account usage switch, which is no pin: nothing more.
+    /// - The Settings gear, which is always there: no menu.
     /// - A temporary (unpinned) rail item: Pin to rail, Pin to bottom.
     pub(crate) fn sidebar_rail_item_menu(&self, key: &str) -> Value {
         let layout = sidebar_rail_layout_now();
         let pos = layout.position(key);
         let keep = keep_row(key, sidebar_rail_kept(&layout).contains(key));
-        if key == RAIL_ACCOUNT_USAGE_ITEM {
-            return json!([keep]);
+        if is_rail_foot_item(key) {
+            return json!([]);
         }
         if is_rail_separator_key(key) {
             let mut rows = vec![keep];
@@ -338,23 +338,6 @@ impl GhostexGpuiApp {
                 "disabled": false,
             }));
             return Value::Array(rows);
-        }
-        // The Settings gear stays at the rail's very bottom and Usage over the Account usage
-        // switch: their menus only tuck them away and unpin them (CDXC:Sidebar 2026-11-25 on gx-core `RAIL_FOOT_ITEM`,
-        // 2026-12-03 on `RAIL_USAGE_ITEM`); ⋯ pins them again.
-        if is_rail_foot_item(key) {
-            return json!([keep, {
-                "label": "Unpin from rail",
-                "icon": "pin-outline",
-                "command": {
-                    "type": SIDEBAR_RAIL_COMMAND_TYPE,
-                    "op": "pin",
-                    "key": key,
-                    "pinned": false,
-                },
-                "checked": false,
-                "disabled": false,
-            }]);
         }
         let mut rows = Vec::new();
         #[cfg(not(ghostex_web))]
@@ -526,7 +509,7 @@ impl GhostexGpuiApp {
             return true;
         }
         // A rail item, a pinned link (`link:<id>`), an extension's view (`ext:<id>`), a separator
-        // (`sep:<id>`), or the Account usage switch.
+        // (`sep:<id>`).
         let Some(key) = command
             .get("key")
             .and_then(Value::as_str)
@@ -535,7 +518,6 @@ impl GhostexGpuiApp {
                     || rail_link_pin_id(key).is_some()
                     || rail_extension_pin_id(key).is_some()
                     || is_rail_separator_key(key)
-                    || *key == RAIL_ACCOUNT_USAGE_ITEM
             })
             .map(str::to_string)
         else {

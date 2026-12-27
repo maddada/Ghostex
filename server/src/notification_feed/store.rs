@@ -736,6 +736,30 @@ fn safety_card_title(db: &Connection, row: &Value) -> DomainResult<Option<String
         .and_then(|session| crate::model_switch_question::open_card_title(&session)))
 }
 
+/// Whether all this session asks of the user is snoozed in the Inbox: its rows that ask for them
+/// leave the bell's count and the app icon's until a snooze ends or something new is asked
+/// (CDXC:SessionStatus 2026-12-27 in session_snoozed_waits.rs).
+fn asks_are_snoozed(db: &Connection, project_id: &str, session_id: &str) -> DomainResult<bool> {
+    let Some(session) = DomainRepository::new(db, "").get_session(project_id, session_id)? else {
+        return Ok(false);
+    };
+    let now = now_iso();
+    let waits_snoozed = crate::session_snoozed_waits::all_snoozed(&session, &now);
+    let waits = !waits_snoozed
+        && (crate::session_approval::session_asks_permission(&session, &now)
+            || crate::session_approval::session_awaits_answer(&session));
+    let key = (project_id.to_string(), session_id.to_string());
+    if waits
+        || crate::session_chat_async_questions::pending_question_count(&session) > 0
+        || crate::session_chat_open_questions::open_question_count(&session) > 0
+        || crate::session_needs_you::open_count(&session) > 0
+        || crate::coordinators::open_unsnoozed_ask_count(db, &key) > 0
+    {
+        return Ok(false);
+    }
+    Ok(waits_snoozed || crate::session_snoozed_waits::has_snoozed_asks(db, &session))
+}
+
 fn approval_row_waits(
     db: &Connection,
     id: &str,
@@ -896,7 +920,7 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
     }
     let mut statement = db
         .prepare(
-            "SELECT id, projectId, sessionId, readAt, deferredAt, seenAt FROM notification_feed \
+            "SELECT id, projectId, sessionId, readAt, deferredAt, seenAt, kind FROM notification_feed \
              ORDER BY (deferredAt IS NOT NULL) ASC, \
              CASE WHEN deferredAt IS NULL THEN createdAt END DESC, deferredAt ASC, id DESC",
         )
@@ -910,17 +934,20 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
+                row.get::<_, String>(6)?,
             ))
         })
         .map_err(sql_error)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(sql_error)?;
     let mut approvals = std::collections::HashMap::new();
+    let mut snoozed = std::collections::HashMap::new();
     let mut seen_by_id = std::collections::HashMap::new();
     let mut unread_count = 0usize;
     let mut unseen_count = 0usize;
     let mut next_unread: Option<(String, Option<String>)> = None;
-    for (id, project, session, read_at, deferred_at, seen_at) in rows {
+    let mut quiet_rows = std::collections::HashSet::new();
+    for (id, project, session, read_at, deferred_at, seen_at, kind) in rows {
         let approval = match approvals.get(&session) {
             Some(approval) => *approval,
             None => {
@@ -933,6 +960,20 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
             && newest_by_session
                 .get(&session)
                 .is_some_and(|newest| newest == &id);
+        if approval_row || (read_at.is_none() && kind == NOTIFICATION_FEED_KIND_NEEDS_INPUT) {
+            let quiet = match snoozed.get(&session) {
+                Some(quiet) => *quiet,
+                None => {
+                    let quiet = asks_are_snoozed(db, &project, &session)?;
+                    snoozed.insert(session.clone(), quiet);
+                    quiet
+                }
+            };
+            if quiet {
+                quiet_rows.insert(id);
+                continue;
+            }
+        }
         let is_seen = seen_at.is_some() || (read_at.is_some() && !approval_row);
         seen_by_id.insert(id.clone(), is_seen);
         if read_at.is_none() || approval_row {
@@ -946,6 +987,15 @@ pub(crate) fn read_notification_feed_state(db: &Connection) -> DomainResult<Valu
         }
     }
     for item in &mut items {
+        // Stored as it was, so it is unread again when the snooze ends.
+        if item["id"]
+            .as_str()
+            .is_some_and(|id| quiet_rows.contains(id))
+        {
+            item["read"] = Value::Bool(true);
+            item["seen"] = Value::Bool(true);
+            continue;
+        }
         let active = item["sessionId"].as_str().is_some_and(|session| {
             approvals.get(session) == Some(&true)
                 && newest_by_session

@@ -221,24 +221,7 @@ impl NativeChatView {
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(str::to_string);
-            let pending_worktree_action = self
-                .pending_target_tray
-                .as_ref()
-                .filter(|tray| !target.is_main_hub && tray.project_id == target.project_id)
-                .and_then(|tray| {
-                    let mut action = serde_json::Map::new();
-                    action.insert("type".to_string(), json!("setDraftWorktree"));
-                    if let Some(mode) = tray.mode.as_deref() {
-                        action.insert("mode".to_string(), json!(mode));
-                    }
-                    if let Some(branch) = tray.base_branch.as_deref() {
-                        action.insert("baseBranch".to_string(), json!(branch));
-                    }
-                    if let Some(key) = tray.worktree_key.as_deref() {
-                        action.insert("worktreeKey".to_string(), json!(key));
-                    }
-                    (action.len() > 1).then_some(Value::Object(action))
-                });
+            submission["worktree"] = self.pending_worktree_choice(&target);
             self.pending_target_move_in_flight = true;
             // Show the optimistic sent message row at 0 ms before the server move finishes.
             self.watch_send(send_request_id.clone(), submission.clone(), cx);
@@ -260,7 +243,6 @@ impl NativeChatView {
                 send_request_id,
                 submission,
                 original_draft,
-                pending_worktree_action,
             };
             cx.defer(move |cx| {
                 app.update(cx, |app, cx| {

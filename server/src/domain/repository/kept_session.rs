@@ -29,8 +29,9 @@ const KEPT_SESSIONS: usize = 2_048;
 /// A longer list is read from the database: keeping it would push out the chats at work.
 const LONGEST_KEPT_LIST: usize = KEPT_SESSIONS / 4 * 3;
 /// A chat is read again after this long although no write was seen, for a person who edits the
-/// database by hand.
-const RECHECK_EVERY: Duration = Duration::from_secs(60);
+/// database by hand. As long as `storage::kept_rows` waits: every minute, this read about 1,600 chats
+/// on a server with nothing to do, 19 MB (the coordinators' threads and the open chats).
+const RECHECK_EVERY: Duration = Duration::from_secs(300);
 
 /// A chat as its row says, with a hash of the row's stored columns.
 #[derive(Clone)]
@@ -133,9 +134,7 @@ impl Listed {
 /// The moment a read transaction on `db` is about to begin, for `read_frame_session` inside it.
 /// `None` when a read is already going on, which fixed an earlier moment.
 pub(crate) fn before_read_transaction(db: &Connection) -> Option<Mark> {
-    (kept_rows::view(db) == Some(View::Latest))
-        .then(|| TABLE.mark())
-        .flatten()
+    TABLE.before_read_transaction(db)
 }
 
 fn key(db: &Connection, project_id: &str, session_id: &str) -> Key {
@@ -148,16 +147,7 @@ fn key(db: &Connection, project_id: &str, session_id: &str) -> Key {
 
 /// The kept chat, if it is what `db` would read now.
 fn still_stored(row: i64, kept: &Kept, view: Option<View>, begun: Option<Mark>) -> bool {
-    if kept.read_at.elapsed() >= RECHECK_EVERY {
-        return false;
-    }
-    let since = match view {
-        Some(View::Latest | View::Writing) => Some(kept.mark),
-        // Unchanged up to now since both moments: the same in between, where this read is.
-        Some(View::Fixed) => begun.map(|begun| begun.min(kept.mark)),
-        None => None,
-    };
-    since.is_some_and(|since| TABLE.unchanged(row, since))
+    kept.read_at.elapsed() < RECHECK_EVERY && TABLE.still_holds(row, kept.mark, view, begun)
 }
 
 /// The chat for a frame, inside the read transaction `begun` was taken for: the whole chat, or only
@@ -517,8 +507,9 @@ mod tests {
                             }
                         }
                         // A frame's read transaction sees one moment, and so must its chat.
+                        // `begun` itself is `None` while another test renumbers its own rows.
+                        assert_eq!(kept_rows::view(&db), Some(View::Latest));
                         let begun = before_read_transaction(&db);
-                        assert!(begun.is_some());
                         let moment = db.unchecked_transaction().unwrap();
                         let first = stored(&moment, chat);
                         ask(&open(), chat);

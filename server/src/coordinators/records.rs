@@ -1,8 +1,11 @@
 //! The `coordinators` and `coordinator_threads` rows (migration 0041).
 
-use std::sync::{
-    atomic::{AtomicU64, AtomicUsize, Ordering},
-    Arc,
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        Arc,
+    },
 };
 
 use chrono::{SecondsFormat, Utc};
@@ -10,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
 use super::kept::{KeptCoordinators, KeptThreads};
-use crate::domain::DomainStateError;
+use crate::domain::{repository::session_marks::session_marks, DomainStateError};
 use crate::storage::kept_rows::{self, kept, KeptTable, View};
 
 static COORDINATOR_THREADS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
@@ -346,7 +349,7 @@ pub(super) const THREAD_COLUMNS: &str = "projectId, sessionId, coordinatorProjec
 
 /// For one row by its key: inside a write transaction its own query costs less than putting the
 /// whole table in order again around the rows written so far.
-fn kept_outside_a_write<T: KeptTable>(db: &Connection) -> Option<Arc<T>> {
+pub(super) fn kept_outside_a_write<T: KeptTable>(db: &Connection) -> Option<Arc<T>> {
     (kept_rows::view(db) == Some(View::Latest))
         .then(|| kept::<T>(db))
         .flatten()
@@ -377,25 +380,37 @@ pub fn read_coordinator(
 pub fn list_coordinator_keys_with_lifecycle(
     db: &Connection,
 ) -> Result<Vec<CoordinatorKeyLifecycle>, DomainStateError> {
-    let mut statement = db
-        .prepare_cached(
-            "SELECT c.projectId, c.sessionId, s.lifecycleState \
-             FROM coordinators c \
-             LEFT JOIN sessions s ON s.projectId = c.projectId AND s.sessionId = c.sessionId \
-             ORDER BY c.createdAt",
-        )
-        .map_err(sql_error)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok(CoordinatorKeyLifecycle {
-                key: (row.get(0)?, row.get(1)?),
-                lifecycle_state: row.get(2)?,
-            })
+    // The coordinators first: the chat of one that is there was there before it.
+    let keys = match kept::<KeptCoordinators>(db) {
+        Some(kept) => kept.keys(),
+        None => list_coordinators(db)?
+            .into_iter()
+            .map(|coordinator| (coordinator.project_id, coordinator.session_id))
+            .collect(),
+    };
+    let chats = session_marks(db).map_err(sql_error)?;
+    let coordinating: HashSet<(&str, &str)> = keys
+        .iter()
+        .map(|(project_id, session_id)| (project_id.as_str(), session_id.as_str()))
+        .collect();
+    let lifecycles: HashMap<(&str, &str), &str> = chats
+        .iter()
+        .map(|chat| {
+            let key = (chat.project_id.as_str(), chat.session_id.as_str());
+            (key, chat.lifecycle.as_str())
         })
-        .map_err(sql_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(sql_error)?;
-    Ok(rows)
+        .filter(|(key, _)| coordinating.contains(key))
+        .collect();
+    let listed = keys
+        .iter()
+        .map(|key| CoordinatorKeyLifecycle {
+            key: key.clone(),
+            lifecycle_state: lifecycles
+                .get(&(key.0.as_str(), key.1.as_str()))
+                .map(|lifecycle| lifecycle.to_string()),
+        })
+        .collect();
+    Ok(listed)
 }
 
 pub fn list_coordinators(db: &Connection) -> Result<Vec<CoordinatorRecord>, DomainStateError> {

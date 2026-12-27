@@ -47,11 +47,12 @@ impl Scene {
                 let Some(c) = lane.and_then(|l| l.columns.get_mut(l.focus.col)) else {
                     return false;
                 };
-                c.width = if c.width == Width::Fill {
-                    Width::Auto
+                if c.width == Width::Fill {
+                    c.width = c.unfilled;
                 } else {
-                    Width::Fill
-                };
+                    c.unfilled = c.width;
+                    c.width = Width::Fill;
+                }
                 self.leave_overview();
                 self.relayout(true);
                 true

@@ -429,6 +429,8 @@ fn main() {
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_storage_once();
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_media_gen_once();
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_docs_once();
+        // Docs and Usage left the rail's foot for its upper icons; after both are pinned (the same file).
+        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_docs_and_usage_up_once();
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_hey_ghostex_once();
         // The 2026-11-21 dark look is the default for a new install; an existing, set-up settings file
         // keeps the look it had (shared_settings/dark_look_default.rs). Before the first settings read too.

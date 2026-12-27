@@ -930,7 +930,35 @@ pub(crate) fn mobile_summary_for_session(
     to_mobile_session_list(&json!({ "sessions": [cli] }), &Map::new())["sessions"][0].clone()
 }
 
+/// The session as its dots read it: what is snoozed in the Inbox draws none, on every phone
+/// (gx-protocol `PresentationSession::quieted`, the same rule).
+fn quieted(session: &Value) -> Value {
+    let mut quiet = session.clone();
+    let Some(fields) = quiet.as_object_mut() else {
+        return quiet;
+    };
+    for key in [
+        "awaitingApproval",
+        "awaitingAnswer",
+        "blockedSince",
+        "blockedReason",
+    ] {
+        fields.remove(key);
+    }
+    if fields.get("quotaWaitState").and_then(Value::as_str) == Some("blocked") {
+        fields.insert("quotaWaitState".to_string(), json!("waiting"));
+    }
+    let finished = session.pointer("/attention/kind").and_then(Value::as_str) == Some("finished");
+    if fields.get("activity").and_then(Value::as_str) == Some("attention") && !finished {
+        fields.insert("activity".to_string(), json!("idle"));
+        fields.remove("attention");
+    }
+    quiet
+}
+
 fn to_mobile_session_summary(session: &Value) -> Value {
+    let quiet = (session.get("waitSnoozed") == Some(&Value::Bool(true))).then(|| quieted(session));
+    let session = quiet.as_ref().unwrap_or(session);
     let s = |key: &str| session.get(key);
     let mut map = Map::new();
     // CDXC:Drafts 2026-11-02 SEE-ALSO: apps/mobile/app/src/contract/sessionDrafts.ts and draftArrivals.ts need the draft marker and creation clock to put every unsent session into Drafts and to open Drafts when a new one lands there (packages/gx-core/src/sidebar_view/draft_arrivals.rs); the composer-text flag draws the row's draft dot.

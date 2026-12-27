@@ -175,6 +175,7 @@ fn print_of(
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (approval, questions).hash(&mut hasher);
     crate::secret_requests::secret_requests_identity(project_id, session_id).hash(&mut hasher);
+    crate::session_snoozed_waits::snoozed_waits_identity(project_id, session_id).hash(&mut hasher);
     // Every field the user's own marks and the agent's questions are kept in.
     for (name, value) in runtime.as_object().into_iter().flatten() {
         if name.starts_with("sessionChat") || name == crate::session_needs_you::RUNTIME_KEY {

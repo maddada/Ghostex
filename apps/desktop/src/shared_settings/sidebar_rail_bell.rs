@@ -58,7 +58,7 @@ pub fn migrate_sidebar_rail_settings_once() {
     );
 }
 
-/// Pins Usage (the line chart at the rail's foot) on `sidebarRailPins` in an existing settings
+/// Pins Usage (the line chart) on `sidebarRailPins` in an existing settings
 /// file, once, when the Usage window arrived (CDXC:Sidebar 2026-12-03 DECISION on
 /// `pin_usage_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs). The same shape as the
 /// gear's step, with its own marker, `sidebar-rail-usage-pinned`.
@@ -197,6 +197,27 @@ pub fn migrate_sidebar_rail_docs_once() {
         ),
         "pin Docs on the rail",
     );
+}
+
+/// Moves Docs and Usage from the rail's foot to the end of its upper icons in an existing settings
+/// file, once (CDXC:Sidebar 2026-12-27 on gx-core `RAIL_FOOT_ITEM`). After the steps that pin them.
+pub fn migrate_sidebar_rail_docs_and_usage_up_once() {
+    edit_rail_pins_once(
+        sidebar_rail_docs_and_usage_marker_file(),
+        ghostex_settings_catalog::move_docs_and_usage_up_on_saved_rail_pins,
+        (
+            "saved rail pins, docs and usage moved up",
+            "no saved rail pins with docs or usage to move",
+        ),
+        "move Docs and Usage up on the rail",
+    );
+}
+
+/// The marker of [`migrate_sidebar_rail_docs_and_usage_up_once`].
+pub(crate) fn sidebar_rail_docs_and_usage_marker_file() -> std::path::PathBuf {
+    ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-docs-and-usage-up")
 }
 
 /// Pins Media Gen on `sidebarRailPins` in an existing settings file, once.
