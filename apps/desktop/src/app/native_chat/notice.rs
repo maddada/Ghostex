@@ -904,6 +904,7 @@ impl NativeChatView {
                 shut: collapsed,
             }),
             press,
+            None,
             p,
         ))
     }
