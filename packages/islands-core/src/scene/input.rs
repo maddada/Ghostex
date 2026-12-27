@@ -33,6 +33,9 @@ pub struct Scroll {
     pub dy: f32,
     pub phase: Phase,
     pub shift: bool,
+    /// How far a wheel turns in one notch, which a wheel with finer steps sends in parts; 0 when
+    /// each of its events is one.
+    pub notch: f32,
     /// The keys for it are held, so it is the lanes' wherever the pointer is.
     pub always: bool,
     pub sideways: Sideways,
@@ -124,6 +127,9 @@ pub(crate) struct Swipe {
     /// Coasting after a gesture the lanes used is ignored.
     eat_momentum: bool,
     wheel_at: f64,
+    /// The part of a notch a wheel has turned, and when it last did.
+    turned: f32,
+    turned_at: f64,
 }
 
 impl Swipe {
@@ -181,6 +187,8 @@ const COAST: f32 = 0.16;
 const DECIDED: f32 = 3.0;
 /// A mouse wheel's notches move one island or lane each, this many seconds apart at least.
 const NOTCH: f64 = 0.16;
+/// A wheel that rested this long, in seconds, begins its next notch anew.
+const TURN_REST: f64 = 0.5;
 /// Fingers travel less than a whole view to change the lane.
 const LANE_GAIN: f32 = 2.2;
 /// Fingers travel this far for one island or one lane in the overview.
@@ -531,8 +539,19 @@ impl Scene {
         if self.now - self.swipe.wheel_at < NOTCH {
             return Route::Taken;
         }
+        let turn = if sideways { dx } else { dy };
+        let swipe = &mut self.swipe;
+        if swipe.turned * turn < 0.0 || self.now - swipe.turned_at > TURN_REST {
+            swipe.turned = 0.0;
+        }
+        swipe.turned += turn;
+        swipe.turned_at = self.now;
+        if swipe.turned.abs() < s.notch {
+            return Route::Taken;
+        }
+        swipe.turned = 0.0;
         self.swipe.wheel_at = self.now;
-        self.step(sideways, if sideways { dx } else { dy } < 0.0);
+        self.step(sideways, turn < 0.0);
         Route::Taken
     }
 

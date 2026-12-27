@@ -67,6 +67,8 @@ impl IslandsStage {
         div()
             .id("first-pane")
             .role(Role::Button)
+            // It lies on ground the window is moved by, which would take its clicks on Windows.
+            .when(cfg!(target_os = "windows"), |button| button.occlude())
             .aria_label(name.clone())
             .flex()
             .items_center()
