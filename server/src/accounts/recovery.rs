@@ -776,6 +776,8 @@ pub(crate) fn restore_session(
         .pointer("/runtimeSettings/accountRecovery/status")
         .and_then(Value::as_str)
         == Some("retrying")
+        // Its next pass goes on where the restart cut it off.
+        && !super::long_token::night_cover::owns_recovery(&session)
     {
         let mut recovery = session["runtimeSettings"]["accountRecovery"].clone();
         recovery["status"] = json!("needsAttention");

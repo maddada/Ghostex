@@ -217,7 +217,7 @@ fn words(ending: &Ending, now: DateTime<Utc>) -> (String, String) {
         ),
         What::BoxToken if ending.on_computers => (
             format!("Claude token ends {left}"),
-            format!("Chats on the computers that use it stop working on this account {day}. Make a new token in Settings › Accounts."),
+            format!("Chats that run on it stop working {day}. Make a new token in Settings › Accounts."),
         ),
         What::BoxToken => (
             format!("Cloud box token ends {left}"),

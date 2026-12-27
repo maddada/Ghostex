@@ -24,6 +24,9 @@ pub(super) struct LongToken {
     /// Gone once the user ended the token, while a computer still has to drop it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) sealed_token: Option<String>,
+    /// It may take over on this computer when the sign-in ends (accounts/long_token/night_cover.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    night_cover: bool,
     /// By server id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     computers: BTreeMap<String, TokenComputer>,
@@ -315,6 +318,59 @@ pub(crate) fn allow(
     Ok(())
 }
 
+/// Lets the token take over on this computer when the account's sign-in ends, or no longer. An
+/// error is a sentence for the user.
+pub(crate) fn allow_night_cover(
+    paths: &GxserverPaths,
+    account_id: &str,
+    allowed: bool,
+) -> Result<(), String> {
+    let mut missing = false;
+    update_store(paths, |store| {
+        if allowed {
+            let Some(token) = store.token(account_id).filter(|token| !token.ended()) else {
+                missing = true;
+                return;
+            };
+            // As in `allow`: from here on it is this computer's too, not only the boxes'.
+            store.put_token(account_id, &token, Uses::COMPUTERS);
+        }
+        if let Some(long) = store.long_tokens.get_mut(account_id) {
+            long.night_cover = allowed;
+        }
+    })?;
+    if missing {
+        return Err("Make a token for this account first.".to_string());
+    }
+    Ok(())
+}
+
+/// A token that may take over on this computer.
+pub(crate) struct CoverToken {
+    pub(crate) sealed: String,
+    pub(crate) made_at: String,
+    pub(crate) ends_at: Option<DateTime<Utc>>,
+}
+
+/// The account's token, while it hasn't ended and the user lets it take over here.
+pub(crate) fn cover_token(paths: &GxserverPaths, account_id: &str) -> Option<CoverToken> {
+    let store = read_store(paths);
+    if !store.long_tokens.get(account_id)?.night_cover {
+        return None;
+    }
+    let token = store.token(account_id).filter(|token| !token.ended())?;
+    Some(CoverToken {
+        ends_at: token.ends_at(),
+        sealed: token.sealed,
+        made_at: token.made_at,
+    })
+}
+
+/// The account's sealed token, ended or not.
+pub(crate) fn sealed_token(paths: &GxserverPaths, account_id: &str) -> Option<String> {
+    Some(read_store(paths).token(account_id)?.sealed)
+}
+
 /// Forgets the account's token here, for boxes too, and has every computer drop it.
 pub(crate) fn end(paths: &GxserverPaths, account_id: &str) -> Result<(), String> {
     cancel_run_for(account_id, Uses::COMPUTERS);
@@ -322,6 +378,7 @@ pub(crate) fn end(paths: &GxserverPaths, account_id: &str) -> Result<(), String>
         store.logins.remove(account_id);
         if let Some(long) = store.long_tokens.get_mut(account_id) {
             long.sealed_token = None;
+            long.night_cover = false;
             long.computers.retain(|_, computer| computer.tried);
             long.computers.values_mut().for_each(TokenComputer::untick);
         }
@@ -348,6 +405,7 @@ pub(crate) struct TokenView {
     pub(crate) made_at: Option<String>,
     pub(crate) ends_at: Option<DateTime<Utc>>,
     pub(crate) boxes: bool,
+    pub(crate) night_cover: bool,
     pub(crate) computers: BTreeMap<String, TokenComputer>,
 }
 
@@ -357,11 +415,8 @@ pub(crate) fn views(paths: &GxserverPaths) -> BTreeMap<String, TokenView> {
     let mut views: BTreeMap<String, TokenView> = BTreeMap::new();
     for account_id in store.logins.keys().chain(store.long_tokens.keys()) {
         let token = store.token(account_id);
-        let computers = store
-            .long_tokens
-            .get(account_id)
-            .map(|long| long.computers.clone())
-            .unwrap_or_default();
+        let long = store.long_tokens.get(account_id);
+        let computers = long.map(|long| long.computers.clone()).unwrap_or_default();
         if token.is_none() && computers.is_empty() {
             continue;
         }
@@ -371,6 +426,7 @@ pub(crate) fn views(paths: &GxserverPaths) -> BTreeMap<String, TokenView> {
                 ends_at: token.as_ref().and_then(Token::ends_at),
                 made_at: token.map(|token| token.made_at),
                 boxes: store.logins.contains_key(account_id),
+                night_cover: long.is_some_and(|long| long.night_cover),
                 computers,
                 ..TokenView::default()
             },
@@ -411,7 +467,10 @@ pub(crate) fn tokens_end(paths: &GxserverPaths) -> Vec<TokenEnd> {
                 on_computers: store
                     .long_tokens
                     .get(account_id)
-                    .is_some_and(|long| long.computers.values().any(|computer| computer.allowed)),
+                    .is_some_and(|long| {
+                        long.night_cover
+                            || long.computers.values().any(|computer| computer.allowed)
+                    }),
             })
         })
         .collect()

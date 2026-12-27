@@ -65,6 +65,9 @@ pub(crate) async fn restart(
         Some(crate::accounts::carry_on::ACTION_DISMISS) => {
             return crate::accounts::carry_on::answer(state, params, false).await
         }
+        Some(crate::accounts::long_token::night_cover::ACTION_DISMISS) => {
+            return crate::accounts::long_token::night_cover::answer_dismiss(state, params).await
+        }
         Some(crate::session_chat_antigravity_turn_error::ACTION_CONTINUE) => {
             return crate::session_chat_antigravity_turn_error::answer_continue(state, params).await
         }

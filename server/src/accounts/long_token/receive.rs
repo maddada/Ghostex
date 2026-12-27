@@ -34,6 +34,10 @@ const SWAP_TIMEOUT: Duration = Duration::from_secs(40);
 /// One change of a login here at a time.
 static CHANGING: Mutex<()> = Mutex::new(());
 
+pub(super) fn changing() -> std::sync::MutexGuard<'static, ()> {
+    CHANGING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// BLOCKING.
 pub(crate) fn handle(
     state: &AppState,
@@ -46,7 +50,7 @@ pub(crate) fn handle(
             message: "Only another computer's Ghostex uses this.".to_string(),
         });
     };
-    let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    let _changing = changing();
     let answer = match text(params, "op") {
         "save" => save(state, server_id, name, params),
         "drop" => drop_token(state, server_id, params),
@@ -99,7 +103,7 @@ pub(super) fn swap_row(home: &Path, identity: &str) -> Option<SwapRow> {
 }
 
 impl SwapRow {
-    fn identity(&self) -> String {
+    pub(super) fn identity(&self) -> String {
         format!("{}:{}", self.email.to_lowercase(), self.organization)
     }
 }
@@ -111,8 +115,10 @@ fn is_plain(value: &str) -> bool {
 
 /// What a slot holds.
 #[derive(Debug, PartialEq)]
-enum Login {
+pub(super) enum Login {
     Nothing,
+    /// A login whose tokens are empty, as signing out leaves it.
+    SignedOut,
     /// A one-year token, by its SHA-256.
     Token(String),
     /// A sign-in Claude renews.
@@ -120,7 +126,7 @@ enum Login {
 }
 
 /// Reads the slot's saved login afresh. The login never leaves this function.
-fn login(home: &Path, row: &SwapRow) -> Result<Login, DomainStateError> {
+pub(super) fn login(home: &Path, row: &SwapRow) -> Result<Login, DomainStateError> {
     claude_resets::forget_keychain_reads();
     let saved = restore::saved_login(home, &row.slot, &row.email).map_err(|()| {
         DomainStateError::bad_request(
@@ -140,6 +146,7 @@ fn login(home: &Path, row: &SwapRow) -> Result<Login, DomainStateError> {
         .is_some_and(|scopes| scopes.len() == 1 && scopes[0] == "user:inference");
     Ok(match (filled("accessToken"), filled("refreshToken")) {
         (Some(token), None) if only_inference => Login::Token(held::fingerprint(token)),
+        (None, None) if oauth.is_object() => Login::SignedOut,
         _ => Login::SignIn,
     })
 }
@@ -206,7 +213,8 @@ fn save(
             // knows can never renew again).
             let force = matches!(holds, Some(Login::Token(_) | Login::Nothing));
             let filed = existing.as_ref().map_or(email, |row| row.email.as_str());
-            let envelope = envelope(filed, organization, token, params);
+            let oauth = json!({ "accessToken": token, "scopes": ["user:inference"] });
+            let envelope = envelope(filed, organization, oauth, params);
             let mut arguments = vec!["import", "-"];
             if force {
                 arguments.push("--force");
@@ -300,9 +308,9 @@ fn add_account(
     Ok(())
 }
 
-/// Claude Swap's own export format with one account. `cswap add-token` can't name the
+/// Claude Swap's own export format with one account, whose login is `oauth`. `cswap add-token` can't name the
 /// organization, which is part of what an account is.
-fn envelope(email: &str, organization: &str, token: &str, params: &Map<String, Value>) -> Value {
+pub(super) fn envelope(email: &str, organization: &str, oauth: Value, params: &Map<String, Value>) -> Value {
     let (organization_name, account_uuid) = (
         text(params, "organizationName"),
         text(params, "accountUuid"),
@@ -317,7 +325,7 @@ fn envelope(email: &str, organization: &str, token: &str, params: &Map<String, V
             "organizationUuid": organization,
             "organizationName": organization_name,
             "credentials": {
-                "claudeAiOauth": { "accessToken": token, "scopes": ["user:inference"] },
+                "claudeAiOauth": oauth,
             },
             "config": {
                 "oauthAccount": {
@@ -361,7 +369,7 @@ fn drop_token(
     match login(home, &row)? {
         Login::Token(fingerprint) if fingerprint == held.token_sha256 => {}
         // The user signed in here since, or put a token of their own there.
-        Login::Token(_) | Login::SignIn => {
+        Login::Token(_) | Login::SignIn | Login::SignedOut => {
             held::keep(&db, id, None)?;
             return Ok("signedInThere");
         }
@@ -480,14 +488,14 @@ fn usage(
     Ok("taken")
 }
 
-struct Said {
-    ok: bool,
+pub(super) struct Said {
+    pub(super) ok: bool,
     output: String,
 }
 
 /// Runs Claude Swap with `input` on its stdin. What it prints is only looked at here: it names the
 /// account's email.
-fn run_swap(home: &Path, swap: &Path, arguments: &[&str], input: &[u8]) -> Option<Said> {
+pub(super) fn run_swap(home: &Path, swap: &Path, arguments: &[&str], input: &[u8]) -> Option<Said> {
     let mut command = crate::platform::process::background_command(swap);
     command
         .args(arguments)

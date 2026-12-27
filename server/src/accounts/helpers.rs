@@ -510,9 +510,11 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         }
         let status = text(row, "usageStatus");
         // Claude Swap names a token only while it holds no reading for it.
-        let sent_here =
-            super::long_token::held::find(&super::endpoint::id_of(provider, &account.identity));
-        account.long_token = sent_here.is_some() || text(row, "usageError") == "setup-token";
+        let id = super::endpoint::id_of(provider, &account.identity);
+        let sent_here = super::long_token::held::find(&id);
+        let covered = super::long_token::night_cover::on(&id).is_some();
+        account.long_token =
+            sent_here.is_some() || covered || text(row, "usageError") == "setup-token";
         if matches!(status.as_str(), "relogin_required" | "no_credentials") {
             account.status = "loginRequired".into();
         }
@@ -533,7 +535,15 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         let renewing_reading = status == "token_expired"
             && usage.is_object()
             && last_good_age.is_some_and(|age| age <= TOKEN_RENEWING_READING_SECONDS);
-        account.usage_error = if renewing_reading {
+        // Claude Swap can go on showing what the ended sign-in read as current for an hour.
+        let covered_age =
+            last_good_age.or_else(|| row.get("usageAgeSeconds").and_then(Value::as_f64));
+        account.usage_error = if covered {
+            Some(token_usage_notice(
+                None,
+                covered_age.filter(|_| usage.is_object()),
+            ))
+        } else if renewing_reading {
             None
         } else if account.long_token && status == "unavailable" {
             Some(token_usage_notice(
@@ -565,6 +575,9 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
                     "A session on this account reported that its long-lasting token no longer works. Make a new one on {}.",
                     held.from_name
                 ),
+                None if super::long_token::night_cover::token_failed_for(&id) => {
+                    "This account's sign-in ended, and its long-lasting token no longer works. Sign in again.".into()
+                }
                 None => super::login_expired::NOTICE.into(),
             });
         }
@@ -579,7 +592,8 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
                 });
             }
         }
-        account.usage_stale = !row["usage"].is_object() && usage.is_object() && !renewing_reading;
+        account.usage_stale = usage.is_object()
+            && (covered || !row["usage"].is_object() && !renewing_reading);
         if let Some(w) = window("fiveHour", "5h", &usage["fiveHour"], "pct", None) {
             account.usage.push(w);
         }

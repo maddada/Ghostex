@@ -374,16 +374,8 @@ fn mark(
     account.login_expired_at = DateTime::<Utc>::from_timestamp_millis(at)
         .map(|at| at.to_rfc3339())
         .or_else(|| Some(Utc::now().to_rfc3339()));
-    let label = launch::saved_account_label(account);
-    let email = super::runtime::current_snapshot()
-        .accounts
-        .iter()
-        .find(|found| endpoint::account_id(found) == id)
-        .map(|found| found.email.clone())
-        .unwrap_or_default();
     let name = account.name.clone();
-    let provider = account.provider;
-    let provider_id = provider.id();
+    let provider_id = account.provider.id();
     store::write(db, &registry)?;
     super::epoch::bump(id);
     state.accounts.invalidate();
@@ -396,7 +388,13 @@ fn mark(
             "projectId": session["projectId"], "sessionId": session["sessionId"],
         }),
     );
-    announce(state, db, session, provider, &label, &email);
+    let account = registry.accounts.iter().find(|a| a.id == id);
+    super::long_token::night_cover::note_login_error(db, id);
+    if let Some(account) = account
+        .filter(|_| !super::long_token::night_cover::holds_bell(state, db, id, session))
+    {
+        announce(state, db, session, account);
+    }
     Ok(true)
 }
 
@@ -483,25 +481,30 @@ fn restart_given_up(state: &AppState, db: &rusqlite::Connection, accounts: &[Str
 }
 
 /// The one bell row that says the account needs signing in again, on the session that found out.
-fn announce(
+pub(super) fn announce(
     state: &AppState,
     db: &rusqlite::Connection,
     session: &Value,
-    provider: Provider,
-    label: &str,
-    email: &str,
+    account: &SavedAccount,
 ) {
+    let label = launch::saved_account_label(account);
+    let email = super::runtime::current_snapshot()
+        .accounts
+        .iter()
+        .find(|found| endpoint::account_id(found) == account.id)
+        .map(|found| found.email.clone())
+        .unwrap_or_default();
     let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str())
     else {
         return;
     };
     // `label` is "account ST", or "account <email>" for an account with no short name.
-    let who = if email.is_empty() || label.contains(email) {
-        label.to_string()
+    let who = if email.is_empty() || label.contains(&email) {
+        label.clone()
     } else {
         format!("{label} ({email})")
     };
-    let pname = provider_name(provider);
+    let pname = provider_name(account.provider);
     let row = NewNotificationFeedRow {
         project_id: pid.to_string(),
         session_id: sid.to_string(),
@@ -522,7 +525,7 @@ fn announce(
 /// When the session's transcript holds a login error for `account` that nothing answered since:
 /// recorded after the session moved to the account, under the account's own login, after its
 /// login last worked, with no real reply after it. Milliseconds.
-fn unanswered_error(
+pub(super) fn unanswered_error(
     state: &AppState,
     registry: &Registry,
     session: &Value,
@@ -606,6 +609,8 @@ fn replacement(
                 && a.auto_switchable()
                 && a.id != current
                 && super::workspace_pool::in_pool(&a.id, allowed_ids)
+                // Nobody reads what is left on it.
+                && super::long_token::night_cover::on(&a.id).is_none()
         })
         .filter(|a| {
             snapshot.accounts.iter().any(|found| {
@@ -685,6 +690,22 @@ pub(crate) fn recover(
         })
     };
     let pname = provider_name(provider);
+    // The account's own long-lasting token, once no other account can take the chat.
+    let covered = |session: &Value| -> Result<bool, DomainStateError> {
+        let Some(account) = registry.accounts.iter().find(|a| a.id == current) else {
+            return Ok(false);
+        };
+        if !super::long_token::night_cover::begin(state, db, session, account) {
+            return Ok(false);
+        }
+        super::recovery::save(
+            state,
+            repo,
+            session,
+            super::long_token::night_cover::waiting(),
+        )?;
+        Ok(true)
+    };
     // An account set to Manual (rigid) keeps its sessions (`SavedAccount::keeps_its_sessions`).
     if registry
         .accounts
@@ -692,6 +713,9 @@ pub(crate) fn recover(
         .find(|a| a.id == current)
         .is_some_and(SavedAccount::keeps_its_sessions)
     {
+        if covered(&session)? {
+            return Ok(true);
+        }
         super::recovery::save(
             state,
             repo,
@@ -711,6 +735,9 @@ pub(crate) fn recover(
         &current,
         workspace_pool.as_deref(),
     ) else {
+        if covered(&session)? {
+            return Ok(true);
+        }
         super::recovery::save(
             state,
             repo,
@@ -814,6 +841,7 @@ pub(crate) fn signed_in(
     store::write(db, &registry)?;
     for id in &accounts {
         super::epoch::bump(id);
+        super::long_token::night_cover::signed_in(db, id);
     }
     state.accounts.invalidate();
     restart_given_up(state, db, &accounts);
