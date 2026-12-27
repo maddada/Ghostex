@@ -175,31 +175,39 @@ macos_asks() {
 	[[ "$(osascript -e 'tell application "System Events" to count windows of process "CoreServicesUIAgent"' 2>>"$REPORT/details.txt")" =~ ^[1-9] ]]
 }
 
-# Presses Open in macOS's question, and with a mouse click in its middle when the question ignores the press.
+# Presses Open in macOS's question. When the question ignores that, a mouse click in the button's middle.
 press_open() {
 	local middle
-	middle="$(osascript -e '
-		tell application "System Events" to tell process "CoreServicesUIAgent"
-			repeat with part in (entire contents of window 1)
-				if role of part is "AXButton" and name of part is "Open" then
-					set {x, y} to position of part
-					set {w, h} to size of part
-					click part
-					return ((x + w div 2) as text) & " " & ((y + h div 2) as text)
-				end if
-			end repeat
-		end tell')"
+	middle="$(osascript -l JavaScript -e '
+		function run() {
+			var question = Application("System Events").processes.byName("CoreServicesUIAgent").windows[0]
+			var left = question.uiElements(), seen = []
+			while (left.length) {
+				var part = left.shift(), role = part.role(), name = part.name() || part.title()
+				seen.push(role + " " + name)
+				if (role === "AXButton" && name === "Open") {
+					var at = part.position(), size = part.size()
+					try { part.actions.byName("AXPress").perform() } catch (err) { console.log("press: " + err) }
+					return Math.round(at[0] + size[0] / 2) + " " + Math.round(at[1] + size[1] / 2)
+				}
+				try { left = left.concat(part.uiElements()) } catch (err) {}
+			}
+			console.log("no Open among: " + seen.join(" | "))
+			return ""
+		}' 2>>"$REPORT/details.txt")"
 	PRESSED_AT=$SECONDS
 	echo "Open is at $middle"
 	sleep 2
 	macos_asks || return 0
+	[[ -n "$middle" ]] || return 1
+	echo "It ignored the press, so a mouse click"
 	osascript -l JavaScript -e '
 		ObjC.import("CoreGraphics")
 		function run(argv) {
 			var at = $.CGPointMake(Number(argv[0]), Number(argv[1]))
-			;[$.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp].forEach(function (kind) {
+			;[$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp].forEach(function (kind) {
 				$.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), kind, at, $.kCGMouseButtonLeft))
-				delay(0.1)
+				delay(0.2)
 			})
 		}' ${middle}
 	PRESSED_AT=$SECONDS
