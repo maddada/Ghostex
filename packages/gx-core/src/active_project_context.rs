@@ -7,14 +7,12 @@
 //! SEE-ALSO: apps/desktop/src/app/gx_store/focus_publish.rs (the host that applies it),
 //! apps/desktop/src/app/helpers/sidebar/workspace_terminal_actions.rs (the contract parser).
 
-use std::collections::BTreeSet;
-
 use serde_json::{json, Value};
 
 use crate::focus::FocusState;
 use crate::keys::ProjectKey;
 use crate::presentation_store::PresentationStore;
-use crate::sidebar_view::projects::build_project_meta;
+use crate::sidebar_view::projects::project_overlay_for;
 
 /// `ghostex.gpui.sidebar.activeProjectContext`, version 1.
 pub const ACTIVE_PROJECT_CONTEXT_MESSAGE_TYPE: &str = "ghostex.gpui.sidebar.activeProjectContext";
@@ -50,9 +48,8 @@ fn project_payload(store: &PresentationStore, project: &ProjectKey) -> Option<Va
     let machine = store.machine(&project.machine)?;
     let loaded = machine.loaded()?;
     let row = loaded.project(&project.project_id)?;
-    // Only the overlays are read, so the order and the parked set do not matter here.
-    let meta = build_project_meta(machine, &[], &BTreeSet::new());
-    let overlay = meta.overlay(&project.project_id);
+    let overlay = project_overlay_for(machine, &project.project_id);
+    let overlay = overlay.as_ref();
     let editor_project_id = project.to_workspace_project_id();
     let selection_owner = overlay
         .and_then(|overlay| overlay.worktree.as_ref())
@@ -71,7 +68,9 @@ fn project_payload(store: &PresentationStore, project: &ProjectKey) -> Option<Va
         .as_deref()
         .filter(|path| !path.trim().is_empty())
         .map(str::to_string);
-    let icon_data_url = overlay.and_then(|overlay| overlay.icon_data_url.clone());
+    let icon_data_url = overlay
+        .and_then(|overlay| overlay.icon_data_url.as_deref())
+        .map(str::to_string);
     Some(json!({
         "version": ACTIVE_PROJECT_CONTEXT_MESSAGE_VERSION,
         "type": ACTIVE_PROJECT_CONTEXT_MESSAGE_TYPE,
