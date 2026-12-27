@@ -37,6 +37,7 @@ fn make_session_with_leases(leases: Vec<ViewerLease>) -> RunningHelper {
         // `SESSION_MUTED`; the preserve_session_state test explicitly exercises both true and false.
         preserve_session_state: true,
         clipboard_setting: None,
+        shares_clipboard: true,
         file_transfers_enabled: true,
         sound_enabled: true,
         mic_enabled: false,
@@ -466,6 +467,7 @@ sys.stdin.buffer.read()
             file_transfers: true,
             sound: true,
             clipboard_setting: Some(false),
+            shares_clipboard: true,
             mic: false,
             idle_timeout: Duration::from_secs(90),
             display: None,
@@ -513,6 +515,7 @@ sys.stdin.buffer.read()
             file_transfers: true,
             sound: true,
             clipboard_setting: Some(false),
+            shares_clipboard: true,
             mic: false,
             idle_timeout: Duration::from_secs(90),
             display: Some("2".into()),

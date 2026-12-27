@@ -1111,8 +1111,7 @@ pub(crate) fn open_project_inventory(
             }
         }
     }
-    let counts = crate::coordinators::own_session_counts(repository.connection(), &listed)
-        .map_err(crate::domain::sql_error)?;
+    let counts = crate::coordinators::own_session_counts(repository.connection(), &listed)?;
     repository.with_project_metadata(|projects| {
         let mut visible: Vec<_> = projects
             .iter()

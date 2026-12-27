@@ -458,6 +458,8 @@ mod tests {
                 "remoteScreenLockOnEnd",
             ),
             ("always allowed devices", "remoteScreenApprovedDevices"),
+            ("map keys", "remoteScreenKeys"),
+            ("shared clipboard", "remoteScreenShareClipboard"),
             ("reverse mouse scrolling", "remoteScreenReverseMouseScroll"),
             ("invert scrolling", "remoteScreenReverseTrackpadScroll"),
         ];
