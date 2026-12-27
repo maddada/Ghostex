@@ -346,7 +346,8 @@ pub(crate) fn spawn_finished_pages_task(state: &Arc<AppState>) -> tokio::task::J
                 _ = tokio::time::sleep(PASS_INTERVAL) => {}
             }
             let pass_state = state.clone();
-            let _ = tokio::task::spawn_blocking(move || pass(&pass_state, &read_merged_at)).await;
+            let _ = crate::server::blocking_background(move || pass(&pass_state, &read_merged_at))
+                .await;
         }
     })
 }

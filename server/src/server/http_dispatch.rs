@@ -143,42 +143,46 @@ pub(super) async fn handle_http_request_inner(
     Ok(routed_response)
 }
 
-pub(super) async fn handle_domain_http<F>(
-    state: &AppState,
+pub(super) fn handle_domain_http<F>(
+    state: Arc<AppState>,
     endpoint_path: String,
     request_id: String,
-    body: &Value,
+    body: Value,
     handler: F,
-) -> RoutedResponse
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = RoutedResponse> + Send>>
 where
     F: FnOnce(
-        &DomainRepository<'_>,
-        &rusqlite::Connection,
-        &Map<String, Value>,
-        &str,
-    ) -> std::result::Result<Value, DomainStateError>,
+            &DomainRepository<'_>,
+            &rusqlite::Connection,
+            &Map<String, Value>,
+            &str,
+        ) -> std::result::Result<Value, DomainStateError>
+        + Send
+        + 'static,
 {
-    handle_domain_http_as(state, endpoint_path, request_id, body, handler).await
+    handle_domain_http_as(state, endpoint_path, request_id, body, handler)
 }
 
 /// `handle_domain_http` for a handler whose result is not a `Value` (listProjects' cached text).
-pub(super) async fn handle_domain_http_as<R, F>(
-    state: &AppState,
+pub(super) fn handle_domain_http_as<R, F>(
+    state: Arc<AppState>,
     endpoint_path: String,
     request_id: String,
-    body: &Value,
+    body: Value,
     handler: F,
-) -> RoutedResponse
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = RoutedResponse> + Send>>
 where
     R: serde::Serialize,
     F: FnOnce(
-        &DomainRepository<'_>,
-        &rusqlite::Connection,
-        &Map<String, Value>,
-        &str,
-    ) -> std::result::Result<R, DomainStateError>,
+            &DomainRepository<'_>,
+            &rusqlite::Connection,
+            &Map<String, Value>,
+            &str,
+        ) -> std::result::Result<R, DomainStateError>
+        + Send
+        + 'static,
 {
-    blocking_section(|| domain_http_as(state, endpoint_path, request_id, body, handler)).await
+    blocking_section(move || domain_http_as(&state, endpoint_path, request_id, &body, handler))
 }
 
 /// Runs a domain RPC handler from a thread that is already off the async worker pool (for
@@ -205,10 +209,11 @@ where
 /// Runs `work`, which blocks (SQLite, a file read), without holding up the other tasks on this
 /// async worker: on gxserver's multi-thread runtime the caller first acquires one of
 /// `MAX_BLOCKED_SECTIONS` async semaphore permits (so bursts suspend cleanly on Tokio's async task
-/// queue instead of running blocking SQLite work inline on async workers), then hands its worker
-/// queue to another thread (`tokio::task::block_in_place`) so `work` stays on this thread and
-/// task-locals read as before. Inside, a write that finds the database locked waits its turn
-/// (`storage::fair_busy`). On a current-thread runtime (tests), `work` runs inline.
+/// queue instead of running blocking SQLite work inline on async workers), then dispatches `work`
+/// to the dedicated LIFO blocking pool (`blocking_pool::run`) while propagating the Tokio runtime
+/// handle and request task-locals (`CLIENT_ADDRESS`, `audit::caller`, `chat_compactions::CAUSE`).
+/// Inside, a write that finds the database locked waits its turn (`storage::fair_busy`). On a
+/// current-thread runtime (tests), `work` runs inline.
 ///
 /// CDXC:ServerApi 2026-11-18 WHY:
 /// GitHub #666 (Windows, about 40 agents): gxserver's runtime heartbeat went quiet for up to 131 s
@@ -219,21 +224,47 @@ where
 /// queue failed; a permit around whole handlers (799beeae8) held it across loopback calls and
 /// queued reads behind writes. Both were reverted; the turn is now taken only inside SQLite's busy
 /// wait (storage/fair_busy.rs).
-pub(crate) async fn blocking_section<R>(work: impl FnOnce() -> R) -> R {
-    let multi_thread = tokio::runtime::Handle::try_current().is_ok_and(|runtime| {
-        runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
-    });
-    if !multi_thread {
-        return work();
-    }
-    let _permit = blocked_section_semaphore().acquire().await.ok();
-    tokio::task::block_in_place(|| {
-        let _off = OffWorker::mark();
-        work()
+///
+/// CDXC:Memory 2026-12-28 WHY:
+/// Replaced `tokio::task::block_in_place` with the LIFO `blocking_pool` (`blocking_pool.rs`):
+/// `block_in_place` handed off the worker core through Tokio's FIFO blocking pool on every call,
+/// keeping up to 72 blocking threads permanently alive on Linux (~1.5 GiB retained across per-thread
+/// `mimalloc` heaps that never received `on_thread_park`) and 47 threads / 58 MB stacks on macOS.
+/// Returns a boxed future so the 100+ `route_*_http` arms that await `handle_domain_http` hold
+/// only a pointer instead of duplicating `blocking_pool::run` (`select!` + `Sleep` + `oneshot`)
+/// into `route_http`'s stack frame (which otherwise overflows 2 MiB debug test stacks).
+pub(crate) fn blocking_section<R, F>(
+    work: F,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = R> + Send>>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    Box::pin(async move {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return work();
+        };
+        if runtime.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
+            return work();
+        }
+        let _permit = blocked_section_semaphore().acquire().await.ok();
+        let client_address = request_client_address();
+        let audit_caller = crate::audit::current_caller();
+        let compact_cause = crate::chat_compactions::current_cause();
+        super::blocking_pool::run(move || {
+            let _enter = runtime.enter();
+            let _off = OffWorker::mark();
+            CLIENT_ADDRESS.sync_scope(client_address, || {
+                crate::audit::within_caller_sync(audit_caller, || {
+                    crate::chat_compactions::within_cause_sync(compact_cause, work)
+                })
+            })
+        })
+        .await
     })
 }
 
-const MAX_BLOCKED_SECTIONS: usize = 64;
+const MAX_BLOCKED_SECTIONS: usize = super::blocking_pool::MAX_POOL_THREADS;
 
 fn blocked_section_semaphore() -> &'static tokio::sync::Semaphore {
     static SEMAPHORE: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();

@@ -22,7 +22,7 @@ pub(crate) fn spawn_zcode_turn_activity_task(state: &Arc<AppState>) -> tokio::ta
         let mut reported = HashMap::new();
         loop {
             let state = state.clone();
-            reported = tokio::task::spawn_blocking(move || {
+            reported = crate::server::blocking_background(move || {
                 refresh(&state, &mut reported);
                 reported
             })

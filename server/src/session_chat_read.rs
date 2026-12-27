@@ -544,8 +544,11 @@ pub(crate) async fn handle_read_session_chat_http(
     // poll below and for `current_working`: SQLite waits up to seconds on a locked database, and
     // after a restart every open chat reads at once, which with a slow Git read beside it left
     // gxserver answering nothing for 30 s and more on a MacBook short on memory (2026-12-05).
-    let mut resolution = match crate::server::blocking_section(|| {
-        resolve_session_chat_read_state(state, &project_id, &session_id, None)
+    let read_state = state.clone();
+    let read_project_id = project_id.clone();
+    let read_session_id = session_id.clone();
+    let mut resolution = match crate::server::blocking_section(move || {
+        resolve_session_chat_read_state(&read_state, &read_project_id, &read_session_id, None)
     })
     .await
     {
@@ -644,12 +647,16 @@ pub(crate) async fn handle_read_session_chat_http(
             while resolution.fingerprint == last_fingerprint && std::time::Instant::now() < deadline
             {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                resolution = match crate::server::blocking_section(|| {
+                let poll_state = state.clone();
+                let poll_project_id = project_id.clone();
+                let poll_session_id = session_id.clone();
+                let prev_resolution = resolution;
+                resolution = match crate::server::blocking_section(move || {
                     resolve_session_chat_read_state(
-                        state,
-                        &project_id,
-                        &session_id,
-                        Some(&resolution),
+                        &poll_state,
+                        &poll_project_id,
+                        &poll_session_id,
+                        Some(&prev_resolution),
                     )
                 })
                 .await
@@ -1079,10 +1086,14 @@ pub(crate) async fn handle_read_session_chat_http(
                 cached
             }
         };
-        let current_working = crate::server::blocking_section(|| {
-            open_gxserver_database(&state.paths).ok().and_then(|db| {
-                DomainRepository::new(&db, state.metadata.server_id.as_str())
-                    .get_session(&project_id, &session_id)
+        let work_paths = state.paths.clone();
+        let work_server_id = state.metadata.server_id.clone();
+        let work_project_id = project_id.clone();
+        let work_session_id = session_id.clone();
+        let current_working = crate::server::blocking_section(move || {
+            open_gxserver_database(&work_paths).ok().and_then(|db| {
+                DomainRepository::new(&db, work_server_id.as_str())
+                    .get_session(&work_project_id, &work_session_id)
                     .ok()
                     .flatten()
                     .map(|session| session_chat_hook_working(&session))

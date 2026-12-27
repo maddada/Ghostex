@@ -93,7 +93,7 @@ pub(crate) fn spawn_async_question_status_task(
         let mut cursors = HashMap::new();
         loop {
             let state = state.clone();
-            cursors = tokio::task::spawn_blocking(move || {
+            cursors = crate::server::blocking_background(move || {
                 refresh(&state, &mut cursors);
                 cursors
             })

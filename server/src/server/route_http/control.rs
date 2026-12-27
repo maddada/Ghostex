@@ -156,8 +156,9 @@ pub(super) async fn route_control_http(
             let answered = match crate::domain::read_domain_rpc_params(&body_json) {
                 Err(error) => Err(error),
                 Ok(params) => {
-                    crate::server::blocking_section(|| {
-                        crate::achievements::handle_achievements_http(&state.paths, &params)
+                    let paths = state.paths.clone();
+                    crate::server::blocking_section(move || {
+                        crate::achievements::handle_achievements_http(&paths, &params)
                     })
                     .await
                 }
@@ -176,7 +177,7 @@ pub(super) async fn route_control_http(
         }
         // Reads and filters the support log file: off the async workers.
         "/api/queryLogs" => {
-            crate::server::blocking_section(|| {
+            crate::server::blocking_section(move || {
                 handle_query_logs_http(&state, endpoint.path, request_id, &body_json)
             })
             .await
@@ -415,7 +416,7 @@ pub(super) async fn route_control_http(
             super::handle_boosts_http(&state, endpoint.path, request_id, &body_json).await
         }
         path if crate::settings_sync::SETTINGS_SYNC_ENDPOINTS.contains(&path) => {
-            crate::server::blocking_section(|| {
+            crate::server::blocking_section(move || {
                 crate::settings_sync::handle_settings_sync_http(
                     &state,
                     endpoint.path,
