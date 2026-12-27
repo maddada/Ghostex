@@ -350,6 +350,7 @@ impl GhostexGpuiApp {
         &self,
         group_id: CommandPaneGroupId,
         session_id: CommandSessionId,
+        collapsed: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         div()
@@ -385,7 +386,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _event: &MouseUpEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.close_command_pane_tab(group_id, session_id, cx);
+                    this.close_command_pane_tab_by_mouse(group_id, session_id, collapsed, cx);
                 }),
             )
             .child(titlebar_svg_icon(

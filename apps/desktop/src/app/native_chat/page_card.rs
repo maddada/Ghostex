@@ -545,13 +545,21 @@ impl NativeChatView {
                 }
             });
         // Where the page sits in the ? pill's list: a page still waiting offers For later, one put
-        // off says so and offers Back to unanswered (gx-chat-core questions/later.rs).
+        // off says so on the button that takes it back (gx-chat-core questions/later.rs).
         let waiting = page_id
             .as_deref()
             .filter(|_| !answered)
             .and_then(|page_id| self.question_section_of(page_id))
             .filter(|section| section == "unanswered" || section == "later");
-        let later = waiting.as_deref() == Some("later");
+        // `laterQuestions` too: the list leaves rows out while a filter is on.
+        let later = !answered
+            && (waiting.as_deref() == Some("later")
+                || page_id.as_deref().is_some_and(|page_id| {
+                    self.snapshot["laterQuestions"]
+                        .as_array()
+                        .is_some_and(|ids| ids.iter().any(|id| id == page_id))
+                }));
+        let waiting = waiting.or_else(|| later.then(|| "later".to_string()));
         // Removed from Chat Resources without an answer (gx-chat-core questions/later.rs): the card
         // says Canceled where a withdrawn page says Withdrawn.
         let canceled = page_id
@@ -942,29 +950,6 @@ impl NativeChatView {
                         }),
                 )
             })
-            .when(later, |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0 * s))
-                        .flex_shrink_0()
-                        .px(px(8.0 * s))
-                        .py(px(2.0 * s))
-                        .rounded_full()
-                        .bg(p.muted.opacity(0.14))
-                        .text_size(px(11.0 * s))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.muted)
-                        .child(
-                            svg()
-                                .path("titlebar/clock.svg")
-                                .size(px(11.0 * s))
-                                .text_color(p.muted),
-                        )
-                        .child("For later"),
-                )
-            })
             .when_some(waiting.zip(page_id.clone()), |this, (_, page_id)| {
                 this.child(later_button(key, &page_id, later, p, cx))
             })
@@ -1289,13 +1274,19 @@ fn collapse_button(
         .into_any_element()
 }
 
+/// What takes a page or form put off For later back, on its card, its form and its Chat Resources
+/// row: true for a page that asks nothing too.
+pub(super) const NOT_FOR_LATER: &str = "Not for later";
+
 /// The star yellow of a starred page (the settings' favourite star,
 /// window/settings_modal/fields/tag_list.rs).
 pub(super) const STAR_YELLOW: u32 = 0xf3cd5f;
 
 /// The filled button the card opens its page with (also the hover label over the picture).
-/// "For later" on a page still waiting, "Back to unanswered" on one put off: the question form's
-/// quiet button (`ask_soft_button`), which keeps its press from opening the page behind it.
+/// "For later" on a page still waiting: the question form's quiet button (`ask_soft_button`), which
+/// keeps its press from opening the page behind it. On one put off the same button is the mark, with
+/// a clock and an x, and takes it back ("Not for later"): a mark and a second button beside it left
+/// the title no room.
 fn later_button(
     key: &str,
     page_id: &str,
@@ -1306,11 +1297,8 @@ fn later_button(
     let s = p.scale;
     let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
     let hover_fill = p.foreground.opacity(hover);
-    let label = if later {
-        "Back to unanswered"
-    } else {
-        "For later"
-    };
+    let label = if later { NOT_FOR_LATER } else { "For later" };
+    let glyph = |path: &'static str| svg().path(path).size(px(12.0 * s)).text_color(p.muted);
     let action = json!({"type": "questionForLater", "id": page_id, "later": !later});
     div()
         .id(SharedString::from(format!("visual-page-later:{key}")))
@@ -1321,6 +1309,7 @@ fn later_button(
         .px(px(11.0 * s))
         .flex()
         .items_center()
+        .gap(px(5.0 * s))
         .rounded(px(8.0 * s))
         .bg(p.foreground.opacity(rest))
         .text_color(p.foreground)
@@ -1328,7 +1317,14 @@ fn later_button(
         .font_weight(FontWeight::MEDIUM)
         .chat_cursor_pointer()
         .hover(move |style| style.bg(hover_fill))
-        .child(label)
+        .when(later, |this| {
+            this.child(glyph("titlebar/clock.svg"))
+                .tooltip(|window, cx| {
+                    crate::app::screenshot_mode::tooltip(NOT_FOR_LATER).build(window, cx)
+                })
+        })
+        .child("For later")
+        .when(later, |this| this.child(glyph("titlebar/x.svg")))
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             this.invoke(action.clone(), cx)
