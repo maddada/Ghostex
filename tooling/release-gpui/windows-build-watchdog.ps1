@@ -22,6 +22,7 @@ $BuildScript = Join-Path $env:GITHUB_WORKSPACE 'tooling/release-gpui/windows.ps1
 $ExitCode = $null
 
 for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+    $global:LASTEXITCODE = 0
     if ($attempt -gt 1) {
         Write-Host "::notice::Windows $Arch ${Phase}: restarting from scratch (attempt $attempt of $MaxAttempts) after the wedged-runner watchdog killed attempt $($attempt - 1)"
     }
@@ -77,9 +78,25 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
         if ($silentFor.TotalSeconds -ge $SilenceLimitSeconds) {
             $wedged = $true
             $silenceLabel = '{0}m{1}s' -f [int]$silentFor.TotalMinutes, $silentFor.Seconds
+            $level = if ($attempt -lt $MaxAttempts) { 'warning' } else { 'error' }
             $nextAction = if ($attempt -lt $MaxAttempts) { 'killing and retrying once' } else { 'killing and failing the job' }
-            Write-Host "::error::Windows $Arch $Phase (attempt $attempt of $MaxAttempts): no stdout or stderr for $silenceLabel - assuming wedged runner, $nextAction"
-            & taskkill.exe /T /F /PID $proc.Id 2>&1 | ForEach-Object { Write-Host $_ }
+            Write-Host "::${level}::Windows $Arch $Phase (attempt $attempt of $MaxAttempts): no stdout or stderr for $silenceLabel - assuming wedged runner, $nextAction"
+            # CDXC:Release 2026-12-27 WHY:
+            # taskkill.exe /T exits non-zero when any child in the tree already
+            # exited mid-kill, setting PowerShell's automatic $LASTEXITCODE.
+            # Start-Process (a cmdlet) never resets $LASTEXITCODE, so when
+            # attempt 2 later succeeded in 15m11s (14.3.0 run 52082677066,
+            # windows_arm64 / build), GitHub Actions' pwsh wrapper still saw
+            # the stale non-zero $LASTEXITCODE and failed the job.
+            $previousErrorActionPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                & taskkill.exe /T /F /PID $proc.Id 2>&1 | ForEach-Object { Write-Host $_ }
+            }
+            finally {
+                $ErrorActionPreference = $previousErrorActionPreference
+                $global:LASTEXITCODE = 0
+            }
             if (-not $proc.WaitForExit(60000)) {
                 Write-Host "::warning::Windows $Arch ${Phase}: the wedged process tree did not exit within 60s of taskkill"
             }
@@ -105,3 +122,5 @@ for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
 if ($ExitCode -ne 0) {
     throw "Windows $Arch $Phase failed with exit code $ExitCode"
 }
+$global:LASTEXITCODE = 0
+exit 0

@@ -251,22 +251,22 @@ jobs:
         run: node tooling/release-gpui/code-server-component-identity.mjs --root .dependencies/code-server --platform "linux-$LINUX_ARCH" --github-output >> "$GITHUB_OUTPUT"
       - name: Pre-fetch Zig package dependencies
         run: tooling/release-gpui/fetch-zig-deps.sh ghostty
-      # Known tradeoff, deliberately not restructured.
-      #
-      # Unlike macOS and Windows, this job awaits gxserver *before* its cargo
-      # build rather than after: `linux-stage.sh` refuses to start without the
-      # package (it would otherwise build gxserver from source itself, which is
-      # far worse), and `build-linux-app.sh` copies those bytes into the app dir
-      # at step 5, after the compile (build_release_rust). Starting cargo first would mean
-      # splitting `build-linux-app.sh` into compile and bundle halves — a change
-      # to the shared script that macOS/Windows/local builds also run, for a few
-      # minutes of overlap on full rebuilds only.
-      #
-      # Cost when it bites: on a full rebuild the job reaches this step at
-      # t≈4 min and gxserver x64 finishes at t≈11 min, so a Linux compile error
-      # surfaces ~7 minutes later than it strictly could. It is still ~15 minutes
-      # earlier than the old `needs: gxserver_linux_x64` edge, and in the common
-      # reuse case gxserver is a ~1-minute reuse job, so the wait is ~0.
+      # CDXC:Release 2026-12-27 WHY:
+      # Compile the desktop binaries BEFORE awaiting the gxserver runtime
+      # artifact: neither prepare-references.sh nor build-linux-rust.sh reads
+      # gxserver or code-server. Waiting first left both linux_x64 and
+      # linux_arm64 idle for 14-17 minutes in 14.2.0 and 14.3.0; overlapping
+      # the compile turns the await into a single poll while stage reuses the
+      # fresh cargo outputs through the same build-linux-rust.sh entry point.
+      - name: Cargo build ghostex-gpui (desktop crate)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GHOSTEX_RELEASE_SKIP_VSCODE_SOURCE: '1'
+          GHOSTEX_BUILD_SILENCE_SECONDS: '2400'
+        run: |
+          node tooling/release-gpui/build-watchdog.mjs \
+            --label "Linux ${{ inputs.arch }} build-desktop" \
+            -- tooling/release-gpui/linux-stage.sh --phase build-desktop "${{ inputs.version }}"
       - name: Await the gxserver runtime artifact of this run
         if: ${{ inputs.runtime_artifacts_ready }}
         env:
@@ -344,11 +344,12 @@ jobs:
       - name: Stage the Linux desktop payload once
         env:
           GHOSTEX_COMPONENT_SIGNATURES_DEFERRED: '1'
+          GHOSTEX_RELEASE_SKIP_VSCODE_SOURCE: '1'
           GH_TOKEN: ${{ github.token }}
           GHOSTEX_CODE_SERVER_COMPONENT_VERSION: ${{ steps.code_server_identity.outputs.component_version }}
           GHOSTEX_ON_DEMAND_CODE_SERVER_LINUX_X64_ARCHIVE: ${{ github.workspace }}/build/runtime-artifacts/code-server-x64/${{ steps.code_server_identity.outputs.archive_name }}
           GHOSTEX_ON_DEMAND_CODE_SERVER_LINUX_ARM64_ARCHIVE: ${{ github.workspace }}/build/runtime-artifacts/code-server-arm64/${{ steps.code_server_identity.outputs.archive_name }}
-        run: tooling/release-gpui/linux-stage.sh "${{ inputs.version }}" "$GHOSTEX_LINUX_PACKAGE_ROOT"
+        run: tooling/release-gpui/linux-stage.sh --phase stage "${{ inputs.version }}" "$GHOSTEX_LINUX_PACKAGE_ROOT"
       # CDXC:Release 2026-11-14 DECISION: user (Q3121): no step that runs build tooling holds the
       # component signing key. The steps above record and seal the component archives unsigned
       # (GHOSTEX_COMPONENT_SIGNATURES_DEFERRED); this step runs only Ghostex's signing code, and the
