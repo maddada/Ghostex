@@ -4,12 +4,13 @@
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::flow_lanes::{FlowLane, flow_lane_projects, flow_worktree_parent};
-use ghostex_gx_core::{ProjectKey, SessionKey, is_pending_session_id};
+use ghostex_gx_core::{MachineId, ProjectKey, SessionKey, is_pending_session_id};
 use serde_json::json;
 
 use super::draft_arrivals::presentation_draft_is_untouched;
 use super::flow_lanes::{FlowPlace, GHOSTEX_AI_STRIP, NO_PROJECT_STRIP};
 use super::host::now_ms;
+use super::unified_new_session::no_project_row;
 use crate::GhostexGpuiApp;
 
 /// A chat that takes longer than this to be made is not coming.
@@ -129,8 +130,14 @@ impl GhostexGpuiApp {
             let lane = lanes.max_by_key(|lane| lane.last_used_ms)?;
             self.gx_store_flow_lane_project(lane)
         };
+        // Any other project would take the window out of Home.
+        let no_project = || {
+            let local = self.gx_store.core.presentation().loaded(&MachineId::Local);
+            let row = no_project_row(local?.projects()).filter(|_| scope.has_home())?;
+            Some(ProjectKey::local(row.project_id.clone()))
+        };
         let shown = classics.clone().filter(shows);
-        shown.or_else(last).or(classics)
+        shown.or_else(last).or_else(no_project).or(classics)
     }
 
     /// Whether New session has what it needs: the strips, the agents and a project to start in,
