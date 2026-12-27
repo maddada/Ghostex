@@ -663,6 +663,25 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         row["unread"] = json!(unread);
     }
     crate::extras::notice_rows::mark(state, &mut rows);
+    // What was answered, snoozed or dismissed and still waits behind its Undo is gone already, and
+    // every answer says which row it was given on (`inbox_undo`).
+    if context.undo_ms.is_some() {
+        use crate::extras::{inbox_catch_up as run, inbox_undo};
+        rows.retain(|row| !run::held::hides(state, text(row, "key")));
+        statuses.retain(|row| !run::held::hides(state, run::status_id(row)));
+        for row in &mut rows {
+            let key = text(row, "key").to_string();
+            inbox_undo::mark(row, &key);
+            let given = run::held::picks_given_back(state, &key);
+            if !given.is_empty() {
+                row["ticked"] = json!(given);
+            }
+        }
+        for row in &mut statuses {
+            let key = run::status_id(row).to_string();
+            inbox_undo::mark(row, &key);
+        }
+    }
     // Pings marked read keep their row and lose only their unread look (`inbox_pings`).
     super::inbox_pings::mark_read(state, &mut rows);
     // Soonest back first.
@@ -781,46 +800,43 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         .last_mark_all_read
         .as_ref()
         .filter(|undo| undo.expires_at_ms > now_ms);
-    let undo_toast = match (newest_withdraw_toast, mark_all_toast) {
-        (Some((tid, until_ms, page_id)), Some(mark_all)) if until_ms >= mark_all.expires_at_ms => {
-            json!({
-                "id": tid,
-                "label": "Page withdrawn",
-                "undoLabel": "Undo",
-                "remainingMs": until_ms - now_ms,
-                "command": { "type": "undoWithdrawPage", "id": page_id },
-            })
-        }
-        (Some((tid, until_ms, page_id)), None) => json!({
+    let withdrawn = newest_withdraw_toast.map(|(tid, until_ms, page_id)| {
+        json!({
             "id": tid,
             "label": "Page withdrawn",
             "undoLabel": "Undo",
             "remainingMs": until_ms - now_ms,
             "command": { "type": "undoWithdrawPage", "id": page_id },
-        }),
-        (_, Some(undo)) => json!({
+        })
+    });
+    let marked = mark_all_toast.map(|undo| {
+        let detail = match undo.status_ids.as_slice() {
+            [one] => crate::extras::inbox_statuses::title_of(state, one),
+            _ => None,
+        };
+        json!({
             "id": undo.id,
             "label": undo.label,
+            "detail": detail.unwrap_or_default(),
             "undoLabel": "Undo",
             "remainingMs": undo.expires_at_ms - now_ms,
             "command": { "type": "undoMarkAllInboxRead", "id": undo.id },
-        }),
-        (None, None) => Value::Null,
-    };
-    // Dismiss all's own notice, Snooze all's or Take back answer's, when it was the last press.
+        })
+    });
+    // The newest press of them all: every press takes its number from the same counter.
     let undo_toast = [
-        crate::extras::inbox_dismiss_all::undo_toast(state, now_ms),
-        crate::extras::inbox_snooze_all::undo_toast(state, now_ms),
-        crate::extras::page_menu::undo_toast(state, now_ms),
+        withdrawn,
+        marked,
+        crate::extras::inbox_dismiss_all::undo_toast(state, now_ms).map(|(_, toast)| toast),
+        crate::extras::inbox_snooze_all::undo_toast(state, now_ms).map(|(_, toast)| toast),
+        crate::extras::page_menu::undo_toast(state, now_ms).map(|(_, toast)| toast),
+        crate::extras::inbox_catch_up::held::undo_toast(state, now_ms),
+        crate::extras::inbox_catch_up::pages::undo_toast(state, now_ms),
     ]
     .into_iter()
     .flatten()
-    .fold(undo_toast, |shown, (until, toast)| {
-        match shown["remainingMs"].as_i64() {
-            Some(left) if until < now_ms + left => shown,
-            _ => toast,
-        }
-    });
+    .max_by_key(|toast| toast["id"].as_u64())
+    .unwrap_or(Value::Null);
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
     // The suggestions in the queue at the chat box, which Catch up can take back.

@@ -10,7 +10,7 @@ use ghostex_gx_core::{
 use serde_json::Value;
 use web_time::{Duration, Instant};
 
-use super::{InboxAnswer, InboxItemRef, RETRY_FIRST, UNDO};
+use super::{InboxAnswer, InboxItemRef, PageAsk, RETRY_FIRST, undo_for};
 use crate::GhostexGpuiApp;
 
 /// How long a run waits for a reader who left it for a chat.
@@ -22,6 +22,8 @@ pub(crate) struct OpenRun {
     used: Instant,
     /// The item whose box opens as soon as it is on screen.
     write: Option<(String, InboxWrite)>,
+    /// The page an Undo brought back. Its browser still says that it was sent.
+    page_back: Option<String>,
     /// The item whose card shows its text for agents, picked in its ⋯ menu.
     for_agents: Option<String>,
     /// The one notice that was opened from its row, by key: it floats over the list, and the run is
@@ -181,11 +183,16 @@ impl GhostexGpuiApp {
         self.gx_store.inbox.run.as_mut()?.write.take()
     }
 
+    pub(crate) fn take_inbox_page_back(&mut self) -> Option<String> {
+        self.gx_store.inbox.run.as_mut()?.page_back.take()
+    }
+
     fn hold_inbox_run(&mut self, run: InboxRun) {
         self.gx_store.inbox.run = Some(OpenRun {
             run: Rc::new(run),
             used: Instant::now(),
             write: None,
+            page_back: None,
             for_agents: None,
             notice: None,
         });
@@ -193,6 +200,9 @@ impl GhostexGpuiApp {
 
     pub(crate) fn stop_inbox_run(&mut self, cx: &mut gpui::Context<Self>) {
         self.gx_store.inbox.run = None;
+        // What was sent last can still be taken back, from the app's own toast now.
+        #[cfg(not(ghostex_web))]
+        crate::app::pending_actions::show_undo(cx);
         cx.notify();
     }
 
@@ -332,20 +342,18 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        // A floating notice has no list of what was done: its Snooze's Undo is the list's own.
-        let floats = self.inbox_run_floats();
-        let put_away = floats && matches!(mark, InboxMark::Snoozed | InboxMark::NotNeeded);
-        let alone = put_away.then(|| run.taken()).flatten().map(|entry| {
-            format!(
-                "{label}: {}",
-                entry.row["title"].as_str().unwrap_or_default()
-            )
-        });
         // It counts as it is given.
         let undo = undo
+            && !undo_for(&answers).is_zero()
             && !answers
                 .iter()
                 .any(|answer| super::approvals::is_approval(&answer.command));
+        // A floating notice has no list of what was done: its Undo is the list's own.
+        let floats = self.inbox_run_floats();
+        let alone = (floats && undo)
+            .then(|| run.taken())
+            .flatten()
+            .map(|entry| super::done_words(label, entry.row["title"].as_str().unwrap_or_default()));
         let sent = (!answers.is_empty()).then(|| uuid::Uuid::new_v4().to_string());
         self.with_inbox_run(
             |run| {
@@ -380,17 +388,22 @@ impl GhostexGpuiApp {
         let words = (self.inbox_run())
             .and_then(|run| run.undoable().cloned())
             .filter(|done| done.sent.as_ref() == Some(&sent))
-            .map(|done| format!("{}: {}", done.what, done.title));
+            .map(|done| super::done_words(&done.what, &done.title));
         if words.is_some() {
-            self.watch_inbox_run_undo(sent.clone(), cx);
+            self.watch_inbox_run_undo(sent.clone(), undo_for(&answers), cx);
         }
         self.gx_store_send_inbox_answers(sent, answers, words, cx);
     }
 
     /// Notes when what was sent as `sent` has waited out its Undo.
-    fn watch_inbox_run_undo(&mut self, sent: String, cx: &mut gpui::Context<Self>) {
+    fn watch_inbox_run_undo(
+        &mut self,
+        sent: String,
+        wait: web_time::Duration,
+        cx: &mut gpui::Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(UNDO).await;
+            cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |app, cx| {
                 let host = &mut app.gx_store.inbox;
                 let restores = (host.held.iter())
@@ -410,6 +423,20 @@ impl GhostexGpuiApp {
         let mut sent = None;
         self.with_inbox_run(|run| sent = run.undo(), cx);
         let Some(sent) = sent else { return };
+        #[cfg(not(ghostex_web))]
+        if let Some(page_id) = InboxRun::page_waits(&sent) {
+            let page_id = page_id.to_string();
+            if let Some(open) = &mut self.gx_store.inbox.run {
+                open.page_back = Some(page_id.clone());
+            }
+            let app = cx.weak_entity();
+            // It tells this app that the page is back.
+            cx.defer(move |cx| {
+                crate::app::pending_actions::undo_page(&page_id, None, false, cx);
+                let _ = app.update(cx, |app, _| app.inbox_run_undo_landed());
+            });
+            return;
+        }
         match InboxRun::puts_back(&sent) {
             Some(page_id) => self.inbox_run_put_back(page_id, cx),
             None => self.gx_store_undo_inbox_answers(&sent, cx),
@@ -558,12 +585,12 @@ impl GhostexGpuiApp {
     }
 
     /// A Live page was sent, asked to be changed, or could not be.
-    pub(super) fn inbox_run_page_asked(&mut self, page_id: &str, sent: bool) {
+    pub(super) fn inbox_run_page_asked(&mut self, page_id: &str, ask: PageAsk) {
         if let Some(open) = &mut self.gx_store.inbox.run {
-            if sent {
-                open.change().page_sent(page_id);
-            } else {
+            if ask == PageAsk::NotSent {
                 open.change().page_not_sent(page_id);
+            } else {
+                open.change().page_sent(page_id, ask == PageAsk::Waits);
             }
         }
     }

@@ -6,7 +6,7 @@
 //! approval, and a coordinator's board), all of it in memory or in the session's own row. A session
 //! with none of them is never read, and one that has them is read again only when its print moved.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -78,6 +78,34 @@ struct Marks {
     answering: HashMap<ItemKey, u64>,
     refused: HashMap<ItemKey, (Instant, String)>,
     next: u64,
+    /// Answered in their own chats and waiting out their Undo there (server/held_answers.rs), by
+    /// the hold's key, and how long at most.
+    held: HashMap<[u8; 32], (ItemKey, Instant)>,
+}
+
+/// How long an answer that just went out may take to show in its chat.
+const LANDS: Duration = Duration::from_secs(5);
+
+/// `item` was answered in its chat, where it can be taken back for `wait`: not listed meanwhile.
+pub(crate) fn leave_out(hold: [u8; 32], item: ItemKey, wait: Duration) {
+    marks()
+        .held
+        .insert(hold, (item, Instant::now() + wait + LANDS));
+    super::hurry();
+}
+
+/// That answer goes out now.
+pub(crate) fn let_land(hold: &[u8; 32]) {
+    if let Some((_, until)) = marks().held.get_mut(hold) {
+        *until = Instant::now() + LANDS;
+    }
+}
+
+/// That answer was taken back.
+pub(crate) fn put_back(hold: &[u8; 32]) {
+    if marks().held.remove(hold).is_some() {
+        super::hurry();
+    }
 }
 
 fn marks() -> std::sync::MutexGuard<'static, Marks> {
@@ -460,12 +488,14 @@ fn grouped(
 ) -> Value {
     let choice = super::projects::read(&state.paths);
     let Ok(kept) = kept().lock() else {
-        return json!({ "projects": [], "count": 0, "restores": true, "restoresClosed": true, "takesBack": true });
+        return json!({ "projects": [], "count": 0, "restores": true, "restoresClosed": true, "takesBack": true, "waitsMs": crate::server::INBOX_MAX_WAIT_MS });
     };
     let mut marks = marks();
     marks
         .refused
         .retain(|_, (at, _)| at.elapsed() < REFUSAL_SHOWN);
+    marks.held.retain(|_, (_, until)| *until > Instant::now());
+    let held: HashSet<&ItemKey> = marks.held.values().map(|(item, _)| item).collect();
     // Where a request is listed under the thread that asked: in the chat it is forwarded to.
     let mut forwarded: Vec<(&str, &str)> = Vec::new();
     for seen in seen {
@@ -503,7 +533,7 @@ fn grouped(
                         seen.key.1.clone(),
                         text(item, "id").to_string(),
                     );
-                    if marks.answering.contains_key(&key) {
+                    if marks.answering.contains_key(&key) || held.contains(&key) {
                         continue;
                     }
                     let mut item = item.as_object().cloned().unwrap_or_else(Map::new);
@@ -564,7 +594,7 @@ fn grouped(
         }));
     }
     // This gxserver marks a seen item unread again (`restore`, server/inbox_http.rs).
-    json!({ "projects": listed, "count": count, "restores": true, "restoresClosed": true, "takesBack": true })
+    json!({ "projects": listed, "count": count, "restores": true, "restoresClosed": true, "takesBack": true, "waitsMs": crate::server::INBOX_MAX_WAIT_MS })
 }
 
 /// Secret requests first, the oldest of them first, as the chat's own Pings has them, then what

@@ -100,6 +100,14 @@ pub(crate) fn chat_context(
     world::context(state)
 }
 
+/// How long what goes to an agent can be taken back, in ms: Settings > Chat > Unsend, 0 while it is
+/// off. One number for the chat box, the Inbox, Catch up and Live pages.
+pub(crate) fn undo_wait_ms() -> u64 {
+    ghostex_gx_chat_core::composer::unsend::wait_from_settings(
+        crate::shared_settings::shared_sidebar_settings_snapshot().object(),
+    )
+}
+
 /// The host's session list, which names the sessions a message mentions.
 pub(crate) fn known_sessions() -> std::sync::Arc<Vec<ghostex_gx_chat_core::KnownSession>> {
     session_directory::current().1
