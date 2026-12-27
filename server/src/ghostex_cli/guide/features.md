@@ -133,6 +133,7 @@ Native chat interface for every supported agent: composer, prompt queue, Unsend,
   - Never sign the same Claude/Codex account into both a CLIProxyAPI hub and `cswap`/`xswap` (causes `invalid_grant`). Antigravity allows only one Google account per computer.
   - **Read aloud** works on macOS, web, and mobile (no Windows/Linux desktop voice yet). **Hey Ghostex** is desktop-only and skips Bluetooth headsets by default.
   - Security-sensitive toggles (`heyGhostexEnabled`, `trustProjectFoldersAutomatically`, `chatStatusLineCommandEnabled`, `agentSignIns`) are owner-only in Settings and cannot be enabled by agents.
+  - Never spend a limit reset (`ghostex accounts use-reset`) without explicit user instruction. A `scope`-labeled Claude reset like `Fable` (`clears: ["seven_day_overage_included"]`) only clears Fable's weekly bucket — it does not reset regular weekly (`7d`) usage for Opus or Sonnet. Before running `use-reset` on a scoped reset (even when the user asks), check that bucket's current usage first (`ghostex accounts status` / `--json`); if Fable is at 0% (or only regular weekly `7d` is full), do not spend it silently — tell the user plainly that it only clears Fable (currently 0%) and won't give Opus or Sonnet any room, so using it would waste the reset.
 
 ---
 
