@@ -9278,8 +9278,9 @@
  "Moving around": "Moverse",
  "Show Back and Forward in Flow, as in Classic. They go to the pane you were in before, in any project. They are at the top of the sidebar, or of the pane you are in while the sidebar is closed.": "Muestra Atrás y Adelante en Flow, como en Classic. Llevan al panel en el que estabas antes, en cualquier proyecto. Están arriba en la barra lateral o, mientras está cerrada, arriba en el panel en el que estás.",
  "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "Activa Ghostex Flow, con tus chats, terminales y páginas web uno al lado del otro, y elige cómo moverte por él.",
- "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Flow is at the top of the sidebar's rail. Classic, the window with one chat and its tabs, is in the rail's three dots.": "Tus chats, terminales y páginas web están uno al lado del otro y los recorres deslizando. Cada proyecto de la barra lateral tiene su propia tira. Flow está en la parte superior del riel de la barra lateral. Clásico, la ventana con un chat y sus pestañas, está en los tres puntos del riel.",
+ "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs.": "Tus chats, terminales y páginas web están uno al lado del otro y los recorres deslizando. Cada proyecto de la barra lateral tiene su propia tira. Desactívalo para usar Clásico, la ventana con un chat y sus pestañas.",
  "You are in Flow": "Estás en Flow",
  "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail.": "Para volver, abre los tres puntos del riel y elige Clásico. Su chincheta lo pone en el riel.",
+ "To go back to Classic, turn off Ghostex Flow in Settings > Flow.": "Para volver a Clásico, desactiva Ghostex Flow en Ajustes > Flow.",
  "Click twice to turn it off. Your chats stay, in Classic.": "Haz clic dos veces para desactivarlo. Tus chats se quedan, en Clásico."
 }

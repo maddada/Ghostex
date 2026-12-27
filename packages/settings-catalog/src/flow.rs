@@ -15,11 +15,8 @@ use crate::{Platform, J};
 /// it isn't ready.
 const EVERYWHERE: bool = option_env!("GHOSTEX_FLOW_EVERYWHERE").is_some();
 
-// Published apps are built by GitHub Actions.
-const _: () = assert!(
-    !EVERYWHERE || option_env!("GITHUB_ACTIONS").is_none(),
-    "GHOSTEX_FLOW_EVERYWHERE is for local test builds"
-);
+// For local builds only: published apps are built by GitHub Actions, and this stops the build there.
+const _: () = assert!(!EVERYWHERE || option_env!("GITHUB_ACTIONS").is_none());
 
 /// The systems Flow is ready on, and the only list of them: everywhere else it doesn't exist, in
 /// Settings, on the rail and in gxserver (the `platforms` of its card in

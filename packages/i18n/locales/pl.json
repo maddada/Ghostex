@@ -9278,8 +9278,9 @@
  "Moving around": "Poruszanie się",
  "Show Back and Forward in Flow, as in Classic. They go to the pane you were in before, in any project. They are at the top of the sidebar, or of the pane you are in while the sidebar is closed.": "Pokazuje Wstecz i Dalej we Flow, tak jak w Classic. Prowadzą do panelu, w którym byłeś wcześniej, w dowolnym projekcie. Są u góry paska bocznego, a gdy jest zamknięty, u góry panelu, w którym jesteś.",
  "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "Włącz Ghostex Flow, z czatami, terminalami i stronami obok siebie, i wybierz, jak się po nim poruszać.",
- "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Flow is at the top of the sidebar's rail. Classic, the window with one chat and its tabs, is in the rail's three dots.": "Twoje czaty, terminale i strony są obok siebie, a ty przesuwasz się między nimi. Każdy projekt na pasku bocznym ma własny pas. Flow jest na górze paska ikon. Klasyczny, okno z jednym czatem i jego kartami, jest w trzech kropkach paska ikon.",
+ "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs.": "Twoje czaty, terminale i strony są obok siebie, a ty przesuwasz się między nimi. Każdy projekt na pasku bocznym ma własny pas. Wyłącz, aby używać okna Klasyczny, z jednym czatem i jego kartami.",
  "You are in Flow": "Jesteś we Flow",
  "To go back, open the rail's three dots and pick Classic. Its pin puts it on the rail.": "Aby wrócić, otwórz trzy kropki na pasku ikon i wybierz Klasyczny. Jego pinezka umieszcza go na pasku.",
+ "To go back to Classic, turn off Ghostex Flow in Settings > Flow.": "Aby wrócić do okna Klasyczny, wyłącz Ghostex Flow w Ustawienia > Flow.",
  "Click twice to turn it off. Your chats stay, in Classic.": "Kliknij dwa razy, aby wyłączyć. Twoje czaty zostają w oknie Klasyczny."
 }
