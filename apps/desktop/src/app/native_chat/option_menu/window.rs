@@ -53,6 +53,9 @@ fn row_opens_key_window(command: &Value) -> bool {
     command["type"] == "replyToSelection"
 }
 
+/// How far (unscaled) a small button reaches above and below a press on it.
+const PRESSED_BUTTON_REACH: f32 = 14.0;
+
 /// The least room above its trigger (unscaled) a composer menu opens into; with less it opens
 /// below.
 const MIN_ROOM_ABOVE: f32 = 160.0;
@@ -1501,6 +1504,25 @@ impl NativeChatView {
             self.menu_from_pill = false;
             return;
         }
+        if self.menu_toggle.reopens_by_same_click(&rows) {
+            self.menu_from_pill = false;
+            self.menu_outside_pane = false;
+            return;
+        }
+        // A button that opens its menu at the pointer: the menu leaves the button free, or its
+        // second click would land on the menu and not close it (window/menu_press.rs).
+        let trigger = if trigger.size.height == px(0.0)
+            && crate::app::window::menu_press::left_press()
+        {
+            let clear = px(PRESSED_BUTTON_REACH * ChatAppearance::current(&self.snapshot).scale);
+            Bounds::new(
+                trigger.origin - gpui::point(px(0.0), clear),
+                size(px(0.0), clear * 2.0),
+            )
+        } else {
+            trigger
+        };
+        let toggle_rows = super::super::menu_toggle::ChatMenuToggle::rows_of(&rows);
         watch_pointer_presses();
         if let Some(menu) = self.option_menu.take() {
             menu.update(cx, |menu, cx| menu.close_with_focus(None, false, cx));
@@ -1569,7 +1591,7 @@ impl NativeChatView {
             }
         });
         self.option_menu = Some(menu);
-        self.menu_toggle.note_opened();
+        self.menu_toggle.note_opened(toggle_rows);
         cx.notify();
     }
 }

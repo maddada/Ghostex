@@ -288,7 +288,7 @@ pub(crate) fn build_group(
                 super::project_tooltip::project_title_tooltip(
                     plan,
                     project,
-                    sessions.len(),
+                    super::own_rows::own_row_count(&sessions),
                     home_folder,
                 )
             }),
@@ -533,7 +533,10 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
         if row.lifecycle_state == "running" {
             summary.running_count += 1;
         }
-        if row.lifecycle_state == "running" && is_terminal_or_browser {
+        if row.lifecycle_state == "running"
+            && is_terminal_or_browser
+            && session.nesting.is_own_row()
+        {
             summary.awake_count += 1;
         }
     }

@@ -1557,9 +1557,7 @@ fn page_menu_button(
         .on_click(
             cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                if chat.chat_menu_toggled_shut(PAGE_MENU_TRIGGER, cx) {
-                    return;
-                }
+                chat.menu_toggle.arm(PAGE_MENU_TRIGGER);
                 chat.show_page_card_menu(rows.clone(), event.position(), window, cx);
             }),
         )

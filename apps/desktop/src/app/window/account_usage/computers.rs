@@ -260,6 +260,9 @@ impl AccountUsagePanel {
                     .shadow(vec![shadow(0.0, 8.0, 24.0, gpui::black().opacity(0.45))])
                     .occlude()
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        crate::app::window::menu_press::note_menu_closed(
+                            super::panel::COMPUTERS_BUTTON,
+                        );
                         this.set_computers_open(false, cx);
                     }))
                     .children(rows),

@@ -28,7 +28,7 @@ use crate::app::window::native_modal_kit::{PathLinkHost, install_path_link_host}
 use crate::app::workspace_windows::active_workspace_window;
 
 /// The label of the Reveal row, as the platform's file manager is called.
-const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
+pub(crate) const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
     "Reveal in Finder"
 } else if cfg!(target_os = "windows") {
     "Reveal in Explorer"

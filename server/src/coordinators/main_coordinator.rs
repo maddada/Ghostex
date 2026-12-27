@@ -4,7 +4,7 @@
 //!
 //! CDXC:Coordinators 2026-11-10 DECISION:
 //! User: "we need ability to set 1 coordinator for each project as a main coordinator for that machine. first one created in a project per machine gets this label but i should be able to give it to another coordinator on that machine by right clicking on it. this just helps agents know which coordinator to contact". One main per project per gxserver. The user's pick is kept in `metadata` (`mainCoordinator:<projectId>`); without a pick that still stands, the oldest coordinator of the project that is not closed is the main one, and that answer is kept as the pick. So the first coordinator created in a project gets the label, an install that had coordinators before gets the oldest one, and closing or deleting the main one passes the label to the oldest one left (none left: no main). Chief of Staff and GBot chats are never a project's main coordinator.
-//! SEE-ALSO: server/src/ghostex_cli/agents/main_coordinator.rs (the CLI that reaches it), packages/gx-core/src/sidebar_menu/session.rs ("Make main coordinator"), apps/mobile/app/src/screens/sessions-screen/use-sessions-screen-menus.tsx (the phone's long-press item).
+//! SEE-ALSO: server/src/ghostex_cli/agents/main_coordinator.rs (the CLI that reaches it), packages/gx-core/src/sidebar_menu/session.rs ("Make Main Coordinator" in the Coordinator submenu), apps/mobile/app/src/screens/sessions-screen/use-sessions-screen-menus.tsx (the phone's long-press item).
 
 use std::collections::BTreeMap;
 

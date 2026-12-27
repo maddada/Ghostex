@@ -253,6 +253,8 @@ pub struct ExtraTransferOutcome {
     pub scheduled_reminders_moved: usize,
     pub delayed_sends_moved: usize,
     pub queued_prompts_moved: usize,
+    /// Queued suggestions were among them, so both chats' Inboxes changed as well.
+    pub queued_suggestions_moved: bool,
     pub digest_lines_moved: usize,
     pub unlinked_pages_moved: usize,
     pub held_with_next_moved: usize,
@@ -276,6 +278,7 @@ pub(crate) fn transfer_supplementary_handoff_state(
     let mut scheduled_reminders_moved = 0usize;
     let delayed_sends_moved = 0usize;
     let mut queued_prompts_moved = 0usize;
+    let mut queued_suggestions_moved = false;
     let mut held_with_next_moved = 0usize;
     let mut selected_notes_moved = 0usize;
     let now = now_iso();
@@ -425,6 +428,15 @@ pub(crate) fn transfer_supplementary_handoff_state(
                     params![dest_key.0, dest_key.1, next_pos, now, prompt_id,version],
                 )
                 .map_err(sql_error)?;
+                if crate::session_chat_queue_suggestions::is_entry(db, &prompt_id) {
+                    crate::session_needs_you::follow_queued_entry(
+                        db,
+                        (&source_key.0, &source_key.1),
+                        (&dest_key.0, &dest_key.1),
+                        &prompt_id,
+                    )?;
+                    queued_suggestions_moved = true;
+                }
                 next_pos += 1;
                 record_imported_item(
                     db,
@@ -681,6 +693,7 @@ pub(crate) fn transfer_supplementary_handoff_state(
         scheduled_reminders_moved,
         delayed_sends_moved,
         queued_prompts_moved,
+        queued_suggestions_moved,
         digest_lines_moved,
         unlinked_pages_moved,
         held_with_next_moved,
