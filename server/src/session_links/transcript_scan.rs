@@ -24,11 +24,13 @@ use crate::lru_map::LruMap;
 const PAGE_ROWS: usize = 200;
 /// Pages read at most per transcript on its first read (20,000 rows).
 const MAX_PAGES: usize = 100;
-/// The first page of a read that only adds what is new, growing fourfold up to `PAGE_ROWS`.
+/// The most rows of the first page of a read that only adds what is new; [`page_for`] says how many.
 ///
-/// CDXC:SessionLinks 2026-11-05 WHY:
-/// Every minute the links pass read a whole 200-row page of each transcript that had grown, parsed and stitched, to find the few rows written since the last pass: most of the pass's CPU on a Mac with a dozen working sessions (measured 2026-11-05, issues-1027/macos-perf). A small first page reaches the last offset for a session that wrote a few rows; a longer gap still pages back until it does, so the rows found are the same.
+/// CDXC:SessionLinks 2026-12-27 WHY:
+/// Every minute the links pass reads what each transcript gained. A whole 200-row page for it was most of the pass's CPU on a Mac with a dozen working sessions (measured 2026-11-05, issues-1027/macos-perf), and 16 rows, then 64, then 200 still read twenty times what 40 working agents had written (issue #2587): a second page of 64 rows for the four that were missing. The bytes not seen yet say how many rows to ask for. A guess that is too low only takes another page, so the rows found are the same.
 const FIRST_NEW_ROWS_PAGE: usize = 16;
+/// The least rows of a page.
+const LEAST_PAGE: usize = 2;
 /// Transcripts whose findings are kept.
 const CACHE_ENTRIES: usize = 512;
 /// Mentions kept per transcript for Suggested (GitHub URLs, agent-named Linear IDs), newest last.
@@ -390,11 +392,12 @@ fn read_rows_since(
     let mut before = len;
     let mut rows: Vec<Value> = Vec::new();
     let mut page_rows = if from > 0 {
-        FIRST_NEW_ROWS_PAGE
+        // Few rows are shorter than this.
+        page_for(len - from, 1_024, LEAST_PAGE).min(FIRST_NEW_ROWS_PAGE)
     } else {
         PAGE_ROWS
     };
-    for _ in 0..MAX_PAGES {
+    for page_number in 0..MAX_PAGES {
         let Ok(page) = crate::session_chat_history::read_history(
             agent, path, before, page_rows, true, false, project_id, session_id,
         ) else {
@@ -405,6 +408,7 @@ fn read_rows_since(
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        let read = older.len();
         let next = page
             .get("beforeOffset")
             .and_then(Value::as_u64)
@@ -425,10 +429,21 @@ fn read_rows_since(
         {
             break;
         }
+        page_rows = if from > 0 {
+            // At least twice as many each time: rows far shorter than the newest take few pages too.
+            let row_bytes = (before - next) / read.max(1) as u64;
+            page_for(next - from, row_bytes, LEAST_PAGE << page_number.min(7))
+        } else {
+            PAGE_ROWS
+        };
         before = next;
-        page_rows = (page_rows * 4).min(PAGE_ROWS);
     }
     rows
+}
+
+/// How many rows of about `row_bytes` are in `bytes`, at least `least` and at most a full page.
+fn page_for(bytes: u64, row_bytes: u64, least: usize) -> usize {
+    (bytes / row_bytes.max(1) + 1).clamp(least.min(PAGE_ROWS) as u64, PAGE_ROWS as u64) as usize
 }
 
 #[cfg(test)]

@@ -26,6 +26,11 @@ use crate::app::model::view_tabs::*;
 use crate::app::model::workspace_tree::*;
 use crate::app::render::view_tab_strip::{ViewStripTabSlot, view_strip_drop_line, view_tab_icon};
 
+/// The pane's strip in `GhostexGpuiApp::tab_strips`.
+fn strip_name(popup: SessionPopupId, pane: WorkspacePaneId) -> String {
+    format!("popup-{popup:?}-{}", pane.0)
+}
+
 const POPUP_TAB_GROUP: &str = "session-popup-tab";
 /// The icon a tab whose agent has none of its own shows.
 const TERMINAL_TAB_ICON: &str = "titlebar/terminal-2.svg";
@@ -71,6 +76,9 @@ impl GhostexGpuiApp {
             .strip_drop
             .filter(|(drop_pane, _)| *drop_pane == pane)
             .map(|(_, index)| index);
+        let count = leaf.tab_group.tabs.len();
+        let strip = self.tab_strips.get(&strip_name(id, pane));
+        strip.begin(count);
         let tabs = leaf
             .tab_group
             .tabs
@@ -81,6 +89,7 @@ impl GhostexGpuiApp {
                 let slot = ViewStripTabSlot {
                     index,
                     pinned: false,
+                    last: index + 1 == count,
                     shows_drop_marker: drop_index == Some(index),
                 };
                 Some(self.render_session_popup_tab(
@@ -112,6 +121,11 @@ impl GhostexGpuiApp {
             .items_center()
             .gap(px(WORKAREA_VIEW_TAB_GAP))
             .overflow_hidden()
+            .on_hover(cx.listener(move |_, over: &bool, _, cx| {
+                if !over && strip.left() {
+                    cx.notify();
+                }
+            }))
             .text_color(titlebar_text_color())
             .font_family(crate::ui_fonts::UI_FONT)
             // Leaving the bar takes its drop line away.
@@ -214,7 +228,9 @@ impl GhostexGpuiApp {
         } else {
             titlebar_icon_color()
         };
-        let index = slot.index;
+        let ViewStripTabSlot { index, last, .. } = slot;
+        let strip = self.tab_strips.get(&strip_name(id, pane));
+        let preview_width = strip.drawn_width();
         let select_key = key.clone();
         let menu_key = key.clone();
         let close_row = row_id.clone();
@@ -225,7 +241,7 @@ impl GhostexGpuiApp {
         GhostexGpuiApp::view_strip_tab_frame(
             format!("session-popup-tab-{row_id}"),
             POPUP_TAB_GROUP,
-            WORKAREA_VIEW_TAB_WIDTH,
+            &strip,
             slot,
         )
         .when(is_selected, |tab| {
@@ -259,6 +275,7 @@ impl GhostexGpuiApp {
             cx.listener(move |app, _: &MouseUpEvent, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
+                app.tab_strips.get(&strip_name(id, pane)).closing(last);
                 app.close_session_popup(&middle_row, cx);
             }),
         )
@@ -269,6 +286,7 @@ impl GhostexGpuiApp {
                 icon: icon_path,
                 image: None,
                 label: preview_label.clone(),
+                width: preview_width,
             })
         })
         .on_drag_move::<SessionPopupTabDrag>(cx.listener(
@@ -332,6 +350,7 @@ impl GhostexGpuiApp {
                     cx.listener(move |app, _: &MouseDownEvent, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
+                        app.tab_strips.get(&strip_name(id, pane)).closing(last);
                         app.close_session_popup(&close_row, cx);
                     }),
                 )

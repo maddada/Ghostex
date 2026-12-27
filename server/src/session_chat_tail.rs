@@ -553,6 +553,11 @@ pub fn read_session_chat_transcript_tail_file(
         }
     };
 
+    // CDXC:SessionChat 2026-12-27 WHY:
+    // A working chat's file is looked at again after every few rows it gained, and each look read
+    // 64 KB for them: 50 MB a minute with 40 working agents (issue #2587). The first piece is small
+    // now, and a page that reaches further back soon reads the large ones.
+    let mut piece = FIRST_TAIL_CHUNK_BYTES;
     let mut buffer = vec![0u8; TAIL_CHUNK_BYTES];
     // A page that stops the moment its limit is met cannot decide the fate of
     // the rows it is handing out, because the prompt that retracts a branch is
@@ -567,7 +572,8 @@ pub fn read_session_chat_transcript_tail_file(
         .as_ref()
         .map(|version| Some(version.identity.clone()));
     while cursor > 0 && scanning {
-        let start = cursor.saturating_sub(TAIL_CHUNK_BYTES as u64);
+        let start = cursor.saturating_sub(piece as u64);
+        piece = (piece * 2).min(TAIL_CHUNK_BYTES);
         let length = (cursor - start) as usize;
         read_exact_at(&file, &mut buffer[..length], start)?;
         let mut segment_end = length;

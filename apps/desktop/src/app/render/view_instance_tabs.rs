@@ -31,7 +31,7 @@ use crate::app::browser_tab_sound::{sound_icon, title_tooltip};
 use crate::app::consts::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
-use crate::app::render::view_tab_strip::view_strip_drop_line;
+use crate::app::render::view_tab_strip::{VIEW_TAB_BESIDE_LABEL, view_strip_drop_line};
 use crate::app::render::view_tab_strip_browser_tabs::{
     ViewStripBrowserTab, start_browser_page_drag,
 };
@@ -48,7 +48,8 @@ pub(crate) enum ViewInstanceRow {
 }
 
 impl ViewInstanceRow {
-    fn element_id(self) -> &'static str {
+    /// The row's element, and its strip in `GhostexGpuiApp::tab_strips`.
+    pub(crate) fn element_id(self) -> &'static str {
         match self {
             Self::CodeWindows => "ghostex-gpui-code-window-tabs",
             Self::OpenFiles => "ghostex-gpui-open-file-tabs",
@@ -142,9 +143,20 @@ impl GhostexGpuiApp {
         scroll: &ScrollHandle,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let mut count = 0;
+        let tabs = tabs.into_iter().collect::<Vec<_>>();
+        let count = tabs.len();
+        let strip = self.tab_strips.get(row.element_id());
+        strip.begin(tabs.iter().filter(|tab| !tab.pinned).count());
+        let shown = tabs.iter().position(|tab| tab.showing);
+        let kept = strip.clone();
         h_flex()
             .id(row.element_id())
+            .map(|tabs| kept.keeping_in_view(tabs, scroll, shown))
+            .on_hover(cx.listener(move |_, over: &bool, _, cx| {
+                if !over && strip.left() {
+                    cx.notify();
+                }
+            }))
             .flex_shrink_0()
             .w_full()
             .h(px(WORKAREA_VIEW_TAB_STRIP_HEIGHT))
@@ -180,17 +192,15 @@ impl GhostexGpuiApp {
             .child(
                 h_flex()
                     .id("ghostex-gpui-view-instance-tabs-scroll")
-                    .flex_1()
+                    .flex_shrink_1()
                     .min_w_0()
                     .h_full()
                     .items_center()
                     .gap(px(WORKAREA_VIEW_TAB_GAP))
                     .overflow_x_scroll()
                     .track_scroll(scroll)
-                    .children(tabs.into_iter().map(|tab| {
-                        let index = count;
-                        count += 1;
-                        self.render_view_instance_tab(row, index, tab, cx)
+                    .children(tabs.into_iter().enumerate().map(|(index, tab)| {
+                        self.render_view_instance_tab(row, index, index + 1 == count, tab, cx)
                     })),
             )
             .child(self.render_view_instance_tab_add_button(row, count, cx))
@@ -201,11 +211,12 @@ impl GhostexGpuiApp {
     /// it, and the close control after the label; a pinned tab is its icon alone.
     ///
     /// CDXC:CodeEditor 2026-10-25 WHY:
-    /// The tabs keep the strip's one width (CDXC:Workarea 2026-09-21 DECISION on `WORKAREA_VIEW_TAB_WIDTH`) instead of shrinking, which turned 16 windows' labels into an unreadable "…", and the row scrolls sideways, keeping the shown tab in view (the view scrolls its handle to it when the shown one changes).
+    /// The tabs have the strips' one width (CDXC:Workarea 2026-12-27 DECISION on `WORKAREA_VIEW_TAB_WIDTH`) and shrink only as far as a few letters stay, since shrinking without an end turned 16 windows' labels into an unreadable "…"; past that the row scrolls sideways, keeping the shown tab in view (the view scrolls its handle to it when the shown one changes).
     fn render_view_instance_tab(
         &self,
         row: ViewInstanceRow,
         index: usize,
+        last: bool,
         tab: ViewInstanceTab,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
@@ -230,6 +241,17 @@ impl GhostexGpuiApp {
         };
         let beside_speaker = sound.is_some() && !pinned;
         let label_tooltip = tooltip.clone();
+        let strip = self.tab_strips.get(row.element_id());
+        // A tooltip that only repeats the label is for a tab that cuts it.
+        let beside = VIEW_TAB_BESIDE_LABEL
+            + if beside_speaker {
+                WORKAREA_VIEW_TAB_CLOSE_SIZE + 6.0
+            } else {
+                0.0
+            };
+        let tells = pinned
+            || tooltip != label
+            || strip.cuts(&label, WORKAREA_HEADER_TITLE_TEXT_SIZE, beside, cx);
         let select = instance.clone();
         let shows_drop_marker =
             row == ViewInstanceRow::BrowserPages && self.browser_page_row_drop_index == Some(index);
@@ -238,12 +260,10 @@ impl GhostexGpuiApp {
             .group(VIEW_INSTANCE_TAB_GROUP)
             .relative()
             .flex()
-            .flex_shrink_0()
-            .w(px(if pinned {
-                WORKAREA_VIEW_TAB_PINNED_WIDTH
-            } else {
-                WORKAREA_VIEW_TAB_WIDTH
-            }))
+            .map(|tab| match pinned {
+                true => tab.flex_shrink_0().w(px(WORKAREA_VIEW_TAB_PINNED_WIDTH)),
+                false => strip.sized(tab, 1.0),
+            })
             .h(px(WORKAREA_VIEW_TAB_HEIGHT))
             .items_center()
             .when(pinned, |this| this.justify_center())
@@ -270,7 +290,9 @@ impl GhostexGpuiApp {
             // Under the tab: beside it the bubble covers the neighbouring tab. With window glass
             // enabled on macOS or Windows, its frosted tooltip host draws it above the page;
             // otherwise it stays in this window, nudged clear of the page where space allows.
-            .when(!beside_speaker, |this| title_tooltip(this, tooltip))
+            .when(tells && !beside_speaker, |this| {
+                title_tooltip(this, tooltip)
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
@@ -330,7 +352,9 @@ impl GhostexGpuiApp {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .when(beside_speaker, |label| title_tooltip(label, label_tooltip))
+                        .when(tells && beside_speaker, |label| {
+                            title_tooltip(label, label_tooltip)
+                        })
                         // Code window and Docs file names can carry a host or a home path.
                         .child(crate::app::screenshot_mode::masked_string(
                             label.to_string(),
@@ -347,14 +371,15 @@ impl GhostexGpuiApp {
                     cx.listener(move |this, _event: &MouseUpEvent, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
+                        this.tab_strips.get(row.element_id()).closing(last);
                         this.close_view_instance(&middle, window, cx);
                     }),
                 )
             })
             .when(closable && !pinned, |this| {
-                this.child(
-                    self.render_view_instance_tab_close_button(instance, showing, unsaved, cx),
-                )
+                this.child(self.render_view_instance_tab_close_button(
+                    row, last, instance, showing, unsaved, cx,
+                ))
             })
             .into_any_element()
     }
@@ -363,6 +388,8 @@ impl GhostexGpuiApp {
     /// unsaved tab shows a dot there instead, which turns into the close control on hover.
     fn render_view_instance_tab_close_button(
         &self,
+        row: ViewInstanceRow,
+        last: bool,
         instance: ViewInstance,
         showing: bool,
         unsaved: bool,
@@ -388,6 +415,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
+                    this.tab_strips.get(row.element_id()).closing(last);
                     this.close_view_instance(&instance, window, cx);
                 }),
             )
