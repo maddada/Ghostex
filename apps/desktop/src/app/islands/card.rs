@@ -122,9 +122,8 @@ impl IslandsStage {
         let icon = room >= BIG_ICON + 8.0 + LINE;
         let lines = (room - if icon { BIG_ICON + 8.0 } else { 0.0 }) / LINE;
         let lines = (lines as usize).clamp(1, 3);
-        let speaker = sound(face).map(|sound| {
-            titlebar_svg_icon(sound.icon(), 14.0, titlebar_icon_color()).into_any_element()
-        });
+        let speaker =
+            sound(face).map(|sound| titlebar_svg_icon(sound.icon(), 14.0, titlebar_icon_color()));
         Some(
             div()
                 .absolute()
