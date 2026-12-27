@@ -15,14 +15,13 @@ use serde_json::Value;
 /// The logo tile of the agent cards (pick.rs), so the icon and the words line up with theirs.
 const TILE: f32 = 48.0;
 
-/// What `answer` means, under the question.
+/// What `answer` means, under the question: one line each, so the words stay level with the icon
+/// and the buttons.
 fn note(answer: Answer) -> &'static str {
     match answer {
         Answer::Rarely => "You only see chats. Agents that need a terminal stay hidden.",
-        Answer::Sometimes => {
-            "You see chats, which we recommend. Coordinators, the Inbox and Live pages need them."
-        }
-        Answer::Daily => "You see chats and terminals, and the agents that only run in a terminal.",
+        Answer::Sometimes => "You see chats, which work much better than a terminal.",
+        Answer::Daily => "You also see the agents that only run in a terminal.",
     }
 }
 
@@ -80,8 +79,6 @@ impl GpuiOnboardingWindow {
                             )
                             .child(
                                 div()
-                                    // Two lines, so nothing moves as the answer changes.
-                                    .min_h(px(36.0))
                                     .text_size(px(13.0))
                                     .line_height(px(18.0))
                                     .text_color(hsla(p.muted))
