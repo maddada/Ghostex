@@ -130,6 +130,32 @@ describe('release fingerprint algorithm', () => {
     expect(moved).not.toContain('android');
   });
 
+  test('moves macOS, Windows and Linux gxserver/desktop products when apps/tray-helper changes', () => {
+    const before = fingerprintsAt(repo.commit('checkpoint'));
+    repo.write('apps/tray-helper/src/main.rs', 'fn main() { /* changed */ }\n');
+    const moved = changed(before, fingerprintsAt(repo.commit('tray-helper change')));
+    for (const product of [
+      'gxserver-linux-x64',
+      'gxserver-linux-arm64',
+      'gxserver-wsl-windows-x64',
+      'gxserver-wsl-windows-arm64',
+      'macos-arm64',
+      'linux-deb-x64',
+      'linux-deb-arm64',
+      'windows-x64',
+      'windows-arm64',
+    ]) {
+      expect(moved).toContain(product);
+    }
+    expect(moved).not.toContain('android');
+    expect(moved).not.toContain('cef');
+    expect(moved).not.toContain('code-server');
+
+    const beforeTarget = fingerprintsAt(repo.commit('before tray target'));
+    repo.write('apps/tray-helper/target/release/ghostex-tray', 'binary');
+    expect(changed(beforeTarget, fingerprintsAt(repo.commit('tray target')))).toEqual([]);
+  });
+
   test('propagates a cef-rs pin change into the cef node and every desktop product', () => {
     const before = fingerprintsAt(repo.commit('checkpoint'));
     repo.setGitlink('.dependencies/cef-rs', '3333333333333333333333333333333333333333');

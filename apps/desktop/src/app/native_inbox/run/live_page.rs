@@ -86,6 +86,8 @@ pub(in crate::app::native_inbox) struct LivePage {
     making: bool,
     pub(super) failed: bool,
     find: PageFind,
+    /// Escape in a text field of the page: the run takes the keyboard at the next draw.
+    keys_back: bool,
     change_box: ChangeBoxSlot,
 }
 
@@ -240,6 +242,9 @@ impl InboxPage {
         }
         if self.look_mut().wants_picture() {
             self.picture_new_page(cx);
+        }
+        if std::mem::take(&mut self.run_view.live.keys_back) {
+            self.take_keyboard_after_draw(window, cx);
         }
         self.run_view.live.find.sync(
             |this: &mut Self| &mut this.run_view.live.find,
@@ -626,7 +631,7 @@ fn away(words: String, p: &ModalPalette) -> AnyElement {
         .into_any_element()
 }
 
-/// Ctrl+F in the page and Chromium's counts, both from inside its message pump, so they reach the
+/// Ctrl+F and Escape in the page and Chromium's counts, all from inside its message pump, so they reach the
 /// Inbox on the next turn of the loop.
 fn find_callbacks(
     shown: Rc<RefCell<Shown>>,
@@ -646,7 +651,8 @@ fn find_callbacks(
                 .detach();
         }
     };
-    let (ask, count) = (later(cx), later(cx));
+    let (ask, count, escape) = (later(cx), later(cx), later(cx));
+    let of_page = shown.clone();
     crate::cef::BrowserFindCallbacks {
         requested: Rc::new(move || {
             ask(Box::new(|page, cx| {
@@ -664,6 +670,22 @@ fn find_callbacks(
                     && live.find.take_result(matches, active, last)
                 {
                     cx.notify();
+                }
+            }))
+        }),
+        // As in the Reply box: from a text field it only gives the keys back.
+        escaped: Rc::new(move |in_field| {
+            let shown = of_page.clone();
+            escape(Box::new(move |page, cx| {
+                let live = &mut page.run_view.live;
+                if live.hidden || !Rc::ptr_eq(&shown, &live.view.shown) {
+                    return;
+                }
+                if in_field {
+                    live.keys_back = true;
+                    cx.notify();
+                } else {
+                    page.stop_run(cx);
                 }
             }))
         }),

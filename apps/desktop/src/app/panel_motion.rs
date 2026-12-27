@@ -50,12 +50,32 @@ pub(crate) struct PanelMotions {
     /// after this frame, and the width they share in it.
     pub(crate) agents_width_to_come: (f32, f32),
     was_animating: bool,
+    /// The time the last frame showed.
+    shown: Option<web_time::Instant>,
 }
 
 impl PanelMotions {
     /// Whether a panel was still sliding on the last frame drawn.
     pub(crate) fn animating(&self) -> bool {
         self.was_animating
+    }
+
+    /// The time this frame shows (`even_time`).
+    fn next_time(&mut self, refresh: Option<std::time::Duration>) -> web_time::Instant {
+        let real = web_time::Instant::now();
+        let now = match (self.shown, refresh) {
+            (Some(shown), Some(refresh)) if self.was_animating && !refresh.is_zero() => {
+                let passed = match real.checked_duration_since(shown) {
+                    Some(passed) => passed.as_secs_f64(),
+                    None => -shown.duration_since(real).as_secs_f64(),
+                };
+                let step = even_time(0.0, passed, refresh.as_secs_f64());
+                shown + std::time::Duration::from_secs_f64(step)
+            }
+            _ => real,
+        };
+        self.shown = Some(now);
+        now
     }
 
     /// The next frame shows every panel where it belongs, without a slide: the window switched
@@ -73,8 +93,13 @@ impl GhostexGpuiApp {
     /// Samples every panel's spring for this frame and keeps frames coming while one runs. Called
     /// at the top of the root render, before anything reads a panel's size.
     pub(crate) fn sample_panel_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = web_time::Instant::now();
+        let now = self.panel_motion.next_time(window.refresh_interval(cx));
         let reduce_motion = cx.reduce_motion();
+        let motion = &mut self.panel_motion;
+        motion.sidebar.catch_up(now);
+        motion.view_panel.catch_up(now);
+        motion.agents_column.catch_up(now);
+        motion.command_pane.catch_up(now);
 
         if self.panel_motion.project_id != self.agents_workspace_project_id {
             self.panel_motion
