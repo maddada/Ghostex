@@ -635,7 +635,6 @@
  "Balanced default: Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter.": "バランス型のデフォルト: チャットボックスの最大化、ライブのツール呼び出し、余計なものがないフルのサイドバーアイコン。",
  "Basics": "基本",
  "Because video quality and price vary widely across OpenRouter, fal.ai, and Google AI Studio, show options with prices in chat before generating.": "動画の品質と価格は OpenRouter、fal.ai、Google AI Studio で大きく異なるため、生成前に価格付きの選択肢をチャットに表示します。",
- "Before it goes, this is how to get the most out of Ghostex:\n• Give all your work to one coordinator. It runs many tasks at once.\n• Check your Inbox for what needs you.\n• Want to see a plan, a design or a result? Ask for a Live page.\n• The coordinator starts other chats for its tasks. You can leave those to it.\n• Use a strong model for the coordinator, such as Sol or Opus.": "閉じる前に、Ghostex を最大限に活用するコツです:\n• 仕事はすべて1人のコーディネーターに任せます。多くのタスクを同時に進めます。\n• 対応が必要なものは受信トレイで確認します。\n• 計画、デザイン、結果を見たいときは Live ページを頼みます。\n• コーディネーターはタスク用に別のチャットを始めます。それらは任せて大丈夫です。\n• コーディネーターには Sol や Opus などの高性能モデルを使います。",
  "Before marking done": "完了にする前",
  "Black and white art in light mode": "ライトモードの白黒のアート",
  "Block built-in subagent tools": "内蔵のサブエージェントツールをブロック",
@@ -10038,5 +10037,16 @@
  "earned": "獲得済み",
  "not earned yet": "まだ獲得していません",
  "not found yet": "まだ見つかっていません",
- "{earned} of {needed}": "{earned} / {needed}"
+ "{earned} of {needed}": "{earned} / {needed}",
+ "Five tips before it goes.": "閉じる前に、5つのコツ。",
+ "One or a few coordinators per project": "コーディネーターはプロジェクトごとに1人か数人",
+ "They do all the work there, so you don’t need a lot of threads.": "そこでの仕事をすべて進めるので、たくさんのスレッドは要りません。",
+ "Coordinators manage the worker threads": "ワーカースレッドの管理はコーディネーターの役目",
+ "They start them and check their work, so you don’t have to.": "開始も仕事の確認もしてくれるので、あなたがする必要はありません。",
+ "Check your Inbox": "受信トレイを確認",
+ "Everything that needs you waits there.": "対応が必要なものは、すべてそこで待っています。",
+ "Ask for a Live page": "Live ページを頼む",
+ "It shows you a plan, a design or a result.": "計画、デザイン、結果を見せてくれます。",
+ "Use a strong model for coordinators": "コーディネーターには高性能モデルを",
+ "Sol or Opus, for example.": "たとえば Sol や Opus。"
 }

@@ -222,7 +222,7 @@ mod remote_screen_bar_demo;
 mod remote_screen_shared_bar;
 #[path = "native_modal_demo/remove_getting_started.rs"]
 mod remove_getting_started_demo;
-#[path = "../app/window/remove_getting_started_modal/mod.rs"]
+#[path = "../app/window/remove_getting_started_modal.rs"]
 mod remove_getting_started_modal;
 #[path = "native_modal_demo/rename_session.rs"]
 mod rename_session_demo;

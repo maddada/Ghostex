@@ -640,7 +640,6 @@
  "Balanced default: Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter.": "Réglage équilibré par défaut : Agrandir dans la zone de saisie du chat, appels d'outils en direct et icônes complètes de la barre latérale sans encombrement.",
  "Basics": "Bases",
  "Because video quality and price vary widely across OpenRouter, fal.ai, and Google AI Studio, show options with prices in chat before generating.": "Comme la qualité et le prix des vidéos varient beaucoup entre OpenRouter, fal.ai et Google AI Studio, affiche les options avec leurs prix dans le chat avant de générer.",
- "Before it goes, this is how to get the most out of Ghostex:\n• Give all your work to one coordinator. It runs many tasks at once.\n• Check your Inbox for what needs you.\n• Want to see a plan, a design or a result? Ask for a Live page.\n• The coordinator starts other chats for its tasks. You can leave those to it.\n• Use a strong model for the coordinator, such as Sol or Opus.": "Avant qu'il disparaisse, voici comment tirer le meilleur de Ghostex :\n• Confiez tout votre travail à un coordinateur. Il mène plusieurs tâches à la fois.\n• Consultez votre Boîte de réception pour voir ce qui vous attend.\n• Envie de voir un plan, une maquette ou un résultat ? Demandez une page Live.\n• Le coordinateur lance d'autres chats pour ses tâches. Vous pouvez les lui laisser.\n• Utilisez un modèle puissant pour le coordinateur, comme Sol ou Opus.",
  "Before marking done": "Avant de marquer comme terminé",
  "Black and white art in light mode": "Illustration en noir et blanc en mode clair",
  "Block built-in subagent tools": "Bloquer les outils de sous-agents intégrés",
@@ -10034,5 +10033,16 @@
  "earned": "gagné",
  "not earned yet": "pas encore gagné",
  "not found yet": "pas encore trouvé",
- "{earned} of {needed}": "{earned} sur {needed}"
+ "{earned} of {needed}": "{earned} sur {needed}",
+ "Five tips before it goes.": "Cinq conseils avant qu'il disparaisse.",
+ "One or a few coordinators per project": "Un ou quelques coordinateurs par projet",
+ "They do all the work there, so you don’t need a lot of threads.": "Ils y font tout le travail, vous n'avez donc pas besoin de beaucoup de fils.",
+ "Coordinators manage the worker threads": "Les coordinateurs gèrent les fils de worker",
+ "They start them and check their work, so you don’t have to.": "Ils les lancent et vérifient leur travail à votre place.",
+ "Check your Inbox": "Consultez votre Boîte de réception",
+ "Everything that needs you waits there.": "Tout ce qui a besoin de vous y attend.",
+ "Ask for a Live page": "Demandez une page Live",
+ "It shows you a plan, a design or a result.": "Elle vous montre un plan, une maquette ou un résultat.",
+ "Use a strong model for coordinators": "Un modèle puissant pour les coordinateurs",
+ "Sol or Opus, for example.": "Sol ou Opus, par exemple."
 }

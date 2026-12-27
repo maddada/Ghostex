@@ -636,7 +636,6 @@
  "Balanced default: Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter.": "Сбалансированный вариант по умолчанию: «Развернуть» в поле чата, живые вызовы инструментов и полные значки боковой панели без лишнего шума.",
  "Basics": "Основы",
  "Because video quality and price vary widely across OpenRouter, fal.ai, and Google AI Studio, show options with prices in chat before generating.": "Качество и цена видео сильно различаются у OpenRouter, fal.ai и Google AI Studio, поэтому перед созданием в чате показываются варианты с ценами.",
- "Before it goes, this is how to get the most out of Ghostex:\n• Give all your work to one coordinator. It runs many tasks at once.\n• Check your Inbox for what needs you.\n• Want to see a plan, a design or a result? Ask for a Live page.\n• The coordinator starts other chats for its tasks. You can leave those to it.\n• Use a strong model for the coordinator, such as Sol or Opus.": "Пока вы не закрыли — вот как получить от Ghostex максимум:\n• Отдавайте всю работу одному координатору. Он ведёт много задач сразу.\n• Проверяйте во «Входящих», что требует вашего внимания.\n• Хотите увидеть план, дизайн или результат? Попросите страницу Live.\n• Координатор открывает другие чаты под задачи. Их можно оставить ему.\n• Для координатора берите сильную модель, например Sol или Opus.",
  "Before marking done": "Перед отметкой «готово»",
  "Black and white art in light mode": "Чёрно-белая иллюстрация в светлом режиме",
  "Block built-in subagent tools": "Блокировать встроенных субагентов",
@@ -10037,5 +10036,16 @@
  "earned": "получен",
  "not earned yet": "ещё не получен",
  "not found yet": "ещё не найден",
- "{earned} of {needed}": "{earned} из {needed}"
+ "{earned} of {needed}": "{earned} из {needed}",
+ "Five tips before it goes.": "Пять советов на прощание.",
+ "One or a few coordinators per project": "Один или несколько координаторов на проект",
+ "They do all the work there, so you don’t need a lot of threads.": "Они ведут там всю работу, поэтому много потоков вам не нужно.",
+ "Coordinators manage the worker threads": "Потоками исполнителей управляют координаторы",
+ "They start them and check their work, so you don’t have to.": "Они запускают их и проверяют работу, вам это делать не нужно.",
+ "Check your Inbox": "Проверяйте «Входящие»",
+ "Everything that needs you waits there.": "Всё, что требует вашего внимания, ждёт там.",
+ "Ask for a Live page": "Попросите страницу Live",
+ "It shows you a plan, a design or a result.": "Она покажет план, дизайн или результат.",
+ "Use a strong model for coordinators": "Берите для координаторов сильную модель",
+ "Sol or Opus, for example.": "Например, Sol или Opus."
 }

@@ -601,8 +601,10 @@ impl GpuiAppModalKind {
                 px(crate::app::window::CLOSE_SESSIONS_CONFIRM_MODAL_WIDTH),
                 px(crate::app::window::CLOSE_SESSIONS_CONFIRM_MODAL_INITIAL_HEIGHT),
             ),
-            // `RemoveLook::width` and the first height in window/remove_getting_started_modal/.
-            Self::RemoveGettingStarted => size(px(640.0), px(520.0)),
+            Self::RemoveGettingStarted => size(
+                px(crate::app::window::remove_getting_started_modal::REMOVE_GETTING_STARTED_MODAL_WIDTH),
+                px(crate::app::window::remove_getting_started_modal::REMOVE_GETTING_STARTED_MODAL_INITIAL_HEIGHT),
+            ),
             Self::ChiefNewChat => size(
                 px(crate::app::window::CHIEF_NEW_CHAT_MODAL_WIDTH),
                 px(crate::app::window::CHIEF_NEW_CHAT_MODAL_INITIAL_HEIGHT),

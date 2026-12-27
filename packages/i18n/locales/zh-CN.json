@@ -635,7 +635,6 @@
  "Balanced default: Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter.": "均衡的默认设置：聊天框中的最大化按钮、实时工具调用和完整的侧边栏图标，不显杂乱。",
  "Basics": "基础",
  "Because video quality and price vary widely across OpenRouter, fal.ai, and Google AI Studio, show options with prices in chat before generating.": "由于 OpenRouter、fal.ai 和 Google AI Studio 上的视频质量和价格差异很大，生成前会在聊天中显示带价格的选项。",
- "Before it goes, this is how to get the most out of Ghostex:\n• Give all your work to one coordinator. It runs many tasks at once.\n• Check your Inbox for what needs you.\n• Want to see a plan, a design or a result? Ask for a Live page.\n• The coordinator starts other chats for its tasks. You can leave those to it.\n• Use a strong model for the coordinator, such as Sol or Opus.": "关闭之前，看看如何充分利用 Ghostex：\n• 把所有工作交给一个协调器。它能同时处理多项任务。\n• 在收件箱查看需要你处理的事项。\n• 想看计划、设计或结果？让它做一个实时页面。\n• 协调器会为任务开启其他聊天。交给它就好。\n• 为协调器选用强模型，例如 Sol 或 Opus。",
  "Before marking done": "标记为完成之前",
  "Black and white art in light mode": "浅色模式下的黑白艺术图",
  "Block built-in subagent tools": "阻止内置子智能体工具",
@@ -10040,5 +10039,16 @@
  "earned": "已获得",
  "not earned yet": "尚未获得",
  "not found yet": "尚未发现",
- "{earned} of {needed}": "{earned}/{needed}"
+ "{earned} of {needed}": "{earned}/{needed}",
+ "Five tips before it goes.": "关闭之前，送你五条建议。",
+ "One or a few coordinators per project": "每个项目用一个或几个协调器",
+ "They do all the work there, so you don’t need a lot of threads.": "项目里的工作都由它们完成，你不需要开很多线程。",
+ "Coordinators manage the worker threads": "工作线程由协调器管理",
+ "They start them and check their work, so you don’t have to.": "它们会启动线程并检查成果，不用你操心。",
+ "Check your Inbox": "查看收件箱",
+ "Everything that needs you waits there.": "需要你处理的事项都在那里。",
+ "Ask for a Live page": "让它做一个实时页面",
+ "It shows you a plan, a design or a result.": "它会向你展示计划、设计或结果。",
+ "Use a strong model for coordinators": "为协调器选用强模型",
+ "Sol or Opus, for example.": "例如 Sol 或 Opus。"
 }

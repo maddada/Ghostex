@@ -1,11 +1,11 @@
-//! Taking the card away: the question first (window/remove_getting_started_modal/).
+//! Taking the card away: the question first (window/remove_getting_started_modal.rs).
 
 use super::state::CardState;
 use crate::GhostexGpuiApp;
 use crate::app::model::GpuiAppModalKind;
 use crate::app::window::remove_getting_started_modal::{
-    GpuiRemoveGettingStartedModalWindow, REMOVE_GETTING_STARTED_INITIAL_HEIGHT,
-    RemoveGettingStartedHost, RemoveLook,
+    GpuiRemoveGettingStartedModalWindow, REMOVE_GETTING_STARTED_MODAL_INITIAL_HEIGHT,
+    REMOVE_GETTING_STARTED_MODAL_WIDTH, RemoveGettingStartedHost,
 };
 use gpui::AppContext as _;
 
@@ -25,35 +25,12 @@ impl GhostexGpuiApp {
             }
             cx.notify();
         });
-        // TEMPORARY until one look is picked.
-        let look = match std::env::var("GHOSTEX_REMOVE_LOOK").as_deref() {
-            Ok("scene") => RemoveLook::Scene,
-            Ok("map") => RemoveLook::Map,
-            _ => RemoveLook::Crew,
-        };
         self.open_native_app_modal(
             GpuiAppModalKind::RemoveGettingStarted,
-            look.width(),
-            REMOVE_GETTING_STARTED_INITIAL_HEIGHT,
+            REMOVE_GETTING_STARTED_MODAL_WIDTH,
+            REMOVE_GETTING_STARTED_MODAL_INITIAL_HEIGHT,
             move |window, cx| {
-                cx.new(|cx| {
-                    let background = cx.background_executor().clone();
-                    GpuiRemoveGettingStartedModalWindow::new(
-                        palette,
-                        look,
-                        host,
-                        move |id| async move {
-                            crate::app::helpers::window_art::fetch_artwork_with(
-                                id,
-                                palette.light,
-                                Some(&background),
-                            )
-                            .await
-                        },
-                        window,
-                        cx,
-                    )
-                })
+                cx.new(|cx| GpuiRemoveGettingStartedModalWindow::new(palette, host, window, cx))
             },
             cx,
         );
