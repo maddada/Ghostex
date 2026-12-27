@@ -361,7 +361,7 @@ impl crate::GhostexGpuiApp {
         for document in &self.native_docs.documents {
             if let Some(editor) = document.editor.clone() {
                 let language = super::state::DocsFileKind::editor_language(&document.path);
-                if is_pack_language(language) {
+                if is_pack_language(language) || language == "erb" {
                     editor.update(cx, |editor, cx| editor.set_highlighter(language, cx));
                 }
             }

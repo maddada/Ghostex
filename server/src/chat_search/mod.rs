@@ -14,7 +14,7 @@
 //! search here in this ui [the Sessions search] so it's not something separate". So the index is
 //! built from the chats Ghostex runs, Native ones included, not from the agents' history folders
 //! (packages/find), and each result names the session it opens.
-//! SEE-ALSO: server/src/session_chat_open_questions.rs (the same transcript resolution and
+//! SEE-ALSO: server/src/session_chat_open_questions/ (the same transcript resolution and
 //! incremental reads), server/src/ghostex_cli/sessions/search.rs (`ghostex sessions search`).
 
 mod fold;

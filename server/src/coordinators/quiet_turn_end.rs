@@ -17,7 +17,7 @@
 //!   coordinator turn quiet.
 //! - What needs the user still alerts while threads work: a new `item ask --holds` from that turn
 //!   (the turn keeps its dot and alert), a question form it asked (open questions raise it,
-//!   session_chat_open_questions.rs), and any approval, question card or red dot, which are not
+//!   session_chat_open_questions/), and any approval, question card or red dot, which are not
 //!   finished turns.
 //!
 //! CDXC:Notifications 2026-11-14 DECISION:

@@ -123,7 +123,7 @@ fn app_config_dir_for_db(db: &Connection) -> Option<PathBuf> {
 
 /// CDXC:Settings 2026-11-24 WHY:
 /// Issue #744: on a computer without the desktop app, `ghostex settings set` (`headless_settings.rs`) writes `native-sidebar-settings.json` while SQLite `agents.settings.v1` has no row yet (only the desktop app calls `/api/updateAgentSettings`), so launch and resume read `agentAcceptAllEnabled` as off while the security checks already fell back to the settings file. One shared reader resolves both stores so launch, resume, coordinator thread start, prompt search, and security gates always agree: when only one store sets `agentAcceptAllEnabled` (the headless case has `file = Some(...)`, `db = None`), that store wins; when both explicitly set it and disagree, `false` wins so turning Accept all off through either the settings file or `/api/updateAgentSettings` takes effect immediately instead of staying stuck on while the other copy lags (`headless_settings::save_settings_patch` also updates any already-persisted `agents.settings.v1` row so a stale DB `false` never blocks turning it on headlessly).
-/// SEE-ALSO: server/src/acp/approval.rs (`global_accept_all_enabled_in_shared_settings`), server/src/headless_settings.rs, server/src/agents/launch_plan.rs, server/src/agents/resume_plan.rs.
+/// SEE-ALSO: server/src/acp/approval/level.rs (`global_accept_all_enabled_in_shared_settings`), server/src/headless_settings.rs, server/src/agents/launch_plan.rs, server/src/agents/resume_plan.rs.
 pub(crate) fn resolve_global_accept_all_enabled(
     file_value: Option<bool>,
     db_persisted_value: Option<bool>,

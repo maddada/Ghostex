@@ -378,14 +378,26 @@ pub(crate) fn install_and_verify_cef_component_phases(
             component.component_version
         ));
     }
-    let (installed, current_path, current_version) = store.installed_current_path(CEF_COMPONENT)?;
-    if installed && (reinstall || verify_cef_runtime_dir(&current_path).is_err()) {
-        store.uninstall(CEF_COMPONENT, &current_version)?;
-    }
+    let (installed, current_path, _) = store.installed_current_path(CEF_COMPONENT)?;
+    let needs_replace = if !installed {
+        false
+    } else if reinstall {
+        true
+    } else {
+        match verify_cef_runtime_dir(&current_path) {
+            Ok(()) => false,
+            Err(problem) if problem.kind == CefRuntimeProblemKind::FilesUnusable => true,
+            Err(problem) => return Err(problem.detail),
+        }
+    };
     let mut report_progress = |progress: component_store::ComponentStoreProgress| {
         let _ = progress_tx.unbounded_send(progress);
     };
-    let installed = store.install(CEF_COMPONENT, &mut report_progress)?;
+    let installed = if needs_replace {
+        store.reinstall(CEF_COMPONENT, &mut report_progress)?
+    } else {
+        store.install(CEF_COMPONENT, &mut report_progress)?
+    };
     verify_cef_runtime_dir(&installed.path).map_err(String::from)
 }
 
@@ -576,47 +588,128 @@ fn bundled_cef_runtime_dir() -> Option<PathBuf> {
         .then(|| executable_dir.to_path_buf());
 }
 
-/// The files a Linux CEF runtime folder needs, checked by path only.
+/// The files a Linux CEF runtime folder needs: non-empty `libcef.so`, required resources, and
+/// recorded sizes + 320 KiB sampled digest (never reading the full 285 MB library at launch).
+/// Transient open/read errors return `CefRuntimeProblemKind::Other`, not `FilesUnusable`.
 #[cfg(any(target_os = "linux", test))]
-fn verify_cef_runtime_files(runtime_dir: &Path) -> Result<(), String> {
+fn verify_cef_runtime_files_problem(runtime_dir: &Path) -> Result<(), CefRuntimeProblem> {
     let library_path = runtime_dir.join("libcef.so");
-    if !library_path.is_file() {
-        return Err(format!(
-            "The verified CEF component is missing its runtime library at {}.",
-            library_path.display()
-        ));
-    }
-    for required in [runtime_dir.join("icudtl.dat"), runtime_dir.join("locales")] {
-        if !required.exists() {
-            return Err(format!(
-                "The verified CEF component is missing a required runtime resource at {}.",
-                required.display()
-            ));
+    match component_store::retry_transient_io(|| library_path.metadata()) {
+        Ok(meta) if meta.is_file() && meta.len() > 0 => {}
+        Ok(_) => {
+            return Err(CefRuntimeProblem::files_unusable(format!(
+                "The verified CEF component is missing or empty at {}.",
+                library_path.display()
+            )));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(CefRuntimeProblem::files_unusable(format!(
+                "The verified CEF component is missing or empty at {}.",
+                library_path.display()
+            )));
+        }
+        Err(error) => {
+            return Err(CefRuntimeProblem::from(format!(
+                "The verified CEF component could not be inspected at {}: {error}",
+                library_path.display()
+            )));
         }
     }
-    Ok(())
+    for required in [runtime_dir.join("icudtl.dat"), runtime_dir.join("locales")] {
+        match component_store::retry_transient_io(|| required.metadata()) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(CefRuntimeProblem::files_unusable(format!(
+                    "The verified CEF component is missing a required runtime resource at {}.",
+                    required.display()
+                )));
+            }
+            Err(error) => {
+                return Err(CefRuntimeProblem::from(format!(
+                    "The verified CEF component resource could not be inspected at {}: {error}",
+                    required.display()
+                )));
+            }
+        }
+    }
+    match component_store::verify_recorded_sizes_and_sample(runtime_dir, &["libcef.so"]) {
+        component_store::IntegrityOutcome::Intact
+        | component_store::IntegrityOutcome::MissingRecord => Ok(()),
+        component_store::IntegrityOutcome::Damaged(reason) => {
+            Err(CefRuntimeProblem::files_unusable(format!(
+                "The verified CEF component is damaged on disk: {reason}."
+            )))
+        }
+        component_store::IntegrityOutcome::Unreadable(reason) => Err(CefRuntimeProblem::from(
+            format!("The verified CEF component could not be read right now: {reason}."),
+        )),
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn verify_cef_runtime_files(runtime_dir: &Path) -> Result<(), String> {
+    verify_cef_runtime_files_problem(runtime_dir).map_err(|problem| problem.detail)
 }
 
 fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), CefRuntimeProblem> {
     #[cfg(target_os = "linux")]
-    verify_cef_runtime_files(runtime_dir).map_err(CefRuntimeProblem::files_unusable)?;
+    verify_cef_runtime_files_problem(runtime_dir)?;
     #[cfg(target_os = "macos")]
     let library_path = runtime_dir.join(CEF_FRAMEWORK_EXECUTABLE_RELATIVE_PATH);
     #[cfg(target_os = "windows")]
     let library_path = runtime_dir.join("libcef.dll");
     #[cfg(not(target_os = "linux"))]
-    if !library_path.is_file() {
-        return Err(CefRuntimeProblem::files_unusable(format!(
-            "The verified CEF component is missing its runtime library at {}.",
-            library_path.display()
-        )));
+    match component_store::retry_transient_io(|| library_path.metadata()) {
+        Ok(meta) if meta.is_file() && meta.len() > 0 => {}
+        Ok(_) => {
+            return Err(CefRuntimeProblem::files_unusable(format!(
+                "The verified CEF component is missing or empty at {}.",
+                library_path.display()
+            )));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(CefRuntimeProblem::files_unusable(format!(
+                "The verified CEF component is missing or empty at {}.",
+                library_path.display()
+            )));
+        }
+        Err(error) => {
+            return Err(CefRuntimeProblem::from(format!(
+                "The verified CEF component could not be inspected at {}: {error}",
+                library_path.display()
+            )));
+        }
     }
     #[cfg(target_os = "windows")]
     for required in [runtime_dir.join("icudtl.dat"), runtime_dir.join("locales")] {
-        if !required.exists() {
+        match component_store::retry_transient_io(|| required.metadata()) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(CefRuntimeProblem::files_unusable(format!(
+                    "The verified CEF component is missing a required runtime resource at {}.",
+                    required.display()
+                )));
+            }
+            Err(error) => {
+                return Err(CefRuntimeProblem::from(format!(
+                    "The verified CEF component resource could not be inspected at {}: {error}",
+                    required.display()
+                )));
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    match component_store::verify_recorded_sizes_and_sample(runtime_dir, &["libcef.dll"]) {
+        component_store::IntegrityOutcome::Intact
+        | component_store::IntegrityOutcome::MissingRecord => {}
+        component_store::IntegrityOutcome::Damaged(reason) => {
             return Err(CefRuntimeProblem::files_unusable(format!(
-                "The verified CEF component is missing a required runtime resource at {}.",
-                required.display()
+                "The verified CEF component is damaged on disk: {reason}."
+            )));
+        }
+        component_store::IntegrityOutcome::Unreadable(reason) => {
+            return Err(CefRuntimeProblem::from(format!(
+                "The verified CEF component could not be read right now: {reason}."
             )));
         }
     }

@@ -11,7 +11,7 @@
 //! (gxserver's `pendingQuestionCount`) go to zero; a ping that arrives later counts and stands
 //! out. Nothing is answered, dismissed or snoozed and the agent hears nothing, so no question can
 //! be lost to it. gxserver keeps the read pings per session (`pingsRead`,
-//! server/src/session_chat_open_questions.rs `set_pings_read`, which also counts the dot again)
+//! server/src/session_chat_open_questions/opened_pages.rs `set_pings_read`, which also counts the dot again)
 //! and sends them in the chat's frames (`readPingKeys`), so the computer, the web build and the
 //! phone agree; against an older gxserver the mark holds on this client for as long as the app
 //! runs, and that gxserver's dot keeps counting. It keeps an Undo toast like the statuses' Mark all

@@ -511,7 +511,7 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// Stars the page in the chat of the session that published it, or takes its star off (every
-    /// version of its file, server/src/session_chat_open_questions.rs `set_starred`). The menu
+    /// version of its file, server/src/session_chat_open_questions/starred_pages.rs `set_starred`). The menu
     /// reads the new state at once; a refusal puts it back and says why.
     fn star_page(&mut self, cx: &mut Context<Self>) {
         let (Some(page_id), Some((project_id, session_id)), Some(starred)) = (

@@ -2,7 +2,9 @@
 //! rows, and the foot with what is snoozed or muted. An answer's Undo sits over the foot of the
 //! page while it can still be taken back.
 
-use ghostex_gx_core::{InboxProject, InboxRunKind, InboxRunPhase};
+use std::rc::Rc;
+
+use ghostex_gx_core::{InboxList, InboxProject, InboxRunKind, InboxRunPhase};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -12,16 +14,17 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
 
 use super::menus::{
-    PROJECTS_MENU, all_menu, project_menu, projects_menu, section_of, suggestions_menu, urgent_menu,
+    MenuItems, PROJECTS_MENU, all_menu, project_menu, projects_menu, section_of, suggestions_menu,
+    urgent_menu,
 };
 use super::motion::{Rows, Side, SplitFrame, finished_name, head_name};
-use super::page::{InboxPage, session_of};
+use super::page::{InboxPage, ListedProject, ListedRow, session_of};
 use super::parts::{
     LOOK_AT_FINISHED, ROW_TEXT, at, clear_button, finished_to_see, icon_at, icon_button,
     small_button, suggestions_tile, urgent_tile,
 };
-use super::rows::text;
-use crate::app::element::count_badge;
+use super::rows::{ROW, text};
+use crate::app::element::{count_badge, on_screen};
 use crate::app::gx_store::{InboxSweep, SnoozeSection, can_sweep};
 use crate::app::helpers::floating_glass_active;
 use crate::app::helpers::workspace_column_background;
@@ -37,6 +40,10 @@ use crate::app::window::toast::{StandingUndo, standing_toast, standing_toast_roo
 
 /// The list stays readable on a wide window: titles and their buttons keep near each other.
 const LIST_WIDTH: f32 = 960.0;
+/// How high a line is that folds rows away.
+const FOLD_LINE: f32 = 34.0;
+/// Where the name of a project's or a group's own line starts, and the middle of its line.
+const HEAD_NAME: (f32, f32) = (54.0, ROW / 2.0);
 /// CDXC:Inbox 2026-12-24 DECISION:
 /// User, of the counts beside the phone's Inbox buttons: "i dont like how things are cut for 8 need you, 1 to re... remove that text please putword inbox there maybe better". The phone has its title there; here the counts go as soon as the page has no room for all of them.
 const SUMMARY_FROM: f32 = 640.0;
@@ -185,39 +192,31 @@ impl InboxPage {
             .into_any_element()
     }
 
-    fn render_project(
+    /// A project's own line; `pending` of its pings wait under it.
+    fn project_head(
         &self,
-        project: &InboxProject,
-        urgent: bool,
-        line_under: bool,
-        place: &Rows,
+        listed: &ListedProject,
+        pending: usize,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let project = listed.get();
         let key = project.key();
-        // The rows an agent waits for stand in the Urgent group on top.
-        let pings: Vec<&Value> = (project.pings.iter())
-            .filter(|row| !(urgent && row["urgent"] == true))
-            .collect();
-        let pending = pings
-            .iter()
-            .filter(|row| row["kind"] != "savedAnswer")
-            .count();
         let folded = self.folded.contains(&key);
-        let unfolded = self.finished.contains(&key);
         let wash = ui_hover_wash(p.foreground);
         let group = SharedString::from(format!("inbox-project-{key}"));
-        let (fold_key, finished_key) = (key.clone(), key.clone());
-        let (menu, menu_name) = (
-            project_menu(&self.list(cx), project),
-            format!("inbox-more-{key}"),
-        );
+        let fold_key = key.clone();
+        let menu: MenuItems = Rc::new({
+            let listed = listed.clone();
+            move || project_menu(listed.list(), listed.get())
+        });
+        let menu_name = format!("inbox-more-{key}");
         let menu_by_pointer = (menu.clone(), menu_name.clone());
-        let head = h_flex()
+        h_flex()
             .id(group.clone())
             .group(group.clone())
             .w_full()
-            .h(at(36.0))
+            .h(at(ROW))
             .pr(at(8.0))
             .rounded(at(8.0))
             .hover(move |head| head.bg(hsla(wash)))
@@ -226,7 +225,7 @@ impl InboxPage {
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     let at = gpui::Bounds::new(event.position, gpui::size(px(1.0), px(1.0)));
                     let (items, name) = menu_by_pointer.clone();
-                    this.show_menu(name, items, at, None, window, cx);
+                    this.show_menu(name, items(), at, None, window, cx);
                 }),
             )
             .child(
@@ -313,91 +312,133 @@ impl InboxPage {
                 p,
                 cx,
             ))
-            .child(self.more_button(menu_name.into(), Some(group), menu, p, cx));
+            .child(self.more_button(menu_name.into(), Some(group), menu, p, cx))
+            .into_any_element()
+    }
+
+    fn render_project(
+        &self,
+        list: &Rc<InboxList>,
+        project: &InboxProject,
+        urgent: bool,
+        line_under: bool,
+        place: &Rows,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let listed = ListedProject::of(list, project)?;
+        let key = project.key();
+        // The rows an agent waits for stand in the Urgent group on top.
+        let pings: Vec<&Value> = (project.pings.iter())
+            .filter(|row| !(urgent && row["urgent"] == true))
+            .collect();
+        let pending = pings
+            .iter()
+            .filter(|row| row["kind"] != "savedAnswer")
+            .count();
+        let folded = self.folded.contains(&key);
+        let unfolded = self.finished.contains(&key);
+        let head = (head_name(Some(&key)), HEAD_NAME, ROW);
+        let (head_of, look) = (listed.clone(), *p);
         let mut column = v_flex()
             .w_full()
             .py(at(8.0))
             .when(line_under, |column| {
                 column.border_b_1().border_color(hsla(p.hairline))
             })
-            .child(place.row(head_name(Some(&key)), (54.0, 18.0), head));
+            .child(self.line(head, false, place, cx, move |page, cx| {
+                page.project_head(&head_of, pending, &look, cx)
+            }));
         if folded {
-            return column.into_any_element();
+            return Some(column.into_any_element());
         }
         // CDXC:Inbox 2026-12-24 DECISION: User: "at first, we show the Review ones". What is for
         // review stands right under the pings, never folded away with the finished work.
         for row in pings.into_iter().chain(&project.review) {
-            column = column.child(self.render_row(project, row, false, place, p, cx));
+            column = column.children(self.render_row(list, (project, row), false, place, p, cx));
         }
         if !project.finished.is_empty() {
-            let name = finished_name(&key);
-            let within = key.clone();
-            let clear = (project.machine.clone(), project.project_id.clone());
-            let line = SharedString::from(format!("inbox-finished-group-{key}"));
-            column = column.child(
-                place.row(
-                    name,
-                    (55.0, 17.0),
-                    fold_line(
-                        SharedString::from(format!("inbox-finished-{key}")),
-                        p,
-                        30.0,
-                        "titlebar/circle-check.svg",
-                        p.success,
-                        format!("{} finished", project.finished.len()),
-                        None,
-                        unfolded,
-                    )
-                    .group(line.clone())
-                    .child(div().flex_1())
-                    .child(
-                        icon_button(
-                            SharedString::from(format!("inbox-finished-catch-up-{key}")),
-                            "titlebar/player-play.svg",
-                            "Go through what finished",
-                            p,
-                        )
-                        .map(|play| self.header_button(play, "", Some(line.clone()), p, cx))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            let within = Some(within.clone());
-                            this.with_app(cx, move |app, cx| {
-                                app.start_inbox_run(InboxRunKind::Finished, within, cx)
-                            });
-                        })),
-                    )
-                    .when(can_sweep(project, InboxSweep::ClearFinished), |head| {
-                        let id = SharedString::from(format!("inbox-finished-clear-{key}"));
-                        let clear_all = clear_button(id, p);
-                        let clear_all = self.header_button(clear_all, "", Some(line), p, cx);
-                        head.child(clear_all.on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            let project = Some(clear.clone());
-                            this.with_app(cx, move |app, cx| {
-                                app.gx_store_sweep_inbox(InboxSweep::ClearFinished, project, cx)
-                            });
-                        })))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.finished.remove(&finished_key) {
-                            this.finished.insert(finished_key.clone());
-                        }
-                        cx.notify();
-                    })),
-                ),
-            );
+            let name = (finished_name(&key), (55.0, FOLD_LINE / 2.0), FOLD_LINE);
+            let look = *p;
+            column = column.child(self.line(name, false, place, cx, move |page, cx| {
+                page.finished_line(&listed, unfolded, &look, cx)
+            }));
             if unfolded {
                 for row in &project.finished {
-                    column = column.child(self.render_row(project, row, false, place, p, cx));
+                    let row = (project, row);
+                    column = column.children(self.render_row(list, row, false, place, p, cx));
                 }
             }
         }
-        column.into_any_element()
+        Some(column.into_any_element())
+    }
+
+    /// The line a project's finished work is folded into.
+    fn finished_line(
+        &self,
+        listed: &ListedProject,
+        unfolded: bool,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let project = listed.get();
+        let key = project.key();
+        let (within, finished_key) = (key.clone(), key.clone());
+        let clear = (project.machine.clone(), project.project_id.clone());
+        let line = SharedString::from(format!("inbox-finished-group-{key}"));
+        fold_line(
+            SharedString::from(format!("inbox-finished-{key}")),
+            p,
+            30.0,
+            "titlebar/circle-check.svg",
+            p.success,
+            format!("{} finished", project.finished.len()),
+            None,
+            unfolded,
+        )
+        .group(line.clone())
+        .child(div().flex_1())
+        .child(
+            icon_button(
+                SharedString::from(format!("inbox-finished-catch-up-{key}")),
+                "titlebar/player-play.svg",
+                "Go through what finished",
+                p,
+            )
+            .map(|play| self.header_button(play, "", Some(line.clone()), p, cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let within = Some(within.clone());
+                this.with_app(cx, move |app, cx| {
+                    app.start_inbox_run(InboxRunKind::Finished, within, cx)
+                });
+            })),
+        )
+        .when(can_sweep(project, InboxSweep::ClearFinished), |head| {
+            let id = SharedString::from(format!("inbox-finished-clear-{key}"));
+            let clear_all = clear_button(id, p);
+            let clear_all = self.header_button(clear_all, "", Some(line), p, cx);
+            head.child(clear_all.on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let project = Some(clear.clone());
+                this.with_app(cx, move |app, cx| {
+                    app.gx_store_sweep_inbox(InboxSweep::ClearFinished, project, cx)
+                });
+            })))
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if !this.finished.remove(&finished_key) {
+                this.finished.insert(finished_key.clone());
+            }
+            cx.notify();
+        }))
+        .into_any_element()
     }
 
     /// A group of every project's rows: Urgent, what an agent has stopped for, or Suggestions.
     fn render_group(
         &self,
+        list: &Rc<InboxList>,
         group: Group,
         rows: &[(&InboxProject, &Value)],
         line_under: bool,
@@ -405,12 +446,46 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (of, count, look) = (list.clone(), rows.len(), *p);
+        let mut column = v_flex()
+            .w_full()
+            .py(at(8.0))
+            .when(line_under, |column| {
+                column.border_b_1().border_color(hsla(p.hairline))
+            })
+            .child(self.line(
+                (group.head(), HEAD_NAME, ROW),
+                false,
+                place,
+                cx,
+                move |page, cx| page.group_head(&of, group, count, &look, cx),
+            ));
+        if self.folded.contains(group.key()) {
+            return column.into_any_element();
+        }
+        for row in rows {
+            column = column.children(self.render_row(list, *row, true, place, p, cx));
+        }
+        column.into_any_element()
+    }
+
+    fn group_head(
+        &self,
+        list: &InboxList,
+        group: Group,
+        count: usize,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let key = group.key();
         let folded = self.folded.contains(key);
         let wash = ui_hover_wash(p.foreground);
         let menu = match group {
-            Group::Urgent => urgent_menu(&self.list(cx)),
-            Group::Suggestions => suggestions_menu(rows.iter().map(|(project, _)| *project)),
+            Group::Urgent => urgent_menu(list),
+            Group::Suggestions => {
+                let shown: Vec<_> = list.shown().collect();
+                suggestions_menu(shown.iter().copied())
+            }
         };
         let hovered = SharedString::from(format!("inbox-group-hover-{key}"));
         let snooze = matches!(group, Group::Urgent)
@@ -423,86 +498,65 @@ impl InboxPage {
             Group::Urgent => gpui::rgb(QUESTION_COLOR),
             Group::Suggestions => p.muted,
         };
-        let mut column = v_flex()
+        h_flex()
+            .id(SharedString::from(format!("inbox-group-{key}")))
+            .group(hovered.clone())
             .w_full()
-            .py(at(8.0))
-            .when(line_under, |column| {
-                column.border_b_1().border_color(hsla(p.hairline))
-            })
+            .h(at(36.0))
+            .pr(at(8.0))
+            .rounded(at(8.0))
+            .hover(move |head| head.bg(hsla(wash)))
             .child(
-                place.row(
-                    group.head(),
-                    (54.0, 18.0),
-                    h_flex()
-                        .id(SharedString::from(format!("inbox-group-{key}")))
-                        .group(hovered.clone())
-                        .w_full()
-                        .h(at(36.0))
-                        .pr(at(8.0))
-                        .rounded(at(8.0))
-                        .hover(move |head| head.bg(hsla(wash)))
-                        .child(
-                            h_flex()
-                                .id(SharedString::from(format!("inbox-fold-{key}")))
-                                .role(gpui::Role::Button)
-                                .aria_label(group.name())
-                                .aria_expanded(!folded)
-                                .tab_index(0)
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .pl(at(6.0))
-                                .gap(at(9.0))
-                                .cursor_pointer()
-                                .child(head_chevron(folded, p))
-                                .child(match group {
-                                    Group::Urgent => urgent_tile().into_any_element(),
-                                    Group::Suggestions => suggestions_tile(p).into_any_element(),
-                                })
-                                .child(
-                                    div()
-                                        .text_size(at(ROW_TEXT))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(hsla(p.foreground))
-                                        .child(group.name()),
-                                )
-                                .when(folded, |head| {
-                                    head.child(count_badge(
-                                        rows.len().to_string(),
-                                        hsla(color),
-                                        chat_scale(),
-                                    ))
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if !this.folded.remove(key) {
-                                        this.folded.insert(key.to_string());
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                        .children(snooze)
-                        .when(!menu.is_empty(), |head| {
-                            let id = format!("inbox-{key}-more").into();
-                            head.child(self.more_button(id, Some(hovered), menu, p, cx))
-                        }),
-                ),
-            );
-        if folded {
-            return column.into_any_element();
-        }
-        for (project, row) in rows {
-            column = column.child(self.render_row(project, row, true, place, p, cx));
-        }
-        column.into_any_element()
+                h_flex()
+                    .id(SharedString::from(format!("inbox-fold-{key}")))
+                    .role(gpui::Role::Button)
+                    .aria_label(group.name())
+                    .aria_expanded(!folded)
+                    .tab_index(0)
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .pl(at(6.0))
+                    .gap(at(9.0))
+                    .cursor_pointer()
+                    .child(head_chevron(folded, p))
+                    .child(match group {
+                        Group::Urgent => urgent_tile().into_any_element(),
+                        Group::Suggestions => suggestions_tile(p).into_any_element(),
+                    })
+                    .child(
+                        div()
+                            .text_size(at(ROW_TEXT))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hsla(p.foreground))
+                            .child(group.name()),
+                    )
+                    .when(folded, |head| {
+                        head.child(count_badge(count.to_string(), hsla(color), chat_scale()))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.folded.remove(key) {
+                            this.folded.insert(key.to_string());
+                        }
+                        cx.notify();
+                    })),
+            )
+            .children(snooze)
+            .when(!menu.is_empty(), |head| {
+                let id = format!("inbox-{key}-more").into();
+                let menu = Rc::new(move || menu.clone());
+                head.child(self.more_button(id, Some(hovered), menu, p, cx))
+            })
+            .into_any_element()
     }
 
     fn render_snoozed(
         &self,
-        project: &InboxProject,
-        row: &Value,
+        listed: &ListedRow,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (project, row) = (listed.project.get(), listed.get());
         let session = session_of(project, row);
         let item = row.clone();
         let key = format!("snoozed:{}", super::page::row_key(project, row));
@@ -620,7 +674,14 @@ impl InboxPage {
             );
             if self.snoozed_open {
                 for (project, row) in snoozed {
-                    column = column.child(self.render_snoozed(project, row, p, cx));
+                    let Some(listed) = ListedRow::of(&list, project, row) else {
+                        continue;
+                    };
+                    let (page, p) = (cx.entity(), *p);
+                    let line = on_screen(at(ROW), move |_, cx| {
+                        page.update(cx, |page, cx| page.render_snoozed(&listed, &p, cx))
+                    });
+                    column = column.child(line.follows_focus(&self.scroll, &self.follows_focus));
                 }
             }
         }
@@ -745,7 +806,7 @@ fn fold_line(
         .aria_expanded(open)
         .tab_index(0)
         .w_full()
-        .h(at(34.0))
+        .h(at(FOLD_LINE))
         .pl(at(inset))
         .pr(at(8.0))
         .gap(at(10.0))
@@ -775,7 +836,7 @@ fn foot_row(key: &str) -> gpui::Stateful<gpui::Div> {
     h_flex()
         .id(SharedString::from(format!("inbox-foot-{key}")))
         .w_full()
-        .h(at(36.0))
+        .h(at(ROW))
         .pl(at(30.0))
         .pr(at(8.0))
         .gap(at(10.0))
@@ -929,17 +990,18 @@ impl InboxPage {
         if !urgent.is_empty() {
             let line_under = !shown.is_empty() || under;
             let group = Group::Urgent;
-            column = column.child(self.render_group(group, &urgent, line_under, &place, p, cx));
+            let rows = self.render_group(&list, group, &urgent, line_under, &place, p, cx);
+            column = column.child(rows);
         }
         for (at, project) in shown.iter().enumerate() {
             let line_under = at + 1 < shown.len() || under;
             let urgent = !urgent.is_empty();
-            let project = self.render_project(project, urgent, line_under, &place, p, cx);
-            column = column.child(project);
+            let project = self.render_project(&list, project, urgent, line_under, &place, p, cx);
+            column = column.children(project);
         }
         if !suggestions.is_empty() {
             let (group, line_under) = (Group::Suggestions, foot.is_some());
-            let rows = self.render_group(group, &suggestions, line_under, &place, p, cx);
+            let rows = self.render_group(&list, group, &suggestions, line_under, &place, p, cx);
             column = column.child(rows);
         }
         // The offline line already says why nothing shows.

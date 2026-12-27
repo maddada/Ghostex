@@ -14,7 +14,7 @@
 //! tells, wakes and stops nobody.
 //!
 //! CDXC:LivePages 2026-12-26 SEE-ALSO:
-//! session_chat_open_questions.rs (the ledger), packages/gx-chat-core/src/questions/resource_index.rs
+//! session_chat_open_questions/ (the ledger), packages/gx-chat-core/src/questions/resource_index.rs
 //! (`taken_back_at_ms`), kit/setup.js (`takenBack`), packages/gx-chat-core/src/extras/page_menu.rs
 //! (its row in every menu of a page).
 

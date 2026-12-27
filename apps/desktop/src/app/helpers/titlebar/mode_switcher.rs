@@ -255,7 +255,9 @@ pub(crate) fn view_shown_at_once(mode: TitlebarMode) -> bool {
     }
     matches!(
         mode,
-        TitlebarMode::Manage
+        // A chat, in what a pane of Flow can be (`pane_choices`).
+        TitlebarMode::Agents
+            | TitlebarMode::Manage
             | TitlebarMode::Changes
             | TitlebarMode::Browser
             | TitlebarMode::Automate

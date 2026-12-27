@@ -186,6 +186,19 @@ pub(super) fn drop_link(box_id: &str) {
     }
 }
 
+/// Stops every open Cloud Box link on `gxserver` shutdown.
+pub(crate) fn stop_all() {
+    let active: Vec<Link> = links()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .drain()
+        .map(|(_, link)| link)
+        .collect();
+    for link in active {
+        link.forward.stop();
+    }
+}
+
 /// Ends the link of a box a stored row shows not running.
 pub(super) fn drop_link_unless_running(box_id: &str, state: &CloudBoxState) {
     if !state.is_reachable() {

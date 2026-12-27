@@ -6,6 +6,7 @@ pub(crate) mod count_badge;
 // A windowless web page drawn as a picture (chat extension slots); needs the CEF shell.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod offscreen_page;
+pub(crate) mod on_screen;
 // Draws a windowless page's frames and forwards input to it (offscreen_page.rs, cef_surface.rs).
 pub(crate) mod page_cover;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -21,6 +22,7 @@ pub(crate) mod work_area_frame;
 pub(crate) use cef_surface::*;
 pub(crate) use clip_above::*;
 pub(crate) use count_badge::*;
+pub(crate) use on_screen::{FollowsFocus, on_screen};
 pub(crate) use page_cover::page_cover;
 pub(crate) use window_corner_pane::*;
 pub(crate) use work_area_frame::*;

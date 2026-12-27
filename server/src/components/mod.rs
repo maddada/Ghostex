@@ -18,6 +18,7 @@
 //! editor's code-server and CEF, which the desktop app runs.
 
 mod failure;
+pub(crate) mod integrity;
 pub(crate) mod proxy;
 
 pub(crate) use failure::{reason_for_request, DownloadError, DownloadFailureReason};
@@ -363,7 +364,7 @@ pub(crate) fn fetch_verified(
         }
         progress(done, component.size_bytes);
     }
-    file.flush().map_err(write_error)?;
+    file.sync_all().map_err(write_error)?;
     if done != component.size_bytes {
         return Err(DownloadError::new(
             DownloadFailureReason::Server,
@@ -395,14 +396,9 @@ pub(crate) fn unpack_into_place(
     unpack_archive(archive, staging)
         .map_err(|error| format!("Could not unpack {title}: {error}"))?;
     check(staging)?;
-    if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    if destination.exists() {
-        std::fs::remove_dir_all(destination).map_err(|error| error.to_string())?;
-    }
-    std::fs::rename(staging, destination)
-        .map_err(|error| format!("Could not install {title}: {error}"))
+    integrity::record_and_flush_staging(staging)
+        .map_err(|error| format!("Could not save {title}: {error}"))?;
+    integrity::replace_directory_atomically(staging, destination, title)
 }
 
 /// Unpacks a checked `.tar.gz` into a new `staging` folder, in process.

@@ -729,3 +729,16 @@ pub fn cancel_computer_pairing(pending_id: &str) {
         pairing.tunnel.stop();
     }
 }
+
+/// Stops every open outgoing pairing tunnel on `gxserver` shutdown.
+pub(crate) fn stop_all() {
+    let active: Vec<OutgoingPairing> = outgoing()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .drain()
+        .map(|(_, pairing)| pairing)
+        .collect();
+    for pairing in active {
+        pairing.tunnel.stop();
+    }
+}

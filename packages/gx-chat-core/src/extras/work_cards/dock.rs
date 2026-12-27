@@ -254,7 +254,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 // The words sent from here as its Reply, which its Reply button shows until gxserver
                 // settles it (an answer picked from its buttons is marked on that button instead).
                 "replied": replied_words(ask, state.extras.panels.board_answer_for(&key, ask_version)),
-                "reply": { "item": text(item, "ref"), "key": key, "tag": ask_tag, "name": reply_name(text(ask, "text")) },
+                "reply": { "item": text(item, "ref"), "key": key, "tag": ask_tag, "name": reply_name(text(ask, "text")), "title": reply_title(text(ask, "text")) },
                 // Its question, by its words (`item_references.rs`); its item when it has no tag.
                 "mention": mention,
                 "reference": reference,
@@ -432,7 +432,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "detail": [card["line"].as_str().unwrap_or_default()],
             "buttons": [done_button(item, &key)],
             "busy": false,
-            "reply": { "item": text(item, "ref"), "key": key, "tag": "", "name": reply_name(text(item, "title")) },
+            "reply": { "item": text(item, "ref"), "key": key, "tag": "", "name": reply_name(text(item, "title")), "title": reply_title(text(item, "title")) },
             "mention": mention_of(item),
             "reference": mention_of(item),
             "chips": card["chips"],
@@ -1327,7 +1327,7 @@ pub fn panel_actions_with(
             .unwrap_or(at);
         let show = show_in_chat(&turns, asked_in, &key);
         return json!({
-            "reply": { "item": reference, "key": key, "tag": tag, "name": reply_name(text(ask, "text")) },
+            "reply": { "item": reference, "key": key, "tag": tag, "name": reply_name(text(ask, "text")), "title": reply_title(text(ask, "text")) },
             "dismiss": card["cancel"],
             "markAnswered": card["markAnswered"],
             "snooze": card["snooze"],
@@ -1347,7 +1347,7 @@ pub fn panel_actions_with(
     // A Needs you item with no open question: Reply too, for anything besides its Done.
     if let Some(key) = done_answer_key(item) {
         return json!({
-            "reply": { "item": reference, "key": key, "tag": "", "name": reply_name(text(item, "title")) },
+            "reply": { "item": reference, "key": key, "tag": "", "name": reply_name(text(item, "title")), "title": reply_title(text(item, "title")) },
             "showInChat": show,
         });
     }

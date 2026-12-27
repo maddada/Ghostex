@@ -1,6 +1,6 @@
 //! `ghostex visual check`'s warning about a pick-one question that looks like several questions in
 //! one: a long list of choices, or choices that share their first part before a ";" (two decisions
-//! crossed). It warns and never refuses, for forms (visual.rs) and pages (visual_page_check.rs).
+//! crossed). It warns and never refuses, for forms (visual.rs) and pages (visual_page_check/).
 //!
 //! CDXC:SessionChat 2026-11-25 DECISION:
 //! User, after a page asked 10 menu looks as one pick-one question and their answer was "A (but bit darker bg in darkmode pls) + D + G" typed under Other: questions "that i can make multiple choices in as single choice" and "everything together in long list" are bad. On the page that followed (Q4911, Q4912) they picked "one question per dimension", "pick any unless choices truly exclude", and a `visual check` warning, but not a fixed cap on choices: so the warning names the sign it saw and says how to split, and promises no number. The rules themselves are in server/src/coordinators/playbook.md ("Choices") and server/src/ghostex_cli/visual_guide.md.

@@ -14,7 +14,7 @@
 //! yet right after a start. So whether a question is gone is decided here, after reading the chat
 //! up to date, and stored on the wait (`WorkWait::over`). The question behind that card had been
 //! answered on a worker's page the coordinator's chat never held.
-//! SEE-ALSO: session_chat_open_questions.rs (`REMINDED_KEY`: the reminder of a form or page).
+//! SEE-ALSO: session_chat_open_questions/for_later.rs (`REMINDED_KEY`: the reminder of a form or page).
 
 use std::collections::{HashMap, HashSet};
 

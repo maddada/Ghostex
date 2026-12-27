@@ -212,6 +212,7 @@ const GXSERVER_PATHSPECS = Object.freeze([
   { pathspec: 'skills/**' },
   { pathspec: 'tooling/build-remote-gxserver-linux-release.sh' },
   { pathspec: 'tooling/release-shared.mjs' },
+  { pathspec: 'tooling/release-gpui/build-watchdog.mjs' },
   { pathspec: 'tooling/release-gpui/prepare-references.sh' },
   /*
    * release-gpui-runtime.yml was split into the gxserver package workflow and
@@ -307,6 +308,7 @@ function linuxDesktopProduct(format, arch = 'x64') {
       ...DESKTOP_APP_PATHSPECS,
       /* Linux and Windows stage the completion and copy sounds in resources/sounds. */
       { pathspec: 'media/sounds/**' },
+      { pathspec: 'tooling/release-gpui/build-watchdog.mjs' },
       { pathspec: 'tooling/release-gpui/linux-stage.sh' },
       /* The remote screen helper beside gxserver (apps/screen-helper). */
       { pathspec: 'apps/screen-helper/**' },
@@ -578,6 +580,7 @@ const PRODUCT_LIST = [
       { pathspec: 'apps/editor/macos/**' },
       { pathspec: 'apps/editor/web/**' },
       { pathspec: 'apps/editor/scripts/**' },
+      { pathspec: 'tooling/release-gpui/build-watchdog.mjs' },
       { pathspec: 'tooling/release-gpui/macos.sh' },
       /* The remote screen helper beside gxserver (apps/screen-helper). */
       { pathspec: 'apps/screen-helper/**' },

@@ -558,6 +558,10 @@ fn reset_all(page: &mut AboutTab, cx: &mut Context<AboutTab>) {
         if store.value(ghostex_settings_catalog::new_rail::NEW_RAIL_KEY) == json!(true) {
             ghostex_settings_catalog::new_rail::apply(&mut defaults);
         }
+        // Whoever started without Storybook, Jira and Canvas starts without them again.
+        if store.value(ghostex_settings_catalog::new_views::NEW_VIEWS_KEY) == json!(true) {
+            ghostex_settings_catalog::new_views::apply(&mut defaults);
+        }
         // What Ghostex reads is a choice about privacy, synced to every computer: a reset keeps it,
         // or `{}` would sync out and undo Don't allow everywhere (CDXC:AgentDataAccess 2026-11-29
         // in server/src/agent_data_access.rs).

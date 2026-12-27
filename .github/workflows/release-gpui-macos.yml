@@ -186,10 +186,11 @@ jobs:
         with:
           path: .dependencies/ghostty/macos/GhosttyKit.xcframework
           key: warm-ghosttykit-macos-arm64-zig0.17.1-releasesafe-${{ steps.cache_keys.outputs.zig }}
-      # x264, opus and pkg-config build the remote screen helper (tooling/build-screen-helper.sh links
-      # them statically into GhostexScreen.app, #1702).
+      # x264 and opus build the remote screen helper in jobs.runtime; this job
+      # stages the prebuilt helper from its artifact and only needs the desktop
+      # build tools here.
       - name: Install build tools
-        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen x264 opus pkg-config
+        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen pkg-config
       - name: Install pinned Zig toolchain
         run: |
           tooling/release-gpui/retry.sh 3 5 -- bash -c 'curl -fsSL https://mise.run | sh'
@@ -306,18 +307,25 @@ jobs:
       - name: Prepare references and GhosttyKit
         env:
           GH_TOKEN: ${{ github.token }}
+          GHOSTEX_RELEASE_SKIP_VSCODE_SOURCE: ${{ inputs.runtime_artifacts_ready && '1' || '0' }}
         run: tooling/release-gpui/macos.sh --phase prepare-sources "${{ inputs.version }}"
-      - name: Cargo build gxserver (server crates)
+      # CDXC:Release 2026-12-27 WHY:
+      # The desktop crate compiles immediately after GhosttyKit while jobs.runtime
+      # compiles gxserver, zmx, ghostex-tray and ghostex-screen on a second runner
+      # (mirroring release-gpui-windows.yml's jobs.runtime split). None of the
+      # runtime artifacts are read by build-desktop, so every await below runs
+      # after the compile and normally completes on the first poll.
+      # Silence limit is 3600s (60m): a healthy single ghostex-gpui rustc pass
+      # was silent for 41m33s on macos-15 in 14.3.0 (run 52082677066).
+      - name: Cargo build ghostex-gpui (desktop crate)
         env:
           GH_TOKEN: ${{ github.token }}
           GHOSTEX_CARGO_TIMINGS: '1'
-        run: tooling/release-gpui/macos.sh --phase build-server "${{ inputs.version }}"
-      # CDXC:Release 2026-10-07 WHY:
-      # The runtime artifacts are awaited after the gxserver cargo build, not
-      # before it: neither prepare-sources nor that build reads them, and the
-      # wait used to idle for as long as the Linux gxserver jobs took (411 s in
-      # 10.14.0). prepare-runtime then resolves what `prepare` used to read
-      # from them, before stage-runtime as before.
+          GHOSTEX_BUILD_SILENCE_SECONDS: '3600'
+        run: |
+          node tooling/release-gpui/build-watchdog.mjs \
+            --label "macOS arm64 build-desktop" \
+            -- tooling/release-gpui/macos.sh --phase build-desktop "${{ inputs.version }}"
       - name: Await the runtime artifacts of this run
         if: ${{ inputs.runtime_artifacts_ready }}
         env:
@@ -387,16 +395,51 @@ jobs:
             --names "${{ steps.code_server_darwin.outputs.artifact_name }}" \
             --producer-pattern '^(code_server_darwin_arm64)' \
             --timeout-minutes 90
+      # The `runtime` job of this workflow compiles gxserver, zmx, ghostex-tray
+      # and ghostex-screen on a second macos-15 runner while this job compiles
+      # GhosttyKit and ghostex-gpui. It uploads them at their repo paths so
+      # stage-runtime packages them directly without recompiling.
+      - name: Await the macOS native runtime binaries of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node tooling/release-gpui/await-run-artifacts.mjs \
+            --names "release-macos-native-runtime-arm64" \
+            --producer-pattern '(^|/ )native runtime \(arm64\)$' \
+            --timeout-minutes 90
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-macos-native-runtime-arm64
+          path: ${{ github.workspace }}
+      - name: Verify the macOS native runtime binaries
+        run: |
+          chmod 755 \
+            server/target/aarch64-apple-darwin/release/gxserver \
+            .dependencies/zmx/zig-out/bin/zmx \
+            apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray \
+            build/arm64/build-cache/screen-helper/ghostex-screen
+          for output in \
+            server/target/aarch64-apple-darwin/release/gxserver \
+            .dependencies/zmx/zig-out/bin/zmx \
+            apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray \
+            build/arm64/build-cache/screen-helper/ghostex-screen \
+            build/arm64/build-cache/screen-helper/LICENSE.ghostex-screen \
+            build/arm64/build-cache/screen-helper/SOURCES.ghostex-screen \
+            build/arm64/build-cache/screen-helper/LICENSE.voxl \
+            build/arm64/build-cache/screen-helper/LICENSE.opus; do
+            [[ -s "$output" ]] || { echo "::error::The macOS native runtime artifact is missing $output" >&2; exit 1; }
+          done
+          shasum -a 256 \
+            server/target/aarch64-apple-darwin/release/gxserver \
+            .dependencies/zmx/zig-out/bin/zmx \
+            apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray \
+            build/arm64/build-cache/screen-helper/ghostex-screen
       - name: Stage macOS runtime (code-server, zmx, gxserver package)
         env:
           GHOSTEX_COMPONENT_SIGNATURES_DEFERRED: '1'
+          GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS: '1'
           GH_TOKEN: ${{ github.token }}
         run: tooling/release-gpui/macos.sh --phase stage-runtime "${{ inputs.version }}"
-      - name: Cargo build ghostex-gpui (desktop crate)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GHOSTEX_CARGO_TIMINGS: '1'
-        run: tooling/release-gpui/macos.sh --phase build-desktop "${{ inputs.version }}"
       - name: Assemble Ghostex.app
         env:
           GHOSTEX_COMPONENT_SIGNATURES_DEFERRED: '1'
@@ -495,4 +538,146 @@ jobs:
           name: release-provenance-macos-arm64
           path: build/release-gpui/${{ inputs.version }}/macos-arm64/provenance.json
           if-no-files-found: error
+          retention-days: 14
+
+  # CDXC:Release 2026-12-27 WHY:
+  # The native macOS runtime (gxserver, zmx, ghostex-tray, ghostex-screen) used
+  # to compile serially inside jobs.build before ghostex-gpui: 38m36s for
+  # gxserver + 9m49s for zmx/tray/screen in 14.3.0 (run 52082677066), pushing
+  # macOS to 2h39m. Mirroring release-gpui-windows.yml's jobs.runtime split,
+  # this job compiles those unsigned binaries on a second macos-15 runner with
+  # the same cargo-affecting env and kache store set, while jobs.build builds
+  # GhosttyKit and ghostex-gpui in parallel. Signing, notarization, bundle
+  # assembly and provenance all stay in jobs.build untouched.
+  runtime:
+    name: native runtime (arm64)
+    runs-on: macos-15
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    env:
+      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
+      GHOSTEX_RELEASE_SOURCE_SHA: ${{ github.sha }}
+      GHOSTEX_RELEASE_WORKFLOW_SHA: ${{ github.sha }}
+      ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
+      KACHE_STORE_SET: macos-arm64-1
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          submodules: false
+      - name: Restore the kache store
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/kache
+          key: kache-${{ env.KACHE_STORE_SET }}-${{ github.sha }}
+          restore-keys: kache-${{ env.KACHE_STORE_SET }}-
+      - name: Install kache
+        id: kache
+        uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed
+        with:
+          version: v2.0.0
+          cache-dir: ${{ runner.temp }}/kache
+          github-cache: 'false'
+          max-size: 1536MiB
+          pr-comment: 'false'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.24.0
+      - name: Restore zmx source checkout
+        run: git submodule update --init --depth=1 -- .dependencies/zmx
+      - name: Resolve dependency cache keys
+        id: cache_keys
+        run: |
+          printf 'zmx=%s\n' "$(git rev-parse HEAD:.dependencies/zmx)" >> "$GITHUB_OUTPUT"
+      - name: Restore Cargo registry cache
+        uses: actions/cache@v6
+        id: cargo_cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-reg-macos-runtime-${{ hashFiles('server/Cargo.lock', 'apps/tray-helper/Cargo.lock', 'apps/screen-helper/Cargo.lock') }}
+          restore-keys: |
+            cargo-reg-macos-runtime-
+            cargo-reg-macos-
+      - name: Restore Zig package cache
+        uses: actions/cache@v6
+        id: zig_cache
+        with:
+          path: |
+            build/zig-global-cache
+            ~/.cache/zig
+          key: zig-macos-arm64-zmx-${{ steps.cache_keys.outputs.zmx }}
+          restore-keys: |
+            zig-macos-arm64-zmx-
+            zig-macos-arm64-
+      # cmake/ninja build server's video-convert C deps; x264, opus and
+      # pkg-config link statically into GhostexScreen.app (#1702).
+      - name: Install build tools
+        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja x264 opus pkg-config
+      - name: Install pinned Zig toolchain
+        run: |
+          tooling/release-gpui/retry.sh 3 5 -- bash -c 'curl -fsSL https://mise.run | sh'
+          tooling/release-gpui/retry.sh 3 5 -- "$HOME/.local/bin/mise" install zig@0.17.1
+          ZIG_BIN="$HOME/.local/share/mise/installs/zig/0.17.1/bin/zig"
+          [[ "$($ZIG_BIN version)" == "0.17.1" ]]
+          printf 'ZIG=%s\nGHOSTEX_ZIG=%s\n' \
+            "$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"
+      # voxl-server's build.rs uses repo-local node_modules/.bin/esbuild.
+      - name: Install JavaScript dependencies
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
+      - name: Pre-fetch Zig package dependencies
+        run: tooling/release-gpui/fetch-zig-deps.sh zmx
+      # Silence limit is 3600s (60m): a healthy single gxserver rustc pass was
+      # silent for 37m12s on macos-15 in 14.3.0 (run 52082677066).
+      - name: Build macOS native runtime (gxserver, zmx, tray, screen helper)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GHOSTEX_CARGO_TIMINGS: '1'
+          GHOSTEX_BUILD_SILENCE_SECONDS: '3600'
+        run: |
+          node tooling/release-gpui/build-watchdog.mjs \
+            --label "macOS arm64 native-runtime" \
+            -- tooling/release-gpui/macos.sh --phase build-native-runtime "${{ inputs.version }}"
+      - name: Record the native runtime checksums
+        run: |
+          {
+            echo "### Native runtime (macOS arm64)"
+            echo '```'
+            shasum -a 256 \
+              server/target/aarch64-apple-darwin/release/gxserver \
+              .dependencies/zmx/zig-out/bin/zmx \
+              apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray \
+              build/arm64/build-cache/screen-helper/ghostex-screen
+            echo '```'
+            echo "- Cargo registry cache: ${{ steps.cargo_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
+            echo "- Zig package cache: ${{ steps.zig_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-macos-native-runtime-arm64
+          path: |
+            server/target/aarch64-apple-darwin/release/gxserver
+            .dependencies/zmx/zig-out/bin/zmx
+            apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray
+            build/arm64/build-cache/screen-helper/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+      - name: Report kache statistics
+        if: ${{ always() }}
+        run: kache stats
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: cargo-timings-macos-arm64-runtime
+          path: server/target/cargo-timings/
+          if-no-files-found: ignore
           retention-days: 14
