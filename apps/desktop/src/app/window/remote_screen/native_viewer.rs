@@ -78,6 +78,10 @@ pub(crate) struct NativeRemoteScreenViewer {
     /// The shared clipboard, while the screen is connected and may be controlled. Not for this
     /// computer's own screen, which has the same clipboard.
     clipboard: Option<ClipboardSync>,
+    /// True while a paste shortcut is waiting briefly for an async clipboard read.
+    pending_paste_in_flight: bool,
+    /// True if `v` was released before the async paste read resolved.
+    pending_paste_released: bool,
     own_screen: bool,
     /// What the bar was last told.
     info: ScreenInfo,
@@ -222,6 +226,8 @@ impl NativeRemoteScreenViewer {
             last_viewport: Bounds::default(),
             sound,
             clipboard: None,
+            pending_paste_in_flight: false,
+            pending_paste_released: false,
             own_screen,
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
@@ -512,36 +518,67 @@ impl NativeRemoteScreenViewer {
         // Super+V pastes everywhere on Omarchy.
         if (keystroke.modifiers.control || keystroke.modifiers.platform)
             && keystroke.key.eq_ignore_ascii_case("v")
+            && self.bring_along_and_paste(keystroke.clone(), cx)
         {
-            self.bring_along(cx);
+            return;
         }
         self.modifiers_now(keystroke.modifiers);
         self.with_keys(|keys, send| keys.down(keystroke, send));
     }
 
-    /// A password manager's copy is not shared by itself, so a paste brings it along.
-    fn bring_along(&mut self, cx: &mut Context<Self>) {
+    /// A password manager's copy is not shared by itself, so a paste brings it along off the UI
+    /// thread before forwarding the paste keystroke, capped at a brief wait so a hung clipboard
+    /// owner never stalls typing or the window.
+    fn bring_along_and_paste(
+        &mut self,
+        keystroke: gpui::Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // Copied just now: it goes over before the paste.
         let info = self.info.clone();
         self.share_clipboard(&info, Vec::new(), cx);
-        if self.clipboard.is_none() {
-            return;
+        if self.clipboard.is_none() || self.pending_paste_in_flight {
+            return false;
         }
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-            return;
-        };
-        let Some(clipboard) = self.clipboard.as_mut().filter(|c| !c.is_there(&text)) else {
-            return;
-        };
-        if text.len() > MAX_TEXT {
-            cx.emit(ViewerEvent::CopyTooLarge);
-            return;
-        }
-        clipboard.pasted(&text);
-        self.send(format!("c,{text}"));
+        self.pending_paste_in_flight = true;
+        self.pending_paste_released = false;
+        let read = cx.read_from_clipboard_async();
+        let timer = cx.background_executor().timer(Duration::from_millis(150));
+        cx.spawn(async move |this, cx| {
+            let text = futures::select_biased! {
+                result = read.fuse() => result.ok().flatten().and_then(|item| item.text()),
+                _ = timer.fuse() => None,
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.pending_paste_in_flight = false;
+                let released = std::mem::take(&mut this.pending_paste_released);
+                if let Some(text) = text
+                    && let Some(clipboard) = this.clipboard.as_mut().filter(|c| !c.is_there(&text))
+                {
+                    if text.len() > MAX_TEXT {
+                        cx.emit(ViewerEvent::CopyTooLarge);
+                    } else {
+                        clipboard.pasted(&text);
+                        this.send(format!("c,{text}"));
+                    }
+                }
+                this.modifiers_now(keystroke.modifiers);
+                this.with_keys(|keys, send| keys.down(&keystroke, send));
+                if released {
+                    this.with_keys(|keys, send| keys.up(&keystroke, send));
+                }
+            });
+        })
+        .detach();
+        true
     }
 
     fn handle_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        if self.pending_paste_in_flight && event.keystroke.key.eq_ignore_ascii_case("v") {
+            self.pending_paste_released = true;
+            self.modifiers_now(event.keystroke.modifiers);
+            return;
+        }
         self.with_keys(|keys, send| keys.up(&event.keystroke, send));
         self.modifiers_now(event.keystroke.modifiers);
     }
