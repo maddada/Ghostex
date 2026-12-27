@@ -1,5 +1,6 @@
 //! The regions of the window's top band that move the window when dragged.
 
+use std::rc::Rc;
 use std::sync::Mutex;
 
 use gpui::InteractiveElement;
@@ -83,30 +84,87 @@ fn window_drag_double_click_action(_window: &mut gpui::Window) {}
 /// on the region: the tabs stop only their presses and the sidebar's buttons only their clicks, and
 /// double-clicking either must stay theirs.
 pub(crate) fn window_drag_region<E: InteractiveElement>(element: E) -> E {
-    drag_region(element, false, true)
+    drag_region(element, false, DoubleClick::Zooms)
 }
+
+/// What a double click on a drag region does.
+#[derive(Clone)]
+enum DoubleClick {
+    Zooms,
+    Nothing,
+    /// The window's own way to change its size (the Live page window's).
+    Runs(DoubleClickAction),
+}
+
+pub(crate) type DoubleClickAction = Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 
 /// A drag region for a child window that moves on its own (the page window, a dock row's
 /// question): on macOS the window comes off its parent for the drag (CDXC:AppModal 2026-11-25 in
 /// GpuiGhostexCapture.m). Every other region keeps `window_drag_region`, and with it the drag it
 /// always had.
 pub(crate) fn child_window_drag_region<E: InteractiveElement>(element: E) -> E {
-    drag_region(element, true, true)
+    drag_region(element, true, DoubleClick::Zooms)
 }
 
 /// `child_window_drag_region` for a window that is moved but never zoomed (Settings, which keeps
 /// its size): a double click on it does nothing. The web build draws no Settings window.
 #[cfg_attr(ghostex_web, allow(dead_code))]
 pub(crate) fn child_window_move_region<E: InteractiveElement>(element: E) -> E {
-    drag_region(element, true, false)
+    drag_region(element, true, DoubleClick::Nothing)
 }
 
-fn drag_region<E: InteractiveElement>(element: E, child_window: bool, zooms: bool) -> E {
+/// `child_window_drag_region` for a window with its own answer to a double click, on every
+/// platform and whatever the system's own title bars do on one. The web build has no such window.
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) fn child_window_drag_region_with_double_click<E: InteractiveElement>(
+    element: E,
+    action: DoubleClickAction,
+) -> E {
+    drag_region(element, true, DoubleClick::Runs(action))
+}
+
+/// Where the window was at the last single press on a drag region.
+///
+/// CDXC:Titlebar 2026-12-27 WHY:
+/// GPUI counts clicks on Windows and Linux by where they land in the window. A window dragged by its band stays under the pointer, so a press right after a drag landed on the same spot in it and counted as a double click. Only a window that did not move between the two presses was double-clicked.
+static WINDOW_AT_FIRST_PRESS: Mutex<Option<gpui::Point<gpui::Pixels>>> = Mutex::new(None);
+
+fn window_stayed_since_first_press(click_count: usize, window: &gpui::Window) -> bool {
+    let now = window.bounds().origin;
+    let Ok(mut first) = WINDOW_AT_FIRST_PRESS.lock() else {
+        return false;
+    };
+    if click_count == 1 {
+        *first = Some(now);
+    }
+    *first == Some(now)
+}
+
+fn drag_region<E: InteractiveElement>(
+    element: E,
+    child_window: bool,
+    double_click: DoubleClick,
+) -> E {
     #[cfg(not(all(target_os = "macos", not(ghostex_web))))]
     let _ = child_window;
+    let on_release = double_click.clone();
     element
         .window_control_area(WindowControlArea::Drag)
-        .on_mouse_down(MouseButton::Left, move |event, window, _| {
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            let stayed = window_stayed_since_first_press(event.click_count, window);
+            // Windows answers the second press itself, on the press, unless it is taken here; its
+            // release never carries the click count.
+            #[cfg(all(target_os = "windows", not(ghostex_web)))]
+            if let DoubleClick::Runs(action) = &double_click
+                && event.click_count == 2
+            {
+                cx.stop_propagation();
+                if stayed {
+                    action(window, cx);
+                }
+                return;
+            }
+            let _ = &cx;
             let app_owned = window_drag_is_app_owned(window);
             log_window_drag(
                 "press",
@@ -115,17 +173,25 @@ fn drag_region<E: InteractiveElement>(element: E, child_window: bool, zooms: boo
             );
             set_window_drag_press(app_owned.then_some(event.position));
             WINDOW_DRAG_DOUBLE_PRESS.store(
-                zooms && event.click_count == 2,
+                event.click_count == 2
+                    && match &double_click {
+                        DoubleClick::Zooms => true,
+                        DoubleClick::Nothing => false,
+                        DoubleClick::Runs(_) => stayed,
+                    },
                 std::sync::atomic::Ordering::Relaxed,
             );
             WINDOW_DRAG_MOVE_LOGGED.store(false, std::sync::atomic::Ordering::Relaxed);
         })
-        .on_mouse_up(MouseButton::Left, |event, window, _| {
+        .on_mouse_up(MouseButton::Left, move |event, window, cx| {
             set_window_drag_press(None);
             if WINDOW_DRAG_DOUBLE_PRESS.swap(false, std::sync::atomic::Ordering::Relaxed)
                 && event.click_count == 2
             {
-                window_drag_double_click_action(window);
+                match &on_release {
+                    DoubleClick::Runs(action) => action(window, cx),
+                    _ => window_drag_double_click_action(window),
+                }
             }
         })
         .on_mouse_move(move |event, window, _| {
