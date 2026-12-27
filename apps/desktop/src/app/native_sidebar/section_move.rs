@@ -93,7 +93,8 @@ impl GhostexGpuiApp {
             .drop_command
             .as_ref()
             .is_some_and(|command| {
-                command["type"] == "moveSessionToSection"
+                (command["type"] == "moveSessionToSection"
+                    || command["type"] == super::selection_drag::SELECTION_COMMAND)
                     && command["landing"]["groupId"] == group_id
                     && command["landing"]["section"]
                         .as_str()

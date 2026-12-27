@@ -16,7 +16,7 @@ use web_time::Instant;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
@@ -103,12 +103,20 @@ fn page_detail(query: &str, tab: SettingsTabId, search: &super::search::TabSearc
     }
 }
 
+/// How many off-extension cards show side by side before offering "Show N more".
+const MAX_PREVIEW_HITS: usize = 2;
+
 // CDXC:Settings 2026-12-20 DECISION: Q2051–Q2053. Keep loose matches, grouped in
 // a single fold below results. Turning on reveals the result without switching pages.
+// CDXC:Settings 2026-12-26 DECISION: User (Q9, Q15): keep the header expanded by default with
+// "· off" (without "or missing"), show at most 2 extensions side by side by default, and
+// place Show more/fewer beside Open Extensions right-aligned below the cards.
 #[derive(Default)]
 pub(crate) struct ExtensionResults {
     query: String,
     open: bool,
+    user_toggled: bool,
+    show_all: bool,
     activated: Vec<(usize, HiddenSearchHit)>,
 }
 
@@ -117,8 +125,13 @@ impl ExtensionResults {
         if self.query != query {
             *self = Self {
                 query: query.into(),
-                ..Default::default()
+                open: !hits.is_empty(),
+                user_toggled: false,
+                show_all: false,
+                activated: Vec::new(),
             };
+        } else if !self.user_toggled && !hits.is_empty() {
+            self.open = true;
         }
         let mut rows = hits.to_vec();
         self.activated.sort_by_key(|(index, _)| *index);
@@ -252,15 +265,25 @@ impl GpuiSettingsModalWindow {
     pub(crate) fn render_hidden_search_hits(
         &mut self,
         p: &SettingsPalette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let store = self.store.read(cx);
-        let hidden = store.cached_hidden_search_hits();
-        let hits = self.extension_results.sync(store.search_query(), hidden);
+        let (hits, hidden_actions, on_extensions_tab) = {
+            let store = self.store.read(cx);
+            let hidden = store.cached_hidden_search_hits();
+            let hits = self.extension_results.sync(store.search_query(), hidden);
+            let hidden_actions: Vec<HitAction> = hidden.iter().map(|h| h.action).collect();
+            (
+                hits,
+                hidden_actions,
+                store.active_tab() == SettingsTabId::Extensions,
+            )
+        };
         if hits.is_empty() {
             return None;
         }
         let open = self.extension_results.open;
+        let show_all = self.extension_results.show_all;
         let count = hits.len();
         let label = format!(
             "{count} {}{}",
@@ -269,8 +292,8 @@ impl GpuiSettingsModalWindow {
             } else {
                 "matches in extensions"
             },
-            if hidden.len() == count {
-                " · off or missing"
+            if hidden_actions.len() == count {
+                " · off"
             } else {
                 ""
             }
@@ -280,6 +303,7 @@ impl GpuiSettingsModalWindow {
             .aria_label(SharedString::from(label.clone()))
             .aria_expanded(open)
             .w_full()
+            .min_w_0()
             .px(px(14.))
             .py(px(9.))
             .rounded(px(7.))
@@ -301,6 +325,8 @@ impl GpuiSettingsModalWindow {
             .role(gpui::Role::Button)
             .on_press(cx, |shell, _, cx| {
                 shell.extension_results.open = !shell.extension_results.open;
+                shell.extension_results.user_toggled = true;
+                shell.extension_results.show_all = false;
                 shell.extension_results.activated.clear();
                 cx.notify();
             });
@@ -309,7 +335,7 @@ impl GpuiSettingsModalWindow {
         }
         let active: Vec<_> = hits
             .iter()
-            .map(|hit| !hidden.iter().any(|h| h.action == hit.action))
+            .map(|hit| !hidden_actions.contains(&hit.action))
             .collect();
         let component = self.store.read(cx).collab_component();
         // Not read yet counts as installable: gxserver answers the Install either way.
@@ -322,17 +348,24 @@ impl GpuiSettingsModalWindow {
             .collab_install
             .waiting_since
             .is_some_and(|since| since.elapsed() < APPROVAL_WAIT);
-        let rows: Vec<AnyElement> = hits
+        let visible_limit = if show_all { count } else { MAX_PREVIEW_HITS };
+        let extra_count = count.saturating_sub(MAX_PREVIEW_HITS);
+        let cards: Vec<AnyElement> = hits
             .into_iter()
             .enumerate()
+            .take(visible_limit)
             .map(|(index, hit)| {
                 let (id, label, disabled, reason, line) = match hit.action {
-                    HitAction::TurnOn { id, .. } => (
+                    HitAction::TurnOn { id, page } => (
                         format!("settings-search-hit-{id}"),
                         "Turn on",
                         false,
                         None,
-                        "Off".to_string(),
+                        if page.is_some() {
+                            "Off · Turn on to show in Settings".to_string()
+                        } else {
+                            "Off".to_string()
+                        },
                     ),
                     HitAction::InstallCollab => {
                         let line = if let Some(error) = &self.collab_install.error {
@@ -374,6 +407,8 @@ impl GpuiSettingsModalWindow {
                             "On"
                         }
                     )
+                } else if hit.detail.title == hit.title {
+                    line
                 } else {
                     format!("{} · {}", hit.detail.title, line)
                 };
@@ -403,38 +438,45 @@ impl GpuiSettingsModalWindow {
                     },
                     cx,
                 );
+                let title_text = if enabled {
+                    hit.detail.title.clone()
+                } else {
+                    ghostex_i18n::tr(&hit.title).to_string()
+                };
+                let match_reason = hit.detail.reason;
                 h_flex()
                     .id(SharedString::from(format!("{id}-row")))
-                    .flex_shrink_0()
-                    .min_h(px(79.))
-                    .w_full()
+                    .flex_1()
                     .min_w_0()
+                    .min_h(px(64.))
                     .px(px(14.0))
                     .py(px(10.0))
-                    .gap(px(12.0))
+                    .gap(px(10.0))
                     .items_center()
-                    .when(index > 0, |this| {
-                        this.border_t_1().border_color(hsla(p.hairline))
-                    })
+                    .rounded(px(MODAL_RADIUS_SECTION))
+                    .border_1()
+                    .border_color(hsla(p.hairline))
+                    .bg(hsla(p.raised))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
                             .child(
                                 h_flex()
+                                    .min_w_0()
                                     .items_center()
                                     .gap(px(6.0))
                                     .child(modal_icon(hit.icon, 16., p.foreground).flex_shrink_0())
                                     .child(
                                         div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
                                             .text_size(px(14.0))
                                             .line_height(px(20.0))
                                             .text_color(hsla(p.foreground))
-                                            .child(if enabled {
-                                                hit.detail.title.clone()
-                                            } else {
-                                                ghostex_i18n::tr(&hit.title).to_string()
-                                            }),
+                                            .child(title_text),
                                     )
                                     .when_some(hit.badge, |line, badge| {
                                         line.child(super::fields::title_badge(badge, p))
@@ -453,12 +495,19 @@ impl GpuiSettingsModalWindow {
                                     .text_color(hsla(p.muted))
                                     .child(ghostex_i18n::tr(&line).to_string()),
                             )
-                            .when(!enabled && !hit.detail.reason.is_empty(), |this| {
+                            .when(!enabled && !match_reason.is_empty(), |this| {
                                 this.child(
                                     div()
-                                        .text_size(px(13.))
+                                        .id(SharedString::from(format!("{id}-reason")))
+                                        .w_full()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .tooltip(tooltip_text(match_reason.clone()))
+                                        .text_size(px(12.5))
+                                        .line_height(px(17.5))
                                         .text_color(hsla(p.muted))
-                                        .child(hit.detail.reason),
+                                        .child(match_reason),
                                 )
                             }),
                     )
@@ -516,23 +565,109 @@ impl GpuiSettingsModalWindow {
                     .into_any_element()
             })
             .collect();
+        let columns = if cards.len() == 1
+            || super::tabs::extensions::cards::page_column_width(window) <= 560.0
+        {
+            1
+        } else {
+            MAX_PREVIEW_HITS
+        };
+        let mut grid_rows: Vec<AnyElement> = Vec::new();
+        let mut iter = cards.into_iter().peekable();
+        while iter.peek().is_some() {
+            let mut row_cards: Vec<AnyElement> = Vec::new();
+            for _ in 0..columns {
+                let Some(card) = iter.next() else {
+                    break;
+                };
+                row_cards.push(card);
+            }
+            let filler = columns - row_cards.len();
+            grid_rows.push(
+                h_flex()
+                    .w_full()
+                    .items_stretch()
+                    .gap(px(8.))
+                    .children(row_cards)
+                    .children((0..filler).map(|_| div().flex_1().min_w_0()))
+                    .into_any_element(),
+            );
+        }
+        let cards_body: AnyElement = if show_all && grid_rows.len() > 1 {
+            v_flex()
+                .id("settings-search-hidden-hits")
+                .max_h(px(190.))
+                .overflow_y_scroll()
+                .w_full()
+                .gap(px(8.))
+                .children(grid_rows)
+                .into_any_element()
+        } else {
+            v_flex()
+                .id("settings-search-hidden-hits")
+                .w_full()
+                .gap(px(8.))
+                .children(grid_rows)
+                .into_any_element()
+        };
+        let open_extensions = (!on_extensions_tab).then(|| {
+            settings_sized_button(
+                p,
+                "extension-search-open-extensions",
+                "Open Extensions",
+                Some(SettingsTabId::Extensions.icon()),
+                None,
+                SizedButtonVariant::Ghost,
+                SizedButtonSize::Sm,
+                false,
+                None,
+                |shell: &mut Self, _window, cx| {
+                    shell.store.update(cx, |store, cx| {
+                        store.set_active_tab(SettingsTabId::Extensions, cx)
+                    });
+                },
+                cx,
+            )
+        });
+        let toggle_more = (extra_count > 0).then(|| {
+            let text = if show_all {
+                "Show fewer".to_string()
+            } else {
+                format!("Show {extra_count} more")
+            };
+            settings_sized_button(
+                p,
+                "extension-search-toggle-more",
+                text,
+                None,
+                None,
+                SizedButtonVariant::Ghost,
+                SizedButtonSize::Sm,
+                false,
+                None,
+                |shell: &mut Self, _window, cx| {
+                    shell.extension_results.show_all = !shell.extension_results.show_all;
+                    cx.notify();
+                },
+                cx,
+            )
+        });
+        let footer = (open_extensions.is_some() || toggle_more.is_some()).then(|| {
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_end()
+                .gap(px(8.))
+                .children(toggle_more)
+                .children(open_extensions)
+        });
         Some(
             v_flex()
                 .w_full()
                 .gap(px(6.))
                 .child(fold)
-                .child(
-                    v_flex()
-                        .id("settings-search-hidden-hits")
-                        .max_h(px(190.))
-                        .overflow_y_scroll()
-                        .w_full()
-                        .rounded(px(MODAL_RADIUS_SECTION))
-                        .border_1()
-                        .border_color(hsla(p.hairline))
-                        .bg(hsla(p.raised))
-                        .children(rows),
-                )
+                .child(cards_body)
+                .children(footer)
                 .into_any_element(),
         )
     }

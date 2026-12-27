@@ -93,7 +93,11 @@ impl GhostexGpuiApp {
             _ => false,
         };
         if !unchanged {
-            if let Some((_, index)) = selected {
+            // After the mouse closed a tab the row stays where it is (helpers/even_tabs.rs).
+            let strip = self
+                .tab_strips
+                .get(ViewInstanceRow::BrowserPages.element_id());
+            if let Some((_, index)) = selected.filter(|_| strip.held_width().is_none()) {
                 self.browser_page_tab_scroll_handle.scroll_to_item(index);
             }
             self.browser_page_tab_revealed = selected

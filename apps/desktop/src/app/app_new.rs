@@ -311,7 +311,9 @@ impl GhostexGpuiApp {
                 inbox_takeover: None,
                 storage_takeover: None,
                 media_gen_takeover: None,
-                sidebar_rail: Default::default(),
+                sidebar_rail: crate::app::sidebar_rail::SidebarRailState::restored(
+                    shell_layout_state.sidebar_rail_pinned_open,
+                ),
                 view_picker_scroll: ScrollHandle::new(),
                 view_picker_more_open: false,
                 view_strip_drop_index: None,
@@ -475,6 +477,7 @@ impl GhostexGpuiApp {
                 workspace_tab_scroll_handles: HashMap::new(),
                 browser_tab_scroll_handles: HashMap::new(),
                 view_tab_scroll_handle: ScrollHandle::new(),
+                tab_strips: Default::default(),
                 code_window_tab_scroll_handle: ScrollHandle::new(),
                 browser_page_tab_scroll_handle: ScrollHandle::new(),
                 browser_page_tab_revealed: None,

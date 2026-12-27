@@ -133,6 +133,8 @@ pub(crate) struct GhostexGpuiApp {
     /// The side chat in the side panel's tab strip (`web_host/side_chat.rs`), opened by
     /// `openSideChat`, and whether its tab is the one showing.
     pub(crate) side_chat_open: Option<ghostex_gx_core::SessionKey>,
+    /// How wide the side panel's tabs are.
+    pub(crate) view_tabs: crate::app::helpers::even_tabs::TabStrip,
     pub(crate) side_chat_front: bool,
     /// Export's Reveal path; an export never lands on a page's disk, so it stays empty.
     pub(crate) pending_export_transcript_reveal_path: Option<String>,
@@ -218,6 +220,7 @@ impl GhostexGpuiApp {
             native_kanban: Default::default(),
             native_kanban_shown: false,
             side_chat_open: None,
+            view_tabs: Default::default(),
             side_chat_front: false,
             chat_presentations: HashMap::new(),
             terminals: HashMap::new(),
@@ -252,6 +255,11 @@ impl GhostexGpuiApp {
 
     pub(crate) fn account_usage_meters(&self) -> Vec<GpuiAccountUsageMeter> {
         Vec::new()
+    }
+
+    /// The page has no usage tiles, so the rail's switch opens Settings › Accounts.
+    pub(crate) fn has_account_usage(&self) -> bool {
+        false
     }
 
     pub(crate) fn render_account_usage_meter(

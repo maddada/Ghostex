@@ -22,6 +22,8 @@
 - **Gx Air on the phone (beta).** The same simple look: your projects, one chat at a time, and a message box with only what you need. Turn it on in the phone app under Settings > General, then pick **Switch to Gx Air** in the ☰ menu. The computer's own Gx Air switch doesn't change it.
 - **A new coordinator's first message shows once.** When you started a coordinator with a request, its chat showed that request twice for about half a minute.
 - **Sections of a Live page have numbers.** Section headings get 1, 2, 3 and the headings under them 1.1, 1.2, so you can write "make 2.4 smaller" in the chat or in Ask for changes and the agent knows what you mean. A new version of a page keeps the numbers.
+- **New worktree also counts when you change the project of a new chat.** The chat used to start in the other project's own folder. Now your pick stays on, whichever you choose first, and if the worktree can't be made your message comes back with the reason.
+- **A coordinator you start in a new worktree stays a coordinator.** It lost its crown and its Work panel there.
 - **Your first message stays in view when a chat starts in a new worktree.** It used to vanish for about 8 seconds while the chat moved. Now it stays in place until the agent answers, with its pictures, and comes back to the message box if the worktree can't be made. The "Worktree ready" line sits under your message instead of above it.
 - **Change an answer you already sent.** An answered page has **Take back answer** in its three dots, in Recent, the Inbox, Catch up and on the page itself. It opens the page again with everything you picked, wrote and attached, and the agent isn't told. Send it again and the same agent hears what you changed and adjusts its work. If you changed nothing, nothing is sent.
 - **Broadcast mode covers the iPhone's Live Activity.** Emails, keys and other private values in session, agent and project names are hidden there too, from its next update.
@@ -153,6 +155,7 @@
 - **A new session no longer gets the same short ID as a session in another project on that computer.** When two shared one, closing a session on your phone could end the wrong one.
 - **Ghostex stays light with thousands of closed chats.** While agents worked, it kept reading the history of every closed chat again from disk: gigabytes a minute with a few thousand of them. Now it reads only what changed.
 - **Opening a page outside closes it in Ghostex.** When you open a page, a Live page or a document in your browser or another app, its tab here closes, and its pane when it was the only tab. It stays when nothing could open it, or when you typed something that isn't sent or saved yet. To keep both, turn on **Keep the page open in Ghostex too** under Power User Flags in Settings.
+- **Unpin any button at the top of a chat.** Right-click it and pick **Unpin from header**, and it moves to the three dots, where its pin brings it back. In Ghostex Flow this was missing on the context %, and now it comes first for every button there. In Classic the small arrows beside Start, Open, Commit and Voice Call have it too. **Customize** in the three dots has a switch for each.
 
 ## 14.2.0 - 2026-12-25
 

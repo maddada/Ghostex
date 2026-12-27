@@ -148,6 +148,7 @@ pub(crate) fn titlebar_popup_window_bounds_for_trigger_bounds(
         GpuiTitlebarPopupKind::Resources | GpuiTitlebarPopupKind::RemoteSites => {
             TITLEBAR_POPUP_READING_MENU_MAX_HEIGHT
         }
+        GpuiTitlebarPopupKind::Git => TITLEBAR_POPUP_GIT_MENU_MAX_HEIGHT,
         _ => TITLEBAR_POPUP_MENU_MAX_HEIGHT,
     };
     if let GpuiTitlebarPopupKind::AccountUsage(_) = kind

@@ -1075,6 +1075,12 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether there is an account whose usage the sidebar shows. Screenshot mode hides the tiles
+    /// and changes nothing here.
+    pub(crate) fn has_account_usage(&self) -> bool {
+        !self.titlebar_accounts.is_empty()
+    }
+
     /// Every account the user asked to see, in the order gxserver publishes them, once each; none
     /// in screenshot mode, which hides the account tiles (CDXC:ScreenshotMode 2026-12-16 in
     /// app/screenshot_mode.rs).

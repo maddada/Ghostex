@@ -118,7 +118,10 @@ impl GhostexGpuiApp {
             Ok(applied) => {
                 self.gx_store_set_chat_places(Some(applied.document), cx);
                 let change = json!({ "edits": edits, "names": names });
-                let beside = undo_beside.map(|row| (row, None));
+                let beside = undo_beside.map(|row| super::chat_places::ChatPlaceNotice {
+                    row,
+                    ..Default::default()
+                });
                 self.gx_store_send_chat_place(change, beside, cx);
             }
             Err(reason) => self.gx_store_chat_not_moved(&reason, cx),

@@ -459,6 +459,7 @@ impl GhostexGpuiApp {
             refused: Default::default(),
             hint: Default::default(),
             panes_only: false,
+            selection: Default::default(),
             preview: super::drag::SidebarDragPreview::Space(super::space_drag::SpaceDragPreview {
                 visible_ids: visible_ids.to_vec(),
                 pitch,
