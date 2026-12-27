@@ -160,8 +160,12 @@ jobs:
       - name: Pre-fetch Zig package dependencies
         run: tooling/release-gpui/fetch-zig-deps.sh zmx
       - name: Build remote runtime
+        env:
+          GHOSTEX_BUILD_SILENCE_SECONDS: '1800'
         run: |
-          tooling/build-remote-gxserver-linux-release.sh --arch "${{ inputs.arch }}"
+          node tooling/release-gpui/build-watchdog.mjs \
+            --label "gxserver linux-${{ inputs.arch }}" \
+            -- tooling/build-remote-gxserver-linux-release.sh --arch "${{ inputs.arch }}"
           OUTPUT="build/release-gpui/${{ inputs.version }}/gxserver-linux-${{ inputs.arch }}"
           mkdir -p "$OUTPUT"
           tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
