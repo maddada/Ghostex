@@ -11,7 +11,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Context, Pixels, Point, Size, StatefulInteractiveElement as _, Window, px, size,
+    App, Bounds, Context, InteractiveElement as _, MouseButton, Pixels, Point, Size,
+    StatefulInteractiveElement as _, Window, px, size,
 };
 
 use super::super::page_controls::{ControlGlass, control_button};
@@ -29,10 +30,19 @@ const CENTERED_SHARE: Size<f32> = Size {
 /// How long the system may take to give the window its frame (another one than asked for, on a
 /// tiling desktop), which until then is the button's doing and not the reader's.
 const SETTLING: Duration = Duration::from_millis(700);
+/// The same for a window that opens. Linux tells no held mouse button, so there a longer time could
+/// swallow a resize of the reader's.
+const OPENING: Duration = match cfg!(target_os = "linux") {
+    true => SETTLING,
+    false => Duration::from_millis(3000),
+};
 /// How long the screens read last are good enough to tell whether the window fills one.
 const SCREENS_GOOD_FOR: Duration = Duration::from_secs(5);
 /// How long the system may take to move windows off a screen that went away and say so.
 const SCREENS_CHANGING: Duration = Duration::from_millis(900);
+/// Linux only: Hyprland moves a window that opens as large as its screen a border's width aside,
+/// after it showed it where it was asked to.
+const MAPPED: Duration = Duration::from_millis(1200);
 /// How far two frames may differ and still be the same one, in the system's own units.
 const SAME_WITHIN: f32 = 2.5;
 
@@ -124,6 +134,8 @@ pub(crate) fn opening_frame(
 struct Placed {
     kept: KeptFit,
     at: Instant,
+    /// The window opened or came back with it, and was not given it by a press.
+    opening: bool,
     /// The frame asked for, and the one the system gave.
     target: Bounds<Pixels>,
     frame: Bounds<Pixels>,
@@ -131,6 +143,18 @@ struct Placed {
     screens: Vec<Screen>,
     /// Where it was against the main window, which carries it along on macOS.
     from_main: Option<Point<Pixels>>,
+}
+
+impl WindowFit {
+    /// Whether a new frame is still the system giving the window `placed`'s, and not the reader's
+    /// own move, which starts with a press.
+    fn is_settling(&self, placed: &Placed) -> bool {
+        let limit = if placed.opening { OPENING } else { SETTLING };
+        (self.placing || placed.at.elapsed() < limit)
+            && !self.grabbed
+            && !(placed.opening
+                && crate::app::ghostex_capture::platform::primary_mouse_button_down())
+    }
 }
 
 /// A frame the button gave the window, and the screens it was worked out for.
@@ -147,6 +171,10 @@ pub(super) struct WindowFit {
     desktop: Option<(Instant, Desktop)>,
     look: Option<gpui::Task<()>>,
     place: Option<gpui::Task<()>>,
+    /// The window is being given its frame.
+    placing: bool,
+    /// The band was pressed since the window got its frame, so it moves with the pointer.
+    grabbed: bool,
     screens_changed: Option<gpui::Task<()>>,
 }
 
@@ -171,6 +199,10 @@ impl GpuiVisualPageModalWindow {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let page = cx.weak_entity();
+        let band = band.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, _| this.window_fit.grabbed = true),
+        );
         crate::app::render::window_drag_region::child_window_drag_region_with_double_click(
             band,
             Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -192,9 +224,12 @@ impl GpuiVisualPageModalWindow {
                     (this.next_window_fit(desktop, window, cx), this.glass.light)
                 })
             else {
+                // It took the place of one that may not have been done.
+                let _ = this.update(cx, |this, _| this.window_fit.placing = false);
                 return;
             };
             desktop::place(frame, was_maximized, light, cx).await;
+            let _ = this.update(cx, |this, _| this.window_fit.placing = false);
         }));
     }
 
@@ -232,22 +267,31 @@ impl GpuiVisualPageModalWindow {
         // In the place of a move by hand from just before, which must not be saved after it.
         self._frame_save = None;
         self.window_fit.screens_changed = None;
+        self.window_fit.grabbed = false;
         let over = main.unwrap_or(target).map(|side| side / screen.unit);
         frame::PAGE_WINDOW.keep_fit(over, target.map(|side| side / screen.unit), kept);
-        self.window_goes_to(kept, target, desktop);
+        self.window_goes_to(kept, target, desktop, false);
         cx.notify();
         Some((target, was_maximized))
     }
 
-    fn window_goes_to(&mut self, kept: KeptFit, target: Bounds<Pixels>, desktop: Desktop) {
+    fn window_goes_to(
+        &mut self,
+        kept: KeptFit,
+        target: Bounds<Pixels>,
+        desktop: Desktop,
+        opening: bool,
+    ) {
         self.window_fit.placed = Some(Placed {
             kept,
             at: Instant::now(),
+            opening,
             target,
             frame: target,
             screens: desktop.screens.clone(),
             from_main: desktop.main.map(|main| target.origin - main.origin),
         });
+        self.window_fit.placing = true;
         self.window_fit.fills_screen = kept.fit == Fit::FillsScreen;
         self.window_fit.desktop = Some((Instant::now(), desktop));
     }
@@ -281,30 +325,46 @@ impl GpuiVisualPageModalWindow {
         self.window_fit.placed = Some(Placed {
             kept,
             at: Instant::now(),
+            opening: true,
             target: now,
             frame: now,
             screens: Vec::new(),
             from_main: None,
         });
+        self.window_fit.grabbed = false;
         self.window_fit.fills_screen = kept.fit == Fit::FillsScreen;
         self.window_fit.place = Some(cx.spawn_in(window, async move |this, cx| {
-            let Ok(look) = this.update_in(cx, |_, window, cx| desktop::look(window, cx)) else {
-                return;
-            };
-            let desktop = look.await;
-            let Ok(Some((frame, was_maximized, light))) = this.update_in(cx, |this, window, _| {
-                let held = this.window_fit.placed.as_ref();
-                if this.hidden || held.is_none_or(|placed| placed.kept != kept) {
-                    return None;
+            let mut look_again = cfg!(target_os = "linux");
+            loop {
+                let Ok(look) = this.update_in(cx, |_, window, cx| desktop::look(window, cx)) else {
+                    return;
+                };
+                let desktop = look.await;
+                let Ok(next) = this.update_in(cx, |this, window, _| {
+                    let held = this.window_fit.placed.as_ref();
+                    if this.hidden || held.is_none_or(|placed| placed.kept != kept) {
+                        return None;
+                    }
+                    let (now, target) = (desktop.page, kept.frame(&desktop)?);
+                    this.window_goes_to(kept, target, desktop, true);
+                    let was_maximized = cfg!(target_os = "linux") && window.is_maximized();
+                    Some((now, target, was_maximized, this.glass.light))
+                }) else {
+                    return;
+                };
+                let Some((now, target, was_maximized, light)) = next else {
+                    return;
+                };
+                if now != target {
+                    desktop::place(target, was_maximized, light, cx).await;
                 }
-                let (now, target) = (desktop.page, kept.frame(&desktop)?);
-                this.window_goes_to(kept, target, desktop);
-                let was_maximized = cfg!(target_os = "linux") && window.is_maximized();
-                (!same(now, target)).then_some((target, was_maximized, this.glass.light))
-            }) else {
-                return;
-            };
-            desktop::place(frame, was_maximized, light, cx).await;
+                let _ = this.update(cx, |this, _| this.window_fit.placing = false);
+                if !look_again {
+                    return;
+                }
+                look_again = false;
+                cx.background_executor().timer(MAPPED).await;
+            }
         }));
     }
 
@@ -359,8 +419,13 @@ impl GpuiVisualPageModalWindow {
         let main = desktop::main_frame(cx);
         let from_main = main.map(|main| now.origin - main.origin);
         let mut fills_screen = false;
+        let settling = self
+            .window_fit
+            .placed
+            .as_ref()
+            .is_some_and(|placed| self.window_fit.is_settling(placed));
         let given = match self.window_fit.placed.as_mut() {
-            Some(placed) if placed.at.elapsed() < SETTLING => {
+            Some(placed) if settling => {
                 placed.frame = now;
                 placed.from_main = from_main;
                 fills_screen = placed.kept.fit == Fit::FillsScreen;
