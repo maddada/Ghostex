@@ -99,9 +99,24 @@ fn view_picker_description(mode: TitlebarMode) -> (gpui::SharedString, Option<gp
             let text = gpui::SharedString::from(format!("Opens {url}"));
             return (text.clone(), Some(text));
         }
-        TitlebarMode::Agents => "",
+        TitlebarMode::Agents => "Start an agent in this project.",
     };
     (line.into(), None)
+}
+
+/// The name of what a new pane can be: `Agents` is a chat there.
+pub(crate) fn pane_choice_label(mode: TitlebarMode) -> gpui::SharedString {
+    match mode {
+        TitlebarMode::Agents => "Chat".into(),
+        mode => mode.tab_label().into(),
+    }
+}
+
+pub(crate) fn pane_choice_icon(mode: TitlebarMode) -> &'static str {
+    match mode {
+        TitlebarMode::Agents => "titlebar/message-circle.svg",
+        mode => mode.tab_icon(),
+    }
 }
 
 impl GhostexGpuiApp {
@@ -132,8 +147,12 @@ impl GhostexGpuiApp {
         scroll: Option<&gpui::ScrollHandle>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let (modes, more): (Vec<_>, Vec<_>) = self
-            .view_picker_entries()
+        let entries = match island_content {
+            #[cfg(not(ghostex_web))]
+            Some(_) => self.pane_choices(),
+            _ => self.view_picker_entries(),
+        };
+        let (modes, more): (Vec<_>, Vec<_>) = entries
             .into_iter()
             .partition(|item| self.view_picker_more_open || view_shown_at_once(item.mode));
         // CDXC:Workarea 2026-09-22 WHY:
@@ -273,6 +292,23 @@ impl GhostexGpuiApp {
             .collect()
     }
 
+    /// What a new pane of Ghostex Flow can be: a chat (`Agents`), then every view the project
+    /// offers.
+    ///
+    /// CDXC:Islands 2026-12-27 DECISION:
+    /// User, of the menu of New pane: "why is browser and stuff missing from this but shown in empty view?" An empty pane and that menu (islands/new_pane_menu.rs) both take this list, so they always offer the same: chat, terminal, Browser and all views. Supersedes the menu of 2026-12-26, which left Browser and Terminal to New session's menu.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn pane_choices(&self) -> Vec<TitlebarModeSwitcherItem> {
+        let chat = TitlebarModeSwitcherItem {
+            mode: TitlebarMode::Agents,
+            is_available: true,
+            disabled_reason: None,
+        };
+        let mut choices = self.view_picker_entries();
+        choices.insert(0, chat);
+        choices
+    }
+
     fn render_view_picker_card(
         &self,
         item: TitlebarModeSwitcherItem,
@@ -303,9 +339,8 @@ impl GhostexGpuiApp {
                 .size(px(15.0))
                 .flex_shrink_0()
                 .into_any_element(),
-            None => {
-                titlebar_svg_icon(mode.tab_icon(), 15.0, titlebar_icon_color()).into_any_element()
-            }
+            None => titlebar_svg_icon(pane_choice_icon(mode), 15.0, titlebar_icon_color())
+                .into_any_element(),
         };
         // The letters open a view in the classic window's panel only.
         let shortcut = view_picker_shortcut(mode).filter(|_| island_content.is_none());
@@ -385,7 +420,7 @@ impl GhostexGpuiApp {
                             .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(titlebar_active_text_color())
-                            .child(mode.tab_label()),
+                            .child(pane_choice_label(mode)),
                     ),
             )
             .when(!description.is_empty(), |this| {

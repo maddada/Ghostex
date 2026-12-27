@@ -2,7 +2,7 @@
 //! their menu with what to open.
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
-//! User: "i don't like new pane in the sidebar honestly, i want to just make it a small button on the top right of the chat". Its menu is the one they asked for before ("please also have dropdown for it"): what the empty pane's picker offers, in the user's order, now with the empty pane itself first, for a small button has no arrow of its own. Terminal and Browser are left out: they start something new and are in New session's menu. With no pane open there is no bar, so the empty window has the button. Supersedes the same day's row of the sidebar with an arrow at its end.
+//! User: "i don't like new pane in the sidebar honestly, i want to just make it a small button on the top right of the chat". Its menu is the one they asked for before ("please also have dropdown for it"): what the empty pane's picker offers (`pane_choices` in render/view_picker.rs), in the user's order, now with the empty pane itself first, for a small button has no arrow of its own. With no pane open there is no bar, so the empty window has the button. Supersedes the same day's row of the sidebar with an arrow at its end.
 
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, InteractiveElement as _, IntoElement as _,
@@ -28,6 +28,7 @@ use crate::app::native_sidebar::images::svg_data_url;
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
 };
+use crate::app::render::view_picker::{pane_choice_icon, pane_choice_label};
 
 /// What opens an empty pane without the menu.
 const HOTKEY: &str = "toggleViewPanel";
@@ -146,12 +147,9 @@ impl GhostexGpuiApp {
         })];
         // What a project offers is asked for the strip's, as the picker does.
         let views = self.in_view_scope(Some(&Default::default()), |app| {
-            let views = app.view_picker_entries().into_iter();
-            let views = views.filter(|view| {
-                !matches!(view.mode, TitlebarMode::Browser | TitlebarMode::Terminal)
-            });
+            let choices = app.pane_choices().into_iter();
             let (views, more): (Vec<_>, Vec<_>) =
-                views.partition(|view| view_shown_at_once(view.mode));
+                choices.partition(|choice| view_shown_at_once(choice.mode));
             let row = |view| app.new_pane_menu_row(view, tile);
             let mut rows: Vec<Value> = views.into_iter().map(row).collect();
             if !more.is_empty() {
@@ -181,12 +179,16 @@ impl GhostexGpuiApp {
             "mode": mode.element_slug(),
         });
         let mut row = json!({
-            "label": mode.tab_label(),
+            "label": pane_choice_label(mode).as_ref(),
             "command": does,
             "disabled": !view.is_available,
-            // Why it is greyed out, as the picker says it.
-            "tooltip": view.disabled_reason,
         });
+        if let Some(reason) = view.disabled_reason {
+            // Why it is greyed out, as the picker's card says it.
+            row["detail"] = reason.into();
+            row["twoLineRow"] = true.into();
+            row["saysWhy"] = true.into();
+        }
         let installed = &self.extensions_snapshot.installed;
         let extension = match mode {
             TitlebarMode::Extension(id) if mode.is_addon_view() => installed.get(id.as_str()),
@@ -195,7 +197,7 @@ impl GhostexGpuiApp {
         match extension {
             Some(extension) => row["imageDataUrl"] = svg_data_url(&extension.icon_image).into(),
             None => {
-                let icon = mode.tab_icon();
+                let icon = pane_choice_icon(mode);
                 let icon = icon.strip_prefix("titlebar/").unwrap_or(icon);
                 row["icon"] = icon.strip_suffix(".svg").unwrap_or(icon).into();
             }
@@ -212,13 +214,15 @@ impl GhostexGpuiApp {
             });
             self.islands_reconcile(cx);
         }
-        match command["mode"].as_str() {
-            Some(mode) => {
-                if let Some(mode) = TitlebarMode::from_slug(mode) {
-                    self.islands_show_view(mode, cx);
-                }
-            }
-            None => self.islands_open_new_pane(cx),
+        let Some(mode) = command["mode"].as_str() else {
+            return self.islands_open_new_pane(cx);
+        };
+        match TitlebarMode::from_slug(mode) {
+            Some(TitlebarMode::Agents) => self.gx_store_start_flow_chat(cx),
+            // A new one, as in an empty pane; a view that is open already comes to the front.
+            Some(TitlebarMode::Terminal) => self.islands_new_terminal(cx),
+            Some(mode) => _ = self.islands_show_view(mode, cx),
+            None => {}
         }
     }
 }
