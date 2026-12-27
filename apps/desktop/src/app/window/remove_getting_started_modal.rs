@@ -9,7 +9,7 @@ use gpui::{
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub(crate) const REMOVE_GETTING_STARTED_MODAL_WIDTH: f32 = 460.0;
+pub(crate) const REMOVE_GETTING_STARTED_MODAL_WIDTH: f32 = 520.0;
 /// First-frame height only; the window is resized to the measured layout on the first prepaint.
 pub(crate) const REMOVE_GETTING_STARTED_MODAL_INITIAL_HEIGHT: f32 = 632.0;
 

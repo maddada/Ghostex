@@ -10039,7 +10039,7 @@
  "One or a few coordinators per project": "Uno o unos pocos coordinadores por proyecto",
  "They do all the work there, so you don’t need a lot of threads.": "Hacen todo el trabajo ahí, así que no necesitas muchos hilos.",
  "Coordinators manage the worker threads": "Los coordinadores gestionan los hilos de trabajadores",
- "They start them and check their work, so you don’t have to.": "Los inician y revisan su trabajo para que no tengas que hacerlo tú.",
+ "They start them and check their work, so you don’t have to.": "Los inician y revisan su trabajo por ti.",
  "Check your Inbox": "Revisa tu Bandeja de entrada",
  "Everything that needs you waits there.": "Todo lo que te necesita espera ahí.",
  "Ask for a Live page": "Pide una página en vivo",
