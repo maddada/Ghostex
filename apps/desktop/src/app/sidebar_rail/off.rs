@@ -224,6 +224,7 @@ mod desktop {
                 "usage" => Some(TakeoverPage::Usage),
                 "storage" => Some(TakeoverPage::Storage),
                 "mediaGen" => Some(TakeoverPage::MediaGen),
+                "achievements" => Some(TakeoverPage::Achievements),
                 _ => None,
             };
             if page.is_some() && self.takeover_page_on() == page {
