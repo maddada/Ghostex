@@ -3099,6 +3099,7 @@
  "Where the main computer stores generated images and videos.": "主电脑存储生成的图片和视频的位置。",
  "Where threads run": "线程运行位置",
  "Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > macOS Permissions.": "macOS 是否允许快速电脑使用和 SpaceO 查看屏幕、点击和输入，并提供打开设置 > macOS 权限的按钮。",
+ "Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > System > Permissions.": "macOS 是否允许快速电脑使用和 SpaceO 查看屏幕、点击和输入，并提供打开设置 > 系统 > 权限的按钮。",
  "Whether this computer can share its screen, and the permission it needs.": "这台电脑能否共享屏幕，以及它所需的权限。",
  "Which AI do you already use?": "你已经在用哪种 AI？",
  "Which account do you want to add?": "你想添加哪个账户？",

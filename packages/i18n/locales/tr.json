@@ -3128,6 +3128,7 @@
  "Where the main computer stores generated images and videos.": "Ana bilgisayarın üretilen görselleri ve videoları sakladığı yer.",
  "Where threads run": "İş parçacıkları nerede çalışır",
  "Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > macOS Permissions.": "macOS'un Hızlı Bilgisayar kullanımı ve SpaceO'nun ekranı görmesine, tıklamasına ve yazmasına izin verip vermediği; Ayarlar > macOS İzinleri'ni açan bir düğmeyle.",
+ "Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > System > Permissions.": "macOS'un Hızlı Bilgisayar kullanımı ve SpaceO'nun ekranı görmesine, tıklamasına ve yazmasına izin verip vermediği; Ayarlar > Sistem > İzinler'i açan bir düğmeyle.",
  "Whether this computer can share its screen, and the permission it needs.": "Bu bilgisayarın ekranını paylaşıp paylaşamayacağı ve gereken izin.",
  "Which AI do you already use?": "Hangi AI'ı zaten kullanıyorsunuz?",
  "Which account do you want to add?": "Hangi hesabı eklemek istiyorsunuz?",
