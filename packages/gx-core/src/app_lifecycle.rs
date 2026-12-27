@@ -1,4 +1,4 @@
-//! The app's own commands: New Window, Check for Updates, Restart and the two Quits.
+//! The app's own commands: New Window, Check for Updates, How Ghostex Works, Restart and the two Quits.
 //!
 //! One list, so the sidebar menu and Quick Access's Commands tab offer the same rows with the same
 //! words, and post the same message for the host to perform. Only the desktop app can do any of
@@ -22,7 +22,7 @@ pub struct AppLifecycleAction {
 }
 
 /// Menu order, top to bottom.
-pub const APP_LIFECYCLE_ACTIONS: [AppLifecycleAction; 5] = [
+pub const APP_LIFECYCLE_ACTIONS: [AppLifecycleAction; 6] = [
     AppLifecycleAction {
         id: "newWindow",
         title: "New Window",
@@ -34,6 +34,12 @@ pub const APP_LIFECYCLE_ACTIONS: [AppLifecycleAction; 5] = [
         title: "Check for Updates…",
         icon: "download",
         search_text: "Check for Updates update upgrade new version release install",
+    },
+    AppLifecycleAction {
+        id: "howGhostexWorks",
+        title: "How Ghostex Works",
+        icon: "book",
+        search_text: "How Ghostex Works start tour intro guide help learn coordinator",
     },
     AppLifecycleAction {
         id: "restart",
