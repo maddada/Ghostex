@@ -424,12 +424,16 @@ impl IslandsStage {
                     let under = self.place.caption > 0.0 && rect.y < HEADER_H;
                     let under = if under { rect.right() - caption } else { 0.0 };
                     let room = (rect.w - past - under.max(0.0)).max(0.0);
-                    // Nothing of a bar shows past its end, under the window's buttons.
-                    let bar = bar
-                        .left(px(slid + past))
-                        .w(px(room))
-                        .when(under > 0.0, |bar| bar.overflow_hidden());
-                    body.child(self.bar(bar, room, tile, window, cx))
+                    // Its padding keeps a bar wider than a sliver of room, so there the room cuts it.
+                    let cut = under > 0.0;
+                    let (x, y) = if cut { (0.0, 0.0) } else { (slid + past, -1.0) };
+                    let bar = bar.left(px(x)).top(px(y)).w(px(room));
+                    let bar = self.bar(bar, room, tile, window, cx);
+                    let place = Rect::new(slid + past, -1.0, room, bar_height);
+                    body.child(match cut {
+                        true => at(place).overflow_hidden().child(bar).into_any_element(),
+                        false => bar.into_any_element(),
+                    })
                 } else {
                     let w = content.w * scale;
                     let place = Rect::new(slid + (rect.w - w) * 0.5, -1.0, w, shrunk);
