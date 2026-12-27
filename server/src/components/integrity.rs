@@ -31,6 +31,11 @@ pub(crate) struct InstalledFileRecord {
 
 const TRANSIENT_IO_RETRY_DELAYS_MS: &[u64] = &[50, 100, 200];
 
+/// Longer backoff delays (1.5 s total) for folder renames during atomic component swaps: on
+/// Windows, `fs::rename` on a directory fails with `ERROR_ACCESS_DENIED` (os error 5) while any
+/// file inside it is held open, even read-only, by a virus scanner.
+const TRANSIENT_RENAME_RETRY_DELAYS_MS: &[u64] = &[50, 100, 150, 250, 400, 550];
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum IntegrityOutcome {
     Intact,
@@ -66,14 +71,16 @@ fn is_transient_io_error(error: &io::Error) -> bool {
     false
 }
 
-/// Runs `op`, retrying briefly on transient open/read/lock errors before returning the last error.
-pub(crate) fn retry_transient_io<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+fn retry_transient_io_with_delays<T>(
+    delays_ms: &[u64],
+    mut op: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
     let mut attempt = 0;
     loop {
         match op() {
             Ok(value) => return Ok(value),
             Err(error) if is_transient_io_error(&error) => {
-                let Some(&delay_ms) = TRANSIENT_IO_RETRY_DELAYS_MS.get(attempt) else {
+                let Some(&delay_ms) = delays_ms.get(attempt) else {
                     return Err(error);
                 };
                 attempt += 1;
@@ -82,6 +89,17 @@ pub(crate) fn retry_transient_io<T>(mut op: impl FnMut() -> io::Result<T>) -> io
             Err(error) => return Err(error),
         }
     }
+}
+
+/// Runs `op`, retrying briefly on transient open/read/lock errors before returning the last error.
+pub(crate) fn retry_transient_io<T>(op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    retry_transient_io_with_delays(TRANSIENT_IO_RETRY_DELAYS_MS, op)
+}
+
+/// Runs a folder rename `op`, retrying up to 1.5 s on transient lock/access-denied errors (such
+/// as Windows refusing to rename a component folder while an antivirus scanner reads a file in it).
+pub(crate) fn retry_transient_rename<T>(op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    retry_transient_io_with_delays(TRANSIENT_RENAME_RETRY_DELAYS_MS, op)
 }
 
 pub(crate) fn digest_file(file: &mut File) -> io::Result<(u64, String)> {
@@ -364,16 +382,16 @@ pub(crate) fn replace_directory_atomically(
     ));
     let had_previous = match destination.symlink_metadata() {
         Ok(_) => {
-            fs::rename(destination, &backup)
+            retry_transient_rename(|| fs::rename(destination, &backup))
                 .map_err(|error| format!("Could not preserve previous {title}: {error}"))?;
             true
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(format!("Could not inspect previous {title}: {error}")),
     };
-    if let Err(error) = fs::rename(staging, destination) {
+    if let Err(error) = retry_transient_rename(|| fs::rename(staging, destination)) {
         if had_previous {
-            let _ = fs::rename(&backup, destination);
+            let _ = retry_transient_rename(|| fs::rename(&backup, destination));
         }
         return Err(format!("Could not install {title}: {error}"));
     }
@@ -514,5 +532,46 @@ mod tests {
             verify_installed_dir(&dir.0, true, true),
             IntegrityOutcome::Intact
         );
+    }
+
+    #[test]
+    fn replace_directory_atomically_retries_renames_when_files_held_read_only() {
+        let root = TempDir::new("atomic-replace-held");
+        let dest = root.0.join("any");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dest.join("strings.json"), b"{\"v\":1}").unwrap();
+
+        let staging = root.0.join(".install-held");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("strings.json"), b"{\"v\":2}").unwrap();
+
+        // Hold a file in `dest` for 500 ms and a file in `staging` for 1050 ms so both folder
+        // renames independently retry past the 350 ms read backoff (within the 1.5 s rename
+        // backoff). On Windows, open files inside a folder make `fs::rename` fail with os error 5.
+        let held_dest = File::open(dest.join("strings.json")).expect("open dest file");
+        let held_staging = File::open(staging.join("strings.json")).expect("open staging file");
+        let started = std::time::Instant::now();
+        let releaser = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(500));
+            drop(held_dest);
+            thread::sleep(Duration::from_millis(550));
+            drop(held_staging);
+        });
+
+        replace_directory_atomically(&staging, &dest, "Deutsch")
+            .expect("replace_directory_atomically must retry folder renames until handles close");
+        let elapsed = started.elapsed();
+        releaser.join().unwrap();
+
+        #[cfg(windows)]
+        assert!(
+            elapsed >= Duration::from_millis(950),
+            "expected both Windows folder renames to block and retry (elapsed={elapsed:?})"
+        );
+        #[cfg(not(windows))]
+        let _ = elapsed;
+
+        assert_eq!(fs::read(dest.join("strings.json")).unwrap(), b"{\"v\":2}");
+        assert!(!staging.exists());
     }
 }

@@ -32,4 +32,6 @@ needs one of them. The library holds these tree-sitter grammars and their querie
 | YAML | tree-sitter-yaml 0.7.2 | MIT |
 | Zig | tree-sitter-zig 1.1.2 | MIT |
 
-The queries that differ from the crates' own are GPUI Kit's (gpui-component, Apache-2.0).
+The queries that differ from the crates' own are GPUI Kit's (gpui-component, Apache-2.0), except
+CMake and Protocol Buffers, which are adapted from the crates' own (MIT), and GraphQL and ERB,
+which are Ghostex's.

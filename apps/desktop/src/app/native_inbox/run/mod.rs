@@ -99,6 +99,7 @@ pub(in crate::app::native_inbox) struct RunView {
     /// The done row under the pointer, which shows its Restore.
     hovered: Option<String>,
     list_scroll: ScrollHandle,
+    follows_focus: crate::app::element::FollowsFocus,
     steady: crate::app::native_chat::steady_list::SteadyList,
     /// The list still has to be scrolled to the row that is open.
     reveal: Rc<Cell<bool>>,

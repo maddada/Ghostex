@@ -5,7 +5,9 @@
 //!
 //! The queries and injection languages are the ones gpui-component used when it built these in
 //! (.dependencies/gpui-component/crates/component/src/highlighter/languages.rs), so the colours
-//! do not change. Dockerfile and HCL are the two the Files view added itself.
+//! do not change. Dockerfile and HCL are the two the Files view added itself; CMake, GraphQL and
+//! Protocol Buffers had a parser there but no colours, and ERB coloured its Ruby as JavaScript, so
+//! those four have queries of their own.
 
 use std::ffi::c_void;
 
@@ -93,7 +95,14 @@ static GRAMMARS: [Grammar; 29] = [
         "",
         ""
     ),
-    grammar!("cmake", tree_sitter_cmake::LANGUAGE, "", "", "", ""),
+    grammar!(
+        "cmake",
+        tree_sitter_cmake::LANGUAGE,
+        include_str!("../queries/cmake/highlights.scm"),
+        "",
+        "",
+        ""
+    ),
     grammar!(
         "css",
         tree_sitter_css::LANGUAGE,
@@ -130,9 +139,9 @@ static GRAMMARS: [Grammar; 29] = [
         "erb",
         tree_sitter_embedded_template::LANGUAGE,
         tree_sitter_embedded_template::HIGHLIGHTS_QUERY,
-        tree_sitter_embedded_template::INJECTIONS_EJS_QUERY,
+        include_str!("../queries/erb/injections.scm"),
         "",
-        ""
+        "html,ruby"
     ),
     grammar!(
         "go",
@@ -142,7 +151,14 @@ static GRAMMARS: [Grammar; 29] = [
         "",
         ""
     ),
-    grammar!("graphql", tree_sitter_graphql::LANGUAGE, "", "", "", ""),
+    grammar!(
+        "graphql",
+        tree_sitter_graphql::LANGUAGE,
+        include_str!("../queries/graphql/highlights.scm"),
+        "",
+        "",
+        ""
+    ),
     grammar!(
         "hcl",
         tree_sitter_hcl::LANGUAGE,
@@ -219,7 +235,14 @@ static GRAMMARS: [Grammar; 29] = [
         "",
         ""
     ),
-    grammar!("proto", tree_sitter_proto::LANGUAGE, "", "", "", ""),
+    grammar!(
+        "proto",
+        tree_sitter_proto::LANGUAGE,
+        include_str!("../queries/proto/highlights.scm"),
+        "",
+        "",
+        ""
+    ),
     grammar!(
         "python",
         tree_sitter_python::LANGUAGE,
