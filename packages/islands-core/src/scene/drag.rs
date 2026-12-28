@@ -29,6 +29,10 @@ pub(crate) struct Drag {
     pub(crate) lift: Spring,
 }
 
+/// How low a gap can be dragged: a chat's title, its Inbox's bar and the text field of its box
+/// (apps/desktop/src/app/native_chat/low_pane.rs).
+const LEAST_HEIGHT: f32 = 176.0;
+
 impl Drag {
     pub(crate) fn lifted_tile(&self) -> Option<TileId> {
         match self.source {
@@ -699,7 +703,7 @@ impl Scene {
                 shares,
                 ..
             } => {
-                let least = 120.0_f32.min((a + b) * 0.4);
+                let least = LEAST_HEIGHT.min((a + b) * 0.4);
                 let na = (a + by).clamp(least, a + b - least);
                 let tiles = &mut columns[col].tiles;
                 tiles[above].share = shares * na / (a + b);
