@@ -435,7 +435,8 @@ impl GhostexGpuiApp {
             let slot = HeaderSlot::NewPane;
             let pinned = self.header_slot_pinned(slot);
             rows.push(json!({
-                "label": header_pin_label(pinned, false),
+                // Every other row has a pin of its own, so this one says whose it is.
+                "label": if pinned { "Unpin New pane" } else { "Pin New pane" },
                 "icon": if pinned { "pin-outline" } else { "pin-filled" },
                 "command": pin_command(slot, !pinned),
             }));

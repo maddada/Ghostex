@@ -395,7 +395,11 @@ impl GhostexGpuiApp {
         let menu_key = key == "menu" && !keys.modified();
         let menu_key = menu_key || free && key == "f10" && keys.shift && !command && !keys.alt;
         if menu_key && !overview {
-            stage.update(cx, |stage, cx| stage.new_pane_menu_by_key(window, cx));
+            // The app has this key in hand, and the menu asks it what there is to open.
+            let stage = stage.clone();
+            window.defer(cx, move |window, cx| {
+                stage.update(cx, |stage, cx| stage.new_pane_menu_by_key(window, cx));
+            });
             return true;
         }
         if free

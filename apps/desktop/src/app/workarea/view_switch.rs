@@ -63,7 +63,7 @@ impl GhostexGpuiApp {
             return;
         }
         // The page the last row of both lists opens.
-        let comes_back = ghostex_i18n::tr("Turn it on again in Settings > Extensions > Views.");
+        let comes_back = ghostex_i18n::tr("Turn it on again under Views.");
         self.show_undo_notice(
             ghostex_i18n::tr_args("{name} turned off", &[("name", &name)]),
             Some(comes_back.to_string()),
