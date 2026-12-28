@@ -2,7 +2,7 @@
 //! the button that says it might not work there.
 //!
 //! CDXC:Browser 2026-12-28 DECISION:
-//! User, of the button that refused such a page with a message far away from it: "pls make it still open but it should require clicking twice, first click it shows notice below this saying that the page might not work cuz it's from the remote machine 2nd click on the button it opens fine". So the second click always opens it. Supersedes the refusal "This page runs on <computer>, which only Ghostex's Browser reaches".
+//! User, of the button that refused such a page with a message far away from it: "pls make it still open but it should require clicking twice, first click it shows notice below this saying that the page might not work cuz it's from the remote machine 2nd click on the button it opens fine". So the second click always opens it. A page that answers over that computer's connection opens with the first click, without the notice (CDXC:Browser 2026-12-28 in browser_tunnel/passed_on_port.rs). Supersedes the refusal "This page runs on <computer>, which only Ghostex's Browser reaches".
 //!
 //! CDXC:Browser 2026-12-28 DECISION:
 //! User, of the notice's words "It might not work in your browser": "It might not work in the external browser". The menus say "Open in External Browser" too.
@@ -44,6 +44,7 @@ pub(crate) enum OutsideAddress {
     Opens(String),
     /// It is another computer's own address.
     OnComputer {
+        machine_id: String,
         name: String,
     },
 }
@@ -93,14 +94,14 @@ impl GhostexGpuiApp {
             tab: tab.id,
         };
         let address = tab.url.clone();
-        let computer =
+        let (machine_id, computer) =
             match self.browser_tab_outside_address(&address, tab.remote_machine_id.as_deref()) {
                 OutsideAddress::Opens(url) => {
                     self.end_outside_ask(cx);
                     self.open_outside(Leaving::web(url, surface, close), cx);
                     return;
                 }
-                OutsideAddress::OnComputer { name } => name,
+                OutsideAddress::OnComputer { machine_id, name } => (machine_id, name),
             };
         let asked = self
             .outside_ask
@@ -120,7 +121,22 @@ impl GhostexGpuiApp {
             _ => {}
         }
         self.end_link_outside_ask(cx);
-        self.show_outside_notice(page, address, computer, from, cx);
+        let surface = surface.map(gpui::Entity::downgrade);
+        self.look_for_address_from_here(
+            address.clone(),
+            machine_id,
+            computer.clone(),
+            cx,
+            move |app, found, cx| {
+                let Some(url) = found else {
+                    app.show_outside_notice(page, address, computer, from, cx);
+                    return;
+                };
+                app.end_outside_ask(cx);
+                let surface = surface.and_then(|surface| surface.upgrade());
+                app.open_outside(Leaving::web(url, surface.as_ref(), close), cx);
+            },
+        );
     }
 
     fn outside_page_is_open(&self, page: &OutsidePage) -> bool {
@@ -145,6 +161,13 @@ impl GhostexGpuiApp {
         self.defer_in_main_window(cx, move |this, window, cx| {
             if !this.outside_page_is_open(&page) {
                 this.end_outside_ask(cx);
+                // The user went elsewhere while the computer was asked.
+                let title = ghostex_i18n::tr_args(
+                    "This page runs on {computer}",
+                    &[("computer", &computer)],
+                );
+                let words = ghostex_i18n::tr("It might not work in the external browser.");
+                this.dispatch_gpui_app_modal_toast("warning", &title, &words, cx);
                 return;
             }
             this.outside_asks += 1;

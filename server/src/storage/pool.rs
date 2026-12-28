@@ -40,6 +40,7 @@ struct PooledConnection {
     notification_feed_dirty: Arc<AtomicBool>,
     any_write_dirty: Arc<AtomicBool>,
     presentation_snapshot_dirty: Arc<AtomicBool>,
+    global_sidebar_commands_dirty: Arc<AtomicBool>,
     presentation_db_track: Arc<crate::presentation::PresentationDbWriteTrack>,
     last_used: Instant,
 }
@@ -65,6 +66,7 @@ pub struct GxserverDatabase {
     notification_feed_dirty: Arc<AtomicBool>,
     any_write_dirty: Arc<AtomicBool>,
     presentation_snapshot_dirty: Arc<AtomicBool>,
+    global_sidebar_commands_dirty: Arc<AtomicBool>,
     presentation_db_track: Arc<crate::presentation::PresentationDbWriteTrack>,
     row_writes: Arc<RowWrites>,
     path: PathBuf,
@@ -122,6 +124,13 @@ impl GxserverDatabase {
             self.presentation_db_track
                 .note_presentation_write_finished();
         }
+        if self
+            .global_sidebar_commands_dirty
+            .swap(false, Ordering::AcqRel)
+        {
+            self.presentation_db_track
+                .note_global_sidebar_commands_write_finished();
+        }
         if self.any_write_dirty.swap(false, Ordering::AcqRel) {
             self.presentation_db_track.note_any_pooled_write();
         }
@@ -156,6 +165,7 @@ impl Drop for GxserverDatabase {
             notification_feed_dirty: Arc::clone(&self.notification_feed_dirty),
             any_write_dirty: Arc::clone(&self.any_write_dirty),
             presentation_snapshot_dirty: Arc::clone(&self.presentation_snapshot_dirty),
+            global_sidebar_commands_dirty: Arc::clone(&self.global_sidebar_commands_dirty),
             presentation_db_track: Arc::clone(&self.presentation_db_track),
             row_writes: Arc::clone(&self.row_writes),
             last_used: now,
@@ -218,6 +228,7 @@ pub(super) fn borrow_gxserver_database(
         notification_feed_dirty,
         any_write_dirty,
         presentation_snapshot_dirty,
+        global_sidebar_commands_dirty,
         presentation_db_track,
         row_writes,
     ) = match pooled {
@@ -230,6 +241,7 @@ pub(super) fn borrow_gxserver_database(
             pooled.notification_feed_dirty,
             pooled.any_write_dirty,
             pooled.presentation_snapshot_dirty,
+            pooled.global_sidebar_commands_dirty,
             pooled.presentation_db_track,
             pooled.row_writes,
         ),
@@ -243,6 +255,7 @@ pub(super) fn borrow_gxserver_database(
             let notification_feed_dirty = Arc::new(AtomicBool::new(false));
             let any_write_dirty = Arc::new(AtomicBool::new(false));
             let presentation_snapshot_dirty = Arc::new(AtomicBool::new(false));
+            let global_sidebar_commands_dirty = Arc::new(AtomicBool::new(false));
             let presentation_db_track = crate::presentation::presentation_db_write_track(
                 connection.path().unwrap_or_default(),
             );
@@ -259,6 +272,7 @@ pub(super) fn borrow_gxserver_database(
             let notif_dirty_for_rollback = Arc::clone(&notification_feed_dirty);
             let any_dirty_for_rollback = Arc::clone(&any_write_dirty);
             let pres_dirty_for_rollback = Arc::clone(&presentation_snapshot_dirty);
+            let global_cmds_dirty_for_rollback = Arc::clone(&global_sidebar_commands_dirty);
             let pres_track_for_rollback = Arc::clone(&presentation_db_track);
             let row_writes_for_rollback = Arc::clone(&row_writes);
             connection.rollback_hook(Some(move || {
@@ -282,6 +296,9 @@ pub(super) fn borrow_gxserver_database(
                 if pres_dirty_for_rollback.swap(false, Ordering::AcqRel) {
                     pres_track_for_rollback.note_presentation_write_finished();
                 }
+                if global_cmds_dirty_for_rollback.swap(false, Ordering::AcqRel) {
+                    pres_track_for_rollback.note_global_sidebar_commands_write_finished();
+                }
                 if any_dirty_for_rollback.swap(false, Ordering::AcqRel) {
                     pres_track_for_rollback.note_any_pooled_write();
                 }
@@ -293,6 +310,7 @@ pub(super) fn borrow_gxserver_database(
             let notif_dirty_for_update = Arc::clone(&notification_feed_dirty);
             let any_dirty_for_update = Arc::clone(&any_write_dirty);
             let pres_dirty_for_update = Arc::clone(&presentation_snapshot_dirty);
+            let global_cmds_dirty_for_update = Arc::clone(&global_sidebar_commands_dirty);
             let pres_track_for_update = Arc::clone(&presentation_db_track);
             let row_writes_for_update = Arc::clone(&row_writes);
             connection.update_hook(Some(
@@ -306,6 +324,12 @@ pub(super) fn borrow_gxserver_database(
                             pres_track_for_update.note_presentation_write_started();
                         } else {
                             pres_track_for_update.note_presentation_written();
+                        }
+                    } else if table == "global_sidebar_commands" {
+                        if !global_cmds_dirty_for_update.swap(true, Ordering::AcqRel) {
+                            pres_track_for_update.note_global_sidebar_commands_write_started();
+                        } else {
+                            pres_track_for_update.note_global_sidebar_commands_written();
                         }
                     }
                     if table == "coordinator_work_items" {
@@ -350,6 +374,7 @@ pub(super) fn borrow_gxserver_database(
                 notification_feed_dirty,
                 any_write_dirty,
                 presentation_snapshot_dirty,
+                global_sidebar_commands_dirty,
                 presentation_db_track,
                 row_writes,
             )
@@ -369,6 +394,7 @@ pub(super) fn borrow_gxserver_database(
         notification_feed_dirty,
         any_write_dirty,
         presentation_snapshot_dirty,
+        global_sidebar_commands_dirty,
         presentation_db_track,
         row_writes,
         path: path.to_path_buf(),
