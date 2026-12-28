@@ -222,10 +222,12 @@ fn serve(key: &str) -> i32 {
         if chats.load(Ordering::Acquire) > 0 {
             empty_since = Instant::now();
         } else if empty_since.elapsed() >= IDLE_LIMIT {
-            // Nobody can start or join while this is held, so no chat meets a program that ends.
-            let Ok(_lock) = StartLock::take(&files.lock, Duration::ZERO) else {
+            // Nobody can start or join while this is held, so no chat meets a program that ends. Nor
+            // where our folder was removed (a test server's): waiting for it kept Codex for good.
+            let lock = StartLock::take(&files.lock, Duration::ZERO);
+            if lock.is_err() && files.dir.exists() {
                 continue;
-            };
+            }
             if let Some(stream) = next_chat(&listener, Duration::ZERO) {
                 welcome(stream, &files, codex_pid, &router, &chats);
                 continue;
