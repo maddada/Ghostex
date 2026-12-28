@@ -1,0 +1,29 @@
+name: Mac, window after minimise and display off
+# TEST ONLY, never merge. Opens the signed Mac app of one run on this throwaway Mac, minimises it, turns the display off and types. No secret, nothing published.
+on:
+  push:
+    branches: ['test/mac-window-wake']
+permissions:
+  contents: read
+  actions: read # fetches the other run's app
+concurrency:
+  group: mac-window-wake
+  cancel-in-progress: true
+jobs:
+  wake:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      RUN: '52340876339'
+      SHA: 412ae3d85044e398c11fd91152dde4faf7788280a595bac1be2a1789192006bd
+    steps:
+      - uses: actions/checkout@v6
+        with: { submodules: false, persist-credentials: false }
+      - name: Fetch the run's app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p "$RUNNER_TEMP/w6/got"; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w6/got" -n release-macos-arm64
+      - run: /bin/bash tooling/w6-wake/wake.sh
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with: { name: w6-wake, path: '${{ runner.temp }}/w6/out', retention-days: 3 }
