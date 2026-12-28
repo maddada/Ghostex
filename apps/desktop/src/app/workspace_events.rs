@@ -983,8 +983,10 @@ impl GhostexGpuiApp {
                 &message.project_id,
                 &message.agent_id,
                 message.account_id.as_deref(),
+                message.first_input_draft.as_deref(),
             );
             let account_id = message.account_id;
+            let first_input_draft = message.first_input_draft;
             let agent_id = message.agent_id;
             let preferred_interface = message.preferred_interface;
             let project_id = message.project_id;
@@ -998,6 +1000,7 @@ impl GhostexGpuiApp {
                             project_id.as_str(),
                             agent_id.as_str(),
                             account_id.as_deref(),
+                            first_input_draft.as_deref(),
                         )
                     })
                     .await;

@@ -751,7 +751,7 @@ impl GhostexGpuiApp {
         if let Some(project_id) = project_id.as_deref()
             && !self.gx_store_ensure_local_project_path_available(project_id, cx)
         {
-            let mut start = self.gx_store_start_of_agent(project_id, agent_id, account_id);
+            let mut start = self.gx_store_start_of_agent(project_id, agent_id, account_id, None);
             start.what = StartWhat::Agent {
                 launch_id: agent_id.to_string(),
                 group_id,
@@ -779,6 +779,9 @@ impl GhostexGpuiApp {
             });
             if let Some(account_id) = account_id {
                 payload["accountId"] = json!(account_id);
+            }
+            if let Some(draft) = first_input_draft {
+                payload["firstInputDraft"] = json!(draft);
             }
             self.receive_sidebar_create_project_agent_payload(&payload.to_string(), cx);
             return gpui::Task::ready(Ok(()));

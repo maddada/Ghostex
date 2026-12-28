@@ -29,6 +29,7 @@ pub(crate) fn gpui_create_local_project_workspace_agent(
     project_id: &str,
     agent_id: &str,
     account_id: Option<&str>,
+    first_input_draft: Option<&str>,
 ) -> Result<
     (
         GpuiLocalWorkspaceSessionKey,
@@ -36,7 +37,12 @@ pub(crate) fn gpui_create_local_project_workspace_agent(
     ),
     GpuiGxserverRpcError,
 > {
-    let key = gpui_create_local_project_workspace_agent_record(project_id, agent_id, account_id)?;
+    let key = gpui_create_local_project_workspace_agent_record(
+        project_id,
+        agent_id,
+        account_id,
+        first_input_draft,
+    )?;
     match gpui_prepare_local_workspace_attach_terminal_plan(
         &key,
         GpuiLocalWorkspaceAttachIntent::Attach,
@@ -54,6 +60,7 @@ pub(crate) fn gpui_create_local_project_workspace_agent_record(
     project_id: &str,
     agent_id: &str,
     account_id: Option<&str>,
+    first_input_draft: Option<&str>,
 ) -> Result<GpuiLocalWorkspaceSessionKey, GpuiGxserverRpcError> {
     if !gpui_remote_sidebar_project_id_allowed(project_id)
         || !gpui_remote_sidebar_agent_id_allowed(agent_id)
@@ -62,9 +69,16 @@ pub(crate) fn gpui_create_local_project_workspace_agent_record(
             .to_string()
             .into());
     }
+    let mut runtime_settings = serde_json::json!({});
+    if let Some(id) = account_id {
+        runtime_settings["accountId"] = serde_json::json!(id);
+    }
+    if let Some(draft) = first_input_draft {
+        runtime_settings["firstUserInputDraft"] = serde_json::json!(draft);
+    }
     let create_params = ghostex_gx_core::replacing_empty_sessions(serde_json::json!({
         "agentId": agent_id,
-        "runtimeSettings": account_id.map(|id| serde_json::json!({"accountId": id})).unwrap_or_else(|| serde_json::json!({})),
+        "runtimeSettings": runtime_settings,
         /*
         CDXC:Drafts 2026-08-28:
         The Windows project-header agent launch is the same promptless

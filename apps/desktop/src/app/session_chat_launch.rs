@@ -26,6 +26,7 @@ impl GhostexGpuiApp {
             &message.project_id,
             &message.agent_id,
             message.account_id.as_deref(),
+            message.first_input_draft.as_deref(),
         );
         cx.spawn(async move |this, cx| {
             let request_id = message.request_id;
@@ -34,6 +35,7 @@ impl GhostexGpuiApp {
                     &message.project_id,
                     &message.agent_id,
                     message.account_id.as_deref(),
+                    message.first_input_draft.as_deref(),
                 )
             }).await;
             let mut attach_key = None;

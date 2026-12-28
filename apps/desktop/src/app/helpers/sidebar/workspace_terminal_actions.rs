@@ -113,6 +113,7 @@ pub(crate) fn gpui_sidebar_create_project_agent_from_json(
             "projectId",
             "agentId",
             "accountId",
+            "firstInputDraft",
             "preferredInterface",
             "requestId",
         ],
@@ -157,9 +158,15 @@ pub(crate) fn gpui_sidebar_create_project_agent_from_json(
                 .to_string(),
         ),
     };
+    let first_input_draft = object
+        .get("firstInputDraft")
+        .and_then(serde_json::Value::as_str)
+        .filter(|draft| !draft.trim().is_empty())
+        .map(str::to_string);
     Ok(GpuiSidebarCreateProjectAgentMessage {
         account_id,
         agent_id,
+        first_input_draft,
         preferred_interface,
         project_id,
         request_id: gpui_remote_request_id_from_command(object),

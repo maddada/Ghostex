@@ -90,6 +90,21 @@ impl Start {
         &self.project
     }
 
+    /// The text that the chat is to open with.
+    #[cfg(not(ghostex_web))]
+    pub(super) fn handed(&self) -> Option<&str> {
+        let handed = match &self.what {
+            // Its old draft still has it.
+            StartWhat::Agent {
+                first_input_draft,
+                draft_move: None,
+                ..
+            } => first_input_draft.as_deref(),
+            _ => None,
+        };
+        handed.filter(|text| !text.trim().is_empty())
+    }
+
     pub(crate) fn is_terminal(&self) -> bool {
         matches!(self.what, StartWhat::Terminal { .. })
     }
@@ -255,6 +270,9 @@ impl GhostexGpuiApp {
         };
         if problem.folder_is_gone() && start.project.machine.is_local() {
             self.gx_store_answer_project_path_unavailable(&start.project.project_id, cx);
+            if start.handed().is_some() {
+                self.gx_store_start_failed(None, start, problem, cx);
+            }
             return;
         }
         let missing = agent_not_installed_name(problem.code.as_deref(), &problem.message)
@@ -262,6 +280,9 @@ impl GhostexGpuiApp {
             .map(str::to_string);
         if let Some(name) = missing {
             self.show_agent_not_installed_notice(&name, &problem.message, None, cx);
+            if start.handed().is_some() {
+                self.gx_store_start_failed(None, start, problem, cx);
+            }
             return;
         }
         self.gx_store_start_failed(None, start, problem, cx);
@@ -274,6 +295,7 @@ impl GhostexGpuiApp {
         project_id: &str,
         agent_id: &str,
         account_id: Option<&str>,
+        first_input_draft: Option<&str>,
     ) -> Start {
         let project = ProjectKey::local(project_id);
         let agent = resolve_sidebar_agent(self.gx_store_launch_hud().as_deref(), agent_id);
@@ -284,7 +306,7 @@ impl GhostexGpuiApp {
                 group_id: Some(project.to_sidebar_group_id()),
                 account_id: account_id.map(str::to_string),
                 run_location: None,
-                first_input_draft: None,
+                first_input_draft: first_input_draft.map(str::to_string),
                 draft_move: None,
             },
             title: agent_session_default_title(name.as_deref()),

@@ -84,31 +84,17 @@ impl FailedStart {
         &self.start.title
     }
 
-    /// The text that the chat was to open with.
-    fn handed(&self) -> Option<&str> {
-        let handed = match &self.start.what {
-            // Its old draft still has it.
-            StartWhat::Agent {
-                first_input_draft,
-                draft_move: None,
-                ..
-            } => first_input_draft.as_deref(),
-            _ => None,
-        };
-        handed.filter(|text| !text.trim().is_empty())
-    }
-
     /// All that the chat was to open with, and what is typed in its message box, which only Classic
     /// shows.
     fn all_text(&self) -> Option<String> {
         let typed = Some(self.typed.trim_end()).filter(|typed| !typed.trim().is_empty());
-        let texts: Vec<&str> = self.handed().into_iter().chain(typed).collect();
+        let texts: Vec<&str> = self.start.handed().into_iter().chain(typed).collect();
         (!texts.is_empty()).then(|| texts.join("\n\n"))
     }
 
     /// Something of the user's that only this holds.
     fn unsent(&self) -> bool {
-        self.attached || !self.typed.trim().is_empty() || self.handed().is_some()
+        self.attached || !self.typed.trim().is_empty() || self.start.handed().is_some()
     }
 }
 
@@ -232,7 +218,7 @@ impl GhostexGpuiApp {
         };
         let waits = match in_flow || !failed.boxed {
             true => failed.all_text(),
-            false => failed.handed().map(str::to_string),
+            false => failed.start.handed().map(str::to_string),
         };
         let card = failed.card().clone();
         card.update(cx, |card, cx| card.show_waiting_text(waits, cx));
