@@ -10299,5 +10299,7 @@
  "a month": "per bulan",
  "Ghostex could not read today's costs: {error}": "Ghostex tidak dapat membaca biaya hari ini: {error}",
  "Ghostex could not read your accounts: {error}": "Ghostex tidak dapat membaca akun Anda: {error}",
- "Set a limit to stop new boxes there.": "Tetapkan batas agar tidak ada box baru yang dimulai setelahnya."
+ "Set a limit to stop new boxes there.": "Tetapkan batas agar tidak ada box baru yang dimulai setelahnya.",
+ "Couldn't connect {service}": "Tidak dapat menghubungkan {service}",
+ "Couldn't disconnect {service}": "Tidak dapat memutuskan {service}"
 }

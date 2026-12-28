@@ -190,6 +190,7 @@ impl CloudBoxesTab {
     ) {
         self.cloud.busy.insert(box_id.clone());
         self.cloud.confirm_delete = None;
+        self.cloud.failed = None;
         cx.notify();
         let params = if action == "delete" {
             json!({ "boxId": box_id, "force": force })
@@ -223,16 +224,14 @@ impl CloudBoxesTab {
                     Err(error) if action == "delete" && !force => {
                         page.cloud.needs_force.insert(box_id.clone(), error);
                     }
-                    Err(error) => page.toast(
-                        "error",
-                        if action == "delete" {
-                            "Couldn't delete the box"
+                    Err(error) => {
+                        let title = if action == "delete" {
+                            ghostex_i18n::tr("Couldn't delete the box")
                         } else {
-                            "Couldn't stop the box"
-                        },
-                        &error,
-                        cx,
-                    ),
+                            ghostex_i18n::tr("Couldn't stop the box")
+                        };
+                        page.fail(&box_id, title, &error, cx);
+                    }
                 }
                 page.load_cloud_boxes(false, cx);
             },
@@ -242,6 +241,7 @@ impl CloudBoxesTab {
 
     /// Reads the boxes and their costs again, from the services themselves.
     fn refresh_boxes(&mut self, cx: &mut Context<Self>) {
+        self.cloud.failed = None;
         self.load_cloud_boxes(true, cx);
         self.load_run_boxes(cx);
         self.load_cloud_spend(true, cx);
@@ -390,6 +390,9 @@ impl CloudBoxesTab {
                 &[("cost", &format!("{about}{}", usd(cost)))],
             )
         });
+        if let Some(failed) = self.failed_line(&row.box_id) {
+            line = failed;
+        }
         let mut controls: Vec<AnyElement> = Vec::new();
         let box_id = row.box_id.clone();
         if let Some(chat) = chat {

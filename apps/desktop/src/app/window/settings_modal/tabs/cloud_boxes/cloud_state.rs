@@ -1,9 +1,10 @@
 //! What the Cloud Boxes part of the page (Instabox, Boat, and the debug-only Local provider)
 //! reads from gxserver's `/api/cloudBoxes`, and the reads themselves. The shapes are
 //! `ghostex_gx_protocol::cloud_box`; a read that fails keeps the last answer and shows the error.
-use super::super::super::fields::OpenMenu;
+use super::super::super::fields::{ListItemStatus, OpenMenu};
 use super::super::super::store::store_gxserver_rpc;
 use super::CloudBoxesTab;
+use super::rows::Line;
 use ghostex_gx_protocol::cloud_box::{
     AgentLoginsResult, CloudAgentLogin, CloudAgentLoginState, CloudBox, CloudBoxSize, CloudPrices,
     CloudProvider, CloudRunBox, CloudSpend, ListResult, ProvidersResult, ServiceAbout, SizesResult,
@@ -76,6 +77,9 @@ pub(super) struct CloudState {
     pub(super) loading: HashSet<&'static str>,
     /// Provider ids, box ids and account ids with an action in flight.
     pub(super) busy: HashSet<String>,
+    /// The last action that failed: the row it was pressed on and what to say there. The app's own
+    /// messages would come up behind Settings in the browser version.
+    pub(super) failed: Option<(String, String)>,
     /// The provider whose Connect form is open, and the form.
     pub(super) connect: Option<(String, ConnectForm)>,
     pub(super) connect_error: Option<String>,
@@ -151,6 +155,29 @@ fn parse<T: DeserializeOwned>(result: Result<Value, String>) -> Result<T, String
 }
 
 impl CloudBoxesTab {
+    /// Says on row `id` that something pressed there failed, until the next thing is pressed. Gx
+    /// Air's page has rows of its own, so there it is one of the app's messages.
+    pub(super) fn fail(&mut self, id: &str, title: &str, error: &str, cx: &mut Context<Self>) {
+        if self.store.read(cx).request().air {
+            self.toast("error", title, error, cx);
+        }
+        let error = ghostex_i18n::tr_sent(error);
+        self.cloud.failed = Some((id.to_string(), format!("{title}: {error}")));
+        cx.notify();
+    }
+
+    /// The words of a failure on row `id`.
+    pub(super) fn failure_of(&self, id: &str) -> Option<&str> {
+        (self.cloud.failed.as_ref())
+            .filter(|(failed, _)| failed == id)
+            .map(|(_, words)| words.as_str())
+    }
+
+    /// What row `id` says instead of its own line after a failure.
+    pub(super) fn failed_line(&self, id: &str) -> Option<Line> {
+        (self.failure_of(id)).map(|words| Line::new(ListItemStatus::Warning, words))
+    }
+
     /// One `/api/cloudBoxes` call; `reply` runs on the page.
     pub(super) fn cloud_rpc(
         &self,

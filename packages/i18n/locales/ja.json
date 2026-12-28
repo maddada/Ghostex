@@ -10304,5 +10304,7 @@
  "a month": "/ 月",
  "Ghostex could not read today's costs: {error}": "Ghostex は今日の費用を読み込めませんでした: {error}",
  "Ghostex could not read your accounts: {error}": "Ghostex はアカウントを読み込めませんでした: {error}",
- "Set a limit to stop new boxes there.": "上限を設定すると、達した時点で新しいボックスは開始しません。"
+ "Set a limit to stop new boxes there.": "上限を設定すると、達した時点で新しいボックスは開始しません。",
+ "Couldn't connect {service}": "{service} に接続できませんでした",
+ "Couldn't disconnect {service}": "{service} の接続を解除できませんでした"
 }

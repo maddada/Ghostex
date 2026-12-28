@@ -68,6 +68,7 @@ impl CloudBoxesTab {
         if !self.cloud.busy.insert(box_id.clone()) {
             return;
         }
+        self.cloud.failed = None;
         cx.notify();
         self.cloud_rpc(
             action,
@@ -76,7 +77,7 @@ impl CloudBoxesTab {
             move |page, result, cx| {
                 page.cloud.busy.remove(&box_id);
                 if let Err(error) = result {
-                    page.toast("error", failed, &error, cx);
+                    page.fail(&box_id, ghostex_i18n::tr(failed), &error, cx);
                 }
                 page.load_run_boxes(cx);
             },
@@ -120,6 +121,9 @@ impl CloudBoxesTab {
                 &[("cost", &format!("≈{}", usd(row.today_usd)))],
             )
         });
+        if let Some(failed) = self.failed_line(&row.id) {
+            line = failed;
+        }
         let mut controls = Vec::new();
         if let Some(run) = &row.run_id {
             let (id, run) = (row.id.clone(), run.clone());

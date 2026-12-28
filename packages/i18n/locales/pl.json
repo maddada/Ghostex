@@ -10301,5 +10301,7 @@
  "a month": "miesięcznie",
  "Ghostex could not read today's costs: {error}": "Ghostex nie mógł odczytać dzisiejszych kosztów: {error}",
  "Ghostex could not read your accounts: {error}": "Ghostex nie mógł odczytać Twoich kont: {error}",
- "Set a limit to stop new boxes there.": "Ustaw limit, aby po jego osiągnięciu nie uruchamiały się nowe boxy."
+ "Set a limit to stop new boxes there.": "Ustaw limit, aby po jego osiągnięciu nie uruchamiały się nowe boxy.",
+ "Couldn't connect {service}": "Nie udało się połączyć {service}",
+ "Couldn't disconnect {service}": "Nie udało się odłączyć {service}"
 }

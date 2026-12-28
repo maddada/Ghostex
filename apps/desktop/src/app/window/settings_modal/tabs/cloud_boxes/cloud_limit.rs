@@ -114,6 +114,7 @@ impl CloudBoxesTab {
         if !self.cloud.busy.insert(BUSY.to_string()) {
             return;
         }
+        self.cloud.failed = None;
         cx.notify();
         // Only a higher one needs to be the owner's own click.
         let raise = (self.cloud.limit.as_ref())
@@ -129,7 +130,12 @@ impl CloudBoxesTab {
                 match result.map(serde_json::from_value::<DailyLimit>) {
                     Ok(Ok(limit)) => page.cloud.limit = Some(limit),
                     Ok(Err(_)) => page.load_cloud_limit(cx),
-                    Err(error) => page.toast("warning", "Daily limit not changed", &error, cx),
+                    Err(error) => page.fail(
+                        BUSY,
+                        ghostex_i18n::tr("Daily limit not changed"),
+                        &error,
+                        cx,
+                    ),
                 }
             },
             cx,
@@ -313,6 +319,9 @@ impl CloudBoxesTab {
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr("Reading…")),
             );
+        }
+        if let Some(failed) = self.failure_of(BUSY) {
+            line = failed.to_string();
         }
         cost_row(
             p,

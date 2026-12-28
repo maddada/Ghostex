@@ -306,7 +306,7 @@ impl CloudBoxesTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let line = self.provider_line(id, cx);
+        let line = (self.failed_line(id)).unwrap_or_else(|| self.provider_line(id, cx));
         let provider = self.cloud.provider(id).cloned();
         let busy = self.cloud.busy.contains(id);
         let form_open = matches!(&self.cloud.connect, Some((open, _)) if open == id);
@@ -506,12 +506,11 @@ impl CloudBoxesTab {
             }
             Err(error) => {
                 if self.cloud.connect.is_none() {
-                    self.toast(
-                        "error",
-                        &format!("Couldn't connect {}", label_of(id)),
-                        &error,
-                        cx,
+                    let title = ghostex_i18n::tr_args(
+                        "Couldn't connect {service}",
+                        &[("service", label_of(id))],
                     );
+                    self.fail(id, &title, &error, cx);
                 } else {
                     self.cloud.connect_error = Some(error);
                 }
@@ -552,6 +551,7 @@ impl CloudBoxesTab {
 
     fn disconnect_provider(&mut self, id: &'static str, cx: &mut Context<Self>) {
         self.cloud.busy.insert(id.to_string());
+        self.cloud.failed = None;
         cx.notify();
         self.cloud_rpc(
             "disconnect",
@@ -564,12 +564,13 @@ impl CloudBoxesTab {
                         .map_err(|error| format!("Unexpected answer: {error}"))
                 }) {
                     Ok(answer) => page.cloud.providers = Some(answer.providers),
-                    Err(error) => page.toast(
-                        "error",
-                        &format!("Couldn't disconnect {}", label_of(id)),
-                        &error,
-                        cx,
-                    ),
+                    Err(error) => {
+                        let title = ghostex_i18n::tr_args(
+                            "Couldn't disconnect {service}",
+                            &[("service", label_of(id))],
+                        );
+                        page.fail(id, &title, &error, cx);
+                    }
                 }
             },
             cx,

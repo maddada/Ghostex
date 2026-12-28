@@ -29,6 +29,7 @@ impl CloudBoxesTab {
     fn set_agent_login(&mut self, account_id: String, allowed: bool, cx: &mut Context<Self>) {
         self.cloud.busy.insert(account_id.clone());
         self.cloud.removing_login = None;
+        self.cloud.failed = None;
         cx.notify();
         self.cloud_rpc(
             "setAgentLogin",
@@ -41,16 +42,14 @@ impl CloudBoxesTab {
                         .map_err(|error| format!("Unexpected answer: {error}"))
                 }) {
                     Ok(answer) => page.cloud.logins = Some(answer.logins),
-                    Err(error) => page.toast(
-                        "error",
-                        if allowed {
-                            "Couldn't allow the account on boxes"
+                    Err(error) => {
+                        let title = if allowed {
+                            ghostex_i18n::tr("Couldn't allow the account on boxes")
                         } else {
-                            "Couldn't remove the account from boxes"
-                        },
-                        &error,
-                        cx,
-                    ),
+                            ghostex_i18n::tr("Couldn't remove the account from boxes")
+                        };
+                        page.fail(&account_id, title, &error, cx);
+                    }
                 }
             },
             cx,
@@ -224,6 +223,10 @@ impl CloudBoxesTab {
                 ListItemStatus::Neutral,
                 ghostex_i18n::tr("Not allowed").to_string(),
             ),
+        };
+        let (dot, state) = match self.failure_of(&login.account_id) {
+            Some(failed) => (ListItemStatus::Warning, failed.to_string()),
+            None => (dot, state),
         };
         let mut controls: Vec<AnyElement> = Vec::new();
         let account_id = login.account_id.clone();
