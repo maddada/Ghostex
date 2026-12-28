@@ -470,6 +470,10 @@ impl GpuiSettingsModalWindow {
             .focus_handle(cx)
             .is_focused(window);
         if keystroke.key == "escape" {
+            if super::fields::close_open_more_menu(cx) {
+                cx.stop_propagation();
+                return;
+            }
             // Escape on a search with text clears it and keeps the field focused.
             if search_focused && !self.search_input.read(cx).value().is_empty() {
                 cx.stop_propagation();

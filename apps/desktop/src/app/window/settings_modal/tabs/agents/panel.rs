@@ -442,7 +442,19 @@ impl AgentsTab {
             }
             // An ACP agent runs only in Chat View, so it has no choice to make here.
             // Nor while agents in the terminal are hidden (Settings > General).
+            let family = non_cli_mode_family(&agent.agent_id, agent.icon.as_deref());
+            let native = family.is_some_and(|family| {
+                let store = self.store.read(cx);
+                session_mode_native(
+                    &store.value("agentSessionMode"),
+                    &store.value("agentAcpMode"),
+                    family,
+                )
+            });
+            // Nor for one that runs as a normal chat, which has no terminal view (CDXC:Settings
+            // 2026-11-14 on `off_note`).
             if !acp_agent
+                && !native
                 && supports_chat_view(&agent.agent_id, agent.icon.as_deref())
                 && !self.panel_flag_hidden("preferredAgentInterfaceOverrides", cx)
             {
@@ -502,19 +514,8 @@ impl AgentsTab {
                     ),
                 );
             }
-            if let Some(family) = non_cli_mode_family(&agent.agent_id, agent.icon.as_deref()) {
-                let current_mode = {
-                    let store = self.store.read(cx);
-                    if session_mode_native(
-                        &store.value("agentSessionMode"),
-                        &store.value("agentAcpMode"),
-                        family,
-                    ) {
-                        "non-cli"
-                    } else {
-                        "agent-cli"
-                    }
-                };
+            if let Some(family) = family {
+                let current_mode = if native { "non-cli" } else { "agent-cli" };
                 let control = settings_select_described(
                     self,
                     p,

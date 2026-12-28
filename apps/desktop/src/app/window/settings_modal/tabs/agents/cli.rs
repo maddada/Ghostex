@@ -329,12 +329,12 @@ impl CliState {
     }
 
     /// The number in what the CLI says about its version ("Claude Code 2.1.267", "2.1.345 (Claude
-    /// Code)").
+    /// Code)", "1.0.129.").
     pub(super) fn version_number(&self) -> Option<String> {
         self.version
             .as_deref()?
             .split_whitespace()
-            .map(|word| word.trim_start_matches('v'))
+            .map(|word| word.trim_start_matches('v').trim_end_matches(['.', ',']))
             .find(|word| word.contains('.') && word.starts_with(|c: char| c.is_ascii_digit()))
             .map(str::to_string)
     }

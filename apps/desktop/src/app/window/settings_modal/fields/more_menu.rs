@@ -5,13 +5,26 @@ use super::super::palette::SettingsPalette;
 use super::{SizedButtonVariant, settings_menu_panel, settings_square_button};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, px,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
+    px,
 };
 use gpui_component::v_flex;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 type Action<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
+
+thread_local! {
+    /// Closes the menu drawn open last; it answers whether that one still was.
+    static CLOSE_OPEN: RefCell<Option<Rc<dyn Fn(&mut App) -> bool>>> = const { RefCell::new(None) };
+}
+
+/// Closes an open ⋯ menu, so Escape closes the menu and not the Settings window (the menu holds no
+/// focus of its own).
+pub(crate) fn close_open_more_menu(cx: &mut App) -> bool {
+    CLOSE_OPEN.take().is_some_and(|close| close(cx))
+}
 
 /// A page with ⋯ menus: it remembers which one is open, by its key.
 pub(crate) trait OwnsMoreMenus: Sized + 'static {
@@ -90,6 +103,16 @@ pub(crate) fn render_more_menu<V: OwnsMoreMenus>(
     cx: &mut Context<V>,
 ) -> AnyElement {
     let open = page.open_more_menu().as_deref() == Some(key);
+    if open {
+        let page = cx.weak_entity();
+        CLOSE_OPEN.set(Some(Rc::new(move |cx| {
+            page.update(cx, |page, cx| {
+                cx.notify();
+                page.open_more_menu().take().is_some()
+            })
+            .unwrap_or(false)
+        })));
+    }
     let toggle_key = key.to_string();
     let button = settings_square_button(
         p,
