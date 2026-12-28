@@ -7,10 +7,14 @@ use crate::app::core::*;
 use crate::app::helpers::agents_hub::sync::*;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::remote::attach::gpui_remote_project_reference_from_project_id;
+use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::helpers::settings_backdrop::*;
 use crate::app::model::app_modal_kind::*;
+use crate::app::remote_conn::settings_rpc::machine_name;
 use crate::app::window::agents_hub::*;
 use crate::prelude::*;
+use ghostex_gx_core::MachineId;
 
 /// Which Hub a command came from and its answers go to: its own window, or the rail's takeover
 /// drawn in the main window's sessions column (claude_web/place.rs `TakeoverPage::AgentsHub`).
@@ -139,9 +143,21 @@ impl GhostexGpuiApp {
                 path,
                 params,
                 request_id,
-            } => {
-                self.run_gpui_agents_hub_rpc(path, params, request_id, target, cx);
+                machine_id,
+            } => match machine_id {
+                Some(machine_id) => self.run_gpui_agents_hub_remote_rpc(
+                    machine_id, path, params, request_id, target, cx,
+                ),
+                None => self.run_gpui_agents_hub_rpc(path, params, request_id, target, cx),
+            },
+            AgentsHubModalCommand::ReadOtherComputer { request_id } => {
+                self.read_other_computers_agents_hub(request_id, target, cx);
             }
+            AgentsHubModalCommand::NewChat {
+                machine_id,
+                project_path,
+                draft,
+            } => self.start_agents_hub_chat(machine_id, &project_path, &draft, cx),
             AgentsHubModalCommand::OpenConnectors => {
                 self.open_gpui_settings_tab("connectors", None, cx);
             }
@@ -328,8 +344,150 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// The active project's folder on this computer, when there is one.
+    /// One of the Hub's gxserver calls on another computer.
+    fn run_gpui_agents_hub_remote_rpc(
+        &mut self,
+        machine_id: String,
+        path: String,
+        params: serde_json::Value,
+        request_id: String,
+        target: AgentsHubTarget,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let connection = self.gpui_remote_gxserver_request_target(&machine_id);
+        self.run_gpui_agents_hub_task(
+            target,
+            move || {
+                let name = machine_name(&machine_id);
+                let Some(connection) = connection else {
+                    return Err(format!("{name} is not connected. Connect to it first."));
+                };
+                gpui_remote_gxserver_rpc_result(
+                    &connection,
+                    &path,
+                    &params,
+                    std::time::Duration::from_secs(20),
+                )
+            },
+            move |modal, result, window, cx| modal.receive_rpc(&request_id, result, window, cx),
+            cx,
+        );
+    }
+
+    /// What needs attention in the open project when it is on another computer (`HubElsewhere`).
+    fn read_other_computers_agents_hub(
+        &mut self,
+        request_id: String,
+        target: AgentsHubTarget,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let asked = self
+            .view_project_id()
+            .and_then(gpui_remote_project_reference_from_project_id)
+            .and_then(|project| {
+                let connection =
+                    self.gpui_remote_gxserver_request_target(&project.remote_machine_id)?;
+                let machine = MachineId::Remote(project.remote_machine_id.clone());
+                let path = self
+                    .gx_store
+                    .core
+                    .presentation()
+                    .loaded(&machine)?
+                    .projects()
+                    .iter()
+                    .find(|row| row.project_id == project.project_id)?
+                    .path
+                    .clone()?;
+                Some((project.remote_machine_id, connection, path))
+            });
+        self.run_gpui_agents_hub_task(
+            target,
+            move || {
+                let Some((machine_id, connection, path)) = asked else {
+                    return Ok(serde_json::Value::Null);
+                };
+                let answer = gpui_remote_gxserver_rpc_result(
+                    &connection,
+                    "/api/readAgentsHub",
+                    &serde_json::json!({ "projectPath": path }),
+                    std::time::Duration::from_secs(20),
+                )?;
+                Ok(serde_json::json!({
+                    "place": {
+                        "machineName": machine_name(&machine_id),
+                        "machineId": machine_id,
+                        "projectPath": path,
+                    },
+                    "attention": answer["attention"],
+                }))
+            },
+            move |modal, result, window, cx| modal.receive_rpc(&request_id, result, window, cx),
+            cx,
+        );
+    }
+
+    /// A new chat with the default prompt agent in the project at `project_path`, with `draft` in
+    /// its chat box; only the person's Enter sends it. The Hub steps aside for it.
+    fn start_agents_hub_chat(
+        &mut self,
+        machine_id: Option<String>,
+        project_path: &str,
+        draft: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let machine = machine_id
+            .clone()
+            .map_or(MachineId::Local, MachineId::Remote);
+        let project_id = self
+            .gx_store
+            .core
+            .presentation()
+            .loaded(&machine)
+            .and_then(|loaded| {
+                loaded.projects().iter().find(|project| {
+                    project
+                        .path
+                        .as_deref()
+                        .is_some_and(|path| Path::new(path) == Path::new(project_path))
+                })
+            })
+            .map(|project| project.project_id.clone());
+        let Some(project_id) = project_id else {
+            self.dispatch_gpui_app_modal_toast(
+                "warning",
+                "Couldn't start a chat",
+                "This project isn't in the sidebar any more. Add it again, then try once more.",
+                cx,
+            );
+            return;
+        };
+        let agent_id = self.default_prompt_agent_id();
+        let group_id = crate::app::gx_store::unified_new_session::group_id_of(
+            machine_id
+                .as_deref()
+                .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID),
+            &project_id,
+        );
+        self.close_gpui_agents_hub_for_navigation(cx);
+        self.gx_store_request_agent_launch_with_draft(
+            &agent_id,
+            Some(&group_id),
+            None,
+            Some(draft),
+            cx,
+        );
+    }
+
+    /// The active project's folder on this computer, when there is one. A project of another
+    /// computer has none, also when a folder of the same path exists here.
     fn agents_hub_project_path(&self) -> Option<String> {
+        if self
+            .view_project_id()
+            .and_then(gpui_remote_project_reference_from_project_id)
+            .is_some()
+        {
+            return None;
+        }
         self.view_project_snapshot()
             .filter(|snapshot| !snapshot.is_quick_projectless)
             .and_then(|snapshot| snapshot.in_memory_project_path.clone())

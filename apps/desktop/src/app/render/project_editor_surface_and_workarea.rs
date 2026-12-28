@@ -27,6 +27,7 @@ use crate::app::helpers::project::colors::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_art::art_reading_wash;
 use crate::app::helpers::window_glass::*;
 use crate::app::model::project_editor_placeholders::*;
 use crate::app::model::runtime_state::*;
@@ -37,7 +38,30 @@ use crate::component_store;
 use crate::prelude::*;
 
 impl GhostexGpuiApp {
+    /// A view with the ground it lies on (`pane_ground`), so no view paints one of its own.
     pub(crate) fn render_project_editor_surface(
+        &mut self,
+        mode: TitlebarMode,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let view = self.render_project_editor_view(mode, window, cx);
+        // A side chat brings the chat's own panel, terminals `terminal_pane_ground`.
+        let own_ground = matches!(mode, TitlebarMode::SideChat | TitlebarMode::Terminal);
+        match art_reading_wash().filter(|_| !own_ground) {
+            Some(wash) => v_flex()
+                .flex_1()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .bg(wash)
+                .child(view)
+                .into_any_element(),
+            None => view,
+        }
+    }
+
+    fn render_project_editor_view(
         &mut self,
         mode: TitlebarMode,
         window: &mut Window,

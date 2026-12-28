@@ -10059,5 +10059,19 @@
  "Ask for a Live page": "Peça uma página Live",
  "It shows you a plan, a design or a result.": "Ela mostra um plano, um design ou um resultado.",
  "Use a strong model for coordinators": "Use um modelo forte nos coordenadores",
- "Sol, Opus, or Neon, for example.": "Sol, Opus ou Neon, por exemplo."
+ "Sol, Opus, or Neon, for example.": "Sol, Opus ou Neon, por exemplo.",
+ "Ask an agent to shorten it": "Pedir a um agente para encurtar",
+ "Open it there": "Abrir nesse ponto",
+ "Hide for this project": "Ocultar neste projeto",
+ "{agent} misses part of {file}": "{agent} não lê {file} inteiro",
+ "{first} and {second} miss part of {file}": "{first} e {second} não leem {file} inteiro",
+ "{agent} reads the first {limit} KB, {percent}% of this file.": "{agent} lê os primeiros {limit} KB, {percent}% deste arquivo.",
+ "{agent} reads {limit} KB of rules in all, so only the first {percent}% of this file.": "{agent} lê {limit} KB de regras no total, então só os primeiros {percent}% deste arquivo.",
+ "{agent} reads {limit} KB of rules in all, and other files fill that. It never sees this one.": "{agent} lê {limit} KB de regras no total, e outros arquivos já ocupam isso. Ele nunca vê este.",
+ "It never sees “{heading}” and what comes after.": "Ele nunca vê “{heading}” nem o que vem depois.",
+ "It never sees the end.": "Ele nunca vê o final.",
+ "Please shorten {file}. {agent} reads only the first {limit} of its {size} bytes, so the rules from “{heading}” on never reach it. Bring it under {limit} bytes.": "Encurte {file}, por favor. {agent} lê só os primeiros {limit} dos {size} bytes, então as regras a partir de “{heading}” nunca chegam a ele. Deixe o arquivo abaixo de {limit} bytes.",
+ "Please shorten {file}. {agent} reads only the first {limit} of its {size} bytes, so the end never reaches it. Bring it under {limit} bytes.": "Encurte {file}, por favor. {agent} lê só os primeiros {limit} dos {size} bytes, então o final nunca chega a ele. Deixe o arquivo abaixo de {limit} bytes.",
+ "Please shorten {file}. {agent} reads only {limit} bytes of rules files in all, and {others} count too, so part of {file} never reaches it. Bring them under {limit} bytes together.": "Encurte {file}, por favor. {agent} lê só {limit} bytes de arquivos de regras no total, e {others} também contam, então parte de {file} nunca chega a ele. Deixe todos juntos abaixo de {limit} bytes.",
+ "Keep what every task needs, with the most important rules first. Move rules for one area into files of their own, and say in {file} when to read each one. Don't drop a rule or change what it means without asking me: show me first what you want to cut.": "Mantenha o que toda tarefa precisa, com as regras mais importantes primeiro. Passe as regras de uma área específica para arquivos próprios e diga em {file} quando ler cada um. Não remova nenhuma regra nem mude o sentido dela sem me perguntar: mostre primeiro o que você quer cortar."
 }
