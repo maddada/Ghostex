@@ -15,7 +15,7 @@
 //! The user picked on the coordinator quiet page: option B, "one line between two replies": everything that happens between two things the user reads becomes one quiet line, however many turns it took, saying what it holds in counts, and opening on a click to show all of it in order as the full view would. A running turn (option A) is one line that counts up while the agent works ("Working · 3 reports · 1 message sent · 3 tool calls so far"); its cards do not pile up live, and when the turn ends it becomes part of the quiet line. Never hidden (option A, exactly this list): the user's own messages, the agent's replies, Ghostex pages and forms, questions and asks, the user's answers, approval cards waiting on him, errors, "Not sent" cards and the Plan card. Later the same night the user changed that for his answers: an answers card (to a page, a form, or a question or ask) is drawn shut as one small line of its own and opens on a click (`QuietAnswers`, where his words are); his typed messages stay fully shown. The line that says which work items a turn changed folds into the quiet line. Where it applies, his words: "can be applied on all chats from the view menu but it's applied for coordinators by default unless user toggles this off. for other threads they can apply this as Quiet View. Also let's add a toggle in settings to expand the last turn in quiet view. also we need a toggle to let people apply this view by default for regular threads if they want." So a chat's View menu has Quiet View for any chat, and the chat remembers its own choice over the defaults; coordinator chats start in it (`chatQuietViewCoordinators`, on), other chats when `chatQuietViewChats` is on (off), and `chatQuietViewExpandLast` (off) shows the newest stretch (after the last reply, or the running turn) open until a newer reply folds it. Of the pill: "no need for this pill except when the default is something different", so the chat box's row shows a "Quiet view" or "Full view" chip only while the chat's view differs from its default, and a click on it goes back to the default. On 2026-11-29 the user added the Plan card to that list (Q141, "Yes, the Plan card never folds"): a plan Claude proposed stays in view, and a finished turn keeps its Plan card after its line (`reads`, `QuietTurnTail::plans`, `plan_card.rs`).
 //!
 //! CDXC:SessionChat 2026-11-11 WHY:
-//! How it sits with the other looks. Summary view folds more than Quiet View does (earlier replies too), so a chat in Summary draws no quiet lines; its View menu still keeps the chat's Quiet View choice. Agent work Default and Reduced draw inside an opened line exactly as they draw without it. Agent work Quiet draws as Reduced while Quiet View is on (`TranscriptViewState::effective_chat_look`): its reply button and its hidden running work would hold the same work a second time, and hiding the running rows would leave the counting line nothing to count. Nothing on the never-hidden list is decided by those looks here: a row is judged on what it holds, so two looks at once never fold one of them away.
+//! How it sits with the other looks. Summary view draws the same lines (2026-12-28, `reply_folds.rs`): it is this list with the older replies shut as well. Agent work Default and Reduced draw inside an opened line exactly as they draw without it. Agent work Quiet draws as Reduced while Quiet View is on (`TranscriptViewState::effective_chat_look`): its reply button and its hidden running work would hold the same work a second time, and hiding the running rows would leave the counting line nothing to count. Nothing on the never-hidden list is decided by those looks here: a row is judged on what it holds, so two looks at once never fold one of them away.
 //!
 //! CDXC:SessionChat 2026-11-11 WHY:
 //! Only a chat with Quiet View settings gets the new shape: the desktop and the web build send their own, and the phone takes the computer's from each chat read (`apply_from_read`; gxserver's `quietView`). A computer that sends none (older than this) leaves the settings unset, so the core keeps Quiet View off and publishes no `quietView`, and the phone keeps its full view there.
@@ -46,8 +46,9 @@ pub struct QuietViewSettings {
     /// Every other chat starts in it too (`chatQuietViewChats`, on since 2026-11-13).
     #[serde(default = "on")]
     pub chats: bool,
-    /// The newest stretch shows open (`chatQuietViewExpandLast`, on since 2026-11-13).
-    #[serde(default = "on")]
+    /// The running turn's newest stretch shows open (`chatQuietViewExpandLast`, off since
+    /// 2026-12-28, [`running_words`]), until the agent stops ([`last_stays_open`]).
+    #[serde(default)]
     pub expand_last: bool,
     /// Calm Quiet View (`chatQuietViewCalm`): the running turn stays one shut
     /// line that counts its time, and every line names only its reports.
@@ -67,7 +68,7 @@ impl Default for QuietViewSettings {
         Self {
             coordinators: true,
             chats: true,
-            expand_last: true,
+            expand_last: false,
             calm: false,
         }
     }
@@ -81,7 +82,7 @@ pub struct QuietViewDocument {
     pub on: bool,
     /// What the chat would be in without a choice of its own.
     pub default_on: bool,
-    /// The lines, oldest first; empty while Quiet View is off or the chat is in Summary view.
+    /// The lines, oldest first; empty while Quiet View is off.
     /// Shared with the lines a core keeps between documents (`document_kept`), so a document that
     /// changed no line copies none.
     #[serde(default, skip_serializing_if = "shared_is_empty")]
@@ -327,6 +328,10 @@ pub struct QuietStretch {
     /// The turn still runs: the line counts up.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub running: bool,
+    /// How many tool calls the running line holds so far, "8 calls": drawn small and muted at the
+    /// right end of the shut line, where its words never push it out ([`running_words`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub calls: String,
     /// Calm Quiet View's running line: when the turn began (ms since the epoch); the renderers
     /// draw "Working · 1m 12s" from it, counting up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -701,12 +706,7 @@ pub fn apply_from_read(
 
 /// Adopts the settings.
 pub fn apply_settings(state: &mut ChatState, settings: QuietViewSettings) {
-    let expand_moved = expand_last(state) != settings.expand_last;
     state.transcript_view.quiet_view_settings = Some(settings);
-    // The Summary view's open "Active work" follows Expand the last turn (`summary_work_lines`).
-    if expand_moved && state.transcript_view.summary_mode {
-        state.transcript_view.invalidate();
-    }
     sync(state);
 }
 
@@ -736,19 +736,6 @@ fn working_since(state: &ChatState) -> Option<i64> {
             .map(|at| at.round() as i64))
 }
 
-/// Settings > Chat > Expand the last turn in Quiet View.
-pub(crate) fn expand_last(state: &ChatState) -> bool {
-    state
-        .transcript_view
-        .quiet_view_settings
-        .is_some_and(|settings| settings.expand_last)
-}
-
-/// [`coordinator`], for the Summary view's quiet lines.
-pub(crate) fn is_coordinator_chat(state: &ChatState) -> bool {
-    coordinator(state)
-}
-
 /// Whether this chat is a coordinator's.
 fn coordinator(state: &ChatState) -> bool {
     crate::extras::coordinator_threads::is_coordinator(state.session.coordinator_threads.as_deref())
@@ -773,7 +760,7 @@ fn default_on(state: &ChatState) -> Option<bool> {
     })
 }
 
-/// The chat's choice, before the Summary view is taken into account.
+/// The chat's choice.
 fn chosen(state: &ChatState) -> Option<bool> {
     let default = default_on(state)?;
     Some(state.transcript_view.quiet_view_override.unwrap_or(default))
@@ -782,18 +769,17 @@ fn chosen(state: &ChatState) -> Option<bool> {
 /// Whether the chat is in Detailed view, which is Quiet View with every line open.
 ///
 /// CDXC:SessionChat 2026-11-13 DECISION:
-/// The user answered the chat view modes page, Q2772 "rebuild": Detailed becomes Quiet View with every line open, so switching views only opens or shuts lines. Wherever Quiet View is available (the host sent its settings), a chat in Detailed draws the quiet lines whatever its own Quiet View choice, each starting open (`Inputs::all_open`), over the rows Detailed already projects; a line the reader shuts stays shut. Normal is the chat's Quiet View choice (on by default since Q2771), Summary is unchanged.
+/// The user answered the chat view modes page, Q2772 "rebuild": Detailed becomes Quiet View with every line open, so switching views only opens or shuts lines. Wherever Quiet View is available (the host sent its settings), a chat in Detailed draws the quiet lines whatever its own Quiet View choice, each starting open (`Inputs::all_open`), over the rows Detailed already projects; a line the reader shuts stays shut. Normal is the chat's Quiet View choice (on by default since Q2771), and Summary is Normal with the older replies shut (2026-12-28, `reply_folds.rs`).
 fn detailed(state: &ChatState) -> bool {
     crate::transcript::view_level::view_level(&state.transcript_view)
         == crate::transcript::view_level::DETAILED
 }
 
-/// Sets `quiet_view_on` from the settings, the chat's choice and its view, throwing the cached
+/// Sets `quiet_view_on` from the settings, the chat's choice and Detailed view, throwing the cached
 /// rows away when that changes how Agent work Quiet projects.
 pub fn sync(state: &mut ChatState) {
     let chosen = chosen(state);
-    let on = !state.transcript_view.summary_mode
-        && (chosen == Some(true) || (chosen.is_some() && detailed(state)));
+    let on = chosen == Some(true) || (chosen.is_some() && detailed(state));
     let view = &mut state.transcript_view;
     if on != view.quiet_view_on {
         view.quiet_view_on = on;
@@ -843,7 +829,9 @@ pub fn document(
     work_cards: &Value,
     approvals: &Value,
 ) -> Option<QuietViewDocument> {
-    document_kept(state, context, work_cards, approvals, &mut None)
+    let until = crate::transcript::reply_folds::document(state, context, approvals, &mut None)
+        .map(|folds| folds.until);
+    document_kept(state, context, work_cards, approvals, until, &mut None)
 }
 
 /// The lines as last built, with everything they were built from: the rows (the projection's own
@@ -870,33 +858,22 @@ pub struct KeptQuiet {
 /// his app showed a fifth of the chat engine's thread here on a long coordinator chat, for events
 /// that changed no row (a keystroke, a session's activity). The lines read the rows, a few flags
 /// and the day, so they are built again only when one of those moved.
+///
+/// `summary_until` is `replyFolds.until`, the row the newest reply is in, in the Summary view.
 pub fn document_kept(
     state: &ChatState,
     context: &ChatContext,
     work_cards: &Value,
     approvals: &Value,
+    summary_until: Option<usize>,
     kept: &mut Option<KeptQuiet>,
 ) -> Option<QuietViewDocument> {
     let default_on = default_on(state)?;
     let on = chosen(state)?;
-    let (stretches, answers) = if state.transcript_view.quiet_view_on {
+    let agents_until = agents_until(state, summary_until);
+    let (stretches, answers) = if state.transcript_view.quiet_view_on || agents_until.is_some() {
         let items = crate::transcript::rows::rows_shared(state, context);
-        let inputs = Inputs {
-            coordinator: coordinator(state),
-            worker: worker(state),
-            working: crate::transcript::foreign::is_working(state),
-            expand_last: state
-                .transcript_view
-                .quiet_view_settings
-                .is_some_and(|settings| settings.expand_last),
-            calm: calm(state),
-            working_since: working_since(state),
-            all_open: detailed(state),
-            quiet_style: state.transcript_view.effective_chat_look().agent_work
-                != crate::transcript::chat_look::AgentWork::Default,
-            approvals: open_approval_anchors(approvals),
-            cards: turn_lines(work_cards),
-        };
+        let inputs = Inputs::of(state, approvals, turn_lines(work_cards), agents_until);
         let local_day = crate::transcript::message_time::civil(
             context.now_millis(),
             context.utc_offset_minutes,
@@ -942,6 +919,8 @@ struct Inputs {
     /// agents and its own sends are the conversation, so they stay in view.
     worker: bool,
     working: bool,
+    /// The newest turn stands still for the user ([`crate::session::working::turn_waits_on_user`]).
+    waits: bool,
     expand_last: bool,
     /// Calm Quiet View ([`QuietViewSettings::calm`]).
     calm: bool,
@@ -955,9 +934,49 @@ struct Inputs {
     approvals: BTreeSet<String>,
     /// The work item lines under replies: (reply id, card key).
     cards: Vec<(String, String)>,
+    /// The Summary view of a chat with Quiet View off ([`agents_until`]): only the lines before
+    /// this row that hold messages to or from other agents are drawn, and no answers line.
+    agents_until: Option<usize>,
 }
 
-fn open_approval_anchors(approvals: &Value) -> BTreeSet<String> {
+impl Inputs {
+    fn of(
+        state: &ChatState,
+        approvals: &Value,
+        cards: Vec<(String, String)>,
+        agents_until: Option<usize>,
+    ) -> Self {
+        Self {
+            coordinator: coordinator(state),
+            worker: worker(state),
+            working: crate::transcript::foreign::is_working(state),
+            waits: crate::session::working::turn_waits_on_user(state),
+            expand_last: state
+                .transcript_view
+                .quiet_view_settings
+                .is_some_and(|settings| settings.expand_last),
+            calm: calm(state),
+            working_since: working_since(state),
+            all_open: detailed(state),
+            quiet_style: state.transcript_view.effective_chat_look().agent_work
+                != crate::transcript::chat_look::AgentWork::Default,
+            approvals: open_approval_anchors(approvals),
+            cards,
+            agents_until,
+        }
+    }
+}
+
+/// Where the lines of the Summary view end in a chat whose Quiet View is off: the row of the
+/// newest reply, so the older messages between agents still fold (the 2026-10-27 decision in
+/// `reply_folds.rs`) and nothing from there on differs from Normal. `None` in every other view,
+/// and under Agent work Quiet, which draws no turn rows a line could stand for.
+fn agents_until(state: &ChatState, summary_until: Option<usize>) -> Option<usize> {
+    let view = &state.transcript_view;
+    summary_until.filter(|_| view.summary_mode && !view.quiet_view_on && !view.hidden_work())
+}
+
+pub(crate) fn open_approval_anchors(approvals: &Value) -> BTreeSet<String> {
     approvals
         .as_array()
         .into_iter()
@@ -1380,7 +1399,7 @@ fn place(
                 Place::Ends(tails)
             }
         }
-        TranscriptItem::Summary { .. } | TranscriptItem::Unknown(_) => Place::Reads,
+        TranscriptItem::Unknown(_) => Place::Reads,
     }
 }
 
@@ -1476,6 +1495,11 @@ fn stretches<'a>(
         built.push((line, counts));
         trailing = Some(built.len() - 1);
     }
+    if let Some(until) = inputs.agents_until {
+        built.retain(|(line, counts)| line.end <= until && counts.reports + counts.sent > 0);
+        answers.clear();
+        trailing = None;
+    }
     // The work item lines under a reply join the line right after it, or make one of their own.
     for (anchor, card) in &inputs.cards {
         let Some((_, row)) = replies.iter().rev().find(|(id, _)| id == anchor) else {
@@ -1499,16 +1523,12 @@ fn stretches<'a>(
         }
     }
     built.sort_by_key(|(line, _)| (line.start, line.after.is_none()));
-    // The newest stretch, which Expand the last turn shows open: the running or trailing one, or
-    // the work item lines under the newest reply.
-    let newest = match trailing {
-        Some(_) => built
+    // The stretch of the running turn, which Expand the last turn shows open.
+    let newest = trailing.filter(|_| last_stays_open(inputs)).and_then(|_| {
+        built
             .iter()
-            .rposition(|(line, _)| line.end == length && line.tail.is_none()),
-        None => built
-            .iter()
-            .rposition(|(line, _)| line.after.is_some_and(|row| row + 1 == length)),
-    };
+            .rposition(|(line, _)| line.end == length && line.tail.is_none())
+    });
     let turn_loads: Vec<(usize, Vec<QuietLoad>)> = turn_rows
         .iter()
         .filter(|turn| !turn.loads.is_empty())
@@ -1527,9 +1547,7 @@ fn stretches<'a>(
                 words(&mut line, counts, inputs, context);
                 return line;
             }
-            // Calm Quiet View keeps the running turn shut, whatever Expand the last turn says.
-            line.open = inputs.all_open
-                || (inputs.expand_last && Some(at) == newest && !(inputs.calm && line.running));
+            line.open = inputs.all_open || Some(at) == newest;
             let names_time = !line.running && counts.reports == 0 && counts.worked.is_some();
             turn_looks(&mut line, &turn_rows, &all_items, names_time);
             // Rows are read back only on the click that opens a line, so one that opened by itself
@@ -1544,6 +1562,9 @@ fn stretches<'a>(
                 inner_ctx,
             );
             words(&mut line, counts, inputs, context);
+            if line.running && !inputs.calm {
+                running_words(&mut line, &all_items);
+            }
             line
         })
         .collect();
@@ -1559,67 +1580,14 @@ fn stretches<'a>(
     (lines, answers)
 }
 
-/// The quiet lines over a Summary view turn's open "Active work" (`TranscriptItem::Summary`
-/// `workLines`), by row index into its `work`: what Quiet View draws for the same rows.
+/// Whether the newest stretch, the running turn, shows open.
 ///
-/// CDXC:SessionChat 2026-11-12 DECISION: User, on the Summary view page (Q2767), of what shows while the agent works: Active work open, and "show what we show in quiet mode in active work". So the open "Active work" draws the running rows as Quiet View does: what the user reads (the agent's words with their calls folded behind them, pages, forms, questions, pictures, approvals, errors) stays in view, and each run of the rest (tool calls, thinking, reports from threads, messages sent) is one counted line, the newest one "Working · 3 tool calls so far" while the agent works. Expand the last turn in Quiet View opens the newest line, as it does there. Under Agent work Reduced and Quiet the running work keeps its own look (`presentation::turn_items`).
-pub(crate) fn summary_work_lines(
-    work: &[crate::document::ProjectedMessage],
-    working: bool,
-    expand_last: bool,
-    coordinator: bool,
-) -> Vec<QuietStretch> {
-    let inputs = Inputs {
-        coordinator,
-        worker: false,
-        working,
-        expand_last,
-        calm: false,
-        working_since: None,
-        all_open: false,
-        quiet_style: false,
-        approvals: BTreeSet::new(),
-        cards: Vec::new(),
-    };
-    let mut built: Vec<(QuietStretch, Counts)> = Vec::new();
-    let mut open: Option<Open> = None;
-    for (at, row) in work.iter().enumerate() {
-        if reads(row, &inputs) {
-            if let Some(Open { start, key, counts }) = open.take() {
-                built.push((stretch(key, start, at, None), counts));
-            }
-            continue;
-        }
-        let line = open.get_or_insert_with(|| Open {
-            start: at,
-            key: format!("quiet:{}", row["id"].as_str().unwrap_or_default()),
-            counts: Counts::default(),
-        });
-        line.counts.row(row);
-    }
-    let trailing = open.take().map(|Open { start, key, counts }| {
-        let mut line = stretch(key, start, work.len(), None);
-        line.running = working;
-        line.open = expand_last;
-        (line, counts)
-    });
-    built.extend(trailing);
-    let inner_ctx = crate::transcript::quiet_inner::InnerContext {
-        simple: true,
-        quiet_style: false,
-    };
-    built
-        .into_iter()
-        .map(|(mut line, counts)| {
-            line.empty = !work[line.start..line.end]
-                .iter()
-                .any(|row| crate::transcript::quiet_contents::row_draws(row));
-            line.open &= !line.empty;
-            crate::transcript::quiet_inner::fill_summary_stretch(&mut line, work, inner_ctx);
-            count_words(&mut line, counts, &inputs);
-            line
-        })
-        .collect()
+/// CDXC:SessionChat 2026-12-28 DECISION:
+/// User, of a "Working" section still open in a chat whose agent was idle: "when it finishes, even if there's no reply, like a text from the agent after it, we should still close it if the agent stops ... right now it's filling the screen and then it's staying open even though the agent is idle. If the agent is idle, we should just close this working section here, like we do for the other places in the chat transcript." So Expand the last turn opens the newest line only while the agent works; once it stops (done, stopped by the user, an error, a usage limit) the line is one shut line like every other, in a chat opened later too. It stays open while the turn waits on an approval or a question, and a line the user opened by hand stays as they left it. The work item line under the newest reply starts shut for the same reason. Supersedes, for a turn that stopped, the 2026-11-29 rule that the newest stretch stays open "until a newer reply folds it" and Q2776's (2026-11-13) "on" for it.
+/// SEE-ALSO: apps/desktop/src/app/native_chat/quiet_view_hold.rs, which keeps a line open under a reader who scrolled up into it until they are back at the end.
+fn last_stays_open(inputs: &Inputs) -> bool {
+    // Calm Quiet View keeps the running turn shut, whatever Expand the last turn says.
+    inputs.expand_last && !inputs.calm && (inputs.working || inputs.waits)
 }
 
 /// The answers cards a row draws (`QuietAnswers`).
@@ -1650,6 +1618,48 @@ fn answers_in(item: &TranscriptItem) -> Vec<QuietAnswers> {
     }
 }
 
+/// Cuts a document's lines for a renderer that keeps only the chat's newest rows, from about
+/// `first` on (the desktop's `native_chat/last_picture.rs`), and returns the row to cut the rows
+/// at. That is the start of the line `first` is in: a shut line is drawn by its first row, and
+/// without it all the line holds would be blank. What is left counts its rows from there.
+pub fn keep_rows_from(document: &mut Value, first: usize) -> usize {
+    let Some(lines) = document
+        .get_mut("quietView")
+        .and_then(|quiet| quiet.get_mut("stretches"))
+        .and_then(Value::as_array_mut)
+    else {
+        return first;
+    };
+    let number = |line: &Value, field: &str| line[field].as_u64().map(|row| row as usize);
+    let from = lines
+        .iter()
+        .filter(|line| number(line, "end") > Some(first))
+        .filter_map(|line| number(line, "start"))
+        .fold(first, usize::min);
+    lines.retain(|line| match number(line, "after") {
+        Some(row) => row >= from,
+        None => number(line, "end") > Some(from),
+    });
+    let shift = |holder: &mut Value, field: &str| {
+        if let Some(row) = number(holder, field) {
+            holder[field] = row.saturating_sub(from).into();
+        }
+    };
+    for line in lines {
+        for field in ["start", "end", "after"] {
+            shift(line, field);
+        }
+        if let Some(tail) = line.get_mut("tail") {
+            shift(tail, "row");
+        }
+        let turns = line.get_mut("turns").and_then(Value::as_array_mut);
+        for turn in turns.into_iter().flatten() {
+            shift(turn, "row");
+        }
+    }
+    from
+}
+
 fn stretch(key: String, start: usize, end: usize, tail: Option<QuietTail>) -> QuietStretch {
     QuietStretch {
         key,
@@ -1667,6 +1677,13 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 /// The line's words and time.
 fn words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs, context: &ChatContext) {
     let (first_at, last_at, reports) = (counts.first_at, counts.last_at, counts.reports);
+    if line.running && !inputs.calm {
+        // At the line's right end, so its words leave them out.
+        let calls = counts.tools + counts.held.iter().map(|(_, calls)| calls).sum::<usize>();
+        if calls > 0 {
+            line.calls = plural(calls, "call", "calls");
+        }
+    }
     count_words(line, counts, inputs);
     if reports > 0 && !line.running {
         line.time = time_range(first_at, last_at, context);
@@ -1676,8 +1693,13 @@ fn words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs, context: &Cha
 /// The line's words: what it holds, in counts.
 fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
     let tools = counts.tools + counts.held.iter().map(|(_, calls)| calls).sum::<usize>();
-    // Calm Quiet View names only reports: the rest stays inside the line.
-    let tools = if inputs.calm { 0 } else { tools };
+    // Calm Quiet View names only reports: the rest stays inside the line. A running line says its
+    // calls at its right end (`QuietStretch::calls`).
+    let tools = if inputs.calm || line.running {
+        0
+    } else {
+        tools
+    };
     let mut parts: Vec<String> = Vec::new();
     if counts.reports > 0 {
         parts.push(if inputs.coordinator {
@@ -1727,7 +1749,7 @@ fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
         if joined.is_empty() {
             "Working".to_string()
         } else {
-            format!("Working \u{b7} {joined} so far")
+            format!("Working \u{b7} {joined}")
         }
     } else if counts.reports == 0 && counts.worked.is_some() {
         let lead = if let Some(heading) = counts.previous_turn {
@@ -1746,6 +1768,46 @@ fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
     } else {
         joined
     };
+}
+
+/// The longest thought a running line carries. The renderers cut it to the width there is; this
+/// only keeps an agent that thinks in one long paragraph from sending all of it at every step.
+const THOUGHT_MOST: usize = 240;
+
+/// The running line's words: "Working \u{b7} " and the agent's newest thought, on one line. Until it
+/// had one, the reports and messages it counted stand there ([`count_words`]).
+///
+/// CDXC:SessionChat 2026-12-28 DECISION:
+/// User, picking Q3332 A on the page "The working section while an agent runs", "One line that says what the agent is thinking": "put the number of calls so far on the right but subtle ... make sure we take care of long thinking lines case". So while the agent works the turn is one shut line, "Working" and its newest thought, and the number of calls so far stands at the right end in the small muted type (`QuietStretch::calls`). A long thought is cut with an ellipsis before the number: the line never wraps and never pushes the number out. A click opens every step, and what waits on the user stays in view under it. Expand the last turn in Quiet View now starts off and still shows every step for whoever turns it on. Supersedes the 2026-11-29 option A line that counts up ("Working \u{b7} 3 reports \u{b7} 1 message sent \u{b7} 3 tool calls so far") and Q2776's (2026-11-13) "on". Calm Quiet View keeps its own line.
+fn running_words(line: &mut QuietStretch, items: &[&TranscriptItem]) {
+    if let Some(thought) = newest_thought(&items[line.start..line.end]) {
+        line.text = format!("Working \u{b7} {thought}");
+    }
+}
+
+/// The newest thought of the turn that is running, as its own row's line says it: the finished
+/// lines of the one being written, else the one before it. A turn before this one has none to give.
+fn newest_thought(items: &[&TranscriptItem]) -> Option<String> {
+    for item in items.iter().rev() {
+        let TranscriptItem::Message { message } = item else {
+            return None;
+        };
+        if message["role"] == "user" {
+            return None;
+        }
+        let thought = ["thinkingCard", "thinkingRow"].iter().find_map(|field| {
+            message[*field]["preview"]
+                .as_str()
+                .filter(|line| !line.trim().is_empty())
+        });
+        // A live thought with no finished line yet has a `thinkingRow` cut mid-word.
+        let writing =
+            message["thinkingCard"]["live"] == true && message["thinkingCard"]["preview"] == "";
+        if let Some(thought) = thought.filter(|_| !writing) {
+            return Some(clip(thought, THOUGHT_MOST));
+        }
+    }
+    None
 }
 
 /// "1:08 AM", or "1:08 to 1:09 AM" when the line spans two times.
@@ -1781,27 +1843,14 @@ pub fn closed_rows(
     context: &ChatContext,
     folds: &crate::extras::transcript_search::SearchFolds,
 ) -> Vec<std::ops::Range<usize>> {
-    if !state.transcript_view.quiet_view_on {
+    let until = folds.replies.as_ref().map(|replies| replies.until);
+    let agents_until = agents_until(state, until);
+    if !state.transcript_view.quiet_view_on && agents_until.is_none() {
         return Vec::new();
     }
     let approvals = crate::extras::relayed_approvals::project(state, context);
     let items = crate::transcript::rows::rows_shared(state, context);
-    let inputs = Inputs {
-        coordinator: coordinator(state),
-        worker: worker(state),
-        working: crate::transcript::foreign::is_working(state),
-        expand_last: state
-            .transcript_view
-            .quiet_view_settings
-            .is_some_and(|settings| settings.expand_last),
-        calm: calm(state),
-        working_since: working_since(state),
-        all_open: detailed(state),
-        quiet_style: state.transcript_view.effective_chat_look().agent_work
-            != crate::transcript::chat_look::AgentWork::Default,
-        approvals: open_approval_anchors(&approvals),
-        cards: Vec::new(),
-    };
+    let inputs = Inputs::of(state, &approvals, Vec::new(), agents_until);
     stretches(items.iter(), &inputs, context)
         .0
         .into_iter()

@@ -19,9 +19,9 @@ set -euo pipefail
 #
 # Phases, in order:
 #   prepare        pinned references, code-server archives, remote gxserver
-#                  packages, GhosttyKit; the same as prepare-sources followed
-#                  by prepare-runtime
-#   prepare-sources  pinned references and GhosttyKit only (no runtime archive)
+#                  packages; the same as prepare-sources followed by
+#                  prepare-runtime
+#   prepare-sources  pinned references only (no runtime archive)
 #   prepare-runtime  code-server archives and remote gxserver packages
 #   build-server   opt-in cargo pre-warm of server/ (never part of `all`)
 #   stage-runtime  apps/desktop/scripts/prepare-macos-runtime.sh (or the
@@ -45,6 +45,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
+source "$SCRIPT_DIR/macos-dmg.sh"
 REPO_ROOT="$(release_gpui_repo_root)"
 PHASE="all"
 if [[ "${1:-}" == "--phase" ]]; then
@@ -95,8 +96,6 @@ CODE_SERVER_COMPONENT_VERSION=""
 CODE_SERVER_LINUX_X64_ARCHIVE=""
 CODE_SERVER_LINUX_ARM64_ARCHIVE=""
 CODE_SERVER_ARCHIVES_RESOLVED=0
-GHOSTTY_ROOT="$REPO_ROOT/.dependencies/ghostty"
-GHOSTTY_KIT="$GHOSTTY_ROOT/macos/GhosttyKit.xcframework"
 APP_PATH="$REPO_ROOT/apps/desktop/build/macos.noindex/Ghostex.app"
 INFO_PLIST="$APP_PATH/Contents/Info.plist"
 DMG="$OUTPUT/ghostex-$VERSION-arm64.dmg"
@@ -149,8 +148,8 @@ resolve_code_server_archives() {
 }
 
 # CDXC:Release 2026-10-07 WHY:
-# `prepare` is split into the part that reads only the checkout (references,
-# GhosttyKit) and the part that reads the runtime artifacts other jobs of the
+# `prepare` is split into the part that reads only the checkout (references)
+# and the part that reads the runtime artifacts other jobs of the
 # run produce (the Linux code-server archives, the remote gxserver packages,
 # which it would otherwise build locally). The release job runs
 # prepare-sources and the gxserver cargo build before it awaits those
@@ -172,57 +171,14 @@ prepare_runtime_inputs() {
 phase_prepare() {
 	prepare_references
 	prepare_runtime_inputs
-	prepare_ghosttykit
 }
 
 phase_prepare_sources() {
 	prepare_references
-	prepare_ghosttykit
 }
 
 phase_prepare_runtime() {
 	prepare_runtime_inputs
-}
-
-# CDXC:Release 2026-11-18 WHY: crash #653: `zig build` without `-Doptimize` is a Debug build, and
-# every release through 11.9.0 shipped a Debug GhosttyKit (unoptimized terminal code with Debug
-# safety checks). Every other Ghostty and zmx build path passes ReleaseSafe (build.rs,
-# build-libghostty-vt.sh, prepare-macos-runtime.sh, TERMINAL-SHADERS.md). The same flags are
-# duplicated in macos-prerequisite.sh and warm-rust-build-cache.yml, and the GhosttyKit cache key
-# names the mode (`-releasesafe-`) so a cached Debug kit is never restored. Change all of them
-# together.
-prepare_ghosttykit() {
-	if [[ "$USE_PREBUILT_RUST" != "1" && ! -d "$GHOSTTY_KIT" ]]; then
-		GHOSTTY_ZIG="${GHOSTEX_ZIG:-${ZIG:-}}"
-		[[ -x "$GHOSTTY_ZIG" ]] || {
-			echo "Zig 0.17.1 is required to build GhosttyKit" >&2
-			exit 1
-		}
-		[[ "$("$GHOSTTY_ZIG" version)" == "0.17.1" ]] || {
-			echo "GhosttyKit requires Zig 0.17.1" >&2
-			exit 1
-		}
-		GHOSTTY_DEVELOPER_DIR="$(xcode-select -p)"
-		GHOSTTY_SDKROOT="$(DEVELOPER_DIR="$GHOSTTY_DEVELOPER_DIR" xcrun --sdk macosx --show-sdk-path)"
-		(
-			cd "$GHOSTTY_ROOT"
-			env \
-				DEVELOPER_DIR="$GHOSTTY_DEVELOPER_DIR" \
-				SDKROOT="$GHOSTTY_SDKROOT" \
-				GHOSTTY_METAL_DEVELOPER_DIR="$GHOSTTY_DEVELOPER_DIR" \
-				"$GHOSTTY_ZIG" build \
-				-Demit-xcframework \
-				-Dxcframework-target=universal \
-				-Demit-macos-app=false \
-				-Doptimize=ReleaseSafe
-		)
-	fi
-	if [[ "$USE_PREBUILT_RUST" != "1" ]]; then
-		[[ -d "$GHOSTTY_KIT" ]] || {
-			echo "GhosttyKit build did not produce $GHOSTTY_KIT" >&2
-			exit 1
-		}
-	fi
 }
 
 # Opt-in pre-warm of the server crates. Mirrors build_gxserver_rust_if_needed
@@ -245,12 +201,12 @@ phase_build_server() {
 	(
 		cd "$gxserver_root"
 		GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
-			"$cargo_bin" build --release --bin gxserver --manifest-path "$gxserver_root/Cargo.toml" --target aarch64-apple-darwin ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
+			"$cargo_bin" build --release --bin gxserver --bin ghostex-mcp --manifest-path "$gxserver_root/Cargo.toml" --target aarch64-apple-darwin --config "$gxserver_root/release-size.toml" ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
 	)
 }
 
-# Builds the unsigned native macOS runtime binaries (zmx, gxserver, ghostex-tray,
-# ghostex-screen) in one pass through prepare-macos-runtime.sh so jobs.runtime
+# Builds the unsigned native macOS runtime binaries (zmx, gxserver, ghostex-tray)
+# in one pass through prepare-macos-runtime.sh so jobs.runtime
 # in release-gpui-macos.yml compiles them in parallel with jobs.build.
 phase_build_native_runtime() {
 	GHOSTEX_MACOS_ARCH=arm64 \
@@ -272,6 +228,7 @@ phase_stage_runtime() {
 			"$PREPARED_WEB/bin/zmx" \
 			"$PREPARED_WEB/on-demand-resources.json" \
 			"$PREPARED_WEB/gxserver/bin/gxserver" \
+			"$PREPARED_WEB/gxserver/bin/ghostex-mcp" \
 			"$REPO_ROOT/apps/desktop/runtime/macos/CLI/ghostex" \
 			"$REPO_ROOT/build/on-demand-components/components.json" \
 			"$REPO_ROOT/build/on-demand-assets/$VERSION/gxserver-linux-x64.tar.gz" \
@@ -306,7 +263,7 @@ phase_stage_runtime() {
 # the exact cargo arguments and every rerun-if-env-changed input, making the
 # later build inside assemble a no-op.
 # CDXC:Release 2026-10-19 WHY: the pre-warm built `--bins`, which also compiled and linked the smoke and demo binaries and the Windows installer that the bundle never ships (build-macos-rust.sh dropped them on 2026-09-04).
-# CDXC:Release 2026-12-27 WHY: duplicating `cargo build` here dropped build-macos-app.sh's MACOSX_DEPLOYMENT_TARGET=15.0 (and ghostex_prepare_versioned_cef_path), invalidating cef-dll-sys, cef, apps/desktop/build.rs and ghostex-gpui in assemble (26m50s lost in 14.2.0 run 51663951225; 28m51s lost in 14.3.0 run 52082677066). Delegating to build-macos-rust.sh removes the duplication at the source.
+# CDXC:Release 2026-12-27 WHY: duplicating `cargo build` here dropped build-macos-app.sh's MACOSX_DEPLOYMENT_TARGET=15.0 (and the CEF_PATH its CEF helper sets), invalidating cef-dll-sys, cef, apps/desktop/build.rs and ghostex-gpui in assemble (26m50s lost in 14.2.0 run 51663951225; 28m51s lost in 14.3.0 run 52082677066). Delegating to build-macos-rust.sh removes the duplication at the source.
 phase_build_desktop() {
 	if [[ "$USE_PREBUILT_RUST" == "1" ]]; then
 		echo "Prebuilt GPUI Rust binaries are in use; nothing to pre-build for ghostex-gpui."
@@ -443,13 +400,41 @@ phase_symbols() {
 	cp "$link_map" "$out/ghostex-gpui.map"
 	text_vmaddr="$(/usr/bin/otool -arch arm64 -l "$shipped" | awk '$1 == "segname" && $2 == "__TEXT" { getline; print $2; exit }')"
 	printf '%s\n' "$build_id" >"$out/build-id.txt"
+	# Also keep the pre-strip debug names of bundled helpers (zmx, GhostexEditor) in the same
+	# private symbols artifact so helper crashes can still be symbolicated.
+	local helper_symbols_out="$out/helpers"
+	local zmx_symbols_dir="$SYMBOLS_ROOT/helper-symbols/zmx-arm64"
+	local editor_dist_dir="$REPO_ROOT/apps/editor/dist"
+	local zmx_shipped="$APP_PATH/Contents/Resources/Web/gxserver/bin/zmx"
+	local editor_shipped="$APP_PATH/Contents/Resources/GhostexEditor.app/Contents/MacOS/GhostexEditor"
+	if [[ -d "$zmx_symbols_dir" || -d "$editor_dist_dir/GhostexEditor.dSYM" || -s "$editor_dist_dir/GhostexEditor.symbols.txt" ]]; then
+		mkdir -p "$helper_symbols_out"
+		if [[ -d "$zmx_symbols_dir/zmx.dSYM" ]]; then
+			cp -R "$zmx_symbols_dir/zmx.dSYM" "$helper_symbols_out/zmx.dSYM"
+		fi
+		if [[ -s "$zmx_symbols_dir/zmx.symbols.txt" ]]; then
+			cp "$zmx_symbols_dir/zmx.symbols.txt" "$helper_symbols_out/zmx.symbols.txt"
+		fi
+		if [[ -f "$zmx_shipped" ]]; then
+			macho_build_id "$zmx_shipped" >"$helper_symbols_out/zmx-build-id.txt" || true
+		fi
+		if [[ -d "$editor_dist_dir/GhostexEditor.dSYM" ]]; then
+			cp -R "$editor_dist_dir/GhostexEditor.dSYM" "$helper_symbols_out/GhostexEditor.dSYM"
+		fi
+		if [[ -s "$editor_dist_dir/GhostexEditor.symbols.txt" ]]; then
+			cp "$editor_dist_dir/GhostexEditor.symbols.txt" "$helper_symbols_out/GhostexEditor.symbols.txt"
+		fi
+		if [[ -f "$editor_shipped" ]]; then
+			macho_build_id "$editor_shipped" >"$helper_symbols_out/GhostexEditor-build-id.txt" || true
+		fi
+	fi
 	cat >"$out/README.txt" <<EOF
 Ghostex $VERSION (build $BUILD_NUMBER) for macOS arm64, commit ${GITHUB_SHA:-unknown}
 Build id (Mach-O UUID of Ghostex.app/Contents/MacOS/Ghostex): $build_id
 __TEXT vmaddr: $text_vmaddr
 
 ghostex-gpui.map is ld64's link map of this exact executable: every symbol it placed, with its
-address and size (# Symbols:), GhosttyKit's included. The shipped executable is stripped, so this
+address and size (# Symbols:), the C libraries' included. The shipped executable is stripped, so this
 is the only place its names live. A crash report frame "Ghostex +0xOFFSET" is at address
 (__TEXT vmaddr + OFFSET); its function is the last # Symbols: entry at or below that address.
 EOF
@@ -479,8 +464,13 @@ phase_sign_app() {
 
 phase_publish_components() {
 	COMPONENT_MANIFEST="$REPO_ROOT/build/on-demand-components/components.json"
+	COMPONENT_PUBLISH_MODE=()
+	if [[ "${GHOSTEX_RELEASE_BUILD_ONLY:-0}" == "1" ]]; then
+		COMPONENT_PUBLISH_MODE=(--metadata-only)
+	fi
 	# Both are optional components: the bundle ships without them (the app loads the CEF framework
-	# at run time) and downloads one only when the user installs it, so each must be published.
+	# at run time) and downloads one only when the user installs it, so each must be published
+	# (or recorded metadata-only in a build-only run, which uploads the sealed archive as a run artifact).
 	for component in code-server cef; do
 		component_version="$(COMPONENT="$component" node -e '
 const fs = require("fs");
@@ -491,6 +481,7 @@ process.stdout.write(version);
 ' "$COMPONENT_MANIFEST")"
 		PUBLISH_ARGS=(
 			node "$REPO_ROOT/tooling/release-gpui/publish-component.mjs"
+			${COMPONENT_PUBLISH_MODE[@]+"${COMPONENT_PUBLISH_MODE[@]}"}
 			--component "$component"
 			--version "$component_version"
 			--asset-dir "$REPO_ROOT/build/on-demand-components/assets"
@@ -530,96 +521,14 @@ validate_assembled_app() {
 	node --input-type=module -e \
 		'import { validateMacosAppBundle } from "./tooling/validate-macos-app-bundle.mjs"; await validateMacosAppBundle({ appName: "Ghostex", appPath: process.argv[1], arch: "arm64" });' \
 		"$APP_PATH"
-}
-
-# CDXC:Onboarding 2026-11-11 DECISION:
-# User, on the first-run page (step 1, install): the DMG window shows a drag-to-Applications picture,
-# "a nice looking picture matching ghostex.dev". The picture is tooling/release-gpui/dmg/background.tiff
-# (1x and 2x in one TIFF, from the first-run art thread's dmg-with-instruction PNGs; to change it, replace
-# that file with `tiffutil -cathidpicheck new.png new@2x.png -out a.tiff && tiffutil -lzw a.tiff -out
-# tooling/release-gpui/dmg/background.tiff`, 660 by 400 points). Finder reads the window size, icon places
-# and background from a .DS_Store that points into the mounted volume, so it is written on the read-write
-# image, mounted out of sight (-nobrowse), by dmg/layout.py with the two packages dmgbuild uses, vendored
-# unchanged in dmg/vendor/ (no network during the release).
-# CDXC:Release 2026-11-11 DECISION: the background is best effort (the coordinator, for tonight's release:
-# "the release must not fail on it"). Any failure (no python3, the vendored packages, the mount, the
-# layout script) prints one warning, removes what the attempt made (the staged .background, a mount, the
-# half-made image) and builds the plain image exactly as before the background existed; only a layout that
-# finished may change the image. A failure of the plain `hdiutil create` itself is the retry loop's, as before.
-DMG_LAYOUT_MOUNT=""
-
-release_gpui_dmg_layout_cleanup() {
-	local stage="$1" rw_image="$2"
-	if [[ -n "$DMG_LAYOUT_MOUNT" ]]; then
-		release_gpui_forget_mounted_app "$DMG_LAYOUT_MOUNT"
-		hdiutil detach -quiet "$DMG_LAYOUT_MOUNT" 2>/dev/null ||
-			hdiutil detach -quiet -force "$DMG_LAYOUT_MOUNT" 2>/dev/null || true
-		rmdir "$DMG_LAYOUT_MOUNT" 2>/dev/null || true
-		DMG_LAYOUT_MOUNT=""
-	fi
-	rm -rf "$stage/.background"
-	rm -f "$rw_image"
-}
-
-# The read-write image with the background and the window layout. Returns non-zero, with the reason in
-# DMG_LAYOUT_FAILURE, at the first step that fails; it runs inside an `if`, where `set -e` does not apply.
-release_gpui_dmg_rw_image_with_layout() {
-	local stage="$1" rw_image="$2"
-	DMG_LAYOUT_FAILURE=""
-	command -v python3 >/dev/null || {
-		DMG_LAYOUT_FAILURE="python3 is not on PATH"
-		return 1
-	}
-	[[ -f "$SCRIPT_DIR/dmg/background.tiff" && -f "$SCRIPT_DIR/dmg/layout.py" ]] || {
-		DMG_LAYOUT_FAILURE="dmg/background.tiff or dmg/layout.py is missing"
-		return 1
-	}
-	rm -rf "$stage/.background"
-	mkdir "$stage/.background" &&
-		cp "$SCRIPT_DIR/dmg/background.tiff" "$stage/.background/background.tiff" &&
-		chflags hidden "$stage/.background" || {
-		DMG_LAYOUT_FAILURE="the background could not be staged"
-		return 1
-	}
-	hdiutil create -volname Ghostex -srcfolder "$stage" -fs APFS -format UDRW "$rw_image" || {
-		DMG_LAYOUT_FAILURE="hdiutil create failed"
-		return 1
-	}
-	DMG_LAYOUT_MOUNT="$(mktemp -d "$STAGE_ROOT/mount-XXXXXX")" || {
-		DMG_LAYOUT_FAILURE="no mount folder"
-		return 1
-	}
-	hdiutil attach -quiet -nobrowse -noautoopen -noverify -mountpoint "$DMG_LAYOUT_MOUNT" "$rw_image" || {
-		DMG_LAYOUT_FAILURE="the read-write image did not mount"
-		return 1
-	}
-	# -B: no __pycache__ written into the checkout's dmg/vendor/.
-	python3 -I -B "$SCRIPT_DIR/dmg/layout.py" "$DMG_LAYOUT_MOUNT" || {
-		DMG_LAYOUT_FAILURE="dmg/layout.py failed"
-		return 1
-	}
-	sync
-	release_gpui_forget_mounted_app "$DMG_LAYOUT_MOUNT"
-	hdiutil detach -quiet "$DMG_LAYOUT_MOUNT" || {
-		DMG_LAYOUT_FAILURE="the read-write image did not unmount"
-		return 1
-	}
-	rmdir "$DMG_LAYOUT_MOUNT" 2>/dev/null || true
-	DMG_LAYOUT_MOUNT=""
-	rm -rf "$stage/.background"
-}
-
-# The read-write image the DMG is converted from: with the background when that works, otherwise the
-# plain one, made the way it was before the background existed.
-release_gpui_dmg_rw_image() {
-	local stage="$1" rw_image="$2"
-	if release_gpui_dmg_rw_image_with_layout "$stage" "$rw_image"; then
-		echo "DMG window background added."
-		return 0
-	fi
-	echo "warning: DMG window background skipped ($DMG_LAYOUT_FAILURE); building the DMG without it." >&2
-	release_gpui_dmg_layout_cleanup "$stage" "$rw_image"
-	hdiutil create -volname Ghostex -srcfolder "$stage" -fs APFS -format UDRW "$rw_image"
+	local resources="$APP_PATH/Contents/Resources"
+	node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" check darwin-arm64 "$resources/Web/on-demand-resources.json" \
+		"screen-helper=$resources/Web/gxserver/GhostexScreen.app" \
+		"video-converter=$resources/Web/gxserver/bin/ghostex-video-convert" \
+		"code-grammars-common=$resources/Web/code-grammars-common/libghostex_code_grammars_common.dylib" \
+		"diagrams-maths=$resources/Web/diagrams-maths/libghostex_diagrams_maths.dylib" \
+		"prompt-editor=$resources/GhostexEditor.app" \
+		"sounds=$resources/sidebar/sounds/glass.mp3"
 }
 
 phase_dmg() {
@@ -635,29 +544,7 @@ phase_dmg() {
 	trap 'release_gpui_dmg_layout_cleanup "$STAGE" "$RW_IMAGE"; rm -rf "$STAGE" "$RW_IMAGE"' EXIT
 	ditto "$APP_PATH" "$STAGE/Ghostex.app"
 	ln -s /Applications "$STAGE/Applications"
-	# CDXC:Release 2026-08-22:
-	# `hdiutil create` attaches a device to read the staging folder, and another
-	# process on the runner — Spotlight indexing the stage it has just seen appear,
-	# or a leftover attachment — can hold it and fail the whole macOS build with
-	# "Resource busy" minutes after the app was signed and validated. 7.13.0 lost a
-	# 30-minute build to exactly that, and the retry produced the DMG. Bounded, and
-	# the partial image is removed first so a retry never reads a stale file.
-	# CDXC:Release 2026-10-22 WHY: ULMO (LZMA) instead of the default UDZO (zlib) took the 10.28.0 DMG from 110.6 MB to 76.4 MB; ULMO opens on macOS 10.15 and later, well under the app's 15.0 minimum, and Sparkle updates mount the same DMG. Building a read-write APFS image and converting it replaces the one-step `hdiutil create -format ULMO` (2026-10-20), which left about 3 MB of unused gaps: on the 10.29.0 app the one-step DMG was 76.2 MB, build-then-convert with the default 1 MiB chunks 72.7 MB, and with 4 MiB chunks 68.8 MB. `udif-chunk-size` counts 512-byte sectors and is undocumented (found in the DiskImages framework); hdiutil accepts 512 to 2,097,152, but the reader rejects chunks above 4 MiB, so 8192 is the ceiling. hdiutil silently ignores image keys it does not know, so an hdiutil without this key still produces a valid DMG with 1 MiB chunks. The volume must stay case-insensitive APFS: release-final-verify.mjs opens the mounted app as `ghostex.app`.
-	# CDXC:Release 2026-10-22 DECISION: the user chose 4 MiB LZMA chunks (`-imagekey udif-chunk-size=8192`) knowing it relies on an undocumented hdiutil key. The mount test applies to supported macOS versions, now 15.0 and later.
-	for attempt in 1 2 3; do
-		rm -f "$RW_IMAGE" "$DMG"
-		if release_gpui_dmg_rw_image "$STAGE" "$RW_IMAGE" &&
-			hdiutil convert "$RW_IMAGE" -format ULMO -imagekey udif-chunk-size=8192 -o "$DMG"; then
-			break
-		fi
-		if [[ "$attempt" == 3 ]]; then
-			echo "hdiutil create/convert failed after $attempt attempts" >&2
-			exit 1
-		fi
-		echo "hdiutil create/convert failed (attempt $attempt); retrying" >&2
-		sleep "$((attempt * 10))"
-	done
-	rm -f "$RW_IMAGE"
+	release_gpui_build_dmg "$STAGE" "$RW_IMAGE" "$DMG" background.tiff Ghostex
 	release_gpui_assert_dmg_budget "$DMG"
 
 	for name in gxserver-linux-x64.tar.gz gxserver-linux-arm64.tar.gz; do

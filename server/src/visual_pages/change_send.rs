@@ -177,6 +177,7 @@ pub(super) fn put_back(state: &AppState, id: &str, key: &str, job: &Delivery, re
         }
         Some(record.clone())
     });
+    super::user_actions::forget_active_change_request(dir, id, Some(ms));
     if let Some((page, words)) = job
         .change_note
         .as_deref()
@@ -241,6 +242,15 @@ pub(super) fn keep_refused(gxserver_state_dir: &Path, id: &str, note: &str, reas
         record["changeUnsent"] = unsent(note, reason);
         Some(())
     });
+}
+
+/// Keeps the words of a request the reader took back before it went out, for the page's box. No
+/// `reason`: nothing went wrong.
+pub(super) fn keep_undone(gxserver_state_dir: &Path, id: &str, note: &str) {
+    let note = note.trim();
+    if !note.is_empty() && note.chars().count() <= CHANGE_NOTE_MAX_CHARS {
+        keep_refused(gxserver_state_dir, id, note, "");
+    }
 }
 
 /// The page that has these words in its box: the one the reader finds next, if it took them.

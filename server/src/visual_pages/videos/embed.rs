@@ -7,13 +7,14 @@
 //! Ghostex becomes a thumbnail with a Play link (tile.rs).
 //!
 //! CDXC:SessionChat 2026-12-12 DECISION:
-//! User (Live pages Q1368/Q1369, Q1410, Q1411): keep the standard CEF (no proprietary codecs) and convert H.264/HEVC/AAC MP4s in Live pages to WebM (VP9 and Opus) when the page is published, so readers never wait. Only videos up to 2 minutes are converted. A local video file beside the page is embedded like a local image (converted when needed). A linked https MP4 is downloaded (up to 50 MB), converted and embedded when the page stays within its 8 MiB; too big, it is converted again at 720p; still too big, the page keeps the link and shows the thumbnail. This replaces the 2026-12-03 "Guide + warning" rule (ghostex_cli/visual_page_media.rs), whose warning now covers only what this step leaves behind.
+//! User (Live pages Q1368/Q1369, Q1410, Q1411): convert H.264/HEVC/AAC MP4s in Live pages to WebM (VP9 and Opus) when the page is published, so readers never wait. The first half of that answer, "keep the standard CEF (no proprietary codecs)", is replaced by the user's "Please do the MP4" (2026-12-27, W1275); converting stays while people still use a Ghostex whose browser has no H.264. Only videos up to 2 minutes are converted. A local video file beside the page is embedded like a local image (converted when needed). A linked https MP4 is downloaded (up to 50 MB), converted and embedded when the page stays within its 8 MiB; too big, it is converted again at 720p; still too big, the page keeps the link and shows the thumbnail. This replaces the 2026-12-03 "Guide + warning" rule (ghostex_cli/visual_page_media.rs), whose warning now covers only what this step leaves behind.
 
 use std::{
     collections::HashMap,
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::Instant,
 };
 
@@ -71,6 +72,9 @@ impl Reason {
             Self::TooLarge => "it is too large to fit in the page, even at 720p",
             Self::TooLargeToDownload => "it is larger than 50 MB",
             Self::NeedsSignIn => "it needs a sign-in, so Ghostex couldn't download it",
+            Self::NoConverter if cfg!(target_os = "macos") => {
+                "Ghostex couldn't download its video converter (show the page again when this computer is online, or install ffmpeg with VP9 and Opus)"
+            }
             Self::NoConverter => {
                 "this computer has no video converter (install ffmpeg with VP9 and Opus)"
             }
@@ -126,12 +130,12 @@ pub(crate) fn embed_media(
         return Ok((html.to_string(), report));
     }
     let temp = tempfile::tempdir().map_err(|error| format!("Could not convert videos: {error}"))?;
-    let converter = Converter::find();
+    let converter = OnceLock::new();
     let mut step = Step {
         base_dir,
         kept_out: crate::agents::KeptOut::for_page_in(base_dir),
         temp: temp.path(),
-        converter: converter.as_ref(),
+        converter: &converter,
         inputs: HashMap::new(),
         refused: HashMap::new(),
         downloads: 0,
@@ -240,7 +244,8 @@ struct Step<'a> {
     base_dir: &'a Path,
     kept_out: crate::agents::KeptOut,
     temp: &'a Path,
-    converter: Option<&'a Converter>,
+    /// Looked for when the first file needs it, because finding it can mean downloading it.
+    converter: &'a OnceLock<Option<Converter>>,
     /// Each file read once, by the `src` it came from (`web:` and `data:` keyed by address).
     inputs: HashMap<String, Input>,
     /// Web links that could not be downloaded, and why.
@@ -252,7 +257,11 @@ struct Step<'a> {
     embedded_conversions: usize,
 }
 
-impl Step<'_> {
+impl<'a> Step<'a> {
+    fn converter(&self) -> Option<&'a Converter> {
+        self.converter.get_or_init(Converter::find).as_ref()
+    }
+
     fn origin(&self, src: &str) -> Origin {
         let lower = src.to_ascii_lowercase();
         if lower.starts_with("data:") {
@@ -306,7 +315,7 @@ impl Step<'_> {
                         path
                     }
                     Origin::Web(url) => {
-                        if !web_needs_work(&url, &source.declared) || self.converter.is_none() {
+                        if !web_needs_work(&url, &source.declared) || self.converter().is_none() {
                             continue;
                         }
                         match self.download(&url) {
@@ -336,12 +345,12 @@ impl Step<'_> {
                 }
             }
         }
-        let Some(converter) = self.converter else {
-            return;
-        };
         if jobs.is_empty() {
             return;
         }
+        let Some(converter) = self.converter() else {
+            return;
+        };
         let started = Instant::now();
         let mut fresh = false;
         for chunk in jobs.chunks(PARALLEL_CONVERSIONS) {
@@ -402,9 +411,12 @@ impl Step<'_> {
             return None;
         }
         let container = sniff_file(file);
-        let probe = self
-            .converter
-            .and_then(|converter| converter.probe(&file.to_string_lossy()));
+        let read = |converter: &Converter| converter.probe(&file.to_string_lossy());
+        // WebM and Ogg play as they are, so they are read only by a converter that is here already.
+        let probe = match container {
+            Container::Webm | Container::Ogg => Converter::here().as_ref().and_then(read),
+            _ => self.converter().and_then(read),
+        };
         Some(Input {
             file: file.to_path_buf(),
             probe,
@@ -415,8 +427,8 @@ impl Step<'_> {
 
     /// Whether `input` must be converted and may be (short enough).
     fn wants_conversion(&self, input: &Input) -> bool {
-        self.converter.is_some()
-            && needs_conversion(input)
+        needs_conversion(input)
+            && self.converter().is_some()
             && input
                 .probe
                 .as_ref()
@@ -498,7 +510,7 @@ impl Step<'_> {
             let tile = self.local_tile(src, path, &name);
             return Ok(Outcome::Tile(tile, Reason::TooLarge));
         }
-        if self.converter.is_none() {
+        if self.converter().is_none() {
             let tile = self.local_tile(src, path, &name);
             return Ok(Outcome::Tile(tile, Reason::NoConverter));
         }
@@ -544,7 +556,7 @@ impl Step<'_> {
             height: 0,
             name,
         };
-        if self.converter.is_none() {
+        if self.converter().is_none() {
             return Outcome::Tile(Box::new(tile), Reason::NoConverter);
         }
         if self.inputs.contains_key(src) {
@@ -583,8 +595,8 @@ impl Step<'_> {
             return Outcome::Tile(Box::new(tile), reason);
         }
         // Too large to download: read only what the frame and the length need.
-        if self.converter.is_some_and(Converter::reads_web) {
-            if let Some(probe) = self.converter.and_then(|converter| converter.probe(url)) {
+        if self.converter().is_some_and(Converter::reads_web) {
+            if let Some(probe) = self.converter().and_then(|converter| converter.probe(url)) {
                 tile.seconds = probe.seconds;
                 tile.width = probe.width;
                 tile.height = probe.height;
@@ -597,7 +609,7 @@ impl Step<'_> {
     /// The converted file as a `data:` URI when the page still fits with it, trying 720p when the
     /// full size does not.
     fn fit(&mut self, key: &str, video: bool, max_total: usize, base: usize) -> Option<String> {
-        let converter = self.converter?;
+        let converter = self.converter()?;
         let input = self.inputs.get(key)?;
         if !self.wants_conversion(input) {
             return None;
@@ -654,7 +666,7 @@ impl Step<'_> {
 
     /// One frame about a second in, as a `data:` JPEG.
     fn frame(&self, input: &str, seconds: Option<f64>) -> Option<String> {
-        let converter = self.converter?;
+        let converter = self.converter()?;
         let at = match seconds {
             Some(seconds) if seconds < 2.0 => 0.0,
             _ => 1.0,

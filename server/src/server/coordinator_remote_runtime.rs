@@ -774,6 +774,7 @@ pub(crate) async fn sync_moved_remote_thread_peer(
 }
 
 /// Remote page answers use the same request ID on every POST, including after a tunnel drops.
+#[crate::one_copy]
 pub(crate) async fn deliver_remote_page_answers(
     server_id: &str,
     project_id: &str,
@@ -1039,6 +1040,17 @@ fn tick_computer(
             .unwrap_or_else(|error| error.into_inner())
             .remote_snapshots
             .remove(server_id);
+        // With its Agent access off it isn't gone: someone closed it to agents.
+        if crate::connected_computers::find(server_id).is_none_or(|computer| computer.agent_access)
+        {
+            crate::notification_feed::standing_still::computer_silent(
+                state,
+                &repository,
+                server_id,
+                &threads,
+                now,
+            );
+        }
         for thread in &threads {
             let background_changed =
                 crate::coordinators::note_remote_thread_background(&thread.key(), false);
@@ -1062,6 +1074,7 @@ fn tick_computer(
         }
         return Vec::new();
     };
+    crate::notification_feed::standing_still::computer_answers(state, &computer);
     let sessions = if snapshot.get("unchanged").and_then(Value::as_bool) == Some(true) {
         if let Some(cached) = cached_poll {
             cached.sessions

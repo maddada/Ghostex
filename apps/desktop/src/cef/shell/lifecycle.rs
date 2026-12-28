@@ -982,6 +982,30 @@ wrap_keyboard_handler! {
                 edit_command_in_browser(browser, command);
                 return 1;
             }
+            // CDXC:FocusRouting 2026-12-28 WHY:
+            // A windowed page that was clicked holds the keyboard natively, so GPUI never hears a key it leaves alone: Escape did nothing in Catch up until the reader clicked beside its Live page. Taken here and not in `on_pre_key_event`, so the page's own use of Escape comes first. A windowless page's Escape goes back to GPUI below, which can't tell that it came from a text field and closed the whole Catch up or page window from one, so that one is taken here too.
+            if let Some(event) = event
+                && (!self.windowless || event.focus_on_editable_field != 0)
+                && event.type_ == KeyEventType::RAWKEYDOWN
+                && event.windows_key_code == 0x1B
+                && event.modifiers & key_modifiers() == 0
+            {
+                let callbacks = self
+                    .find_sink
+                    .as_ref()
+                    .and_then(|sink| sink.borrow().clone());
+                if let Some(callbacks) = callbacks {
+                    // A video (or another part of the page) that fills the page gives it back first.
+                    if let Some(host) = browser.as_deref().and_then(|browser| browser.host())
+                        && host.is_fullscreen() != 0
+                    {
+                        host.exit_fullscreen(0);
+                        return 1;
+                    }
+                    (callbacks.escaped)(event.focus_on_editable_field != 0);
+                    return 1;
+                }
+            }
             // CDXC:Hotkeys 2026-12-12 WHY: User, on a Live page: "when i hit the d key i get
             // 'start dictation' toggling on and off". A 0 here lets CEF hand the key it rebuilt to
             // `[NSApp mainMenu] performKeyEquivalent:`, and CEF has no Fn flag, so a plain "d"
@@ -1033,7 +1057,11 @@ wrap_keyboard_handler! {
             let command = cef::sys::cef_event_flags_t::EVENTFLAG_COMMAND_DOWN.0 as u32;
             let alt = cef::sys::cef_event_flags_t::EVENTFLAG_ALT_DOWN.0 as u32;
             let shift = cef::sys::cef_event_flags_t::EVENTFLAG_SHIFT_DOWN.0 as u32;
-            let modifiers = event.modifiers & (control | command | alt | shift);
+            let modifiers = event.modifiers & key_modifiers();
+            crate::app::voice_agent::typing::note_typed_in_page(
+                event.windows_key_code,
+                modifiers & command != 0,
+            );
             let (history_key, history_modifier) = if cfg!(target_os = "macos") {
                 (0x59, command)
             } else {
@@ -1175,8 +1203,18 @@ wrap_keyboard_handler! {
     }
 }
 
-/// `find_sink` gives every windowed page on Windows and Linux a handler, so Ctrl+F reaches a page's
-/// find even without a page metadata handler; every other key it leaves to the page.
+/// The modifier keys of a page's key event.
+fn key_modifiers() -> u32 {
+    use cef::sys::cef_event_flags_t as flag;
+    (flag::EVENTFLAG_CONTROL_DOWN.0
+        | flag::EVENTFLAG_COMMAND_DOWN.0
+        | flag::EVENTFLAG_ALT_DOWN.0
+        | flag::EVENTFLAG_SHIFT_DOWN.0) as u32
+}
+
+/// `find_sink` gives every windowed page a handler, so Ctrl+F (Windows and Linux) and an Escape the
+/// page left alone reach its owner even without a page metadata handler; every other key it leaves
+/// to the page.
 /// `page_owns_clipboard_keys` matters only on macOS for a windowed page.
 pub(crate) fn surface_keyboard_handler(
     zoom_enabled: bool,
@@ -1191,16 +1229,17 @@ pub(crate) fn surface_keyboard_handler(
     (windowless
         || page_metadata_handler.is_some()
         || page_clipboard_keys.is_some()
-        || (cfg!(not(target_os = "macos")) && (zoom_enabled || find_sink.is_some())))
-    .then(|| {
-        GhostexGpuiSurfaceKeyboardHandler::new(
-            zoom_enabled,
-            page_metadata_handler,
-            windowless,
-            find_sink,
-            page_clipboard_keys,
-        )
-    })
+        || find_sink.is_some()
+        || (cfg!(not(target_os = "macos")) && zoom_enabled))
+        .then(|| {
+            GhostexGpuiSurfaceKeyboardHandler::new(
+                zoom_enabled,
+                page_metadata_handler,
+                windowless,
+                find_sink,
+                page_clipboard_keys,
+            )
+        })
 }
 pub(crate) fn cef_normalized_origin(value: &str) -> Option<String> {
     // Mirrors macOS `GhostexCEFNormalizedOrigin`: lowercased scheme://host with

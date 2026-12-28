@@ -4,11 +4,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::managed_tools::probe_cache::{ProbeOutcome, ProbeRead, ProgramProbeCache};
 use crate::managed_tools::run::{output_within, Unfinished, PROBE_TIMEOUT};
 
 /// Long enough for a sign-in's network round trip, short enough that Settings never hangs on it.
@@ -88,25 +89,22 @@ fn read_version(executable: &Path) -> Option<String> {
     .filter(|version| !version.is_empty())
 }
 
-/// Versions already read, by program and its modification time, so each Settings read doesn't
-/// start the CLI again.
-static VERSIONS: Mutex<Vec<(PathBuf, Option<SystemTime>, Option<String>)>> = Mutex::new(Vec::new());
+/// Versions already read, by program and its on-disk stamp, so each Settings read doesn't start
+/// the CLI again. Failed or timed-out probes are never remembered for good: they back off briefly
+/// and try again.
+static VERSIONS: LazyLock<ProgramProbeCache<PathBuf, String>> =
+    LazyLock::new(ProgramProbeCache::new);
 
-fn version_of(executable: &Path) -> Option<String> {
-    let modified = std::fs::metadata(executable)
-        .and_then(|meta| meta.modified())
-        .ok();
-    let mut cache = VERSIONS.lock().unwrap_or_else(|error| error.into_inner());
-    if let Some((_, _, version)) = cache
-        .iter()
-        .find(|(path, at, _)| path == executable && *at == modified)
-    {
-        return version.clone();
-    }
-    let version = read_version(executable);
-    cache.retain(|(path, _, _)| path != executable);
-    cache.push((executable.to_path_buf(), modified, version.clone()));
-    version
+fn version_of(executable: &Path) -> ProbeRead<String> {
+    VERSIONS.get_or_probe_file(executable, || match read_version(executable) {
+        Some(version) => ProbeOutcome::Good(version),
+        None => ProbeOutcome::Failed(None),
+    })
+}
+
+/// Drops failed/backed-off version checks so an explicit refresh tries again immediately.
+pub(super) fn forget_failed_versions() {
+    VERSIONS.clear_failures();
 }
 
 /// The CLI Ghostex uses: the first `executor` on PATH or in the installers' folders that is
@@ -115,6 +113,8 @@ fn version_of(executable: &Path) -> Option<String> {
 pub(super) struct Found {
     pub(super) executable: PathBuf,
     pub(super) version: Option<String>,
+    /// When a failed or timed-out `--version` check may next retry (`None` when it answered).
+    pub(super) retry_at: Option<Instant>,
 }
 
 impl Found {
@@ -139,16 +139,25 @@ pub(super) fn find() -> Option<Found> {
     }
     let found: Vec<Found> = candidates
         .into_iter()
-        .map(|executable| Found {
-            version: version_of(&executable),
-            executable,
+        .map(|executable| {
+            let read = version_of(&executable);
+            Found {
+                executable,
+                version: read.value,
+                retry_at: read.retry_at,
+            }
         })
         .collect();
-    found
+    if let Some(usable) = found.iter().find(|candidate| candidate.usable()) {
+        return Some(usable.clone());
+    }
+    let earliest_retry = found
         .iter()
-        .find(|candidate| candidate.usable())
-        .or_else(|| found.first())
-        .cloned()
+        .filter_map(|candidate| candidate.retry_at)
+        .min();
+    let mut first = found.into_iter().next()?;
+    first.retry_at = earliest_retry;
+    Some(first)
 }
 
 /// What the CLI's sign-in reaches, from `executor whoami`.

@@ -7,7 +7,7 @@
 //! gxserver (`store_machine_gxserver_rpc`, remote_conn/settings_rpc.rs).
 //!
 //! CDXC:Coordinators 2026-12-18 DECISION:
-//! User (issue #1814, Live page Q1932 "picker=all"): the "Editing settings for" computer picker goes on every per-computer Settings page, Coordinators first, so the setup a coordinator on another computer follows can be changed from here. Supersedes the same day's line that only named this computer. The Playbook rows are this computer's own Settings, so with another computer picked the page says where to change them instead of showing this computer's.
+//! User (issue #1814, Live page Q1932 "picker=all"): the computer picker goes on every per-computer Settings page, Coordinators first (since 2026-12-28 in the page's title: CDXC:Settings in ../computer_title.rs), so the setup a coordinator on another computer follows can be changed from here. Supersedes the same day's line that only named this computer. The Playbook rows are this computer's own Settings, so with another computer picked the page says where to change them instead of showing this computer's.
 //!
 //! CDXC:Coordinators 2026-12-08 DECISION:
 //! User (Q401, Q402): a Coordinators page in Settings under Agents and accounts with Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait), which computers threads may run on, and the playbook, effort level, board and Quiet View rows moved here from the Chat page. (Q405) How coordinators work is a link here, never pushed into Needs you. Which accounts threads may use stays on the Accounts page; this page only links to it. Since 2026-12-08 (user: "remove this section please", "remove this setting we dont need it, lets adhere to the rules of coordinator v2") the page has no Your coordinators list with Tell it to re-read (Q400, superseded) and no Answers as Live pages switch. (The weekly cap was removed on 2026-12-24 at the user's request: server/src/ghostex_cli/coordinator/thread_account.rs.)
@@ -327,32 +327,34 @@ impl CoordinatorsTab {
         self.reload(cx);
     }
 
-    fn picker_block(
+    /// Copy from another computer (coordinators/copy_from.rs), while there is one.
+    fn copy_block(
         &mut self,
         p: &SettingsPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<PageBlock> {
-        let actions = self.copy_action(p, window, cx);
-        let rows = self.copy_rows(p, cx);
-        let picker = machine_picker::render_machine_picker_with(
-            self,
-            p,
-            &self.store.clone(),
-            |shown| {
-                match shown {
-                Some(name) => format!(
-                    "Showing the coordinator setup on {name}. Coordinators running on {name} start threads with it."
+        // With one computer there is none to copy from, also when Sync still names a main one.
+        if machine_picker::store_choices(self.store.read(cx)).len() < 2 {
+            return None;
+        }
+        let action = self.copy_action(p, window, cx);
+        let mut rows = Vec::new();
+        if let Some(action) = action {
+            rows.push(setting_row::<Self>(
+                p,
+                "coordinator-copy-row",
+                RowSpec::new("Copy another computer's setup").description(
+                    "A coordinator uses the setup of the computer it runs on. This takes over another computer's, and shows what changes first.",
                 ),
-                None => "A coordinator uses the setup of the computer it runs on. Pick a connected computer to change its setup.".to_string(),
-            }
-            },
-            actions,
-            rows,
-            window,
-            cx,
-        )?;
-        Some(PageBlock::plain(picker))
+                None,
+                action,
+                cx,
+            ));
+        }
+        rows.extend(self.copy_rows(p, cx));
+        settings_section(p, "", None, None, rows)
+            .map(|section| PageBlock::plain(section.into_any_element()))
     }
 
     fn agents(&self) -> Vec<Value> {
@@ -817,7 +819,7 @@ impl Render for CoordinatorsTab {
         self.follow_picked_machine(cx);
         let mut blocks: Vec<PageBlock> = Vec::new();
         if !search.tab.is_searching {
-            blocks.extend(self.picker_block(&p, window, cx));
+            blocks.extend(self.copy_block(&p, window, cx));
             if self.machine.is_none()
                 && let Some(row) = super::follow_main::follow_main_section(
                     self,

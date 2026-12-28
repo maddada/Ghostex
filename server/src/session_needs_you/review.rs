@@ -34,8 +34,22 @@ use super::store::{self, AnswerDelivery, NeedsYouRecord, StatusNote, RUNTIME_KEY
 
 /// The `item` a review call names on `/api/coordinatorBoard`.
 pub(crate) const REVIEW_ITEM: &str = "review";
-/// How long an approval waits before the agent hears it: the toast's 8 seconds and its own trip.
+/// How long an approval waits before the agent hears it when the client does not say (one from before
+/// 2026-12-28): its toast's 8 seconds and its own trip.
 const UNDO_WAIT_MS: i64 = 10_000;
+/// The longest wait a client can ask for: Unsend's longest and a little more.
+const MAX_WAIT_MS: i64 = 90_000;
+/// What is added to the client's `waitMs`, for an Undo pressed at the last moment on a slow link.
+const UNDO_TRIP_MS: i64 = 2_000;
+
+/// The wait of an approval: as long as its Undo shows, none for a client that shows no Undo.
+fn wait_of(params: &Map<String, Value>) -> i64 {
+    match params.get("waitMs").and_then(Value::as_i64) {
+        None => UNDO_WAIT_MS,
+        Some(ms) if ms <= 0 => 0,
+        Some(ms) => ms.min(MAX_WAIT_MS) + UNDO_TRIP_MS,
+    }
+}
 /// Seconds before each retry, as a suggestion's answer waits.
 const RETRY_DELAYS: [i64; 5] = [5, 10, 20, 40, 60];
 /// How many opened items, moved items and settled approvals a session keeps; the oldest go first.
@@ -461,7 +475,7 @@ pub(super) fn handle(
                 delivery: Some(AnswerDelivery {
                     message: message_for(&items),
                     request_id: format!("approval-{project_id}-{session_id}-{approval}"),
-                    next_at: now_ms() + UNDO_WAIT_MS,
+                    next_at: now_ms() + wait_of(params),
                     ..AnswerDelivery::default()
                 }),
                 undone: false,

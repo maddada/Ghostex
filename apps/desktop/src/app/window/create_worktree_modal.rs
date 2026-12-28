@@ -921,6 +921,7 @@ impl GpuiCreateWorktreeModalWindow {
                 border: p.hairline,
                 focus_border: p.focus_border,
                 text_size: 13.0,
+                radius: crate::app::window::native_modal_kit::MODAL_RADIUS_CONTROL,
             };
         }
         if p.light {
@@ -929,6 +930,7 @@ impl GpuiCreateWorktreeModalWindow {
                 border: modal_rgba(0x000000, 0.16),
                 focus_border: rgb(0x525252),
                 text_size: 13.0,
+                radius: crate::app::window::native_modal_kit::MODAL_RADIUS_CONTROL,
             }
         } else {
             ModalFieldSkin {
@@ -936,6 +938,7 @@ impl GpuiCreateWorktreeModalWindow {
                 border: modal_rgba(0xffffff, 0.08),
                 focus_border: modal_rgba(0xffffff, 0.28),
                 text_size: 13.0,
+                radius: crate::app::window::native_modal_kit::MODAL_RADIUS_CONTROL,
             }
         }
     }

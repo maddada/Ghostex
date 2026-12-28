@@ -250,6 +250,7 @@ impl GhostexGpuiApp {
                         title,
                     },
                     remote,
+                    Some(gpui::Window::window_handle(window)),
                     cx,
                 );
             }
@@ -1025,6 +1026,12 @@ impl GhostexGpuiApp {
             self.open_session_chat_file_near(
                 session_id, path, line, column, view, near, window, cx,
             );
+            return;
+        }
+        // The chat goes on in its worktree. That comes by itself, not from a click in the chat, so
+        // the keyboard stays where the user has it.
+        if action == "openAgentSession" && message["inPlace"] == true {
+            self.select_session_chat_fork_branch(session_id, &message, cx);
             return;
         }
         // The chat surface is only interactive as a rendered pane's active

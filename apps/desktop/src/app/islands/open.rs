@@ -4,14 +4,14 @@
 //! created) ends here instead of in a tab of today's window.
 
 use ghostex_gx_core::{
-    MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages,
-    session_claude_cloud_page,
+    MachineId, SessionKey, is_pending_session_id,
+    session_chat_view_unavailable_showing_cloud_pages, session_claude_cloud_page,
 };
 use ghostex_islands_core::{Action, Content, ContentId, ContentKind};
 use gpui::{Context, Entity};
 use serde_json::json;
 
-use super::chats::{content_id, shell_id, workspace_key, workspace_project_id};
+use super::chats::{News, content_id, shell_id, workspace_key, workspace_project_id};
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::gx_rpc;
 use crate::app::helpers::{GpuiRemoteAttachSessionReference, gpui_sidebar_agent_icon};
@@ -117,6 +117,10 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<Content> {
         let asked = self.take_row_open(&session);
+        if is_pending_session_id(&session.session_id) && self.failed_start(&session).is_none() {
+            self.islands_wait_for_row(&session, asked, cx);
+            return None;
+        }
         if self.session_popups.containing(&session).is_some() && self.pops_out_now(&session) {
             self.islands_follow_popups(cx);
         }
@@ -135,14 +139,32 @@ impl GhostexGpuiApp {
             .map(|content| content.kind)
             .or_else(|| self.island_kind(&session, wants))
         else {
+            self.islands_pick_ended(Some(&session), cx);
             self.islands_open_cloud_chat(&session, cx);
             return None;
         };
         self.islands_uncover();
         let stage = self.islands_stage(cx);
         let content = self.island_opened(session.clone(), kind);
+        // CDXC:Drafts 2026-12-28 WHY:
+        // An island has no Agents tab, so the Chat launch intent that claims a new chat's first text never runs for it: a chat that a card started with text opened with an empty box. The island asks itself when it opens. A chat that is no draft any more has outlived that text.
+        if open.is_none() && kind == ContentKind::Chat {
+            let row = self.gx_store.core.presentation().session(&session);
+            if row.is_none_or(|row| row.is_draft) {
+                self.request_session_chat_launch_draft(shell_id(content.id), cx);
+            }
+        }
+        let waited = self.island_gives_place(&session);
+        let waited = waited.filter(|_| open.is_none());
+        if let Some(pane) = waited {
+            self.island_is_now(pane, content, session.clone(), cx);
+        }
+        let first = stage.read(cx).scene.lanes.list().is_empty();
+        if first && self.gx_store_chat_is_unused(&session) == Some(true) {
+            self.islands.lanes.message_boxes.insert(content.id);
+        }
         let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
-        let over = match asked {
+        let over = match asked.filter(|_| waited.is_none()) {
             Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),
             Some(RowOpen::Beside) | None => Vec::new(),
         };
@@ -161,10 +183,50 @@ impl GhostexGpuiApp {
         Some(content)
     }
 
+    /// Opens a side chat, or goes to it, as a pane of its own right of its main chat.
+    ///
+    /// CDXC:SideChats 2026-12-28 WHY:
+    /// Flow opened Classic's side panel view of side chats as a pane. That view draws the tab Classic has on screen, which is none while Flow shows, so the pane stayed empty. In Flow every chat is a pane, and a side chat is one too.
+    pub(crate) fn islands_open_side_chat(
+        &mut self,
+        side_chat: SessionKey,
+        main: Option<SessionKey>,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.islands.contents.id_of(&side_chat);
+        if open.and_then(|id| self.island_content(id, cx)).is_none() {
+            let main = main.or_else(|| self.gx_store_main_chat_of(&side_chat));
+            let main = main.and_then(|main| self.islands.contents.id_of(&main));
+            let content = self.island_opened(side_chat.clone(), ContentKind::Chat);
+            if let Some(main) = main {
+                self.islands.contents.came_from(content.id, main);
+                if !self.is_popped_out(main) {
+                    let stage = self.islands_stage(cx);
+                    stage.update(cx, |stage, cx| {
+                        stage.open_beside(content, Some(main), true, cx)
+                    });
+                }
+            }
+        }
+        let chat = Some(GpuiPreferredAgentInterface::Chat);
+        self.islands_open(side_chat, chat, true, cx);
+    }
+
+    /// The side chat was deleted: its pane closes at once, before the lists say so.
+    pub(crate) fn islands_close_side_chat(
+        &mut self,
+        side_chat: &SessionKey,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.islands.contents.id_of(side_chat) {
+            self.islands_take_news(News::gone(id), cx);
+        }
+    }
+
     /// The chats open in the strips, the one used last first: what a click in the sidebar opens a
     /// session in the place of. An agent's session is one in its terminal too; it goes on running
     /// like any chat that is closed here. A plain terminal is none: closing it would end it.
-    fn islands_chats_by_use(&self, cx: &gpui::App) -> Vec<ContentId> {
+    pub(super) fn islands_chats_by_use(&self, cx: &gpui::App) -> Vec<ContentId> {
         let Some(stage) = self.islands.stage.as_ref() else {
             return Vec::new();
         };
@@ -174,6 +236,9 @@ impl GhostexGpuiApp {
             ContentKind::Terminal => self.island_agent_icon(shell_id(content.id)).is_some(),
             ContentKind::Page | ContentKind::View => false,
         };
+        // The card of one that did not start stays until it is closed.
+        let is_chat =
+            |content: &Content| is_chat(content) && !self.island_is_failed_start(content.id);
         let mut chats: Vec<_> = lanes.contents().filter(is_chat).map(|c| c.id).collect();
         // After a start nothing was used yet, and each strip stands at the island it was left at.
         let left_at = lanes.contents_in_front();
@@ -253,6 +318,7 @@ impl GhostexGpuiApp {
             }
             // Its first message starts it, and that is typed in the chat.
             Some(row) if row.claude_cloud.is_some() => false,
+            Some(row) if row.side_chat_parent_session_id.is_some() => false,
             Some(row) if row.non_cli_mode || row.is_draft => {
                 session_chat_view_unavailable_showing_cloud_pages(&self.gx_store.core, session)
             }
@@ -315,6 +381,16 @@ impl GhostexGpuiApp {
     ) {
         let stage = self.islands_stage(cx);
         let closing = stage.read(cx).closing(close);
+        if closing
+            .iter()
+            .any(|content| self.island_is_failed_start(content.id))
+        {
+            if self.islands_close_failed_starts(&closing, cx) {
+                self.islands_close(close, source, cx);
+            }
+            return;
+        }
+        let waiting: Vec<_> = closing.iter().map(|content| content.id).collect();
         let pages = closing
             .iter()
             .filter_map(|content| {
@@ -339,6 +415,9 @@ impl GhostexGpuiApp {
             )
         {
             return;
+        }
+        for pane in waiting {
+            self.island_pick_was_closed(pane, cx);
         }
         let focused = self.islands.focused;
         let closed = pages.iter().find(|(id, _)| Some(*id) == focused);
@@ -473,7 +552,7 @@ impl GhostexGpuiApp {
         true
     }
 
-    fn island_is_now(
+    pub(super) fn island_is_now(
         &mut self,
         island: ContentId,
         chat: Content,

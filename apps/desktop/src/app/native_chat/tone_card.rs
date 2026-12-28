@@ -192,91 +192,11 @@ impl NativeChatView {
         read_on: Option<ToneReadOn>,
         p: &ChatAppearance,
     ) -> AnyElement {
-        let s = p.scale;
-        let v = &VISUAL.shell;
-        let radius = v.radius * s;
-        let inner_radius = px((radius - 1.0).max(0.0));
-        let has_body = !parts.body.is_empty();
-        let has_footer = !parts.footer_start.is_empty()
-            || parts.footer_note.is_some()
-            || !parts.footer_end.is_empty();
-        let title_child = match title_display.filter(|d| super::approval_text::has_spans(d)) {
-            Some(display) => super::approval_text::render_inline(display, &parts.title, p),
-            None => parts.title.into_any_element(),
-        };
-        let detail_child = match detail_display.filter(|d| super::approval_text::has_spans(d)) {
-            Some(display) => super::approval_text::render_inline(display, &parts.detail, p),
-            None => parts.detail.clone().into_any_element(),
-        };
-        let title_column = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            // A notice's title can be a whole sentence, so it wraps rather than losing its end.
-            .child(
-                div()
-                    .text_size(px(v.title_size * s))
-                    .line_height(px(v.title_line_height * s))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.foreground)
-                    .child(title_child),
-            )
-            .when(!parts.detail.is_empty(), |column| {
-                column.child(
-                    div()
-                        .truncate()
-                        .text_size(px(v.detail_size * s))
-                        .line_height(px(v.detail_line_height * s))
-                        .text_color(p.muted)
-                        .child(detail_child),
-                )
-            });
-        let row = div()
-            .flex()
-            .items_center()
-            .gap(px(v.header_gap * s))
-            .px(px(v.pad_x * s))
-            .py(px(v.pad_y * s))
-            .child(if parts.look.icon_on_title {
-                div()
-                    .self_start()
-                    .flex_shrink_0()
-                    .h(px(v.title_line_height * s))
-                    .flex()
-                    .items_center()
-                    .child(tone_tile(&parts.look, p))
-                    .into_any_element()
-            } else {
-                tone_tile(&parts.look, p)
-            })
-            .child(title_column)
-            .children(parts.trailing);
-        let header = match header {
-            Some(press) => press(row)
-                .hover(|style| style.bg(super::cards::card_hover_fill(p)))
-                .map(|this| {
-                    if has_body || has_footer {
-                        this.rounded_t(inner_radius)
-                    } else {
-                        this.rounded(inner_radius)
-                    }
-                })
-                .into_any_element(),
-            None => row.into_any_element(),
-        };
-        let body = has_body.then(|| {
-            let column = div()
-                .flex()
-                .flex_col()
-                .gap(px(12.0 * s))
-                .px(px(v.pad_x * s))
-                .pb(px(v.pad_x * s))
-                .text_size(px(14.0 * s))
-                .line_height(px(21.0 * s))
-                .children(parts.body)
-                .into_any_element();
-            match motion {
+        draw_tone_card(
+            parts,
+            title_display,
+            detail_display,
+            |column| match motion {
                 Some(ToneBodyMotion {
                     key,
                     frame: Some(frame),
@@ -296,68 +216,11 @@ impl NativeChatView {
                     key, shut: true, ..
                 }) => measured(self.disclosure_floor(key), column),
                 _ => column,
-            }
-        });
-        // CDXC:SessionChat 2026-11-16 WHY: The header and the action row never shrink; only the
-        // body does, scrolling inside itself, so a card squeezed by its container (the Approvals
-        // menu) keeps its Yes / No in sight instead of cutting them off. A card with the room it
-        // needs (the transcript, the chat box's dock) lays out exactly as before: the body is a
-        // block box as tall as its content, and the scroll has nothing to move.
-        // SEE-ALSO: apps/mobile/app/src/chat/native/cards/RelayedApprovalCard.tsx (`RelayedApprovalsMenu`).
-        let body = body.map(|body| match read_on {
-            Some(ToneReadOn { on, redraw }) => on
-                .in_menu("tone-card-body", div().child(body), v.pad_x, p, redraw)
-                .into_any_element(),
-            None => div()
-                .id("tone-card-body")
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(body)
-                .into_any_element(),
-        });
-        div()
-            .relative()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .border_1()
-            .border_color(p.input_border)
-            .rounded(px(radius))
-            .bg(p.card_panel)
-            .overflow_hidden()
-            .text_color(p.card_muted)
-            .child(div().flex_shrink_0().child(header))
-            .when_some(body, |card, body| card.child(body))
-            .when(has_footer, |card| {
-                card.child(
-                    div()
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(8.0 * s))
-                        .px(px(v.pad_x * s))
-                        .pb(px(12.0 * s))
-                        .when(!has_body, |footer| footer.pt(px(0.0)))
-                        .children(parts.footer_start)
-                        .when_some(parts.footer_note, |footer, note| {
-                            footer.child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(v.detail_size * s))
-                                    .line_height(px(v.detail_line_height * s))
-                                    .text_color(p.muted)
-                                    .child(note),
-                            )
-                        })
-                        .when(!parts.footer_end.is_empty(), |footer| {
-                            footer.child(tone_card_actions(parts.footer_end, s))
-                        }),
-                )
-            })
-            .into_any_element()
+            },
+            header,
+            read_on,
+            p,
+        )
     }
 
     /// A footer button. `hint` is the keyboard shortcut drawn beside the label.
@@ -424,34 +287,7 @@ impl NativeChatView {
         p: &ChatAppearance,
         tip: impl Fn(gpui_component::tooltip::Tooltip) -> gpui_component::tooltip::Tooltip + 'static,
     ) -> Stateful<Div> {
-        let s = p.scale;
-        let v = &VISUAL.shell;
-        let name = label.to_owned();
-        div()
-            .id(id)
-            .role(gpui::Role::Button)
-            .aria_label(label.to_owned())
-            .size(px(v.button_height * s))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(v.button_radius * s))
-            .border_1()
-            .chat_filled(p.neutral_button_fills(), !disabled)
-            .text_color(p.foreground)
-            .when(disabled, |button| button.opacity(0.5))
-            .when(!disabled, |button| button.chat_cursor_pointer())
-            .tooltip(move |window, cx| {
-                tip(crate::app::screenshot_mode::tooltip(name.clone())).build(window, cx)
-            })
-            .child(
-                gpui::svg()
-                    .path(icon)
-                    .size(px(15.0 * s))
-                    .text_color(p.foreground)
-                    .flex_shrink_0(),
-            )
+        draw_square_icon_button(id, label, icon, disabled, p, tip)
     }
 
     /// A footer button whose label changes while the card stays open (a menu's highlighted row).
@@ -470,88 +306,7 @@ impl NativeChatView {
         slot_width: Option<f32>,
         p: &ChatAppearance,
     ) -> Stateful<Div> {
-        let s = p.scale;
-        let v = &VISUAL.shell;
-        let (fills, text) = match kind {
-            ToneButton::Primary => (
-                ChatButtonFills {
-                    rest: p.control_primary,
-                    hover: p.control_primary.opacity(0.88),
-                    pressed: p.control_primary.opacity(0.8),
-                },
-                p.background,
-            ),
-            ToneButton::Secondary => (p.neutral_button_fills(), p.foreground),
-            ToneButton::Danger => (p.neutral_button_fills(), p.error()),
-        };
-        div()
-            .id(id)
-            .role(gpui::Role::Button)
-            .aria_label(label.to_owned())
-            .h(px(v.button_height * s))
-            .px(px(11.0 * s))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(6.0 * s))
-            .rounded(px(v.button_radius * s))
-            .border_1()
-            .chat_filled(fills, !disabled)
-            .text_size(px(v.button_text_size * s))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(text)
-            .when(disabled, |button| button.opacity(0.5))
-            .when(!disabled, |button| button.chat_cursor_pointer())
-            .when_some(icon, |button, icon| {
-                button.child(
-                    gpui::svg()
-                        .path(icon)
-                        .size(px(14.0 * s))
-                        .text_color(text)
-                        .flex_shrink_0(),
-                )
-            })
-            .when_some(slot_width, |button, width| {
-                button
-                    .w(px(width * s))
-                    .flex_shrink(1.0)
-                    .min_w_0()
-                    .justify_center()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(label.to_owned()),
-                    )
-            })
-            .when(slot_width.is_none(), |button| {
-                button.child(label.to_owned())
-            })
-            .when_some(hint, |button, hint| {
-                let primary = kind == ToneButton::Primary;
-                button.child(
-                    div()
-                        .px(px(5.0 * s))
-                        .rounded(px(5.0 * s))
-                        .border_1()
-                        .border_color(if primary {
-                            p.background.opacity(0.18)
-                        } else {
-                            p.foreground.opacity(0.12)
-                        })
-                        .font_family(super::fonts::CHAT_MONO)
-                        .text_size(px(11.0 * s))
-                        .line_height(px(16.0 * s))
-                        .text_color(if primary {
-                            p.background.opacity(0.7)
-                        } else {
-                            p.muted
-                        })
-                        .child(hint),
-                )
-            })
+        draw_tone_button(id, label, icon, kind, hint, disabled, slot_width, p)
     }
 
     /// The dismiss button at a tone card header's right end, the circled X every chat card uses,
@@ -647,6 +402,311 @@ pub(super) fn command_box(command: String, shell: bool, p: &ChatAppearance) -> A
 /// right aligned on every line. A spacer between them and the wrapping footer pushed the first line of a four-button notice right
 /// in a narrow chat and started the wrapped line at the left.
 /// SEE-ALSO: apps/mobile/app/src/chat/native/cards/ToneCard.tsx
+/// [`NativeChatView::tone_card_with_displays`]; `in_motion` clips a body that folds.
+pub(super) fn draw_tone_card(
+    parts: ToneCardParts,
+    title_display: Option<&serde_json::Value>,
+    detail_display: Option<&serde_json::Value>,
+    in_motion: impl FnOnce(AnyElement) -> AnyElement,
+    header: Option<Box<dyn FnOnce(Div) -> Stateful<Div>>>,
+    read_on: Option<ToneReadOn>,
+    p: &ChatAppearance,
+) -> AnyElement {
+    let s = p.scale;
+    let v = &VISUAL.shell;
+    let radius = v.radius * s;
+    let inner_radius = px((radius - 1.0).max(0.0));
+    let has_body = !parts.body.is_empty();
+    let has_footer = !parts.footer_start.is_empty()
+        || parts.footer_note.is_some()
+        || !parts.footer_end.is_empty();
+    let title_child = match title_display.filter(|d| super::approval_text::has_spans(d)) {
+        Some(display) => super::approval_text::render_inline(display, &parts.title, p),
+        None => parts.title.into_any_element(),
+    };
+    let detail_child = match detail_display.filter(|d| super::approval_text::has_spans(d)) {
+        Some(display) => super::approval_text::render_inline(display, &parts.detail, p),
+        None => parts.detail.clone().into_any_element(),
+    };
+    let title_column = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        // A notice's title can be a whole sentence, so it wraps rather than losing its end.
+        .child(
+            div()
+                .text_size(px(v.title_size * s))
+                .line_height(px(v.title_line_height * s))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.foreground)
+                .child(title_child),
+        )
+        .when(!parts.detail.is_empty(), |column| {
+            column.child(
+                div()
+                    .truncate()
+                    .text_size(px(v.detail_size * s))
+                    .line_height(px(v.detail_line_height * s))
+                    .text_color(p.muted)
+                    .child(detail_child),
+            )
+        });
+    let row = div()
+        .flex()
+        .items_center()
+        .gap(px(v.header_gap * s))
+        .px(px(v.pad_x * s))
+        .py(px(v.pad_y * s))
+        .child(if parts.look.icon_on_title {
+            div()
+                .self_start()
+                .flex_shrink_0()
+                .h(px(v.title_line_height * s))
+                .flex()
+                .items_center()
+                .child(tone_tile(&parts.look, p))
+                .into_any_element()
+        } else {
+            tone_tile(&parts.look, p)
+        })
+        .child(title_column)
+        .children(parts.trailing);
+    let header = match header {
+        Some(press) => press(row)
+            .hover(|style| style.bg(super::cards::card_hover_fill(p)))
+            .map(|this| {
+                if has_body || has_footer {
+                    this.rounded_t(inner_radius)
+                } else {
+                    this.rounded(inner_radius)
+                }
+            })
+            .into_any_element(),
+        None => row.into_any_element(),
+    };
+    let body = has_body.then(|| {
+        let column = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0 * s))
+            .px(px(v.pad_x * s))
+            .pb(px(v.pad_x * s))
+            .text_size(px(14.0 * s))
+            .line_height(px(21.0 * s))
+            .children(parts.body)
+            .into_any_element();
+        in_motion(column)
+    });
+    // CDXC:SessionChat 2026-11-16 WHY: The header and the action row never shrink; only the
+    // body does, scrolling inside itself, so a card squeezed by its container (the Approvals
+    // menu) keeps its Yes / No in sight instead of cutting them off. A card with the room it
+    // needs (the transcript, the chat box's dock) lays out exactly as before: the body is a
+    // block box as tall as its content, and the scroll has nothing to move.
+    // SEE-ALSO: apps/mobile/app/src/chat/native/cards/RelayedApprovalCard.tsx (`RelayedApprovalsMenu`).
+    let body = body.map(|body| match read_on {
+        Some(ToneReadOn { on, redraw }) => on
+            .in_menu("tone-card-body", div().child(body), v.pad_x, p, redraw)
+            .into_any_element(),
+        None => div()
+            .id("tone-card-body")
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(body)
+            .into_any_element(),
+    });
+    div()
+        .relative()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .border_1()
+        .border_color(p.input_border)
+        .rounded(px(radius))
+        .bg(p.card_panel)
+        .overflow_hidden()
+        .text_color(p.card_muted)
+        .child(div().flex_shrink_0().child(header))
+        .when_some(body, |card, body| card.child(body))
+        .when(has_footer, |card| {
+            card.child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0 * s))
+                    .px(px(v.pad_x * s))
+                    .pb(px(12.0 * s))
+                    .when(!has_body, |footer| footer.pt(px(0.0)))
+                    .children(parts.footer_start)
+                    .when_some(parts.footer_note, |footer, note| {
+                        footer.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(v.detail_size * s))
+                                .line_height(px(v.detail_line_height * s))
+                                .text_color(p.muted)
+                                .child(note),
+                        )
+                    })
+                    .when(!parts.footer_end.is_empty(), |footer| {
+                        footer.child(tone_card_actions(parts.footer_end, s))
+                    }),
+            )
+        })
+        .into_any_element()
+}
+
+/// [`NativeChatView::tone_square_icon_button_with_tip`], for a card that is in no chat.
+pub(super) fn draw_square_icon_button(
+    id: impl Into<gpui::ElementId>,
+    label: &str,
+    icon: &'static str,
+    disabled: bool,
+    p: &ChatAppearance,
+    tip: impl Fn(gpui_component::tooltip::Tooltip) -> gpui_component::tooltip::Tooltip + 'static,
+) -> Stateful<Div> {
+    let s = p.scale;
+    let v = &VISUAL.shell;
+    let name = label.to_owned();
+    let (size, radius) = if p.on_card {
+        use super::floating_card::{CARD_BUTTON_HEIGHT, CARD_CONTROL_RADIUS};
+        (CARD_BUTTON_HEIGHT, CARD_CONTROL_RADIUS)
+    } else {
+        (v.button_height, v.button_radius)
+    };
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label.to_owned())
+        .size(px(size * s))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius * s))
+        .border_1()
+        .chat_filled(p.neutral_button_fills(), !disabled)
+        .text_color(p.foreground)
+        .when(disabled, |button| button.opacity(0.5))
+        .when(!disabled, |button| button.chat_cursor_pointer())
+        .tooltip(move |window, cx| {
+            tip(crate::app::screenshot_mode::tooltip(name.clone())).build(window, cx)
+        })
+        .child(
+            gpui::svg()
+                .path(icon)
+                .size(px(15.0 * s))
+                .text_color(p.foreground)
+                .flex_shrink_0(),
+        )
+}
+
+/// [`NativeChatView::tone_button_in_slot`], for a card that is in no chat (start_failure_card.rs).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_tone_button(
+    id: impl Into<gpui::ElementId>,
+    label: &str,
+    icon: Option<&'static str>,
+    kind: ToneButton,
+    hint: Option<String>,
+    disabled: bool,
+    slot_width: Option<f32>,
+    p: &ChatAppearance,
+) -> Stateful<Div> {
+    let s = p.scale;
+    let v = &VISUAL.shell;
+    let (fills, text) = match kind {
+        ToneButton::Primary => (
+            ChatButtonFills {
+                rest: p.control_primary,
+                hover: p.control_primary.opacity(0.88),
+                pressed: p.control_primary.opacity(0.8),
+            },
+            p.background,
+        ),
+        ToneButton::Secondary => (p.neutral_button_fills(), p.foreground),
+        ToneButton::Danger => (p.neutral_button_fills(), p.error()),
+    };
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label.to_owned())
+        .h(px(v.button_height * s))
+        .px(px(11.0 * s))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(6.0 * s))
+        .text_color(text)
+        .map(|button| {
+            if p.on_card && kind != ToneButton::Primary {
+                return super::floating_card::card_button_look(button, !disabled, p);
+            }
+            button
+                .rounded(px(v.button_radius * s))
+                .border_1()
+                .chat_filled(fills, !disabled)
+                .text_size(px(v.button_text_size * s))
+                .font_weight(FontWeight::MEDIUM)
+        })
+        .when(disabled, |button| button.opacity(0.5))
+        .when(!disabled, |button| button.chat_cursor_pointer())
+        .when_some(icon, |button, icon| {
+            button.child(
+                gpui::svg()
+                    .path(icon)
+                    .size(px(14.0 * s))
+                    .text_color(text)
+                    .flex_shrink_0(),
+            )
+        })
+        .when_some(slot_width, |button, width| {
+            button
+                .w(px(width * s))
+                .flex_shrink(1.0)
+                .min_w_0()
+                .justify_center()
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .child(label.to_owned()),
+                )
+        })
+        .when(slot_width.is_none(), |button| {
+            button.child(label.to_owned())
+        })
+        .when_some(hint, |button, hint| {
+            let primary = kind == ToneButton::Primary;
+            button.child(
+                div()
+                    .px(px(5.0 * s))
+                    .rounded(px(5.0 * s))
+                    .border_1()
+                    .border_color(if primary {
+                        p.background.opacity(0.18)
+                    } else {
+                        p.foreground.opacity(0.12)
+                    })
+                    .font_family(super::fonts::CHAT_MONO)
+                    .text_size(px(11.0 * s))
+                    .line_height(px(16.0 * s))
+                    .text_color(if primary {
+                        p.background.opacity(0.7)
+                    } else {
+                        p.muted
+                    })
+                    .child(hint),
+            )
+        })
+}
+
 fn tone_card_actions(actions: Vec<AnyElement>, s: f32) -> Div {
     div()
         .flex_auto()

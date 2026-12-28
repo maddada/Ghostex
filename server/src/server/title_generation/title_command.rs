@@ -401,6 +401,7 @@ async fn record_background_model_outcome_async(
     .await;
 }
 
+#[crate::one_copy]
 pub(crate) async fn run_title_generation_for_job(
     state: &AppState,
     cwd: Option<&str>,

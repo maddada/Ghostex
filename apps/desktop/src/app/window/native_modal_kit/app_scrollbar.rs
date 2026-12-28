@@ -12,7 +12,7 @@ use gpui::{Hsla, Pixels, px, rgb};
 use gpui_component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode, ScrollbarStyles};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-/// The settings key of Settings > Interface > Window & layout > Scrollbars.
+/// The settings key of Settings > General > Power User Flags > Scrollbars.
 pub(crate) const SCROLLBARS_SETTING: &str = "scrollbars";
 
 /// The hairline's width at rest.
@@ -27,7 +27,7 @@ pub(crate) const APP_SCROLLBAR_STRIP: f32 = 12.0;
 /// The shortest the thumb gets.
 const APP_SCROLLBAR_MIN_THUMB: f32 = 32.0;
 
-/// Settings > Interface > Window & layout > Scrollbars.
+/// Settings > General > Power User Flags > Scrollbars.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScrollbarsChoice {
     /// Follow the computer: always shown when it says so, else only while scrolling.

@@ -18,7 +18,8 @@ use super::parts::{icon_button, small_button};
 use super::rows::text;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{
-    InboxItemRef, InboxSweep, InboxWrite, SnoozeSection, can_read_pings, can_sweep, offered,
+    InboxItemRef, InboxSweep, InboxWrite, SnoozeSection, can_read_pings, can_sweep, done_words,
+    offered,
 };
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
@@ -48,7 +49,7 @@ fn answer_command(session: &SessionKey, row: &Value, command: &Value, words: &st
         "item": row["id"],
         "offer": row["offer"],
         "command": command,
-        "words": format!("{words}: {}", text(row, "title")),
+        "words": done_words(words, text(row, "title")),
     })
 }
 
@@ -65,7 +66,7 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
                 "label": label,
                 "detail": description,
                 "twoLineRow": true,
-                "command": answer_command(session, row, &answer["command"], label),
+                "command": answer_command(session, row, &answer["command"], &format!("Sent: {label}")),
             });
             // An answer that goes on in its chat (an expiring reset's prepared prompt).
             item["command"]["opensChat"] = json!(answer["opensChat"] == true);
@@ -77,9 +78,19 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// What a row's ⋯ and right-click have, and with `on_screen` the ⋯ of the item that is open in
-/// Catch up, whose bar has Approve, Reply, Snooze and Seen, and whose page has its own Ask for
-/// changes. `key` names the item; `gone` when it was answered somewhere else; `agents_shown` when its
+/// Whose ⋯ an item's menu is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MenuPlace {
+    /// A row's, and its right click's.
+    Row,
+    /// The item's that is open in Catch up, whose bar has Approve, Reply, Snooze and Seen, and whose
+    /// page has its own Ask for changes.
+    CatchUp,
+    /// The card's its row opened, whose foot has the same but Snooze.
+    Card,
+}
+
+/// What an item's ⋯ has at `place`. `key` names the item; `gone` when it was answered somewhere else; `agents_shown` when its
 /// card shows its links and numbers.
 ///
 /// Which rows and in what order is the item's own `menu` (gx-chat-core `extras/inbox_menu.rs`), the
@@ -88,10 +99,11 @@ pub(super) fn item_menu(
     session: &SessionKey,
     row: &Value,
     key: &str,
-    on_screen: bool,
+    place: MenuPlace,
     gone: bool,
     agents_shown: bool,
 ) -> Vec<Value> {
+    let on_screen = place != MenuPlace::Row;
     let command = |op: &str| {
         json!({
             "type": "inboxMenu",
@@ -193,7 +205,8 @@ pub(super) fn item_menu(
             return Some(entry.clone());
         }
         let action = text(entry, "action");
-        let in_bar = matches!(action, "approve" | "reply" | "snooze" | "askForChanges")
+        let in_bar = matches!(action, "approve" | "reply" | "askForChanges")
+            || (action == "snooze" && place == MenuPlace::CatchUp)
             || (action == "seen" && !row["review"].is_object());
         if on_screen && in_bar {
             return None;
@@ -220,7 +233,7 @@ pub(super) fn item_menu(
             }
             "seen" => item(label, "check", run("read", "Seen", &row["read"])),
             // Catch up's bar has it.
-            "dismiss" if on_screen && row["link"].is_null() => None,
+            "dismiss" if place == MenuPlace::CatchUp && row["link"].is_null() => None,
             "dismiss" => {
                 let dismiss = &row["dismiss"]["command"];
                 item(label, "x", run("notNeeded", "Dismissed", dismiss))
@@ -269,7 +282,7 @@ pub(super) fn done_menu(
         })
     });
     (restore.into_iter())
-        .chain(item_menu(session, row, "", false, true, false))
+        .chain(item_menu(session, row, "", MenuPlace::Row, true, false))
         .collect()
 }
 
@@ -464,7 +477,7 @@ pub(super) fn suggestions_menu<'a>(
         .collect()
 }
 
-/// The top bar's ⋯: what goes for every project shown.
+/// The ⋯ above the list: what goes for every project shown.
 pub(super) fn all_menu(list: &InboxList) -> Vec<Value> {
     let shown: Vec<&InboxProject> = list.shown().collect();
     sweep_rows(shown.iter().copied(), json!({ "all": true }))
@@ -482,7 +495,7 @@ pub(super) fn project_menu(list: &InboxList, project: &InboxProject) -> Vec<Valu
     let mut rows: Vec<Value> = snooze.into_iter().chain(sweeps).collect();
     let mute = json!({
         "label": "Mute project",
-        "icon": "volume-off",
+        "icon": "bell-off",
         "command": {
             "type": "inboxMenu",
             "op": "mute",
@@ -782,11 +795,14 @@ impl GhostexGpuiApp {
                 };
                 self.gx_store_snooze_inbox(section, command, cx);
             }
-            "mute" => self.gx_store_choose_inbox_project(
-                machine,
-                json!({ "op": "mute", "projectId": project_id, "muted": true }),
-                cx,
-            ),
+            "mute" => {
+                let project_id = project_id.to_string();
+                let project = ghostex_gx_core::ProjectKey {
+                    machine,
+                    project_id,
+                };
+                self.gx_store_mute_project(project, true, cx)
+            }
             "project" => self.gx_store_choose_inbox_project(
                 machine,
                 json!({ "op": "projects", "leftOut": { project_id: command["leftOut"] } }),

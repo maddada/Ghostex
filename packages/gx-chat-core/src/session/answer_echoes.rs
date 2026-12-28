@@ -927,6 +927,7 @@ pub fn settle(state: &mut ChatState, context: &ChatContext, transcript: &[ChatRo
                 state: delivery.to_string(),
                 error_message: None,
                 wait_reason: None,
+                slow_start: None,
             }),
             text,
             sent_at_ms: context.now_millis(),

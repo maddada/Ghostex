@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use crate::app::consts::*;
 use crate::app::helpers::*;
+use crate::app::islands::words::IslandWords;
 use crate::app::model::*;
 use crate::*;
 
@@ -555,6 +556,11 @@ impl GhostexGpuiApp {
         content: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        // An island's chat is in no Agents tab, and holds the text itself until its box is ready.
+        if self.island_takes_words(session_id, cx) == Some(IslandWords::Chat) {
+            self.append_to_session_chat_composer(session_id, &content, cx);
+            return;
+        }
         if !self.agents_chat_mode_sessions.contains(&session_id) {
             self.help_chat_timing_tab_step(session_id, "draftNotInChat", serde_json::json!({}));
             return;
@@ -1176,9 +1182,20 @@ impl GhostexGpuiApp {
         self.flush_pending_chat_search(&visible_session_ids, cx);
         // CDXC:SessionChat 2026-09-24 WHY:
         // A parked chat view keeps applying state without repainting (notify_if_shown), so its cached paint is from whenever it was last visible. Without a notify when it becomes visible again, a session switch's first frame was that stale paint and the follow-tail reposition landed frames later: the flicker of switching between chats.
-        for session_id in visible_session_ids.difference(&self.native_chat_visible_sessions) {
-            if let Some(view) = self.native_chat_views.get(session_id) {
+        let shown_now: Vec<_> = visible_session_ids
+            .difference(&self.native_chat_visible_sessions)
+            .copied()
+            .collect();
+        for session_id in shown_now {
+            if let Some(view) = self.native_chat_views.get(&session_id) {
                 view.update(cx, |_, cx| cx.notify());
+            }
+            // CDXC:Drafts 2026-12-28 WHY:
+            // Only the Chat launch intent claimed a new chat's first text, and a chat that was made while the user was elsewhere has none: opened later it had an empty box, with the text still at gxserver. Flow asks the same when it opens a chat (islands/open.rs).
+            let row = self.workspace_terminal_session_key(session_id);
+            let row = row.and_then(|key| self.gx_store.core.presentation().session(&key));
+            if row.is_some_and(|row| row.is_draft) {
+                self.request_session_chat_launch_draft(session_id, cx);
             }
         }
         self.dismiss_native_chat_windows_leaving_view(&visible_session_ids, cx);
@@ -1213,6 +1230,7 @@ impl GhostexGpuiApp {
             self.account_switch_progress.remove(&key);
             self.forget_session_chat_presentation(&key);
             self.pending_session_chat_composer_insert.remove(&key);
+            self.session_chats_typed_ahead.remove(&key);
         }
         self.agents_chat_mode_sessions.remove(&session_id);
         self.agents_chat_notice_admitted_sessions

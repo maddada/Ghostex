@@ -68,11 +68,15 @@ pub(crate) async fn handle_read_project_git_state_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    let projects = match crate::server::blocking_section(|| requested_project(state, &params)).await
-    {
-        Ok(projects) => projects,
-        Err(error) => return domain_error_response(endpoint_path, request_id, error),
-    };
+    let git_state = state.clone();
+    let git_params = params.clone();
+    let projects =
+        match crate::server::blocking_section(move || requested_project(&git_state, &git_params))
+            .await
+        {
+            Ok(projects) => projects,
+            Err(error) => return domain_error_response(endpoint_path, request_id, error),
+        };
     match read_project_git_state(&params, projects).await {
         Ok(result) => routed_json(
             Some(endpoint_path),
@@ -130,6 +134,7 @@ pub(crate) fn list_projects(state: &AppState) -> Result<Vec<Value>, DomainStateE
 }
 
 /// One typed operation against `project_id`.
+#[crate::one_copy]
 pub(crate) async fn run_project_operation(
     endpoint: &str,
     projects: &[Value],
@@ -686,6 +691,7 @@ async fn read_remotes_cached(
 
 /// The local facts, or `None` when the project is not inside a work tree. `skip_submodules`
 /// leaves out what is inside the repo's submodules (a project that reads them on their own).
+#[crate::one_copy]
 pub(crate) async fn read_git_state(
     projects: &[Value],
     project_id: &str,
@@ -994,6 +1000,7 @@ fn map_cwd_paths_to_worktree(
     Some(mapped)
 }
 
+#[crate::one_copy]
 async fn read_diff_stats(
     projects: &[Value],
     project_id: &str,

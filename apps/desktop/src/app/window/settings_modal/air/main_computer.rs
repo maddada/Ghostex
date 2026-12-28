@@ -276,6 +276,9 @@ impl MainComputerView {
             )
             .child(line("Your GBots move there and run there"))
             .child(line("Your other computers and phones use its settings"))
+            .child(line(
+                "Each computer keeps a copy of its own and can go back",
+            ))
             .child(line("Work of theirs waits whenever it is off or asleep"))
             .child(buttons)
     }

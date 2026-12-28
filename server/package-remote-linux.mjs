@@ -225,7 +225,7 @@ async function buildPackage({ config, outputDir, workRoot }) {
   await rm(stageDir, { force: true, recursive: true });
   await mkdir(binsDir, { recursive: true });
 
-  const { gxserverBin } = await buildGxserver(config);
+  const { agentToolsBin, gxserverBin } = await buildGxserver(config);
   /*
    * CDXC:PromptSearch 2026-08-20:
    * zehn used to be built here with its own pinned Zig 0.16 toolchain. It is now
@@ -243,6 +243,8 @@ async function buildPackage({ config, outputDir, workRoot }) {
 
   await copyExecutable(gxserverBin, path.join(binsDir, 'gxserver'), 'gxserver');
   await linkCli(binsDir);
+  // What every chat runs for Ghostex's own tools (server/agent-tools).
+  await copyExecutable(agentToolsBin, path.join(binsDir, 'ghostex-mcp'), 'ghostex-mcp');
   await copyStrippedExecutable(zmxBin, path.join(binsDir, 'zmx'), 'zmx');
   const tailcatBin = await buildTailcat({ arch: config.arch, localStart: config.localStart, workRoot });
   await copyExecutable(tailcatBin, path.join(binsDir, 'tailcat'), 'tailcat');
@@ -341,7 +343,17 @@ function localStartCargoArgs(config) {
 async function buildGxserver(config) {
   await run(
     'cargo',
-    ['build', '--release', '--target', config.rustTarget, '--bin', 'gxserver', ...localStartCargoArgs(config)],
+    [
+      'build',
+      '--release',
+      '--target',
+      config.rustTarget,
+      '--bin',
+      'gxserver',
+      '--bin',
+      'ghostex-mcp',
+      ...localStartCargoArgs(config),
+    ],
     {
       cwd: gxserverRoot,
       env: { GHOSTEX_GPUI_MARKETING_VERSION: await resolveMarketingVersion() },
@@ -349,6 +361,7 @@ async function buildGxserver(config) {
   );
   const releaseDir = path.join(cargoTargetRoot(gxserverRoot), config.rustTarget, 'release');
   return {
+    agentToolsBin: path.join(releaseDir, 'ghostex-mcp'),
     gxserverBin: path.join(releaseDir, 'gxserver'),
   };
 }
@@ -492,6 +505,7 @@ async function validateLinuxPackage(packageDir, config) {
   const requiredFiles = [
     'bin/gxserver',
     'bin/ghostex',
+    'bin/ghostex-mcp',
     'bin/zmx',
     'bin/tailcat',
     'bin/ghostex-tray',
@@ -500,7 +514,14 @@ async function validateLinuxPackage(packageDir, config) {
   for (const relativePath of requiredFiles) {
     await assertFile(path.join(packageDir, relativePath), relativePath);
   }
-  for (const relativePath of ['bin/gxserver', 'bin/ghostex', 'bin/zmx', 'bin/tailcat', 'bin/ghostex-tray']) {
+  for (const relativePath of [
+    'bin/gxserver',
+    'bin/ghostex',
+    'bin/ghostex-mcp',
+    'bin/zmx',
+    'bin/tailcat',
+    'bin/ghostex-tray',
+  ]) {
     const fullPath = path.join(packageDir, relativePath);
     if (!(await isElf(fullPath))) {
       throw new Error(`Linux remote package expected an ELF binary at ${relativePath}.`);

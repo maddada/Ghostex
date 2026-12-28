@@ -96,14 +96,17 @@ struct JumpCandidate<'a> {
     id: &'a str,
     created_at: &'a str,
     deferred_at: Option<&'a str>,
+    counts: bool,
 }
 
 /// gxserver's own order (`read_notification_feed_state`), across computers: undeferred rows
-/// first, newest first; then deferred rows, oldest deferral first. Ties keep the feed order, this
-/// computer first.
+/// first, what blocks before the rest, newest first; then deferred rows, oldest deferral first. Ties
+/// keep the feed order, this computer first.
 fn jump_order(left: &JumpCandidate<'_>, right: &JumpCandidate<'_>) -> Ordering {
     match (left.deferred_at, right.deferred_at) {
-        (None, None) => right.created_at.cmp(left.created_at),
+        (None, None) => {
+            (right.counts.cmp(&left.counts)).then_with(|| right.created_at.cmp(left.created_at))
+        }
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
         (Some(left_at), Some(right_at)) => left_at.cmp(right_at),
@@ -211,6 +214,7 @@ pub fn merged_notification_feed_message(feeds: &[MachineNotificationFeed<'_>]) -
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
                 deferred_at: message.get("nextUnreadDeferredAt").and_then(Value::as_str),
+                counts: crate::notification_feed::counts_in_bell(next_row),
             });
         }
     }

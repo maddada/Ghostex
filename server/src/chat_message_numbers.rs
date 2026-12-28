@@ -125,10 +125,14 @@ fn backfill_pending() -> &'static Mutex<HashMap<ChatKey, Vec<Candidate>>> {
 
 const BACKFILL_QUEUE_LIMIT: usize = 4_096;
 
-/// Runs `work`, which may wait on the database, without holding up the async workers: on the
-/// multi-thread runtime it hands the worker's other tasks to another thread for the duration
-/// (`block_in_place`); anywhere else (a blocking thread, a test) it simply runs.
+/// Runs `work`, which may wait on the database, without holding up the async workers: if this
+/// thread is already off the async worker pool (`is_off_worker`) or outside a multi-thread Tokio
+/// runtime it simply runs; otherwise on a multi-thread runtime it hands the worker's other tasks
+/// to another thread for the duration (`block_in_place`).
 pub(crate) fn off_worker<R>(work: impl FnOnce() -> R) -> R {
+    if crate::storage::is_off_worker() {
+        return work();
+    }
     match tokio::runtime::Handle::try_current() {
         Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
             tokio::task::block_in_place(work)
@@ -690,6 +694,7 @@ pub(crate) fn annotate_messages_nonblocking(
 /// (in-memory on warm chats, or via one indexed SELECT on cold chats) and triggers older-page
 /// numbering backfill asynchronously so initial `readSessionChat` never blocks on multi-page
 /// transcript scans.
+#[crate::one_copy]
 pub(crate) async fn annotate_result_async(
     result: &mut Map<String, Value>,
     project_id: &str,

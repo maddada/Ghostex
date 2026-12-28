@@ -7,7 +7,6 @@ mod autopilot;
 mod background_model;
 mod beads;
 mod broadcast_mode;
-mod browser_profiles;
 mod browser_use;
 mod cloud_boxes;
 mod collab;
@@ -43,6 +42,8 @@ pub use remote::{devices_page_title, DEVICES_PAGES};
 pub const FLOW_PAGE: &str = "flow";
 /// Whether Flow shows the Back and Forward buttons.
 pub const FLOW_BACK_FORWARD: &str = "flowBackForwardButtons";
+/// Whether the window's own X asks first in Flow while panes are open.
+pub const FLOW_ASK_BEFORE_WINDOW_CLOSE: &str = "flowAskBeforeWindowClose";
 
 use crate::rows::Page;
 use crate::Platform;
@@ -67,7 +68,6 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         browser_use::page(),
         computer_use::page(),
         grok_bot::page(),
-        browser_profiles::page(),
         cloud_boxes::page(),
         extensions::page(platform),
         open_targets::page(),

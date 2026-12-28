@@ -253,6 +253,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         chat_look,
         reply_sender,
         quiet_view,
+        reply_folds,
         summary_mode,
         view_level,
         collapse_page_cards,
@@ -306,6 +307,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
     );
     // Ids and page lists the renderers match on.
     let _ = (
+        reply_folds,
         retired_async_question_ids,
         agent,
         agent_session_id,

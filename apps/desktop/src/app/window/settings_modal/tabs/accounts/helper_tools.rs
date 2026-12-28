@@ -584,6 +584,20 @@ impl AccountsTab {
             .unwrap_or_else(crate::host_name::local_computer_name)
     }
 
+    /// `here` on this computer; on another one the page shows, `there` with its name, since "here"
+    /// would read as the computer the user sits at. Both are whole sentences: they are translated.
+    pub(crate) fn here_or_there(
+        &self,
+        here: &str,
+        there: impl FnOnce(&str) -> String,
+        cx: &gpui::App,
+    ) -> String {
+        match self.shown_machine_name(cx) {
+            Some(name) => there(&name),
+            None => here.to_string(),
+        }
+    }
+
     /// What an account's sign-in box (and a sign-in that failed) says while its helper is
     /// missing: it names the setup row, never a Settings page, and follows that row's state.
     pub(crate) fn helper_missing_sentence(&self, provider: &str, cx: &gpui::App) -> Option<String> {
@@ -878,7 +892,12 @@ impl AccountsTab {
                         p,
                         Some(ListItemStatus::Warning),
                         None,
-                        format!("Uninstall {name}?"),
+                        super::super::machine_picker::question_naming(
+                            &format!("Uninstall {name}?"),
+                            "from",
+                            super::super::machine_picker::changed_computer(self.store.read(cx))
+                                .as_deref(),
+                        ),
                         Some(
                             div()
                                 .whitespace_normal()
@@ -933,11 +952,6 @@ fn footer_line(
     text: String,
     buttons: Vec<AnyElement>,
 ) -> AnyElement {
-    let dot = match status {
-        ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
-        ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
-        ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
-    };
     h_flex()
         .id(SharedString::from(format!("helper-{provider}-line")))
         .w_full()
@@ -950,7 +964,7 @@ fn footer_line(
                 .flex_shrink_0()
                 .size(px(6.0))
                 .rounded_full()
-                .bg(hsla(dot)),
+                .bg(hsla(status.dot_color(p))),
         )
         .child(
             div()

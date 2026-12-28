@@ -20,6 +20,7 @@ use crate::session_chat_send_requests::{send_once, SendRequestKey, SEND_REQUEST_
 const REOPEN_CHECKED: &str = "threadReopenChecked";
 const RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
 
+#[crate::one_copy]
 pub(crate) async fn handle_send_session_chat_message_from(
     state: &AppState,
     caller: &Principal,
@@ -240,6 +241,7 @@ async fn plan_worker_compaction(
 
 /// Types the compact command now, then holds the message in the worker's queue, which types it
 /// once the compaction's turn ends and the input box is back.
+#[crate::one_copy]
 async fn send_after_compaction(
     state: &AppState,
     endpoint_path: String,
@@ -346,6 +348,7 @@ fn message_text(body: &Value) -> String {
         .to_string()
 }
 
+#[crate::one_copy]
 async fn plan_reopen(
     state: &AppState,
     caller: &Principal,
@@ -371,6 +374,7 @@ async fn plan_reopen(
 /// (visual_pages/delivery.rs): the page's unguessable id is its grant and the answers are the
 /// user's own, so they reopen a done thread as the user's own doors do (`caller_may_reopen`).
 /// CDXC:Coordinators 2026-12-08 in visual_pages/thread_answers.rs.
+#[crate::one_copy]
 pub(crate) async fn plan_page_answer_reopen(
     state: &AppState,
     key: &SessionKey,
@@ -391,6 +395,7 @@ pub(crate) async fn plan_page_answer_reopen(
 
 /// Reopens the thread [`plan_page_answer_reopen`] planned once the answers were sent, with the
 /// delivery watch on them; true when it reopened.
+#[crate::one_copy]
 pub(crate) async fn apply_page_answer_reopen(
     state: &AppState,
     plan: ReopenPlan,
@@ -402,6 +407,7 @@ pub(crate) async fn apply_page_answer_reopen(
 }
 
 /// Reopens the planned thread and republishes it; true when it reopened.
+#[crate::one_copy]
 async fn run_reopen(
     state: &AppState,
     plan: ReopenPlan,

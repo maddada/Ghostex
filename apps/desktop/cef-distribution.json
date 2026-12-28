@@ -1,0 +1,37 @@
+{
+  "cefVersion": "158.0.7+g8900448+chromium-158.0.8127.108",
+  "componentSuffix": "-codecs",
+  "source": "https://github.com/anomalyco/cef-builds/releases/download/158.0.7+g8900448+chromium-158.0.8127.108",
+  "archives": {
+    "aarch64-apple-darwin": {
+      "platform": "macosarm64",
+      "sizeBytes": 141558291,
+      "sha256": "cdf694e055f7158de553ce39f71d65f69cba7f315092114ae72fa6dba66a72da"
+    },
+    "x86_64-apple-darwin": {
+      "platform": "macosx64",
+      "sizeBytes": 150074069,
+      "sha256": "6298cc61ccd8778ab3a9ac5e7b7727ccb4db05133f3f3fe7aff8c48c80e51b87"
+    },
+    "x86_64-pc-windows-msvc": {
+      "platform": "windows64",
+      "sizeBytes": 182308261,
+      "sha256": "c489f316efc1eab60e2d3c7b5af6b6431d1216581d21dfd0e54ff6e6248e32a7"
+    },
+    "aarch64-pc-windows-msvc": {
+      "platform": "windowsarm64",
+      "sizeBytes": 175099330,
+      "sha256": "1ed0a123ae09c412bc4928e10ed6af93694dcd0a48099d6b7ba9214a3d73708e"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "platform": "linux64",
+      "sizeBytes": 171699699,
+      "sha256": "660cb52d5e8436c417173f503ef0ad0ebbb68bac2bd95da28665da672d2d6ff8"
+    },
+    "aarch64-unknown-linux-gnu": {
+      "platform": "linuxarm64",
+      "sizeBytes": 178327730,
+      "sha256": "becf50f97fd538018ef78ff1e33b6dd9e722b2fcb2f36456a065bed683e1b5e1"
+    }
+  }
+}

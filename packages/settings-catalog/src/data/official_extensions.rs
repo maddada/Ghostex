@@ -116,6 +116,14 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Browser")),
     ]),
     J::Obj(&[
+        ("description", J::Str("Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.")),
+        ("category", J::Str("planning")),
+        ("id", J::Str("issues")),
+        ("placement", J::Str("view")),
+        ("settingsKey", J::Str("issuesViewTabHidden")),
+        ("title", J::Str("Issues")),
+    ]),
+    J::Obj(&[
         ("description", J::Str("Plan upcoming work and track task progress at a glance.")),
         ("category", J::Str("planning")),
         ("id", J::Str("kanban")),
@@ -205,7 +213,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Terminal")),
     ]),
     J::Obj(&[
-        ("description", J::Str("A bell in the sidebar's top row that lists what your agents finished or need from you, with its unread count on the app icon. Off by default.")),
+        ("description", J::Str("A bell in the sidebar's top row that lists what your agents finished or need from you. Its number, also on the app icon, counts only what needs you. Off by default.")),
         ("category", J::Str("header-buttons")),
         ("id", J::Str("notifications")),
         ("placement", J::Str("titlebar-button")),
@@ -588,10 +596,11 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // and move toggling each of those individually here instead". Enable Experimental Features
     // (`showBetaFeatures`) is gone; everything it turned on is its own switch in the Experimental
     // tab, off by default. All Automations (projectless automations, a coming-soon overlay while
-    // off) and Terminal shaders (macOS; a row of Settings > Terminal since 2026-12-27,
-    // general/terminal.rs) were new entries; Read aloud, Connectors and OS
-    // Integration lost their gate. Someone who had the old switch on keeps what it showed:
-    // `migrate_experimental_features_switch` in lib.rs.
+    // off) is a new entry; Read aloud, Connectors and OS Integration lost their gate. Someone who
+    // had the old switch on keeps what it showed: `migrate_experimental_features_switch` in lib.rs.
+    // Terminal shaders was an entry here until 2026-12-26 (CDXC:Terminal 2026-12-26 in
+    // apps/desktop/src/terminal_ghostty_surface/config_file.rs); a saved `terminalShadersEnabled`
+    // is ignored.
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake (Q829) left Experimental so every Mac user
     // sees Power in Settings > Power & Sleep and Keep Awake in the sidebar menu; `keepAwakeEnabled`
     // is retired and ignored, and its rows are macOS-only in `availability.rs`.
@@ -656,7 +665,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("id", J::Str("islands")),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("islandsEnabled")),
-        ("settingKeys", J::Arr(&[J::Str("flowSwipeKeys"), J::Str("flowSidewaysWheelKeys"), J::Str(crate::pages::FLOW_BACK_FORWARD)])),
+        ("settingKeys", J::Arr(&[J::Str("flowSwipeKeys"), J::Str("flowSidewaysWheelKeys"), J::Str(crate::pages::FLOW_ASK_BEFORE_WINDOW_CLOSE), J::Str(crate::pages::FLOW_BACK_FORWARD)])),
         // A page of its own has its switch too (pages/flow.rs).
         ("switchPage", J::Str(crate::pages::FLOW_PAGE)),
         ("settingsKeyEnables", J::Bool(true)),

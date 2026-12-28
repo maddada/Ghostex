@@ -865,7 +865,41 @@ pub(crate) fn clear_window_target_for_coordinator(
     changed
 }
 
-pub(crate) fn write_work_item(
+/// Whether `error` is a SQLite `PRIMARY KEY` or `UNIQUE` constraint violation.
+pub(crate) fn is_unique_constraint_error(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(err, _)
+            if err.code == rusqlite::ErrorCode::ConstraintViolation
+                && matches!(
+                    err.extended_code,
+                    rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
+                        | rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                )
+    )
+}
+
+pub(crate) fn after_work_item_written(db: &Connection, key: &SessionKey, item: &WorkItem) {
+    note_work_items_written();
+    if item.asks.iter().any(|ask| ask.screen_target.is_some())
+        || crate::notification_feed::screen_target::has_window_target_for_session(&key.1)
+    {
+        crate::session_needs_you::window::sync_after_work_item_write(db, &key.0, &key.1);
+    }
+}
+
+/// Runs post-commit notifications/caches for one or more coordinators whose work items were
+/// written inside a multi-row transaction (`transfer_items`, `run_coordinator_import`). Must only
+/// be called after the enclosing SQLite transaction commits.
+pub(crate) fn after_work_items_committed(db: &Connection, keys: &[&SessionKey]) {
+    debug_assert!(db.is_autocommit());
+    note_work_items_written();
+    for key in keys {
+        crate::session_needs_you::window::sync_after_work_item_write(db, &key.0, &key.1);
+    }
+}
+
+pub(crate) fn write_work_item_row(
     db: &Connection,
     key: &SessionKey,
     item: &WorkItem,
@@ -921,11 +955,135 @@ pub(crate) fn write_work_item(
         ],
     )
     .map_err(sql_error)?;
-    note_work_items_written();
-    if item.asks.iter().any(|ask| ask.screen_target.is_some())
-        || crate::notification_feed::screen_target::has_window_target_for_session(&key.1)
-    {
-        crate::session_needs_you::window::sync_after_work_item_write(db, &key.0, &key.1);
+    Ok(())
+}
+
+/// Inserts a brand-new work item row (`INSERT`, never `ON CONFLICT DO UPDATE`).
+/// Returns `Ok(true)` if inserted, or `Ok(false)` if `(projectId, sessionId, itemNumber)` already
+/// exists so the caller can allocate the next free number instead of overwriting another item.
+fn try_insert_work_item_row(
+    db: &Connection,
+    key: &SessionKey,
+    item: &WorkItem,
+) -> Result<bool, DomainStateError> {
+    match db.execute(
+        r#"
+        INSERT INTO coordinator_work_items (
+          coordinatorProjectId, coordinatorSessionId, itemNumber, title, status, reason, nowLine,
+          link, release, landed, untested, tag, forThread, threadsJson, asksJson, waitsJson,
+          stepsJson, requestsJson, linksJson, askedBefore, historyJson, createdAt, updatedAt,
+          finishedAt, droppedAt, userSeenAt, parentNumber
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
+        "#,
+        params![
+            key.0,
+            key.1,
+            item.number,
+            item.title,
+            item.status,
+            item.reason,
+            item.now,
+            item.link,
+            item.release,
+            item.landed,
+            i64::from(item.untested),
+            item.tag,
+            i64::from(item.for_thread),
+            to_json(&item.threads),
+            to_json(&item.asks),
+            to_json(&item.waits),
+            to_json(&item.steps),
+            to_json(&item.requests),
+            to_json(&item.links),
+            item.asked_before,
+            to_json(&item.history),
+            item.created_at,
+            item.updated_at,
+            item.finished_at,
+            item.dropped_at,
+            item.user_seen_at,
+            item.parent_number,
+        ],
+    ) {
+        Ok(_) => Ok(true),
+        Err(error) if is_unique_constraint_error(&error) => Ok(false),
+        Err(error) => Err(sql_error(error)),
+    }
+}
+
+/// Inserts a new work item at its pre-assigned `item.number`, refusing any existing row instead of
+/// upserting over another item. Pure SQLite write: callers must hold an active write transaction
+/// and run [`after_work_item_written`] / [`after_work_items_committed`] strictly after commit.
+pub(crate) fn insert_work_item_strict(
+    db: &Connection,
+    key: &SessionKey,
+    item: &WorkItem,
+) -> Result<(), DomainStateError> {
+    if !try_insert_work_item_row(db, key, item)? {
+        return Err(DomainStateError::corrupt_state(format!(
+            "Work item W{} already exists for {}:{}; refusing to overwrite it.",
+            item.number, key.0, key.1
+        )));
+    }
+    Ok(())
+}
+
+/// Allocates the next free `W<number>` and inserts `item` inside an already-open SQLite write
+/// transaction (never upserting over an existing row; retries with the next number on PK conflict).
+/// Caller must call [`after_work_item_written`] or [`after_work_items_committed`] after commit.
+pub(crate) fn insert_new_work_item_in_tx(
+    db: &Connection,
+    key: &SessionKey,
+    item: &mut WorkItem,
+) -> Result<i64, DomainStateError> {
+    debug_assert!(!db.is_autocommit());
+    const MAX_ALLOC_ATTEMPTS: usize = 64;
+    let mut min_next = 1i64;
+    for _ in 0..MAX_ALLOC_ATTEMPTS {
+        let candidate = next_item_number(db, key)?.max(min_next);
+        item.number = candidate;
+        if try_insert_work_item_row(db, key, item)? {
+            return Ok(candidate);
+        }
+        min_next = candidate.saturating_add(1);
+    }
+    Err(DomainStateError::corrupt_state(format!(
+        "Could not allocate a unique work item number for {}:{} after {MAX_ALLOC_ATTEMPTS} attempts.",
+        key.0, key.1
+    )))
+}
+
+/// Allocates the next free `W<number>` and inserts `item` atomically inside one `BEGIN IMMEDIATE`
+/// write transaction (or inside the caller's active write transaction). Uses strict `INSERT` (never
+/// an upsert over another item) and retries with the next number if a number already exists.
+///
+/// CDXC:Coordinators 2026-12-28 WHY:
+/// Starting several threads at once (`start-thread`, `item add`, remote bridge, `import`,
+/// `handoff`) called `next_item_number` and `write_work_item` (an upsert) outside one write
+/// transaction, so two concurrent callers took the same `W<n>` and the second overwrote the first.
+#[cfg(test)]
+pub(crate) fn insert_new_work_item(
+    db: &Connection,
+    key: &SessionKey,
+    item: &mut WorkItem,
+) -> Result<i64, DomainStateError> {
+    let outer_autocommit = db.is_autocommit();
+    let number =
+        super::playbook::in_write_transaction(db, |db| insert_new_work_item_in_tx(db, key, item))?;
+    if outer_autocommit {
+        after_work_item_written(db, key, item);
+    }
+    Ok(number)
+}
+
+pub(crate) fn write_work_item(
+    db: &Connection,
+    key: &SessionKey,
+    item: &WorkItem,
+) -> Result<(), DomainStateError> {
+    write_work_item_row(db, key, item)?;
+    if db.is_autocommit() {
+        after_work_item_written(db, key, item);
     }
     Ok(())
 }
@@ -1118,12 +1276,13 @@ impl<'a> WorkContext<'a> {
     }
 
     /// The coordinator's own In progress for `item`, or Not being worked on when it last changed
-    /// the item before the start of its last turn.
+    /// the item before the start of its last turn or the user set it down.
     fn coordinator_on(&self, item: &WorkItem) -> (&'static str, Value) {
-        let idle = self.idle_floor.is_some_and(|floor| {
-            DateTime::parse_from_rfc3339(coordinator_changed_at(item))
-                .is_ok_and(|at| at.with_timezone(&Utc) < floor)
-        });
+        let idle = is_set_down(item)
+            || self.idle_floor.is_some_and(|floor| {
+                DateTime::parse_from_rfc3339(coordinator_changed_at(item))
+                    .is_ok_and(|at| at.with_timezone(&Utc) < floor)
+            });
         if idle && item.asks.iter().any(WorkAsk::is_open) {
             // Nobody is on it but it asks the user something: the ball is theirs.
             ("needs", json!({ "kind": "user", "label": "You" }))
@@ -1279,6 +1438,23 @@ pub fn coordinator_changed_at(item: &WorkItem) -> &str {
         .rev()
         .find(|event| !matches!(event.kind.as_str(), "answer" | "settle" | "moved"))
         .map_or(item.created_at.as_str(), |event| event.at.as_str())
+}
+
+/// The user moved `item` to Not being worked on on the board. Stored as In progress, whose quiet
+/// half that group is, with a `moved` event: `idle` is no stored status, and a gxserver from before
+/// this skips the event and works the group out as ever.
+pub(super) fn set_down_by_user(item: &mut WorkItem, at: &str) {
+    item.record("moved", status_heading("idle"), at);
+}
+
+/// Whether the user's move to Not being worked on is the last thing that happened to `item`: any
+/// change since then, the coordinator's or the user's own next move, takes it up again.
+fn is_set_down(item: &WorkItem) -> bool {
+    item.history
+        .iter()
+        .rev()
+        .find(|event| !matches!(event.kind.as_str(), "answer" | "settle"))
+        .is_some_and(|event| event.kind == "moved" && event.text == status_heading("idle"))
 }
 
 /// `W12`, `w12`, `B12` (the board's name for the same item) or `12`.
@@ -2145,6 +2321,7 @@ fn thread_value(thread: &WorkThread, row: Option<&Value>) -> Value {
         "waitKind",
         "waitSummary",
         "waitResetsAt",
+        "noReply",
     ] {
         let value = text(row, key);
         if !value.is_empty() {
@@ -2156,6 +2333,9 @@ fn thread_value(thread: &WorkThread, row: Option<&Value>) -> Value {
             out[key] = json!(true);
         }
     }
+    if !text(row, "resolvedAt").is_empty() {
+        out["closed"] = json!(true);
+    }
     if let Some(needs) = row.get("waitNeedsUser").and_then(Value::as_bool) {
         out["waitNeedsUser"] = json!(needs);
     }
@@ -2164,6 +2344,28 @@ fn thread_value(thread: &WorkThread, row: Option<&Value>) -> Value {
     }
     if let Some(links) = row.get("links").filter(|links| links.is_array()) {
         out["links"] = links.clone();
+    }
+    out
+}
+
+/// The thread that asked, as [`thread_value`] names it: only what tells who it is and whether it
+/// still takes a message.
+fn asker_value(thread: &WorkThread, row: Option<&Value>) -> Value {
+    let mut out = json!({
+        "serverId": thread.server_id,
+        "projectId": thread.project_id,
+        "sessionId": thread.session_id,
+    });
+    if let Some(row) = row {
+        for key in ["title", "state", "agent", "noReply"] {
+            let value = text(row, key);
+            if !value.is_empty() {
+                out[key] = json!(value);
+            }
+        }
+        if !text(row, "resolvedAt").is_empty() {
+            out["closed"] = json!(true);
+        }
     }
     out
 }
@@ -2200,6 +2402,10 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
         },
         "asks": item.asks.iter().map(|ask| {
             let mut out = ask_value(ask);
+            // Whose question it was, by name: what stands under Recent says so.
+            if let Some(thread) = &ask.from_thread {
+                out["fromThread"] = asker_value(thread, context.thread(thread));
+            }
             // Back after a day as a reminder, with its own choices (question_waits.rs).
             if ask.is_open() && !ask.is_snoozed(context.now) && context.waited_a_day_on(&ask.tag) {
                 out["reminder"] = json!(true);
@@ -2831,7 +3037,7 @@ pub struct WorkProblem {
 /// The end-of-turn problem kinds in the order `--check` prints them: a heading, the words
 /// `status` and the automatic `<ghostex-system>` note use, and the commands that settle one
 /// (`W<n>` stands for its item).
-pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 10] = [
+pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 11] = [
     (
         "request",
         "User requests with no work item yet",
@@ -2849,6 +3055,12 @@ pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 10] = [
         "Published Live page not pasted in chat (added to Needs you automatically)",
         "unpasted Live page",
         "Paste its ```visual block in your reply, or run `ghostex page retire <id>` if obsolete.",
+    ),
+    (
+        "stale_page",
+        "Coming Live page held by you for over a day (removed from user's In progress)",
+        "stale coming page",
+        "Show the page with `ghostex show`, or drop it with `ghostex coordinator page drop <id>`.",
     ),
     (
         "reopened",
@@ -3021,6 +3233,24 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
         problems.push(WorkProblem {
             kind: "page",
             reference: short_id,
+            title: text(page, "title"),
+            detail,
+        });
+    }
+    for page in work["staleComingPages"].as_array().into_iter().flatten() {
+        let id = page.get("id").and_then(Value::as_str).unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let age = text(page, "age");
+        let detail = if age.is_empty() {
+            format!("held by you; show it or run `ghostex coordinator page drop {id}`")
+        } else {
+            format!("held by you for {age}; show it or run `ghostex coordinator page drop {id}`")
+        };
+        problems.push(WorkProblem {
+            kind: "stale_page",
+            reference: format!("P{id}"),
             title: text(page, "title"),
             detail,
         });
@@ -3741,6 +3971,32 @@ fn mark_items_with_open_live_pages(
 pub(super) fn attach_unpasted_pages(work: &mut Value, db: &Connection, key: &SessionKey) {
     let root = crate::paths::get_gxserver_paths(None).root_dir;
     mark_items_with_open_live_pages(work, &root, db, key);
+    let now = Utc::now();
+    let stale_pages = super::coming_pages::stale_coordinator_pages(db, key, now);
+    if !stale_pages.is_empty() {
+        let rows: Vec<Value> = stale_pages
+            .into_iter()
+            .map(|page| {
+                let age = parse_time(&page.asked_at)
+                    .map(|at| {
+                        let hours = now.signed_duration_since(at).num_hours().max(1);
+                        if hours >= 48 {
+                            format!("{}d", hours / 24)
+                        } else {
+                            format!("{hours}h")
+                        }
+                    })
+                    .unwrap_or_default();
+                json!({
+                    "id": page.id.to_string(),
+                    "title": page.title,
+                    "askedAt": page.asked_at,
+                    "age": age,
+                })
+            })
+            .collect();
+        work["staleComingPages"] = json!(rows);
+    }
     // Coordinators v2: `ghostex show` pages surface straight into the Inbox (both direct worker
     // publishes and the coordinator's own pages on turn end), so nagging the coordinator to paste
     // ```visual blocks or re-list `unlinkedPages` bloats chat replies for nothing (Q1129).
@@ -4387,7 +4643,7 @@ pub fn handle_work_request(
             None => None,
         };
         let mut item = WorkItem {
-            number: next_item_number(db, key)?,
+            number: 0,
             title,
             // CDXC:Coordinators 2026-12-06 WHY (work-items review Card 7):
             // Adding an item with `--thread` used to store `status = "later"`, so the moment its
@@ -4438,30 +4694,35 @@ pub fn handle_work_request(
         } else {
             Vec::new()
         };
-        write_work_item(db, key, &item)?;
         let earliest_req = item
             .requests
             .iter()
             .filter_map(|r| (!r.at.trim().is_empty()).then_some(r.at.as_str()))
             .min()
-            .unwrap_or(item.created_at.as_str());
+            .unwrap_or(item.created_at.as_str())
+            .to_string();
         let incoming_target = param_text(params, "target");
         let incoming_done_when = param_text(params, "doneWhen");
-        super::active_pipeline::upsert_item_outcome(
-            db,
-            key,
-            item.number,
-            Some(earliest_req),
-            incoming_target.as_deref(),
-            incoming_done_when.as_deref(),
-        );
-        super::active_pipeline::record_item_milestone(
-            db,
-            key,
-            item.number,
-            "requested",
-            &item.title,
-        );
+        super::playbook::in_write_transaction(db, |db| {
+            insert_new_work_item_in_tx(db, key, &mut item)?;
+            super::active_pipeline::upsert_item_outcome(
+                db,
+                key,
+                item.number,
+                Some(&earliest_req),
+                incoming_target.as_deref(),
+                incoming_done_when.as_deref(),
+            );
+            super::active_pipeline::record_item_milestone(
+                db,
+                key,
+                item.number,
+                "requested",
+                &item.title,
+            );
+            Ok(())
+        })?;
+        after_work_item_written(db, key, &item);
         prune(db, key)?;
         let mut out = answer(&item, threads, db, key);
         if !earlier.is_empty() {
@@ -4496,9 +4757,19 @@ pub fn handle_work_request(
     let reference = param_text(params, "item").ok_or_else(|| bad("Name the item (W7)."))?;
     let number = item_number_of(&reference)
         .ok_or_else(|| bad(format!("{reference} is not an item: name one as W7.")))?;
-    // Allow restoring an archived finished item (Card 1).
-    if op == "restore" && read_item(db, key, number)?.is_none() {
-        if let Some(archived) = super::work_requests::read_archived_item(db, key, number)? {
+    // Allow restoring an archived finished item (Card 1). Fast-path WAL check avoids taking
+    // BEGIN IMMEDIATE on steady-state restores of missing/non-archived items.
+    if op == "restore"
+        && read_item(db, key, number)?.is_none()
+        && super::work_requests::read_archived_item(db, key, number)?.is_some()
+    {
+        let restored = super::playbook::in_write_transaction(db, |db| {
+            if read_item(db, key, number)?.is_some() {
+                return Ok(None);
+            }
+            let Some(archived) = super::work_requests::read_archived_item(db, key, number)? else {
+                return Ok(None);
+            };
             let mut restored = WorkItem {
                 number: archived.number,
                 title: archived.title,
@@ -4520,8 +4791,14 @@ pub fn handle_work_request(
                 ),
                 &now,
             );
-            write_work_item(db, key, &restored)?;
+            if !try_insert_work_item_row(db, key, &restored)? {
+                return Ok(None);
+            }
             super::work_requests::delete_archived_item(db, key, number)?;
+            Ok(Some(restored))
+        })?;
+        if let Some(restored) = restored {
+            after_work_item_written(db, key, &restored);
             return Ok((answer(&restored, threads, db, key), true));
         }
     }
@@ -4645,6 +4922,7 @@ pub fn handle_work_request(
         "ask" => {
             let words = param_text(params, "text").ok_or_else(|| bad("Say what you ask."))?;
             let detail = param_text(params, "detail").unwrap_or_default();
+            let answers_raw = param_text(params, "answers").unwrap_or_default();
             let items = list_work_items(db, key)?;
             // CDXC:Coordinators 2026-12-10 FIX:
             // W182 (G5dug) asked "Narrow window: what gives way so the browser panel fits?" via
@@ -4661,8 +4939,7 @@ pub fn handle_work_request(
             if !from_needs_you {
                 // The same question still open on this item is not asked twice (issue #971, the
                 // why is at `open_ask_repeat`): the open one's tag comes back, nothing changes.
-                let answers = param_text(params, "answers").unwrap_or_default();
-                match super::ask_guard::open_ask_repeat(&item.asks, &words, &answers) {
+                match super::ask_guard::open_ask_repeat(&item.asks, &words, &answers_raw) {
                     Some(super::ask_guard::OpenAskRepeat::Same(tag)) => {
                         let mut out = answer(&item, threads, db, key);
                         out["alreadyOpen"] = json!(tag);
@@ -4680,7 +4957,7 @@ pub fn handle_work_request(
                 }
                 // A to-do that asks the user to paste, post or run something must hold it in its
                 // Details (Q4860 "Refuse"; the why is at `paste_refusal`).
-                let answers = split_answers(&param_text(params, "answers").unwrap_or_default());
+                let answers = split_answers(&answers_raw);
                 // At most 4 short answer labels; longer choices go on a Live page (the why is at
                 // `answers_refusal`).
                 if let Some(refusal) = super::ask_guard::answers_refusal(&answers) {
@@ -4723,85 +5000,153 @@ pub fn handle_work_request(
                     return Err(bad(refusal));
                 }
             }
-            let tag = match param_text(params, "tag") {
-                Some(tag) => {
-                    let tag = question_tag(&tag)
-                        .ok_or_else(|| bad(format!("{tag} is not a question tag: use Q12.")))?;
-                    // CDXC:Coordinators 2026-11-12 WHY:
-                    // Issue #579: an ask reusing a tag the chat had already settled was settled at once by that tag's old answer ("has no open ask"), so the user never saw it. `--tag` still puts a question the chat asked and is waiting on onto the board; a settled tag, or one another item or a to-do already took, is refused with the next free one.
-                    let used_on_item = items.iter().any(|other| {
-                        other.asks.iter().any(|ask| {
-                            ask.tag.eq_ignore_ascii_case(&tag)
-                                && !(other.number == item.number && ask.is_open())
-                        })
-                    });
-                    let used_by_todo = crate::session_needs_you::todo_tags(db, key)
-                        .iter()
-                        .any(|taken| taken.eq_ignore_ascii_case(&tag));
-                    if used_on_item || used_by_todo || chat_tags.get(&tag) == Some(&true) {
-                        let next = highest_ask_tag(&items).max(ask_floor) + 1;
-                        return Err(bad(format!(
-                            "{tag} is already taken by another question in this conversation (asked and settled, or on another item or to-do), and a tag means one question. Leave out --tag to take the next free one (Q{next})."
-                        )));
-                    }
-                    tag
-                }
-                None => format!("Q{}", highest_ask_tag(&items).max(ask_floor) + 1),
+            let explicit_tag = match param_text(params, "tag") {
+                Some(raw_tag) => Some(
+                    question_tag(&raw_tag)
+                        .ok_or_else(|| bad(format!("{raw_tag} is not a question tag: use Q12.")))?,
+                ),
+                None => None,
             };
-            // A tag the chat asked and still waits on is that question put on the board: its answer
-            // there settles the ask. Any other ask is its own card's question.
-            let chat_question = chat_tags.get(&tag) == Some(&false);
-            if item.asks.iter().any(|ask| ask.is_open() && ask.tag == tag) {
-                return Err(bad(format!("{name} already asks {tag}.")));
-            }
             // `--answer-detail "<label>=<text>"`: one short description per answer (the why is at
             // session_needs_you/answer_details.rs).
             let answer_details = crate::session_needs_you::checked_answer_details(
                 &param_list(params, "answerDetails"),
-                &split_answers(&param_text(params, "answers").unwrap_or_default()),
+                &split_answers(&answers_raw),
             )
             .map_err(bad)?;
             let multiple = params.get("multiple").and_then(Value::as_bool) == Some(true);
-            if multiple
-                && parse_answers(&param_text(params, "answers").unwrap_or_default()).len() < 2
-            {
+            if multiple && parse_answers(&answers_raw).len() < 2 {
                 return Err(bad(
                     "--multiple needs at least two answers: give them with --answers \"A,B,C\".",
                 ));
             }
-            item.asks.push(WorkAsk {
-                tag: tag.clone(),
-                text: words.clone(),
-                detail,
-                answers: param_text(params, "answers").unwrap_or_default(),
-                multiple,
-                holds: params.get("holds").and_then(Value::as_bool) == Some(true),
-                steps: param_text(params, "steps").unwrap_or_default(),
-                asked_at: now.clone(),
-                command: param_text(params, "command").unwrap_or_default(),
-                // Set only by gxserver itself (session_needs_you/thread.rs), never by the CLI's
-                // own params: `fromThread` is the thread whose to-do this ask is.
-                from_thread: params
-                    .get("fromThread")
-                    .and_then(|thread| serde_json::from_value(thread.clone()).ok()),
-                chat_question: Some(chat_question),
-                answer_details,
-                screen_target: params
-                    .get("screenTarget")
-                    .and_then(|value| serde_json::from_value(value.clone()).ok()),
-                ..WorkAsk::default()
-            });
-            // CDXC:Coordinators 2026-11-25 WHY:
-            // A finished item that asks the user something goes back to Needs you, so the ask
-            // shows in Needs you, the Inbox, the counts and `item list` like any other. Kept
-            // finished (2026-11-22), W1026's new ask Q4864 stayed out of Needs you and the Inbox
-            // until the coordinator moved it by hand. Once nothing is asked any more it finishes
-            // again by itself (`finish_if_only_asking`, `finished_before_asks`).
-            item.finished_at = None;
-            if item.status == "finished" {
-                item.status = "needs".to_string();
+            let holds = params.get("holds").and_then(Value::as_bool) == Some(true);
+            let steps = param_text(params, "steps").unwrap_or_default();
+            let command = param_text(params, "command").unwrap_or_default();
+            // Set only by gxserver itself (session_needs_you/thread.rs), never by the CLI's
+            // own params: `fromThread` is the thread whose to-do this ask is.
+            let from_thread = params
+                .get("fromThread")
+                .and_then(|thread| serde_json::from_value(thread.clone()).ok());
+            let screen_target = params
+                .get("screenTarget")
+                .and_then(|value| serde_json::from_value(value.clone()).ok());
+
+            // Allocate Q<n> and persist the ask inside one write transaction under the canonical
+            // lock order (`session_needs_you::write_lock() -> BEGIN IMMEDIATE`) so concurrent
+            // `item ask`, `next-tag`, `needs-you add`, and Live page publishes never share a tag
+            // or overwrite each other's asks on the same item.
+            debug_assert!(
+                db.is_autocommit(),
+                "item ask must acquire session_needs_you::write_lock() before BEGIN IMMEDIATE"
+            );
+            let ny_lock = crate::session_needs_you::write_lock();
+            let (updated_item, already_open) = super::playbook::in_write_transaction(db, |db| {
+                let mut current = read_item(db, key, number)?
+                    .ok_or_else(|| bad(format!("This session has no item W{number}.")))?;
+                if current.dropped_at.is_some() {
+                    return Err(bad(format!(
+                        "{name} was dropped. ghostex work item restore {name} brings it back."
+                    )));
+                }
+                if !from_needs_you {
+                    match super::ask_guard::open_ask_repeat(&current.asks, &words, &answers_raw) {
+                        Some(super::ask_guard::OpenAskRepeat::Same(tag)) => {
+                            let tag = tag.to_string();
+                            return Ok((current, Some(tag)));
+                        }
+                        Some(super::ask_guard::OpenAskRepeat::OtherAnswers(tag)) => {
+                            return Err(bad(format!(
+                                "{name} already asks this ({tag}, still open) with other answers. To change its answers, withdraw it first (`ghostex coordinator item ask {name} --withdraw {tag}`), then ask again."
+                            )));
+                        }
+                        None => {}
+                    }
+                }
+                let tx_items = list_work_items(db, key)?;
+                let tx_floor = highest_ask_tag(&tx_items)
+                    .max(ask_floor)
+                    .max(crate::session_needs_you::highest_tag(db, key));
+                let tag = match &explicit_tag {
+                    Some(tag) => {
+                        // CDXC:Coordinators 2026-11-12 WHY:
+                        // Issue #579: an ask reusing a tag the chat had already settled was settled at once by that tag's old answer ("has no open ask"), so the user never saw it. `--tag` still puts a question the chat asked and is waiting on onto the board; a settled tag, or one another item or a to-do already took, is refused with the next free one.
+                        let used_on_item = tx_items.iter().any(|other| {
+                            other.asks.iter().any(|ask| {
+                                ask.tag.eq_ignore_ascii_case(tag)
+                                    && !(other.number == current.number && ask.is_open())
+                            })
+                        });
+                        let used_by_todo = crate::session_needs_you::todo_tags(db, key)
+                            .iter()
+                            .any(|taken| taken.eq_ignore_ascii_case(tag));
+                        if used_on_item || used_by_todo || chat_tags.get(tag) == Some(&true) {
+                            let next = tx_floor + 1;
+                            return Err(bad(format!(
+                                "{tag} is already taken by another question in this conversation (asked and settled, or on another item or to-do), and a tag means one question. Leave out --tag to take the next free one (Q{next})."
+                            )));
+                        }
+                        if current
+                            .asks
+                            .iter()
+                            .any(|ask| ask.is_open() && ask.tag == *tag)
+                        {
+                            return Err(bad(format!("{name} already asks {tag}.")));
+                        }
+                        if let Some(num) = tag.strip_prefix('Q').and_then(|d| d.parse::<u64>().ok())
+                        {
+                            crate::session_needs_you::hold_tags_locked(db, key, num, &ny_lock)?;
+                        }
+                        tag.clone()
+                    }
+                    None => {
+                        let num =
+                            crate::session_needs_you::reserve_tag_in_tx(db, key, tx_floor, &ny_lock)?;
+                        format!("Q{num}")
+                    }
+                };
+                // A tag the chat asked and still waits on is that question put on the board: its answer
+                // there settles the ask. Any other ask is its own card's question.
+                let chat_question = chat_tags.get(&tag) == Some(&false);
+                current.asks.push(WorkAsk {
+                    tag: tag.clone(),
+                    text: words.clone(),
+                    detail: detail.clone(),
+                    answers: answers_raw.clone(),
+                    multiple,
+                    holds,
+                    steps: steps.clone(),
+                    asked_at: now.clone(),
+                    command: command.clone(),
+                    from_thread: from_thread.clone(),
+                    chat_question: Some(chat_question),
+                    answer_details: answer_details.clone(),
+                    screen_target: screen_target.clone(),
+                    ..WorkAsk::default()
+                });
+                // CDXC:Coordinators 2026-11-25 WHY:
+                // A finished item that asks the user something goes back to Needs you, so the ask
+                // shows in Needs you, the Inbox, the counts and `item list` like any other. Kept
+                // finished (2026-11-22), W1026's new ask Q4864 stayed out of Needs you and the Inbox
+                // until the coordinator moved it by hand. Once nothing is asked any more it finishes
+                // again by itself (`finish_if_only_asking`, `finished_before_asks`).
+                current.finished_at = None;
+                if current.status == "finished" {
+                    current.status = "needs".to_string();
+                }
+                current.record("ask", format!("{tag}: {words}"), &now);
+                write_work_item_row(db, key, &current)?;
+                Ok((current, None))
+            })?;
+            drop(ny_lock);
+            if let Some(existing_tag) = already_open {
+                let mut out = answer(&updated_item, threads, db, key);
+                out["alreadyOpen"] = json!(existing_tag);
+                return Ok((out, false));
             }
-            item.record("ask", format!("{tag}: {words}"), &now);
+            after_work_item_written(db, key, &updated_item);
+            prune(db, key)?;
+            return Ok((answer(&updated_item, threads, db, key), true));
         }
         "wait" => {
             let on = param_list(params, "on");
@@ -5454,7 +5799,14 @@ pub fn handle_work_request(
             } else {
                 None
             };
+            let was_set_down = is_set_down(&item);
             apply_edit(&mut item, params, &now, open_live_page_tag.as_deref())?;
+            if params.get("setDown").and_then(Value::as_bool) == Some(true) {
+                set_down_by_user(&mut item, &now);
+            } else if was_set_down && explicit_status && is_set_down(&item) {
+                // Back to In progress, which it is stored as already.
+                item.record("status", status_heading(&item.status), &now);
+            }
             if params.get("reminder").and_then(Value::as_bool) == Some(true) {
                 if item.status != "later" || item.reason != "reminder" {
                     item.status = "later".to_string();

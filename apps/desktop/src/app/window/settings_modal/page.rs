@@ -48,8 +48,16 @@ impl PageBlock {
     }
 }
 
-/// Space above the page title, below the search field.
-const HEADER_TOP: f32 = 20.0;
+/// Height of every page's title row, with or without a computer to pick in it, so the title and
+/// the line under it stand in the same place on every page.
+pub(crate) const TITLE_ROW_HEIGHT: f32 = 34.0;
+/// Space between the title row and the line under it.
+///
+/// CDXC:Settings 2026-12-28 DECISION:
+/// User: "pls bit more space here", about the line right under "Agents on [Mac16 ⌄]". The same on every page, also where the title has no computer to pick.
+pub(crate) const INTRO_GAP: f32 = 8.0;
+/// Space above the page's own title row, below the search field.
+const HEADER_TOP: f32 = 16.0;
 
 /// The page's intro: the catalog's line.
 fn page_intro(tab: SettingsTabId) -> Option<String> {
@@ -81,9 +89,10 @@ pub(crate) fn page_header(
     v_flex()
         .w_full()
         .px(px(2.0))
-        .gap(px(4.0))
+        .gap(px(INTRO_GAP))
         .child(
             gpui_component::h_flex()
+                .min_h(px(TITLE_ROW_HEIGHT))
                 .items_center()
                 .gap(px(8.0))
                 .child(
@@ -98,15 +107,34 @@ pub(crate) fn page_header(
                     line.child(super::fields::title_badge(badge, p))
                 }),
         )
-        .when_some(intro, |header, intro| {
-            header.child(
-                div()
-                    .text_size(px(13.5))
-                    .line_height(px(19.0))
-                    .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr(&intro).to_string()),
-            )
-        })
+        .children(intro.map(|intro| intro_line(p, &intro)))
+}
+
+pub(crate) fn intro_line(p: &SettingsPalette, intro: &str) -> gpui::Div {
+    div()
+        .text_size(px(13.5))
+        .line_height(px(19.0))
+        .text_color(hsla(p.muted))
+        .child(ghostex_i18n::tr(intro).to_string())
+}
+
+/// The page's own header: its title and intro, or the intro alone while the window keeps the
+/// title and its computer above the page (computer_title.rs).
+fn own_header(
+    tab: SettingsTabId,
+    p: &SettingsPalette,
+    intro: Option<String>,
+    titled: bool,
+) -> Option<gpui::Div> {
+    if !titled {
+        return Some(page_header(tab, p, intro));
+    }
+    intro.map(|intro| div().w_full().px(px(2.0)).child(intro_line(p, &intro)))
+}
+
+/// Space above [`own_header`]: under the window's title row, or under the search field.
+fn header_top(titled: bool) -> f32 {
+    if titled { INTRO_GAP } else { HEADER_TOP }
 }
 
 /// The header as the page's first block, above the first section, whose own extra top space it
@@ -115,9 +143,12 @@ fn with_page_header(
     tab: SettingsTabId,
     p: &SettingsPalette,
     intro: Option<String>,
+    titled: bool,
     blocks: Vec<PageBlock>,
 ) -> Vec<PageBlock> {
-    let header = page_header(tab, p, intro);
+    let Some(header) = own_header(tab, p, intro, titled) else {
+        return blocks;
+    };
     let mut blocks = blocks;
     // Pages add 20px over their first section's own 12px; the header takes that place now.
     if let Some(first) = blocks.first_mut() {
@@ -127,7 +158,7 @@ fn with_page_header(
     out.push(PageBlock {
         anchor: None,
         element: header.into_any_element(),
-        margin_top: HEADER_TOP,
+        margin_top: header_top(titled),
     });
     out.extend(blocks);
     out
@@ -190,12 +221,13 @@ pub(crate) fn settings_page_pinned(
     cx: &mut App,
 ) -> AnyElement {
     let intro = page_intro(tab);
+    let titled = super::computer_title::draws_title(store.read(cx), tab);
     let mut blocks = blocks;
     if let Some((text, offline)) = super::fields::primary_line::take_followed_banner(cx) {
         blocks.insert(0, PageBlock::plain(followed_banner(p, text, offline)));
     }
     let (blocks, header) = if pinned.is_some() {
-        (blocks, Some(page_header(tab, p, intro)))
+        (blocks, own_header(tab, p, intro, titled))
     } else if tab.is_devices_page() && store.read(cx).request().preview_state.is_none() {
         // Outside a preview the page is drawn under the app's Devices bar, and the list beside it
         // names the page. A second title there repeated it.
@@ -206,10 +238,19 @@ pub(crate) fn settings_page_pinned(
         // Accounts owns its title row: focused tasks replace it with Back. So does macOS
         // Permissions: which Mac it shows is picked beside the title.
         let mut blocks = blocks;
-        blocks[0].margin_top = HEADER_TOP;
+        blocks[0].margin_top = if titled {
+            12.0
+        } else if tab == SettingsTabId::MacPermissions
+            && super::computer_title::names_computers(store.read(cx))
+        {
+            // Where the window draws the other pages' titles.
+            super::computer_title::TITLE_TOP
+        } else {
+            HEADER_TOP
+        };
         (blocks, None)
     } else {
-        (with_page_header(tab, p, intro, blocks), None)
+        (with_page_header(tab, p, intro, titled, blocks), None)
     };
     let left = matches!(pinned, Some(PinnedPreview::Left(_)));
     let (handle, tracker, store_epoch) = store.update(cx, |store, _| {
@@ -406,7 +447,7 @@ pub(crate) fn settings_page_pinned(
             .child(centered(
                 v_flex()
                     .w_full()
-                    .pt(px(HEADER_TOP))
+                    .pt(px(header_top(titled)))
                     .gap(px(PINNED_GAP))
                     .child(header)
                     .child(preview)
@@ -420,7 +461,7 @@ pub(crate) fn settings_page_pinned(
             .child(centered(
                 div()
                     .w_full()
-                    .pt(px(HEADER_TOP))
+                    .pt(px(header_top(titled)))
                     .child(header)
                     .into_any_element(),
             ))

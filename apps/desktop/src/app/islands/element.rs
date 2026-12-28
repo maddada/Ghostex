@@ -13,7 +13,7 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AvailableSpace, Bounds, Context, CursorStyle,
     Div, Element, ElementId, Entity, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
     InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels,
-    Styled as _, Window, div, point, prelude::FluentBuilder as _, px, relative, size,
+    Stateful, Styled as _, Window, div, point, prelude::FluentBuilder as _, px, relative, size,
 };
 
 use super::card::stand_in;
@@ -24,7 +24,7 @@ use super::picture::{Coming, Look, PICTURED};
 use super::pointer::{self, Held};
 use super::stage::IslandsStage;
 use crate::app::element::{
-    WorkAreaCardNotch, island_step_fill, island_step_overlay, work_area_ground_card,
+    StepCorner, WorkAreaCardNotch, island_step_fill, island_step_overlay, work_area_ground_card,
 };
 use crate::app::helpers::*;
 
@@ -162,14 +162,27 @@ pub(super) fn at(r: Rect) -> Div {
         .h(px(r.h.max(0.0)))
 }
 
+/// How a card lies on the ground (`IslandsStage::card`).
+pub(super) struct Card {
+    pub(super) place: Rect,
+    pub(super) radius: f32,
+    pub(super) opacity: f32,
+    /// How much of the ground shows through while it fades: the ground is left out under a card,
+    /// so it is put back that much. `None` on another card, whose colour shows through it.
+    pub(super) bare: Option<f32>,
+    /// How much of the focus look it has.
+    pub(super) focus: f32,
+    pub(super) overview: f32,
+}
+
 /// What a chat or a terminal is laid out for: its island but for the bar.
-fn body_size(island: &IslandFrame) -> gpui::Size<Pixels> {
+fn body_size(island: &IslandFrame, header: f32) -> gpui::Size<Pixels> {
     let Size { w, h } = island.content;
-    size(px(w), px((h - HEADER_H).max(0.0)))
+    size(px(w), px((h - header).max(0.0)))
 }
 
 /// The focused island's border, stronger in the overview, where the islands are small.
-fn focus_color(overview: f32) -> Hsla {
+pub(super) fn focus_color(overview: f32) -> Hsla {
     if show_active_pane_outline() {
         workspace_pane_focused_border_color()
     } else {
@@ -191,6 +204,7 @@ impl IslandsStage {
                     .child(self.nothing_open(cx)),
             );
         }
+        strip = strip.children(self.empty_strips(&frame, window, cx));
         if let Some((slot, shown)) = frame.slot {
             strip = strip.child(self.slot(slot, shown));
         }
@@ -242,7 +256,7 @@ impl IslandsStage {
             let body = self.face(id)?.body.as_ref()?;
             Some(Coming {
                 id,
-                size: body_size(island),
+                size: body_size(island, self.scene.header),
                 opacity: island.opacity,
                 keyboard: undrawn_keyboard(body, window, cx).is_some(),
             })
@@ -273,7 +287,7 @@ impl IslandsStage {
             .gap(px(12.0))
             .items_center()
             .justify_center()
-            .text_size(px(14.0))
+            .text_size(px(14.0 * self.scale))
             .text_color(titlebar_text_color().opacity(0.6))
             .child(ghostex_i18n::tr(says).to_string())
             .children((!self.chat_comes).then(|| self.first_pane_button(cx)))
@@ -307,17 +321,13 @@ impl IslandsStage {
             scale,
             ..
         } = *island;
+        let header = self.scene.header;
         let radius = (RADIUS * scale).max(6.0).min(visible.w * 0.5);
-        let step = self.place.lights.and_then(|(right, bottom)| {
-            let (width, height) = (right - visible.x, bottom - visible.y);
-            let under = width > 1.0 && height > 1.0;
-            let past = visible.w > width + 2.0 * radius && visible.h > height + 2.0 * radius;
-            (under && past).then_some(WorkAreaCardNotch { width, height })
-        });
+        let step = self.step(visible, radius);
         let turned = smoothstep(BAR_TURNS.0, BAR_TURNS.1, frame.overview);
         let bar_picture = (scale != 1.0 && turned < 1.0)
             .then(|| {
-                let whole = size(px(content.w), px(HEADER_H));
+                let whole = size(px(content.w), px(header));
                 let look = self.bar_look(tile, cx);
                 let bar = || {
                     let bar = div().w(whole.width).h(whole.height);
@@ -329,15 +339,15 @@ impl IslandsStage {
             })
             .flatten();
         let turned = if bar_picture.is_some() { turned } else { 1.0 };
-        let shrunk = HEADER_H * scale;
-        let bar_height = lerp(shrunk, shrunk.max(BAR_LEAST), turned);
+        let shrunk = header * scale;
+        let bar_height = lerp(shrunk, shrunk.max(BAR_LEAST * self.scale), turned);
         // Children are placed from inside the border.
         let slid = rect.x - visible.x - 1.0;
         let id = tile.content().id;
         let body = self.face(id).and_then(|face| face.body.as_ref());
         let view = body.map(|body| {
             let x = (rect.w - content.w * scale) * 0.5;
-            let room = body_size(island);
+            let room = body_size(island, header);
             let (w, h) = (room.width.as_f32(), room.height.as_f32());
             // The message box stays whole and at the end of the island: it is the top, under the bar,
             // that goes, in the overview, where a stack's islands get a little less than their scaled
@@ -381,7 +391,7 @@ impl IslandsStage {
         let small = self.face(id).filter(|_| PICTURED && scale != 1.0);
         let stand_in = small.and_then(|face| {
             let drawn = self.pictures.borrow().has(id);
-            let mut stands = stand_in(face, drawn, rect.w, window, cx)?;
+            let mut stands = stand_in(face, drawn, rect.w, self.scale, window, cx)?;
             let place = Rect::new(slid, bar_height, rect.w, rect.h - bar_height);
             stands.card = at(place).opacity(frame.overview).child(stands.card);
             Some(stands)
@@ -403,95 +413,163 @@ impl IslandsStage {
                 })
                 .when(scale != 1.0, |veil| veil.cursor_pointer())
         });
-        let focus = focus_color(frame.overview).opacity(island.focus);
+        let on_card = self.empty_card_under(island.lane);
+        let card = Card {
+            place: visible,
+            radius,
+            opacity: island.opacity,
+            bare: (!on_card).then_some(1.0 - island.opacity),
+            focus: island.focus,
+            overview: frame.overview,
+        };
+        let inside = |body: Stateful<Div>| {
+            body.occlude()
+                .map(|body| match (view, stand_in) {
+                    (Some(view), Some(card)) if card.instead => body
+                        .child(view.opacity(1.0 - frame.overview))
+                        .child(card.card),
+                    (view, card) => body.children(view).children(card.map(|card| card.card)),
+                })
+                .map(|body| {
+                    if scale == 1.0 {
+                        // Past the window's lights.
+                        let past = match step {
+                            Some((StepCorner::Left, step)) => (step.width - slid - 1.0).max(0.0),
+                            _ => 0.0,
+                        };
+                        // Before the window's own buttons, for a pane that reaches under them.
+                        let under = self.place.caption > 0.0 && rect.y < HEADER_H;
+                        let under = match under {
+                            true => rect.right() - self.caption_left(),
+                            false => 0.0,
+                        };
+                        let room = (rect.w - past - under.max(0.0)).max(0.0);
+                        // Its padding keeps a bar wider than a sliver of room, so there the room cuts it.
+                        let cut = under > 0.0;
+                        let (x, y) = if cut { (0.0, 0.0) } else { (slid + past, -1.0) };
+                        let bar = bar.left(px(x)).top(px(y)).w(px(room));
+                        let bar = self.bar(bar, room, tile, window, cx);
+                        let place = Rect::new(slid + past, -1.0, room, bar_height);
+                        body.child(match cut {
+                            true => at(place).overflow_hidden().child(bar).into_any_element(),
+                            false => bar.into_any_element(),
+                        })
+                    } else if !PICTURED {
+                        // The bar goes as the card comes, which has all it says.
+                        let out = smoothstep(0.0, 0.5, frame.overview);
+                        let place = at(Rect::new(slid, -1.0, rect.w, rect.h));
+                        let card = self.whole_card(tile, (rect.w, rect.h), cx);
+                        let card = card.map(|card| place.opacity(out).child(card));
+                        let bar = (out < 1.0).then(|| self.small_bar(bar, rect.w, tile, window));
+                        body.children(bar.map(|bar| bar.opacity(1.0 - out)))
+                            .children(card)
+                    } else {
+                        let w = content.w * scale;
+                        let place = Rect::new(slid + (rect.w - w) * 0.5, -1.0, w, shrunk);
+                        let picture =
+                            bar_picture.map(|bar| at(place).opacity(1.0 - turned).child(bar));
+                        body.children(picture).when(turned > 0.0, |body| {
+                            body.child(self.small_bar(bar, rect.w, tile, window).opacity(turned))
+                        })
+                    }
+                })
+                .children(veil)
+        };
+        Some(self.card(("island", tile.id.0), card, inside))
+    }
+
+    /// The corner a card leaves to the window's buttons where it is under them: the macOS lights, or
+    /// the ones Ghostex draws at the right. No window has both.
+    fn step(&self, place: Rect, radius: f32) -> Option<(StepCorner, WorkAreaCardNotch)> {
+        let (corner, width, bottom) = match self.place.lights {
+            Some((right, bottom)) => (StepCorner::Left, right - place.x, bottom),
+            None if self.place.caption > 0.0 => {
+                let (left, bottom) = (self.caption_left(), self.scene.header);
+                (StepCorner::Right, place.right() - left, bottom)
+            }
+            None => return None,
+        };
+        let height = bottom - place.y;
+        let under = width > 1.0 && height > 1.0;
+        let past = place.w > width + 2.0 * radius;
+        // One with no room beside the buttons Ghostex draws starts below them.
+        let width = match corner {
+            StepCorner::Right if !past => place.w,
+            _ => width,
+        };
+        let room = (past || corner == StepCorner::Right) && place.h > height + 2.0 * radius;
+        (under && room).then_some((corner, WorkAreaCardNotch { width, height }))
+    }
+
+    /// Where the window's own buttons start in the stage.
+    fn caption_left(&self) -> f32 {
+        self.size.width.as_f32() - self.place.margin - self.place.caption
+    }
+
+    /// A card on the ground: every island, and what a strip with nothing open has in its place.
+    pub(super) fn card(
+        &self,
+        id: impl Into<ElementId>,
+        card: Card,
+        inside: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+    ) -> AnyElement {
+        let Card {
+            place,
+            radius,
+            opacity,
+            overview,
+            ..
+        } = card;
+        let step = self.step(place, radius);
+        let focus = focus_color(overview).opacity(card.focus);
         let line = work_area_frame_border_color().blend(focus);
-        let body = at(visible)
-            .id(("island", tile.id.0))
-            .occlude()
+        let fill = card.bare.map(|_| workspace_column_background());
+        let body = at(place)
+            .id(id)
             .rounded(px(radius))
             .overflow_hidden()
-            .opacity(island.opacity)
+            .opacity(opacity)
             .border_1()
             .map(|body| match step {
                 Some(_) => body.border_color(gpui::transparent_black()),
-                None => body.bg(workspace_column_background()).border_color(line),
-            })
-            .map(|body| match (view, stand_in) {
-                (Some(view), Some(card)) if card.instead => body
-                    .child(view.opacity(1.0 - frame.overview))
-                    .child(card.card),
-                (view, card) => body.children(view).children(card.map(|card| card.card)),
-            })
-            .map(|body| {
-                if scale == 1.0 {
-                    // Past the window's lights.
-                    let past = step.map_or(0.0, |step| (step.width - slid - 1.0).max(0.0));
-                    // Before the window's own buttons, for a pane that reaches under them.
-                    let caption = self.size.width.as_f32() - self.place.margin - self.place.caption;
-                    let under = self.place.caption > 0.0 && rect.y < HEADER_H;
-                    let under = if under { rect.right() - caption } else { 0.0 };
-                    let room = (rect.w - past - under.max(0.0)).max(0.0);
-                    // Its padding keeps a bar wider than a sliver of room, so there the room cuts it.
-                    let cut = under > 0.0;
-                    let (x, y) = if cut { (0.0, 0.0) } else { (slid + past, -1.0) };
-                    let bar = bar.left(px(x)).top(px(y)).w(px(room));
-                    let bar = self.bar(bar, room, tile, window, cx);
-                    let place = Rect::new(slid + past, -1.0, room, bar_height);
-                    body.child(match cut {
-                        true => at(place).overflow_hidden().child(bar).into_any_element(),
-                        false => bar.into_any_element(),
-                    })
-                } else if !PICTURED {
-                    // The bar goes as the card comes, which has all it says.
-                    let out = smoothstep(0.0, 0.5, frame.overview);
-                    let place = at(Rect::new(slid, -1.0, rect.w, rect.h));
-                    let card = self.whole_card(tile, (rect.w, rect.h), cx);
-                    let card = card.map(|card| place.opacity(out).child(card));
-                    let bar = (out < 1.0).then(|| self.small_bar(bar, rect.w, tile, window));
-                    body.children(bar.map(|bar| bar.opacity(1.0 - out)))
-                        .children(card)
-                } else {
-                    let w = content.w * scale;
-                    let place = Rect::new(slid + (rect.w - w) * 0.5, -1.0, w, shrunk);
-                    let picture = bar_picture.map(|bar| at(place).opacity(1.0 - turned).child(bar));
-                    body.children(picture).when(turned > 0.0, |body| {
-                        body.child(self.small_bar(bar, rect.w, tile, window).opacity(turned))
-                    })
-                }
-            })
-            .children(veil);
+                None => body
+                    .when_some(fill, |body, fill| body.bg(fill))
+                    .border_color(line),
+            });
         // Thicker when zoomed out: the keys walk the islands there.
-        let ring = (frame.overview > 0.0 && island.focus > 0.0).then(|| {
-            at(visible.inset(-1.0))
+        let ring = (overview > 0.0 && card.focus > 0.0).then(|| {
+            at(place.inset(-1.0))
                 .rounded(px(radius + 1.0))
                 .border_1()
-                .border_color(focus.opacity(frame.overview * island.opacity))
+                .border_color(focus.opacity(overview * opacity))
         });
-        let ground =
-            at(visible).child(work_area_ground_card(self.ground_cards.clone(), px(radius)));
-        // The ground is left out under it, so while it fades the ground fades the other way.
-        let bare = 1.0 - island.opacity;
-        let faded = (bare > 0.0 && window_glass_active()).then(|| {
-            at(visible)
+        let ground = card
+            .bare
+            .map(|_| at(place).child(work_area_ground_card(self.ground_cards.clone(), px(radius))));
+        let bare = card
+            .bare
+            .filter(|bare| *bare > 0.0 && window_glass_active());
+        let faded = bare.map(|bare| {
+            at(place)
                 .rounded(px(radius))
                 .bg(sidebar_glass_tint().opacity(bare))
         });
-        let both = at(Rect::default())
-            .child(ground)
+        at(Rect::default())
+            .children(ground)
             .children(faded)
             .children(ring)
-            .children(step.map(|step| {
-                at(visible)
-                    .opacity(island.opacity)
+            .children(step.filter(|_| fill.is_some()).map(|step| {
+                at(place)
+                    .opacity(opacity)
                     .child(island_step_fill(step, radius))
             }))
-            .child(body)
+            .child(inside(body))
             .children(step.map(|step| {
-                at(visible)
-                    .opacity(island.opacity)
+                at(place)
+                    .opacity(opacity)
                     .child(island_step_overlay(step, radius, line))
-            }));
-        Some(both.into_any_element())
+            }))
+            .into_any_element()
     }
 
     /// The card under the pointer.
@@ -507,6 +585,7 @@ impl IslandsStage {
         );
         let ink = Hsla::from(chrome_ink());
         let face = self.face(ghost.content.id);
+        let scale = self.scale;
         floating(at(r), GHOST_RADIUS, window)
             .border_color(ink.opacity(if ghost.lands { 0.22 } else { 0.08 }))
             .opacity(shown)
@@ -519,13 +598,13 @@ impl IslandsStage {
                     .items_center()
                     .gap(px(12.0))
                     .opacity(if ghost.lands { 1.0 } else { 0.6 })
-                    .children(face.and_then(|face| super::bar::face_icon(face, 16.5)))
+                    .children(face.and_then(|face| super::bar::face_icon(face, 16.5 * scale)))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(14.3))
+                            .text_size(px(14.3 * scale))
                             .text_color(titlebar_active_text_color())
                             .children(face.map(|face| face.title.clone())),
                     )
@@ -533,7 +612,7 @@ impl IslandsStage {
                         row.child(
                             div()
                                 .flex_none()
-                                .text_size(px(12.0))
+                                .text_size(px(12.0 * scale))
                                 .text_color(titlebar_text_color())
                                 .child(format!("+{}", ghost.more)),
                         )

@@ -53,7 +53,7 @@ impl List {
             .map(|(project, icon, machine)| GroupPlan {
                 project: Some(Arc::new(ProjectContextInput {
                     project_id: project.to_string(),
-                    discovered_icon_data_url: icon.map(str::to_string),
+                    discovered_icon_data_url: icon.map(Arc::from),
                     ..ProjectContextInput::default()
                 })),
                 remote_machine: machine.map(|machine| RemoteMachineView {

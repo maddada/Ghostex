@@ -770,7 +770,7 @@ impl NativeChatView {
                         .when(!held, |button| {
                             button.on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(account) = remote_sign_in.as_deref() {
-                                    this.open_accounts_settings(Some(account), cx);
+                                    this.open_accounts_settings(Some(account), true, cx);
                                     return;
                                 }
                                 if starts_sign_in {
@@ -782,6 +782,9 @@ impl NativeChatView {
                         .into_any_element(),
                     );
                 }
+            }
+            if !collapsed && notice["otherAgents"].is_object() {
+                actions.push(self.notice_other_agents(&notice["otherAgents"], held, p, cx));
             }
             if notice_offers_dismiss(notice, &snapshot) {
                 footer_end.push(
@@ -967,6 +970,53 @@ impl NativeChatView {
         .into_any_element()
     }
 
+    /// Use another agent on the card of an agent that did not start (`otherAgents`, gx-chat-core
+    /// questions/other_agent.rs): the menu of the agents this chat can go on with.
+    fn notice_other_agents(
+        &self,
+        other: &Value,
+        held: bool,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let rows: Vec<Value> = other["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| {
+                let mut row = json!({
+                    "label": text(item, "label"),
+                    "command": item["command"].clone(),
+                });
+                if let Some(icon) = item["icon"].as_str().filter(|icon| !icon.is_empty()) {
+                    row["icon"] = json!(icon);
+                }
+                row
+            })
+            .collect();
+        self.tone_button(
+            NOTICE_OTHER_AGENTS_TRIGGER,
+            ghostex_i18n::tr(&text(other, "label")),
+            None,
+            ToneButton::Secondary,
+            None,
+            held,
+            p,
+        )
+        .when(!held, |button| {
+            button.on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if this.chat_menu_toggled_shut(NOTICE_OTHER_AGENTS_TRIGGER, cx) {
+                        return;
+                    }
+                    this.show_chat_menu_at(rows.clone(), event.position(), 240.0, window, cx);
+                }),
+            )
+        })
+        .into_any_element()
+    }
+
     /// A notice's checkbox row: the box, its label, and an (i) with the `hint` tooltip.
     fn notice_checkbox(
         &mut self,
@@ -1087,6 +1137,8 @@ fn notice_offers_dismiss(notice: &Value, snapshot: &Value) -> bool {
         || snapshot["noticeError"].is_string()
         || unacknowledged_pool_wait
 }
+
+const NOTICE_OTHER_AGENTS_TRIGGER: &str = "notice-other-agents";
 
 /// The widest the account cards' dropdown grows, so a long "Continue with ..." row stays whole.
 const NOTICE_ACTION_MENU_WIDTH: f32 = 420.0;

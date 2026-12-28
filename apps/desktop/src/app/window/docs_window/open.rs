@@ -70,6 +70,7 @@ impl GhostexGpuiApp {
         question: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             let opened =
                 crate::app::gx_store::gx_rpc(None, "/api/chief", json!({ "op": "open" })).await;
@@ -103,9 +104,9 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |app, cx| {
                 if app.islands_on() {
                 } else if created {
-                    app.gx_store_focus_created_session(
-                        &project_id,
-                        &session_id,
+                    app.gx_store_open_created_session(
+                        &asked,
+                        &ghostex_gx_core::SessionKey::local(&project_id, &session_id),
                         false,
                         Some("chat"),
                         cx,

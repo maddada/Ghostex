@@ -284,7 +284,7 @@ pub fn detect_session_chat_selection(
 
 /// Build a chat notice for an ACP (Non-CLI) session when a fatal approval-profile reload error
 /// occurred or when Non-CLI mode skipped owner-configured extra flags/env from the agent's command.
-fn acp_terminal_notice(
+pub(crate) fn acp_terminal_notice(
     acp_state: Option<&Value>,
     session: Option<&Value>,
 ) -> Option<crate::session_chat_notice::SessionChatTerminalNotice> {
@@ -412,6 +412,17 @@ fn acp_terminal_notice(
                     "Temporary network or DNS error. Ghostex will back off retries automatically."
                         .to_string(),
                 )
+            } else if let Some(rejected) = crate::session_chat_notice::classify_input_rejected_error(
+                code,
+                message,
+                family,
+                agent_label,
+            ) {
+                (
+                    crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED,
+                    rejected.title,
+                    rejected.detail,
+                )
             } else {
                 (
                     crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR,
@@ -419,6 +430,13 @@ fn acp_terminal_notice(
                     "The last request failed. Try sending again, or pick a different model."
                         .to_string(),
                 )
+            };
+            let actions = if kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+                && crate::session_chat_notice::family_supports_input_rejected_rewind(family)
+            {
+                vec![SessionChatTerminalNoticeAction::rewind_last_message()]
+            } else {
+                Vec::new()
             };
             return Some(
                 SessionChatTerminalNotice::new(
@@ -429,6 +447,7 @@ fn acp_terminal_notice(
                 )
                 .with_detail(detail)
                 .with_details(Some(message.to_string()))
+                .with_actions(actions)
                 .with_input_blocking(false),
             );
         }
@@ -1394,10 +1413,16 @@ pub fn detect_session_chat_terminal_state(
             let mut detection = SessionChatTerminalDetection::default();
             detection.options = options;
             let mut startup_failed = false;
+            let message_waits = || {
+                crate::session_chat_start_failure::message_waits(repository, project_id, session_id)
+            };
             let mut notice =
                 if let Some(err) = crate::acp::startup_error::get(project_id, session_id) {
                     startup_failed = true;
-                    Some(crate::acp::startup_error::startup_error_notice(&err))
+                    Some(crate::acp::startup_error::startup_error_notice(
+                        &err,
+                        message_waits(),
+                    ))
                 } else {
                     acp_terminal_notice(None, Some(&session)).or_else(|| {
                         // CDXC:AgentProviders 2026-12-04 WHY: GitHub #1145: this read
@@ -1420,8 +1445,14 @@ pub fn detect_session_chat_terminal_state(
                             )
                         });
                         let found = on_screen.or_else(|| {
-                            crate::acp::startup_error::never_started(project_id, session_id)
-                                .map(|err| crate::acp::startup_error::startup_error_notice(&err))
+                            crate::acp::startup_error::never_started(project_id, session_id).map(
+                                |err| {
+                                    crate::acp::startup_error::startup_error_notice(
+                                        &err,
+                                        message_waits(),
+                                    )
+                                },
+                            )
                         })?;
                         startup_failed = true;
                         Some(found)
@@ -2036,5 +2067,106 @@ mod neon_hub_tests {
         // Its host has not written `acpFamily` yet.
         let session = json!({ "agentId": "neon-hub" });
         assert_eq!(acp_family_for_session(None, Some(&session)), "opencode");
+    }
+
+    #[test]
+    fn native_codex_rejected_input_emits_non_retryable_input_rejected_notice() {
+        let raw = r#"{"error":{"message":"User subscription sharing supports text, image, and file input. Remove unsupported content or use an API key instead.","type":"invalid_request_error","param":"input","code":"subscription_sharing_unsupported_capability"}}"#;
+        let state = json!({
+            "family": "codex",
+            "lastError": {
+                "code": "badRequest",
+                "message": raw,
+            }
+        });
+        let notice = acp_terminal_notice(Some(&state), None).expect("notice should be emitted");
+        assert_eq!(
+            notice.kind,
+            crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+        );
+        assert_eq!(notice.title, "Codex rejected an input");
+        assert!(notice
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("User subscription sharing supports text, image, and file input."));
+        assert_eq!(notice.details.as_deref(), Some(raw));
+        assert!(!notice.blocks_input());
+        assert!(notice.blocks_queued_delivery());
+        assert!(!crate::accounts::recovery::retryable(&notice));
+        assert_eq!(
+            notice
+                .actions
+                .first()
+                .map(|a| (a.id.as_str(), a.label.as_str())),
+            Some((
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE,
+                "Rewind last message",
+            ))
+        );
+
+        let antigravity = json!({
+            "family": "antigravity",
+            "lastError": {
+                "code": "badRequest",
+                "message": "The audio input is too long.",
+            }
+        });
+        let ag_notice = acp_terminal_notice(Some(&antigravity), None).expect("antigravity notice");
+        assert_eq!(
+            ag_notice.kind,
+            crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+        );
+        assert!(
+            ag_notice.actions.is_empty(),
+            "non-rewindable agents must not offer Rewind last message"
+        );
+    }
+
+    #[test]
+    fn native_passing_errors_stay_retryable_even_when_text_mentions_audio_or_input() {
+        let cases = [
+            json!({
+                "family": "claude",
+                "lastError": {
+                    "code": "server_error",
+                    "message": "API Error: 503 Service Unavailable: audio input is not available right now, please retry",
+                }
+            }),
+            json!({
+                "family": "codex",
+                "lastError": {
+                    "code": "serverOverloaded",
+                    "message": "502 Bad Gateway: upstream returned invalid frame while streaming input_audio",
+                }
+            }),
+            json!({
+                "family": "codex",
+                "lastError": {
+                    "code": "other",
+                    "message": "HTTP 429 Too Many Requests: audio input is not available on your current quota tier",
+                }
+            }),
+            json!({
+                "family": "codex",
+                "lastError": {
+                    "code": "contextWindowExceeded",
+                    "message": "{\"error\":{\"message\":\"Your input exceeds the context window of this model.\",\"type\":\"invalid_request_error\",\"param\":\"input\",\"code\":\"context_length_exceeded\"}}",
+                }
+            }),
+        ];
+        for state in cases {
+            let notice = acp_terminal_notice(Some(&state), None).expect("notice should be emitted");
+            assert_ne!(
+                notice.kind,
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED,
+                "passing error must never classify as inputRejected: {state}"
+            );
+            assert!(
+                crate::accounts::recovery::retryable(&notice),
+                "passing error must stay retryable: {state} -> kind={}",
+                notice.kind
+            );
+        }
     }
 }

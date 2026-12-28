@@ -82,8 +82,17 @@ impl GhostexGpuiApp {
         pages.filter_map(|page| page.surface.as_ref())
     }
 
-    /// Closes its tab, as the tab's x does.
     pub(super) fn close_island_page(&mut self, id: ContentId, cx: &mut Context<Self>) {
+        self.close_island_content(id, "page", cx);
+    }
+
+    /// Closes its tab, as the tab's x does.
+    pub(super) fn close_island_content(
+        &mut self,
+        id: ContentId,
+        source: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         let stage = self.islands_stage(cx);
         let lanes = &stage.read(cx).scene.lanes;
         let tab = lanes.place(id).and_then(|at| {
@@ -91,7 +100,7 @@ impl GhostexGpuiApp {
             Some(Action::CloseTab(at.tile, tab.id))
         });
         if let Some(close) = tab {
-            self.islands_close(close, "page", cx);
+            self.islands_close(close, source, cx);
         }
     }
 
@@ -461,7 +470,7 @@ impl GhostexGpuiApp {
     }
 
     /// CDXC:Browser 2026-12-26 DECISION:
-    /// User, of a link in Flow's browser that wants a new window: "it's openning new pane automatically, it should open new tab and switch to that tab instead please". So a page a page opens is a tab in the same pane, right behind it, in front only where it went in front before; a Cmd or middle click still leaves it in the background. This supersedes the pane beside it. Pages from chats, and from views that are no web page, still open beside what they came from.
+    /// User, of a link in Flow's browser that wants a new window: "it's openning new pane automatically, it should open new tab and switch to that tab instead please". So a page a page opens is a tab in the same pane, right behind it, in front only where it went in front before; a Cmd or middle click still leaves it in the background. This supersedes the pane beside it. A chat's links: `near_open_browser` in page_links.rs. Pages from views that are no web page still open beside what they came from.
     fn island_page_popups(
         &self,
         page: &PageKey,
@@ -477,16 +486,20 @@ impl GhostexGpuiApp {
             foreground
                 .spawn(async move {
                     let _ = app.update(&mut async_cx, |app, cx| {
+                        // A site of another computer opens its own pages there too.
+                        let machine = app
+                            .island_page_tab(&page)
+                            .and_then(|tab| tab.remote_machine_id.clone());
+                        if placement == cef::BrowserPopupPlacement::DefaultBrowser {
+                            app.open_link_outside(&url, machine.as_deref(), cx);
+                            return;
+                        }
                         let by = app.islands.contents.id_of_page(&page);
                         // Only a page the user is on takes them to another.
                         let go = placement == cef::BrowserPopupPlacement::Selected
                             && app.islands.focused == by;
                         let reuse = GpuiBrowserRendererOpenReuse::None;
                         let near = by.map_or(Near::Island(None), Near::Tab);
-                        // A site of another computer opens its own pages there too.
-                        let machine = app
-                            .island_page_tab(&page)
-                            .and_then(|tab| tab.remote_machine_id.clone());
                         app.islands_open_page_on(machine, page.project, url, reuse, near, go, cx);
                     });
                 })

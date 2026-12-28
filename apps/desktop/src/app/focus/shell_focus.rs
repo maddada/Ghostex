@@ -522,6 +522,12 @@ impl GhostexGpuiApp {
         }
         if self.shell_focus != focus {
             self.command_pane_auto_minimize.idle_since = None;
+            self.shell_focus_since = std::time::Instant::now();
+            // The user moved on while a dialog that leaves this window usable is open: the command
+            // tab it was asked for no longer had the keyboard last.
+            if focus != ShellFocusTarget::CommandPane {
+                self.app_modal_command_return_focus_target = None;
+            }
         }
         self.shell_focus = focus;
         if let Some(focus) = valid_non_command_shell_focus_with_browser_tabs(

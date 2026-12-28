@@ -44,6 +44,7 @@ Usage:
 
 Options:
   --scope-json <json|@file>   Release scope flags; defaults to the GHOSTEX_RELEASE_* env, else everything
+  --build-only                Mark the plan as build-only (refused by release-gpui-publish.yml)
   --force-all                 Rebuild every in-scope product (no reuse at all)
   --force <a,b>               Rebuild these products even when their inputs are unchanged
   --reuse-from-run <id>       Also consider the product artifacts of this Release Ghostex run (Tier 2)
@@ -64,6 +65,7 @@ Options:
 export function parsePlanCliArgs(argv) {
   const options = {
     baselineCount: DEFAULT_BASELINE_COUNT,
+    buildOnly: process.env.GHOSTEX_RELEASE_BUILD_ONLY === '1' || process.env.GHOSTEX_RELEASE_BUILD_ONLY === 'true',
     cefComponentVersion: null,
     codeServerComponentVersion: null,
     emitGithubOutput: false,
@@ -94,6 +96,9 @@ export function parsePlanCliArgs(argv) {
       continue;
     }
     switch (argument) {
+      case '--build-only':
+        options.buildOnly = true;
+        break;
       case '--force-all':
         options.forceAll = true;
         break;
@@ -384,7 +389,7 @@ export async function collectComponentTagState({ baselines, identities, repo = c
     const platforms = {};
     const prefix = `${tag}-`;
     for (const asset of assets) {
-      if (!asset.name.startsWith(prefix) || !asset.name.endsWith('.tar.gz')) continue;
+      if (!asset.name.startsWith(prefix) || !/\.tar\.[gx]z$/u.test(asset.name)) continue;
       const platform = asset.name.slice(prefix.length, -'.tar.gz'.length);
       if (!platform || platform.includes('.')) continue;
       platforms[platform] = {
@@ -485,11 +490,30 @@ export function renderPlanMarkdown(plan) {
  * per-pathspec digests straight into the provenance record it emits, so
  * stripping them would break every producing job.
  */
+/*
+ * Cap non-skip prose reasons in the env-threaded plan: when a PR adds or
+ * reorganizes many pathspecs against an existing baseline of the same algorithm
+ * revision, `explainFingerprintDifference` repeats every changed pathspec across
+ * all 16 products (~13 KiB of prose alone), which can push GHOSTEX_RELEASE_PLAN
+ * over Linux's hard 128 KiB single-env-var execve limit (E2BIG). The full
+ * untruncated reasons stay in the uploaded `release-plan` artifact, and
+ * `skip` reasons stay untouched because `summarizeReleaseProvenance` reads them.
+ */
+export const THREADED_REASON_MAX_CHARS = 120;
+
+function compactThreadedReason(reason) {
+  if (typeof reason !== 'string' || reason.length <= THREADED_REASON_MAX_CHARS) return reason;
+  return `${reason.slice(0, THREADED_REASON_MAX_CHARS - 1)}…`;
+}
+
 export function compactPlanForThreading(plan) {
   const products = {};
   for (const [productId, entry] of Object.entries(plan.products ?? {})) {
     const { rejectedReuse, ...rest } = entry;
-    products[productId] = rest;
+    products[productId] = {
+      ...rest,
+      reason: entry.action === 'skip' ? entry.reason : compactThreadedReason(entry.reason),
+    };
   }
   return { ...plan, products };
 }
@@ -603,6 +627,7 @@ export async function buildPlanFromRepository(options) {
       candidate.tier === 'release' ? ((candidate.assets ?? []).find((asset) => asset.name === name) ?? null) : null,
     baselineCount: options.baselineCount,
     baselines,
+    buildOnly: Boolean(options.buildOnly),
     componentIdentities,
     componentTagState,
     entries,

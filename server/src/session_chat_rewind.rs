@@ -31,12 +31,16 @@ immediately, before the transcript can confirm anything.
 #[path = "session_chat_rewind_codex.rs"]
 mod codex;
 
+#[path = "session_chat_rewind_latest.rs"]
+mod latest;
+
 #[path = "session_chat_rewind_native.rs"]
 mod native;
 
 #[path = "session_chat_rewind_step.rs"]
 mod step;
 
+pub(crate) use latest::rewind_last_message_for_input_rejected;
 pub(crate) use native::{go_back_to, rewind_in_flight};
 pub(crate) use step::{stopped_at, went_on_since, StoppedPart};
 
@@ -1260,6 +1264,7 @@ impl RewindDriver<'_> {
 
 /// The `SessionChatSendStep::DriveSessionChatRewind` body. Runs on the session's own
 /// send worker, so nothing else can write to that pty while the dialog is open.
+#[crate::one_copy]
 pub(crate) async fn run_session_chat_rewind_job(
     project_id: &str,
     session_id: &str,
@@ -1345,8 +1350,10 @@ async fn rewind_session_chat(
         });
     }
     let target = resolve_session_chat_send_target(state, params, "rewindSessionChat")?;
-    if crate::server::blocking_section(|| {
-        crate::joined_chat::from_before_the_change(&target.session, &message_id)
+    let check_session = target.session.clone();
+    let check_message_id = message_id.clone();
+    if crate::server::blocking_section(move || {
+        crate::joined_chat::from_before_the_change(&check_session, &check_message_id)
     })
     .await
     {
@@ -1408,10 +1415,12 @@ async fn rewind_session_chat(
         .and_then(Value::as_str)
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.timestamp_millis());
-    let rewind_target = crate::server::blocking_section(|| {
+    let resolve_transcript_path = transcript_path.clone();
+    let resolve_message_id = message_id.clone();
+    let rewind_target = crate::server::blocking_section(move || {
         resolve_rewind_target(
-            &transcript_path,
-            &message_id,
+            &resolve_transcript_path,
+            &resolve_message_id,
             returned_row.as_deref(),
             claude_started_ms,
         )
@@ -1423,6 +1432,11 @@ async fn rewind_session_chat(
             "A rewind is already running for this session.".to_string(),
         ));
     };
+    let prior_input_rejected = crate::session_chat_notice_progress::current_input_rejected_identity(
+        state,
+        &target.project_id,
+        &target.session_id,
+    );
     let job_id = register_rewind_job(RewindPlan {
         codex: None,
         claude_target: Some((transcript_path, rewind_target.clone())),
@@ -1458,10 +1472,23 @@ async fn rewind_session_chat(
         (Ok(()), Some(Ok(()))) => {}
     }
 
+    if let Some(identity) = prior_input_rejected {
+        crate::session_chat_notice_progress::mark_input_rejected_rewound(
+            &target.project_id,
+            &target.session_id,
+            identity,
+        );
+    }
     crate::session_chat_follower::request_session_chat_resnapshot(
         state,
         &target.project_id,
         &target.session_id,
+    );
+    crate::session_chat_options::schedule_session_chat_option_redetect(
+        state,
+        &target.project_id,
+        &target.session_id,
+        agent.as_deref(),
     );
     log_session_chat_rewind(
         LogLevel::Info,

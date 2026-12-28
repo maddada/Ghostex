@@ -49,6 +49,9 @@ pub(crate) struct ChangePage {
     pub(crate) machine_id: Option<String>,
     pub(crate) remote: Option<GpuiRemoteGxserverRequestTarget>,
     pub(crate) title: String,
+    /// Where it is asked, for the request's Undo.
+    #[cfg(not(ghostex_web))]
+    pub(crate) sent_from: crate::app::pending_actions::PageSentFrom,
 }
 
 /// The chat the request goes to, whose files, skills and Boosts the box offers.
@@ -89,6 +92,18 @@ impl EventEmitter<PageChangeBoxEvent> for PageChangeBox {}
 struct Outbox(Vec<Entity<PageChangeBox>>);
 
 impl Global for Outbox {}
+
+/// The words of requests taken back before they went out, by page, for the page's next box when
+/// its gxserver, an older one, could not keep them.
+#[derive(Default)]
+struct Undone(std::collections::HashMap<String, String>);
+
+impl Global for Undone {}
+
+#[cfg(not(ghostex_web))]
+pub(crate) fn note_undone(page_id: &str, words: String, cx: &mut App) {
+    (cx.default_global::<Undone>().0).insert(page_id.to_string(), words);
+}
 
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().trim().to_string()
@@ -460,7 +475,11 @@ impl PageChangeBox {
         let events = cx.subscribe(&view, |this, _, event: &NativeChatEvent, cx| {
             this.receive(event, cx);
         });
-        let words = text(&unsent["note"]);
+        let undone = (cx.default_global::<Undone>().0).remove(&page.id);
+        let words = Some(text(&unsent["note"]))
+            .filter(|words| !words.is_empty())
+            .or(undone)
+            .unwrap_or_default();
         view.update(cx, |view, cx| view.page_box_restore(&words, cx));
         let failure = Some(text(&unsent["reason"])).filter(|reason| !reason.is_empty());
         #[cfg(ghostex_web)]
@@ -551,26 +570,42 @@ impl PageChangeBox {
 
     #[cfg(not(ghostex_web))]
     fn pick_files(&mut self, selection: Option<&str>, cx: &mut Context<Self>) {
+        use crate::app::helpers::file_dialog::*;
+
         let folders = match selection {
             Some("folders") => Some(true),
             Some("files") => Some(false),
             _ => None,
         };
+        let kind = if folders == Some(true) {
+            FileDialogKind::Folder
+        } else {
+            FileDialogKind::File
+        };
         let picked = cx.prompt_for_paths(crate::GhostexGpuiApp::attachment_path_prompt_options(
             true, folders,
         ));
         let view = self.view.downgrade();
-        cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
-                return;
-            };
-            let paths = paths
-                .iter()
-                .map(|path| path.to_string_lossy().into_owned())
-                .collect();
-            let _ = view.update(cx, |view, cx| {
-                view.attach_picked_paths(paths, cx);
-            });
+        cx.spawn(async move |_, cx| match await_file_dialog(picked).await {
+            FileDialogOutcome::Picked(paths) => {
+                let paths = paths
+                    .iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                let _ = view.update(cx, |view, cx| {
+                    view.attach_picked_paths(paths, cx);
+                });
+            }
+            FileDialogOutcome::Cancelled => {}
+            FileDialogOutcome::Unavailable(reason) => {
+                log_file_dialog_unavailable("pageChangeBox.pickAttachments", &reason);
+                let instead = if folders == Some(true) {
+                    "Drag folders onto the box instead."
+                } else {
+                    "Drag files onto the box, or paste them instead."
+                };
+                cx.update(|cx| toast("warning", kind.title(), instead, cx));
+            }
         })
         .detach();
     }
@@ -734,6 +769,7 @@ impl PageChangeBox {
             &body.to_string(),
             self.page.title.clone(),
             self.page.machine_id.clone(),
+            self.page.sent_from.clone(),
             cx,
         );
         // The box's draft is marked as sent after the text was handed over.

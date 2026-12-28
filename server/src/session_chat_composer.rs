@@ -1102,6 +1102,7 @@ pub enum SessionChatComposerWait {
 
 /// Polls the session's screen until its composer appears, the deadline passes,
 /// or `cancelled` says the work was superseded.
+#[crate::one_copy]
 pub async fn wait_for_session_chat_composer(
     zmx_name: &str,
     agent_id: Option<&str>,

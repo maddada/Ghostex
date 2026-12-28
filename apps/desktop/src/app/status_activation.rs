@@ -193,6 +193,28 @@ impl GhostexGpuiApp {
         )
     }
 
+    /// The same in Chat for one opened to be read: a sleeping one stays asleep.
+    pub(crate) fn focus_session_to_read(
+        &mut self,
+        session_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(session) = crate::app::gx_store::palette_session_focus_id(session_id.trim())
+            .and_then(ghostex_gx_core::SessionKey::parse_sidebar_session_id)
+        else {
+            return false;
+        };
+        self.gx_store_show_session_on_its_machine(
+            &session,
+            crate::app::gx_store::RowFocusOptions {
+                preferred_interface: Some(GpuiPreferredAgentInterface::Chat),
+                to_read: true,
+                ..Default::default()
+            },
+            cx,
+        )
+    }
+
     pub(crate) fn dispatch_gpui_command_palette_run_sidebar_command(
         &mut self,
         command_id: &str,

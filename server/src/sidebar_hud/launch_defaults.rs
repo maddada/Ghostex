@@ -101,15 +101,49 @@ pub(crate) fn add_sidebar_hud_launch_defaults(
     }
 }
 
+/// Mobile-summary HUD launch defaults: runs the exact same agent-row visibility filters and
+/// per-row default model/effort/nonCliMode annotations as `add_sidebar_hud_launch_defaults`,
+/// skipping `cliMissing`, `signedOut`, `projectLaunchDefaults`, and top-level `defaultAgentId`
+/// which the mobile summary compactor discards.
+pub(crate) fn annotate_mobile_sidebar_hud_agents(
+    hud: &mut Value,
+    paths: &crate::paths::GxserverPaths,
+    db: &rusqlite::Connection,
+    projects: &[Value],
+    shared_settings: Option<&serde_json::Map<String, Value>>,
+) {
+    let home_dir = paths.agent_config_home_dir();
+    let merged_settings = merged_launch_settings_with_shared(paths, db, shared_settings);
+    if let Some(rows) = hud.get_mut("agents").and_then(Value::as_array_mut) {
+        crate::agents::terminal_only::drop_hidden_rows(rows, &merged_settings);
+        super::only_here::drop_missing_rows(rows, projects, home_dir);
+        for row in rows.iter_mut() {
+            annotate_row_launch_defaults(row, &merged_settings);
+        }
+    }
+}
+
 /// Combines server-persisted agent settings with shared settings (shared file wins on keys it
 /// specifies, matching `explicit_settings_default_model` and `agent_acp_enabled`).
 fn merged_launch_settings(
     paths: &crate::paths::GxserverPaths,
     db: &rusqlite::Connection,
 ) -> serde_json::Map<String, Value> {
+    merged_launch_settings_with_shared(paths, db, None)
+}
+
+fn merged_launch_settings_with_shared(
+    paths: &crate::paths::GxserverPaths,
+    db: &rusqlite::Connection,
+    shared_settings: Option<&serde_json::Map<String, Value>>,
+) -> serde_json::Map<String, Value> {
     let mut merged = crate::agents::read_agent_settings(db).unwrap_or_default();
-    if let Some(file_obj) = crate::shared_settings_file::read_shared_settings(paths)
-        .as_ref()
+    if let Some(file_obj) = shared_settings {
+        for (key, value) in file_obj {
+            merged.insert(key.clone(), value.clone());
+        }
+    } else if let Some(file_obj) = crate::shared_settings_file::read_shared_settings_arc(paths)
+        .as_deref()
         .and_then(Value::as_object)
     {
         for (key, value) in file_obj {

@@ -268,6 +268,9 @@ impl Start {
         }
         self.ensure_reference_checkouts()?;
         self.log.detail("Reference checkouts are ready.");
+        if !self.targets_windows {
+            self.install_pinned_toolchains()?;
+        }
 
         let windows_runtime = if self.targets_windows {
             Some(windows::RuntimeArchives::resolve(require_wsl_runtime)?)
@@ -297,8 +300,8 @@ impl Start {
                 ),
             ]);
         }
-        // CDXC:Build 2026-11-14 DECISION: Linux local starts get the macOS dev build too (user, Q51 "Both platforms"): ghostex-gpui and gxserver at opt-level 0 with incremental codegen, `--optimized` for opt-level 3; releases keep the plain release profile. Linux reads it in build-linux-rust.sh and through package-remote-linux.mjs --local-start.
-        // CDXC:Build 2026-11-25 DECISION: native Windows local starts get it too (user asked to speed up the Windows start, which compiled both leaf crates at opt-level 3 on every run). build-windows-app.ps1 reads it; the release workflow runs that script without GHOSTEX_LOCAL_START and keeps the plain release profile. The WSL script does not read it yet.
+        // CDXC:Build 2026-11-14 DECISION: Linux local starts get the macOS dev build too (user, Q51 "Both platforms"): ghostex-gpui and gxserver at opt-level 0 with incremental codegen, `--optimized` for opt-level 3; releases build the app with release-size.toml instead. Linux reads it in build-linux-rust.sh and through package-remote-linux.mjs --local-start.
+        // CDXC:Build 2026-11-25 DECISION: native Windows local starts get it too (user asked to speed up the Windows start, which compiled both leaf crates at opt-level 3 on every run). build-windows-app.ps1 reads it; the release workflow runs that script without GHOSTEX_LOCAL_START and builds the app with release-size.toml instead. The WSL script does not read it yet.
         self.build_env
             .push(("GHOSTEX_LOCAL_START".into(), "1".into()));
         if self.opts.optimized || truthy(env_var("GHOSTEX_START_OPTIMIZED")) {
@@ -515,6 +518,17 @@ impl Start {
         let mut command = util::command(program);
         command.envs(self.build_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         command
+    }
+
+    /// CDXC:Build 2026-12-28 WHY: rustup installs a missing pinned toolchain on first use, and the gxserver and desktop builds start side by side. After a Rust bump both downloaded the same toolchain at once: one start failed, another left a toolchain without `cargo`. Asking for the version first installs it once. Windows gets its toolchains from prepare-windows-build.ps1.
+    fn install_pinned_toolchains(&self) -> Res {
+        for project in ["server", "apps/desktop"] {
+            let mut version = util::command("cargo");
+            version.arg("--version").current_dir(root().join(project));
+            self.log
+                .run(&mut version, "pinned Rust toolchain", Summary::None)?;
+        }
+        Ok(())
     }
 
     /// CDXC:Build 2026-08-02:

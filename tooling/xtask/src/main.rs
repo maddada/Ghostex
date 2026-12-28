@@ -2,6 +2,7 @@
 //! The packaging shell scripts under apps/desktop/scripts/ still do the building; JavaScript tools (bun, vite, tsc, vitest, tailwind) still run for the pages and checks that are TypeScript.
 
 mod agentation;
+mod agents_md;
 mod codesign;
 mod coordinator_versions;
 mod format;

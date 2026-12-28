@@ -101,9 +101,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("grokWebLogins", J::Arr(&[])),
     // The sidebar ⋯ menu's links, each `{ "id", "name", "url" }` (packages/gx-core/src/custom_links.rs). In no Settings > Sync category: a localhost link points at the computer it was added on.
     ("customLinks", J::Arr(&[])),
-    // CDXC:SessionLinks 2026-10-27 SEE-ALSO: `SessionLinksDisplay` in packages/gx-core/src/sidebar_view/links.rs (what each value shows). The default is Badge (2026-10-27: "and also please make the sidebar show as badge by default"), which replaces the 2026-10-24 Always default.
+    // CDXC:SessionLinks 2026-10-27 SEE-ALSO: `SessionLinksDisplay` in packages/gx-core/src/sidebar_view/links.rs (what each value shows). The default is Off (2026-12-28), which replaces the 2026-10-27 Badge default.
     ("showCoordinatorLinks", J::Bool(false)),
-    ("sidebarSessionLinks", J::Str("badge")),
+    ("sidebarSessionLinks", J::Str("off")),
     // CDXC:SessionLinks 2026-10-24 SEE-ALSO: native_sidebar/links_list.rs; the links list's folded groups, kept app-wide (Merged or closed and Removed folded until opened).
     (
         "sessionLinksFoldedGroups",
@@ -176,6 +176,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("docsViewTabHidden", J::Bool(false)),
     ("changesViewTabHidden", J::Bool(false)),
     ("terminalViewTabHidden", J::Bool(false)),
+    ("issuesViewTabHidden", J::Bool(false)),
     ("storybookViewTabHidden", J::Bool(false)),
     ("canvasViewTabHidden", J::Bool(false)),
     // Saved on for a new install only, with Storybook, Jira and Canvas off (new_views.rs).
@@ -599,6 +600,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("closeSidePanelWithLastTab", J::Bool(true)),
     // CDXC:Browser 2026-12-27 DECISION in the desktop's app/open_outside.rs: off by default.
     ("keepPageOpenWhenOpenedOutside", J::Bool(false)),
+    // CDXC:Settings 2026-12-28 DECISION in general/theme.rs.
+    ("popUpSeconds", J::Num(super::DEFAULT_POP_UP_SECONDS)),
     ("sidebarTooltipDelayMs", J::Num(600.0)),
     // CDXC:Sidebar 2026-06-05-04:40:
     // First-run reset target is 275px, but users can change this Settings
@@ -616,6 +619,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         "sidebarRailPins",
         J::Arr(&[
             J::Str("flow"),
+            J::Str("allPanes"),
             J::Str("search"),
             J::Str("heyGhostex"),
             J::Str("allAutomations"),
@@ -633,7 +637,12 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Sidebar 2026-12-22 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_DEFAULT_KEPT`, the same list): the rail's icons that stay in view while the others are tucked away.
     (
         "sidebarRailKept",
-        J::Arr(&[J::Str("flow"), J::Str("search"), J::Str("settings")]),
+        J::Arr(&[
+            J::Str("flow"),
+            J::Str("allPanes"),
+            J::Str("search"),
+            J::Str("settings"),
+        ]),
     ),
     // CDXC:Sidebar 2026-12-27 SEE-ALSO: gx-core sidebar_rail_off.rs: what the x in the rail's ⋯ menu turned off, by key. Per computer, like the pins.
     ("sidebarRailOff", J::Obj(&[])),
@@ -684,6 +693,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("syncKeybindings", J::Bool(false)),
     ("syncCoordinator", J::Bool(false)),
     ("syncAutopilot", J::Bool(false)),
+    ("syncEverythingElse", J::Bool(false)),
     ("projectSwitchKeepAliveMinutes", J::Num(10.0)),
     ("sidebarSpaceFollowActiveSession", J::Bool(true)),
     // CDXC:Spaces 2026-11-12 DECISION in packages/settings-catalog/src/spaces.rs: Active projects is on by default.
@@ -813,6 +823,14 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         "heyGhostexShortcut",
         J::Str(crate::help::HEY_GHOSTEX_SHORTCUT),
     ),
+    (
+        crate::help::HEY_GHOSTEX_PAUSE.0,
+        J::Str(crate::help::HEY_GHOSTEX_PAUSE.1),
+    ),
+    (
+        crate::help::HEY_GHOSTEX_PICKED_WAIT.0,
+        J::Str(crate::help::HEY_GHOSTEX_PICKED_WAIT.1),
+    ),
     // Read aloud's Voice (empty is the system voice) and Speed, on Settings > Chat. Auto-read has no
     // saved value: CDXC:VoiceMode 2026-10-21 DECISION in packages/gx-chat-core/src/read_aloud/events.rs.
     ("readAloudVoice", J::Str("")),
@@ -820,9 +838,11 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default" and "make it an advanced setting". Picking an answer sends a one-question card only while this is on.
     ("chatSendOnPick", J::Bool(false)),
     ("chatAnswersWaitForIdle", J::Bool(false)),
-    // CDXC:SessionChat 2026-12-24 DECISION: User: "looks great make it 5s by default", replacing the 3 seconds of 2026-12-23; on by default as before (packages/gx-chat-core/src/composer/unsend.rs).
-    ("chatUnsend", J::Bool(true)),
+    // CDXC:SessionChat 2026-12-24 DECISION: User: "looks great make it 5s by default", replacing the 3 seconds of 2026-12-23; on by default as before (packages/gx-chat-core/src/composer/unsend.rs). A new install saves it off at its first start (unsend.rs).
+    (crate::unsend::SWITCH_KEY, J::Bool(true)),
     ("chatUnsendSeconds", J::Num(5.0)),
+    (crate::unsend::ASKED_KEY, J::Bool(false)),
+    (crate::unsend::STARTED_OFF_KEY, J::Bool(false)),
     ("chatQueueWhileWorking", J::Bool(false)),
     ("chatCopyOnSelect", J::Bool(false)),
     ("chatTypeToReply", J::Bool(true)),
@@ -862,7 +882,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Coordinators 2026-12-10 SEE-ALSO: per-project Reply-length check and Coordinator reminders switches (GitHub #1534), `{ "<projectId>": { replyLengthCheck, replyMaxLines, replyMaxChars, reminders } }`; empty is the recommended setup (server/src/coordinators/project_checks.rs holds the decision).
     ("coordinatorChecksByProject", J::Obj(&[])),
     ("chatQuietViewChats", J::Bool(true)),
-    ("chatQuietViewExpandLast", J::Bool(true)),
+    ("chatQuietViewExpandLast", J::Bool(false)),
     // CDXC:Coordinators 2026-11-05 DECISION: the Board pill opens the side list until the user picks Columns (extras/coordinator_board/ in gx-chat-core).
     ("coordinatorBoardView", J::Str("list")),
     // CDXC:Coordinators 2026-11-10 DECISION: the board's columns view collapses any column to its strip; Finished today starts collapsed (apps/desktop/src/app/native_chat/coordinator_board/columns.rs `board_columns_body`).
@@ -1018,14 +1038,14 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // precision/discrete mouse scrolling.
     ("terminalCursorStyle", J::Str("bar")),
     ("terminalCursorStyleBlink", J::Bool(true)),
-    // macOS Metal terminal effect; ordinary rendering remains the default.
-    ("terminalShadersEnabled", J::Bool(false)),
     // Ghostex Flow (`READY_ON` in flow.rs). A new install there saves it on: flow.rs, which says why this stays off.
     (crate::flow::SWITCH_KEY, J::Bool(false)),
     (crate::flow::OPENS_WINDOWS_KEY, J::Bool(false)),
     (crate::flow::WAY_BACK_SHOWN_KEY, J::Bool(false)),
     // Flow's Back and Forward buttons (pages/flow.rs).
     (crate::pages::FLOW_BACK_FORWARD, J::Bool(false)),
+    // The X in the window's corner asks first (pages/flow.rs).
+    (crate::pages::FLOW_ASK_BEFORE_WINDOW_CLOSE, J::Bool(true)),
     ("gxAirEnabled", J::Bool(false)),
     ("gxAirShowBig", J::Str("ghost")),
     ("gxAirOpenPages", J::Str("popup")),

@@ -18,10 +18,17 @@ const BUTTON_WINDOW_HEIGHT: f32 = 44.0;
 const BUTTON_MARGIN: f32 = 20.0;
 
 thread_local! {
-    /// The open button, the account whose sign-in/connectors page it waits for, and the Settings
-    /// tab to reopen ("accounts" or "workspaces").
-    static RETURN_BUTTON: RefCell<Option<(WindowHandle<ClaudeSignInReturnButton>, String, &'static str)>> =
-        const { RefCell::new(None) };
+    static RETURN_BUTTON: RefCell<Option<ReturnButton>> = const { RefCell::new(None) };
+}
+
+struct ReturnButton {
+    window: WindowHandle<ClaudeSignInReturnButton>,
+    /// The account whose sign-in/connectors page it waits for.
+    account_id: String,
+    /// The Settings tab to reopen ("accounts" or "workspaces").
+    tab: &'static str,
+    /// The computer Settings showed there; `None` for this one.
+    machine: Option<String>,
 }
 
 pub(crate) struct ClaudeSignInReturnButton {
@@ -78,8 +85,10 @@ impl Render for ClaudeSignInReturnButton {
 
 /// Takes the button down (Settings is back, or the sign-in it waited for was seen).
 pub(crate) fn hide_claude_sign_in_return_button(cx: &mut gpui::App) {
-    if let Some((handle, _, _)) = RETURN_BUTTON.with(|button| button.borrow_mut().take()) {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    if let Some(button) = RETURN_BUTTON.with(|button| button.borrow_mut().take()) {
+        let _ = button
+            .window
+            .update(cx, |_, window, _| window.remove_window());
     }
 }
 
@@ -90,7 +99,7 @@ pub(crate) fn finish_claude_sign_in_return(account_id: &str, cx: &mut gpui::App)
         button
             .borrow()
             .as_ref()
-            .is_some_and(|(_, waiting, tab)| waiting == account_id && *tab == "accounts")
+            .is_some_and(|button| button.account_id == account_id && button.tab == "accounts")
     });
     if waits_for_it {
         hide_claude_sign_in_return_button(cx);
@@ -102,9 +111,10 @@ impl GhostexGpuiApp {
     pub(crate) fn step_settings_aside_for_claude_sign_in(
         &mut self,
         account_id: &str,
+        machine: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.step_settings_aside_for_claude_return(account_id, "accounts", cx);
+        self.step_settings_aside_for_claude_return(account_id, "accounts", machine, cx);
     }
 
     /// Settings' claude.ai page opener: Settings closes and the Back to Settings button reopens
@@ -113,6 +123,7 @@ impl GhostexGpuiApp {
         &mut self,
         account_id: &str,
         return_tab: &'static str,
+        machine: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
         if self.settings_window_kind() == Some(GpuiAppModalKind::Settings) {
@@ -153,19 +164,29 @@ impl GhostexGpuiApp {
             .ok();
         if let Some(handle) = handle {
             RETURN_BUTTON.with(|button| {
-                *button.borrow_mut() = Some((handle, account_id.to_string(), return_tab));
+                *button.borrow_mut() = Some(ReturnButton {
+                    window: handle,
+                    account_id: account_id.to_string(),
+                    tab: return_tab,
+                    machine,
+                });
             });
         }
     }
 
     /// Back to Settings: reopens the Settings tab that opened claude.ai.
     pub(crate) fn return_to_settings_from_claude_sign_in(&mut self, cx: &mut gpui::Context<Self>) {
-        let return_tab = RETURN_BUTTON
-            .with(|button| button.borrow().as_ref().map(|(_, _, tab)| *tab))
-            .unwrap_or("accounts");
+        let (return_tab, machine) = RETURN_BUTTON
+            .with(|button| {
+                let button = button.borrow();
+                button
+                    .as_ref()
+                    .map(|button| (button.tab, button.machine.clone()))
+            })
+            .unwrap_or(("accounts", None));
         hide_claude_sign_in_return_button(cx);
         if return_tab == "accounts" {
-            self.open_gpui_settings_accounts_page(None, cx);
+            self.open_gpui_settings_accounts_on(None, machine.as_deref(), false, None, cx);
         } else {
             self.open_gpui_settings_tab(return_tab, None, cx);
         }

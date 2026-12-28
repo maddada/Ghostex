@@ -38,7 +38,7 @@ impl GpuiAgentsHubModalWindow {
             .pt(px(18.0))
             .pb(px(14.0))
             .gap(px(10.0))
-            .child(self.render_back(cx))
+            .children(self.render_back(cx))
             .child(detail_head(
                 &hp,
                 Some(lead_icon(&hp, ICON_FILE_TEXT)),
@@ -77,7 +77,7 @@ impl GpuiAgentsHubModalWindow {
         } else {
             self.editor_or_cover(&hp, &target.path, cx)
         };
-        page_frame(&hp)
+        page_frame()
             .child(head)
             .child(hairline(&hp))
             .child(v_flex().flex_1().min_h_0().w_full().child(body))
@@ -135,7 +135,7 @@ impl GpuiAgentsHubModalWindow {
         let folder_path = target.path.clone();
         let editor_path = target.path.clone();
         let can_save = ready && !file.saving && (dirty || !file.exists);
-        vec![
+        let mut buttons = vec![
             toolbar_button(
                 hp,
                 "agents-hub-copy-path",
@@ -198,7 +198,12 @@ impl GpuiAgentsHubModalWindow {
                 cx,
             )
             .into_any_element(),
-        ]
+        ];
+        // Open containing folder and the built-in editor are this computer's; the file isn't.
+        if target.place.is_some() {
+            buttons.drain(1..3);
+        }
+        buttons
     }
 
     /// The file changed on disk after it was opened: keep this text, or take the disk's.

@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as ts from 'typescript/ast';
 /**
- * CDXC:Build 2026-10-26 WHY:
- * TypeScript 7 (the `typescript` package, which runs every tsc gate) ships no JavaScript compiler API, so this parser-only lint loads Microsoft's TypeScript 6 API package instead. It is the repo's only importer of the compiler API; move it to the TypeScript 7.1 API (or drop the package) once that is stable.
+ * CDXC:Build 2026-12-28 WHY: this check runs under Bun, where TypeScript's simpler `typescript/sync` interface crashes on start (it reads a Node-only stream handle), so it uses the async one.
  */
-import ts from '@typescript/typescript6';
+import { API } from 'typescript/async';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const roots = [
@@ -71,7 +71,7 @@ function* sources(directory) {
   }
 }
 function literal(node) {
-  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isStringLiteralLikeNode(node)) return node.text;
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
     const left = literal(node.left),
       right = literal(node.right);
@@ -79,8 +79,19 @@ function literal(node) {
   }
   return undefined;
 }
-export function checkClientStorage() {
+export async function checkClientStorage() {
   const errors = [];
+  // The parser is TypeScript's native compiler running as a child process, so it has to be closed.
+  // No `await using` here: the app's page builds load this file under Node 22, which can't parse it.
+  const api = new API({ cwd: root });
+  try {
+    await checkSources(api, errors);
+  } finally {
+    await api.close();
+  }
+  if (errors.length) throw new Error(`Unmanaged browser storage access:\n${errors.join('\n')}`);
+}
+async function checkSources(api, errors) {
   for (const directory of roots)
     for (const file of sources(path.join(root, directory))) {
       const relative = path.relative(root, file).split(path.sep).join('/');
@@ -99,7 +110,8 @@ export function checkClientStorage() {
             report(match.index);
         continue;
       }
-      const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+      const parsed = await api.createSourceFile(file, source);
+      const ast = parsed.sourceFile;
       function visit(node) {
         if (
           ts.isImportDeclaration(node) &&
@@ -123,13 +135,13 @@ export function checkClientStorage() {
           report(node.getStart(ast));
           return;
         }
-        ts.forEachChild(node, visit);
+        node.forEachChild(visit);
       }
       visit(ast);
+      await parsed.dispose();
     }
-  if (errors.length) throw new Error(`Unmanaged browser storage access:\n${errors.join('\n')}`);
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  checkClientStorage();
+  await checkClientStorage();
   console.log('Client storage access check passed.');
 }

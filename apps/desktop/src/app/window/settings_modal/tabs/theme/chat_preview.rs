@@ -1,4 +1,4 @@
-//! The preview in the Text & Fonts page's Text group: a few lines of chat at the fonts picked and
+//! The preview under General's App font and in its Text group: a few lines of chat at the fonts picked and
 //! the Text strength set.
 //!
 //! CDXC:SessionChat 2026-10-31 DECISION:

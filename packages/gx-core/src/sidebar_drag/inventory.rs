@@ -50,6 +50,12 @@ impl MoveGroup {
             .collect()
     }
 
+    /// Whether a row of this group is pinned, `None` for a row it does not hold.
+    pub(crate) fn is_pinned(&self, sidebar_session_id: &str) -> Option<bool> {
+        let index = self.index_of(sidebar_session_id)?;
+        Some(self.rows[index].is_pinned)
+    }
+
     pub(crate) fn index_of(&self, sidebar_session_id: &str) -> Option<usize> {
         self.rows
             .iter()

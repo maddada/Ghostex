@@ -1028,6 +1028,16 @@ pub(crate) fn relayed_cards(state: &ChatState) -> Vec<Value> {
     cards
 }
 
+/// The thread a card came from, as Recent names it (`recent_menu`).
+pub(super) fn thread_of(card: &Value) -> Value {
+    json!({
+        "serverId": text(card, "serverId"),
+        "projectId": text(card, "projectId"),
+        "sessionId": text(card, "sessionId"),
+        "title": text(card, "title"),
+    })
+}
+
 /// [`relayed_cards`] as gxserver lists them, with the ones it since said are over.
 fn listed_cards(state: &ChatState) -> Vec<Value> {
     let Some(threads) = state.session.coordinator_threads.as_deref() else {
@@ -1356,6 +1366,11 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                         });
                         if let Some(sign_in) = sign_in_of(card, choice) {
                             shown["signIn"] = sign_in;
+                        }
+                        // The wait goes on after it (a screen that takes two keys), so a card of
+                        // its own stays open for the next one.
+                        if non_final(&choice.answer) {
+                            shown["staysOpen"] = json!(true);
                         }
                         shown
                     })

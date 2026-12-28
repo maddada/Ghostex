@@ -492,6 +492,9 @@ Code: `server/src/remote_access/pair_device.rs`, `packages/gx-protocol/src/pairi
   over `ghostex-pairing-status-v1\n<pendingId>\n<timestampMs>`. The ask that finds the approval
   signed spends it and writes the pairing: the restricted SSH line, the device row with its key, a
   `gxd_` token (30 days) and, if sent, the phone's approver key (enrolled with the same approval).
+- `/api/cancelPairing` (public, phones, since 15.0.0) `{ pendingId, timestampMs, signature }` over
+  `ghostex-pairing-cancel-v1\n<pendingId>\n<timestampMs>`: Cancel on the phone ends its waiting
+  request at once. An older computer doesn't know it, and there the request lapses by itself.
 - `/api/renewDeviceToken` (public) `{ deviceId, timestampMs, signature }` over
   `ghostex-device-token-v1\n<deviceId>\n<timestampMs>`: a fresh token, the old one stops working.
 - `/api/pairedDevices` lists `pending` (with words) beside `devices` (`status`: `paired` or

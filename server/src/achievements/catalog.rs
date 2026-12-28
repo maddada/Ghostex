@@ -50,6 +50,19 @@ impl Group {
             Self::Full => "",
         }
     }
+
+    pub(super) fn telemetry_name(self) -> &'static str {
+        match self {
+            Self::FirstSteps => "first_steps",
+            Self::BiggerWork => "bigger_work",
+            Self::GettingAround => "getting_around",
+            Self::Talking => "talking",
+            Self::GoodWork => "good_work",
+            Self::Everywhere => "everywhere",
+            Self::Extras => "extras",
+            Self::Full => "full",
+        }
+    }
 }
 
 pub(super) struct Achievement {
@@ -72,6 +85,18 @@ impl Achievement {
     /// Counts towards the full set.
     pub(super) fn is_main(&self) -> bool {
         !matches!(self.group, Group::Extras | Group::Full)
+    }
+
+    pub(super) fn telemetry_tier(&self) -> &'static str {
+        match self.group {
+            Group::Extras => "extra",
+            Group::Full => "full",
+            _ => "main",
+        }
+    }
+
+    pub(super) fn is_getting_started_step(&self) -> bool {
+        GETTING_STARTED_STEP_IDS.contains(&self.id)
     }
 }
 
@@ -465,8 +490,66 @@ pub const ACHIEVEMENT_IDS: &[&str] = &[
     "two-places-at-once",
 ];
 
-/// What can be done with the Getting started card, sorted.
+/// Closed badge tier enum for telemetry (`achievement.earned`, `achievement.action`), sorted.
+pub const ACHIEVEMENT_TIERS: &[&str] = &["extra", "full", "main"];
+
+/// Closed badge group enum for telemetry (`achievement.earned`), sorted.
+pub const ACHIEVEMENT_GROUPS: &[&str] = &[
+    "bigger_work",
+    "everywhere",
+    "extras",
+    "first_steps",
+    "full",
+    "getting_around",
+    "good_work",
+    "talking",
+];
+
+/// Closed user interaction actions on the Achievements UI (`achievement.action`), sorted.
+pub const ACHIEVEMENT_ACTIONS: &[&str] = &[
+    "badge_action_pressed",
+    "badge_viewed",
+    "notice_clicked",
+    "share_copy_picture",
+    "share_post_x",
+    "share_save_picture",
+];
+
+/// Actions in `ACHIEVEMENT_ACTIONS` that may carry an `achievement` ID property.
+pub const BADGE_SCOPED_ACHIEVEMENT_ACTIONS: &[&str] =
+    &["badge_action_pressed", "badge_viewed", "notice_clicked"];
+
+/// The 6 initial Getting started steps (before "Going further"), sorted.
+pub const GETTING_STARTED_FIRST_STEP_IDS: &[&str] = &[
+    "captain-on-deck",
+    "first-look",
+    "for-your-eyes",
+    "second-draft",
+    "show-me",
+    "talking-back",
+];
+
+/// All 9 Getting started + Going further checklist steps, sorted.
+pub const GETTING_STARTED_STEP_IDS: &[&str] = &[
+    "captain-on-deck",
+    "first-look",
+    "for-your-eyes",
+    "full-crew",
+    "head-in-the-clouds",
+    "mixed-crew",
+    "second-draft",
+    "show-me",
+    "talking-back",
+];
+
+/// Which stage of the Getting started card the install is on, sorted.
+pub const GETTING_STARTED_PARTS: &[&str] = &["getting_started", "going_further"];
+
+/// What can be done with (or completed on) the Getting started card, sorted.
+/// `first_steps_completed` and `completed` are server-emitted milestones only.
 pub const GETTING_STARTED_ACTIONS: &[&str] = &[
+    "completed",
+    "first_steps_completed",
     "folded",
     "remove_asked",
     "removed",
@@ -474,6 +557,21 @@ pub const GETTING_STARTED_ACTIONS: &[&str] = &[
     "step_pressed",
     "unfolded",
 ];
+
+/// Subset of `GETTING_STARTED_ACTIONS` accepted from `/api/achievements` `{"card": ...}`.
+pub(super) const CLIENT_GETTING_STARTED_ACTIONS: &[&str] = &[
+    "folded",
+    "remove_asked",
+    "removed",
+    "shown",
+    "step_pressed",
+    "unfolded",
+];
+
+/// Resolve a badge ID to its closed telemetry tier (`main`, `extra`, or `full`).
+pub fn achievement_tier(id: &str) -> Option<&'static str> {
+    find(id).map(Achievement::telemetry_tier)
+}
 
 pub(super) fn find(id: &str) -> Option<&'static Achievement> {
     ACHIEVEMENTS.iter().find(|entry| entry.id == id)

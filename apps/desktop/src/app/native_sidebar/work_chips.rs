@@ -36,7 +36,7 @@ use super::model::NativeSidebarSession;
 use super::tooltips::SidebarTooltipSpan;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
-use ghostex_gx_core::SessionLinkTone;
+use ghostex_gx_core::{SessionLinkTone, SessionLinksDisplay};
 
 /// The popup's width, as the mockup draws it.
 pub(crate) const MERGED_PR_POPUP_WIDTH: f32 = 270.0;
@@ -155,7 +155,11 @@ impl GhostexGpuiApp {
                 12.0 * scale,
                 color,
             ))
-            .child(format!("{}{}", terms.number_prefix, offer.number))
+            // With links off the offer keeps its mark, without the number.
+            .when(
+                self.native_session_links_display() != SessionLinksDisplay::Off,
+                |badge| badge.child(format!("{}{}", terms.number_prefix, offer.number)),
+            )
             // Its own click: the row's selection and drag never start from the badge.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |app, _, _, cx| {

@@ -98,6 +98,16 @@ pub fn install(object: Map<String, Value>) {
     });
 }
 
+/// Draws the page at Scale, as the desktop's `interface_scale_zoom::sync_app_zoom`; call it once
+/// new settings are installed.
+pub fn sync_app_zoom(cx: &mut gpui::App) {
+    let settings = shared_sidebar_settings_snapshot();
+    let percent = ghostex_settings_catalog::interface_scale::app_zoom_percent(settings.object());
+    let zoom = percent as f32 / 100.0;
+    crate::app::app_zoom::set(zoom);
+    cx.set_zoom(zoom);
+}
+
 /// Starts a read of gxserver's settings and returns its number for [`install_saved`], which
 /// drops an answer when a later read was started: an older answer that arrives last never
 /// replaces a newer one.

@@ -189,6 +189,7 @@ pub(crate) fn project_presentation_project_with_mounts(
     if crate::autopilot::is_supervisor_project(project) {
         output.insert("autopilotSupervisorProject".to_string(), Value::Bool(true));
     }
+    crate::inbox_list::insert_mute(project, &mut output);
     // Settings > Autopilot covers this project and its worktrees (the sidebar's Advanced row).
     if let Some(inside) = crate::autopilot::project_presentation(project) {
         output.insert("autopilot".to_string(), Value::Bool(inside));
@@ -344,6 +345,14 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         || (owner_asks > 0 && matches!(lifecycle_state.as_str(), "running" | "sleeping"));
     if awaiting_approval {
         output.insert("awaitingApproval".to_string(), Value::Bool(true));
+    }
+    // Present only while its project is muted: nothing of it alerts (inbox_list/mutes.rs).
+    let muted = match allow_local_lookups {
+        true => crate::inbox_list::is_muted(project),
+        false => project["muted"] == true,
+    };
+    if muted {
+        output.insert("muted".to_string(), Value::Bool(true));
     }
     // Present only while everything it waits on is snoozed in the Inbox: its dots stay quiet
     // (CDXC:SessionStatus 2026-12-27 in server/src/session_snoozed_waits.rs).

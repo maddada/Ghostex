@@ -804,6 +804,11 @@ impl GhostexGpuiApp {
                 foreground
                     .spawn(async move {
                         let _ = app.update_in(&mut async_cx, |this, window, cx| {
+                            if placement == cef::BrowserPopupPlacement::DefaultBrowser {
+                                let machine_id = remote_machine_id.as_deref();
+                                this.open_link_outside(&requested_url, machine_id, cx);
+                                return;
+                            }
                             // The page of a pane in Flow opens it beside its pane.
                             if let Some((project, mode)) = opener
                                 && this.islands_on()

@@ -10,6 +10,17 @@
 use crate::{language, tr, tr_args, Language};
 
 const SENT: &[&str] = &[
+    // The card of a chat or terminal that did not start (gx-core/src/start_failure.rs).
+    "Couldn't start {agent}",
+    "Terminal didn't start",
+    "{computer} isn't connected",
+    "Connect it, then try again.",
+    "{who} didn't answer. Try again in a moment.",
+    "Ghostex couldn't start it. Try again.",
+    "Ghostex couldn't open it in {project}. Try again.",
+    "Ghostex couldn't open it. Try again.",
+    "The project's folder is missing. Locate it, then try again.",
+    "Its hooks aren't set up yet. Try again to choose whether to install them.",
     // The selection can be a model, an effort level, or both.
     "The chat option change failed: {message}",
     "The change to {selection} failed: {message}",
@@ -88,6 +99,20 @@ const SENT: &[&str] = &[
     "Restart the agent to send this.",
     "Sends when Hermes finishes updating.",
     "Sends when the agent starts.",
+    "{agent} is slow to start",
+    "Your message goes out as soon as it answers. You can also retry now.",
+    "{agent} didn't answer",
+    "Ghostex stopped waiting for it. Your message is still here and goes out when {agent} starts.",
+    "Ghostex stopped waiting for it. Messages you send wait until {agent} starts.",
+    "Use another agent",
+    "{agent} stopped right away",
+    "{agent} couldn't start",
+    "It closed with an error before it could answer. Details shows what it said. Your message goes out when it starts.",
+    "It closed with an error before it could answer. Details shows what it said. Messages you send wait until it starts.",
+    "It closed with an error before it could answer. Your message goes out when it starts.",
+    "It closed with an error before it could answer. Messages you send wait until it starts.",
+    "Details shows why. Your message goes out when it starts.",
+    "Details shows why. Messages you send wait until it starts.",
     "Sends when the agent finishes summarizing this chat.",
     "Sends when the agent finishes replying.",
     "There’s unsent text in Terminal view. Send or clear it first.",

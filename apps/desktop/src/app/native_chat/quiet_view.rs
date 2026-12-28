@@ -398,7 +398,9 @@ impl NativeChatView {
         let open: HashSet<&str> = new
             .iter()
             .filter(|next| {
-                next["empty"] != true && self.is_expanded(key(next), next["open"] == true)
+                next["empty"] != true
+                    && (self.is_expanded(key(next), next["open"] == true)
+                        || self.held_quiet_lines.contains(key(next)))
             })
             .map(key)
             .collect();
@@ -490,7 +492,9 @@ impl NativeChatView {
     }
 
     fn quiet_open(&self, line: &QuietStretch) -> bool {
-        !line.empty && self.is_expanded(&line.key, line.open)
+        !line.empty
+            && (self.is_expanded(&line.key, line.open)
+                || self.held_quiet_lines.contains(line.key.as_str()))
     }
 
     /// The gap row `index` keeps below it when a line changes it (transcript.rs): none on an opened
@@ -846,11 +850,26 @@ impl NativeChatView {
         if !line.time.is_empty() {
             segments.push((format!("\u{2002}{}", line.time), None));
         }
-        let spoken = segments
+        let mut spoken = segments
             .iter()
             .map(|(piece, _)| piece.as_str())
             .collect::<String>();
-        self.quiet_line(
+        if !open && !line.calls.is_empty() {
+            spoken = format!("{spoken}, {}", line.calls);
+        }
+        // The running turn's calls so far, small and muted at the column's right end: the words are
+        // cut before them (gx-chat-core `running_words`, CDXC:SessionChat 2026-12-28).
+        let calls = (!open && !line.calls.is_empty()).then(|| {
+            div()
+                .flex_shrink_0()
+                .ml_auto()
+                .pl(px(10.0 * p.scale))
+                .text_size(px(super::cards::SINGLE_LINE_CARD.pill_text_size() * p.scale))
+                .text_color(p.quiet_dim())
+                .child(line.calls.clone())
+                .into_any_element()
+        });
+        self.quiet_line_with(
             line.key.clone(),
             spoken,
             icons,
@@ -859,41 +878,10 @@ impl NativeChatView {
             !line.empty,
             line.open_inner.clone(),
             actions,
+            calls.into_iter().collect(),
             p,
             cx,
         )
-    }
-
-    /// One quiet line of the Summary view's open "Active work" (gx-chat-core
-    /// `quiet_view::summary_work_lines`, where the user's decision is): the line, and while it is
-    /// open the rows it holds on the rail an opened Quiet View line draws them on.
-    pub(super) fn summary_quiet_run(
-        &mut self,
-        line: &QuietStretch,
-        rows: &[&std::sync::Arc<Value>],
-        p: &ChatAppearance,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let s = p.scale;
-        let open = self.quiet_open(line);
-        let frame = self.disclosure_frame(&line.key, open, cx);
-        let mut column = div().flex().flex_col().w_full().child(self.quiet_view_line(
-            line,
-            open,
-            Vec::new(),
-            p,
-            cx,
-        ));
-        if open || frame.is_some() {
-            let drawn: Vec<AnyElement> = rows
-                .iter()
-                .map(|row| self.message_row(row, p, window, cx))
-                .collect();
-            let body = self.quiet_rail(&line.key, "summary", None, drawn, 0.0, p, cx);
-            column = column.child(self.disclosure_body_motion(&line.key, frame, 4.0 * s, body));
-        }
-        column.into_any_element()
     }
 
     /// The answers card `card` stands for, under Quiet View, when the row `id` is one.

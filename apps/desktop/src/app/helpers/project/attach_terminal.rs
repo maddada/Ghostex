@@ -275,7 +275,7 @@ pub(crate) fn gpui_create_local_project_workspace_terminal(
         GpuiLocalWorkspaceSessionKey,
         GpuiLocalWorkspaceAttachTerminalPlan,
     ),
-    String,
+    GpuiGxserverRpcError,
 > {
     gpui_create_local_project_workspace_terminal_then(project_id, |_| {})
 }
@@ -291,10 +291,10 @@ pub(crate) fn gpui_create_local_project_workspace_terminal_then(
         GpuiLocalWorkspaceSessionKey,
         GpuiLocalWorkspaceAttachTerminalPlan,
     ),
-    String,
+    GpuiGxserverRpcError,
 > {
     if !gpui_remote_sidebar_project_id_allowed(project_id) {
-        return Err("The active project is unavailable.".to_string());
+        return Err("The active project is unavailable.".to_string().into());
     }
     /*
     CDXC:PlatformSupport 2026-07-26:
@@ -317,14 +317,14 @@ pub(crate) fn gpui_create_local_project_workspace_terminal_then(
                 serde_json::Value::String("monaco".to_string()),
             );
         }
-        gpui_gxserver_rpc_result(
+        gpui_gxserver_rpc_result_with_code(
             "/api/createWorkspaceTerminal",
             &serde_json::Value::Object(params),
             Duration::from_secs(30),
         )?
     };
     #[cfg(not(target_os = "windows"))]
-    let result = gpui_gxserver_rpc_result(
+    let result = gpui_gxserver_rpc_result_with_code(
         "/api/createSession",
         &serde_json::json!({
             "kind": "terminal",
@@ -348,7 +348,9 @@ pub(crate) fn gpui_create_local_project_workspace_terminal_then(
     if !gpui_remote_sidebar_project_id_allowed(created_project_id.as_str())
         || !gpui_remote_sidebar_session_id_allowed(session_id.as_str())
     {
-        return Err("gxserver returned an invalid companion terminal id.".to_string());
+        return Err("gxserver returned an invalid companion terminal id."
+            .to_string()
+            .into());
     }
     let key = GpuiLocalWorkspaceSessionKey {
         project_id: created_project_id,

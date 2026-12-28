@@ -12,7 +12,7 @@ CDXC:Resources 2026-12-17 WHY:
 `ghostex resources` reads `/api/readResources` straight from gxserver, the same canonical
 PSS/phys_footprint/private-working-set snapshot the desktop popup, remote computers and the phone draw.
 It no longer requires the desktop window to be open, works on remote targets, and prints the exact
-grouped breakdown (Temp files, Builds, Apps, Agents) plus per-pid audit data with `--json`.
+grouped breakdown (Temp files, Builds, Apps, Connectors, Agents) plus per-pid audit data with `--json`.
 SEE-ALSO: server/src/resources/mod.rs, apps/desktop/src/app/window/titlebar_panels/resources.rs.
 */
 pub fn resources_command(args: &[String]) -> CliResult<()> {
@@ -74,11 +74,22 @@ fn print_snapshot(snapshot: &Value) {
         format_memory(number(&machine, "idleSleepMb")),
     );
 
-    let rows = snapshot
-        .get("rows")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let list = |key: &str| {
+        snapshot
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut rows = list("rows");
+    // Connectors are in the agent rows too: each is shown once, in its own section.
+    for row in &mut rows {
+        row["memoryMb"] = json!(number(row, "memoryMb") - number(row, "connectorsMb"));
+    }
+    rows.extend(list("connectors").into_iter().map(|mut row| {
+        row["kind"] = json!("connector");
+        row
+    }));
     if rows.is_empty() {
         println!("\nNo active resources sampled.");
         return;
@@ -88,6 +99,7 @@ fn print_snapshot(snapshot: &Value) {
         ("tmp", "TEMP FILES"),
         ("build", "BUILDS"),
         ("app", "APPS"),
+        ("connector", "CONNECTORS"),
         ("agent", "AGENTS"),
         ("orphan", "OTHER"),
     ] {

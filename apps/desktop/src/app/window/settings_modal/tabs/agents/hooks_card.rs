@@ -467,13 +467,11 @@ impl AgentsTab {
             p,
             SettingsDialogSpec::new(
                 "agents-hooks-uninstall",
-                match &self.shown_machine {
-                    Some(_) => format!(
-                        "Uninstall hooks for all agents on {}?",
-                        self.cli_machine_label()
-                    ),
-                    None => "Uninstall hooks for all agents?".to_string(),
-                },
+                super::super::machine_picker::question_naming(
+                    "Uninstall hooks for all agents?",
+                    "on",
+                    super::super::machine_picker::changed_computer(self.store.read(cx)).as_deref(),
+                ),
             )
                 .width(400.0)
                 .spacing(20.0, 16.0)

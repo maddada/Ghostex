@@ -29,6 +29,18 @@ pub(crate) struct Drag {
     pub(crate) lift: Spring,
 }
 
+/// Where the bar of an island shows one of its tabs, from the island's left edge.
+#[derive(Clone, Copy, Debug)]
+pub struct TabSpot {
+    pub index: usize,
+    pub left: f32,
+    pub right: f32,
+}
+
+/// How low a gap can be dragged: a chat's title, its Inbox's bar and the text field of its box
+/// (apps/desktop/src/app/native_chat/low_pane.rs).
+const LEAST_HEIGHT: f32 = 176.0;
+
 impl Drag {
     pub(crate) fn lifted_tile(&self) -> Option<TileId> {
         match self.source {
@@ -38,7 +50,7 @@ impl Drag {
     }
 
     /// The island it is, or is a tab of.
-    fn tile(&self) -> Option<TileId> {
+    pub(crate) fn tile(&self) -> Option<TileId> {
         self.source.map(|source| {
             let (DragSource::Tile(id) | DragSource::Tab(id, _)) = source;
             id
@@ -84,6 +96,8 @@ impl Resize {
 }
 
 const GHOST: Size = Size { w: 268.0, h: 46.0 };
+/// How much of the card is left of the pointer.
+const CARD_LEFT: f32 = 34.0;
 const START_DISTANCE: f32 = 5.0;
 /// Let go this near a width Ghostex would pick, an island gets that one.
 const NEARLY: f32 = 14.0;
@@ -234,6 +248,46 @@ impl Scene {
         matches!(drop, Some((_, Drop::Tabs { .. })))
     }
 
+    /// Where the bars show their tabs. Only who draws them knows, so it says so before each move of a
+    /// drag and while the strip slides under it.
+    pub fn set_tab_spots(&mut self, spots: HashMap<TileId, Vec<TabSpot>>) {
+        self.tab_spots = spots;
+    }
+
+    /// The island whose bar marks where what is dragged would land among its tabs, and the tab it
+    /// would land before. Nothing is marked where letting go leaves the tabs as they are.
+    pub fn tab_mark(&self) -> Option<(TileId, usize)> {
+        let d = self.drag.as_ref().filter(|d| d.active)?;
+        let Some((_, Drop::Tabs { tile, index })) = d.drop else {
+            return None;
+        };
+        let index = index?;
+        let stays = matches!(d.source, Some(DragSource::Tab(own, at))
+            if own == tile && (at..=at + 1).contains(&index));
+        (!stays).then_some((tile, index))
+    }
+
+    /// CDXC:Islands 2026-12-28 DECISION:
+    /// A user could not put a pane's tabs in another order, and the user picked the fix: a tab lands where it is let go, in its own pane and in another one, with the usual mark of where. Until then its own pane refused it, and another one always put it last.
+    ///
+    /// The tab of `tile` that something let go of at `x` in its bar lands before. `None` beside the
+    /// tabs of an island it is not from.
+    fn spot_at(&self, tile: &Tile, x: f32, own: bool) -> Option<usize> {
+        /// The bar's edge before its first tab.
+        const NEAR: f32 = 12.0;
+        let spots = self.tab_spots.get(&tile.id)?;
+        let (first, last) = (spots.first()?, spots.last()?);
+        if x > last.right {
+            return own.then_some(tile.tabs.len());
+        }
+        if x < first.left - NEAR && !own {
+            return None;
+        }
+        let before = |spot: &&TabSpot| x <= (spot.left + spot.right) / 2.0;
+        let next = spots.iter().find(before).map(|spot| spot.index);
+        Some(next.unwrap_or(last.index + 1).min(tile.tabs.len()))
+    }
+
     /// Whether something is being dragged right now (and a mouse up should not count as a click).
     pub fn dragging(&self) -> bool {
         self.drag.as_ref().is_some_and(|d| d.active)
@@ -356,6 +410,8 @@ impl Scene {
             && (-SLIP..=self.stage.h + SLIP).contains(&pos.y)
     }
 
+    /// CDXC:Islands 2026-12-28 DECISION:
+    /// At the right side of an island the others make room as soon as the card touches the edge, not when the pointer gets there: the card hangs to the right of the pointer, so it was over the edge 0.18 s earlier. The user chose this on a page with both shown, knowing that the middle, where a drop makes a tab, gets narrower for it. The bars were not on that page, so there the pointer still decides.
     fn drop_at(&self, pos: Point) -> Option<(LaneId, Drop)> {
         if !self.in_reach(pos) || self.drag.as_ref().is_some_and(|d| d.aside) {
             return None;
@@ -384,6 +440,8 @@ impl Scene {
             Some(DragSource::Tab(id, _)) => Some(id),
             _ => None,
         };
+        // The sidebar draws the card of its own rows, and in the overview islands are small.
+        let by_card = !over && !self.carrying();
         let apart = if over { OVERVIEW_GAP } else { 0.0 };
         let columns: Vec<(usize, f32, f32)> = base
             .columns
@@ -406,22 +464,44 @@ impl Scene {
             }
             let rel = (p.x - x) / w;
             let side = (110.0 / w).min(0.24);
+            // The topmost bar goes on above its island: in a maximized window that is the screen's edge.
+            let in_bar = |r: Rect| p.y < r.y + self.header && (p.y >= r.y || r.y < 1.0);
+            let tiles = &l.columns[index].tiles;
+            // The bar a tab is from only changes their order, all along it, so that never makes a pane
+            // by accident. On another island's tabs it lands where it is let go, up to the first one,
+            // which is in the island's corner.
+            let barred = |t: &&Tile| base.rect(t.id).is_some_and(in_bar);
+            if let Some(t) = tiles.iter().find(barred).filter(|_| !over) {
+                let own = own_tab == Some(t.id);
+                if let Some(index) = self.spot_at(t, p.x - x, own) {
+                    let index = Some(index);
+                    return at(Drop::Tabs { tile: t.id, index });
+                }
+            }
+            // Beside its tabs a bar takes them for as much of its width as before.
+            let on_bar = tiles.iter().filter_map(|t| base.rect(t.id)).any(in_bar);
+            let right = match by_card && !on_bar {
+                true => ((GHOST.w - CARD_LEFT) / w).min(0.4),
+                false => side,
+            };
             if rel < side {
                 return at(Drop::Column { index });
             }
-            if rel > 1.0 - side {
+            if rel > 1.0 - right {
                 return at(Drop::Column { index: index + 1 });
             }
-            let tiles = &l.columns[index].tiles;
             for (i, t) in tiles.iter().enumerate() {
                 let Some(r) = base.rect(t.id) else { continue };
                 if p.y >= r.bottom() && i + 1 < tiles.len() {
                     continue;
                 }
                 let y = ((p.y - r.y) / r.h).clamp(0.0, 1.0);
-                if p.y - r.y < HEADER_H || (0.32..0.68).contains(&y) {
+                let barred = p.y - r.y < self.header;
+                if barred || (0.32..0.68).contains(&y) {
+                    let marks = barred && !over && self.tab_spots.contains_key(&t.id);
+                    let index = marks.then_some(t.tabs.len());
                     return (own_tab != Some(t.id))
-                        .then_some(Drop::Tabs { tile: t.id })
+                        .then_some(Drop::Tabs { tile: t.id, index })
                         .and_then(at);
                 }
                 return at(Drop::Stack {
@@ -435,7 +515,17 @@ impl Scene {
 
     fn land(&mut self, source: DragSource, to: LaneId, drop: Drop, from_rect: Rect) {
         let (DragSource::Tile(was) | DragSource::Tab(was, _)) = source;
-        let away = self.lanes.lane_of(was).is_some_and(|l| l.id != to);
+        if let (DragSource::Tab(_, from), Drop::Tabs { tile, index }) = (source, drop)
+            && tile == was
+        {
+            if let (Some(t), Some(index)) = (self.lanes.tile_mut(tile), index) {
+                t.reorder(from, index);
+                self.focus_tile(tile);
+            }
+            return;
+        }
+        let home = self.lanes.lane_of(was).map(|l| l.id);
+        let away = home.is_some_and(|home| home != to);
         if away {
             self.note_left(&self.contents_of(source));
         }
@@ -445,6 +535,9 @@ impl Scene {
         };
         if away {
             self.moved.extend(tile.tabs.iter().map(|t| t.content.id));
+            if let Some(home) = home.and_then(|home| self.lanes.get_mut(home)) {
+                home.keep_if_empty();
+            }
         }
         let from = from.filter(|f| f.0 == to).map(|f| f.1);
         self.set_down(tile, from, to, drop, from_rect);
@@ -486,16 +579,17 @@ impl Scene {
                     },
                 );
             }
-            Drop::Tabs { tile: into } => {
+            Drop::Tabs { tile: into, index } => {
                 if let Some(t) = lane.tile_mut(into) {
-                    t.active = t.tabs.len() + tile.active;
-                    t.tabs.extend(tile.tabs);
+                    let at = index.unwrap_or(t.tabs.len()).min(t.tabs.len());
+                    t.active = at + tile.active;
+                    t.tabs.splice(at..at, tile.tabs);
                 }
             }
         }
         self.tidy();
         let focus_on = match drop {
-            Drop::Tabs { tile } => tile,
+            Drop::Tabs { tile, .. } => tile,
             _ => id,
         };
         self.focus_tile(focus_on);
@@ -534,6 +628,11 @@ impl Scene {
         else {
             return false;
         };
+        // Among the tabs of its own island it is on its way nowhere else.
+        let sorts = |d: &Drag| matches!(d.drop, Some((_, Drop::Tabs { tile, .. })) if d.tile() == Some(tile));
+        if self.drag.as_ref().is_some_and(sorts) {
+            return false;
+        }
         let view = self.view;
         let Some(lane) = self.lanes.current().map(|l| l.id) else {
             return false;
@@ -699,7 +798,7 @@ impl Scene {
                 shares,
                 ..
             } => {
-                let least = 120.0_f32.min((a + b) * 0.4);
+                let least = LEAST_HEIGHT.min((a + b) * 0.4);
                 let na = (a + by).clamp(least, a + b - least);
                 let tiles = &mut columns[col].tiles;
                 tiles[above].share = shares * na / (a + b);
@@ -838,7 +937,7 @@ impl Scene {
 
 /// Just under the pointer, so what is dropped on stays in sight.
 fn ghost_rect(d: &Drag) -> Rect {
-    Rect::new(d.pos.x - 34.0, d.pos.y + 10.0, GHOST.w, GHOST.h)
+    Rect::new(d.pos.x - CARD_LEFT, d.pos.y + 10.0, GHOST.w, GHOST.h)
 }
 
 fn look_of(d: &Drag, rect: Rect) -> (Rect, f32) {

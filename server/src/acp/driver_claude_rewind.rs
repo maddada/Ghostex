@@ -145,7 +145,10 @@ pub(super) fn rewind_claude(
         activity.sync();
         return Err(format!("REWIND_FAILED: {err}"));
     }
-    let s = state.lock().unwrap_or_else(|p| p.into_inner());
+    let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+    s.last_turn_interrupted = false;
+    s.last_turn_stop_error = None;
+    s.last_error = None;
     Ok(json!({
         "sessionId": s.native_session_id,
         "leafId": leaf_id,

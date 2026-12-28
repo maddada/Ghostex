@@ -300,7 +300,10 @@ pub(crate) fn usage_popup_account(accounts: &[Value], key: &str) -> Option<Value
         }
         // Reconnect notices belong to the shown login, even when the reading changes.
         let machine = text(source, "titlebarMachine");
-        if !matches!(machine, "" | "local") {
+        // An account on a one-year token shows what another computer or a chat here read.
+        if let Some(computer) = source["usageFrom"]["computer"].as_str() {
+            account["readingFrom"] = json!(computer);
+        } else if !matches!(machine, "" | "local") {
             account["readingFrom"] = json!(machine_label(machine));
         }
         account["readingKey"] = source["titlebarKey"].clone();

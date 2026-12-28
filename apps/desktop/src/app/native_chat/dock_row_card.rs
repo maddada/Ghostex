@@ -4,7 +4,8 @@
 //! the lead and buttons in its bar.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::dock_ask_modal::{PANEL_PAD_X, title_markdown};
+use super::dock_ask_modal::title_markdown;
+use super::floating_card::{CARD_PAD_X, CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_WIDTH};
 use super::work_cards::{OPENED_ROW_GAP, answers_divider, pill_fit, pill_widths};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::prelude::FluentBuilder as _;
@@ -13,9 +14,6 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::Value;
-
-/// The panel's width, which the foot's item pills fit half of.
-const PANEL_WIDTH: f32 = super::dock_ask_modal::PANEL_WIDTH;
 
 /// The title's size in Catch up, whose card has the room of a page.
 pub(super) const CATCH_UP_TITLE_SIZE: f32 = 20.0;
@@ -112,7 +110,7 @@ impl NativeChatView {
         let (title_size, title_line) = if look.in_catch_up {
             (CATCH_UP_TITLE_SIZE, CATCH_UP_TITLE_LINE)
         } else {
-            (PROSE_SIZE + 2.0, PROSE_LINE_HEIGHT + 3.0)
+            (CARD_TITLE_SIZE, CARD_TITLE_LINE)
         };
         // CDXC:Coordinators 2026-12-21 DECISION: Keep the status chip off the title
         // line so a long status cannot force individual words to wrap. (The floating panel's sits
@@ -144,7 +142,7 @@ impl NativeChatView {
             .flex_col()
             .flex_shrink_0()
             .gap(px(4.0 * s))
-            .when(!look.in_catch_up, |head| head.px(px(PANEL_PAD_X * s)))
+            .when(!look.in_catch_up, |head| head.px(px(CARD_PAD_X * s)))
             .pb(px(10.0 * s))
             .child(
                 div()
@@ -161,7 +159,7 @@ impl NativeChatView {
                         p,
                         super::rich_markdown::TextLook {
                             color: if look.in_catch_up { p.foreground } else { body },
-                            semibold: false,
+                            semibold: !look.in_catch_up,
                             size: title_size,
                             line_height: title_line,
                             arrow: true,
@@ -460,7 +458,7 @@ impl NativeChatView {
             .item_pill_elements(
                 &format!("dock-ask:{key}"),
                 &pills,
-                pill_fit(pill_widths(&pills, p, cx), PANEL_WIDTH / 2.0),
+                pill_fit(pill_widths(&pills, p, cx), CARD_WIDTH / 2.0),
                 p,
                 cx,
             )

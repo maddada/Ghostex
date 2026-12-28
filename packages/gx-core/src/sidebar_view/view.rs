@@ -29,9 +29,6 @@ pub struct SidebarView {
     /// Every machine tab, this computer first, with the counts its badge draws.
     pub machines: Vec<MachineTabView>,
     pub spaces_enabled: bool,
-    /// When the Active projects list next changes with the clock alone (a project's 8 hours run
-    /// out, `active_projects.rs`); `None` while nothing ends that way.
-    pub active_projects_until_ms: Option<u64>,
     pub spaces: Vec<SpaceView>,
     /// The list is a Space's whose tile shows its first project's icon, so its project headers
     /// draw no icons (CDXC:Spaces 2026-12-22 in gx-protocol space_icon.rs).
@@ -441,12 +438,12 @@ pub struct GroupActionTarget {
 pub struct ProjectContextView {
     pub project_id: String,
     pub path: String,
-    pub icon_data_url: Option<String>,
+    pub icon_data_url: Option<Arc<str>>,
     /// The letter or icon chosen for it, which its row draws in place of that picture.
     pub icon_tile: Option<ghostex_gx_protocol::ProjectIconTile>,
     /// The colour chosen for its ghost in Gx Air, which nothing of Gx Max draws.
     pub ghost_color: Option<String>,
-    pub discovered_icon_data_url: Option<String>,
+    pub discovered_icon_data_url: Option<Arc<str>>,
     pub diff_stats: ProjectDiffStats,
     pub worktree: Option<WorktreeView>,
     /// The names of the repos the project's folder covers when it covers several (a folder of
@@ -480,6 +477,10 @@ pub struct ProjectContextView {
     /// Autopilot covers this project (`PresentationProject::autopilot`); `None` hides the menu's
     /// Advanced > Autopilot row.
     pub autopilot: Option<bool>,
+    /// The project is muted by itself (`PresentationProject::muted`).
+    pub muted: bool,
+    /// The project is quiet because its Space is muted.
+    pub muted_by_space: bool,
     /// Issues Workflow's Linear parts are on (a Linear key applies), so a project whose tracker is
     /// Linear offers Create Linear ticket and Link to offers Linear issues and projects.
     pub work_linear: bool,
@@ -527,6 +528,8 @@ pub struct GroupSummary {
     pub question_count: usize,
     /// Rows waiting for approval (the red dot); counted here only, not as questions or attention.
     pub approval_count: usize,
+    /// Rows of a muted project that wait on the user (`SessionRow::waits_muted`).
+    pub muted_waiting: usize,
     pub awake_count: usize,
     /// Rows of any kind whose session is running (not asleep, closed or errored).
     pub running_count: usize,
@@ -734,6 +737,9 @@ pub struct FoldedStatus {
 
 impl FoldedStatus {
     pub(crate) fn add(&mut self, row: &SessionRow) {
+        if row.muted {
+            return;
+        }
         // A thread that is not moving, or failed, is the same red: it needs someone to look (a
         // failed card's own status is that red too, `UnifiedStatus::Failed`).
         if row.awaiting_approval
@@ -921,7 +927,13 @@ impl SessionRow {
     /// A worker that counts as working for its coordinator's yellow dot (`crew_working_dot`): its
     /// thread is working, as on the crew badge, or its agent is busy.
     pub(crate) fn worker_is_working(&self) -> bool {
-        self.thread_state.as_deref() == Some("working") || self.activity == "working"
+        !self.muted
+            && (self.thread_state.as_deref() == Some("working") || self.activity == "working")
+    }
+
+    /// A worker that waits on something only the user can fix, for its coordinator's red dot.
+    pub(crate) fn worker_needs_you(&self) -> bool {
+        !self.muted && self.needs_user_only
     }
 
     /// The dots a coordinator row draws in place of its own while a worker under it works
@@ -947,18 +959,21 @@ impl SessionRow {
     /// Whether the row draws its own status dot: every row but a worker's (`is_worker`), which
     /// draws only the yellow working dot (`shows_worker_working_dot`).
     pub fn shows_status_dot(&self) -> bool {
-        !self.is_worker()
+        !self.muted && !self.is_worker()
     }
 
     /// Whether a worker's row draws the yellow working dot: while its thread works, as on its
     /// coordinator's crew badge (CDXC:Coordinators 2026-12-07 in `is_worker`).
     pub fn shows_worker_working_dot(&self) -> bool {
-        self.is_worker() && self.worker_is_working()
+        !self.muted && self.is_worker() && self.worker_is_working()
     }
 
     /// The header count this row adds (section, project, Space and computer headers): its own
     /// `needs_you`, but a worker only its red dot while it waits on the user alone.
     pub fn counted_needs_you(&self) -> Option<NeedsYou> {
+        if self.muted {
+            return None;
+        }
         if self.is_worker() {
             return self.needs_user_only.then_some(NeedsYou::Approval);
         }
@@ -968,6 +983,9 @@ impl SessionRow {
     /// The tile count this row adds (Space and computer tiles): its own `tile_status`, but a
     /// worker only its red one while it waits on the user alone.
     pub fn counted_tile_status(&self) -> Option<TileStatus> {
+        if self.muted {
+            return None;
+        }
         if self.is_worker() {
             return self.needs_user_only.then(|| {
                 if self.awaiting_approval {
@@ -982,12 +1000,22 @@ impl SessionRow {
 
     /// Whether a header counts this row as working; never a worker.
     pub fn counted_working(&self) -> bool {
-        !self.is_worker() && self.activity == "working"
+        !self.muted && !self.is_worker() && self.activity == "working"
     }
 
     /// Whether a header counts this row's grey dot; never a worker's.
     pub fn counted_background_work(&self) -> bool {
-        !self.is_worker() && self.shows_background_work()
+        !self.muted && !self.is_worker() && self.shows_background_work()
+    }
+
+    /// A muted row that waits on the user, which no dot says.
+    pub fn waits_muted(&self) -> bool {
+        self.muted
+            && !self.is_worker()
+            && (self.awaiting_approval
+                || self.has_question()
+                || self.has_failed()
+                || (self.activity == "attention" && self.attention_needs_input))
     }
 
     pub fn has_question(&self) -> bool {
@@ -1160,6 +1188,9 @@ pub struct SessionRow {
     /// A session in an Autopilot supervisor system project (`autopilotSupervisorProject`), listed
     /// under Main Hub's Autopilot section (`SectionId::Autopilot`).
     pub is_autopilot_supervisor: bool,
+    /// Its project is muted (`PresentationProject::muted`): the row draws no dot and no header,
+    /// Space or computer counts it. What sleeps or closes a chat reads its real state, never this.
+    pub muted: bool,
     /// The one Ghostex AI or Autopilot supervisor row of its computer that reads the computer's
     /// name and draws its icon (chief.rs `name_home_chief_rows`).
     pub named_by_computer: bool,
@@ -1329,6 +1360,9 @@ pub struct SessionTiming {
     /// `created_ms` standing in when absent.
     pub sidebar_order_at_ms: Option<i64>,
     pub last_interaction_ms: Option<i64>,
+    /// When its attention began, or the newest activity of a side chat that waits; `None` while
+    /// neither is known. What Active projects counts a wait from (`active_projects.rs`).
+    pub waiting_since_ms: Option<i64>,
     pub working_started_ms: Option<i64>,
     pub snoozed_until_ms: Option<i64>,
     pub quota_resets_at_ms: Option<i64>,
@@ -1415,6 +1449,10 @@ pub struct SpaceView {
     pub approval_count: usize,
     /// Rows with the red failed dot, not waiting for approval ([`TileStatus::Failed`]).
     pub failed_count: usize,
+    /// Every project in it is muted: no dots, and a crossed bell.
+    pub muted: bool,
+    /// How many of a muted Space's chats wait on the user, said only on its hover card.
+    pub muted_waiting: usize,
     /// A hidden Space, in the row only while Show hidden is on, and drawn dimmed there.
     pub hidden: bool,
     /// For a Space of another workspace this window shows too (Settings > Workspaces > Show

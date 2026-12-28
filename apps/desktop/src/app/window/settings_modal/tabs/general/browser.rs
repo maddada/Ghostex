@@ -1,4 +1,4 @@
-//! The Browser page: Agents, Links, Pages, Web runtime and Sign-ins.
+//! The Browser page: Agents, Links, Pages, Web runtime, Sign-ins and Browser Profiles.
 //!
 //! CDXC:Settings 2026-11-26 DECISION:
 //! User (Q5021-Q5023, #762): a Settings > Browser page gathers the Browser's settings, approved
@@ -334,6 +334,9 @@ pub(super) fn sections(
         pages_section(page, g, window, cx),
         web_runtime_section(page, g, cx),
         sign_ins_section(page, g, cx),
+        page.browser_profiles.clone().and_then(|profiles| {
+            profiles.update(cx, |profiles, cx| profiles.section(g, window, cx))
+        }),
     ]
     .into_iter()
     .flatten()

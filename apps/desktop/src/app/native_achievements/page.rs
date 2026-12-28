@@ -87,6 +87,10 @@ impl AchievementsPage {
 
     fn press_badge(&mut self, id: &str, cx: &mut Context<Self>) {
         self.open = Some(id.to_string());
+        crate::app::helpers::telemetry::record_gpui_achievement_action_telemetry(
+            "badge_viewed",
+            Some(id),
+        );
         cx.notify();
     }
 
@@ -362,7 +366,12 @@ impl AchievementsPage {
     }
 
     fn go(&mut self, goes: Goes, window: &mut Window, cx: &mut Context<Self>) {
+        let badge_id = self.open.clone();
         self.close_card(cx);
+        crate::app::helpers::telemetry::record_gpui_achievement_action_telemetry(
+            "badge_action_pressed",
+            badge_id.as_deref(),
+        );
         let Some(app) = self.app.upgrade() else {
             return;
         };

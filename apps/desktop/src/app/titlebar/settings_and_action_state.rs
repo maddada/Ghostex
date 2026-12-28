@@ -82,6 +82,24 @@ impl GhostexGpuiApp {
         self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, window, cx);
     }
 
+    /// Settings > Extensions on its Views tab, where every view has its switch.
+    pub(crate) fn open_gpui_settings_views(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let modal = GpuiAppModalKind::Settings;
+        let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
+        let mut open_message = serde_json::json!({
+            "initialTab": "extensions",
+            "initialExtensionsTab": "views",
+            "modal": modal.modal_id(),
+            "type": "open",
+        });
+        open_message["latestSidebarStateMessage"] = sidebar_state_message.clone();
+        self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, window, cx);
+    }
+
     /// The header ⋯ menu's Customize header buttons row: Settings > Extensions on its Panels & menus
     /// tab, whose first group is Header buttons (CDXC:Titlebar 2026-12-05 in
     /// render/workarea_header/header_pins.rs).
@@ -148,8 +166,9 @@ impl GhostexGpuiApp {
             };
             open_message[field] = serde_json::json!(account_id);
         }
-        // Another computer's account signs in there, from the page's machine picker (the chat's
-        // Reconnect does the same: CDXC:AgentProviders 2026-11-13 in native_chat/actions.rs).
+        // Another computer's account signs in there, with that computer in the page's title
+        // (the chat's Reconnect does the same: CDXC:AgentProviders 2026-12-28 in
+        // native_chat/actions.rs).
         if let Some(machine) = machine.filter(|machine| *machine != "local") {
             open_message["initialMachineId"] = serde_json::json!(machine);
         }

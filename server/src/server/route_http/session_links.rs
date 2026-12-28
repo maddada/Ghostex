@@ -31,12 +31,13 @@ pub(super) async fn route_session_links_http(
     } = request;
     Ok(match endpoint.path.as_str() {
         "/api/addSessionLink" => {
+            let handler_state = state.clone();
             let response = handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let (project, session) = session_of(repository, params)?;
                     let text = text_param(params, "link")?;
                     let kind =
@@ -92,7 +93,7 @@ pub(super) async fn route_session_links_http(
                     if added {
                         write_session_links(db, &project_id, &session_id, &stored)?;
                         schedule_presentation_session_delta(
-                            &state,
+                            &handler_state,
                             db,
                             repository,
                             &project_id,
@@ -112,11 +113,11 @@ pub(super) async fn route_session_links_http(
         }
         "/api/removeSessionLink" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let (project, session) = session_of(repository, params)?;
                     let text = text_param(params, "key")?;
                     let key = linked_key(&project, &session, &text)?;
@@ -158,11 +159,11 @@ pub(super) async fn route_session_links_http(
         // server/src/session_links/store.rs).
         "/api/pinSessionLink" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let (project, session) = session_of(repository, params)?;
                     let text = text_param(params, "key")?;
                     let key = linked_key(&project, &session, &text)?;
@@ -198,13 +199,15 @@ pub(super) async fn route_session_links_http(
         // server/src/server/session_links_watch.rs). Switching it on records where the PR stands,
         // so only later changes reach the agent.
         "/api/watchSessionLink" => {
-            let asked = std::sync::Mutex::new(None);
+            let asked = Arc::new(std::sync::Mutex::new(None));
+            let asked_for_handler = Arc::clone(&asked);
+            let handler_state = state.clone();
             let response = handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let (project, session) = session_of(repository, params)?;
                     let text = text_param(params, "key")?;
                     let key = linked_key(&project, &session, &text)?;
@@ -231,13 +234,13 @@ pub(super) async fn route_session_links_http(
                         }
                         write_session_links(db, &project_id, &session_id, &stored)?;
                         schedule_presentation_session_delta(
-                            &state,
+                            &handler_state,
                             db,
                             repository,
                             &project_id,
                             &session_id,
                         )?;
-                        if let Ok(mut asked) = asked.lock() {
+                        if let Ok(mut asked) = asked_for_handler.lock() {
                             *asked = Some((project_id.clone(), session_id.clone()));
                         }
                     }
@@ -251,7 +254,7 @@ pub(super) async fn route_session_links_http(
                 },
             )
             .await;
-            if let Some((project_id, session_id)) = asked.into_inner().ok().flatten() {
+            if let Some((project_id, session_id)) = asked.lock().ok().and_then(|mut g| g.take()) {
                 want_session_links_now(&state, &project_id, &session_id);
             }
             response
@@ -260,13 +263,14 @@ pub(super) async fn route_session_links_http(
         // (Q5404; server/src/session_links/pull_request_actions.rs). The PR is read again right
         // after, so the row and the merged-PR cleanup follow at once.
         "/api/sessionPullRequestAction" => {
-            let asked = std::sync::Mutex::new(None);
+            let asked = Arc::new(std::sync::Mutex::new(None));
+            let asked_for_handler = Arc::clone(&asked);
             let response = handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, params, _| {
+                body_json,
+                move |repository, _, params, _| {
                     let (project, session) = session_of(repository, params)?;
                     let text = text_param(params, "key")?;
                     let key = linked_key(&project, &session, &text)?;
@@ -286,7 +290,7 @@ pub(super) async fn route_session_links_http(
                         }
                     }
                     .map_err(DomainStateError::bad_request)?;
-                    if let Ok(mut asked) = asked.lock() {
+                    if let Ok(mut asked) = asked_for_handler.lock() {
                         *asked = Some((project_id.clone(), session_id.clone()));
                     }
                     Ok(json!({
@@ -298,7 +302,7 @@ pub(super) async fn route_session_links_http(
                 },
             )
             .await;
-            if let Some((project_id, session_id)) = asked.into_inner().ok().flatten() {
+            if let Some((project_id, session_id)) = asked.lock().ok().and_then(|mut g| g.take()) {
                 want_session_links_now(&state, &project_id, &session_id);
             }
             response
@@ -307,11 +311,11 @@ pub(super) async fn route_session_links_http(
         // their logs, or the files that conflict with the base branch. Nothing is sent here.
         "/api/sessionPullRequestTask" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, params, _| {
+                body_json,
+                move |repository, _, params, _| {
                     let (project, session) = session_of(repository, params)?;
                     let text = text_param(params, "key")?;
                     let key = linked_key(&project, &session, &text)?;
@@ -350,11 +354,11 @@ pub(super) async fn route_session_links_http(
         // itself again (CDXC:SessionLinks 2026-10-24 in server/src/session_links/store.rs).
         "/api/restoreSessionLink" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let (project, session) = session_of(repository, params)?;
                     let text = text_param(params, "key")?;
                     let stored = stored_session_links(&session);
@@ -430,33 +434,34 @@ pub(super) async fn route_session_links_http(
         // A session's links list opened (its card, the header's "+N" list, the phone's sheet):
         // its links are read at once, within the pass's budget (work_mode/github_batch.rs).
         "/api/refreshSessionLinks" => {
-            let asked = std::sync::Mutex::new(None);
+            let asked = Arc::new(std::sync::Mutex::new(None));
+            let asked_for_handler = Arc::clone(&asked);
             let response = handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, _, params, _| {
+                body_json,
+                move |_, _, params, _| {
                     let (project_id, session_id) = ids_of(params)?;
-                    if let Ok(mut asked) = asked.lock() {
+                    if let Ok(mut asked) = asked_for_handler.lock() {
                         *asked = Some((project_id.clone(), session_id.clone()));
                     }
                     Ok(json!({ "projectId": project_id, "sessionId": session_id }))
                 },
             )
             .await;
-            if let Some((project_id, session_id)) = asked.into_inner().ok().flatten() {
+            if let Some((project_id, session_id)) = asked.lock().ok().and_then(|mut g| g.take()) {
                 want_session_links_now(&state, &project_id, &session_id);
             }
             response
         }
         "/api/readSessionLinks" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, params, _| {
+                body_json,
+                move |repository, _, params, _| {
                     let (project, session) = session_of(repository, params)?;
                     let (project_id, session_id) = ids_of(params)?;
                     let links = presentation_session_links(&project, &session)
