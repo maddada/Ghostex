@@ -51,13 +51,14 @@ impl NativeProjectFolders {
     pub(crate) fn from_project(
         group_id: &str,
         project: &ghostex_gx_core::ProjectContextView,
+        computer: Option<&str>,
     ) -> Option<Arc<Self>> {
         if project.extra_folders.is_empty() {
             return None;
         }
         let menu = |folder: Option<&str>| {
             ghostex_gx_core::menu_to_json(&ghostex_gx_core::project_folder_menu(
-                group_id, project, folder,
+                group_id, project, folder, computer,
             ))
         };
         let mut folders = vec![NativeProjectFolder {

@@ -795,12 +795,13 @@ fn deliver_export_result(
     let _ = window.update(cx, |_root, _window, cx| {
         view.update(cx, |modal, cx| {
             if ok {
-                modal.receive_result(true, Some(FAKE_PATH.to_string()), true, None, cx);
+                modal.receive_result(true, Some(FAKE_PATH.to_string()), true, None, None, cx);
             } else {
                 modal.receive_result(
                     false,
                     None,
                     false,
+                    None,
                     Some("This session has no transcript yet. Send a prompt first.".to_string()),
                     cx,
                 );

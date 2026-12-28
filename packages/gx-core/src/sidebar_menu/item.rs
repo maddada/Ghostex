@@ -84,6 +84,8 @@ pub struct MenuItem {
     /// Snooze's Custom…: the renderer shows its picker in the panel and runs `command` with the end
     /// picked there (gx-protocol `snooze::with_custom_end`).
     pub custom: bool,
+    /// The row is never cut short: the menu grows past the sidebar's side for it.
+    pub whole: bool,
     /// `presentation: 'page'`: the submenu replaces the panel rather than opening beside it.
     pub page: bool,
     /// `presentation: 'beside'`: the submenu opens beside the menu, level with this row, where
@@ -116,6 +118,18 @@ impl MenuItem {
             command: Some(command),
             ..Self::default()
         }
+    }
+
+    /// Copy Path, naming the other computer the path is on (crate::copy_path). The name is what
+    /// the row is there to say, so a narrow sidebar doesn't cut it.
+    pub(crate) fn copy_path(computer: Option<&str>, command: MenuCommand) -> Self {
+        Self::row(&crate::copy_path::copy_path_row(computer), "copy", command)
+            .with_whole(computer.is_some())
+    }
+
+    pub(crate) fn with_whole(mut self, whole: bool) -> Self {
+        self.whole = whole;
+        self
     }
 
     /// A row with a label and a submenu.
@@ -254,6 +268,7 @@ impl MenuItem {
         flag("separator", self.separator);
         flag("custom", self.custom);
         flag("primary", self.primary);
+        flag("whole", self.whole);
         flag("badge", self.badge);
         flag("startsSession", self.starts_session);
         // Always present: see the type's comment. A refresh of an open panel reads these two and

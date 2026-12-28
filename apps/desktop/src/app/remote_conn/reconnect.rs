@@ -396,6 +396,22 @@ impl GhostexGpuiApp {
                     Some(result.message.as_str()),
                     cx,
                 );
+                // Nothing in the sidebar says it while the computer is reached over its link, and
+                // this one isn't tried again by itself.
+                if automatic
+                    && matches!(result.state, GpuiRemoteGxserverConnectState::AuthFailed)
+                    && result.message == GPUI_REMOTE_PASSWORD_UNREADABLE_MESSAGE
+                    && first_unreadable_password(&remote_machine_id)
+                {
+                    let name = gpui_remote_machine_name_from_settings(&remote_machine_id)
+                        .unwrap_or_else(|| "a saved computer".to_string());
+                    self.dispatch_gpui_app_modal_toast(
+                        result.state.toast_level(),
+                        &format!("Can't sign in to {name}"),
+                        result.message.as_str(),
+                        cx,
+                    );
+                }
                 if !automatic {
                     self.dispatch_gpui_app_modal_toast(
                         result.state.toast_level(),
@@ -407,6 +423,16 @@ impl GhostexGpuiApp {
             }
         }
     }
+}
+
+/// Whether this run has not said yet that `machine_id`'s saved password can't be read: every
+/// window connects on its own.
+fn first_unreadable_password(machine_id: &str) -> bool {
+    static SAID: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    SAID.lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(machine_id.to_owned())
 }
 
 /*

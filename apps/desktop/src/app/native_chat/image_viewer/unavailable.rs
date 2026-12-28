@@ -86,16 +86,17 @@ impl ImageViewerWindow {
     fn card_button(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: impl Into<gpui::SharedString>,
         icon: &'static str,
         p: &ChatAppearance,
         cx: &Context<Self>,
         action: impl Fn(&mut ImageViewerWindow, &mut Context<Self>) + 'static,
     ) -> AnyElement {
+        let label: gpui::SharedString = label.into();
         div()
             .id(id)
             .role(gpui::Role::Button)
-            .aria_label(label)
+            .aria_label(label.clone())
             .tab_index(0)
             .h(px(28.0))
             .px(px(10.0))
@@ -186,7 +187,13 @@ impl ImageViewerWindow {
         if !copy_path.is_empty() {
             actions = actions.child(self.card_button(
                 "chat-image-missing-copy-path",
-                if copied { "Copied" } else { "Copy path" },
+                if copied {
+                    "Copied".to_string()
+                } else {
+                    ghostex_gx_core::copy_path::copy_path_button(
+                        self.chat.read(cx).file_computer().as_deref(),
+                    )
+                },
                 if copied {
                     "titlebar/check.svg"
                 } else {

@@ -335,7 +335,7 @@ impl GhostexGpuiApp {
             .is_some_and(Self::gpui_projected_tab_session_is_chat_eligible);
         has_chat_eligible_projection
             && self
-                .gpui_remote_gxserver_request_target(key.remote_machine_id.as_str())
+                .gpui_remote_gxserver_chat_target(key.remote_machine_id.as_str())
                 .is_some()
     }
 
@@ -1230,6 +1230,7 @@ impl GhostexGpuiApp {
             self.account_switch_progress.remove(&key);
             self.forget_session_chat_presentation(&key);
             self.pending_session_chat_composer_insert.remove(&key);
+            self.session_chats_typed_ahead.remove(&key);
         }
         self.agents_chat_mode_sessions.remove(&session_id);
         self.agents_chat_notice_admitted_sessions
