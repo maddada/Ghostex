@@ -199,10 +199,12 @@ impl SessionPopupWindow {
         let Some(tab) = self.tab_for(key) else {
             return false;
         };
+        let selected = self.active_key();
         if let Some(pane) = self.layout.pane_id_for_session(tab) {
             self.layout.close_tab(pane, tab);
         }
         self.keys.remove(&tab);
+        self.wants_keyboard |= self.active_key() != selected;
         if self.lead == key.to_sidebar_session_id()
             && let Some(next) = self.keys_in_order().into_iter().next()
         {

@@ -241,11 +241,11 @@ impl GhostexGpuiApp {
                     // The header leaves the project out while the pill names it.
                     NativeChatEvent::WherePillProject => cx.notify(),
                     NativeChatEvent::PageBox(_) => {}
+                    // A popup keeps its keyboard, which on Linux this takes from any window, and the
+                    // main window its focus: hotkeys pressed there are not about the popup's chat.
+                    NativeChatEvent::ComposerFocused if this.session_popup_shows(session_id) => {}
                     NativeChatEvent::ComposerFocused => {
-                        // A popup keeps its keyboard: on Linux this takes it from any window.
-                        if !this.session_popup_shows(session_id) {
-                            this.reclaim_gpui_root_for_chrome_input_focus();
-                        }
+                        this.reclaim_gpui_root_for_chrome_input_focus();
                         if this.record_shell_focus_for_session_chat(session_id) == Some(true) {
                             this.persist_shell_layout_state();
                             cx.notify();

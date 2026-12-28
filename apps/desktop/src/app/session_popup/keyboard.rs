@@ -1,7 +1,7 @@
 //! The chat or terminal a popup shows has its window's keyboard, without a click.
 //!
 //! CDXC:SessionPopup 2026-12-28 WHY:
-//! A popup's root holds its window's focus, so that its shortcuts work before a click. Nothing passed it on: after Popout the new window was in front and typing went nowhere, in Flow and in Classic. What the popup shows takes it now whenever that changes: the window opens, a session joins it, a tab is picked. The popup's state holds the wish, because the chat or terminal may be made a moment later, and it is granted once the window has drawn: a focus given while it draws doesn't draw everything anew, and what was typed went on into the chat of the tab just left.
+//! A popup's root holds its window's focus, so that its shortcuts work before a click. Nothing passed it on: after Popout the new window was in front and typing went nowhere, in Flow and in Classic. What the popup shows takes it now whenever that changes: the window opens, a session joins it, a tab is picked, moved or closed. The popup's state holds the wish, because the chat or terminal may be made a moment later, and it is granted once the window has drawn: a focus given while it draws doesn't draw everything anew, and what was typed went on into the chat of the tab just left.
 
 use ghostex_gx_core::SessionKey;
 use gpui::{App, Context, FocusHandle, Focusable as _, Window};
@@ -25,14 +25,17 @@ impl GhostexGpuiApp {
         self.session_popup_keyboard_taker(id, cx).is_some()
     }
 
-    /// Gives popup `id`'s selected session the keyboard, once, when it was asked for and the
-    /// session's view is there.
+    /// Gives popup `id`'s selected session the keyboard, once, when it was asked for, the session's
+    /// view is there and the user is in the window: a web page takes the keyboard from any other.
     pub(super) fn session_popup_hand_over_keyboard(
         &mut self,
         id: SessionPopupId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !window.is_window_active() {
+            return;
+        }
         let Some(taker) = self.session_popup_keyboard_taker(id, cx) else {
             return;
         };
@@ -42,7 +45,11 @@ impl GhostexGpuiApp {
         match taker {
             // Leaves the keyboard in a text field of the chat, its search for one.
             Taker::Chat(session) => self.focus_session_chat_composer(session, window, cx),
-            Taker::Terminal(focus) => window.focus(&focus, cx),
+            Taker::Terminal(focus) => {
+                // Or a page in this window keeps the keys (`focus_gpui_engine_terminal_view`).
+                self.reclaim_gpui_root_for_native_chat_composer(window);
+                window.focus(&focus, cx);
+            }
         }
     }
 

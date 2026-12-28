@@ -281,7 +281,8 @@ impl Render for SessionPopupRoot {
         );
         let body = app.update(cx, |app, cx| {
             let body = app.render_session_popup_window(id, window, cx);
-            if app.session_popup_can_hand_over_keyboard(id, cx) {
+            // Behind another window it waits: that this one comes forward draws it again.
+            if window.is_window_active() && app.session_popup_can_hand_over_keyboard(id, cx) {
                 cx.defer_in(window, move |app, window, cx| {
                     app.session_popup_hand_over_keyboard(id, window, cx);
                 });
