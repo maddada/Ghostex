@@ -29,6 +29,11 @@ on:
         description: Resolved release plan JSON from the prepare job
         required: true
         type: string
+      build_only:
+        description: Upload 3-day Actions artifacts only
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       version:
@@ -75,10 +80,10 @@ jobs:
           name: release-${{ inputs.product }}
           path: ${{ env.OUTPUT_DIR }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         with:
           name: release-provenance-${{ inputs.product }}
           path: ${{ env.OUTPUT_DIR }}/provenance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}

@@ -1000,6 +1000,7 @@ export function macosNativeRuntimeAssertions() {
   const artifact = 'release-macos-native-runtime-arm64';
   const expectedUploads = [
     'server/target/aarch64-apple-darwin/release/gxserver',
+    'server/target/aarch64-apple-darwin/release/ghostex-mcp',
     '.dependencies/zmx/zig-out/bin/zmx',
     'apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray',
     // The names stripping takes out of zmx; without them a crash report from it names no function.

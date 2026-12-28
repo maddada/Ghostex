@@ -56,11 +56,6 @@ impl SettingsStore {
         built_in::page_available_on(tab.id(), Platform::current())
             && match tab {
                 SettingsTabId::Collab => self.collab_installed(),
-                // Browser profiles are the built-in browser's (CDXC:CefRuntime 2026-12-08 in
-                // tabs/general/web_runtime.rs).
-                SettingsTabId::BrowserProfiles => {
-                    !super::tabs::general::web_runtime::built_in_browser_removed()
-                }
                 SettingsTabId::MacPermissions => {
                     super::tabs::mac_permissions::mac_permissions_listed(self)
                 }
@@ -106,8 +101,6 @@ impl SettingsStore {
             SettingsTabId::DevicesScreen => self.bool("remoteScreenEnabled"),
             // A voice key is saved, Hex or Superwhisper is installed, or Hey Ghostex is on.
             SettingsTabId::Dictation => self.set_up_here(tab) || self.bool("heyGhostexEnabled"),
-            // The Browser has a second profile, or its first has a name or an icon.
-            SettingsTabId::BrowserProfiles => self.has_browser_profiles(),
             tab if SET_UP_PAGES.contains(&tab) => self.set_up_here(tab),
             _ => return true,
         };
@@ -134,17 +127,6 @@ impl SettingsStore {
         }
     }
 
-    fn has_browser_profiles(&self) -> bool {
-        self.host_payload("browserProfiles")
-            .and_then(|payload| payload["profiles"].as_array())
-            .is_some_and(|profiles| {
-                profiles.len() > 1
-                    || profiles
-                        .iter()
-                        .any(|profile| !profile["name"].is_null() || !profile["icon"].is_null())
-            })
-    }
-
     fn page_has_changed_setting(&self, tab: SettingsTabId) -> bool {
         settings_catalog().extra_tab(tab.id()).is_some_and(|page| {
             page.sections
@@ -161,13 +143,8 @@ pub(crate) fn asks_gxserver(tab: SettingsTabId) -> bool {
 }
 
 /// Asks this computer's gxserver what is set up here, when Settings opens and when a page that
-/// sets something up is left, and the app for the Browser's profiles.
+/// sets something up is left.
 pub(crate) fn refresh_pages_in_use(store: &Entity<SettingsStore>, cx: &mut App) {
-    super::store::post_store_message(
-        store,
-        json!({ "type": "browserProfiles", "op": "read" }),
-        cx,
-    );
     if !store.read(cx).request().gxserver_rpc_available {
         return;
     }

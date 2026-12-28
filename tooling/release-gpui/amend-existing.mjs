@@ -44,6 +44,7 @@ import {
   siblingRecordsToRestore,
 } from './amend-existing-lib.mjs';
 import { productDefinition } from './product-inputs.mjs';
+import { macInstallerName } from './customer-downloads.mjs';
 import {
   advanceMainWithAppcast,
   appcastReferencesRelease,
@@ -390,6 +391,12 @@ if (publishStage) {
     return !manifest.artifacts.every((artifact) => liveDigests.get(artifact.name) === artifact.sha256);
   });
   console.log(`Publish stage ${stage} uploads ${mutate.join(', ') || 'nothing new'}`);
+}
+
+if (mutate.includes('macos-arm64') && liveDigests.has(macInstallerName(version))) {
+  throw new Error(
+    `${macInstallerName(version)} holds the Mac app this would replace. Delete it from ${tag} first, and build and test a new one afterwards (ai/mac-installer.md).`
+  );
 }
 
 assertLiveDependencyAlignment({

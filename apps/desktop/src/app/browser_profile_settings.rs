@@ -1,4 +1,4 @@
-//! Settings > Browser Profiles on the app's side: the profile list it shows (`browserProfiles`),
+//! Settings > Browser > Browser Profiles on the app's side: the profile list it shows (`browserProfiles`),
 //! renaming, picking an icon and deleting a profile, and the Profile menu's Modify… row that opens
 //! the page (CDXC:Browser 2026-12-06 DECISION at `BrowserProfileModel`).
 //!
@@ -16,6 +16,7 @@ use crate::cef;
 use serde_json::{Value, json};
 
 /// The Settings page id (`SettingsTabId::BrowserProfiles`).
+/// Browser's last group, which this id opens the page at (`OLD_SETTINGS_PAGES` in the settings catalog).
 const SETTINGS_PAGE: &str = "browserProfiles";
 
 impl GhostexGpuiApp {
@@ -140,7 +141,7 @@ impl GhostexGpuiApp {
         users
     }
 
-    /// Delete on Settings > Browser Profiles, after its confirmation: the profile leaves every
+    /// Delete on Settings > Browser > Browser Profiles, after its confirmation: the profile leaves every
     /// window's list, the pages open in it move to Default (and load again there), Your links
     /// go back to its own profile, and the profile's cookies, sign-ins, history and site
     /// answers are cleared. Default cannot be deleted.

@@ -15,6 +15,8 @@ pub(crate) mod command_pane_structure;
 pub(crate) mod command_pane_tabs_controls;
 pub(crate) mod command_pane_tabs_core;
 pub(crate) mod command_terminal_placeholder;
+#[cfg(all(target_os = "linux", not(ghostex_web)))]
+pub(crate) mod linux_window_edges;
 pub(crate) mod project_editor_surface_and_workarea;
 pub(crate) mod resize_rail;
 pub(crate) mod root;

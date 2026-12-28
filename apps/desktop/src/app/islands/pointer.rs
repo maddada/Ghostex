@@ -178,7 +178,7 @@ impl IslandsStage {
         self.catch_up();
         let keys = event.modifiers;
         let pos = on_stage(event.position, self.origin);
-        let sideways = self.whose_swipe(pos, phase, cx);
+        let sideways = self.whose_swipe(pos, phase, window, cx);
         let route = self.scene.scroll(Scroll {
             pos,
             dx,
