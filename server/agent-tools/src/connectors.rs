@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::link::{CallError, Link};
+use crate::link::{CallError, Link, ResolvedTarget};
 use crate::stdio::McpStdio;
 
 /// The server's name in the agents: its tools read `mcp__ghostex-connectors__<tool>`.
@@ -30,16 +30,26 @@ const TOOL_CALL_TIMEOUT: Duration = Duration::from_secs(35 * 60);
 const TOOL_LIST_TIMEOUT: Duration = Duration::from_secs(120);
 /// Longer than the few minutes gxserver holds a wait for a change.
 const TOOL_WAIT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// How often a daemon-hosted Claude helper checks locally whether its attached Ghostex chat changed.
+const DAEMON_ATTACH_POLL: Duration = Duration::from_secs(1);
+
+type SessionKey = (String, String, String);
+
+struct ActiveCall {
+    call_id: String,
+    target: Option<ResolvedTarget>,
+}
 
 struct Server {
     link: Link,
     stdio: McpStdio,
-    /// JSON-RPC request id → the call id gxserver knows, for `notifications/cancelled`.
-    calls: Mutex<HashMap<String, String>>,
+    /// JSON-RPC request id → the call id and exact resolved target gxserver knows, for
+    /// `notifications/cancelled`.
+    calls: Mutex<HashMap<String, ActiveCall>>,
     /// A failed `tools/list` started a watcher that announces the tools once gxserver answers.
     watching_tools: AtomicBool,
-    /// The names of the tools the client was last given, to notice when they change.
-    listed: Mutex<Option<Vec<String>>>,
+    /// The resolved session and tool names the client was last given, to notice when either changes.
+    listed: Mutex<Option<(Option<SessionKey>, Vec<String>)>>,
     /// gxserver's connectors revision at the last list, which the wait for a change starts from.
     revision: AtomicU64,
     /// The client is not Claude Code or Codex (from `initialize`'s `clientInfo`), so tool schemas
@@ -62,13 +72,22 @@ impl Server {
         self.stdio.send(message);
     }
 
-    /// One tool list. A refusal from gxserver (Connectors is off, the session is gone) is an
-    /// empty list: the session has no connector tools. Only an unreachable gxserver is an error.
-    fn list_tools_once(&self) -> Result<Value, String> {
-        match self
-            .link
-            .post("/api/listConnectorAgentTools", json!({}), TOOL_LIST_TIMEOUT)
-        {
+    /// One tool list. A refusal from gxserver (Connectors is off, the session is gone, or a
+    /// daemon-hosted background chat is not attached to one Ghostex chat) is an empty list: the
+    /// session has no connector tools. Only an unreachable gxserver is an error.
+    fn list_tools_once(&self) -> Result<(Option<SessionKey>, Value), String> {
+        let target = match self.link.resolve_target() {
+            Ok(target) => target,
+            Err(CallError::Refused(_)) => return Ok((None, json!({ "tools": [] }))),
+            Err(error) => return Err(error.to_string()),
+        };
+        let key = target.session_key();
+        match self.link.post_target(
+            &target,
+            "/api/listConnectorAgentTools",
+            json!({}),
+            TOOL_LIST_TIMEOUT,
+        ) {
             Ok(result) => {
                 if let Some(revision) = result.get("revision").and_then(Value::as_u64) {
                     self.revision.store(revision, Ordering::SeqCst);
@@ -81,9 +100,9 @@ impl Server {
                         }
                     }
                 }
-                Ok(json!({ "tools": tools }))
+                Ok((key, json!({ "tools": tools })))
             }
-            Err(CallError::Refused(_)) => Ok(json!({ "tools": [] })),
+            Err(CallError::Refused(_)) => Ok((key, json!({ "tools": [] }))),
             Err(error) => Err(error.to_string()),
         }
     }
@@ -101,13 +120,34 @@ impl Server {
     }
 
     /// Waits for gxserver to say connectors changed, then tells the client to list again when the
-    /// tool names changed. Waits longer after each failure.
+    /// tool names (or, in Claude's background daemon, the attached Ghostex chat) changed. Waits
+    /// longer after each failure.
     fn watch_for_changes(self: &Arc<Self>) {
+        if self.link.is_claude_daemon() {
+            let server = self.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(DAEMON_ATTACH_POLL);
+                let listed_key = {
+                    let listed = server.listed.lock().unwrap_or_else(PoisonError::into_inner);
+                    listed.as_ref().map(|(key, _)| key.clone())
+                };
+                if let Some(listed_key) = listed_key {
+                    let current = server.link.current_session_key();
+                    if current != listed_key {
+                        server.relist_if_changed();
+                    }
+                }
+            });
+        }
         let server = self.clone();
         std::thread::spawn(move || {
             let mut pause = RETRY_FIRST;
             loop {
                 std::thread::sleep(WAIT_SPACING);
+                if server.link.is_claude_daemon() && server.link.current_session_key().is_none() {
+                    std::thread::sleep(DAEMON_ATTACH_POLL);
+                    continue;
+                }
                 let seen = server.revision.load(Ordering::SeqCst);
                 match server.link.post(
                     "/api/waitConnectorAgentTools",
@@ -133,21 +173,24 @@ impl Server {
         });
     }
 
-    /// Lists the tools and tells the client to list again when their names changed.
+    /// Lists the tools and tells the client to list again when their names or owning chat changed.
     fn relist_if_changed(&self) {
-        let Ok(tools) = self.list_tools_once() else {
+        let Ok((key, tools)) = self.list_tools_once() else {
             return;
         };
-        let names = Self::names(&tools);
-        let changed = {
+        let next = (key, Self::names(&tools));
+        let notify = {
             let mut listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
-            let changed = listed.as_ref().is_some_and(|listed| *listed != names);
-            if changed {
-                *listed = Some(names);
+            match listed.as_ref() {
+                Some(prev) if *prev != next => {
+                    let notify = prev.1 != next.1 || (!next.1.is_empty() && prev.0 != next.0);
+                    *listed = Some(next);
+                    notify
+                }
+                _ => false,
             }
-            changed
         };
-        if changed {
+        if notify {
             self.send(&json!({
                 "jsonrpc": "2.0",
                 "method": "notifications/tools/list_changed",
@@ -165,10 +208,11 @@ impl Server {
             std::thread::sleep(Duration::from_millis(pause));
             last = self.list_tools_once();
         }
-        if let Ok(tools) = &last {
-            *self.listed.lock().unwrap_or_else(PoisonError::into_inner) = Some(Self::names(tools));
+        if let Ok((key, tools)) = &last {
+            *self.listed.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some((key.clone(), Self::names(tools)));
         }
-        last
+        last.map(|(_, tools)| tools)
     }
 
     /// Keeps asking gxserver for the tools after a failed `tools/list`, and tells the client to
@@ -202,7 +246,13 @@ impl Server {
         self.calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(request_key.to_string(), call_id.clone());
+            .insert(
+                request_key.to_string(),
+                ActiveCall {
+                    call_id: call_id.clone(),
+                    target: None,
+                },
+            );
         call_id
     }
 
@@ -217,13 +267,21 @@ impl Server {
             .filter(|value| value.is_object())
             .cloned()
             .unwrap_or_else(|| json!({}));
-        let result = self.link.call(
+        let (_, result) = self.link.call_with_target(
             "/api/callConnectorAgentTool",
             json!({ "tool": name, "arguments": arguments, "callId": call_id }),
             TOOL_CALL_TIMEOUT,
             &|| {
                 let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
-                calls.get(request_key).map(String::as_str) != Some(call_id)
+                calls.get(request_key).map(|c| c.call_id.as_str()) != Some(call_id)
+            },
+            |target| {
+                let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(active) = calls.get_mut(request_key) {
+                    if active.call_id == call_id {
+                        active.target = Some(target.clone());
+                    }
+                }
             },
         );
         self.calls
@@ -243,17 +301,26 @@ impl Server {
     }
 
     fn cancel(&self, request_key: &str) {
-        let call_id = self
+        let active = self
             .calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(request_key);
-        if let Some(call_id) = call_id {
-            let _ = self.link.post(
-                "/api/cancelConnectorAgentToolCall",
-                json!({ "callId": call_id }),
-                TOOL_LIST_TIMEOUT,
-            );
+        if let Some(active) = active {
+            if let Some(target) = active.target {
+                let _ = self.link.post_target(
+                    &target,
+                    "/api/cancelConnectorAgentToolCall",
+                    json!({ "callId": active.call_id }),
+                    TOOL_LIST_TIMEOUT,
+                );
+            } else if !self.link.is_claude_daemon() {
+                let _ = self.link.post(
+                    "/api/cancelConnectorAgentToolCall",
+                    json!({ "callId": active.call_id }),
+                    TOOL_LIST_TIMEOUT,
+                );
+            }
         }
     }
 }

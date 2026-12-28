@@ -8,6 +8,7 @@
 //! SEE-ALSO: `become_agent_tools` in server/src/ghostex_cli/launchers.rs, server/src/connectors/agent/launch.rs and server/src/ghostex_tools/launch.rs (who starts them).
 
 pub mod catalog;
+pub mod claude_daemon;
 pub mod connectors;
 pub mod link;
 pub mod stdio;

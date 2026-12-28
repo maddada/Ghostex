@@ -8,13 +8,15 @@
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ghostex_gx_protocol::{server_starting_retry_after_value, GXSERVER_PRODUCT};
 use ghostex_paths::{loopback_connect, loopback_owner};
 use serde_json::{json, Value};
+
+use crate::claude_daemon::{self, DaemonResolution, HostedContext};
 
 pub const PROTOCOL_VERSION: u64 = 1;
 const PROTOCOL_HEADER: &str = "x-gxserver-protocol-version";
@@ -44,14 +46,55 @@ impl fmt::Display for CallError {
     }
 }
 
+/// One concrete gxserver + session target resolved for a request.
+#[derive(Clone, Debug)]
+pub struct ResolvedTarget {
+    pub server: (String, u16),
+    pub server_id: Option<String>,
+    pub project_id: Option<String>,
+    pub session_id: Option<String>,
+    pub caller_session: Option<String>,
+    pub zmx_session: Option<String>,
+    pub base_url: String,
+    pub auth_token_file: Option<PathBuf>,
+    pub ghostex_home: Option<PathBuf>,
+    pub dev_port: Option<String>,
+    pub token: String,
+    pub from_claude_daemon: bool,
+}
+
+impl ResolvedTarget {
+    pub fn session_key(&self) -> Option<(String, String, String)> {
+        Some((
+            self.server_id.clone().unwrap_or_default(),
+            self.project_id.clone()?,
+            self.session_id.clone()?,
+        ))
+    }
+}
+
+enum LinkMode {
+    Static {
+        server_id: Option<String>,
+        project_id: Option<String>,
+        session_id: Option<String>,
+        caller_session: Option<String>,
+        zmx_session: Option<String>,
+        /// This computer's gxserver, `127.0.0.1` and its port; `None` outside a Ghostex session.
+        server: Option<(String, u16)>,
+        base_url: Option<String>,
+        auth_token_file: Option<PathBuf>,
+        /// The session's own token, replaced when gxserver gave the session a new one.
+        token: Mutex<String>,
+    },
+    /// Inside Claude Code's shared background daemon: never trust inherited session env vars;
+    /// resolve the live attached Ghostex chat dynamically on every request.
+    ClaudeDaemon(HostedContext),
+}
+
 /// The chat this process serves and how it reaches gxserver.
 pub struct Link {
-    project_id: Option<String>,
-    session_id: Option<String>,
-    /// This computer's gxserver, `127.0.0.1` and its port; `None` outside a Ghostex session.
-    server: Option<(String, u16)>,
-    /// The session's own token, replaced when gxserver gave the session a new one.
-    token: Mutex<String>,
+    mode: LinkMode,
 }
 
 fn read_env(key: &str) -> Option<String> {
@@ -64,19 +107,27 @@ fn read_env(key: &str) -> Option<String> {
 /// The session an MCP server of Ghostex's runs in: `GHOSTEX_GLOBAL_SESSION_REF`
 /// (`server:project:session`), else the zmx name in `GHOSTEX_SESSION_ID`
 /// (`server-project-session`).
-fn session_from_env() -> (Option<String>, Option<String>) {
+fn session_from_env() -> (Option<String>, Option<String>, Option<String>) {
     for (key, separator) in [
         ("GHOSTEX_GLOBAL_SESSION_REF", ':'),
         ("GHOSTEX_SESSION_ID", '-'),
     ] {
         if let Some(name) = read_env(key) {
             let parts: Vec<&str> = name.split(separator).collect();
-            if parts.len() == 3 && !parts[1].is_empty() && !parts[2].is_empty() {
-                return (Some(parts[1].to_string()), Some(parts[2].to_string()));
+            if parts.len() == 3
+                && !parts[0].is_empty()
+                && !parts[1].is_empty()
+                && !parts[2].is_empty()
+            {
+                return (
+                    Some(parts[0].to_string()),
+                    Some(parts[1].to_string()),
+                    Some(parts[2].to_string()),
+                );
             }
         }
     }
-    (None, None)
+    (None, None, None)
 }
 
 /// The host and port of a plain `http://` address on this computer, `None` for any other: the
@@ -90,61 +141,215 @@ fn server_of(base_url: &str) -> Option<(String, u16)> {
 impl Link {
     /// This chat's link, from the variables Ghostex starts a session with. Without the session's
     /// own token there is none: the owner's token file is never read here, because it may do more
-    /// than the chat may.
+    /// than the chat may. Inside Claude Code's background daemon, inherited session variables are
+    /// ignored and the attached chat is resolved live on each call.
     pub fn from_env() -> Link {
-        let (project_id, session_id) = session_from_env();
+        let hosted = claude_daemon::detect_hosted_context();
+        if hosted != HostedContext::NotDaemonHosted {
+            return Link {
+                mode: LinkMode::ClaudeDaemon(hosted),
+            };
+        }
+        let (server_id, project_id, session_id) = session_from_env();
+        let caller_session = read_env("GHOSTEX_GLOBAL_SESSION_REF")
+            .or_else(|| read_env("GHOSTEX_SESSION_ID"))
+            .filter(|name| name.bytes().all(|byte| byte.is_ascii_graphic()));
+        let zmx_session = read_env("GHOSTEX_SESSION_ID");
         let token = read_env("GHOSTEX_SESSION_TOKEN").filter(|token| token.starts_with("gxs_"));
         let base_url = read_env("GHOSTEX_GXSERVER_BASE_URL").filter(|_| token.is_some());
+        let auth_token_file = read_env("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE").map(PathBuf::from);
         Link {
-            project_id,
-            session_id,
-            server: base_url.and_then(|url| server_of(&url)),
-            token: Mutex::new(token.unwrap_or_default()),
+            mode: LinkMode::Static {
+                server_id,
+                project_id,
+                session_id,
+                caller_session,
+                zmx_session,
+                server: base_url.as_deref().and_then(server_of),
+                base_url,
+                auth_token_file,
+                token: Mutex::new(token.unwrap_or_default()),
+            },
         }
     }
 
-    fn token(&self) -> String {
-        let token = self.token.lock().unwrap_or_else(PoisonError::into_inner);
-        token.clone()
+    pub fn is_claude_daemon(&self) -> bool {
+        matches!(self.mode, LinkMode::ClaudeDaemon(_))
     }
 
-    /// Takes this session's present token after gxserver refused `refused`; `false` when there is no
-    /// newer one. Another request refused at the same moment may have taken it already.
+    /// Current live `(server_id, project_id, session_id)` for a daemon-hosted session, or `None`
+    /// when not attached to a single Ghostex chat.
+    pub fn current_session_key(&self) -> Option<(String, String, String)> {
+        match &self.mode {
+            LinkMode::ClaudeDaemon(hosted) => match claude_daemon::resolve_context(hosted) {
+                DaemonResolution::Attached(attached) => Some(attached.key()),
+                _ => None,
+            },
+            LinkMode::Static {
+                server_id,
+                project_id,
+                session_id,
+                ..
+            } => Some((
+                server_id.clone().unwrap_or_default(),
+                project_id.clone()?,
+                session_id.clone()?,
+            )),
+        }
+    }
+
+    /// Resolves the concrete gxserver target and session token to use for a request.
+    pub fn resolve_target(&self) -> Result<ResolvedTarget, CallError> {
+        match &self.mode {
+            LinkMode::Static {
+                server_id,
+                project_id,
+                session_id,
+                caller_session,
+                zmx_session,
+                server,
+                base_url,
+                auth_token_file,
+                token,
+            } => {
+                let Some(server) = server.clone() else {
+                    return Err(CallError::Refused(
+                        "These tools only work inside a Ghostex chat.".to_string(),
+                    ));
+                };
+                let token = token.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                Ok(ResolvedTarget {
+                    server,
+                    server_id: server_id.clone(),
+                    project_id: project_id.clone(),
+                    session_id: session_id.clone(),
+                    caller_session: caller_session.clone(),
+                    zmx_session: zmx_session.clone(),
+                    base_url: base_url.clone().unwrap_or_default(),
+                    auth_token_file: auth_token_file.clone(),
+                    ghostex_home: read_env("GHOSTEX_HOME").map(PathBuf::from),
+                    dev_port: read_env("GHOSTEX_GXSERVER_DEV_PORT"),
+                    token,
+                    from_claude_daemon: false,
+                })
+            }
+            LinkMode::ClaudeDaemon(hosted) => match claude_daemon::resolve_context(hosted) {
+                DaemonResolution::Attached(attached) => {
+                    let (daemon_server_id, _, _) = session_from_env();
+                    let same_server =
+                        daemon_server_id.as_deref() == Some(attached.server_id.as_str());
+                    let base_url = attached.base_url.clone().or_else(|| {
+                        same_server
+                            .then(|| read_env("GHOSTEX_GXSERVER_BASE_URL"))
+                            .flatten()
+                    });
+                    let auth_token_file = attached.auth_token_file.clone().or_else(|| {
+                        same_server
+                            .then(|| {
+                                read_env("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE").map(PathBuf::from)
+                            })
+                            .flatten()
+                    });
+                    let Some(base_url) = base_url else {
+                        return Err(CallError::Refused(
+                            "Ghostex couldn't find the server address for the chat this background Claude session is open in.".to_string(),
+                        ));
+                    };
+                    let Some(server) = server_of(&base_url) else {
+                        return Err(CallError::Refused(
+                            "Ghostex couldn't reach the server for the chat this background Claude session is open in.".to_string(),
+                        ));
+                    };
+                    let token = attached.session_token.clone().or_else(|| {
+                        auth_token_file.as_deref().and_then(|file| {
+                            claude_daemon::read_session_token_from_security_json(
+                                file,
+                                &attached.project_id,
+                                &attached.session_id,
+                            )
+                        })
+                    });
+                    let Some(token) = token else {
+                        return Err(CallError::Refused(
+                            "This chat has no active Ghostex session token. Resume or restart the chat and try again.".to_string(),
+                        ));
+                    };
+                    let global_ref = attached.global_ref();
+                    let zmx_name = attached.zmx_name();
+                    let dev_port = attached
+                        .dev_port
+                        .clone()
+                        .or_else(|| Some(server.1.to_string()));
+                    Ok(ResolvedTarget {
+                        server,
+                        server_id: Some(attached.server_id),
+                        project_id: Some(attached.project_id),
+                        session_id: Some(attached.session_id),
+                        caller_session: Some(global_ref),
+                        zmx_session: Some(zmx_name),
+                        base_url,
+                        auth_token_file,
+                        ghostex_home: attached.ghostex_home,
+                        dev_port,
+                        token,
+                        from_claude_daemon: true,
+                    })
+                }
+                other => Err(CallError::Refused(other.refusal_message().unwrap_or_else(
+                    || "These tools only work inside a Ghostex chat.".to_string(),
+                ))),
+            },
+        }
+    }
+
+    /// Takes the resolved session's present token after gxserver refused `refused`; `None` when
+    /// there is no newer one. Only the entry of that exact session is read; the owner's token file
+    /// is never read.
     ///
     /// CDXC:Connectors 2026-12-28 WHY:
-    /// A session gets a new token when its terminal starts again, and its earlier one ends (security/session_tokens.rs). A Claude conversation that went to the background keeps running in Claude's own daemon while that happens, with this process and the ended token, and restarting the chat only attaches to it again. The CLI renews its token the same way (`present_session_token` in server/src/ghostex_cli/rpc.rs). Only the entry of the session named at the start is taken; the owner's token file is not read.
-    fn renew_token(&self, refused: &str) -> bool {
-        let (Some(project_id), Some(session_id)) = (&self.project_id, &self.session_id) else {
-            return false;
+    /// A session gets a new token when its terminal starts again, and its earlier one ends (security/session_tokens.rs). A Claude conversation that went to the background keeps running in Claude's own daemon while that happens, with this process and the ended token, and restarting the chat only attaches to it again. The CLI renews its token the same way (`present_session_token` in server/src/ghostex_cli/rpc.rs). Only the entry of the session named at the start (or the live attached chat for a daemon job) is taken; the owner's token file is not read.
+    fn renew_token_for(&self, target: &ResolvedTarget, refused: &str) -> Option<String> {
+        let (Some(project_id), Some(session_id)) = (&target.project_id, &target.session_id) else {
+            return None;
         };
-        // Held while the file is read, so an older read can't put an ended token back.
-        let mut held = self.token.lock().unwrap_or_else(PoisonError::into_inner);
-        // Beside the token file of the gxserver this chat belongs to; an agent may pass on only
-        // the variables it was told to, so the folder is not looked up again.
-        let saved: Value = read_env("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")
-            .and_then(|file| {
-                std::fs::read_to_string(Path::new(&file).with_file_name("security.json")).ok()
-            })
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
-        let mut tokens = saved["sessionTokens"].as_array().into_iter().flatten();
-        let present = tokens
-            .find(|entry| {
-                entry["projectId"] == project_id.as_str()
-                    && entry["sessionId"] == session_id.as_str()
-            })
-            .and_then(|entry| entry["token"].as_str())
-            .filter(|token| token.starts_with("gxs_"));
-        if let Some(token) = present {
-            *held = token.to_string();
+        let auth_file = target.auth_token_file.as_deref()?;
+        match &self.mode {
+            LinkMode::Static { token, .. } => {
+                // Held while the file is read, so an older read can't put an ended token back.
+                let mut held = token.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(present) = claude_daemon::read_session_token_from_security_json(
+                    auth_file, project_id, session_id,
+                ) {
+                    *held = present;
+                }
+                (*held != refused).then(|| held.clone())
+            }
+            LinkMode::ClaudeDaemon(_) => {
+                let present = claude_daemon::read_session_token_from_security_json(
+                    auth_file, project_id, session_id,
+                )?;
+                (present != refused).then_some(present)
+            }
         }
-        *held != refused
     }
 
     /// `path`'s `result` for `params`, which get this chat's project and session. For callers with
     /// retries of their own: a gxserver that isn't listening is an error at once.
     pub fn post(&self, path: &str, params: Value, timeout: Duration) -> Result<Value, CallError> {
-        self.send(path, params, timeout, Duration::ZERO, &|| false)
+        let target = self.resolve_target()?;
+        self.send_target(&target, path, params, timeout, Duration::ZERO, &|| false)
+    }
+
+    /// Posts `path` against a previously resolved target (for cancelling an in-flight call on the
+    /// exact chat that started it).
+    pub fn post_target(
+        &self,
+        target: &ResolvedTarget,
+        path: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, CallError> {
+        self.send_target(target, path, params, timeout, Duration::ZERO, &|| false)
     }
 
     /// [`Link::post`] for a tool call: waits out a gxserver restart before it sends anything.
@@ -157,25 +362,42 @@ impl Link {
         timeout: Duration,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Value, CallError> {
-        self.send(path, params, timeout, RESTART_WAIT, cancelled)
+        self.call_with_target(path, params, timeout, cancelled, |_| {})
+            .1
     }
 
-    fn send(
+    /// Like [`Link::call`], also invoking `on_target` with the resolved target before the request
+    /// is sent so callers can bind cancellations and child processes to that exact chat.
+    pub fn call_with_target(
         &self,
+        path: &str,
+        params: Value,
+        timeout: Duration,
+        cancelled: &dyn Fn() -> bool,
+        on_target: impl FnOnce(&ResolvedTarget),
+    ) -> (Option<ResolvedTarget>, Result<Value, CallError>) {
+        let target = match self.resolve_target() {
+            Ok(target) => target,
+            Err(error) => return (None, Err(error)),
+        };
+        on_target(&target);
+        let outcome = self.send_target(&target, path, params, timeout, RESTART_WAIT, cancelled);
+        (Some(target), outcome)
+    }
+
+    fn send_target(
+        &self,
+        target: &ResolvedTarget,
         path: &str,
         mut params: Value,
         timeout: Duration,
         restart_wait: Duration,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Value, CallError> {
-        let Some((host, port)) = &self.server else {
-            return Err(CallError::Refused(
-                "These tools only work inside a Ghostex chat.".to_string(),
-            ));
-        };
+        let (host, port) = (&target.server.0, target.server.1);
         for (key, own) in [
-            ("projectId", &self.project_id),
-            ("sessionId", &self.session_id),
+            ("projectId", &target.project_id),
+            ("sessionId", &target.session_id),
         ] {
             if let Some(own) = own {
                 params[key] = json!(own);
@@ -183,12 +405,13 @@ impl Link {
         }
         let body = json!({ "params": params, "protocolVersion": PROTOCOL_VERSION }).to_string();
         let mut request_id = uuid::Uuid::new_v4().to_string();
+        let mut token = target.token.clone();
         let mut renewed = false;
         let deadline = Instant::now() + timeout;
         let restarted_by = deadline.min(Instant::now() + restart_wait);
         let mut pause = RESTART_POLL;
         loop {
-            let connected = connect(host, *port)?;
+            let connected = connect(host, port)?;
             if cancelled() {
                 return Err(CallError::Refused(CANCELLED.to_string()));
             }
@@ -201,11 +424,11 @@ impl Link {
                 }
                 return Err(CallError::Unreachable(NOT_RUNNING.to_string()));
             };
-            let token = self.token();
             let (status, answer) = exchange(
                 &mut stream,
-                (host, *port),
+                (host, port),
                 &token,
+                target.caller_session.as_deref(),
                 path,
                 &request_id,
                 &body,
@@ -223,24 +446,25 @@ impl Link {
             }
             // Refused before it ran, so it may be sent again; under a new id, so it can't join the
             // refused one.
-            if status == 401
-                && answer["error"] == "unauthorized"
-                && !renewed
-                && self.renew_token(&token)
-            {
-                renewed = true;
-                request_id = uuid::Uuid::new_v4().to_string();
-                continue;
+            if status == 401 && answer["error"] == "unauthorized" && !renewed {
+                if let Some(next_token) = self.renew_token_for(target, &token) {
+                    token = next_token;
+                    renewed = true;
+                    request_id = uuid::Uuid::new_v4().to_string();
+                    continue;
+                }
             }
             return result_of(status, answer);
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn exchange(
     stream: &mut TcpStream,
     (host, port): (&str, u16),
     token: &str,
+    caller_session: Option<&str>,
     path: &str,
     request_id: &str,
     body: &str,
@@ -257,9 +481,8 @@ fn exchange(
         head.push_str(&format!("x-ghostex-request-once: {request_id}\r\n"));
     }
     // The security log names the chat a sensitive request came from.
-    if let Some(session) = read_env("GHOSTEX_GLOBAL_SESSION_REF")
-        .or_else(|| read_env("GHOSTEX_SESSION_ID"))
-        .filter(|name| name.bytes().all(|byte| byte.is_ascii_graphic()))
+    if let Some(session) =
+        caller_session.filter(|name| name.bytes().all(|byte| byte.is_ascii_graphic()))
     {
         head.push_str(&format!("x-ghostex-caller-session: {session}\r\n"));
     }
@@ -543,5 +766,90 @@ mod tests {
             loopback_owner::listener_is_ours("127.0.0.1", port),
             Ok(false)
         );
+    }
+
+    #[test]
+    fn daemon_mode_refuses_without_attached_chat_and_never_uses_inherited_session() {
+        let link = Link {
+            mode: LinkMode::ClaudeDaemon(HostedContext::DaemonUnknownJob),
+        };
+        assert!(link.is_claude_daemon());
+        assert_eq!(link.current_session_key(), None);
+        let err = link.resolve_target().unwrap_err();
+        assert!(matches!(err, CallError::Refused(_)));
+    }
+
+    #[test]
+    fn exchange_sends_explicit_caller_session_header_only() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req = vec![0u8; 4096];
+            let n = stream.read(&mut req).unwrap();
+            req.truncate(n);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}")
+                .unwrap();
+            String::from_utf8_lossy(&req).into_owned()
+        });
+        let mut stream = TcpStream::connect(address).unwrap();
+        let (status, _) = exchange(
+            &mut stream,
+            ("127.0.0.1", address.port()),
+            "gxs_chat2",
+            Some("S1:Pbeta:Gchat2"),
+            "/api/callConnectorAgentTool",
+            "req-1",
+            "{}",
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap();
+        let received = server.join().unwrap();
+        assert_eq!(status, 200);
+        assert!(received.contains("authorization: Bearer gxs_chat2\r\n"));
+        assert!(received.contains("x-ghostex-caller-session: S1:Pbeta:Gchat2\r\n"));
+    }
+
+    #[test]
+    fn daemon_token_renewal_reads_attached_chat_entry_only() {
+        let dir = std::env::temp_dir().join(format!("gx-renew-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let auth_file = dir.join("token");
+        std::fs::write(&auth_file, "owner_token").unwrap();
+        std::fs::write(
+            dir.join("security.json"),
+            json!({
+                "sessionTokens": [
+                    {"projectId": "Palpha", "sessionId": "Gchat1", "token": "gxs_chat1"},
+                    {"projectId": "Pbeta", "sessionId": "Gchat2", "token": "gxs_chat2_new"}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let link = Link {
+            mode: LinkMode::ClaudeDaemon(HostedContext::DaemonUnknownJob),
+        };
+        let target = ResolvedTarget {
+            server: ("127.0.0.1".into(), 58921),
+            server_id: Some("S1".into()),
+            project_id: Some("Pbeta".into()),
+            session_id: Some("Gchat2".into()),
+            caller_session: Some("S1:Pbeta:Gchat2".into()),
+            zmx_session: Some("S1-Pbeta-Gchat2".into()),
+            base_url: "http://127.0.0.1:58921".into(),
+            auth_token_file: Some(auth_file),
+            ghostex_home: None,
+            dev_port: Some("58921".into()),
+            token: "gxs_chat2_old".into(),
+            from_claude_daemon: true,
+        };
+        assert_eq!(
+            link.renew_token_for(&target, "gxs_chat2_old").as_deref(),
+            Some("gxs_chat2_new")
+        );
+        assert_eq!(link.renew_token_for(&target, "gxs_chat2_new"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

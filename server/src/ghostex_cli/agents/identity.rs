@@ -80,6 +80,9 @@ pub enum Sender {
 
 /// The sender of an `agents send`: the calling agent session, or the user when `as_user`.
 pub fn sender(as_user: bool) -> CliResult<Sender> {
+    if let Some(reason) = crate::agent_hooks::claude_daemon_cli_refusal() {
+        return Err(CliError::Other(reason.to_string()));
+    }
     if !as_user {
         let lookup = lookup_caller()?;
         // Only where `--as-user` would be accepted (the checks below).
@@ -200,6 +203,9 @@ pub fn has_session_token() -> bool {
 }
 
 fn lookup_caller() -> CliResult<CallerLookup> {
+    if let Some(reason) = crate::agent_hooks::claude_daemon_cli_refusal() {
+        return Err(CliError::Other(reason.to_string()));
+    }
     // CDXC:SessionIdentity 2026-12-07 WHY (GitHub #1356):
     // A process started from an agent pane with `open` or `launchctl` keeps inherited session
     // variables (such as `ZMX_SESSION` after `GHOSTEX_*` was removed) for its whole life, long
