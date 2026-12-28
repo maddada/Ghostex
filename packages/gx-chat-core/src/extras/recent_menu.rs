@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use ghostex_gx_protocol::card_words;
 use serde_json::{json, Value};
 
 use crate::action::UserAction;
@@ -336,14 +337,30 @@ pub(super) fn send(
     let Some(row) = row else {
         return refused(&key, &words, change, "It is no longer in Recent.");
     };
+    let origin = &row["origin"];
+    let to_thread = !text(&origin["thread"], "sessionId").is_empty();
+    // A thread's message stands in the thread's own chat.
+    let bubble = if to_thread {
+        None
+    } else {
+        let about = &origin["about"];
+        let (title, answer) = (text(about, "title"), text(about, "answer"));
+        let from = text(&origin["thread"], "title");
+        let message = if change {
+            card_words::recent_change(title, text(row, "tag"), from, answer, &words)
+        } else {
+            card_words::recent(title, text(about, "reference"), from, answer, &words)
+        };
+        crate::session::sends::begin_card_reply(state, context, &message)
+    };
     let mut params = json!({
         "projectId": state.identity.project_id,
         "sessionId": state.identity.session_id,
         "item": "recent",
         "op": op,
         "text": words,
-        "about": row["origin"]["about"],
-        "thread": row["origin"]["thread"],
+        "about": origin["about"],
+        "thread": origin["thread"],
         "sendRequestId": format!("recent-{:032x}-{request_id}", context.random_ids[0]),
     });
     if change {
@@ -355,12 +372,16 @@ pub(super) fn send(
             key,
             words,
             change,
+            bubble,
             thread: text(&params["thread"], "sessionId")
                 .is_empty()
                 .then(String::new)
                 .unwrap_or_else(|| text(&params["thread"], "title").to_string()),
         },
     );
+    // Kept so that a call gxserver never answered goes again as it was.
+    let calls = &mut state.extras.panels.board_answer_calls;
+    calls.insert(request_id, params.clone());
     vec![Effect::SendRpc {
         request_id,
         method: crate::wire::ChatRpcMethod::CoordinatorBoard,
@@ -368,8 +389,26 @@ pub(super) fn send(
     }]
 }
 
-/// What the reader hears of a sent one: only that it went somewhere else than the menu said.
-pub(super) fn sent(answer: &Value, thread: &str) -> Vec<Effect> {
+/// gxserver took it: its bubble is the message now, in gxserver's own words. The reader hears of it
+/// only that it went somewhere else than the menu said.
+pub(super) fn sent(
+    state: &mut ChatState,
+    context: &ChatContext,
+    answer: &Value,
+    thread: &str,
+    bubble: Option<String>,
+) -> Vec<Effect> {
+    let message = text(answer, "message");
+    let here = answer["toThread"] != true;
+    let bubble = match bubble {
+        None if here && !message.is_empty() => {
+            crate::session::sends::begin_card_reply(state, context, message)
+        }
+        bubble => bubble,
+    };
+    if let Some(bubble) = bubble {
+        crate::session::sends::settle_card_reply(state, &bubble, Ok(answer));
+    }
     if thread.is_empty() || answer["toThread"] == true {
         return Vec::new();
     }
@@ -379,8 +418,21 @@ pub(super) fn sent(answer: &Value, thread: &str) -> Vec<Effect> {
     }]
 }
 
+/// One gxserver refused: its bubble leaves the chat.
+pub(super) fn not_sent(
+    state: &mut ChatState,
+    bubble: Option<&str>,
+    (key, words, change): (&str, &str, bool),
+    why: &str,
+) -> Vec<Effect> {
+    if let Some(bubble) = bubble {
+        crate::session::sends::settle_card_reply(state, bubble, Err(()));
+    }
+    refused(key, words, change, why)
+}
+
 /// One that did not go: a Reply's box opens again with its words.
-pub(super) fn refused(key: &str, words: &str, change: bool, why: &str) -> Vec<Effect> {
+fn refused(key: &str, words: &str, change: bool, why: &str) -> Vec<Effect> {
     let what = if change {
         "Answer not changed"
     } else {

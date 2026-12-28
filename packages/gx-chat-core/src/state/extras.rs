@@ -210,6 +210,9 @@ pub struct PanelsState {
     /// answer, the message, whether it is a Reply, whether it is the message (else the record),
     /// the call's parameters, and the RPC id it went under.
     pub board_answer_waiting: Vec<(String, String, String, bool, bool, serde_json::Value, u64)>,
+    /// Replies from Recent and answers to a status or suggestion gxserver never answered, waiting to
+    /// go again with those: the change, its call's parameters, and the RPC id it went under.
+    pub board_changes_waiting: Vec<(PendingBoardChange, serde_json::Value, u64)>,
     /// The records of [`Self::board_answer_requests`] that are repeats of one gxserver never
     /// answered, which it may have taken all the same.
     pub board_answer_resent: std::collections::BTreeSet<u64>,
@@ -319,6 +322,7 @@ impl Default for PanelsState {
             board_answer_generation: 0,
             board_answer_calls: Default::default(),
             board_answer_waiting: Default::default(),
+            board_changes_waiting: Default::default(),
             board_answer_resent: Default::default(),
             page_question_counts: Default::default(),
             answered_page_ids: Default::default(),
@@ -433,12 +437,16 @@ pub enum PendingBoardChange {
         previous_answer: Option<String>,
         previous_version: Option<String>,
         reply_text: Option<String>,
+        /// A Reply's message in this chat, by its id in `pending.sends`.
+        bubble: Option<String>,
     },
     /// Reply or Change my answer from Recent (`extras::recent_menu`).
     RecentReply {
         key: String,
         words: String,
         change: bool,
+        /// Its message in this chat, by its id in `pending.sends`.
+        bubble: Option<String>,
         /// The thread the menu said it goes to, or empty for this chat.
         thread: String,
     },

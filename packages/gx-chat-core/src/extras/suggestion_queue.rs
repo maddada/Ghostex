@@ -106,7 +106,7 @@ pub(super) fn queue_all(
         let request_id = next_request_id();
         let one = one.as_object().cloned().unwrap_or_default();
         effects.extend(super::inbox_statuses::answer_suggestion(
-            state, &one, request_id,
+            state, context, &one, request_id,
         ));
         // One whose call before is still on its way sends its own after that.
         if (state.extras.panels.board_change_requests).contains_key(&request_id) {

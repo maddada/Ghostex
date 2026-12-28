@@ -296,12 +296,18 @@ pub(crate) fn message_after(state: &ChatState, request_id: u64) -> Option<Value>
     Some(json!({ "text": text, "sendRequestId": send_id }))
 }
 
-/// Whether `request_id` is a board answer's record or message, which [`wait_out_answer`] sends
-/// again by itself.
+/// Whether `request_id` is a board answer's record or message, or a reply from Recent, a status or
+/// a suggestion, which [`wait_out_answer`] sends again by itself.
 pub(crate) fn is_answer_call(state: &ChatState, request_id: u64) -> bool {
     let panels = &state.extras.panels;
     panels.board_answer_requests.contains_key(&request_id)
         || panels.board_answer_sends.contains_key(&request_id)
+        || waits_out(panels.board_change_requests.get(&request_id))
+}
+
+fn waits_out(request: Option<&crate::state::PendingBoardChange>) -> bool {
+    use crate::state::PendingBoardChange::{AnswerSuggestion, RecentReply};
+    matches!(request, Some(RecentReply { .. } | AnswerSuggestion { .. }))
 }
 
 /// The record going out as `request_id` took over from gxserver's copy: a retry repeats `params`,
@@ -338,6 +344,10 @@ pub const BOARD_ANSWER_RETRY_TIMER: &str = "extras.boardAnswerRetry";
 /// out, as a message from the chat box does (`composer/delivery.rs`). The record refuses a
 /// second answer and the message carries the card's own send id, so a call that did land is not
 /// applied twice.
+///
+/// CDXC:Inbox 2026-12-28 WHY: replies on a status or suggestion and from Recent wait too. They
+/// used to say "Reply not sent" and put the words back in the chat box, while gxserver's own copy
+/// (`inbox_catch_up/held.rs`) still delivered them: sending again doubled the message.
 pub fn wait_out_answer(
     state: &mut ChatState,
     request_id: u64,
@@ -354,6 +364,13 @@ pub fn wait_out_answer(
         return None;
     }
     let panels = &mut state.extras.panels;
+    if waits_out(panels.board_change_requests.get(&request_id)) {
+        let reply = panels.board_change_requests.remove(&request_id)?;
+        let params = panels.board_answer_calls.remove(&request_id)?;
+        (panels.board_changes_waiting).push((reply, params, request_id));
+        arm_retry(state, context);
+        return Some(Vec::new());
+    }
     let waiting = if let Some((key, label, reply)) = panels.board_answer_sends.remove(&request_id) {
         (key, label, String::new(), reply, true)
     } else {
@@ -369,12 +386,16 @@ pub fn wait_out_answer(
     panels
         .board_answer_waiting
         .push((key, label, text, reply, message, params, request_id));
+    arm_retry(state, context);
+    Some(Vec::new())
+}
+
+fn arm_retry(state: &mut ChatState, context: &ChatContext) {
     state.core.timers.arm_once(
         BOARD_ANSWER_RETRY_TIMER,
         context.now_ms,
         crate::session::constants::UNREACHABLE_RETRY_DELAY_MS as f64,
     );
-    Some(Vec::new())
 }
 
 /// The retry clock fired: every waiting board answer call goes again as it was.
@@ -383,8 +404,21 @@ pub fn resend_waiting_answers(
     mut next_request_id: impl FnMut() -> u64,
 ) -> Vec<crate::effect::Effect> {
     let waiting = std::mem::take(&mut state.extras.panels.board_answer_waiting);
+    let replies = std::mem::take(&mut state.extras.panels.board_changes_waiting);
     let panels = &mut state.extras.panels;
-    waiting
+    let mut effects = Vec::new();
+    for (reply, params, went_as) in replies {
+        let request_id = next_request_id();
+        panels.inbox_catch_up.follow(went_as, request_id);
+        panels.board_answer_calls.insert(request_id, params.clone());
+        panels.board_change_requests.insert(request_id, reply);
+        effects.push(crate::effect::Effect::SendRpc {
+            request_id,
+            method: crate::wire::ChatRpcMethod::CoordinatorBoard,
+            params: Box::new(params),
+        });
+    }
+    let answers = waiting
         .into_iter()
         .map(|(key, label, text, reply, message, params, went_as)| {
             let request_id = next_request_id();
@@ -407,8 +441,9 @@ pub fn resend_waiting_answers(
                 method,
                 params: Box::new(params),
             }
-        })
-        .collect()
+        });
+    effects.extend(answers);
+    effects
 }
 
 /// The message's send id: the card and its answer, so the send ledger drops a repeat of the same
@@ -449,7 +484,11 @@ fn holds_answer(refusal: &str, label: &str) -> bool {
 
 /// A Reply that did not go: the card unlocks, and the Reply box opens again with the words and
 /// why (desktop `workReplyFailed`), so nothing typed is lost.
-pub(in crate::extras) fn reply_failed(key: &str, label: &str, message: &str) -> crate::effect::Effect {
+pub(in crate::extras) fn reply_failed(
+    key: &str,
+    label: &str,
+    message: &str,
+) -> crate::effect::Effect {
     crate::effect::Effect::HostAction {
         action: "workReplyFailed".to_string(),
         params: Box::new(json!({ "key": key, "text": label, "message": message })),

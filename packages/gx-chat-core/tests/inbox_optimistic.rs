@@ -35,6 +35,8 @@ struct TestHost {
     toasts: Vec<(String, String)>,
     /// Host actions emitted by the core: (action, params).
     host_actions: Vec<(String, Value)>,
+    /// How long an answer waits behind its Undo; `None` for a client without one.
+    undo_ms: Option<u64>,
 }
 
 impl TestHost {
@@ -55,16 +57,44 @@ impl TestHost {
             all_rpcs: Vec::new(),
             toasts: Vec::new(),
             host_actions: Vec::new(),
+            undo_ms: None,
         }
     }
 
     fn context(&mut self) -> ChatContext {
         self.turn += 1;
-        ChatContext {
+        let context = ChatContext {
             now_ms: self.now_ms,
             ..Default::default()
         }
-        .with_random_ids([0x5000 + self.turn, 0x6000 + self.turn])
+        .with_random_ids([0x5000 + self.turn, 0x6000 + self.turn]);
+        match self.undo_ms {
+            Some(ms) => context.with_undo_ms(ms),
+            None => context,
+        }
+    }
+
+    /// Lets `ms` pass, a tick at a time.
+    fn wait(&mut self, ms: u64) {
+        for _ in 0..ms.div_ceil(250) {
+            self.now_ms += 250.0;
+            self.drive(Event::Tick);
+        }
+    }
+
+    /// The board's call that is out now, past the copy gxserver was asked to keep.
+    fn board_call(&self) -> (u64, Value) {
+        let mut calls = (self.pending_rpcs.iter())
+            .filter(|(_, method, _)| *method == ChatRpcMethod::CoordinatorBoard);
+        let (id, _, params) = calls.next().expect("a board call is out");
+        assert!(calls.next().is_none(), "one call at a time");
+        (*id, params.clone())
+    }
+
+    fn message_ids(&mut self) -> Vec<String> {
+        (self.core.state_mut().messages.composed.iter())
+            .map(|message| message.id.clone())
+            .collect()
     }
 
     fn drive(&mut self, event: Event) {
@@ -1987,5 +2017,335 @@ fn a_waiting_approval_says_when_autopilot_is_deciding() {
         host.send_state_frame(frame.clone());
         let line = host.relayed_approvals()[0]["autopilot"].clone();
         assert_eq!(line["deciding"], deciding, "{state}: {line}");
+    }
+}
+
+const RECENT_KEY: &str = "answered:work-ask:W1:Q1";
+
+/// A chat whose question Q1 was answered a moment ago, so it stands in the Inbox's Recent.
+fn chat_with_recent_answer(undo_ms: Option<u64>, asker: Value) -> TestHost {
+    let mut work = work_payload(vec![work_item_with_ask(
+        1,
+        "Task A",
+        "Q1",
+        "2026-12-20T10:00:00Z",
+        false,
+    )]);
+    let ask = &mut work["work"]["items"][0]["asks"][0];
+    ask["answered"] = json!("Yes");
+    ask["answers"] = json!([{ "label": "Yes" }, { "label": "No" }]);
+    let answered = chrono_like(T0 - 60_000);
+    ask["settledAt"] = json!(answered);
+    ask["fromThread"] = asker;
+    let mut host = TestHost::new("local");
+    host.undo_ms = undo_ms;
+    host.send_snapshot_frame(
+        1,
+        Some("agent-1"),
+        json!({
+            "inboxVersion": 1,
+            "sessionWork": work,
+            "needsYou": { "items": [], "repliesFromRecent": true },
+        }),
+    );
+    host.clear_rpcs();
+    host
+}
+
+/// `ms` as the wire writes a time.
+fn chrono_like(ms: i64) -> String {
+    let (days, rest) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    // Civil date from days since 1970 (Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (day, month) = (
+        doy - (153 * mp + 2) / 5 + 1,
+        if mp < 10 { mp + 3 } else { mp - 9 },
+    );
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let (hour, minute, second) = (rest / 3_600_000, rest / 60_000 % 60, rest / 1_000 % 60);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.000Z")
+}
+
+fn recent_reply(words: &str) -> Value {
+    json!({
+        "type": "recentReply", "op": "reply", "key": RECENT_KEY, "text": words,
+        "undoable": RECENT_KEY,
+    })
+}
+
+const REPLIED: &str =
+    "The user replied about \"Question Q1?\" (Q1, their answer was \"Yes\"): fix this";
+
+/// A Reply on a Recent item is one bubble from the press on: through its Undo, the server's queue
+/// (whichever of the queue's row and the receipt gets here first) and the recorded message.
+///
+/// CDXC:Inbox 2026-12-28: the user saw it five seconds after the press.
+#[test]
+fn a_reply_from_recent_is_one_bubble_from_the_press_on() {
+    for (undo_ms, queue_first) in [(Some(5_000), false), (Some(5_000), true), (None, true)] {
+        let mut host = chat_with_recent_answer(undo_ms, Value::Null);
+        host.action(recent_reply("fix this"));
+        assert_eq!(host.user_messages(), [REPLIED], "on the press");
+        let ids = host.message_ids();
+        if undo_ms.is_some() {
+            host.wait(4_000);
+            assert_eq!(host.message_ids(), ids, "while it can be undone");
+            assert!(host
+                .pending_rpcs
+                .iter()
+                .all(|(_, method, _)| *method == ChatRpcMethod::HoldSessionChatAnswer));
+            host.wait(1_000);
+        }
+        assert_eq!(host.message_ids(), ids, "when it goes");
+        let (call, params) = host.board_call();
+        assert_eq!(params["text"], "fix this");
+        let queue = json!({ "queue": [{
+            "id": "row-1", "text": REPLIED, "state": "queued",
+            "createdAt": "2026-12-20T10:00:00Z", "updatedAt": "2026-12-20T10:00:00Z",
+        }] });
+        let receipt = json!({
+            "toThread": false, "message": REPLIED, "queuedPromptId": "row-1", "sentTo": "Chat",
+        });
+        if queue_first {
+            host.send_state_frame(queue.clone());
+            assert_eq!(host.message_ids(), ids, "its row came first");
+            host.settle_rpc_ok(call, receipt);
+        } else {
+            host.settle_rpc_ok(call, receipt);
+            assert_eq!(host.message_ids(), ids, "its receipt came first");
+            host.send_state_frame(queue);
+        }
+        assert_eq!(host.message_ids(), ids, "queued");
+        assert!(
+            host.core.document().queue.prompts.is_empty(),
+            "no second copy in the queue"
+        );
+        host.send_state_frame(json!({ "queue": [] }));
+        assert_eq!(host.user_messages(), [REPLIED], "typed");
+        host.now_ms += 1_000.0;
+        let at = host.now_ms as i64;
+        host.send_snapshot_frame(
+            1,
+            Some("agent-1"),
+            json!({ "totalMessages": 1, "messages": [{
+                "id": "row-1", "role": "user", "source": "transcript", "timestamp": at,
+                "blocks": [{ "type": "text", "text": REPLIED }],
+            }] }),
+        );
+        assert_eq!(host.user_messages(), [REPLIED], "recorded");
+        assert!(host.toasts.is_empty());
+    }
+}
+
+/// Undone or refused it leaves the chat; not answered at all it stays and goes again as the same
+/// send, so gxserver takes it once.
+#[test]
+fn a_reply_from_recent_is_never_lost_or_sent_twice() {
+    // Undo.
+    let mut host = chat_with_recent_answer(Some(5_000), Value::Null);
+    host.action(recent_reply("fix this"));
+    let toast = host.work_dock()["undoToast"]["command"].clone();
+    assert_eq!(toast["typed"], "fix this");
+    host.action(toast);
+    assert!(host.user_messages().is_empty(), "undone");
+    host.wait(6_000);
+    assert!(!host
+        .all_rpcs
+        .iter()
+        .any(|(_, method, _)| *method == ChatRpcMethod::CoordinatorBoard));
+
+    // Refused: the words go back.
+    let mut host = chat_with_recent_answer(Some(5_000), Value::Null);
+    host.action(recent_reply("fix this"));
+    host.wait(5_000);
+    let (call, _) = host.board_call();
+    host.settle_rpc_err(call, Some("badRequest"), "The chat is gone.");
+    assert!(host.user_messages().is_empty(), "refused");
+    assert!(host
+        .host_actions
+        .iter()
+        .any(|(action, params)| action == "workReplyFailed" && params["text"] == "fix this"));
+
+    // The connection drops with two of them on their way.
+    let mut host = chat_with_recent_answer(Some(1_000), Value::Null);
+    host.action(recent_reply("fix this"));
+    host.wait(1_000);
+    let (lost, first) = host.board_call();
+    host.settle_rpc_err(lost, Some("unreachable"), "No answer");
+    assert_eq!(host.user_messages(), [REPLIED], "still there");
+    host.wait(3_000);
+    let (_, again) = host.board_call();
+    assert_eq!(again, first, "the same send");
+    assert!(host.toasts.is_empty());
+}
+
+/// Several in a row keep their order, and an answer to an open question waits as a bubble too.
+#[test]
+fn answers_behind_their_undo_show_in_the_chat_in_order() {
+    let mut host = TestHost::new("local");
+    host.undo_ms = Some(5_000);
+    host.send_snapshot_frame(
+        1,
+        Some("agent-1"),
+        json!({
+            "inboxVersion": 1,
+            "sessionWork": work_payload(vec![
+                work_item_with_ask(1, "Task A", "Q1", "2026-12-20T10:00:00Z", true),
+                work_item_with_ask(2, "Task B", "Q2", "2026-12-20T10:01:00Z", true),
+            ]),
+        }),
+    );
+    host.clear_rpcs();
+    let mut shown = Vec::new();
+    for (item, tag, words) in [("W1", "Q1", "First"), ("W2", "Q2", "Second")] {
+        host.action(json!({
+            "type": "coordinatorBoardAnswer", "op": "reply", "key": format!("work-ask:{item}:{tag}"),
+            "item": item, "ask": tag, "label": words, "text": format!("{item} {tag}: {words}"),
+        }));
+        shown.push(format!("{item} {tag}: {words}"));
+        assert_eq!(host.user_messages(), shown);
+    }
+    let ids = host.message_ids();
+    host.wait(6_000);
+    assert_eq!(host.message_ids(), ids, "both went out");
+}
+
+/// A thread's own item: its message stands in that thread's chat, not here, unless gxserver had to
+/// send it here after all.
+#[test]
+fn a_reply_to_a_thread_shows_here_only_when_it_came_here() {
+    let asker = json!({ "projectId": "proj-2", "sessionId": "thread-1", "title": "Clean up" });
+    for to_thread in [true, false] {
+        let mut host = chat_with_recent_answer(None, asker.clone());
+        host.action(recent_reply("fix this"));
+        assert!(host.user_messages().is_empty());
+        let (call, _) = host.board_call();
+        host.settle_rpc_ok(
+            call,
+            json!({ "toThread": to_thread, "message": REPLIED, "queuedPromptId": "row-1" }),
+        );
+        assert_eq!(host.user_messages().len(), usize::from(!to_thread));
+    }
+}
+
+/// A Reply on an open Ping or suggestion is a bubble from the press too, and takes on the words
+/// gxserver sent when it added who else found it.
+#[test]
+fn a_reply_to_a_ping_or_suggestion_is_one_bubble() {
+    let ping = json!({
+        "id": "S3", "title": "Finished: Clean up", "sentAt": "2026-12-20T09:50:00Z",
+        "kind": "done", "item": "W6", "thread": "Clean up", "replyable": true,
+    });
+    let found = json!({
+        "id": "S3", "title": "Bug: The list is cut off", "sentAt": "2026-12-20T09:50:00Z",
+        "kind": "suggestion", "suggestionType": "bug", "replyable": true, "answerable": true,
+    });
+    let worded = [
+        (
+            ping,
+            "The user replied to the status \"Finished: Clean up\" (S3, W6, from thread \"Clean up\"): fix this",
+            "",
+        ),
+        (
+            found,
+            "The user replied to your suggestion \"The list is cut off\" (Bug): fix this",
+            "\n\nFound by thread \"Lists\" (S1u:P1:G1).",
+        ),
+    ];
+    for (note, message, added) in worded {
+        for refused in [false, true] {
+            let mut host = TestHost::new("local");
+            host.undo_ms = Some(5_000);
+            host.send_snapshot_frame(
+                1,
+                Some("agent-1"),
+                json!({ "inboxVersion": 1, "needsYou": { "items": [], "statuses": [note] } }),
+            );
+            host.clear_rpcs();
+            host.action(json!({
+                "type": "inboxStatuses", "op": "answer", "id": "S3", "answer": "reply",
+                "text": "fix this", "undoable": "needs-you-status:s3",
+            }));
+            assert_eq!(host.user_messages(), [message]);
+            let ids = host.message_ids();
+            host.clear_rpcs();
+            host.wait(4_000);
+            assert!(host.pending_rpcs.is_empty(), "it can still be taken back");
+            host.wait(2_000);
+            assert_eq!(host.message_ids(), ids);
+            let (lost, sent) = host.board_call();
+            host.settle_rpc_err(lost, Some("unreachable"), "Couldn't reach Ghostex.");
+            assert_eq!(host.message_ids(), ids, "it waits for the connection");
+            host.clear_rpcs();
+            host.wait(3_000);
+            let (call, again) = host.board_call();
+            assert_eq!(again, sent, "the same call, with the same hold");
+            if refused {
+                host.settle_rpc_err(call, Some("badRequest"), "This suggestion is gone.");
+                assert!(host.user_messages().is_empty());
+                continue;
+            }
+            let sent = format!("{message}{added}");
+            host.settle_rpc_ok(call, json!({ "item": "S3", "seen": true, "message": sent }));
+            assert_eq!(host.user_messages(), [sent.as_str()]);
+            assert_eq!(host.message_ids(), ids);
+        }
+    }
+}
+
+/// Two windows reply to one card: the one that comes second finds it answered when its Undo is
+/// over. Its words come back with why, unless gxserver's copy of them went out.
+#[test]
+fn a_reply_to_a_card_answered_elsewhere_gives_its_words_back() {
+    let card = |seen: &str| {
+        let mut status = json!({
+            "id": "S3", "title": "Finished: Clean up", "sentAt": "2026-12-20T09:50:00Z",
+            "kind": "done", "replyable": seen.is_empty(),
+        });
+        if !seen.is_empty() {
+            status["seenAt"] = json!(seen);
+        }
+        json!({ "items": [], "statuses": [status] })
+    };
+    for copy_went in [false, true] {
+        let mut host = TestHost::new("local");
+        host.undo_ms = Some(5_000);
+        let fields = json!({ "inboxVersion": 1, "needsYou": card("") });
+        host.send_snapshot_frame(1, Some("agent-1"), fields);
+        host.action(json!({
+            "type": "inboxStatuses", "op": "answer", "id": "S3", "answer": "reply",
+            "text": "fix this", "undoable": "needs-you-status:s3",
+        }));
+        assert_eq!(host.user_messages().len(), 1);
+        let answered = card("2026-12-20T10:00:03Z");
+        host.send_state_frame(json!({ "inboxVersion": 2, "needsYou": answered }));
+        host.clear_rpcs();
+        host.wait(6_000);
+        assert!(host.user_messages().is_empty());
+        assert!(
+            host.host_actions.is_empty() && host.toasts.is_empty(),
+            "not known yet"
+        );
+        let (cancel, _, params) = host.pending_rpcs.last().cloned().expect("a cancel is out");
+        assert_eq!(params["op"], "cancel");
+        host.settle_rpc_ok(
+            cancel,
+            json!({ "cancelled": !copy_went, "sent": copy_went }),
+        );
+        let back: Vec<&Value> = (host.host_actions.iter())
+            .filter(|(action, _)| action == "workReplyFailed")
+            .map(|(_, params)| &params["text"])
+            .collect();
+        if copy_went {
+            assert!(back.is_empty() && host.toasts.is_empty());
+        } else {
+            assert_eq!(back, ["fix this"]);
+            assert_eq!(host.toasts[0].1, "Reply not sent. It is no longer open.");
+        }
     }
 }
