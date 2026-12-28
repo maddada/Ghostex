@@ -64,6 +64,7 @@ pub(crate) fn refresh_mutes(db: &Connection, paths: &GxserverPaths) -> Vec<Strin
     }
     // The worktrees there are now; one made later goes with its parent in `mute_of`.
     let repository = crate::domain::DomainRepository::new(db, "");
+    let mut worktrees: Vec<(String, String)> = Vec::new();
     let _ = repository.with_project_metadata(|projects| {
         for project in projects {
             let parent = project["worktree"]["parentProjectId"].as_str();
@@ -75,19 +76,24 @@ pub(crate) fn refresh_mutes(db: &Connection, paths: &GxserverPaths) -> Vec<Strin
                     set.insert(id.to_string());
                 }
             }
+            worktrees.push((parent.to_string(), id.to_string()));
         }
     });
     let Ok(mut now) = NOW.write() else {
         return Vec::new();
     };
     let before = now.replace(next.clone()).unwrap_or_default();
-    let changed = (before.own.symmetric_difference(&next.own))
-        .chain(before.by_space.symmetric_difference(&next.by_space));
-    changed
+    let mut changed: BTreeSet<String> = (before.own.symmetric_difference(&next.own))
+        .chain(before.by_space.symmetric_difference(&next.by_space))
         .cloned()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+        .collect();
+    // A worktree made while its project was muted is in neither set, and changes with it.
+    for (parent, worktree) in worktrees {
+        if changed.contains(&parent) {
+            changed.insert(worktree);
+        }
+    }
+    changed.into_iter().collect()
 }
 
 /// Whether this computer's `project` (its stored row) is muted, by itself or by its Space.
