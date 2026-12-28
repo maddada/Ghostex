@@ -76,12 +76,18 @@ impl GhostexGpuiApp {
                 .is_some_and(|loaded| loaded.from_read)
         {
             if !self.offer_link_access(machine, cx) {
-                self.dispatch_gpui_app_modal_toast(
-                    "info",
-                    "The note is still loading",
-                    "Ghostex just connected to that computer again. Open the note in a moment.",
-                    cx,
-                );
+                let (title, text) = if self.gpui_remote_gxserver_request_target(machine).is_some() {
+                    (
+                        "The note is still loading",
+                        "Ghostex just connected to that computer again. Open the note in a moment.",
+                    )
+                } else {
+                    (
+                        "Can't open the note",
+                        "Its computer isn't connected. Reconnect it, then try again.",
+                    )
+                };
+                self.dispatch_gpui_app_modal_toast("info", title, text, cx);
             }
             return true;
         }
