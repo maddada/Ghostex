@@ -151,7 +151,7 @@
 - **Changes: Escape closes its open menu first.**
 - **Gx Air opens the chat you were in.** Coming from Ghostex Flow, it opened the chat Classic had last.
 - **macOS Permissions in Settings is called Permissions.**
-- **Anonymous usage analytics also count Achievements and Getting started,** such as a badge you opened, never any text. Turn analytics off in Settings > About.
+- **Anonymous usage analytics count a little more about Achievements and Getting started:** opening Achievements, clicking a badge, sharing the full set, and finishing all the steps. Never any text. Turn analytics off in Settings > About.
 
 ## 14.3.0 - 2026-12-27
 
