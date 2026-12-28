@@ -26,55 +26,6 @@ pub enum TranscriptItem {
     /// A single message card.
     #[serde(rename = "message")]
     Message { message: ProjectedMessage },
-    /// One user turn in summary mode: the prompt, the reply, and the work between them.
-    #[serde(rename = "summary", rename_all = "camelCase")]
-    Summary {
-        id: String,
-        user: ProjectedMessage,
-        /// The turn's reply, or `null` while the turn is still running.
-        #[serde(rename = "final")]
-        final_message: Option<ProjectedMessage>,
-        /// The replies before `final` in the same turn, oldest first: one per stretch a harness
-        /// row (a background task finishing) broke the turn into. Drawn above `final`.
-        #[serde(default)]
-        earlier_replies: Vec<ProjectedMessage>,
-        active: bool,
-        /// The running turn's "Active work" fold starts open (`summary_mode_turns` in
-        /// `transcript/turns.rs`). Its key is the turn's own, so a reader who closes it keeps it
-        /// closed for the rest of that turn without touching the reply fold that follows.
-        #[serde(default)]
-        work_open: bool,
-        /// The running turn's rows behind its "Active work" fold. The agent's newest row carries
-        /// `toolsOpen: true`: its tool calls start open, so the running one shows. A call waiting
-        /// on an approval carries `awaitingApproval: true` and starts open itself
-        /// (`transcript/approval_wait.rs`), in every transcript mode.
-        work: Vec<ProjectedMessage>,
-        /// What ended a turn the agent wrote no reply to: a slash command's output ("Set effort
-        /// level to High") or the "Agent was interrupted" marker. Before them the "Worktree ready" line. Drawn under the prompt without a fold.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        outcome: Vec<ProjectedMessage>,
-        /// The newest turn that has a reply: its "Agent reply" fold starts open.
-        #[serde(default)]
-        latest_reply: bool,
-        /// The agent's messages in the turn that hold a page card, a question form or a chart,
-        /// drawn in full under the prompt; the folds leave them out (`content_rows` in
-        /// `transcript/turns.rs`).
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        cards: Vec<ProjectedMessage>,
-        /// The pictures the running turn's work opened from disk, drawn as a strip under its
-        /// "Active work" fold while the fold is closed (`transcript/read_images.rs`).
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        read_images: Vec<Value>,
-        /// The closed line above the newest reply, or above a running turn's "Active work", that
-        /// holds `earlierReplies`: "2 earlier replies · 1 report" (`turns::earlier_label`).
-        /// Empty when there is none.
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        earlier_label: String,
-        /// The quiet lines the open "Active work" draws over `work`, by row index
-        /// (`quiet_view::summary_work_lines`): a row inside a line shows only while it is open.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        work_lines: Vec<crate::transcript::quiet_view::QuietStretch>,
-    },
     /// A finished turn in verbose mode: its file changes collapse into one fold.
     #[serde(rename = "completed-work", rename_all = "camelCase")]
     CompletedWork {
