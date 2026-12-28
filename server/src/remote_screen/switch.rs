@@ -45,6 +45,10 @@ const REFUSAL: &str = "Only you can turn Remote screen on or off: in Settings > 
 /// first (`watch::note_settings_changed`).
 static BY_DEFAULT: AtomicBool = AtomicBool::new(false);
 
+/// One change of the switch at a time, so a `byDefault` one that waits for the app can't land on an
+/// "off" that came in meanwhile.
+static ONE_CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Whether the turn-on just seen was `byDefault`; answers it once.
 pub(super) fn take_by_default() -> bool {
     BY_DEFAULT.swap(false, Ordering::SeqCst)
@@ -352,6 +356,7 @@ async fn set(
             message: REFUSAL.to_string(),
         });
     }
+    let _one = ONE_CHANGE.lock().await;
     let by_default = params.get("byDefault").and_then(Value::as_bool) == Some(true);
     if by_default && !(on && gate::remote_screen_never_chosen(&state.paths)) {
         return Ok(status(state, caller, params));
