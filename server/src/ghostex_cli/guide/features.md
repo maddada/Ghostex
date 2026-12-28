@@ -486,7 +486,7 @@ Connects Linux cloud boxes on your own **Instabox**, **Boat**, or **Agent 37** a
 Shares a single live chat with a guest in their browser via an end-to-end encrypted link (`https://share.ghostex.dev/s/…/#…`) and 8-digit code—no app or account required.
 
 - **Open / enable**: Downloadable extension, **not installed by default**. Install in **Settings > Extensions > Built-in > Sharing > Collab** or from a chat header's `⋯ > Share`. Once installed, **Settings > Shared Chats** appears.
-- **Key capabilities**: Per-chat guest modes (**Ask me** default, **Send**, or **View only**); expiry (1h default, 4h, 24h, Until stopped); live watchers list with **Remove** / **Stop sharing** / **Stop all**; Guest messages log; end-to-end key in URL fragment with relay page-hash verification.
+- **Key capabilities**: Per-chat guest modes (**Ask me** default, **Send**, or **View only**); expiry (1h default, 4h, 24h, Until stopped); live watchers list with **Remove** / **Stop sharing** / **Stop all**; Guest messages log; **Create link** copies the new link by itself ("Link copied"); the code is copied only with its own Copy; end-to-end key in URL fragment with relay page-hash verification.
 - **CLI & settings**: Managed in **Settings > Shared Chats** (phone: **Settings > Computer > Shared Chats**).
 - **Gotchas**: Guests can never approve permissions, stop agents, switch models, or see any other chat/file/setting. Works only while your computer is awake and Ghostex is running.
 

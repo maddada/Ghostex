@@ -83,7 +83,7 @@ thread_local! {
 }
 
 /// How long the popover says "Link copied" after it copied a new link by itself.
-const NEW_LINK_COPIED_FOR: Duration = Duration::from_secs(4);
+pub(crate) const NEW_LINK_COPIED_FOR: Duration = Duration::from_secs(4);
 /// The same after a press on a Copy button.
 const COPIED_FOR: Duration = Duration::from_secs(2);
 
@@ -1104,7 +1104,7 @@ impl Render for ShareLinkPopoverWindow {
 /// Copies `text` and says whether it is in the clipboard now: Linux and Windows can refuse a copy,
 /// for one that comes while another app has the keyboard. A Mac takes every copy, and reading it
 /// back there could make macOS ask the user first.
-fn copy_and_check(text: String, cx: &mut App) -> Task<bool> {
+pub(crate) fn copy_and_check(text: String, cx: &mut App) -> Task<bool> {
     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
     if cfg!(target_os = "macos") {
         return Task::ready(true);
