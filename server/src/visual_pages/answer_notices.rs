@@ -176,17 +176,21 @@ pub(super) fn note_seen(root: &Path, id: &str, as_of_ms: i64) -> bool {
     true
 }
 
+/// The newest answer the notices of page `id` stand for.
+pub(super) fn newest_at(root: &Path, id: &str) -> Option<i64> {
+    let _held = seen();
+    let id = current(root, id);
+    (read(root).iter())
+        .filter(|(own, _)| current(root, own) == id)
+        .map(|(_, notice)| notice.at_ms)
+        .max()
+}
+
 /// Seen was pressed in the Inbox: what its line stood for, not an answer still on its way.
 pub(crate) fn note_answers_seen(state: &crate::server::AppState, id: &str) {
     let root = &state.paths.root_dir;
-    let id = current(root, id);
-    let held = seen();
-    let newest = (read(root).iter())
-        .filter(|(own, _)| current(root, own) == id)
-        .map(|(_, notice)| notice.at_ms)
-        .max();
-    drop(held);
-    if newest.is_some_and(|at_ms| note_seen(root, &id, at_ms)) {
+    let newest = newest_at(root, id);
+    if newest.is_some_and(|at_ms| note_seen(root, id, at_ms)) {
         tell(state);
     }
 }
@@ -354,6 +358,22 @@ mod tests {
         assert!(note_seen(root, &own, 4_000));
         assert!(standing(root).is_empty());
         assert!(!note(root, &own, "Ada", 4_000), "seen before it was told");
+    }
+
+    /// Someone answered an older version only what the newest no longer asks: nothing is carried
+    /// over, so no answer on the newest page is as late as its notice.
+    #[test]
+    fn looking_at_the_newest_version_takes_an_older_ones_notice_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, old, new) = (dir.path(), id(0xd1), id(0xd2));
+        page(root, &new, "Pick a logo");
+        let record = json!({ "title": "Pick a logo", "replacedBy": { "id": new } });
+        write_record(root, &old, &record).unwrap();
+        assert!(note(root, &old, "Sam", 5_000));
+        assert_eq!(standing(root)[0]["pageId"], new.as_str());
+        let as_of = newest_at(root, &new).unwrap();
+        assert!(note_seen(root, &new, as_of));
+        assert!(standing(root).is_empty());
     }
 
     /// A name is a stranger's text, and anyone with the link can send many.

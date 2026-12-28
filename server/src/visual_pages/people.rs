@@ -82,14 +82,17 @@ pub(crate) async fn read(
         .to_string();
     let body = tokio::task::spawn_blocking(move || {
         let root = &state.paths.root_dir;
+        // Before the record: a notice comes after its answer, so what it stands for is in there.
+        let told = answer_notices::newest_at(root, &id).unwrap_or_default();
         let Some(record) = read_record_shared(root, &id) else {
             return Err(page_exists(root, &id));
         };
         let entries = record["outsideAnswers"].as_array();
         let entries = entries.map(Vec::as_slice).unwrap_or_default();
         // The newest answer in it, not the clock: an answer gets its time a moment before it can be
-        // read here, and would count as seen without ever being shown.
-        let as_of = newest(entries);
+        // read here, and would count as seen without ever being shown. Or the notice's, when an
+        // older version was asked what this one no longer asks.
+        let as_of = told.max(newest(entries));
         let broadcast = crate::session_chat_notice::screenshot_mode_on_at(&state.paths);
         let rev = revision(entries, broadcast);
         let mut body = json!({
