@@ -231,8 +231,14 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
         if state.lock().unwrap_or_else(|p| p.into_inner()).child_exited {
             println!("\r\n[Native] Agent process exited.");
+            super::out_of_memory::ending(&mut proc.child).report(
+                endpoint.as_ref(),
+                spec.family,
+                super::out_of_memory::Next::WaitsForMessage,
+            );
             break;
         }
+        super::out_of_memory::look();
         let Some(ep) = endpoint.as_ref() else {
             thread::sleep(Duration::from_millis(500));
             continue;

@@ -279,6 +279,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             println!("\r\n[Claude Native] Agent process exited unexpectedly; restarting...");
             let _ = std::io::stdout().flush();
             thread::sleep(Duration::from_millis(500));
+            let ending = super::out_of_memory::ending(&mut proc.child);
             let new_gen = process_gen.fetch_add(1, Ordering::AcqRel) + 1;
             *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
             stop_claude_gracefully(
@@ -334,14 +335,25 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     let _ = std::io::stdout().flush();
                     unrecorded::resend(&proc.transport, &state, true);
                     activity.sync();
+                    ending.report(
+                        endpoint.as_ref(),
+                        "claude",
+                        super::out_of_memory::Next::StartedAgain,
+                    );
                     continue;
                 }
                 Err(err) => {
                     eprintln!("[Claude Native] Failed to restart crashed agent process: {err}");
+                    ending.report(
+                        endpoint.as_ref(),
+                        "claude",
+                        super::out_of_memory::Next::WaitsForMessage,
+                    );
                     break;
                 }
             }
         }
+        super::out_of_memory::look();
         let Some(ep) = endpoint.as_ref() else {
             thread::sleep(Duration::from_millis(500));
             continue;

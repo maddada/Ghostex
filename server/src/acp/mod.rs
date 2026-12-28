@@ -66,6 +66,7 @@ pub mod local_command;
 pub mod local_command_api;
 mod omp_elicitation;
 mod options_changed;
+mod out_of_memory;
 pub(crate) mod pending_switch;
 mod screen_input;
 pub(crate) mod spec;

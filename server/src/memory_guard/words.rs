@@ -108,6 +108,31 @@ pub(crate) fn restarted_agent_message(usage: &SessionUsage) -> String {
     )
 }
 
+/// The card of an agent Linux ended itself (acp/out_of_memory.rs).
+pub(crate) fn ended_by_kernel_card(
+    agent: &str,
+    was_working: bool,
+    started_again: bool,
+) -> CardWords {
+    let next = match (started_again, was_working) {
+        (true, true) => "It was started again where it left off and asked to carry on.",
+        (true, false) => "It was started again where it left off.",
+        (false, _) => "Your next message starts it again where it left off.",
+    };
+    CardWords {
+        title: format!("{agent} ran out of memory"),
+        detail: format!(
+            "{} had no memory left, so Linux ended {agent}. {next}",
+            crate::connected_computers::this_computer_name()
+        ),
+        details: String::new(),
+    }
+}
+
+pub(crate) fn ended_by_kernel_message() -> &'static str {
+    "Ghostex: this computer had no memory left, so Linux ended your process and you were started again. Check where you were and carry on, without starting anything big again unless you need it."
+}
+
 pub(crate) fn stopped_session_card(usage: &SessionUsage) -> CardWords {
     let parts = biggest_parts(usage);
     let used = if parts.is_empty() {
