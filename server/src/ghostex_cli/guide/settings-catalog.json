@@ -16805,7 +16805,7 @@
     {
       "key": "remoteScreenEnabled",
       "title": "Allow remote screen",
-      "subtitle": "Let your other computers and phone view and control this screen. Off by default; each new device asks first.",
+      "subtitle": "Let your other computers and phone view and control this screen. Turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
