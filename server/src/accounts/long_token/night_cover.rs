@@ -1,5 +1,13 @@
-//! Night cover: when a Claude account's sign-in ends on this computer and no other account can
-//! take its chats, the account's own long-lasting token takes over until the user signs in again.
+//! When a Claude account's sign-in ends on this computer, the account's own one-year token takes
+//! over until the user signs in again.
+//!
+//! CDXC:AgentProviders 2026-12-28 DECISION:
+//! User: "ok let's do 1 year sign in, implement the wizard … I'll keep logins on macbook 16". An
+//! account the wizard set up (`TokenUse`) takes its one-year sign-in as soon as the normal one is
+//! over, before its chats move to another account and without a chat having to fail first. Nothing
+//! is said, except on a computer where the user goes on signing in. A normal sign-in that still
+//! works is never replaced. An account whose token was only allowed as night cover (below) keeps
+//! that rule.
 //!
 //! CDXC:AgentProviders 2026-12-27 DECISION:
 //! User picked this on the page "Claude setup token: what it can do for your accounts" (Q2916
@@ -27,6 +35,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
+use ghostex_gx_protocol::year_sign_in::TokenUse;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -270,6 +279,18 @@ pub(crate) fn checks_chat(project_id: &str, session_id: &str) -> bool {
     })
 }
 
+/// The account's one-year sign-in is simply how it is signed in here: nothing is said about it.
+fn silent(id: &str) -> bool {
+    tokens::here(id).is_some_and(|here| here.uses == Some(TokenUse::AtTheEnd))
+}
+
+/// Claude no longer takes the account's saved token on this computer.
+pub(super) fn refused(id: &str, made_at: &str) -> bool {
+    saved()
+        .as_ref()
+        .is_some_and(|saved| saved.refused.get(id).is_some_and(|at| at == made_at))
+}
+
 /// Looks at once: a token was made or a sign-in finished.
 pub(crate) fn wake() {
     WAKE.notify_one();
@@ -365,7 +386,7 @@ pub(crate) fn begin(
 pub(crate) fn waiting() -> Value {
     json!({
         "status": "retrying", "trigger": TRIGGER, "attempt": 0,
-        "reason": "The sign-in ended. If it can't renew, this chat carries on with the long-lasting token.",
+        "reason": "The sign-in ended. If it can't renew, this chat carries on with the one-year sign-in.",
         "updatedAt": Utc::now().to_rfc3339()
     })
 }
@@ -469,8 +490,10 @@ pub(super) fn lift_pause(state: &AppState, id: &str) {
     }
 }
 
-/// The account signed in through Ghostex: its slot holds the new sign-in now.
-pub(crate) fn signed_in(db: &Connection, id: &str) {
+/// The account signed in through Ghostex: its slot holds the new sign-in now. Saving a token that
+/// another computer sent ends here too (receive.rs), and then the slot holds that.
+pub(crate) fn signed_in(state: &AppState, db: &Connection, id: &str) {
+    forget_replaced(state, db, id);
     let _ = change(db, |saved| {
         saved.refused.remove(id);
         saved.not_before.remove(id);
@@ -481,6 +504,20 @@ pub(crate) fn signed_in(db: &Connection, id: &str) {
         }
     });
     wake();
+}
+
+/// A sent token that the account's slot no longer holds isn't this computer's login any more. Its
+/// sealed copy stays and takes over when the new sign-in ends.
+fn forget_replaced(state: &AppState, db: &Connection, id: &str) {
+    let Some(sent) = held::find(id) else {
+        return;
+    };
+    let home = &state.paths.home_dir;
+    let holds = receive::swap_row(home, &sent.identity).map(|row| receive::login(home, &row));
+    if matches!(holds, Some(Ok(Login::SignIn))) {
+        left_token(id);
+        let _ = held::keep(db, id, None);
+    }
 }
 
 /// A sign-in is there again. A check that still runs ends by itself, on that sign-in.
@@ -499,10 +536,6 @@ fn pass(state: &AppState) {
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
     };
-    let covers = saved()
-        .as_ref()
-        .map(|saved| saved.covers.clone())
-        .unwrap_or_default();
     let read_slots = {
         let mut read = SLOT_READ.lock().unwrap_or_else(|e| e.into_inner());
         let due = read.is_none_or(|at| at.elapsed() >= SLOT_EVERY);
@@ -511,6 +544,16 @@ fn pass(state: &AppState) {
         }
         due
     };
+    begin_due(state, &db);
+    let covers = saved()
+        .as_ref()
+        .map(|saved| saved.covers.clone())
+        .unwrap_or_default();
+    if read_slots {
+        for sent in held::all() {
+            forget_replaced(state, &db, &sent.account_id);
+        }
+    }
     for (id, cover) in covers {
         let looked = match cover.phase {
             Phase::Checking => check(state, &db, &id, &cover),
@@ -523,6 +566,66 @@ fn pass(state: &AppState) {
         }
     }
     ring_held_bells(state, &db);
+}
+
+/// Begins the check for every account the wizard set up whose sign-in is over here, or that never
+/// had one, without waiting for a chat to fail on it.
+fn begin_due(state: &AppState, db: &Connection) {
+    let set_up = tokens::uses_here();
+    if set_up.is_empty()
+        || !crate::agent_data_access::sign_ins_allowed()
+        || helpers::executable(&state.paths.home_dir, Provider::Claude.helper()).is_none()
+    {
+        return;
+    }
+    let Ok(registry) = store::read(db) else {
+        return;
+    };
+    let snapshot = state.accounts.snapshot();
+    // Nothing was read since gxserver started: a missing account says nothing yet.
+    if snapshot.fetched_at.is_none() {
+        return;
+    }
+    let now = Utc::now();
+    let parse = |at: &str| {
+        DateTime::parse_from_rfc3339(at)
+            .ok()
+            .map(|at| at.with_timezone(&Utc))
+    };
+    for id in set_up {
+        let Some(account) = registry
+            .accounts
+            .iter()
+            .find(|account| account.id == id && !account.user_disabled)
+        else {
+            continue;
+        };
+        let found = snapshot
+            .accounts
+            .iter()
+            .find(|found| endpoint::account_id(found) == id);
+        let marked = account.login_expired_at.as_deref().and_then(parse);
+        let ended = found
+            .and_then(|found| found.login_ends_at.as_deref())
+            .and_then(parse)
+            .filter(|at| *at <= now);
+        let over = marked.is_some()
+            || ended.is_some()
+            || match found {
+                Some(found) => found.status == "loginRequired",
+                None => account.selector.is_empty(),
+            };
+        if !over || held::find(&id).is_some() || usable_token(state, &id).is_none() {
+            continue;
+        }
+        let _ = change(db, |saved| {
+            saved.covers.entry(id.clone()).or_insert_with(|| Cover {
+                since: now,
+                sign_in_ended_at: ended.or(marked).unwrap_or(now),
+                ..Cover::default()
+            });
+        });
+    }
 }
 
 fn account(db: &Connection, id: &str) -> Result<Option<SavedAccount>, DomainStateError> {
@@ -649,10 +752,17 @@ fn put_token(
         .map_err(|_| DomainStateError::bad_request("This computer can't open the saved token."))?;
     let fingerprint = held::fingerprint(&plain);
     let _changing = receive::changing();
-    let Some(row) = receive::swap_row(home, &account.identity) else {
-        return Ok(None);
+    let (row, holds) = match receive::swap_row(home, &account.identity) {
+        Some(row) => {
+            let holds = receive::login(home, &row)?;
+            (row, holds)
+        }
+        // Known from the user's other computers, never signed in here.
+        None => match SwapRow::new(&account.identity) {
+            Some(row) => (row, Login::Nothing),
+            None => return Ok(None),
+        },
     };
-    let holds = receive::login(home, &row)?;
     if holds == Login::Token(fingerprint.clone()) {
         return Ok(Some(fingerprint));
     }
@@ -671,6 +781,9 @@ fn put_token(
         json!({ "accessToken": plain, "scopes": ["user:inference"] }),
         force,
     )?;
+    let Some(row) = receive::swap_row(home, &account.identity) else {
+        return Ok(None);
+    };
     Ok((receive::login(home, &row)? == Login::Token(fingerprint.clone())).then_some(fingerprint))
 }
 
@@ -723,11 +836,18 @@ fn take_over(
         }
     })?;
     login_works(state, db, id)?;
-    announce(state, db, account, ended_at);
+    if account.selector.is_empty() {
+        if let Some(row) = receive::swap_row(&state.paths.home_dir, &account.identity) {
+            receive::add_account(state, db, id, &row.slot, &Map::new())?;
+        }
+    }
+    if !silent(id) {
+        announce(state, db, account, ended_at);
+    }
     crate::audit::record(
         crate::audit::Action::new(
             "accounts.nightCover",
-            "Started a Claude account's long-lasting token because its sign-in ended",
+            "Started a Claude account's one-year sign-in because its normal one ended",
         )
         .target(account.display_name()),
         crate::audit::Actor::Ghostex,
@@ -768,10 +888,10 @@ fn announce(state: &AppState, db: &Connection, account: &SavedAccount, ended_at:
             account.id
         )),
         kind: NOTIFICATION_FEED_KIND_CUSTOM,
-        title: "Running on the long-lasting token".to_string(),
+        title: "Running on the one-year sign-in".to_string(),
         subtitle: format!("Claude · {}", account.display_name()),
         body: format!(
-            "The sign-in ended {}, so this account's chats use its long-lasting token. Sign in again in Settings › Accounts to end that.",
+            "The normal sign-in ended {}, so this account's chats use its one-year one. Sign in again in Settings › Accounts to get claude.ai's connectors back.",
             at(ended_at)
         ),
         agent_name: Some(Provider::Claude.id().into()),
@@ -833,6 +953,7 @@ fn start_chats(
     why: Start,
 ) -> Result<(), DomainStateError> {
     let repo = DomainRepository::new(db, &state.metadata.server_id);
+    let shows = why == Start::OnToken && !silent(id);
     let name = if why == Start::OnToken {
         Some(carry_on::LONG_TOKEN.to_string())
     } else {
@@ -859,7 +980,7 @@ fn start_chats(
             }) {
                 other.stopped = false;
                 other.carries_on = false;
-                other.shows = why == Start::OnToken;
+                other.shows = shows;
             }
         })?;
         crate::server::republish_session_chat(state, &chat.project_id, &chat.session_id);
@@ -954,7 +1075,7 @@ fn start_chat(
             state,
             repo,
             &row,
-            attention("Claude is signed out, and its long-lasting token could not take over. Sign in again on the card or switch this chat to another account."),
+            attention("Claude is signed out, and its one-year sign-in could not take over. Sign in again on the card or switch this chat to another account."),
         );
     }
     endpoint::publish(state, repo, &row)
@@ -1207,7 +1328,7 @@ pub(crate) fn card(project_id: &str, session_id: &str) -> Option<SessionChatTerm
     let (title, detail, actions) = if cover.phase == Phase::Checking {
         (
             "Checking the sign-in",
-            format!("Your sign-in ended {ended}. If it can't renew, this chat carries on with the long-lasting token."),
+            format!("Your sign-in ended {ended}. If it can't renew, this chat carries on with the one-year sign-in."),
             Vec::new(),
         )
     } else {
@@ -1228,7 +1349,7 @@ pub(crate) fn card(project_id: &str, session_id: &str) -> Option<SessionChatTerm
             // The rest of the reason is advice for Settings, and the log has it.
             Some(Some(error)) => (
                 format!(
-                    "{}. The chat stays on the token until you sign in again.",
+                    "{}. The chat stays on the one-year sign-in until you sign in again.",
                     error
                         .split(". ")
                         .next()
@@ -1243,7 +1364,7 @@ pub(crate) fn card(project_id: &str, session_id: &str) -> Option<SessionChatTerm
                 vec![again("Sign in again"), dismiss],
             ),
         };
-        ("Running on the long-lasting token", detail, actions)
+        ("Running on the one-year sign-in", detail, actions)
     };
     let mut notice = SessionChatTerminalNotice::new(
         NOTICE_KIND,

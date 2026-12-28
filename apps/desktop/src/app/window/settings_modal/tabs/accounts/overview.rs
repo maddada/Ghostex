@@ -292,7 +292,22 @@ impl AccountsTab {
                 }
                 Some(account) => {
                     let accounts = data.registered(&account.provider());
-                    self.render_account_detail(p, &account, &accounts, window, cx)
+                    let year = self
+                        .connected
+                        .as_ref()
+                        .is_some_and(|(shown, _)| shown == id)
+                        .then(|| self.render_year_card_after_sign_in(p, &account, data, cx))
+                        .flatten();
+                    let detail = self.render_account_detail(p, &account, &accounts, window, cx);
+                    match year {
+                        Some(year) => v_flex()
+                            .w_full()
+                            .gap(px(14.0))
+                            .child(year)
+                            .child(detail)
+                            .into_any_element(),
+                        None => detail,
+                    }
                 }
                 None => div().into_any_element(),
             },
@@ -428,13 +443,13 @@ impl AccountsTab {
                 continue;
             }
             any_saved = true;
-            let mut rows: Vec<AnyElement> = accounts
+            let rows: Vec<AnyElement> = accounts
                 .iter()
                 .map(|account| self.render_overview_row(p, account, hide, cx))
                 .collect();
-            if provider == "claude" {
-                rows.extend(self.render_year_row(p, &accounts, cx));
-            }
+            let year = (provider == "claude")
+                .then(|| self.render_year_card(p, data, cx))
+                .flatten();
             let rules = settings_sized_button(
                 p,
                 SharedString::from(format!("accounts-{provider}-rules-open")),
@@ -481,6 +496,7 @@ impl AccountsTab {
                         .w_full()
                         .gap(px(10.))
                         .child(heading)
+                        .children(year)
                         .child(section)
                         .into_any_element(),
                 ));
@@ -777,7 +793,7 @@ impl AccountsTab {
         };
         let on_token = account.on_token_since();
         let sign_in_ends = match &on_token {
-            Some(since) => Some(format!("On its long-lasting token since {since}")),
+            Some(since) => Some(format!("On its one-year sign-in since {since}")),
             None => account.sign_in_ends(),
         };
         let ends_soon = account.sign_in_ends_soon();
@@ -1125,6 +1141,7 @@ impl AccountsTab {
             |page: &mut Self, _window, cx| page.leave_focused(cx),
             cx,
         ));
+        let year = self.render_year_card_after_sign_in(p, account, data, cx);
         focused_stage(
             p,
             "accounts-added",
@@ -1147,7 +1164,10 @@ impl AccountsTab {
                             .child(row)
                     }))
                     .into_any_element(),
-            ],
+            ]
+            .into_iter()
+            .chain(year)
+            .collect(),
             buttons,
         )
     }

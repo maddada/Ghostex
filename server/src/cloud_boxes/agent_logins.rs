@@ -115,7 +115,12 @@ pub(super) fn ends_after(made: DateTime<Utc>) -> DateTime<Utc> {
     made + chrono::Duration::days(CLAUDE_TOKEN_DAYS)
 }
 
-fn made(at: &str) -> Option<DateTime<Utc>> {
+/// The day a token was made that ends at `ends`.
+pub(super) fn began(ends: DateTime<Utc>) -> DateTime<Utc> {
+    ends - chrono::Duration::days(CLAUDE_TOKEN_DAYS)
+}
+
+pub(super) fn made(at: &str) -> Option<DateTime<Utc>> {
     Some(DateTime::parse_from_rfc3339(at).ok()?.with_timezone(&Utc))
 }
 
@@ -164,6 +169,10 @@ impl Store {
         }
         if uses.computers || self.long_tokens.contains_key(account_id) {
             let long = self.long_tokens.entry(account_id.to_string()).or_default();
+            // `keep_sent` names the sender again for one that another computer made.
+            if long.made_at != token.made_at {
+                long.from = None;
+            }
             long.made_at = token.made_at.clone();
             long.made_on = token.made_on.clone();
             long.sealed_token = Some(token.sealed.clone());
@@ -221,7 +230,79 @@ pub(super) enum Run {
         /// apart from a newer one for the same account.
         cancel: Arc<AtomicBool>,
     },
+    /// Approved: Claude is asked whether the token works and whose it is.
+    Checking {
+        uses: Uses,
+        cancel: Arc<AtomicBool>,
+    },
+    /// The token works but isn't known to be this account's. It is kept here, sealed, until the
+    /// user says whose it is, and is gone when they don't.
+    Asks {
+        uses: Uses,
+        asks: Asks,
+        token: Token,
+    },
     Failed(String, Uses),
+}
+
+impl Run {
+    fn uses(&self) -> Uses {
+        match self {
+            Run::Waiting { uses, .. }
+            | Run::Checking { uses, .. }
+            | Run::Asks { uses, .. }
+            | Run::Failed(_, uses) => *uses,
+        }
+    }
+
+    fn uses_mut(&mut self) -> &mut Uses {
+        match self {
+            Run::Waiting { uses, .. }
+            | Run::Checking { uses, .. }
+            | Run::Asks { uses, .. }
+            | Run::Failed(_, uses) => uses,
+        }
+    }
+
+    /// What stops it, while it works.
+    fn works(&self) -> Option<&Arc<AtomicBool>> {
+        match self {
+            Run::Waiting { cancel, .. } | Run::Checking { cancel, .. } => Some(cancel),
+            Run::Asks { .. } | Run::Failed(..) => None,
+        }
+    }
+}
+
+/// Why a token that works wasn't saved.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Asks {
+    /// The browser approved another account: its id, when it is one of the user's here.
+    Another(Option<String>),
+    /// Claude didn't say which account it was, or two accounts here share what it says.
+    Unsure,
+}
+
+impl Asks {
+    /// For the pages that only show a failure.
+    pub(crate) fn sentence(&self) -> String {
+        match self {
+            Asks::Another(_) => "Claude's page was signed in to another account, so nothing was saved. Switch accounts there, then try again.",
+            Asks::Unsure => "Ghostex couldn't tell which account you approved, so nothing was saved. Try again.",
+        }
+        .to_string()
+    }
+}
+
+/// How a run ended when it didn't save its token.
+enum Unsaved {
+    Asks(Asks, Token),
+    Failed(String),
+}
+
+impl From<String> for Unsaved {
+    fn from(message: String) -> Self {
+        Unsaved::Failed(message)
+    }
 }
 
 /// What [`run_setup_token`] answers when Cancel stopped it.
@@ -248,9 +329,7 @@ pub(super) fn run_for(account_id: &str, uses: Uses) -> Option<Run> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     map.get(account_id)
-        .filter(|run| match run {
-            Run::Waiting { uses: own, .. } | Run::Failed(_, own) => own.covers(uses),
-        })
+        .filter(|run| run.uses().covers(uses))
         .cloned()
 }
 
@@ -262,18 +341,18 @@ pub(super) fn cancel_run_for(account_id: &str, uses: Uses) -> bool {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         match map.get_mut(account_id) {
-            Some(Run::Waiting { uses: own, .. }) => {
-                if !own.covers(uses) {
+            Some(run) if run.works().is_some() => {
+                if !run.uses().covers(uses) {
                     return false;
                 }
-                let left = own.without(uses);
+                let left = run.uses().without(uses);
                 if left.any() {
-                    *own = left;
+                    *run.uses_mut() = left;
                     return true;
                 }
                 true
             }
-            Some(Run::Failed(..)) => false,
+            Some(_) => false,
             None => return false,
         }
     };
@@ -288,12 +367,12 @@ fn cancel_run(account_id: &str) -> bool {
     let mut map = runs()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let waiting = match map.get(account_id) {
-        Some(Run::Waiting { cancel, .. }) => {
+    let waiting = match map.get(account_id).and_then(Run::works) {
+        Some(cancel) => {
             cancel.store(true, Ordering::SeqCst);
             true
         }
-        _ => false,
+        None => false,
     };
     map.remove(account_id);
     waiting
@@ -301,34 +380,71 @@ fn cancel_run(account_id: &str) -> bool {
 
 /// Stops the account's run and answers who asked for it: a pasted token took its place.
 pub(super) fn drop_run(account_id: &str) -> Option<Uses> {
-    let asked = match run_for(account_id, Uses::default()) {
-        Some(Run::Waiting { uses, .. }) => Some(uses),
-        _ => None,
-    };
+    let asked = run_for(account_id, Uses::default())
+        .filter(|run| run.works().is_some())
+        .map(|run| run.uses());
     cancel_run(account_id);
     asked
 }
 
+/// The browser's part is over: what was approved is being checked now.
+fn note_checking(account_id: &str, own: &Arc<AtomicBool>) {
+    let mut map = runs()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(run) = map.get_mut(account_id) {
+        if run.works().is_some_and(|cancel| Arc::ptr_eq(cancel, own)) {
+            *run = Run::Checking {
+                uses: run.uses(),
+                cancel: own.clone(),
+            };
+        }
+    }
+}
+
+/// Saves the token that `asked_for`'s run could not place as `account_id`'s. An error is a
+/// sentence for the user.
+pub(super) fn accept(
+    paths: &GxserverPaths,
+    asked_for: &str,
+    account_id: &str,
+) -> Result<(), String> {
+    let Some(Run::Asks { uses, asks, token }) = run_for(asked_for, Uses::default()) else {
+        return Err("That approval is no longer open. Try again.".to_string());
+    };
+    let allowed = match asks {
+        Asks::Another(Some(whose)) => whose == account_id,
+        Asks::Another(None) => false,
+        Asks::Unsure => asked_for == account_id,
+    };
+    if !allowed {
+        return Err("That approval belongs to another account. Try again.".to_string());
+    }
+    update_store(paths, |store| store.put_token(account_id, &token, uses))?;
+    cancel_run(asked_for);
+    Ok(())
+}
+
 /// The end of the run that `cancel` belongs to: a failure is kept for the row, unless the run was
 /// cancelled or a newer run has taken its place.
-fn settle_run(account_id: &str, cancel: &Arc<AtomicBool>, outcome: Result<(), String>) {
+fn settle_run(account_id: &str, cancel: &Arc<AtomicBool>, outcome: Result<(), Unsaved>) {
     let mut map = runs()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let uses = match map.get(account_id) {
-        Some(Run::Waiting {
-            cancel: own, uses, ..
-        }) if Arc::ptr_eq(own, cancel) => *uses,
+        Some(run) if run.works().is_some_and(|own| Arc::ptr_eq(own, cancel)) => run.uses(),
         _ => return,
     };
-    match outcome {
-        Err(message) if !cancel.load(Ordering::SeqCst) => {
-            map.insert(account_id.to_string(), Run::Failed(message, uses));
-        }
-        _ => {
-            map.remove(account_id);
-        }
-    }
+    let left = match outcome {
+        Err(_) if cancel.load(Ordering::SeqCst) => None,
+        Err(Unsaved::Failed(message)) => Some(Run::Failed(message, uses)),
+        Err(Unsaved::Asks(asks, token)) => Some(Run::Asks { uses, asks, token }),
+        Ok(()) => None,
+    };
+    match left {
+        Some(run) => map.insert(account_id.to_string(), run),
+        None => map.remove(account_id),
+    };
 }
 
 fn store_path(paths: &GxserverPaths) -> PathBuf {
@@ -384,9 +500,10 @@ pub(super) fn update_store(
     change(&mut store);
     write_store(paths, &store).map_err(|error| {
         eprintln!("Could not save the box sign-ins: {error}");
-        "Couldn't save the sign-ins for your boxes. Check that your disk isn't full, then try again."
-            .to_string()
-    })
+        "Couldn't save the sign-in. Check that your disk isn't full, then try again.".to_string()
+    })?;
+    super::long_token::remember(&store);
+    Ok(())
 }
 
 /// The saved Claude and Codex accounts the user has not turned off: (id, agent, name).
@@ -425,6 +542,7 @@ pub(super) fn list(state: &AppState) -> Result<AgentLoginsResult, DomainStateErr
                     row.state = CloudAgentLoginState::Waiting;
                     row.auth_url = auth_url;
                 }
+                (Some(Run::Checking { .. }), _) => row.state = CloudAgentLoginState::Waiting,
                 (None, Some(saved)) if token_ended(saved) => {
                     row.state = CloudAgentLoginState::Error;
                     row.detail = Some(TOKEN_ENDED_DETAIL.to_string());
@@ -446,6 +564,10 @@ pub(super) fn list(state: &AppState) -> Result<AgentLoginsResult, DomainStateErr
                 (Some(Run::Failed(message, _)), _) => {
                     row.state = CloudAgentLoginState::Error;
                     row.detail = Some(message);
+                }
+                (Some(Run::Asks { asks, .. }), _) => {
+                    row.state = CloudAgentLoginState::Error;
+                    row.detail = Some(asks.sentence());
                 }
                 _ => {}
             }
@@ -529,32 +651,37 @@ pub(super) fn set(
 
 /// Starts `claude setup-token` for the account, or joins the run that already waits for it. The
 /// token goes wherever the account's token is used, and to `uses`.
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// It runs in an empty config folder of its own, not on the account: Claude writes the account the
+/// browser approved into the folder it runs in, so a wrong approval renamed the account's own
+/// profile (tried with Claude Code 2.1.358). It also works for an account that is signed out here.
 pub(super) fn make_token(
     state: &Arc<AppState>,
     account_id: &str,
     uses: Uses,
 ) -> Result<(), DomainStateError> {
-    if let Some(Run::Waiting { uses: own, .. }) = runs()
+    if let Some(run) = runs()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get_mut(account_id)
+        .filter(|run| run.works().is_some())
     {
-        *own = own.with(uses);
+        *run.uses_mut() = run.uses().with(uses);
         return Ok(());
     }
-    let argv = {
-        let db = open_gxserver_database(&state.paths)
-            .map_err(|error| internal(format!("SQLite gxserver state error: {error}")))?;
-        crate::accounts::launch::claude_account_argv(&db, account_id).map_err(|error| {
-            DomainStateError {
-                code: error.code,
-                message: format!(
-                    "Couldn't start Claude on this account to make its token: {}",
-                    error.message
-                ),
-            }
-        })?
-    };
+    let people = Person::all(state)?;
+    let person = people
+        .iter()
+        .find(|person| person.id == account_id)
+        .ok_or_else(|| DomainStateError::not_found("Claude account not found."))?
+        .clone();
+    let claude = crate::accounts::helpers::probe_executable(&state.paths.home_dir, "claude")
+        .ok_or_else(|| {
+            DomainStateError::bad_request(
+                "Claude Code isn't installed on this computer. Install it, then try again.",
+            )
+        })?;
     let cancel = Arc::new(AtomicBool::new(false));
     set_run(
         account_id,
@@ -567,31 +694,100 @@ pub(super) fn make_token(
     let account_id = account_id.to_string();
     let state = state.clone();
     std::thread::spawn(move || {
-        let outcome = run_setup_token(&argv, &account_id, &cancel).and_then(|token| {
-            // Cancel came as the token arrived: don't keep it.
-            if cancel.load(Ordering::SeqCst) {
-                return Err(CANCELLED.to_string());
-            }
-            let token = Token {
-                made_at: crate::domain::params::now_iso(),
-                made_on: None,
-                sealed: crate::vault::seal(&state.paths, &token)?,
-            };
-            // The other page may have joined, or left, while the approval waited.
-            let uses = match run_for(&account_id, Uses::default()) {
-                Some(Run::Waiting { uses, .. }) => uses,
-                _ => uses,
-            };
-            update_store(&state.paths, |store| {
-                store.put_token(&account_id, &token, uses);
-            })
-        });
+        let argv = [claude.to_string_lossy().into_owned()];
+        let outcome = run_setup_token(&argv, &account_id, &person.email, &cancel)
+            .map_err(Unsaved::from)
+            .and_then(|value| {
+                note_checking(&account_id, &cancel);
+                super::events::broadcast_scope(&state, &["agentLogins"]);
+                place(&state, &person, &people, &value, &cancel)
+            });
         settle_run(&account_id, &cancel, outcome);
-        // The computers that use this account's token need the new one.
-        crate::accounts::long_token::wake();
+        if !cancel.load(Ordering::SeqCst) {
+            crate::accounts::long_token::settled(&state, &account_id);
+        }
         super::events::broadcast_scope(&state, &["agentLogins"]);
     });
     Ok(())
+}
+
+/// A saved Claude account, as far as telling whose a token is needs it.
+#[derive(Clone, Debug)]
+struct Person {
+    id: String,
+    email: String,
+    organization: String,
+}
+
+impl Person {
+    fn all(state: &AppState) -> Result<Vec<Self>, DomainStateError> {
+        let db = open_gxserver_database(&state.paths)
+            .map_err(|error| internal(format!("SQLite gxserver state error: {error}")))?;
+        Ok(crate::accounts::store::read(&db)?
+            .accounts
+            .into_iter()
+            .filter(|account| account.provider == Provider::Claude)
+            .map(|account| {
+                let (email, organization) = account.identity.split_once(':').unwrap_or_default();
+                Self {
+                    email: email.to_string(),
+                    organization: organization.to_string(),
+                    id: account.id.clone(),
+                }
+            })
+            .collect())
+    }
+}
+
+/// Whose a token is, by the organization Claude `says` it answers for: `None` when it is `person`'s.
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// A one-year token names no account anywhere, but every answer to it carries the organization it
+/// belongs to, and a saved account is an email in an organization. Two people of one team share
+/// theirs, so there only the user knows which one the browser was signed in to.
+fn asks(person: &Person, people: &[Person], says: Option<&str>) -> Option<Asks> {
+    let Some(says) = says.filter(|_| !person.organization.is_empty()) else {
+        return Some(Asks::Unsure);
+    };
+    let mut there = people.iter().filter(|other| other.organization == says);
+    match (there.next(), there.next()) {
+        (Some(_), Some(_)) if person.organization == says => Some(Asks::Unsure),
+        _ if person.organization == says => None,
+        (Some(other), None) => Some(Asks::Another(Some(other.id.clone()))),
+        _ => Some(Asks::Another(None)),
+    }
+}
+
+/// Tries a new token and saves it when it is the account's.
+fn place(
+    state: &AppState,
+    person: &Person,
+    people: &[Person],
+    value: &str,
+    cancel: &AtomicBool,
+) -> Result<(), Unsaved> {
+    let checked = super::pasted_token::check_made(&state.paths.home_dir, value, cancel)?;
+    // Cancel came meanwhile: don't keep it.
+    if cancel.load(Ordering::SeqCst) {
+        return Err(CANCELLED.to_string().into());
+    }
+    let token = Token {
+        made_at: crate::domain::params::now_iso(),
+        made_on: None,
+        sealed: crate::vault::seal(&state.paths, value)?,
+    };
+    // The other page may have joined, or left, while the approval waited.
+    let uses = run_for(&person.id, Uses::default()).map_or(Uses::default(), |run| run.uses());
+    let asks = asks(person, people, checked.organization.as_deref())
+        // Cloud Boxes has no way to ask, and never knew.
+        .filter(|asks| uses.computers || *asks != Asks::Unsure);
+    if let Some(asks) = asks {
+        return Err(Unsaved::Asks(asks, token));
+    }
+    update_store(&state.paths, |store| {
+        store.put_token(&person.id, &token, uses);
+    })
+    .map_err(Unsaved::from)
 }
 
 /// Where `claude setup-token` hands its approval page: `$BROWSER` is a two-line script that writes
@@ -658,13 +854,25 @@ fn browser_script(url_file: &std::path::Path) -> String {
     format!("#!/bin/sh\nprintf '%s\\n' \"$1\" > '{quoted}'\n")
 }
 
-/// Runs `claude setup-token` on the account in a terminal Ghostex reads, until it prints the
+/// `page` with the account's email filled in, as `claude auth login --email` does it, so that a
+/// browser signed in to another account offers the right one.
+fn page_for(page: String, email: &str) -> String {
+    let fits = page.contains("/oauth/authorize?") && !page.contains("login_hint=");
+    if !fits || !email.contains('@') {
+        return page;
+    }
+    let email = percent_encoding::utf8_percent_encode(email, percent_encoding::NON_ALPHANUMERIC);
+    format!("{page}&login_hint={email}")
+}
+
+/// Runs `claude setup-token` in a terminal Ghostex reads, until it prints the
 /// token. The approval page Claude opens comes to Ghostex through `$BROWSER` ([`BrowserHandoff`])
 /// and Ghostex opens it in this computer's browser; its address is kept for Settings' Open the
 /// Page Again. Cancel (`cancel` set) stops it within a poll and answers [`CANCELLED`].
 fn run_setup_token(
     argv: &[String],
     account_id: &str,
+    email: &str,
     cancel: &AtomicBool,
 ) -> Result<String, String> {
     let (program, arguments) = argv
@@ -673,6 +881,16 @@ fn run_setup_token(
     let mut command = CommandBuilder::new(program);
     command.args(arguments);
     command.arg("setup-token");
+    let config = tempfile::Builder::new()
+        .prefix("ghostex-one-year-")
+        .tempdir()
+        .map_err(|error| format!("Couldn't prepare a folder for Claude: {error}"))?;
+    command.cwd(config.path());
+    for name in super::pasted_token::OTHER_LOGINS {
+        command.env_remove(name);
+    }
+    command.env("CLAUDE_CONFIG_DIR", config.path());
+    command.env("DISABLE_AUTOUPDATER", "1");
     let handoff = BrowserHandoff::new();
     if let Some(handoff) = &handoff {
         command.env("BROWSER", handoff.script());
@@ -727,7 +945,10 @@ fn run_setup_token(
         if let Some(token) = box_token(&screen) {
             break Ok(token);
         }
-        let handed = handoff.as_ref().and_then(BrowserHandoff::url);
+        let handed = handoff
+            .as_ref()
+            .and_then(BrowserHandoff::url)
+            .map(|page| page_for(page, email));
         if let Some(url) = handed.clone().or_else(|| approval_url(&raw)) {
             let mut map = runs()
                 .lock()
@@ -872,6 +1093,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_token_is_saved_only_for_the_account_it_belongs_to() {
+        let person = |id: &str, organization: &str| Person {
+            id: id.to_string(),
+            email: format!("{id}@harbour-shop.example"),
+            organization: organization.to_string(),
+        };
+        let people = [
+            person("mara", "org-1"),
+            person("jonas", "org-2"),
+            person("team-a", "org-3"),
+            person("team-b", "org-3"),
+        ];
+        let whose = |of: usize, says| asks(&people[of], &people, says);
+        assert_eq!(whose(0, Some("org-1")), None);
+        assert_eq!(
+            whose(0, Some("org-2")),
+            Some(Asks::Another(Some("jonas".to_string())))
+        );
+        // An account Ghostex doesn't know, and one of two that share an organization.
+        assert_eq!(whose(0, Some("org-9")), Some(Asks::Another(None)));
+        assert_eq!(whose(0, Some("org-3")), Some(Asks::Another(None)));
+        assert_eq!(whose(2, Some("org-3")), Some(Asks::Unsure));
+        assert_eq!(whose(0, None), Some(Asks::Unsure));
+        assert_eq!(
+            asks(&person("old", ""), &people, Some("org-1")),
+            Some(Asks::Unsure)
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_browser_script_saves_the_page_claude_hands_it() {
@@ -916,7 +1167,7 @@ mod tests {
         );
         let run = {
             let cancel = cancel.clone();
-            std::thread::spawn(move || run_setup_token(&argv, account_id, &cancel))
+            std::thread::spawn(move || run_setup_token(&argv, account_id, "", &cancel))
         };
         let started = Instant::now();
         let pid = loop {
@@ -947,7 +1198,11 @@ mod tests {
         assert!(!alive(pid), "setup-token was left running");
 
         // The row goes back to how it was: no waiting run, and no error.
-        settle_run(account_id, &cancel, outcome.map(|_| ()));
+        settle_run(
+            account_id,
+            &cancel,
+            outcome.map(|_| ()).map_err(Unsaved::from),
+        );
         assert!(runs().lock().unwrap().get(account_id).is_none());
     }
 
@@ -963,12 +1218,13 @@ mod tests {
             None => "none".to_string(),
             Some(Run::Waiting { .. }) => "waiting".to_string(),
             Some(Run::Failed(message, _)) => format!("failed: {message}"),
+            Some(_) => "other".to_string(),
         };
 
         // A failure is kept for the row.
         let first = Arc::new(AtomicBool::new(false));
         set_run(account_id, Some(waiting(&first)));
-        settle_run(account_id, &first, Err("timed out".to_string()));
+        settle_run(account_id, &first, Err("timed out".to_string().into()));
         assert_eq!(state(), "failed: timed out");
         // Cancel with nothing waiting does nothing to the saved login.
         assert!(!cancel_run(account_id));
@@ -981,7 +1237,7 @@ mod tests {
         assert!(old.load(Ordering::SeqCst));
         let new = Arc::new(AtomicBool::new(false));
         set_run(account_id, Some(waiting(&new)));
-        settle_run(account_id, &old, Err(CANCELLED.to_string()));
+        settle_run(account_id, &old, Err(CANCELLED.to_string().into()));
         assert_eq!(state(), "waiting");
         settle_run(account_id, &new, Ok(()));
         assert_eq!(state(), "none");

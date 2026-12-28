@@ -61,7 +61,7 @@ fn extensions() -> Value {
     serde_json::from_str(EXTENSIONS).unwrap_or(Value::Null)
 }
 
-fn accounts() -> Value {
+pub(super) fn fixture_accounts() -> Value {
     ACCOUNT_STATE.with(|state| {
         state
             .borrow_mut()
@@ -297,7 +297,7 @@ pub(super) fn computers_remote_accounts(params: &Value) -> Value {
     if params["operation"] == "setSignInIgnored" {
         NOT_USED.store(params["ignored"] == true, Ordering::SeqCst);
     }
-    let mut data = accounts();
+    let mut data = fixture_accounts();
     if let Some(accounts) = data["accounts"].as_array_mut() {
         for account in accounts.iter_mut().filter(|a| a["id"] == "claude-1") {
             account["status"] = json!("loginRequired");
@@ -368,7 +368,14 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
     {
         return Answer::Reply(Ok(long_tokens(state)));
     }
-    let mut data = accounts();
+    if state.starts_with("accounts-year")
+        && params["operation"]
+            .as_str()
+            .is_some_and(|operation| operation.starts_with("longToken"))
+    {
+        return Answer::Reply(Ok(super::settings_year::answer(state)));
+    }
+    let mut data = fixture_accounts();
     if state == "accounts-token-held"
         && let Some(accounts) = data["accounts"].as_array_mut()
     {
@@ -388,61 +395,8 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
             });
         }
     }
-    // Sign in once a year: normal sign-ins with their days, or a year's.
-    if state.starts_with("accounts-year")
-        && let Some(accounts) = data["accounts"].as_array_mut()
-    {
-        // Eight accounts, to see that the screen after the wizard stays calm.
-        if matches!(state, "accounts-year-done-8" | "accounts-year-done-mixed")
-            && let Some(first) = accounts.iter().find(|a| a["provider"] == "claude").cloned()
-        {
-            for (at, name) in ["Agency", "Open source", "Research", "Spare"]
-                .iter()
-                .enumerate()
-            {
-                let mut more = first.clone();
-                more["id"] = json!(format!("claude-more-{at}"));
-                more["name"] = json!(name);
-                more["selector"] = json!((at + 6).to_string());
-                more["email"] = json!(format!("more{}@example.com", at + 1));
-                // One was approved earlier, and one was skipped.
-                if state == "accounts-year-done-mixed" {
-                    more["yearUntil"] = if at == 1 {
-                        json!("14 Nov 2027")
-                    } else {
-                        Value::Null
-                    };
-                    more["yearWaits"] = json!(at == 2);
-                }
-                accounts.push(more);
-            }
-        }
-        let year = matches!(state, "accounts-year-on" | "accounts-year-ends");
-        let days = match state {
-            "accounts-year-on" => [365, 365, 365, 365],
-            "accounts-year-ends" => [29, 29, 29, 29],
-            _ => [17, 9, 24, 0],
-        };
-        let claude = accounts
-            .iter_mut()
-            .filter(|a| a["provider"] == "claude" && a["status"] != "disabled");
-        for (account, days) in claude.zip(days) {
-            if days == 0 && !year {
-                continue;
-            }
-            if year && account["status"] != "ready" {
-                let at = chrono::Utc::now() + chrono::Duration::minutes(95);
-                account["status"] = json!("ready");
-                account["usageError"] = Value::Null;
-                account["usage"] = json!([
-                    { "id": "fiveHour", "label": "5h", "usedPercent": 23.0, "limitWindowSeconds": 18_000, "resetsAt": at.to_rfc3339() },
-                    { "id": "sevenDay", "label": "7d", "usedPercent": 31.0, "limitWindowSeconds": 604_800, "resetsAt": (at + chrono::Duration::days(3)).to_rfc3339() },
-                ]);
-            }
-            let at = chrono::Utc::now() + chrono::Duration::hours(days * 24 + 2);
-            account["signInEndsAt"] = json!(at.to_rfc3339());
-            account["signInEndsSoon"] = json!(false);
-        }
+    if state.starts_with("accounts-year") {
+        super::settings_year::add_to_accounts(state, &mut data);
     }
     if state == "accounts-empty" || state == "theme-no-codex" {
         data["accounts"] = json!([]);

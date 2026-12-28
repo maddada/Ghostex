@@ -15,19 +15,23 @@
 //! (connected_computers/relay.rs), it reaches Claude Swap on stdin, and no error, log line or
 //! answer carries it.
 //!
+//! - `wizard.rs`: Settings' steps that do all accounts and computers at once.
 //! - `send.rs`: the computer that made it. Tells the ticked and unticked computers, again until
 //!   each has answered, and hands them the account's usage readings.
 //! - `receive.rs`: `/api/accountTokenRemote`, the computer that uses it.
-//! - `held.rs`: what that computer remembers of the tokens it got.
-//! - `night_cover.rs`: the token stands in on the computer that made it when the sign-in ends.
+//! - `about.rs`: what that computer says about them later.
+//! - `held.rs`: the tokens it uses as an account's only login.
+//! - `night_cover.rs`: the token takes over when a normal sign-in ends, on every computer.
 //!
 //! SEE-ALSO: cloud_boxes/agent_logins.rs (makes and seals the token, shared with cloud boxes),
 //! cloud_boxes/long_token.rs (who may use it), packages/gx-protocol/src/long_token.rs.
 
+mod about;
 pub(crate) mod held;
 pub(crate) mod night_cover;
 mod receive;
 mod send;
+mod wizard;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -36,6 +40,7 @@ use ghostex_gx_protocol::long_token::{
     LongToken, LongTokenComputer, LongTokenComputerState, LongTokenCover, LongTokenState,
     LongTokensResult,
 };
+use ghostex_gx_protocol::year_sign_in::TokenUse;
 use serde_json::{json, Map, Value};
 
 use super::endpoint::required;
@@ -56,6 +61,40 @@ pub(crate) fn wake() {
     night_cover::wake();
 }
 
+/// The account's `claude setup-token` run ended, whichever way.
+pub(crate) fn settled(state: &AppState, account_id: &str) {
+    wake();
+    wizard::settled(state, account_id);
+}
+
+/// The one-year sign-in takes over for this account on this computer before anything else does
+/// when its normal one ends.
+pub(crate) fn steps_in(account_id: &str) -> bool {
+    tokens::here(account_id).is_some_and(|here| here.uses.is_some())
+}
+
+/// Whether the account's sign-in ending here is nothing the user has to do anything about.
+pub(crate) fn needs_no_sign_in(account_id: &str) -> bool {
+    tokens::here(account_id).is_some_and(|here| here.uses == Some(TokenUse::AtTheEnd))
+}
+
+/// How the account is signed in on this computer now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KindHere {
+    /// Normally, or signed out.
+    SignIn,
+    /// With a one-year token, which reads no usage by itself.
+    OneYear,
+}
+
+pub(crate) fn kind_here(account_id: &str) -> KindHere {
+    if night_cover::on(account_id).is_some() || held::find(account_id).is_some() {
+        KindHere::OneYear
+    } else {
+        KindHere::SignIn
+    }
+}
+
 /// Loads what this computer holds, starts telling the other computers and looks after the accounts
 /// whose sign-in ended.
 pub(crate) fn start(state: Arc<AppState>) {
@@ -63,17 +102,27 @@ pub(crate) fn start(state: Arc<AppState>) {
     if let Some(db) = &db {
         held::load(db);
     }
+    tokens::load(&state.paths);
     night_cover::start(state.clone(), db.as_deref());
     send::start(state);
 }
 
 /// `longTokens`, `longTokenMake`, `longTokenPaste`, `longTokenCancel`, `longTokenComputer`,
-/// `longTokenNightCover` and `longTokenEnd`: each answers every account's token. Blocking.
+/// `longTokenNightCover` and `longTokenEnd`: each answers every account's token. The wizard's
+/// (wizard.rs) answer how all of it stands. Blocking.
 pub(super) fn dispatch(
     state: &AppState,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
     let operation = required(params, "operation")?;
+    if operation.starts_with("longTokenWizard")
+        || matches!(
+            operation,
+            "longTokenBack" | "longTokenLost" | "longTokenCheck"
+        )
+    {
+        return wizard::dispatch(state, operation, params);
+    }
     let accounts = claude_accounts(state)?;
     let account = || -> Result<&SavedAccount, DomainStateError> {
         let id = required(params, "id")?;
@@ -85,13 +134,10 @@ pub(super) fn dispatch(
     match operation {
         "longTokens" => {}
         "longTokenMake" => {
-            let account = account()?;
-            refuse_held(account)?;
-            tokens::make(&Arc::new(state.clone()), &account.id)?;
+            tokens::make(&Arc::new(state.clone()), &account()?.id)?;
         }
         "longTokenPaste" => {
             let account = account()?;
-            refuse_held(account)?;
             let made_on = params
                 .get("madeOn")
                 .and_then(Value::as_str)
@@ -99,7 +145,7 @@ pub(super) fn dispatch(
             crate::cloud_boxes::pasted_token::save(
                 &Arc::new(state.clone()),
                 &account.id,
-                account.identity.split(':').next().unwrap_or_default(),
+                account.identity.split_once(':').unwrap_or_default(),
                 params
                     .get("token")
                     .and_then(Value::as_str)
@@ -138,8 +184,14 @@ pub(super) fn dispatch(
                     "This computer isn't connected. Open Ghostex on it, then try again.",
                 ));
             };
-            tokens::allow(&state.paths, &id, server_id, &name, allowed)
-                .map_err(DomainStateError::bad_request)?;
+            tokens::allow(
+                &state.paths,
+                &id,
+                server_id,
+                &name,
+                allowed.then_some(TokenUse::AtTheEnd),
+            )
+            .map_err(DomainStateError::bad_request)?;
             send::tell_now(state, &id, &[server_id.to_string()]);
         }
         "longTokenNightCover" => {
@@ -161,15 +213,7 @@ pub(super) fn dispatch(
             night_cover::wake();
         }
         "longTokenEnd" => {
-            let id = required(params, "id")?;
-            night_cover::end(state, id);
-            tokens::end(&state.paths, id).map_err(DomainStateError::bad_request)?;
-            let left: Vec<String> = tokens::views(&state.paths)
-                .remove(id)
-                .map(|view| view.computers.into_keys().collect())
-                .unwrap_or_default();
-            send::tell_now(state, id, &left);
-            crate::cloud_boxes::logins_changed(state);
+            end(state, required(params, "id")?)?;
         }
         _ => {
             return Err(DomainStateError::bad_request("Unknown token operation."));
@@ -179,14 +223,17 @@ pub(super) fn dispatch(
     serde_json::to_value(view(state, &accounts)).map_err(store::error)
 }
 
-/// The account's login here is itself a token another computer sent.
-fn refuse_held(account: &SavedAccount) -> Result<(), DomainStateError> {
-    if held::find(&account.id).is_none() {
-        return Ok(());
-    }
-    Err(DomainStateError::bad_request(
-        "This account already runs on a token from another computer. Change the token on the computer where you signed in.",
-    ))
+/// Takes the account's token back from this computer, its boxes and every computer it was sent to.
+fn end(state: &AppState, id: &str) -> Result<(), DomainStateError> {
+    night_cover::end(state, id);
+    tokens::end(&state.paths, id).map_err(DomainStateError::bad_request)?;
+    let left: Vec<String> = tokens::views(&state.paths)
+        .remove(id)
+        .map(|view| view.computers.into_keys().collect())
+        .unwrap_or_default();
+    send::tell_now(state, id, &left);
+    crate::cloud_boxes::logins_changed(state);
+    Ok(())
 }
 
 fn claude_accounts(state: &AppState) -> Result<Vec<SavedAccount>, DomainStateError> {
@@ -275,8 +322,9 @@ fn row(
         detail,
         made_at: view.made_at,
         added_at: view.added_at,
-        ends_soon: super::sign_in_ends::soon(ends_at.as_deref(), now),
+        ends_soon: super::sign_in_ends::token_soon(view.ends_at),
         ends_at,
+        from: view.from.map(|from| from.name),
         boxes: view.boxes,
         night_cover: view.night_cover,
         cover: night_cover::on(account_id).map(|on| LongTokenCover {
@@ -310,16 +358,21 @@ fn computer_row(
                 LongTokenComputerState::Ready,
                 Some("Chats there run on this account without a sign-in.".to_string()),
             ),
-            ComputerState::SignedInThere => (
+            ComputerState::StandsBy => (
                 LongTokenComputerState::SignedInThere,
-                Some("Signed in there, no token needed.".to_string()),
+                Some("Signed in there. This one takes over when that sign-in ends.".to_string()),
+            ),
+            ComputerState::SignedInThere => (LongTokenComputerState::Older, own),
+            ComputerState::Refused => (
+                LongTokenComputerState::Error,
+                Some("Claude no longer accepts it there. Make a new one.".to_string()),
             ),
             ComputerState::Older => (LongTokenComputerState::Older, own),
             ComputerState::Error => (LongTokenComputerState::Error, own),
             ComputerState::Gone => (
                 LongTokenComputerState::Error,
                 Some(format!(
-                    "{name} no longer has this token. Untick and tick it to send it again."
+                    "{name} no longer has it. Untick and tick it to send it again."
                 )),
             ),
             ComputerState::Waiting => (
@@ -344,6 +397,20 @@ fn computer_row(
     }
 }
 
+/// An account row's `oneYear`: the wizard's sign-in this computer has for the account, whether it is
+/// in use yet or waits for the normal one to end.
+pub(super) fn one_year_value(account_id: &str) -> Value {
+    match tokens::here(account_id) {
+        Some(here) if here.uses.is_some() => json!({
+            "endsAt": here.ends_at.map(|at| at.to_rfc3339()),
+            "endsSoon": super::sign_in_ends::token_soon(here.ends_at),
+            "use": here.uses,
+            "inUse": kind_here(account_id) == KindHere::OneYear,
+        }),
+        _ => Value::Null,
+    }
+}
+
 /// An account row's `longToken`: that its login is a long-lasting token, the day it ends and the
 /// computer it came from, when Ghostex put it here. `nightCover` while it stands in for a sign-in
 /// that ended.
@@ -351,15 +418,15 @@ pub(super) fn row_value(account_id: &str, on_token: bool) -> Value {
     if let Some(on) = night_cover::on(account_id) {
         return json!({
             "endsAt": on.token_ends_at,
-            "endsSoon": super::sign_in_ends::soon(on.token_ends_at.as_deref(), chrono::Utc::now()),
-            "from": null,
+            "endsSoon": super::sign_in_ends::token_soon_text(on.token_ends_at.as_deref()),
+            "from": tokens::here(account_id).and_then(|here| here.from).map(|from| from.name),
             "nightCover": { "since": on.since, "signInEndedAt": on.sign_in_ended_at },
         });
     }
     match held::find(account_id) {
         Some(held) => json!({
             "endsAt": held.ends_at,
-            "endsSoon": super::sign_in_ends::soon(held.ends_at.as_deref(), chrono::Utc::now()),
+            "endsSoon": super::sign_in_ends::token_soon_text(held.ends_at.as_deref()),
             "from": held.from_name,
         }),
         None if on_token => json!({ "endsAt": null, "endsSoon": false, "from": null }),

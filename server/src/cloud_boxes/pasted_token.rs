@@ -1,6 +1,6 @@
-//! A Claude account's one-year token that the user already has and pastes, instead of making a new
-//! one with `claude setup-token` (agent_logins.rs): cleaned, tried once, then saved where a made one
-//! goes.
+//! Trying a one-year token with one short message ([`check`]), and a Claude account's token that the
+//! user already has and pastes instead of making a new one with `claude setup-token`
+//! (agent_logins.rs): cleaned, tried, then saved where a made one goes.
 //!
 //! CDXC:AgentProviders 2026-12-27 DECISION:
 //! User, about a page that only offered the sign-in: "i can't add token i already have … let me just
@@ -13,6 +13,7 @@
 //! line carries it or the token.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,8 +25,12 @@ use crate::platform::process::{background_command, run_bounded, Keep, RunLimits}
 use crate::server::AppState;
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(45);
+/// How often a token that was just made is tried while Claude can't be reached, and how long after
+/// each other.
+const MADE_TRIES: u32 = 4;
+const MADE_TRY_AGAIN_AFTER: Duration = Duration::from_secs(5);
 const NOT_A_TOKEN: &str =
-    "That isn't a long-lasting Claude token. Copy the whole token, it starts with sk-ant-oat.";
+    "That isn't a one-year Claude token. Copy the whole token, it starts with sk-ant-oat.";
 const REFUSED: &str =
     "Claude didn't accept this token. Check that you copied all of it, or make a new one.";
 const TOKEN_OVER: &str = "This token has ended. Make a new one.";
@@ -35,7 +40,8 @@ const NO_CLAUDE: &str =
     "Claude Code isn't installed on this computer, so Ghostex can't check the token. Install it, then try again.";
 
 /// Everything Claude reads a login or another server from, so only the pasted token is tried.
-const OTHER_LOGINS: &[&str] = &[
+pub(super) const OTHER_LOGINS: &[&str] = &[
+    "CLAUDE_CODE_OAUTH_TOKEN",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_BASE_URL",
@@ -51,14 +57,28 @@ const OTHER_LOGINS: &[&str] = &[
 pub(crate) fn save(
     state: &Arc<AppState>,
     account_id: &str,
-    email: &str,
+    (email, organization): (&str, &str),
     pasted: &str,
     made_on: Option<&str>,
     boxes: bool,
 ) -> Result<(), String> {
     let value = clean(pasted).ok_or(NOT_A_TOKEN)?;
     let made_on = made_on.map(|day| made_day(day, Utc::now())).transpose()?;
-    check(&state.paths.home_dir, &value, email)?;
+    let checked = check(&state.paths.home_dir, &value)?;
+    let another = checked
+        .email
+        .as_deref()
+        .is_some_and(|told| !email.is_empty() && !told.eq_ignore_ascii_case(email))
+        || checked
+            .organization
+            .as_deref()
+            .is_some_and(|told| !organization.is_empty() && told != organization);
+    if another {
+        return Err(
+            "This token belongs to another Claude account. Add it on that account's page."
+                .to_string(),
+        );
+    }
     let token = Token {
         made_at: crate::domain::params::now_iso(),
         made_on: Some(made_on.map(|at| at.to_rfc3339()).unwrap_or_default()),
@@ -110,8 +130,60 @@ fn made_day(day: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>, String> {
     Ok(made)
 }
 
-/// Sends one short message with the token, the way a chat on it would.
-fn check(home: &Path, token: &str, email: &str) -> Result<(), String> {
+/// What Claude said about a token that works.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Checked {
+    /// The account's email, which Claude Code 2.1.358 doesn't tell for a token.
+    email: Option<String>,
+    /// The organization it answers for.
+    pub(crate) organization: Option<String>,
+    /// The limits it named, by its own names ("5h", "7d", "7d_oi").
+    pub(crate) limits: Vec<CheckedLimit>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CheckedLimit {
+    pub(crate) window: String,
+    /// 0 to 1, and more once the limit is passed.
+    pub(crate) used: f64,
+    pub(crate) resets_at: Option<DateTime<Utc>>,
+}
+
+/// Tries a token that was just made, again for a few seconds while Claude can't be reached: the
+/// user approved it, and it is gone when it can't be kept.
+pub(super) fn check_made(home: &Path, token: &str, cancel: &AtomicBool) -> Result<Checked, String> {
+    let mut tries = 1;
+    loop {
+        match check(home, token) {
+            Err(why)
+                if why == NOT_CHECKED && tries < MADE_TRIES && !cancel.load(Ordering::SeqCst) =>
+            {
+                tries += 1;
+                std::thread::sleep(MADE_TRY_AGAIN_AFTER);
+            }
+            Err(why) if why == REFUSED => {
+                return Err("Claude didn't accept it. Nothing has changed, try again.".to_string());
+            }
+            checked => return checked,
+        }
+    }
+}
+
+/// Whether Claude still takes the account's saved token. `None` when that can't be told now.
+/// BLOCKING.
+pub(crate) fn still_works(state: &AppState, account_id: &str) -> Option<bool> {
+    let sealed = super::long_token::sealed_token(&state.paths, account_id)?;
+    let token = crate::vault::unseal(&state.paths, &sealed).ok()?;
+    match check(&state.paths.home_dir, &token) {
+        Ok(_) => Some(true),
+        Err(why) if why == REFUSED || why == TOKEN_OVER => Some(false),
+        Err(_) => None,
+    }
+}
+
+/// Sends one short message with the token, the way a chat on it would. An error is a sentence for
+/// the user. BLOCKING.
+pub(crate) fn check(home: &Path, token: &str) -> Result<Checked, String> {
     let claude = crate::accounts::helpers::probe_executable(home, "claude").ok_or(NO_CLAUDE)?;
     let folder = tempfile::Builder::new()
         .prefix("ghostex-token-check-")
@@ -129,21 +201,65 @@ fn check(home: &Path, token: &str, email: &str) -> Result<(), String> {
         .env("CLAUDE_CODE_OAUTH_TOKEN", token)
         // Without this, Claude tries again for minutes while the servers can't be reached.
         .env("CLAUDE_CODE_MAX_RETRIES", "0")
+        // Prints the answer's headers, which name the organization and the limits.
+        .env("ANTHROPIC_LOG", "debug")
         .env("DISABLE_AUTOUPDATER", "1");
     let limits = RunLimits {
         timeout: CHECK_TIMEOUT,
         stdin: None,
-        stdout: Keep::Head(256 * 1024),
-        stderr: Keep::Head(16 * 1024),
+        stdout: Keep::Head(1024 * 1024),
+        stderr: Keep::Head(1024 * 1024),
     };
     let output = run_bounded(command, limits).map_err(|_| NOT_CHECKED)?;
-    verdict(&String::from_utf8_lossy(&output.stdout))?;
-    match told_email(folder.path()) {
-        Some(told) if !email.is_empty() && !told.eq_ignore_ascii_case(email) => Err(
-            "This token belongs to another Claude account. Add it on that account's page."
-                .to_string(),
-        ),
-        _ => Ok(()),
+    let said = String::from_utf8_lossy(&output.stdout);
+    verdict(&said)?;
+    let mut checked = headers(&said);
+    if checked.organization.is_none() {
+        checked = headers(&String::from_utf8_lossy(&output.stderr));
+    }
+    checked.email = told_email(folder.path());
+    Ok(checked)
+}
+
+/// Reads the organization and the limits out of the headers in Claude's debug output, which prints
+/// them as `"anthropic-organization-id": "…"`.
+fn headers(said: &str) -> Checked {
+    let value = |name: &str| {
+        let after = &said[said.rfind(&format!("\"{name}\""))? + name.len() + 2..];
+        let value = after.trim_start().strip_prefix(':')?.trim_start();
+        let value = value.strip_prefix('"')?.split('"').next()?;
+        (!value.is_empty() && value.len() <= 128).then(|| value.to_string())
+    };
+    const LIMIT: &str = "anthropic-ratelimit-unified-";
+    let mut limits: Vec<CheckedLimit> = Vec::new();
+    for part in said.split(&format!("\"{LIMIT}")).skip(1) {
+        let Some(window) = part
+            .split('"')
+            .next()
+            .and_then(|name| name.strip_suffix("-utilization"))
+        else {
+            continue;
+        };
+        if limits.iter().any(|limit| limit.window == window) {
+            continue;
+        }
+        let Some(used) = value(&format!("{LIMIT}{window}-utilization"))
+            .and_then(|used| used.parse::<f64>().ok())
+            .filter(|used| used.is_finite() && *used >= 0.)
+        else {
+            continue;
+        };
+        limits.push(CheckedLimit {
+            window: window.to_string(),
+            used,
+            resets_at: value(&format!("{LIMIT}{window}-reset"))
+                .and_then(|at| DateTime::from_timestamp(at.parse().ok()?, 0)),
+        });
+    }
+    Checked {
+        email: None,
+        organization: value("anthropic-organization-id"),
+        limits,
     }
 }
 

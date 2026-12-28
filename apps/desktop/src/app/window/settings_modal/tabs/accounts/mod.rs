@@ -43,6 +43,7 @@ mod usage_flow;
 mod views;
 pub(crate) mod widgets;
 mod year_sign_in;
+mod year_state;
 
 use super::super::fields::{FieldStates, SettingsPage, SizedButtonSize, SizedButtonVariant};
 use super::super::fields::{settings_list_item, settings_section, settings_sized_button};
@@ -168,10 +169,10 @@ pub(crate) struct AccountsTab {
     /// Every other computer's accounts as an account's Computers list last read them, by
     /// computer (`local` for this one), with when the read started (`computers.rs`).
     pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
-    /// The Claude accounts' long-lasting tokens (`long_token.rs`).
+    /// The Claude accounts' one-year tokens, one account at a time (`long_token.rs`).
     long_tokens: long_token::LongTokens,
-    /// Sign in once a year (`year_sign_in.rs`).
-    pub(crate) year: year_sign_in::YearSignIn,
+    /// Sign in to Claude once a year, all accounts and computers at once (`year_sign_in.rs`).
+    pub(crate) year: year_state::YearSignIn,
 }
 
 /// Where the page's machine pick stands.

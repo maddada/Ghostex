@@ -1,16 +1,20 @@
-//! The part of `auth/cloud-box-logins.json` that belongs to the user's other computers: which of
-//! them may use a Claude account's one-year token, and what each was last told. agent_logins.rs
-//! owns the file and the token itself, which boxes and computers share; what is sent, and when, is
+//! The part of `auth/cloud-box-logins.json` that belongs to the user's computers: what this one
+//! does with a Claude account's one-year token, which others may use it, and what each was last
+//! told. A token another computer sent is kept here too (`from`). agent_logins.rs owns the file and
+//! the token itself, which boxes and computers share; what is sent, and when, is
 //! accounts/long_token/.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use chrono::{DateTime, Utc};
+use ghostex_gx_protocol::year_sign_in::TokenUse;
 use serde::{Deserialize, Serialize};
 
+pub(crate) use super::agent_logins::Asks;
 use super::agent_logins::{
-    cancel_run_for, make_token, read_store, run_for, update_store, Run, Store, Token, Uses,
+    accept, began, cancel_run_for, made, make_token, read_store, run_for, update_store, Run, Store,
+    Token, Uses,
 };
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
@@ -30,9 +34,23 @@ pub(super) struct LongToken {
     /// It may take over on this computer when the sign-in ends (accounts/long_token/night_cover.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     night_cover: bool,
+    /// How this computer uses it when the wizard set it up. Without it the token only covers for
+    /// chats that no other account can take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    here: Option<TokenUse>,
+    /// The computer that made it and tells the others; none for one made or pasted here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) from: Option<TokenFrom>,
     /// By server id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     computers: BTreeMap<String, TokenComputer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TokenFrom {
+    pub(crate) server_id: String,
+    pub(crate) name: String,
 }
 
 /// One computer the user ticked, or unticked and that still has to drop the token.
@@ -50,6 +68,9 @@ pub(crate) struct TokenComputer {
     pub(crate) state: ComputerState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) detail: Option<String>,
+    /// What it does with the token; see [`TokenUse`].
+    #[serde(rename = "use")]
+    pub(crate) uses: TokenUse,
 }
 
 impl TokenComputer {
@@ -63,9 +84,13 @@ impl TokenComputer {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ComputerState {
-    /// Its chats can run on the token.
+    /// Its chats run on the token.
     Ready,
-    /// It has a normal sign-in for this account.
+    /// It has the token and a normal sign-in, which runs until it ends.
+    StandsBy,
+    /// Claude no longer takes the token there.
+    Refused,
+    /// What Ghostex 14.3.0 answers when it has a normal sign-in: it then keeps no token.
     SignedInThere,
     /// Its Ghostex is too old.
     Older,
@@ -86,38 +111,44 @@ pub(crate) enum Errand {
         made_at: String,
         sealed: String,
         ends_at: Option<DateTime<Utc>>,
+        uses: TokenUse,
     },
     Drop,
 }
 
 impl Errand {
-    fn about(&self) -> Option<&str> {
+    fn about(&self) -> Option<(&str, &TokenUse)> {
         match self {
-            Errand::Send { made_at, .. } => Some(made_at),
+            Errand::Send { made_at, uses, .. } => Some((made_at, uses)),
             Errand::Drop => None,
         }
     }
 }
 
 fn errand(store: &Store, account_id: &str, server_id: &str) -> Option<Errand> {
-    let computer = store
-        .long_tokens
-        .get(account_id)?
-        .computers
-        .get(server_id)?;
+    let long = store.long_tokens.get(account_id)?;
+    let computer = long.computers.get(server_id)?;
     if !computer.allowed {
         return Some(Errand::Drop);
+    }
+    // The computer that made the newest one tells the others.
+    if long.from.is_some() {
+        return None;
     }
     let token = store.token(account_id).filter(|token| !token.ended())?;
     let settled = computer.answered_for.as_deref() == Some(token.made_at.as_str())
         && matches!(
             computer.state,
-            ComputerState::Ready | ComputerState::SignedInThere | ComputerState::Gone
+            ComputerState::Ready
+                | ComputerState::StandsBy
+                | ComputerState::Refused
+                | ComputerState::Gone
         );
     (!settled).then(|| Errand::Send {
         ends_at: token.ends_at(),
         made_at: token.made_at,
         sealed: token.sealed,
+        uses: computer.uses.clone(),
     })
 }
 
@@ -202,11 +233,54 @@ pub(crate) fn note_answer(
 ) -> Result<(), String> {
     update_store(paths, |store| {
         if let Some(computer) = computer_mut(store, account_id, server_id) {
-            computer.answered_for = errand.about().map(str::to_string);
+            // The user chose something else while it was told: that is still to be told.
+            if errand
+                .about()
+                .is_none_or(|(_, uses)| *uses == computer.uses)
+            {
+                computer.answered_for = errand.about().map(|(made_at, _)| made_at.to_string());
+            }
             computer.state = state;
             computer.detail = detail;
         }
     })
+}
+
+/// What the computer said about the tokens it got (accounts/long_token/about.rs). True when that is
+/// new.
+pub(crate) fn note_about(
+    paths: &GxserverPaths,
+    server_id: &str,
+    accounts: &BTreeMap<String, ComputerState>,
+) -> bool {
+    let store = read_store(paths);
+    let news: Vec<(String, ComputerState)> = store
+        .long_tokens
+        .iter()
+        .filter_map(|(id, long)| {
+            let computer = long.computers.get(server_id)?;
+            // One that is still to be told something says nothing about it yet.
+            if errand(&store, id, server_id).is_some() || long.from.is_some() {
+                return None;
+            }
+            let says = accounts.get(id).copied().unwrap_or(ComputerState::Gone);
+            (computer.state != says).then(|| (id.clone(), says))
+        })
+        .collect();
+    if news.is_empty() {
+        return false;
+    }
+    update_store(paths, |store| {
+        for (id, says) in news {
+            if let Some(computer) =
+                computer_mut(store, &id, server_id).filter(|computer| computer.allowed)
+            {
+                computer.state = says;
+                computer.detail = None;
+            }
+        }
+    })
+    .is_ok()
 }
 
 /// A usage reading was refused: the computer no longer holds the token it got.
@@ -273,17 +347,18 @@ fn forget_if_over(store: &mut Store, account_id: &str) {
     }
 }
 
-/// Ticks or unticks a computer. An error is a sentence for the user.
+/// Ticks a computer, which then does `uses` with the token, or unticks it with `None`. An error is
+/// a sentence for the user.
 pub(crate) fn allow(
     paths: &GxserverPaths,
     account_id: &str,
     server_id: &str,
     name: &str,
-    allowed: bool,
+    uses: Option<TokenUse>,
 ) -> Result<(), String> {
     let mut missing = false;
     update_store(paths, |store| {
-        if !allowed {
+        let Some(uses) = uses else {
             let Some(long) = store.long_tokens.get_mut(account_id) else {
                 return;
             };
@@ -295,7 +370,7 @@ pub(crate) fn allow(
             }
             forget_if_over(store, account_id);
             return;
-        }
+        };
         let Some(token) = store.token(account_id).filter(|token| !token.ended()) else {
             missing = true;
             return;
@@ -310,6 +385,7 @@ pub(crate) fn allow(
             computer.name = name.to_string();
         }
         computer.allowed = true;
+        computer.uses = uses;
         // Ticking is also how the user asks for another try.
         computer.answered_for = None;
         computer.state = ComputerState::Waiting;
@@ -340,12 +416,145 @@ pub(crate) fn allow_night_cover(
         }
         if let Some(long) = store.long_tokens.get_mut(account_id) {
             long.night_cover = allowed;
+            if !allowed {
+                long.here = None;
+            }
         }
     })?;
     if missing {
         return Err("Make a token for this account first.".to_string());
     }
     Ok(())
+}
+
+/// What this computer does with the account's token from now on. An error is a sentence for the
+/// user.
+pub(crate) fn use_here(
+    paths: &GxserverPaths,
+    account_id: &str,
+    uses: TokenUse,
+) -> Result<(), String> {
+    allow_night_cover(paths, account_id, true)?;
+    update_store(paths, |store| {
+        if let Some(long) = store.long_tokens.get_mut(account_id) {
+            long.here = Some(uses);
+        }
+    })
+}
+
+/// A token another computer made: kept like one made here, but that computer tells the others.
+/// True when it is a new one.
+pub(crate) fn keep_sent(
+    paths: &GxserverPaths,
+    account_id: &str,
+    from: TokenFrom,
+    token: SentToken,
+    uses: TokenUse,
+) -> Result<bool, String> {
+    let sealed = crate::vault::seal(paths, token.value)?;
+    // Its year began a year before it ends; "" says that nobody knows the day.
+    let made_on = token
+        .ends_at
+        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| began(at.with_timezone(&Utc)).to_rfc3339())
+        .unwrap_or_default();
+    let mut new = false;
+    update_store(paths, |store| {
+        // One approved here since is newer, and this computer tells the others about it.
+        if store.long_tokens.get(account_id).is_some_and(|long| {
+            long.from.is_none()
+                && long.sealed_token.is_some()
+                && made(&long.made_at) > made(token.made_at)
+        }) {
+            return;
+        }
+        new = store.long_tokens.get(account_id).is_none_or(|long| {
+            long.from.as_ref().map(|from| &from.server_id) != Some(&from.server_id)
+                || long.made_at != token.made_at
+                || long.sealed_token.is_none()
+        });
+        if new {
+            store.put_token(
+                account_id,
+                &Token {
+                    made_at: token.made_at.to_string(),
+                    made_on: Some(made_on),
+                    sealed,
+                },
+                Uses::COMPUTERS,
+            );
+        }
+        if let Some(long) = store.long_tokens.get_mut(account_id) {
+            long.from = Some(from);
+            long.night_cover = true;
+            long.here = Some(uses);
+        }
+    })?;
+    Ok(new)
+}
+
+pub(crate) struct SentToken<'a> {
+    pub(crate) value: &'a str,
+    /// Tells it apart from the account's token before it.
+    pub(crate) made_at: &'a str,
+    /// RFC3339, when anybody knows it.
+    pub(crate) ends_at: Option<&'a str>,
+}
+
+/// What this computer knows of an account's token, for the readers that run for every row.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Here {
+    pub(crate) uses: Option<TokenUse>,
+    pub(crate) from: Option<TokenFrom>,
+    pub(crate) ends_at: Option<DateTime<Utc>>,
+    has_token: bool,
+}
+
+/// As of the last read or write of the file.
+static HERE: RwLock<BTreeMap<String, Here>> = RwLock::new(BTreeMap::new());
+
+pub(super) fn remember(store: &Store) {
+    let here = store
+        .long_tokens
+        .iter()
+        .map(|(id, long)| {
+            let token = store.token(id);
+            (
+                id.clone(),
+                Here {
+                    uses: long.here.clone().filter(|_| long.night_cover),
+                    from: long.from.clone(),
+                    ends_at: token.as_ref().and_then(Token::ends_at),
+                    has_token: token.is_some_and(|token| !token.ended()),
+                },
+            )
+        })
+        .collect();
+    *HERE.write().unwrap_or_else(|e| e.into_inner()) = here;
+}
+
+/// Reads the file once, before anything asks [`here`].
+pub(crate) fn load(paths: &GxserverPaths) {
+    remember(&read_store(paths));
+}
+
+/// The account's token that this computer uses or may use, while it hasn't ended.
+pub(crate) fn here(account_id: &str) -> Option<Here> {
+    HERE.read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(account_id)
+        .filter(|here| here.has_token)
+        .cloned()
+}
+
+/// Every account the wizard set up on this computer.
+pub(crate) fn uses_here() -> Vec<String> {
+    HERE.read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(_, here)| here.has_token && here.uses.is_some())
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 /// A token that may take over on this computer.
@@ -382,6 +591,8 @@ pub(crate) fn end(paths: &GxserverPaths, account_id: &str) -> Result<(), String>
         if let Some(long) = store.long_tokens.get_mut(account_id) {
             long.sealed_token = None;
             long.night_cover = false;
+            long.here = None;
+            long.from = None;
             long.computers.retain(|_, computer| computer.tried);
             long.computers.values_mut().for_each(TokenComputer::untick);
         }
@@ -399,6 +610,33 @@ pub(crate) fn cancel(account_id: &str) {
     cancel_run_for(account_id, Uses::COMPUTERS);
 }
 
+/// The user says which account the token belongs to that `asked_for`'s run made and could not
+/// place ([`Asks`]). An error is a sentence for the user.
+pub(crate) fn use_for(
+    paths: &GxserverPaths,
+    asked_for: &str,
+    account_id: &str,
+) -> Result<(), String> {
+    accept(paths, asked_for, account_id)
+}
+
+/// Where the account's [`make`] stands.
+pub(crate) enum Making {
+    Approving { auth_url: Option<String> },
+    Checking,
+    Asks(Asks),
+    Failed(String),
+}
+
+pub(crate) fn making(account_id: &str) -> Option<Making> {
+    Some(match run_for(account_id, Uses::COMPUTERS)? {
+        Run::Waiting { auth_url, .. } => Making::Approving { auth_url },
+        Run::Checking { .. } => Making::Checking,
+        Run::Asks { asks, .. } => Making::Asks(asks),
+        Run::Failed(message, _) => Making::Failed(message),
+    })
+}
+
 /// Where an account's token stands. Never the token.
 #[derive(Default)]
 pub(crate) struct TokenView {
@@ -409,11 +647,13 @@ pub(crate) struct TokenView {
     pub(crate) has_token: bool,
     /// The day it was made; `None` for a pasted token whose day the user didn't know.
     pub(crate) made_at: Option<String>,
-    /// Set for a pasted token: when it was added.
+    /// Set for a token that was pasted or came from another computer: when it was added.
     pub(crate) added_at: Option<String>,
     pub(crate) ends_at: Option<DateTime<Utc>>,
     pub(crate) boxes: bool,
     pub(crate) night_cover: bool,
+    pub(crate) here: Option<TokenUse>,
+    pub(crate) from: Option<TokenFrom>,
     pub(crate) computers: BTreeMap<String, TokenComputer>,
 }
 
@@ -448,6 +688,8 @@ pub(crate) fn views(paths: &GxserverPaths) -> BTreeMap<String, TokenView> {
                 added_at,
                 boxes: store.logins.contains_key(account_id),
                 night_cover: long.is_some_and(|long| long.night_cover),
+                here: long.and_then(|long| long.here.clone()),
+                from: long.and_then(|long| long.from.clone()),
                 computers,
                 ..TokenView::default()
             },
@@ -458,12 +700,14 @@ pub(crate) fn views(paths: &GxserverPaths) -> BTreeMap<String, TokenView> {
 
 /// The account's running or failed [`make`], added to its view.
 pub(crate) fn add_run(view: &mut TokenView, account_id: &str) {
-    match run_for(account_id, Uses::COMPUTERS) {
-        Some(Run::Waiting { auth_url, .. }) => {
+    match making(account_id) {
+        Some(Making::Approving { auth_url }) => {
             view.waiting = true;
             view.auth_url = auth_url;
         }
-        Some(Run::Failed(message, _)) => view.failed = Some(message),
+        Some(Making::Checking) => view.waiting = true,
+        Some(Making::Asks(asks)) => view.failed = Some(asks.sentence()),
+        Some(Making::Failed(message)) => view.failed = Some(message),
         None => {}
     }
 }
@@ -480,6 +724,13 @@ pub(crate) fn tokens_end(paths: &GxserverPaths) -> Vec<TokenEnd> {
     ids.sort();
     ids.dedup();
     ids.into_iter()
+        // The computer that made one reminds; the others only show its day.
+        .filter(|id| {
+            store
+                .long_tokens
+                .get(*id)
+                .is_none_or(|long| long.from.is_none())
+        })
         .filter_map(|account_id| {
             Some(TokenEnd {
                 ends_at: store.token(account_id)?.ends_at()?,

@@ -331,7 +331,7 @@ impl AccountsTab {
                     "Added from {from}. Logins stay on each computer, so sign in on this one once to use it here."
                 ),
                 None if on_token.is_some() => format!(
-                    "Its sign-in ended. Chats run on the long-lasting token since {} until you sign in again.",
+                    "Its sign-in ended. Chats run on the one-year one since {} until you sign in again.",
                     on_token.as_deref().unwrap_or_default()
                 ),
                 None => "Its login stopped working. Reconnect to see its usage and use it again."

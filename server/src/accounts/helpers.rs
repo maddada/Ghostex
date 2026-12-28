@@ -574,11 +574,11 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
             account.status = "loginRequired".into();
             account.usage_error = Some(match &sent_here {
                 Some(held) => format!(
-                    "A session on this account reported that its long-lasting token no longer works. Make a new one on {}.",
+                    "A session on this account reported that its one-year sign-in no longer works. Approve it again on {}.",
                     held.from_name
                 ),
                 None if super::long_token::night_cover::token_failed_for(&id) => {
-                    "This account's sign-in ended, and its long-lasting token no longer works. Sign in again.".into()
+                    "This account's sign-in ended, and its one-year one no longer works. Sign in again.".into()
                 }
                 None => super::login_expired::NOTICE.into(),
             });

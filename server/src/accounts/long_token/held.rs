@@ -57,6 +57,10 @@ pub(crate) fn find(account_id: &str) -> Option<Held> {
         .cloned()
 }
 
+pub(super) fn all() -> Vec<Held> {
+    HELD.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 fn read(db: &Connection) -> Result<Vec<Held>, DomainStateError> {
     let raw: Option<String> = db
         .query_row("SELECT value FROM metadata WHERE key = ?1", [KEY], |row| {

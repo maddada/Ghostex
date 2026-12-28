@@ -61,6 +61,8 @@ mod settings_voice;
 mod settings_web_runtime;
 #[path = "settings_workspaces.rs"]
 mod settings_workspaces;
+#[path = "settings_year.rs"]
+mod settings_year;
 
 type Slot = Rc<RefCell<Option<(WindowHandle<Root>, Entity<GpuiSettingsModalWindow>)>>>;
 

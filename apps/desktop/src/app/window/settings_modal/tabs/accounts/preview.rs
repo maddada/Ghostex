@@ -180,34 +180,31 @@ impl AccountsTab {
                 self.cliproxy_card_collapsed = false;
             }
             // Set up a hub's wizard: step 1 with each answer picked, then each step 2.
+            // Sign in to Claude once a year: the card, then the wizard's screens. What they say
+            // comes from the preview's gxserver answer (native_modal_demo/settings_year.rs).
             state if state.starts_with("accounts-year") => {
-                use super::year_sign_in::{Now, Offer, Step};
-                let year = &mut self.year;
-                year.offer = Offer::Offered;
-                let pane = match state {
-                    "accounts-year-offer" => None,
-                    "accounts-year-on" => {
-                        year.offer = Offer::On;
+                use super::year_state::Step;
+                let step = match state {
+                    "accounts-year-offer"
+                    | "accounts-year-on"
+                    | "accounts-year-ends"
+                    | "accounts-year-paused" => None,
+                    "accounts-year-added" => {
+                        self.pane = Some(Pane::Added("claude-1".into()));
                         None
                     }
-                    "accounts-year-ends" => {
-                        year.offer = Offer::Ends;
-                        None
-                    }
-                    "accounts-year-choose" => Some((Step::Choose, Now::Browser, 0)),
-                    "accounts-year-approve" => Some((Step::Approve, Now::Browser, 0)),
-                    "accounts-year-checking" => Some((Step::Approve, Now::Checking, 1)),
-                    "accounts-year-wrong" => Some((Step::Approve, Now::WrongKnown, 0)),
-                    "accounts-year-wrong-unknown" => Some((Step::Approve, Now::WrongUnknown, 2)),
-                    "accounts-year-refused" => Some((Step::Approve, Now::Refused, 3)),
-                    "accounts-year-back" => Some((Step::GoBack, Now::Browser, 0)),
-                    "accounts-year-lost" => Some((Step::Lost, Now::Browser, 0)),
-                    _ => Some((Step::Done, Now::Browser, 4)),
+                    "accounts-year-choose" | "accounts-year-choose-one" => Some(Step::Choose),
+                    "accounts-year-back" => Some(Step::GoBack),
+                    "accounts-year-lost" => Some(Step::Lost),
+                    state if state.starts_with("accounts-year-done") => Some(Step::Done),
+                    _ => Some(Step::Approve),
                 };
-                if let Some((step, now, approved)) = pane {
-                    (year.step, year.now, year.approved) = (step, now, approved);
+                if let Some(step) = step {
+                    self.year.show(step);
                     self.pane = Some(Pane::YearSignIn);
-                    year.open = (state == "accounts-year-done-open").then(|| "claude-1".into());
+                    if state == "accounts-year-done-open" {
+                        self.year.open = Some("claude-1".into());
+                    }
                 }
             }
             "accounts-hub-wizard" => self.pane = Some(Pane::HubWizard),

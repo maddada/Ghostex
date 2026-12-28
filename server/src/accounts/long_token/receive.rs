@@ -4,8 +4,9 @@
 //!
 //! | op | does |
 //! | --- | --- |
-//! | `save` | saves the token as the account's login in Claude Swap, and adds the account |
-//! | `drop` | removes that login again, if the account still holds exactly it |
+//! | `save` | keeps the token, and where the account has no login here saves it as one in Claude Swap |
+//! | `drop` | forgets it, and removes that login again, if the account still holds exactly it |
+//! | `about` | says what became of the tokens that computer sent (about.rs) |
 //! | `usage` | gives Claude Swap the other computer's usage reading of the account |
 
 use std::io::{Read, Write};
@@ -14,13 +15,16 @@ use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use ghostex_gx_protocol::year_sign_in::TokenUse;
 use serde_json::{json, Map, Value};
 
 use super::held::{self, Held};
+use super::night_cover;
 use crate::accounts::{
     claude_resets, default_login, endpoint, helpers, model::*, queued_switch, restore, runtime,
     store, usage_screen,
 };
+use crate::cloud_boxes::long_token as tokens;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::security::Principal;
 use crate::server::AppState;
@@ -50,10 +54,18 @@ pub(crate) fn handle(
             message: "Only another computer's Ghostex uses this.".to_string(),
         });
     };
+    let op = text(params, "op");
+    if op == "about" {
+        return Ok(super::about::answer(state, server_id));
+    }
+    let kept = op == "drop" && drop_kept(state, server_id, text(params, "accountId"))?;
     let _changing = changing();
-    let answer = match text(params, "op") {
+    let answer = match op {
         "save" => save(state, server_id, name, params),
-        "drop" => drop_token(state, server_id, params),
+        "drop" => match drop_token(state, server_id, params) {
+            Ok("notHeld") if kept => Ok("dropped"),
+            answer => answer,
+        },
         "usage" => usage(state, server_id, params),
         _ => Err(DomainStateError::bad_request(
             "This Ghostex doesn't know that request.",
@@ -103,6 +115,18 @@ pub(super) fn swap_row(home: &Path, identity: &str) -> Option<SwapRow> {
 }
 
 impl SwapRow {
+    /// For an account Claude Swap doesn't list yet, by its `identity`.
+    pub(super) fn new(identity: &str) -> Option<Self> {
+        let (email, organization) = identity.split_once(':')?;
+        (email.contains('@') && is_plain(email) && is_plain(organization)).then(|| Self {
+            slot: String::new(),
+            email: email.to_string(),
+            organization: organization.to_string(),
+            organization_name: String::new(),
+            account_uuid: String::new(),
+        })
+    }
+
     pub(super) fn identity(&self) -> String {
         format!("{}:{}", self.email.to_lowercase(), self.organization)
     }
@@ -198,6 +222,41 @@ fn save(
     let sent = held::fingerprint(token);
     let existing = swap_row(home, &identity);
     let holds = existing.as_ref().map(|row| login(home, row)).transpose()?;
+    // A Ghostex from before the wizard says nothing about the use, and wants the token only where
+    // no sign-in is.
+    let uses = Some(text(params, "use")).filter(|uses| !uses.is_empty());
+    if let Some(uses) = uses {
+        let sent_by = tokens::TokenFrom {
+            server_id: server_id.to_string(),
+            name: from_name.to_string(),
+        };
+        let sent = tokens::SentToken {
+            value: token,
+            made_at: text(params, "madeAt"),
+            ends_at: Some(text(params, "endsAt")).filter(|at| !at.is_empty()),
+        };
+        let uses = TokenUse::from_wire(uses);
+        if tokens::keep_sent(&state.paths, &id, sent_by, sent, uses)
+            .map_err(DomainStateError::bad_request)?
+        {
+            record_save(server_id, from_name, email);
+        }
+        // The account has a login here, or had one: night_cover.rs puts the token in its place
+        // once it is over, and the account stays when the token goes.
+        let has_own = match &holds {
+            None => {
+                claude_resets::default_login_matches(home, email, organization)
+                    && !default_login::default_login_signed_out(home)
+            }
+            Some(Login::SignIn | Login::SignedOut | Login::Nothing) => true,
+            Some(Login::Token(_)) => night_cover::owns_slot(&id),
+        };
+        if has_own {
+            night_cover::wake();
+            let runs = night_cover::on(&id).is_some();
+            return Ok(if runs { "saved" } else { "standsBy" });
+        }
+    }
     match &holds {
         // Already here: an answer that got lost on the way back.
         Some(Login::Token(fingerprint)) if *fingerprint == sent => {}
@@ -247,7 +306,7 @@ fn save(
         DomainStateError::bad_request("Claude Swap there didn't keep the token. Try again.")
     })?;
     let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
-    let known = held::find(&id).is_some_and(|held| held.token_sha256 == sent);
+    let known = uses.is_some() || held::find(&id).is_some_and(|held| held.token_sha256 == sent);
     held::keep(
         &db,
         &id,
@@ -263,37 +322,43 @@ fn save(
         }),
     )?;
     if !known {
-        crate::audit::record(
-            crate::audit::Action::new(
-                "accounts.longTokenSave",
-                "Saved a Claude account's token from another computer",
-            )
-            .target(email),
-            crate::audit::Actor::ConnectedComputer {
-                server_id: server_id.to_string(),
-                name: from_name.to_string(),
-            },
-            crate::audit::Outcome::Done,
-            None,
-        );
+        record_save(server_id, from_name, email);
     }
-    add_account(state, &db, &id, &row.slot)?;
+    add_account(state, &db, &id, &row.slot, params)?;
     Ok("saved")
 }
 
-/// Adds the account to Ghostex as a sign-in does, unless the user turned it off here.
-fn add_account(
+fn record_save(server_id: &str, from_name: &str, email: &str) {
+    crate::audit::record(
+        crate::audit::Action::new(
+            "accounts.longTokenSave",
+            "Saved a Claude account's one-year sign-in from another computer",
+        )
+        .target(email),
+        crate::audit::Actor::ConnectedComputer {
+            server_id: server_id.to_string(),
+            name: from_name.to_string(),
+        },
+        crate::audit::Outcome::Done,
+        None,
+    );
+}
+
+/// Adds the account to Ghostex as a sign-in does, unless the user turned it off here. A new one
+/// that is only picked by hand on the computer that sent it (`manual`, `rigid`) is so here too.
+pub(super) fn add_account(
     state: &AppState,
     db: &rusqlite::Connection,
     id: &str,
     slot: &str,
+    params: &Map<String, Value>,
 ) -> Result<(), DomainStateError> {
     state.accounts.invalidate();
-    let turned_off = store::read(db)?
+    let saved = store::read(db)?
         .accounts
-        .iter()
-        .any(|account| account.id == id && account.user_disabled);
-    if turned_off {
+        .into_iter()
+        .find(|account| account.id == id);
+    if saved.as_ref().is_some_and(|account| account.user_disabled) {
         return Ok(());
     }
     let register = json!({
@@ -305,6 +370,16 @@ fn add_account(
         "signedIn": true,
     });
     endpoint::dispatch(state, register.as_object().expect("an object"))?;
+    let is = |key: &str| params.get(key).and_then(Value::as_bool) == Some(true);
+    if saved.is_none() && is("manual") {
+        let _gate = state.accounts.mutation_gate();
+        let mut registry = store::read(db)?;
+        if let Some(account) = registry.accounts.iter_mut().find(|saved| saved.id == id) {
+            account.eligible = false;
+            account.rigid = is("rigid");
+        }
+        store::write(db, &registry)?;
+    }
     Ok(())
 }
 
@@ -353,6 +428,24 @@ fn held_slot(
     let held = held::find(account_id).filter(|held| held.from == server_id)?;
     let row = swap_row(&state.paths.home_dir, &held.identity);
     Some((held, row))
+}
+
+/// Forgets the account's kept token when `server_id` sent it, and takes it out of the account's
+/// login. True when it was there. Not under [`changing`], which the second part takes itself.
+fn drop_kept(state: &AppState, server_id: &str, id: &str) -> Result<bool, DomainStateError> {
+    let sent = tokens::views(&state.paths)
+        .remove(id)
+        .and_then(|view| view.from)
+        .is_some_and(|from| from.server_id == server_id);
+    if sent {
+        if held::find(id).is_none() {
+            night_cover::end(state, id);
+        }
+        tokens::end(&state.paths, id).map_err(DomainStateError::bad_request)?;
+        // Computers this one had sent an earlier token drop that too.
+        super::send::wake();
+    }
+    Ok(sent)
 }
 
 fn drop_token(

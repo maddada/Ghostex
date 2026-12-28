@@ -60,6 +60,7 @@ pub(super) fn start(state: Arc<AppState>) {
             let _ = tokio::task::spawn_blocking(move || {
                 tell_waiting(&pass_state);
                 if usage_due {
+                    super::about::ask_now(&pass_state);
                     push_usage(&pass_state, &tokens::computers_on_tokens(&pass_state.paths));
                 }
             })
@@ -201,17 +202,19 @@ fn tell(state: &AppState, account_id: &str, server_id: &str) {
             (Errand::Send { .. }, Ok(answer)) => {
                 let noted =
                     tokens::note_answer(&state.paths, account_id, server_id, &errand, answer, None);
-                if answer == ComputerState::Ready {
+                if matches!(answer, ComputerState::Ready | ComputerState::StandsBy) {
                     crate::audit::record(
                         crate::audit::Action::new(
                             "accounts.longTokenSend",
-                            "Sent a Claude account's token to another computer",
+                            "Sent a Claude account's one-year sign-in to another computer",
                         )
                         .target(computer.name.clone()),
                         crate::audit::Actor::Ghostex,
                         crate::audit::Outcome::Done,
                         None,
                     );
+                }
+                if answer == ComputerState::Ready {
                     push_usage(state, std::slice::from_ref(&key));
                 }
                 noted
@@ -236,17 +239,19 @@ fn run(
             made_at,
             sealed,
             ends_at,
+            uses,
         } => {
             let token = crate::vault::unseal(&state.paths, sealed).map_err(|_| {
                 (
                     ComputerState::Error,
-                    "This computer can't open the saved token. Make a new one.".to_string(),
+                    "This computer can't open the saved sign-in. Approve this account again."
+                        .to_string(),
                 )
             })?;
             let mut params = login_params(state, account_id).ok_or_else(|| {
                 (
                     ComputerState::Error,
-                    "This account isn't signed in on this computer, so its token can't be sent."
+                    "This account isn't in Claude Swap on this computer, so it can't be sent."
                         .to_string(),
                 )
             })?;
@@ -254,6 +259,7 @@ fn run(
             params["accountId"] = json!(account_id);
             params["madeAt"] = json!(made_at);
             params["endsAt"] = json!(ends_at.map(|at| at.to_rfc3339()));
+            params["use"] = json!(uses);
             params["token"] = json!(token);
             params
         }
@@ -280,11 +286,12 @@ fn run(
     };
     match (errand, answer["state"].as_str().unwrap_or_default()) {
         (Errand::Send { .. }, "saved") => Ok(ComputerState::Ready),
-        (Errand::Send { .. }, "signedInThere") => Ok(ComputerState::SignedInThere),
-        (Errand::Send { .. }, "signInEnded") => Err((
-            ComputerState::Error,
+        (Errand::Send { .. }, "standsBy") => Ok(ComputerState::StandsBy),
+        // Only from a Ghostex older than the wizard, which kept nothing.
+        (Errand::Send { .. }, "signedInThere" | "signInEnded") => Err((
+            ComputerState::SignedInThere,
             format!(
-                "The sign-in {} has for this account ended. Sign in again there, or remove the account in Claude Swap there and tick it again.",
+                "Update Ghostex on {} first. Until then its normal sign-in goes on.",
                 computer.name
             ),
         )),
@@ -303,18 +310,19 @@ fn run(
 /// The names Claude Swap files the account under, as this computer's list has them.
 fn login_params(state: &AppState, account_id: &str) -> Option<Value> {
     let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-    let identity = store::read(&db)
+    let account = store::read(&db)
         .ok()?
         .accounts
         .into_iter()
-        .find(|account| account.id == account_id)?
-        .identity;
-    let row = super::receive::swap_row(&state.paths.home_dir, &identity)?;
+        .find(|account| account.id == account_id)?;
+    let row = super::receive::swap_row(&state.paths.home_dir, &account.identity)?;
     Some(json!({
         "email": row.email,
         "organizationUuid": row.organization,
         "organizationName": row.organization_name,
         "accountUuid": row.account_uuid,
+        "manual": !account.eligible && account.disabled.is_none(),
+        "rigid": account.rigid,
     }))
 }
 
@@ -342,7 +350,7 @@ pub(super) fn reachable(computer: &ConnectedComputer) -> Result<(), String> {
     Ok(())
 }
 
-enum Failed {
+pub(super) enum Failed {
     Away(String),
     Older,
     Refused(String),
@@ -350,7 +358,7 @@ enum Failed {
 
 /// One call to `/api/accountTokenRemote` there; its answer's `result`. The request carries the
 /// token, so an error says only what the other computer answered.
-fn call(computer: &ConnectedComputer, params: Value) -> Result<Value, Failed> {
+pub(super) fn call(computer: &ConnectedComputer, params: Value) -> Result<Value, Failed> {
     let away = || {
         Failed::Away(format!(
             "{} didn't answer. Ghostex tries again.",
