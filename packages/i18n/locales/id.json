@@ -10198,5 +10198,11 @@
  "Your chats keep running, and the panes are back when you open Ghostex again.": "Chat Anda tetap berjalan, dan panel muncul lagi saat Anda membuka Ghostex kembali.",
  "Pop-ups": "Pop-up",
  "Pop-ups stay for": "Pop-up tampil selama",
- "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Berapa detik pesan pop-up tampil sebelum hilang, dari 1 sampai 60. Pesan tampil lebih lama selama Anda mengarahkan penunjuk ke sana. Pop-up dengan Urungkan tetap memakai waktunya sendiri."
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Berapa detik pesan pop-up tampil sebelum hilang, dari 1 sampai 60. Pesan tampil lebih lama selama Anda mengarahkan penunjuk ke sana. Pop-up dengan Urungkan tetap memakai waktunya sendiri.",
+ "Rating": "Prioritas",
+ "How much this counts. The list is sorted by it, and no agent changes what you pick.": "Seberapa penting ini. Daftar diurutkan menurutnya, dan tidak ada agen yang mengubah pilihan Anda.",
+ "P0: broken or unsafe now": "P0: rusak atau tidak aman sekarang",
+ "P1: worth doing soon": "P1: layak segera dikerjakan",
+ "P2: good, no hurry": "P2: bagus, tidak mendesak",
+ "P3: nice to have": "P3: boleh ada"
 }

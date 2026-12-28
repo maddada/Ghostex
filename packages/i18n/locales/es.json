@@ -10200,5 +10200,11 @@
  "Your chats keep running, and the panes are back when you open Ghostex again.": "Tus chats siguen funcionando y los paneles vuelven cuando abras Ghostex de nuevo.",
  "Pop-ups": "Mensajes emergentes",
  "Pop-ups stay for": "Los mensajes emergentes duran",
- "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Cuántos segundos permanece un mensaje emergente antes de desaparecer, de 1 a 60. Permanece más tiempo mientras lo señalas. Los que tienen Deshacer conservan su propio tiempo."
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Cuántos segundos permanece un mensaje emergente antes de desaparecer, de 1 a 60. Permanece más tiempo mientras lo señalas. Los que tienen Deshacer conservan su propio tiempo.",
+ "Rating": "Prioridad",
+ "How much this counts. The list is sorted by it, and no agent changes what you pick.": "Cuánto importa. La lista se ordena según esto y ningún agente cambia lo que elijas.",
+ "P0: broken or unsafe now": "P0: roto o inseguro ahora",
+ "P1: worth doing soon": "P1: conviene hacerlo pronto",
+ "P2: good, no hurry": "P2: bueno, sin prisa",
+ "P3: nice to have": "P3: estaría bien tenerlo"
 }

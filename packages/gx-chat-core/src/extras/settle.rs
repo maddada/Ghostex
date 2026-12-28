@@ -415,6 +415,8 @@ pub(super) fn reconcile_inbox_optimistic(state: &mut ChatState) {
         }
     }
 
+    super::suggestion_rating::settle(state);
+
     // 3. Reconcile `work_snoozed` once RPC finished and server confirms this specific operation
     // (never letting an old wire `snoozedUntil` confirm a newer snooze after an intervening
     // unsnooze).

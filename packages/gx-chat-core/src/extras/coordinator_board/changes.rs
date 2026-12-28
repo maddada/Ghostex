@@ -314,6 +314,11 @@ fn settle_one(
             ));
         }
         crate::state::PendingBoardChange::Generic => "Board not changed",
+        crate::state::PendingBoardChange::RateSuggestion { id_lower, previous } => {
+            crate::extras::suggestion_rating::failed(state, &id_lower, previous);
+            state.core.request_publish();
+            "Rating not saved"
+        }
         crate::state::PendingBoardChange::Approve => "The agent was not told",
         crate::state::PendingBoardChange::UndoApprove => "Approval not undone",
         // Only the row's dimming, which holds here anyway.

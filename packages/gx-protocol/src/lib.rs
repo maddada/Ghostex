@@ -72,6 +72,8 @@ pub mod snooze;
 pub mod space_icon;
 pub mod starting;
 pub mod storage_component;
+/// How much a suggestion counts, P0 to P3; used module-qualified.
+pub mod suggestion_ratings;
 /// The words in front of an agent's suggestions; used module-qualified.
 pub mod suggestion_types;
 pub mod tri;

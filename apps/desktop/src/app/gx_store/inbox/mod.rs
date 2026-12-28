@@ -11,6 +11,7 @@ mod approvals;
 mod asked;
 mod clear_all;
 mod machines;
+mod rating;
 mod run;
 mod secret;
 mod sign_in;
@@ -143,6 +144,9 @@ pub(crate) struct InboxHost {
     /// The presses of Snooze all that were undone, for the ones still going out.
     undone: Vec<String>,
     taking: Vec<take_many::Waiting>,
+    /// The ratings chosen here that their computer has not confirmed yet.
+    rated: Vec<rating::Rated>,
+    rating_calls: u64,
     run: Option<run::OpenRun>,
     /// The computers and whether each was online, as the last join saw them.
     machines: Vec<(MachineId, bool)>,
@@ -264,6 +268,9 @@ impl InboxHost {
                     if let Some(row) = own {
                         row["refused"] = json!(words);
                     }
+                }
+                if field == "suggestions" {
+                    self.show_rated(machine, &project_id, rows);
                 }
                 if field == "pings" {
                     unread = rows.iter().filter(|row| row["unread"] == true).count();

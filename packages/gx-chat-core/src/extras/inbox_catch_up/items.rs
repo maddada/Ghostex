@@ -172,6 +172,7 @@ fn menu_of(row: &Value) -> Value {
         let action = &entry["action"];
         action != inbox_menu::FOR_AGENTS
             && action != inbox_menu::DISMISS_WHY
+            && action != inbox_menu::RATE
             && action != "openThread"
     });
     if !rows.iter().any(|entry| entry["action"] == "showInChat") {
@@ -755,6 +756,20 @@ fn comment_of(id: &str, comment: &Value) -> Value {
     })
 }
 
+/// The choices of a suggestion's Rating menu, `null` from a gxserver that takes none. Beside its
+/// own `menu`, where a phone from before them would draw a row that does nothing.
+fn rate_of(row: &Value) -> Value {
+    let Some(choices) = row[inbox_menu::RATE].as_array() else {
+        return Value::Null;
+    };
+    choices
+        .iter()
+        .map(|choice| {
+            json!({ "id": choice["id"], "label": choice["label"], "checked": choice["checked"] })
+        })
+        .collect()
+}
+
 /// A suggestion: Queue it, with a comment or without, or Dismiss, and Reply, as its card in the chat has them. One from a gxserver
 /// that takes no answer to it has only its Seen.
 fn suggestion(state: &ChatState, row: &Value) -> Value {
@@ -779,6 +794,9 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "suggestionType": row["suggestionType"],
         // "3 times +1", when other agents came across it too.
         "count": row["count"],
+        // Its rating ("p1", or empty), and the choices of its menu: `updateInbox` `op: "rate"`.
+        "priority": row["priority"],
+        "rate": rate_of(row),
         "finished": false,
         "title": row["title"],
         "from": why::from(state, row, "", why::Item::Suggestion),

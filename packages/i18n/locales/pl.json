@@ -10200,5 +10200,11 @@
  "Your chats keep running, and the panes are back when you open Ghostex again.": "Czaty działają dalej, a panele wrócą, gdy ponownie otworzysz Ghostex.",
  "Pop-ups": "Komunikaty",
  "Pop-ups stay for": "Komunikaty widoczne przez",
- "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Ile sekund komunikat pozostaje widoczny, zanim zniknie, od 1 do 60. Zostaje dłużej, gdy wskazujesz go kursorem. Komunikaty z przyciskiem Cofnij zachowują własny czas."
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Ile sekund komunikat pozostaje widoczny, zanim zniknie, od 1 do 60. Zostaje dłużej, gdy wskazujesz go kursorem. Komunikaty z przyciskiem Cofnij zachowują własny czas.",
+ "Rating": "Ważność",
+ "How much this counts. The list is sorted by it, and no agent changes what you pick.": "Jak bardzo to się liczy. Lista jest według tego posortowana, a żaden agent nie zmieni Twojego wyboru.",
+ "P0: broken or unsafe now": "P0: teraz zepsute lub niebezpieczne",
+ "P1: worth doing soon": "P1: warto zrobić wkrótce",
+ "P2: good, no hurry": "P2: dobre, bez pośpiechu",
+ "P3: nice to have": "P3: miły dodatek"
 }

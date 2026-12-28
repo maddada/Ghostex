@@ -22,7 +22,7 @@ use super::parts::{key_of, tick_box};
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::{RowHeights, RowKinds, count_badge, on_screen, rows_on_screen};
 use crate::app::native_chat::zoom::chat_scale;
-use crate::app::native_chat::{mark_text, rest_mark};
+use crate::app::native_chat::{mark_text, rating_mark, rest_mark};
 use crate::app::native_inbox::menus::done_menu;
 use crate::app::native_inbox::motion::{
     Rows, Side, SplitFrame, finished_name, head_name, row_name,
@@ -667,6 +667,10 @@ impl InboxPage {
                         rest_mark(&entry.row)
                             .filter(|_| !done)
                             .map(|words| mark_text(words, at(ROW_TEXT), hsla(p.foreground))),
+                    )
+                    .children(
+                        rating_mark(&entry.row, at(ROW_TEXT), hsla(p.muted), hsla(p.foreground))
+                            .filter(|_| !done),
                     )
                     .child(row_age(entry.row["at"].as_i64(), p)),
             })

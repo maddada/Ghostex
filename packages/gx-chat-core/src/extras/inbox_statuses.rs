@@ -724,6 +724,9 @@ pub fn note_rows(
             "reference": reference,
         });
         super::inbox_review::mark(state, &mut row, Some(&note));
+        if note_kind == "suggestion" {
+            super::suggestion_rating::mark(state, &mut row, &note);
+        }
         unread.push((sent_at, row));
     }
     (unread, seen)
@@ -1267,11 +1270,15 @@ pub fn split(
     opened.extend(notes_seen);
     // What waits for a yes to merge comes first (row_asks.rs, CDXC:Inbox 2026-12-28).
     // Requested `--page` status pages stay ahead of unrequested proof/done rows before "N more",
-    // ordered newest first within each group (W151 Q1059).
+    // ordered newest first within each group (W151 Q1059). Suggestions stand by their rating.
     unread.sort_by(|left, right| {
         let place = |row: &Value| (row["asksMerge"] == true, row["requested"] == true);
         place(&right.1)
             .cmp(&place(&left.1))
+            .then_with(|| {
+                let rank = |row: &Value| super::suggestion_rating::rank(row);
+                rank(&left.1).cmp(&rank(&right.1))
+            })
             .then_with(|| right.0.cmp(&left.0))
     });
     (asks, unread, opened)
@@ -1432,6 +1439,11 @@ pub fn handle(
     let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
     if op == "answer" {
         return answer_suggestion(state, params, next_request_id())
+            .into_iter()
+            .collect();
+    }
+    if op == "rate" {
+        return super::suggestion_rating::handle(state, params, next_request_id())
             .into_iter()
             .collect();
     }

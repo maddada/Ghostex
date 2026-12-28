@@ -4,6 +4,7 @@
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
 use ghostex_gx_chat_core::extras::row_asks::{Asks, asks};
+use ghostex_gx_protocol::suggestion_ratings;
 use ghostex_i18n::tr;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -32,6 +33,30 @@ pub(crate) fn mark_text(words: String, size: gpui::Pixels, ink: gpui::Hsla) -> A
         .text_color(ink)
         .child(words)
         .into_any_element()
+}
+
+/// A suggestion's rating before its time: quiet like the time, only P0 in the title's colour.
+///
+/// CDXC:Inbox 2026-12-28 WHY:
+/// The list is sorted by it, so the letters only say where one group ends. In front of the title
+/// they made two gray words before every suggestion.
+pub(crate) fn rating_mark(
+    row: &Value,
+    size: gpui::Pixels,
+    muted: gpui::Hsla,
+    ink: gpui::Hsla,
+) -> Option<AnyElement> {
+    let (word, first) = rating_of(row)?;
+    Some(mark_text(word, size, if first { ink } else { muted }))
+}
+
+/// A suggestion's rating ("P1") and whether it is the highest; `None` for one without.
+pub(crate) fn rating_of(row: &Value) -> Option<(String, bool)> {
+    let rating = suggestion_ratings::parse(row["priority"].as_str()?)?;
+    Some((
+        rating.word.to_string(),
+        rating.id == suggestion_ratings::SUGGESTION_RATINGS[0].id,
+    ))
 }
 
 /// Whether this screen has a pointer that can rest on something. A touch screen's browser has none:

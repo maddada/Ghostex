@@ -40,6 +40,14 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
                 "children": row["changeAnswer"],
             }));
         }
+        "rate" => {
+            return Some(json!({
+                "label": label,
+                "iconPath": "titlebar/arrows-sort.svg",
+                "tooltip": ghostex_gx_protocol::suggestion_ratings::MENU_HINT,
+                "children": row["rate"],
+            }));
+        }
         "openThread" => {
             let agent = text(&row["sender"], "agent");
             let mut item = json!({

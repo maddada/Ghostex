@@ -10203,5 +10203,11 @@
  "Your chats keep running, and the panes are back when you open Ghostex again.": "チャットは動き続け、次に Ghostex を開くとペインも元に戻ります。",
  "Pop-ups": "ポップアップ",
  "Pop-ups stay for": "ポップアップの表示時間",
- "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "ポップアップメッセージが消えるまでの秒数（1〜60）。ポインタを合わせている間は消えません。「元に戻す」付きのポップアップは独自の時間のままです。"
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "ポップアップメッセージが消えるまでの秒数（1〜60）。ポインタを合わせている間は消えません。「元に戻す」付きのポップアップは独自の時間のままです。",
+ "Rating": "重要度",
+ "How much this counts. The list is sorted by it, and no agent changes what you pick.": "どれだけ重要かを示します。リストはこの順に並び、選んだ内容をエージェントが変えることはありません。",
+ "P0: broken or unsafe now": "P0: 今壊れている、または危険",
+ "P1: worth doing soon": "P1: 早めにやる価値あり",
+ "P2: good, no hurry": "P2: 良い提案、急ぎではない",
+ "P3: nice to have": "P3: あるとうれしい"
 }

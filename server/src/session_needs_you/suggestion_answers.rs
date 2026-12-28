@@ -63,7 +63,8 @@ pub(super) fn app_state() -> Option<Arc<AppState>> {
 }
 
 /// Runs `job` on gxserver's runtime, from the synchronous handlers of this module.
-pub(super) fn spawn<F>(job: impl FnOnce(Arc<AppState>) -> F)
+/// Returns whether gxserver was there to run it.
+pub(super) fn spawn<F>(job: impl FnOnce(Arc<AppState>) -> F) -> bool
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
@@ -72,7 +73,9 @@ where
         .and_then(|(state, runtime)| Some((state.upgrade()?, runtime.clone())))
     {
         runtime.spawn(job(state));
+        return true;
     }
+    false
 }
 
 fn now_ms() -> i64 {
@@ -264,6 +267,7 @@ pub(crate) fn resume(state: Arc<AppState>) {
     let held = state.clone();
     tokio::task::spawn_blocking(move || {
         super::suggestions::resume(&held);
+        super::suggestion_rater::soon();
         suggestion_queue::resume(&held.paths, held.metadata.server_id.as_str());
     });
     tokio::spawn(async move {

@@ -1078,8 +1078,9 @@ pub fn needs_you_usage() -> String {
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--window <id|app>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
   ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--availability <text>] [--review "<what to check>"] [--checkpoint] [--session <alias|id|title>]
   ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--review "<what to check>"] [--session <alias|id|title>]
-  ghostex needs-you suggest "<what is wrong, one line>" --type "<save time|bug|risk|save usage|clean up|idea>" [--detail <what happened>] [--see <how to see it again>] [--cost <what it cost>]
+  ghostex needs-you suggest "<what is wrong, one line>" --priority <P0|P1|P2|P3> --type "<save time|bug|risk|save usage|clean up|idea>" [--detail <what happened>] [--see <how to see it again>] [--cost <what it cost>]
   ghostex needs-you suggest S<n> --same <ref> | --belongs <ref> | --new ["<what is different now>"]
+  ghostex needs-you suggest S<n> --priority <P0|P1|P2|P3>
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
   ghostex needs-you drop Q<n>|S<n> [--session <alias|id|title>]
@@ -1140,6 +1141,9 @@ presses Queue it, so don't fix it yourself. When a task is done, two at most, th
 tasks have none. No praise, no guesses, nothing your report already says. --type: save time (it
 slowed the work: a flaky test, a broken script, a wrong instruction), bug, risk (works today but could break or lose
 something), save usage (tokens or money for nothing), clean up (old, unused or doubled), idea.
+--priority: how much it counts; the user reads the list from the top, so when in doubt take the
+lower one. A P0 needs --detail. The last form rates one you already sent. What the user picks stays.
+{ratings}
 It is compared with everything the project already has: cards, dismissed ones, reports and work. If
 some are close, yours is saved and you are shown them: answer with --same S12 (the same thing, also
 when yours is another example of it), --belongs S12 (one fix or one decision covers both) or --new.
@@ -1152,7 +1156,10 @@ drop: it is no longer needed (a to-do Q<n>, or a status S<n> you sent by mistake
 the variables every Ghostex pane exports, or, when the agent hides them (a Codex whose
 shell_environment_policy is inherit = "core"), from the Ghostex session the agent runs in, Native
 chats included."#
-        .to_string()
+        .replace(
+            "{ratings}",
+            &ghostex_gx_protocol::suggestion_ratings::guide("  "),
+        )
 }
 
 pub fn message_usage() -> String {

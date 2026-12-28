@@ -245,6 +245,13 @@ pub(crate) struct StatusNote {
     /// Additive: an older gxserver drops it, and the title keeps the word.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) suggestion_type: String,
+    /// How much it counts (gx-protocol `suggestion_ratings`), empty for one nobody rated. Additive,
+    /// as the one after it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) priority: String,
+    /// The user chose that rating, so no agent changes it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) rated_by_user: bool,
     /// The agents that came across this suggestion and what belongs with it, first one first
     /// (suggestion_cards.rs). Additive, as the three after it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1130,6 +1137,7 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 ("review", &note.review),
                 ("reviewWhy", &note.review_why),
                 ("suggestionType", &note.suggestion_type),
+                ("priority", &note.priority),
             ] {
                 if !words.is_empty() {
                     value[key] = json!(words);
@@ -1187,6 +1195,8 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
         "repliesFromRecent": true,
         // This gxserver keeps why the user dismissed a suggestion (`op: "seen"` with `text`).
         "dismissReasons": true,
+        // This gxserver takes the user's own rating of a suggestion (`op: "rate"`).
+        "ratesSuggestions": true,
         // This gxserver keeps the Inbox's Review section (review.rs); an older one never says so
         // and its clients offer no Approve.
         "review": {

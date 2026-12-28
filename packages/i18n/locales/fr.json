@@ -10199,5 +10199,11 @@
  "Your chats keep running, and the panes are back when you open Ghostex again.": "Vos chats continuent de tourner et les volets reviennent quand vous rouvrez Ghostex.",
  "Pop-ups": "Messages contextuels",
  "Pop-ups stay for": "Durée des messages contextuels",
- "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Nombre de secondes pendant lesquelles un message contextuel reste affiché avant de disparaître, de 1 à 60. Il reste plus longtemps tant que vous le pointez. Ceux avec Annuler gardent leur propre durée."
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Nombre de secondes pendant lesquelles un message contextuel reste affiché avant de disparaître, de 1 à 60. Il reste plus longtemps tant que vous le pointez. Ceux avec Annuler gardent leur propre durée.",
+ "Rating": "Priorité",
+ "How much this counts. The list is sorted by it, and no agent changes what you pick.": "L’importance de cette suggestion. La liste est triée ainsi, et aucun agent ne change votre choix.",
+ "P0: broken or unsafe now": "P0 : cassé ou dangereux maintenant",
+ "P1: worth doing soon": "P1 : à faire bientôt",
+ "P2: good, no hurry": "P2 : utile, pas pressé",
+ "P3: nice to have": "P3 : un plus"
 }

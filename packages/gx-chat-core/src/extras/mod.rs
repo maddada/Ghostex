@@ -74,6 +74,7 @@ pub mod subagent;
 pub mod subagent_rows;
 pub mod subagent_target;
 pub mod suggestion_queue;
+pub(crate) mod suggestion_rating;
 mod suggestion_reports;
 pub mod terminal_tail;
 pub mod terminal_tail_format;

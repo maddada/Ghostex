@@ -10202,5 +10202,11 @@
  "Your chats keep running, and the panes are back when you open Ghostex again.": "Чаты продолжат работать, а панели вернутся, когда вы снова откроете Ghostex.",
  "Pop-ups": "Всплывающие сообщения",
  "Pop-ups stay for": "Показывать всплывающие сообщения",
- "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Сколько секунд всплывающее сообщение остаётся на экране, от 1 до 60. Оно остаётся дольше, пока на него наведён указатель. У сообщений с кнопкой «Отменить» своё время."
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Сколько секунд всплывающее сообщение остаётся на экране, от 1 до 60. Оно остаётся дольше, пока на него наведён указатель. У сообщений с кнопкой «Отменить» своё время.",
+ "Rating": "Важность",
+ "How much this counts. The list is sorted by it, and no agent changes what you pick.": "Насколько это важно. Список отсортирован по важности, и ни один агент не изменит ваш выбор.",
+ "P0: broken or unsafe now": "P0: сломано или небезопасно сейчас",
+ "P1: worth doing soon": "P1: стоит сделать скоро",
+ "P2: good, no hurry": "P2: полезно, не срочно",
+ "P3: nice to have": "P3: приятное дополнение"
 }

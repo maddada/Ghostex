@@ -323,6 +323,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "23866185483d64b5",
         changes: "- **A yes you wait for is always a question:** rows under Review now show only their time, so the user no longer sees from a page or status there that you wait for them. When work waits for their yes, ask \"Merge it?\" with the choice `Merge it` (or `Merge PR #12`), on the Live page or with `item ask`: it waits under Pings with the mark **Merge?**. Never write \"say yes before this is merged\" on a page or in a status that asks nothing. A status that links a ready pull request says **Merge?** too, so link an open one only when it waits for their yes. When the work gets merged without the answer, take the question back. `--review` stays for something to try or look at.",
     },
+    CoordinatorRelease {
+        version: "2.51",
+        instructions: "b9b0ecf61d1f853e",
+        changes: "- **Rate every suggestion P0 to P3:** the user's list is sorted by it. Add `--priority <P0|P1|P2|P3>` to `ghostex coordinator suggest`, or start a `💡` bullet with it (`- P2 Bug: ...`). P0: something is lost, broken or unsafe right now, with the reason in the detail. P1: it hurts many people or comes up every day. P2: a good change that can wait (most are this). P3: nice to have. In doubt take the lower one. The user can change a rating, and their choice stays.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

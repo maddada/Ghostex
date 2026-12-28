@@ -6,6 +6,7 @@ use ghostex_gx_chat_core::extras::inbox_hints::PINGS_READ;
 use ghostex_gx_chat_core::extras::inbox_snooze_all;
 use ghostex_gx_chat_core::extras::page_menu::{self, PageAction};
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
+use ghostex_gx_protocol::suggestion_ratings;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement as _,
@@ -169,6 +170,30 @@ pub(super) fn item_menu(
             command["machineId"] = json!(session.machine.remote_id());
             super::sender::menu_row(row, command)
         });
+    // How much a suggestion counts; named here for the same reason.
+    let rating = (row["rate"].as_array())
+        .filter(|_| !answered)
+        .map(|choices| {
+            let choices: Vec<Value> = choices
+                .iter()
+                .map(|choice| {
+                    let mut command = command("rate");
+                    command["item"] = row["id"].clone();
+                    command["priority"] = choice["id"].clone();
+                    json!({
+                        "label": choice["label"],
+                        "checked": choice["checked"],
+                        "command": command,
+                    })
+                })
+                .collect();
+            json!({
+                "label": suggestion_ratings::MENU,
+                "iconPath": "titlebar/arrows-sort.svg",
+                "tooltip": suggestion_ratings::MENU_HINT,
+                "children": choices,
+            })
+        });
     // What its row has no button for: Always allow.
     let mut more_answers: Vec<Value> = (row["answers"].as_array().into_iter().flatten())
         .filter(|answer| !on_screen && !answered && answer["role"] == "more")
@@ -275,6 +300,7 @@ pub(super) fn item_menu(
     let first = open_sender.clone();
     done(
         (first.into_iter())
+            .chain(rating)
             .chain(more_answers)
             .chain(rows)
             .chain(own_page)
@@ -772,6 +798,18 @@ impl GhostexGpuiApp {
                 };
                 let row = json!({ "id": command["item"] });
                 self.gx_store_remove_inbox_answer(session, &row, cx);
+            }
+            "rate" => {
+                let session = SessionKey {
+                    machine,
+                    project_id,
+                    session_id: text(command, "sessionId").to_string(),
+                };
+                let item = InboxItemRef {
+                    session,
+                    item: text(command, "item").to_string(),
+                };
+                self.gx_store_rate_suggestion(item, text(command, "priority"), cx);
             }
             "forAgents" => self.toggle_inbox_run_for_agents(text(command, "key"), cx),
             #[cfg(not(ghostex_web))]

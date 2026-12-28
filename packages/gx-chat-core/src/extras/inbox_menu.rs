@@ -44,6 +44,9 @@ fn sender_entry(row: &Value) -> Option<Value> {
     Some(sender)
 }
 
+/// Changes a suggestion's rating (`suggestion_rating.rs`); its choices are the row's `rate`.
+pub(super) const RATE: &str = "rate";
+
 fn entry(action: &str, label: &str) -> Value {
     json!({ "action": action, "label": label })
 }
@@ -61,7 +64,10 @@ pub(super) fn add(rows: &mut [Value]) {
 }
 
 fn rows_of(row: &Value) -> Vec<Value> {
-    let (answer, page) = super::page_menu::row_entries(row);
+    let (mut answer, page) = super::page_menu::row_entries(row);
+    if row[RATE].is_array() {
+        answer.push(entry(RATE, ghostex_gx_protocol::suggestion_ratings::MENU));
+    }
     if matches!(text(row, "kind"), "answered" | "finished" | "withdrawnPage") {
         return recent_rows_of(row, answer, page);
     }

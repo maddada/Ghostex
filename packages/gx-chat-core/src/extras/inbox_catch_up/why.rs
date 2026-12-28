@@ -90,10 +90,17 @@ fn from_thread(row: &Value, thread: &str, item: Item) -> String {
             _ => ("Question", "from"),
         }
     };
-    if thread.is_empty() {
+    let words = if thread.is_empty() {
         kind.to_string()
     } else {
         format!("{kind} {by} {thread}")
+    };
+    match text(row, "priorityWord") {
+        // "P1 · Risk suggestion from Fix the sidebar"
+        rating if item == Item::Suggestion && !rating.is_empty() => {
+            format!("{rating} \u{b7} {words}")
+        }
+        _ => words,
     }
 }
 

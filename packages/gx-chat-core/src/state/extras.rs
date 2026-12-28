@@ -168,6 +168,10 @@ pub struct PanelsState {
     /// Status note ids (lowercased) optimistically marked unread here (`mark_note_seen(..., false)`),
     /// overriding server `seenAt` until the server clears it or the RPC fails.
     pub status_note_reopening: std::collections::BTreeSet<String>,
+    /// The ratings the user chose here, by the suggestion's id lowercased
+    /// (`extras::suggestion_rating`).
+    pub chosen_ratings:
+        std::collections::BTreeMap<String, crate::extras::suggestion_rating::ChosenRating>,
     /// Seen, Approve and Undo of a status whose call before is still on its way, oldest first:
     /// `(its id lowercased, request id, params)`. Sent side by side over a slow connection, an Undo
     /// could arrive after the Seen that followed it.
@@ -308,6 +312,7 @@ impl Default for PanelsState {
             board_answers: Default::default(),
             board_answer_versions: Default::default(),
             status_note_reopening: Default::default(),
+            chosen_ratings: Default::default(),
             status_note_calls: Vec::new(),
             pending_page_submits: Default::default(),
             pending_page_withdrawals: Default::default(),
@@ -444,6 +449,10 @@ pub enum PendingBoardChange {
         change: bool,
         /// The thread the menu said it goes to, or empty for this chat.
         thread: String,
+    },
+    RateSuggestion {
+        id_lower: String,
+        previous: Option<crate::extras::suggestion_rating::ChosenRating>,
     },
     ReopenTodo {
         key: String,

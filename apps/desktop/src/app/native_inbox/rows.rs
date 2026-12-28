@@ -28,7 +28,7 @@ use super::parts::{
 use crate::app::gx_store::{InboxWrite, done_words};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::{
-    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, mark_text, rest_mark,
+    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, mark_text, rating_mark, rest_mark,
 };
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
@@ -340,6 +340,12 @@ impl InboxPage {
                                 line.children(rest_mark(row).map(|words| {
                                     mark_text(words, at(ROW_TEXT), hsla(p.foreground))
                                 }))
+                                .children(rating_mark(
+                                    row,
+                                    at(ROW_TEXT),
+                                    hsla(p.muted),
+                                    hsla(p.foreground),
+                                ))
                                 .child(
                                     div()
                                         .flex_shrink_0()

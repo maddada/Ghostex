@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::to_bytes;
 use ghostex_gx_chat_core::headless::{offer_of, HeadlessChat};
+use ghostex_gx_protocol::suggestion_ratings;
 use serde_json::{json, Map, Value};
 
 use crate::coordinators::SessionKey;
@@ -578,11 +579,14 @@ fn grouped(
             continue;
         }
         pings.sort_by_key(ping_order);
+        // Suggestions by their rating, and inside each the newest first.
         for rows in [&mut finished, &mut suggestions] {
             // What waits for a yes to merge first (gx-chat-core extras/row_asks.rs).
             rows.sort_by_key(|item| {
                 let asks = item["asksMerge"] == true;
-                std::cmp::Reverse((asks, item["at"].as_i64().unwrap_or(0)))
+                let rating = suggestion_ratings::rank(item["priority"].as_str().unwrap_or(""));
+                let newest = std::cmp::Reverse(item["at"].as_i64().unwrap_or(0));
+                (!asks, rating, newest)
             });
         }
         let unread = pings.iter().filter(|item| item["unread"] == true).count();

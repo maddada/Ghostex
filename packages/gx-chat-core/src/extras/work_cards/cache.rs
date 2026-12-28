@@ -293,6 +293,7 @@ pub struct DockInputs {
     board_answers: BTreeMap<String, String>,
     board_answer_versions: BTreeMap<String, String>,
     status_note_reopening: std::collections::BTreeSet<String>,
+    chosen_ratings: BTreeMap<String, crate::extras::suggestion_rating::ChosenRating>,
     work_snoozed: BTreeMap<String, crate::state::WorkSnoozeEntry>,
     page_question_counts: BTreeMap<String, (u64, u64, u64)>,
     answered_page_ids: std::collections::BTreeSet<String>,
@@ -375,6 +376,7 @@ impl DockInputs {
             board_answers: p.board_answers.clone(),
             board_answer_versions: p.board_answer_versions.clone(),
             status_note_reopening: p.status_note_reopening.clone(),
+            chosen_ratings: p.chosen_ratings.clone(),
             work_snoozed: p.work_snoozed.clone(),
             page_question_counts: p.page_question_counts.clone(),
             answered_page_ids: p.answered_page_ids.clone(),
@@ -446,6 +448,7 @@ impl DockInputs {
             board_answers,
             board_answer_versions,
             status_note_reopening,
+            chosen_ratings,
             work_snoozed,
             page_question_counts,
             answered_page_ids,
@@ -528,6 +531,7 @@ impl DockInputs {
         if *board_answers != p.board_answers
             || *board_answer_versions != p.board_answer_versions
             || *status_note_reopening != p.status_note_reopening
+            || *chosen_ratings != p.chosen_ratings
             || *work_snoozed != p.work_snoozed
             || *page_question_counts != p.page_question_counts
             || *answered_page_ids != p.answered_page_ids
