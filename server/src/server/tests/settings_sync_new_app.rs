@@ -108,3 +108,21 @@ async fn the_app_that_already_used_this_wsl_keeps_sending_its_changes_when_it_up
     assert_eq!(desk.settings()[SPACES], json!(false));
     assert_eq!(desk.settings()["chatEnterSends"], json!(true));
 }
+
+#[tokio::test]
+async fn an_app_that_moves_to_a_wsl_that_synced_with_nobody_keeps_its_settings() {
+    let mut wsl = Computer::new("S2b", with(in_use(), chosen())).await;
+    round_alone(&mut wsl).await;
+    wsl.write(with(in_use(), moved_in(json!({ "chatUnsendSeconds": 20 }))));
+    let own = wsl.settings();
+    round_alone(&mut wsl).await;
+    assert_eq!(wsl.settings()["chatUnsendSeconds"], json!(20));
+    // Nor does what the old app had there come up once there is another computer.
+    let mut desk = Computer::new("S1a", in_use()).await;
+    meet(&mut desk, &mut wsl).await;
+    for computer in [&desk, &wsl] {
+        assert_ne!(computer.settings()["chatEnterSends"], json!(false));
+        assert_ne!(computer.settings()["chatQueueWhileWorking"], json!(true));
+    }
+    assert_eq!(wsl.settings()[SPACES], own[SPACES]);
+}

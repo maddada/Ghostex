@@ -30,6 +30,17 @@ impl Engine<'_> {
         if last == self.store.settings_file_from || last.is_none() && app.used_wsl_before {
             return;
         }
+        if !self.store.met_a_computer() {
+            // Nobody else has these values: the app's file starts sync over, as a new computer's,
+            // so what an app long gone had in WSL never comes up again.
+            self.store.entries.retain(|key, _| {
+                setting_of_sync_key(key).is_none() && key != super::unsend_start::STARTED_KEY
+            });
+            for baseline in self.store.value_baselines.values_mut() {
+                baseline.retain(|key, _| setting_of_sync_key(key).is_none());
+            }
+            return;
+        }
         let mut baselines = std::mem::take(&mut self.store.value_baselines);
         for (prefix, baseline) in &mut baselines {
             let (_, defaults) = category_setting_values(prefix, self.settings());
