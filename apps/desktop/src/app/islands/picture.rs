@@ -21,6 +21,12 @@
 //! costs nothing while all is quiet.
 //!
 //! All of it goes for a terminal too, which draws every cell it shows.
+//!
+//! Only on macOS does the engine keep a picture as a texture, which can be drawn smaller and
+//! translucent. On Linux and Windows it draws again what the chat last painted, without laying it out,
+//! so there a picture stands in for a chat at its full size alone: the overview shows the islands
+//! without what they hold, and one that fades is live. A web page is always live there: it is drawn
+//! from a texture that its browser soon replaces.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -46,7 +52,7 @@ const FRESH: Duration = Duration::from_millis(100);
 const FRESH_SMALL: Duration = Duration::from_millis(250);
 
 /// Whether the overview has pictures of what the islands show.
-pub(super) const PICTURED: bool = true;
+pub(super) const PICTURED: bool = cfg!(target_os = "macos");
 
 struct Picture {
     /// Empty until the frame it is recorded in has.
@@ -217,6 +223,9 @@ impl Pictures {
         scale: f32,
         bar: impl FnOnce() -> AnyElement,
     ) -> Option<AnyElement> {
+        if !PICTURED {
+            return None;
+        }
         self.bars.draw(id, look, size, scale, bar)
     }
 
@@ -249,6 +258,9 @@ impl Pictures {
             scale: shrunk,
             ..
         } = look;
+        if !PICTURED && look.small() {
+            return div().size_full().into_any_element();
+        }
         self.small |= look.small();
         self.seen.insert(id);
         self.watch(id, body, cx);
@@ -258,7 +270,13 @@ impl Pictures {
             picture.stale = true;
         }
         let view = body.view();
-        match self.how(&look, window, &view) {
+        static TRY_LIVE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("TRY_LIVE").is_some());
+        let live = !PICTURED && (look.opacity < 1.0 || body.is_page(cx) || *TRY_LIVE);
+        let how = match live {
+            true => How::Live,
+            false => self.how(&look, window, &view),
+        };
+        match how {
             How::Live => {
                 self.leaving.extend(self.kept.remove(&id));
                 self.live_now.insert(id, place);
