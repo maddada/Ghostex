@@ -15,6 +15,8 @@
 //! apps/mobile/app/src/inbox/ (the phone's page).
 
 mod folds;
+#[cfg(not(ghostex_web))]
+mod in_window;
 mod menus;
 mod motion;
 mod page;

@@ -19269,6 +19269,13 @@
       "noTerminalBinding": true
     },
     {
+      "id": "catchUpFullPage",
+      "title": "Catch up: Full Page",
+      "description": "While Catch up is open in the Inbox, give the current item's Live page the whole window, or go back.",
+      "defaultKey": "f",
+      "noTerminalBinding": true
+    },
+    {
       "id": "catchUpReply",
       "title": "Catch up: Reply",
       "description": "While Catch up is open, reply to the current item.",

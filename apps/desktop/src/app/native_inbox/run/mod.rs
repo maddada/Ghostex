@@ -1,13 +1,15 @@
 //! Catch up on the Inbox page: the list stays at the left and each item opens beside it, from a
 //! start that says how much there is to an end that says what was done. gx-core `inbox_run.rs` has
 //! the rules and the decision, gx_store/inbox/run.rs keeps the run; this folder draws it: the list
-//! (list.rs), the start and the end (ends.rs), an item (item.rs) with its bar (bar.rs), and the
-//! Live page in it (live_page.rs, live_page_web.rs) with the ones opened ahead (pages_ahead.rs).
+//! (list.rs), the start and the end (ends.rs), an item (item.rs) with the row over it (top_row.rs)
+//! and its bar (bar.rs, page_bar.rs), and the Live page in it (live_page.rs, live_page_web.rs), also
+//! alone in the window (full_page.rs), with the ones opened ahead (pages_ahead.rs).
 
 mod bar;
 mod deck;
 mod ends;
 mod floating;
+mod full_page;
 mod item;
 mod list;
 #[cfg(not(ghostex_web))]
@@ -16,10 +18,12 @@ mod live_page;
 #[cfg(ghostex_web)]
 #[path = "live_page_web.rs"]
 mod live_page;
+mod page_bar;
 #[cfg(not(ghostex_web))]
 mod pages_ahead;
 mod parts;
 mod secret;
+mod top_row;
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
@@ -117,6 +121,9 @@ pub(in crate::app::native_inbox) struct RunView {
     /// Where it scrolls to for that, and the glide it is on with when that last moved.
     scroll_to: Rc<Cell<Option<f32>>>,
     scrolling: Option<(Spring, Instant)>,
+    /// The reader wants pages alone in the window, and has the top row over one now.
+    wants_full: bool,
+    peeks: bool,
     live: live_page::LivePage,
 }
 
@@ -217,8 +224,7 @@ impl InboxPage {
             self.run_view.reveal.set(false);
         }
         let scrolls = self.scroll_run_list(cx);
-        let shows_page = run.phase == InboxRunPhase::Item
-            && (run.step()).is_some_and(|step| step.entry.row["page"].is_object());
+        let shows_page = self.run_shows_page(run);
         if !shows_page {
             self.hide_live_page(cx);
         }
@@ -236,17 +242,19 @@ impl InboxPage {
             InboxRunPhase::Item => self.render_run_item(run, p, window, cx),
             InboxRunPhase::End => self.render_run_end(run, p, window, cx),
         };
-        // A page that has the list's room slides it away; every other card shows it.
-        let share = self.look().list_share();
-        let list = (has_list && share > 0.0).then(|| {
+        let bare = self.look().is_bare();
+        let list = (has_list && !bare).then(|| {
             div()
                 .flex_shrink_0()
                 .h_full()
-                .ml(at(-self.run_list_width() * (1.0 - share)))
                 .when(split.moving(), |list| list.w_full())
                 .child(self.render_run_list(run, split, p, window, cx))
         });
-        let pane = v_flex().min_w_0().h_full().pt(at(8.0)).child(pane);
+        let pane = v_flex()
+            .min_w_0()
+            .h_full()
+            .when(!shows_page, |pane| pane.pt(at(8.0)))
+            .child(pane);
         let sides = h_flex()
             .relative()
             .flex_1()
@@ -263,18 +271,22 @@ impl InboxPage {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(div().flex_shrink_0().w_full().h(px(2.0)).mt(px(-1.0)).when(
-                run.phase != InboxRunPhase::Start,
-                |line| {
-                    line.child(
-                        div()
-                            .h_full()
-                            .w(relative(run.progress()))
-                            .when(split.moving(), |line| line.opacity(split.pane.opened))
-                            .bg(hsla(p.foreground)),
-                    )
-                },
-            ))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w_full()
+                    .h(px(if bare { 0.0 } else { 2.0 }))
+                    .mt(px(if bare { 0.0 } else { -1.0 }))
+                    .when(run.phase != InboxRunPhase::Start && !bare, |line| {
+                        line.child(
+                            div()
+                                .h_full()
+                                .w(relative(run.progress()))
+                                .when(split.moving(), |line| line.opacity(split.pane.opened))
+                                .bg(hsla(p.foreground)),
+                        )
+                    }),
+            )
             .child(sides)
             .children(self.catch_up_pulse(split.moving() || scrolls))
             .into_any_element()
@@ -451,6 +463,12 @@ impl InboxPage {
     fn take_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
         live_page::reclaim_keyboard(window);
         window.focus(&self.focus, cx);
+    }
+
+    /// Whether the item on screen is a Live page.
+    fn run_shows_page(&self, run: &InboxRun) -> bool {
+        run.phase == InboxRunPhase::Item
+            && (run.step()).is_some_and(|step| step.entry.row["page"].is_object())
     }
 
     /// The item on screen.
@@ -686,12 +704,18 @@ impl InboxPage {
             return took;
         }
         if keys.key == "escape" && plain {
-            self.stop_run(cx);
+            if !self.leave_full_page(cx) {
+                self.stop_run(cx);
+            }
             return true;
         }
         // A key held down goes through nothing on its own.
         if event.is_held {
             return false;
+        }
+        if bound("catchUpFullPage", keys) && self.run_shows_page(run) && !self.run_floats(cx) {
+            self.toggle_full_page(cx);
+            return true;
         }
         let on_page = self.focus.is_focused(window)
             || (self.row_focus.borrow().values()).any(|row| row.is_focused(window));

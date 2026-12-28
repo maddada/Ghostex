@@ -957,6 +957,9 @@ pub struct GhostexGpuiApp {
     pub(crate) sidebar_hidden_for_narrow_window: bool,
     /// The main window is in full screen, as of its last render (`window_controls_shown`, `window_controls_reserved`).
     pub(crate) main_window_fullscreen: bool,
+    /// A Live page has the whole window, without the lights over it, as of the last render
+    /// (native_inbox/in_window.rs).
+    pub(crate) window_lights_away: bool,
     /// Whether the sidebar's account usage strip is showing. Hidden by default; the Commands row's chart button is what shows and hides it.
     pub(crate) sidebar_usage_visible: bool,
     pub(crate) sidebar_drag: Option<SidebarDragState>,

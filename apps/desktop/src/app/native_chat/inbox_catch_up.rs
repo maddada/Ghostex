@@ -967,7 +967,12 @@ impl NativeChatView {
             url,
             page_id: text(&card, "pageId"),
             title: text(&card, "title"),
-            head: page_head(status_meta(&card), self.sender_line(&card, p, cx), why, p),
+            head: Some(page_head(
+                status_meta(&card),
+                self.sender_line(&card, p, cx),
+                why,
+                p,
+            )),
             notice,
             open: card,
         };
@@ -1058,12 +1063,12 @@ impl NativeChatView {
             url,
             page_id: text(&ask["open"]["page"], "pageId"),
             title: text(&ask, "title"),
-            head: page_head(
+            head: Some(page_head(
                 joined([text(&ask, "from"), text(&ask["row"], "age")]),
                 self.sender_line(&ask["row"], p, cx),
                 why,
                 p,
-            ),
+            )),
             notice,
             open: ask,
         };

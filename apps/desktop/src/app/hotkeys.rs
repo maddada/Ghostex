@@ -169,6 +169,7 @@ pub(crate) fn gpui_chat_owned_hotkey_action_id(action_id: &str) -> bool {
             | "catchUpLater"
             | "catchUpRead"
             | "catchUpOpenLink"
+            | "catchUpFullPage"
             | "catchUpReply"
             | "catchUpDetails"
             | "catchUpUndo"
@@ -383,6 +384,7 @@ pub(crate) const GPUI_DEFAULT_GHOSTEX_HOTKEYS: &[(&str, &str)] = &[
     ("catchUpLater", "left"),
     ("catchUpRead", "right"),
     ("catchUpOpenLink", "o"),
+    ("catchUpFullPage", "f"),
     ("catchUpReply", "r"),
     ("catchUpDetails", "d"),
     ("catchUpUndo", "z"),

@@ -95,6 +95,7 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("catchUpLater"),
                 J::Str("catchUpRead"),
                 J::Str("catchUpOpenLink"),
+                J::Str("catchUpFullPage"),
                 J::Str("catchUpReply"),
                 J::Str("catchUpDetails"),
                 J::Str("catchUpUndo"),
