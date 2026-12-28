@@ -1,7 +1,7 @@
 //! Spaces and project groups as synced keys, and back.
 //!
 //! Keys are `spaces/<kind>/<field>/<id>`:
-//! - `space/exists|name|icon|color|hidden|logo|iconSource|pos/<spaceId>`
+//! - `space/exists|name|icon|color|hidden|muted|logo|iconSource|pos/<spaceId>`
 //! - `group/exists|title|color|space|pos/<groupId>` (`space` is the Space the group is in, or null)
 //! - `repo/place|pos/<repository key>`: where a repository is filed, `{"space": id}`,
 //!   `{"group": id}`, `{"space": null}` once it was taken out of every Space, or null (a first
@@ -298,6 +298,11 @@ fn values(local: LocalSpaces<'_>) -> BTreeMap<String, Value> {
                 .and_then(Value::as_bool)
                 .unwrap_or(false)),
         );
+        // Mute space, `false` too for the same reason.
+        out.insert(
+            key("space", "muted", &space_id),
+            json!(space.get("muted").and_then(Value::as_bool).unwrap_or(false)),
+        );
         // The uploaded logo (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs `is_space_logo`),
         // `""` for none so a Remove logo reaches the other computers. An older computer ignores it.
         out.insert(
@@ -585,6 +590,18 @@ pub fn apply_spaces_entries(
             })
             .unwrap_or(false);
         entry["hidden"] = json!(hidden);
+        let muted = value_of("space", "muted", space)
+            .and_then(Value::as_bool)
+            .or_else(|| {
+                local
+                    .spaces
+                    .get("spaces")
+                    .and_then(|spaces| spaces.get(space.as_str()))
+                    .and_then(|local| local.get("muted"))
+                    .and_then(Value::as_bool)
+            })
+            .unwrap_or(false);
+        entry["muted"] = json!(muted);
         let logo = value_of("space", "logo", space)
             .and_then(|value| value.as_str().map(str::to_string))
             .or_else(|| local_text(local.spaces, "spaces", space, "logo"))
@@ -754,6 +771,20 @@ pub fn describe_spaces_key(
         let state = |value: &Option<Value>| match value {
             Some(Value::Bool(true)) => "hidden",
             _ => "shown",
+        };
+        return Some(format!(
+            "Space “{}” is {}, as on {}; {} had it {}.",
+            name_of("space", id),
+            state(&conflict.kept.value),
+            conflict.kept.origin_name,
+            conflict.lost.origin_name,
+            state(&conflict.lost.value),
+        ));
+    }
+    if (kind, field) == ("space", "muted") {
+        let state = |value: &Option<Value>| match value {
+            Some(Value::Bool(true)) => "muted",
+            _ => "not muted",
         };
         return Some(format!(
             "Space “{}” is {}, as on {}; {} had it {}.",

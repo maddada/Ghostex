@@ -224,6 +224,7 @@ fn cached_set(db: &Connection, build: bool, metadata: bool) -> Option<Arc<Projec
                     .map(|project_id| (project_id.to_string(), index))
             })
             .collect();
+        crate::inbox_list::take_in_worktrees(&projects);
         let set = Arc::new(ProjectSet {
             projects,
             by_id,
@@ -245,6 +246,9 @@ pub(crate) enum ListProjectsResult {
     Read(Vec<Value>),
     Current(String),
     Versioned(Arc<ProjectSet>, String),
+    /// The same list with `mutedProjectIds`, for another computer that asks with `mutes`: a mute
+    /// changes no project row, so the kept text knows nothing of it.
+    WithMutes(Box<ListProjectsResult>),
 }
 
 impl serde::Serialize for ListProjectsResult {
@@ -254,6 +258,26 @@ impl serde::Serialize for ListProjectsResult {
             projects: &'a [Value],
         }
         match self {
+            Self::WithMutes(list) => {
+                let muted = match list.as_ref() {
+                    Self::Cached(set)
+                    | Self::CachedSlim(set)
+                    | Self::CachedSlimChosenIconRefs(set)
+                    | Self::Versioned(set, _) => crate::inbox_list::muted_ids(&set.projects),
+                    Self::Read(projects) => crate::inbox_list::muted_ids(projects),
+                    Self::Current(_) | Self::WithMutes(_) => Vec::new(),
+                };
+                if muted.is_empty() {
+                    return list.serialize(serializer);
+                }
+                let failed = <S::Error as serde::ser::Error>::custom::<serde_json::Error>;
+                let list = serde_json::to_string(list).map_err(failed)?;
+                let muted = serde_json::to_string(&muted).map_err(failed)?;
+                let open = list.strip_suffix('}').unwrap_or(&list);
+                RawValue::from_string(format!("{open},\"mutedProjectIds\":{muted}}}"))
+                    .map_err(failed)?
+                    .serialize(serializer)
+            }
             Self::Current(revision) => {
                 serde_json::json!({"projectsCurrent":true,"projectsRevision":revision})
                     .serialize(serializer)

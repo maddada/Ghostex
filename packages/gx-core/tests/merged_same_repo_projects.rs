@@ -661,3 +661,53 @@ fn renaming_a_guest_subgroup_updates_merged_sidebar_incrementally() {
         Some("Renamed Group")
     );
 }
+
+/// A mute reaches a project's copies on other computers with Separate by machine on too, where the
+/// list has no merge to ask. It finds the same copies the merged list shows as one project.
+#[test]
+fn copies_on_other_computers_are_found_without_the_merged_list() {
+    let mut core = one_computer();
+    let remote = MachineId::Remote(REMOTE.to_string());
+    let theirs = [
+        Project {
+            id: "R-MONO",
+            path: "C:\\dev\\monorepo",
+            root: "C:\\dev\\monorepo",
+            sessions: &["R1"],
+        },
+        Project {
+            id: "R-PX",
+            path: "C:\\dev\\monorepo\\product-x",
+            root: "C:\\dev\\monorepo",
+            sessions: &["R2"],
+        },
+    ];
+    core.handle_raw_frame(remote.clone(), &frame("S9r", ORIGIN, &theirs), NOW_MS)
+        .expect("the remote frame parses");
+    let key = |machine: &MachineId, id: &str| ghostex_gx_core::ProjectKey {
+        machine: machine.clone(),
+        project_id: id.to_string(),
+    };
+    let copies = |core: &Core, project| {
+        ghostex_gx_core::copies_on_other_computers(core.presentation(), &project)
+    };
+    let mut connection = |core: &mut Core, update| {
+        let machine = remote.clone();
+        core.handle(Event::Connection { machine, update }, NOW_MS);
+    };
+    // Away: that computer can't be told.
+    connection(&mut core, ConnectionUpdate::Lost { error: None });
+    assert_eq!(copies(&core, key(&MachineId::Local, "PX")), vec![]);
+    connection(&mut core, ConnectionUpdate::Live);
+    for (mine, their) in [("MONO", "R-MONO"), ("PX", "R-PX")] {
+        assert_eq!(
+            copies(&core, key(&MachineId::Local, mine)),
+            vec![key(&remote, their)]
+        );
+        assert_eq!(
+            copies(&core, key(&remote, their)),
+            vec![key(&MachineId::Local, mine)]
+        );
+    }
+    assert_eq!(copies(&core, key(&MachineId::Local, "TR")), vec![]);
+}

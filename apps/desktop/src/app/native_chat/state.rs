@@ -701,6 +701,8 @@ pub(crate) struct NativeChatView {
     /// Armed Delayed Send / Close After Done labels drawn on the working card, set by the app (session_chat_armed_actions.rs).
     pub(crate) armed_actions: Value,
     pub(crate) collapsed: FoldKeys,
+    /// The quiet lines kept open under a reader after the agent stopped (`quiet_view_hold.rs`).
+    pub(super) held_quiet_lines: std::collections::HashSet<String>,
     /// How each fenced block the reader has touched wraps; untouched Inbox blocks wrap by default.
     pub(super) code_wrap: Arc<HashMap<String, bool>>,
     /// React's remembered last choice (session-chat-code-wrap.ts (deleted 2026-10-01)): the blocks that
@@ -1232,6 +1234,7 @@ impl NativeChatView {
             detail_sync_scheduled: false,
             armed_actions: Value::Array(Vec::new()),
             collapsed: FoldKeys::default(),
+            held_quiet_lines: Default::default(),
             code_wrap: Arc::new(HashMap::new()),
             code_wrap_default: false,
             code_expanded: Arc::new(HashSet::new()),
@@ -2104,6 +2107,7 @@ impl NativeChatView {
         if !snapshot_changed {
             drop(drawn);
         } else {
+            self.hold_read_quiet_lines(&drawn);
             self.remeasure_changed_quiet_rows(&drawn);
             drop_off_main_thread(drawn, cx);
         }
@@ -2315,9 +2319,14 @@ impl NativeChatView {
                     self.draft_revision = entry["version"]["revision"].as_u64().unwrap_or(1);
                     let restored = if entry["parked"] == true || entry["submitted"] == true { String::new() } else { entry["text"].as_str().unwrap_or_default().to_string() };
                     // Text that went in before the chat box was ready (typed keys or a review
-                    // comment pill) joins the restored draft the way a later one would.
+                    // comment pill) joins the restored draft.
                     let draft = match &local_draft {
-                        Some(local) => ghostex_gx_chat_core::composer::review_comments::append_to_draft(&restored, local),
+                        Some(local) => ghostex_gx_chat_core::composer::view_drafts::join_early_text(
+                            &restored,
+                            entry["updatedAt"].as_f64(),
+                            local,
+                            crate::app::gx_chat::now_millis() as f64,
+                        ),
                         None => restored,
                     };
                     let current_text = live_input.as_deref().unwrap_or(self.draft.as_str());

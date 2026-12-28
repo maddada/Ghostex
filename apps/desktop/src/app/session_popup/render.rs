@@ -60,6 +60,7 @@ type PopupSignature = (
     bool,
     bool,
     bool,
+    bool,
     u64,
     Vec<(bool, bool, usize)>,
 );
@@ -120,6 +121,7 @@ fn popup_signature(
         popup.pinned,
         popup.expanded,
         app.gx_store_sidebar_list_ready(),
+        app.session_popup_can_hand_over_keyboard(id, cx),
         window_glass_redraw_key(),
         work,
     ))
@@ -278,7 +280,14 @@ impl Render for SessionPopupRoot {
             cx,
         );
         let body = app.update(cx, |app, cx| {
-            app.render_session_popup_window(id, window, cx)
+            let body = app.render_session_popup_window(id, window, cx);
+            // Behind another window it waits: that this one comes forward draws it again.
+            if window.is_window_active() && app.session_popup_can_hand_over_keyboard(id, cx) {
+                cx.defer_in(window, move |app, window, cx| {
+                    app.session_popup_hand_over_keyboard(id, window, cx);
+                });
+            }
+            body
         });
         let drop_app = self.app.clone();
         // Under an art theme the pop-up paints the artwork under its body, as a workspace window
@@ -373,8 +382,7 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|key| self.session_popup_shell_session(key))
             .and_then(|id| self.agents_terminal_agent_icon(id));
-        // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
-        window.set_window_title(&crate::app::screenshot_mode::masked_string(title.clone()));
+        crate::app::window::window_name::name_window(window, &title, cx);
         // The selected session's Work panel, from the popup's own header.
         let work = active
             .as_ref()

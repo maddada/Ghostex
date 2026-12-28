@@ -15,6 +15,7 @@ mod computer_startup;
 mod first_page;
 mod marked_sections_preview;
 mod memory_guard;
+mod muted;
 mod powershell;
 mod sidebar;
 mod sidebar_look;
@@ -66,6 +67,8 @@ pub(crate) struct GeneralTab {
     /// The Terminal page's font, size, colour, text and Commands pane rows, which the Interface
     /// pages' view draws (theme/terminal_page.rs).
     terminal_rows: Option<Entity<ThemeTab>>,
+    /// The Notifications page's Muted list (muted.rs): the Inbox's answer, once asked for.
+    muted: muted::MutedList,
 }
 
 impl GeneralTab {
@@ -90,6 +93,7 @@ impl GeneralTab {
             fields: FieldStates::default(),
             powershell: powershell::PowerShellState::default(),
             // The preview binary's `marked-preview` state opens the Marked sections Preview.
+            muted: Default::default(),
             marked_preview: (chat && preview_state.as_deref() == Some("marked-preview"))
                 .then(|| cx.focus_handle()),
             // The preview binary's `browser-runtime-uninstall` state opens the Uninstall dialog.
