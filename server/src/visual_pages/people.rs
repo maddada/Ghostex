@@ -82,11 +82,14 @@ pub(crate) async fn read(
         .to_string();
     let body = tokio::task::spawn_blocking(move || {
         let root = &state.paths.root_dir;
-        // Before the record, so an answer that comes meanwhile is never taken for one shown.
-        let as_of = chrono::Utc::now().timestamp_millis();
-        let record = read_record_shared(root, &id)?;
+        let Some(record) = read_record_shared(root, &id) else {
+            return Err(page_exists(root, &id));
+        };
         let entries = record["outsideAnswers"].as_array();
         let entries = entries.map(Vec::as_slice).unwrap_or_default();
+        // The newest answer in it, not the clock: an answer gets its time a moment before it can be
+        // read here, and would count as seen without ever being shown.
+        let as_of = newest(entries);
         let broadcast = crate::session_chat_notice::screenshot_mode_on_at(&state.paths);
         let rev = revision(entries, broadcast);
         let mut body = json!({
@@ -105,13 +108,14 @@ pub(crate) async fn read(
             };
             body["outsideAnswers"] = shown["outsideAnswers"].clone();
         }
-        Some(body)
+        Ok(body)
     })
     .await;
     match body {
-        Ok(Some(body)) => reply(StatusCode::OK, body),
-        Ok(None) => no_such_page(),
-        Err(_) => reply(
+        Ok(Ok(body)) => reply(StatusCode::OK, body),
+        // The page stops asking at a 404, so one that could not be read for a moment is none.
+        Ok(Err(false)) => no_such_page(),
+        Ok(Err(true)) | Err(_) => reply(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"ok": false, "error": "The answers could not be read."}),
         ),
@@ -140,6 +144,16 @@ pub(crate) async fn note_seen(state: Arc<AppState>, path: String, body: Body) ->
     })
     .await;
     reply(StatusCode::OK, json!({"ok": true}))
+}
+
+fn newest(entries: &[Value]) -> i64 {
+    entries
+        .iter()
+        .filter_map(|entry| entry["answeredAt"].as_str())
+        .filter_map(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.timestamp_millis())
+        .max()
+        .unwrap_or_default()
 }
 
 fn no_such_page() -> RoutedResponse {

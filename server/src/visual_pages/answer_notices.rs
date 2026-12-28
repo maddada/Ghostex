@@ -176,10 +176,17 @@ pub(super) fn note_seen(root: &Path, id: &str, as_of_ms: i64) -> bool {
     true
 }
 
-/// Seen was pressed in the Inbox.
+/// Seen was pressed in the Inbox: what its line stood for, not an answer still on its way.
 pub(crate) fn note_answers_seen(state: &crate::server::AppState, id: &str) {
-    let now = chrono::Utc::now().timestamp_millis();
-    if note_seen(&state.paths.root_dir, id, now) {
+    let root = &state.paths.root_dir;
+    let id = current(root, id);
+    let held = seen();
+    let newest = (read(root).iter())
+        .filter(|(own, _)| current(root, own) == id)
+        .map(|(_, notice)| notice.at_ms)
+        .max();
+    drop(held);
+    if newest.is_some_and(|at_ms| note_seen(root, &id, at_ms)) {
         tell(state);
     }
 }
