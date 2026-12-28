@@ -780,6 +780,8 @@ pub(crate) struct NativeChatView {
     /// The whole chat view's own focus (`render.rs`), taken by a click on the transcript's empty space.
     pub(super) surface_focus: gpui::FocusHandle,
     pub(crate) pane_focused: bool,
+    /// Another pane of Flow's strip is in front, and the keyboard is its (`island_is_behind`).
+    pub(crate) pane_behind: bool,
     /// Last `snapshot["announcement"]["seq"]` seen by this view, so each new announcement fires
     /// once and stale announcements from a retained core never re-fire on attach.
     pub(super) last_announced_seq: Option<u64>,
@@ -1278,6 +1280,7 @@ impl NativeChatView {
             subagent_focused: false,
             surface_focus: cx.focus_handle(),
             pane_focused: false,
+            pane_behind: false,
             last_announced_seq: None,
             active_announcement: None,
             composer_focused: false,
@@ -1528,8 +1531,10 @@ impl NativeChatView {
                 self.surface_focus.clone().focus(window, cx);
             }
         }
-        // Catch up covers the chat box, which gets the keyboard once it closes.
-        if self.focus_requested && !self.inbox_catch_up().is_object() {
+        // Catch up covers the chat box, which gets the keyboard once it closes. A chat behind
+        // another pane waits too: a worktree that can't be set up puts the message back in its box
+        // while the user already types the next one elsewhere.
+        if self.focus_requested && !self.pane_behind && !self.inbox_catch_up().is_object() {
             self.focus_requested = false;
             if let Some(input) = &self.input {
                 let composer = input.read(cx).focus_handle(cx);

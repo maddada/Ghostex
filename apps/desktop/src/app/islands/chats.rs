@@ -237,6 +237,15 @@ impl GhostexGpuiApp {
             .map(shell_id)
     }
 
+    /// Whether another pane than this session's is in front. Never for one that is popped out.
+    pub(crate) fn island_is_behind(&self, session: TerminalSessionId) -> bool {
+        let front = self.islands.focused.filter(|_| self.islands_on());
+        let Some(id) = content_id(session) else {
+            return false;
+        };
+        front.is_some_and(|front| front != id) && !self.islands.popped.contains_key(&id)
+    }
+
     /// Brings the chats and terminals, the keyboard, the sidebar's selection and the saved layout in
     /// line with the strip. Nothing happens when they are.
     pub(crate) fn islands_reconcile(&mut self, cx: &mut Context<Self>) {

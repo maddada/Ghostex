@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🌊 Ghostex Flow
+
+- **What you type right after New session goes to the new chat.** Its pane is there from the click or the key on and keeps your letters until the chat has started, also when an agent is slow or another chat's worktree fails meanwhile. Before, the first letters landed in the chat you came from.
+
 ## 15.0.0 - 2026-12-28
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.

@@ -443,7 +443,7 @@ impl GhostexGpuiApp {
             let scope = self.gx_store_flow_scope();
             let list = self.gx_store_flow_list();
             if scope.has_home() || list.is_some_and(|list| !scope.is_empty(&list)) {
-                self.gx_store_start_flow_chat(cx);
+                self.gx_store_start_flow_chat_for(false, cx);
             }
         }
     }
