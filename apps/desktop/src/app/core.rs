@@ -1092,6 +1092,14 @@ pub struct GhostexGpuiApp {
     pub(crate) titlebar_popup_menu: Option<GpuiTitlebarPopupState>,
     pub(crate) context_menu: Option<crate::app::context_menu::GpuiContextMenu>,
     pub(crate) titlebar_popup_window: Option<WindowHandle<GpuiTitlebarPopupWindow>>,
+    /// The page of another computer that was asked to open outside (open_outside_notice.rs).
+    pub(crate) outside_ask: Option<crate::app::open_outside_notice::OutsideAsk>,
+    pub(crate) outside_asks: u64,
+    /// The link of another computer that was asked to open outside (open_link_outside.rs).
+    pub(crate) link_outside_ask: Option<crate::app::open_link_outside::LinkOutsideAsk>,
+    /// Where each Browser pane's Open Externally is, and in which window.
+    pub(crate) browser_outside_buttons:
+        Rc<std::cell::RefCell<HashMap<BrowserPaneId, (gpui::WindowId, Bounds<Pixels>)>>>,
     /// The zoom and the bell an open Notifications dropdown was last fitted to
     /// (`fit_open_notifications_dropdown`).
     pub(crate) notifications_dropdown_fitted: Option<(f32, Bounds<Pixels>)>,

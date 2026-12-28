@@ -104,9 +104,11 @@ impl NativeChatView {
         if !self.board.docked && frame.extent <= 0.0 {
             return div().into_any_element();
         }
-        let Some(board) = self.board_value().cloned() else {
+        if self.board_value().is_none() {
             return div().into_any_element();
-        };
+        }
+        let snapshot = self.snapshot.clone();
+        let board = &snapshot["coordinatorBoard"];
         let p = ChatAppearance::current(&self.snapshot).on_window_glass(
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
@@ -132,7 +134,7 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .px(px(10.0 * s))
                     .pt(px(8.0 * s))
-                    .children(self.board_header(&board, BoardPlace::Docked, &p, cx)),
+                    .children(self.board_header(board, BoardPlace::Docked, &p, cx)),
             )
             .child(
                 div()
@@ -145,7 +147,7 @@ impl NativeChatView {
                     .pb(px(10.0 * s))
                     .opacity(frame.opening_content_opacity() * frame.closing_content_opacity())
                     .child(self.board_groups(
-                        &board,
+                        board,
                         BoardPlace::Docked,
                         &self.board.scroll,
                         &p,
@@ -164,7 +166,7 @@ impl NativeChatView {
             board,
             |row| self.enrich_board_dock(row).0,
             |id, group| {
-                let (rows, more, _) = self.effective_board_group_rows(id, group);
+                let (rows, _, more, _) = self.effective_board_group_rows(id, group);
                 (rows, more)
             },
         );
@@ -177,7 +179,9 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let board = self.board_value()?.clone();
+        self.board_value()?;
+        let snapshot = self.snapshot.clone();
+        let board = &snapshot["coordinatorBoard"];
         Some(
             div()
                 .id("chat-coordinator-board-menu")
@@ -187,7 +191,7 @@ impl NativeChatView {
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .children(self.board_header(&board, BoardPlace::Floating, p, cx))
+                .children(self.board_header(board, BoardPlace::Floating, p, cx))
                 .child(
                     div()
                         .id("chat-coordinator-board-menu-list")
@@ -199,7 +203,7 @@ impl NativeChatView {
                         .px(px(10.0 * p.scale))
                         .pt(px(4.0 * p.scale))
                         .child(self.board_groups(
-                            &board,
+                            board,
                             BoardPlace::Floating,
                             &self.board.menu_scroll,
                             p,
@@ -484,7 +488,7 @@ impl NativeChatView {
         let mut list = div().flex().flex_col().w_full().min_w_0();
         // While a card is dragged, the groups it can land in show even when empty (an empty group
         // is otherwise left out: the 2026-11-05 decision in the core).
-        let mut groups = board["groups"].as_array().cloned().unwrap_or_default();
+        let mut groups = std::borrow::Cow::Borrowed(board_rows(board, "groups"));
         if cx.has_active_drag() {
             for (index, (id, title)) in DROP_GROUPS.iter().enumerate() {
                 if groups.iter().any(|group| group["id"] == *id) {
@@ -499,13 +503,13 @@ impl NativeChatView {
                             .is_none_or(|other| other > index)
                     })
                     .unwrap_or(groups.len());
-                groups.insert(
+                groups.to_mut().insert(
                     at,
                     json!({"id": id, "title": title, "count": 0, "open": false, "rows": []}),
                 );
             }
         }
-        for group in &groups {
+        for group in groups.iter() {
             let id = text(group, "id");
             let open = self.effective_board_group_open(&id, group);
             let count = group["count"].as_u64().unwrap_or(0);
@@ -590,9 +594,10 @@ impl NativeChatView {
             // The docked column's and the floating card's width, less the list's and the card's
             // padding.
             let inner = BOARD_WIDTH - 2.0 * 10.0 - 2.0 * CARD_PAD - 2.0 - BADGE_ROOM;
-            let (shown_rows, more, not_shown) = self.effective_board_group_rows(&id, group);
-            for row in &shown_rows {
-                cards = cards.child(self.board_card(row, inner, scroll, &id, p, cx));
+            let (shown_rows, from, more, not_shown) = self.effective_board_group_rows(&id, group);
+            for at in 0..shown_rows.len() {
+                let row = BoardRow::new(&self.snapshot, &id, from, at);
+                cards = cards.child(self.board_card_in_view(row, inner, scroll, p, cx));
             }
             list = list.child(section.child(cards));
             if !more.is_empty() {

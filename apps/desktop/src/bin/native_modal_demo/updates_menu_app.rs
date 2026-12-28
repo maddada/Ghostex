@@ -798,8 +798,13 @@ pub(crate) mod titlebar {
 
 /// The link menu (app/link_menu.rs), which the previews leave out.
 pub(crate) mod link_menu {
-    pub(crate) fn text_view_link_menu()
-    -> impl Fn(&str, gpui::Modifiers, &mut gpui::Window, &mut gpui::App) + Send + Sync + 'static
+    pub(crate) fn open_link(url: &str, _computer: Option<String>, cx: &mut gpui::App) {
+        cx.open_url(url);
+    }
+
+    pub(crate) fn text_view_link_menu(
+        _computer: Option<String>,
+    ) -> impl Fn(&str, gpui::Modifiers, &mut gpui::Window, &mut gpui::App) + Send + Sync + 'static
     {
         |_, _, _, _| {}
     }
