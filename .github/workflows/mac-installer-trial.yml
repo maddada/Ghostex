@@ -1,58 +1,36 @@
 name: Mac installer trial
 
-# For one commit only: which way of reading words from a picture works on GitHub's macOS 27.
+# For one commit only: the permission check's reading, on pictures from earlier runs.
 on:
   push:
     branches: ['mac-installer-trial/**']
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
   reading:
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27, macos-26]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Try each way
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+      - name: Read them
         run: |
+          awk '/<<.SWIFT.$/{f=1;next}/^SWIFT$/{f=0}f' tooling/release-gpui/macos-installer-permission-check.sh >"$RUNNER_TEMP/words.swift"
           cd "$RUNNER_TEMP"
-          cat >t.swift <<'SWIFT'
-          import AppKit
-          import Vision
-          let shot = NSImage(contentsOfFile: "s.png")!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
-          print("size", shot.width, shot.height, "revisions", VNRecognizeTextRequest.supportedRevisions)
-          func go(_ name: String, _ setup: (VNRecognizeTextRequest) throws -> Void) {
-            let r = VNRecognizeTextRequest()
-            r.usesLanguageCorrection = false
-            do {
-              try setup(r)
-              try VNImageRequestHandler(cgImage: shot).perform([r])
-              print("OK", name, (r.results ?? []).compactMap { $0.topCandidates(1).first?.string }.prefix(8))
-            } catch { print("FAILED", name, error, (error as NSError).domain, (error as NSError).code) }
-          }
-          func cpu(_ r: VNRecognizeTextRequest) throws {
-            for (stage, devices) in try r.supportedComputeStageDevices {
-              for d in devices { if case .cpu = d { r.setComputeDevice(d, for: stage) } }
-            }
-          }
-          go("accurate") { $0.recognitionLevel = .accurate }
-          go("fast") { $0.recognitionLevel = .fast }
-          go("accurate cpu") { $0.recognitionLevel = .accurate; try cpu($0) }
-          go("fast cpu") { $0.recognitionLevel = .fast; try cpu($0) }
-          for v in VNRecognizeTextRequest.supportedRevisions { go("accurate revision \(v)") { $0.recognitionLevel = .accurate; $0.revision = v } }
-          SWIFT
-          swiftc -o t t.swift 2>&1 | grep -E 'error' || true
-          screencapture -x s.png; ls -l s.png
-          ./t || true
-          cat >u.swift <<'SWIFT'
-          import AppKit
-          import Vision
-          let shot = NSImage(contentsOfFile: "s.png")!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
-          do {
-            var r = RecognizeTextRequest(); r.recognitionLevel = .accurate
-            let found = try await r.perform(on: shot)
-            print("OK new request", found.compactMap { $0.topCandidates(1).first?.string }.prefix(8))
-          } catch { print("FAILED new request", error) }
-          SWIFT
-          swiftc -o u u.swift 2>&1 | grep -E 'error' || true
-          ./u || true
+          swiftc -O -o words words.swift 2>&1 | grep error || true
+          gh run download 52252842893 --repo maddada/Ghostex -n ghostex-14.3.0-mac-installer-permissions-macos-26 -D page
+          gh run download 52246888828 --repo maddada/Ghostex -n ghostex-14.3.0-mac-installer-permissions-xcode-27 -D welcome
+          for f in welcome/last.png page/permissions-page.png page/macos-answered.png page/after.png page/started-again.png page/control.png; do
+            echo "== $f"; ./words "$f" | grep -iE 'skip|micro|allow'; echo "skip: $(./words "$f" 'Skip for now' 'Skip for now')  allow: $(./words "$f" Microphone Allow)"
+          done

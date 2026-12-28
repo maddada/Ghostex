@@ -78,23 +78,46 @@ cat >"$WORK/words.swift" <<'SWIFT'
 import AppKit
 import Vision
 
-let shot = NSImage(contentsOfFile: CommandLine.arguments[1])!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+let arguments = CommandLine.arguments
+let shot = NSImage(contentsOfFile: arguments[1])!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
 let screen = CGDisplayBounds(CGMainDisplayID())
-let request = VNRecognizeTextRequest()
-request.recognitionLevel = .accurate
-request.usesLanguageCorrection = false
-try VNImageRequestHandler(cgImage: shot).perform([request])
-let words = (request.results ?? []).compactMap { found -> (String, CGFloat, CGFloat)? in
-	guard let text = found.topCandidates(1).first?.string else { return nil }
-	return (text, found.boundingBox.midX * screen.width, (1 - found.boundingBox.midY) * screen.height)
+
+// Larger, because the fast reading below misses small letters.
+let large = CGContext(
+	data: nil, width: shot.width * 3, height: shot.height * 3, bitsPerComponent: 8, bytesPerRow: 0,
+	space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+large.interpolationQuality = .high
+large.draw(shot, in: CGRect(x: 0, y: 0, width: large.width, height: large.height))
+
+func read(_ level: VNRequestTextRecognitionLevel) throws -> [VNRecognizedText] {
+	let request = VNRecognizeTextRequest()
+	request.recognitionLevel = level
+	request.usesLanguageCorrection = false
+	try VNImageRequestHandler(cgImage: large.makeImage()!).perform([request])
+	return (request.results ?? []).compactMap { $0.topCandidates(1).first }
 }
-if CommandLine.arguments.count < 4 {
-	for (text, x, y) in words { print("\(Int(x)) \(Int(y)) \(text)") }
-} else if let row = words.first(where: { $0.0.hasPrefix(CommandLine.arguments[2]) }),
-	let button = words.filter({ $0.0 == CommandLine.arguments[3] }).min(by: { abs($0.2 - row.2) < abs($1.2 - row.2) }),
-	abs(button.2 - row.2) < 30
-{
-	print("\(Int(button.1)) \(Int(button.2))")
+
+// GitHub's macOS 27 can't load the accurate reading (seen on 27.0.1, 2026-12-28).
+let texts = try (try? read(.accurate)) ?? read(.fast)
+
+func middle(_ text: VNRecognizedText, _ part: Range<String.Index>) -> CGPoint? {
+	guard let box = try? text.boundingBox(for: part)?.boundingBox else { return nil }
+	return CGPoint(x: box.midX * screen.width, y: (1 - box.midY) * screen.height)
+}
+
+if arguments.count < 4 {
+	for text in texts {
+		if let at = middle(text, text.string.startIndex..<text.string.endIndex) { print("\(Int(at.x)) \(Int(at.y)) \(text.string)") }
+	}
+} else {
+	let row = texts.lazy.filter { $0.string.hasPrefix(arguments[2]) }
+		.compactMap { middle($0, $0.string.startIndex..<$0.string.endIndex) }.first
+	let buttons = texts.compactMap { text in
+		text.string.range(of: arguments[3], options: .backwards).flatMap { middle(text, $0) }
+	}
+	if let row, let button = buttons.min(by: { abs($0.y - row.y) < abs($1.y - row.y) }), abs(button.y - row.y) < 30 {
+		print("\(Int(button.x)) \(Int(button.y))")
+	}
 }
 SWIFT
 words() {
