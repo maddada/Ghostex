@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 use crate::domain::DomainStateError;
 use crate::protocol::rpc_success;
 use crate::security::{Capability, Principal};
+use crate::server::own_call_card_gate::callers_session;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 
 use super::catalog;
@@ -287,15 +288,10 @@ async fn handle_generate(
     let mut input: GenerateInput = serde_json::from_value(Value::Object(params))
         .map_err(|e| bad(format!("Invalid Media Gen parameters: {e}")))?;
 
-    // Bind session identity when called with a session token (cannot spoof another session).
-    if let Principal::Session {
-        project_id,
-        session_id,
-        ..
-    } = caller
-    {
-        input.project_id = Some(project_id.clone());
-        input.session_id = Some(session_id.clone());
+    // Bind session identity when called from inside a session (cannot spoof another session).
+    if let Some((project_id, session_id)) = callers_session(caller) {
+        input.project_id = Some(project_id);
+        input.session_id = Some(session_id);
     }
     // Agents can never bypass spend approval cards with `spendApproved: true`.
     input.spend_approved &= caller.is_users_own_caller();
@@ -575,5 +571,20 @@ mod tests {
         assert_eq!(limit(), before);
         assert_eq!(raise(None).await, StatusCode::OK);
         assert_eq!(limit(), 80.0);
+    }
+
+    /// The card of a request shows in the chat that made it, whatever chat the request names.
+    #[tokio::test]
+    async fn a_request_belongs_to_the_session_it_comes_from() {
+        let from = |claimed_session: Option<&str>| {
+            let claimed_session = claimed_session.map(str::to_string);
+            with_caller(Caller::SharedToken { claimed_session }, async {
+                callers_session(&Principal::LocalAgent)
+            })
+        };
+        let own = Some(("P1".to_string(), "G1".to_string()));
+        assert_eq!(from(Some("S7k:P1:G1")).await, own);
+        assert_eq!(from(Some("S7k-P1-G1")).await, own);
+        assert_eq!(from(None).await, None);
     }
 }

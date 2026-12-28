@@ -8,21 +8,28 @@ use crate::security::Principal;
 
 const NOT_YOUR_OWN: &str = "Only the user can approve this card: it asks whether your own call may run. You may decline it or wait. Tell the user it is there; never approve it yourself.";
 
-/// Whether the caller is this session: with its own token, or with the token file from inside it.
-pub(crate) fn is_session_itself(caller: &Principal, project: &str, session: &str) -> bool {
+/// The project and session the caller runs in: with its own token, or with the token file from
+/// inside it. `None` for the user's own app, phone or terminal outside Ghostex.
+pub(crate) fn callers_session(caller: &Principal) -> Option<(String, String)> {
     match caller {
         Principal::Session {
             project_id,
             session_id,
             ..
-        } => project_id == project && session_id == session,
+        } => Some((project_id.clone(), session_id.clone())),
         // `server:project:session`, or the zmx name `server-project-session`.
-        Principal::LocalAgent => crate::audit::claimed_session().is_some_and(|claimed| {
-            let mut parts = claimed.split([':', '-']).skip(1);
-            parts.next() == Some(project) && parts.next() == Some(session)
-        }),
-        _ => false,
+        Principal::LocalAgent => {
+            let claimed = crate::audit::claimed_session()?;
+            let mut parts = claimed.split([':', '-']).skip(1).map(str::to_string);
+            Some((parts.next()?, parts.next()?))
+        }
+        _ => None,
     }
+}
+
+/// Whether the caller is this session.
+pub(crate) fn is_session_itself(caller: &Principal, project: &str, session: &str) -> bool {
+    callers_session(caller).is_some_and(|own| own.0 == project && own.1 == session)
 }
 
 /// Why this caller may not send this answer, or `None`.
