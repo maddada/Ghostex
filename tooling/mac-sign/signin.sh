@@ -7,7 +7,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/common.sh"; APP=/Applications/Gh
 PORT=58990; TWO=w6two; TH=/Users/$TWO; KC="$HOME/Library/Keychains/mac-sign.keychain-db"; LM=0; AM=0; NEWV=$OLD; umask 077; touch "$W/sshd.log"
 eye() { "$W/eye" "$@"; }; cli() { "$B/ghostex" "$@"; }; ver() { plist "$APP" CFBundleShortVersionString; }; apid() { pgrep -f "^$APP/Contents/MacOS/" | head -1; }; spid() { lsof -nP -tiTCP:$PORT -sTCP:LISTEN 2>/dev/null | head -1; }
 pic() { screencapture -x "$OUT/$1.png"; echo "$(date +%T) picture $1"; }
-stuck() { pic "$1"; eye see >"$OUT/$1.txt" 2>&1; eye windows >>"$OUT/$1.txt" 2>&1; }
+stuck() { pic "$1"; { eye see; echo "-- closer"; eye see 3; echo "-- windows"; eye windows; echo "-- names"; perl -e 'alarm shift; exec @ARGV' 20 "$W/eye" tree "$(apid)"; } >"$OUT/$1.txt" 2>/dev/null; }
 # New questions from macOS since the job began (GitHub's own one about its agent stands there from the start)
 asks() { local q; q=$(eye prompts | grep -vxFf "$W/prompts-before" || true); [ -z "$q" ] && return 0; say "FINDING  $1: macOS asks something, not answered: $(echo "$q" | tr '\n' ';' | cut -c1-300)"; stuck "asks-$2"; return 1; }
 mark() { LM=$(cat "$LOG" 2>/dev/null | wc -l | tr -d ' '); AM=$(grep -c Accepted "$W/sshd.log"); }; fresh() { tail -n +$((LM + 1)) "$LOG" 2>/dev/null; }
@@ -27,13 +27,14 @@ came_up() { local i r n; for i in $(seq "$2"); do r=$(fresh | grep -E 'connect(F
 look() { local i t=no g; ready; came_up "$1" 90 "$2"; for i in $(seq 30); do g=$(spid); [ -n "$g" ] && [ "$(cdh "$g")" = "$(cdh "$B/gxserver")" ] && break; sleep 1; done
 	[ "$(ver)" = "$3" ] && say "PASS  $1: this is $(ver), server $(cli --version 2>/dev/null | head -1)" || say "FAIL  $1: the app is $(ver), not $3"
 	same "$1" "the app" "$(apid)" "$APP"; same "$1" "gxserver" "$(spid)" "$B/gxserver"
-	ps -axo pid=,comm= | grep -F "$APP/" | while read -r p f; do [ "$(cdh "$p")" = "$(cdh "$f")" ] || say "NOTE  $1: $p $(basename "$f") differs from the file on the disk"; done
+	ps -axo pid=,comm= | grep -F "$APP/" | while read -r p f; do [ "$(cdh "$p")" = "$(cdh "$f")" ] || say "NOTE  $1: $p $(basename "$f"), running for $(ps -o etime= -p "$p" | tr -d ' '), differs from the file on the disk"; done
 	for i in 1 2 3 4 5; do cli read-text "$T" 2>/dev/null | grep -c kept-42 >"$W/n"; [ "$(cat "$W/n")" -gt 0 ] && { t=yes; break; }; sleep 2; done; [ $t = yes ] && [ "$(pgrep -f 'sleep 9999' | head -1)" = "$SLEEP" ] && say "PASS  $1: the terminal's program still runs and its text is there" || say "FAIL  $1: terminal text $t, program $(pgrep -f 'sleep 9999' | tr '\n' ' ') was $SLEEP"
 	say "NOTE  $1: saved password $(security find-generic-password -s com.madda.ghostex.remote-ssh-password "$KC" 2>/dev/null | grep -E '"(cdat|mdat)"' | grep -oE '"20[0-9]+Z' | tr -d '"' | tr '\n' ' ')(made, changed)"
 	asks "$1" "$2" && say "PASS  $1: no question from macOS"; front; pic "$2"; }
 quit() { local p i; p=$(apid); [ -n "$p" ] || return 0; front; eye key 12 cmd; for i in $(seq 40); do kill -0 "$p" 2>/dev/null || return 0; sleep .5; done; stuck "quit-$1"; say "NOTE  $1: Cmd+Q did not close the app in 20 s, ended by its number"; kill "$p"; for i in $(seq 40); do kill -0 "$p" 2>/dev/null || return 0; sleep .5; done; }
 replace() { quit "$2"; mark; [ ! -e "$APP" ] || mv "$APP" "$W/apps/was-$2.app"; ditto "$W/apps/$1.app" "$APP"; open "$APP"; }
-fill() { eye tap "$1" 12 exact dy=31 >/dev/null || { say "FAIL  no field '$1' found"; return 1; }; sleep .3; eye key 0 cmd; pbcopy <"$2"; eye key 9 cmd; sleep .4; }
+# <label> <file with the text> [how far from the label] [last]
+fill() { eye tap "$1" 15 exact dy=${3:-31} ${4:-} >/dev/null || { say "FAIL  no field '$1' found"; return 1; }; sleep .3; eye key 0 cmd; pbcopy <"$2"; eye key 9 cmd; sleep .4; }
 line() { printf %s "$1" >"$W/line"; echo "$W/line"; }
 two() { SSH_ASKPASS="$W/ask" SSH_ASKPASS_REQUIRE=force perl -e 'alarm shift; exec @ARGV' 60 ssh -p "$SP" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$W/kh" -o PubkeyAuthentication=no $TWO@127.0.0.1 "$@" </dev/null 2>&1; }
 
@@ -58,8 +59,8 @@ cli add-project "$W/Bakery" | tail -1; P=$(cli projects | grep -oE '\bP[0-9a-z]{
 quit restart; open "$APP"; ready; sleep 5; front; pic 0-start   # the first start shows the one-time Native mode window, the second doesn't
 
 # The second computer goes in through the app's own window, so the app itself makes the keychain item
-mark; cli settings open --tab remote >/dev/null 2>&1; sleep 3; if seek "Add a computer" && eye tap "Add a computer" 5 >/dev/null && sleep 1.5 && eye tap "SSH details" 12 >/dev/null && sleep 1 && fill "Name" "$(line 'Second computer')" && fill "SSH host" "$(line 127.0.0.1)" && fill "SSH username" "$(line $TWO)" && fill "SSH password" "$W/pw"; then
-	[ $SP = 22 ] || { eye tap Advanced 5 >/dev/null; sleep .7; fill "SSH port" "$(line $SP)"; }; printf '' | pbcopy; pic 1-form; eye tap "Add computer" 6 exact last >/dev/null || say "FAIL  no Add computer button"; else stuck 1-form-stuck; say "FAIL  the form for a second computer could not be filled"; fi; printf '' | pbcopy
+mark; cli settings open --tab remote >/dev/null 2>&1; sleep 3; if seek "Add computer" && eye tap "Add computer" 5 exact >/dev/null && sleep 1.5 && eye tap "SSH details" 12 >/dev/null && sleep 1 && fill "SSH host" "$(line 127.0.0.1)" && fill "SSH host" "$(line 'Second computer')" -38 && fill "SSH username" "$(line $TWO)" && { [ "$(eye count "SSH password")" -ge 2 ] || { say "NOTE  the password field was not read for certain"; false; }; } && fill "SSH password" "$W/pw" 0 last; then
+	[ $SP = 22 ] || { eye tap Advanced 6 exact last >/dev/null; sleep .7; fill "SSH port" "$(line $SP)"; }; printf '' | pbcopy; pic 1-form; eye tap "Add computer" 6 exact last >/dev/null || say "FAIL  no Add computer button"; else stuck 1-form-stuck; say "FAIL  the form for a second computer could not be filled"; fi; printf '' | pbcopy
 sleep 4; stuck 1-after-add; look "$FIRST, just added" 2-first "$FIRST"
 
 # A: the app's own updater
@@ -76,5 +77,5 @@ if [ "$(ver)" = "$FIRST" ]; then say "PASS  D: the app's own Go back brought $FI
 # E: the same comparison must notice an app that was changed under the running one (what happened on Mac16)
 p=$(apid); o=old; [ "$(ver)" = "$OLD" ] && o=first; mv "$APP" "$W/apps/was-E.app"; ditto "$W/apps/$o.app" "$APP"; a=$(cdh "$p"); b=$(cdh "$APP"); [ -n "$p" ] && [ "$a" != "$b" ] && say "PASS  E: an app replaced under the running one is noticed (running ${a:-unreadable}, disk $b)" || say "FAIL  E: the comparison can't tell"
 
-rm -f "$W/pw" "$W/line"; cp "$LOG" "$OUT/connect-log.txt" 2>/dev/null; cp "$W/sshd.log" "$OUT/ssh-server-log.txt"; security find-generic-password -s com.madda.ghostex.remote-ssh-password "$KC" 2>&1 | grep -E 'keychain|svce|cdat|mdat' >"$OUT/keychain-item.txt"; ls "$LG/crash-reports" ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i ghostex | tee -a "$OUT/report.txt"
+rm -f "$W/pw" "$W/line"; cp "$LOG" "$OUT/connect-log.txt" 2>/dev/null; cp "$W/sshd.log" "$OUT/ssh-server-log.txt"; security find-generic-password -s com.madda.ghostex.remote-ssh-password "$KC" 2>&1 | grep -E 'keychain|svce|cdat|mdat' >"$OUT/keychain-item.txt"; say "NOTE  crash reports: $(ls "$LG/crash-reports" 2>/dev/null | grep -vc '^state.json$') of Ghostex, $(ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -ci ghostex) of macOS"
 grep -c '^FAIL' "$OUT/report.txt" | sed 's/^/FAIL lines: /'; ! grep -qE '^(FAIL|FINDING)' "$OUT/report.txt"
