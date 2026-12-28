@@ -106,23 +106,27 @@ async fn address_from_here(
             _ => return None,
         }
     };
-    // CDXC:Sharing 2026-12-28 WHY:
-    // A Share Link of this computer's port would show the other computer's page to strangers. gxserver closes such a link too, but its look at the port may be some seconds old.
-    let shared = ports_with_share_links().await;
-    let is_shared = move |port| shared.as_ref().is_none_or(|shared| shared.contains(&port));
     // A tab of the other computer's page would show this one's, with its cookies.
-    let at = if is_shared(there) || another_computer_had_port(&machine_id, there) {
-        0
-    } else {
-        there
-    };
+    let another_had_it = another_computer_had_port(&machine_id, there);
     let passed_on = cx.background_executor().spawn(async move {
         if !tunnel.takes_connection(there) {
             return None;
         }
-        let port = tunnel
-            .pass_on(there, at)
+        // CDXC:Sharing 2026-12-28 WHY:
+        // A Share Link of this computer's port would show the other computer's page to strangers. gxserver closes such a link too, but its look at the port may be some seconds old.
+        let shared = ports_with_share_links().await;
+        let same_number = !another_had_it
+            && shared
+                .as_ref()
+                .is_some_and(|shared| !shared.contains(&there));
+        let port = same_number
+            .then(|| tunnel.pass_on(there, there))
+            .flatten()
             .or_else(|| tunnel.pass_on(there, 0))?;
+        if port.new && shared.is_some_and(|shared| shared.contains(&port.here)) {
+            tunnel.end_passed_on(there);
+            return None;
+        }
         url.set_port(Some(port.here)).ok()?;
         if something_answers(url.as_str()) {
             return Some((url.to_string(), port));

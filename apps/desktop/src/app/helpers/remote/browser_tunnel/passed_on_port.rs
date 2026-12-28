@@ -129,6 +129,8 @@ async fn serve(
                 Ok((stream, _)) if local_server_wants(port) => {
                     ends.send_replace(true);
                     drop(listener);
+                    // A page that is open goes on with the other computer otherwise.
+                    drop(connections);
                     let _ = hand_over(stream, port).await;
                     return;
                 }
