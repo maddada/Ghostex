@@ -13,6 +13,7 @@ use super::machine_dialog_list::{dialog_header, list_group, list_row, list_switc
 use super::model::is_phone_platform;
 use super::style::*;
 use super::{RemoteTab, SECTION_GAP, machines, pair_again, paired_devices, remote_screen};
+use crate::app::helpers::titlebar_active_text_color;
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -155,7 +156,14 @@ impl RemoteTab {
         cx: &mut Context<Self>,
     ) -> YourDevices {
         self.apply_deep_links(window, cx);
-        let t = self.tokens(cx);
+        let windows = self.tokens(cx);
+        // The app draws the rows above these, so both have its colours.
+        let ink = titlebar_active_text_color();
+        let t = RemoteTokens {
+            foreground: ink.into(),
+            muted: ink.opacity(0.72).into(),
+            ..windows
+        };
         let rpc = self.rpc_available(cx);
         let mut parts = YourDevices {
             above: self.waiting_parts(&t, rpc, cx),
@@ -177,7 +185,7 @@ impl RemoteTab {
             );
         }
         parts.below.extend(self.parts_below(&t, rpc, cx));
-        parts.dialogs.extend(self.dialogs(&t, window, cx));
+        parts.dialogs.extend(self.dialogs(&windows, window, cx));
         parts
     }
 

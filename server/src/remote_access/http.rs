@@ -327,8 +327,12 @@ pub(crate) async fn handle_remote_access_http(
                     );
                 }
                 // A revoke never needs approval, so it has no SensitiveAction; the log still says it.
+                let what = match device.platform.as_str() {
+                    "ios" | "android" => "Removed a paired phone",
+                    _ => "Removed a paired computer",
+                };
                 crate::audit::record(
-                    crate::audit::Action::new("pairing.remove", "Removed a paired phone")
+                    crate::audit::Action::new("pairing.remove", what)
                         .target(device.name.clone()),
                     actor,
                     crate::audit::Outcome::Done,

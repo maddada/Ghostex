@@ -220,10 +220,10 @@ fn may_still_get_in(names: &[String]) -> Option<String> {
     match names {
         [] => None,
         [_] => Some(format!(
-            "{all} can still open this computer. Ghostex can’t tell whether that is the same one, so it has its own Remove."
+            "The list also has {all}, which can still open this computer. Ghostex can’t tell whether it is the same one, so it has its own Remove."
         )),
         _ => Some(format!(
-            "{all} can still open this computer. Ghostex can’t tell whether one of them is the same one, so each has its own Remove."
+            "The list also has {all}, which can still open this computer. Ghostex can’t tell whether one of them is the same one, so each has its own Remove."
         )),
     }
 }

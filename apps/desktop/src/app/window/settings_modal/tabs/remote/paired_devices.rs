@@ -78,7 +78,7 @@ pub(super) fn device_row(
         .w_full()
         .min_w_0()
         .min_h(px(ROW_HEIGHT))
-        .px(px(16.0))
+        .px(px(20.0))
         .py(px(8.0))
         .gap(px(12.0))
         .items_center()
@@ -274,7 +274,7 @@ fn paired_row(
                 .justify_end()
                 .items_center()
                 .gap(px(8.0))
-                .px(px(16.0))
+                .px(px(20.0))
                 .pb(px(12.0))
                 .child(div().flex_1().flex_basis(px(260.0)).child(detail(
                     t,
