@@ -15,7 +15,9 @@ use crate::{
     auth::read_gxserver_auth_token,
     config::read_selected_local_api_port,
     constants::{GXSERVER_LOCAL_API_HOST, GXSERVER_PRODUCT, GXSERVER_VERSION},
-    http_client::{fetch_server_health, request_server_stop, request_server_stop_all},
+    http_client::{
+        ask_server_to_stop, connection_was_cut, fetch_server_health, request_server_stop_all,
+    },
     paths::{check_storage_writable, get_gxserver_paths, migrate_legacy_storage},
     protocol::StatusResponse,
     runtime::{
@@ -489,7 +491,7 @@ pub(crate) async fn start_gxserver_background(
             return start_through_app_job(&job, build_identity, version).await;
         }
     }
-    let before = get_gxserver_status(build_identity, version).await?;
+    let before = settled_status(build_identity, version).await?;
     if before.state == PORT_TAKEN_STATE {
         return Ok(before);
     }
@@ -499,7 +501,7 @@ pub(crate) async fn start_gxserver_background(
         }
         let paths = get_gxserver_paths(None);
         let auth = read_gxserver_auth_token(&paths)?;
-        let _ = request_server_stop(auth.as_ref().map(|auth| auth.token.as_str()), 2_000)?;
+        let _ = ask_server_to_stop(auth.as_ref().map(|auth| auth.token.as_str()), 2_000)?;
         let stopped = wait_for_status(
             build_identity,
             version,
@@ -611,7 +613,7 @@ async fn start_through_app_job(
     build_identity: &str,
     version: &str,
 ) -> Result<StatusResponse> {
-    let mut before = get_gxserver_status(build_identity, version).await?;
+    let mut before = settled_status(build_identity, version).await?;
     if before.state == PORT_TAKEN_STATE {
         return Ok(before);
     }
@@ -644,7 +646,7 @@ async fn start_through_app_job(
     if running_pid.is_some() {
         let paths = get_gxserver_paths(None);
         let auth = read_gxserver_auth_token(&paths)?;
-        let _ = request_server_stop(auth.as_ref().map(|auth| auth.token.as_str()), 2_000)?;
+        let _ = ask_server_to_stop(auth.as_ref().map(|auth| auth.token.as_str()), 2_000)?;
         let stopped = wait_for_status(
             build_identity,
             version,
@@ -783,13 +785,13 @@ async fn stop_gxserver_control_plane(
     build_identity: &str,
     version: &str,
 ) -> Result<StatusResponse> {
-    let before = get_gxserver_status(build_identity, version).await?;
+    let before = settled_status(build_identity, version).await?;
     if before.state != "running" {
         return Ok(before);
     }
     let paths = get_gxserver_paths(None);
     let auth = read_gxserver_auth_token(&paths)?;
-    let _ = request_server_stop(auth.as_ref().map(|auth| auth.token.as_str()), 800)?;
+    let cut = ask_server_to_stop(auth.as_ref().map(|auth| auth.token.as_str()), 800)?;
     let stopped = wait_for_status(
         build_identity,
         version,
@@ -798,10 +800,12 @@ async fn stop_gxserver_control_plane(
     )
     .await?;
     if stopped.state == "running" {
+        let answer = cut.map(|error| format!(" The request ended with: {error:#}"));
+        let answer = answer.unwrap_or_default();
         return Ok(StatusResponse {
-            message:
-                "gxserver stop requested control-plane shutdown, but the server is still running."
-                    .to_string(),
+            message: format!(
+                "gxserver stop requested control-plane shutdown, but the server is still running.{answer}"
+            ),
             ok: false,
             state: "stopping".to_string(),
             ..stopped
@@ -822,7 +826,11 @@ async fn stop_gxserver_and_sessions(build_identity: &str, version: &str) -> Resu
     }
     let paths = get_gxserver_paths(None);
     let auth = read_gxserver_auth_token(&paths)?;
-    let stop_all = request_server_stop_all(auth.as_ref().map(|auth| auth.token.as_str()), 10_000)?;
+    let token = auth.as_ref().map(|auth| auth.token.as_str());
+    // Without its answer nobody knows whether the sessions ended, so that stays an error.
+    let stop_all = request_server_stop_all(token, 10_000).map_err(|error| {
+        anyhow!("stop-all got no answer, zmx sessions may still run: {error:#}")
+    })?;
     if stop_all.is_none() {
         return Ok(StatusResponse {
             message: "gxserver stop-all could not kill zmx sessions before shutdown.".to_string(),
@@ -866,6 +874,12 @@ async fn stop_gxserver_and_sessions(build_identity: &str, version: &str) -> Resu
     })
 }
 
+/// The server's state before anything is done to it, asked again while it cuts the connection.
+async fn settled_status(build_identity: &str, version: &str) -> Result<StatusResponse> {
+    let patience = Duration::from_millis(5_000);
+    wait_for_status(build_identity, version, patience, |_| true).await
+}
+
 async fn wait_for_status(
     build_identity: &str,
     version: &str,
@@ -873,12 +887,18 @@ async fn wait_for_status(
     done: impl Fn(&StatusResponse) -> bool,
 ) -> Result<StatusResponse> {
     let deadline = Instant::now() + timeout;
-    let mut status = get_gxserver_status(build_identity, version).await?;
-    while !done(&status) && Instant::now() < deadline {
+    loop {
+        let status = get_gxserver_status(build_identity, version).await;
+        let wait = match &status {
+            Ok(status) => !done(status),
+            // A server on its way out cuts connections it no longer answers: ask again.
+            Err(error) => connection_was_cut(error),
+        };
+        if !wait || Instant::now() >= deadline {
+            return status;
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
-        status = get_gxserver_status(build_identity, version).await?;
     }
-    Ok(status)
 }
 
 fn print_status(status: &StatusResponse, json: bool) -> Result<()> {
