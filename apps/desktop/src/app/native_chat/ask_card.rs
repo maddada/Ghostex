@@ -342,9 +342,9 @@ pub(crate) fn recommended_corner_star(s: f32, light: bool) -> gpui::Svg {
     svg()
         .path("titlebar/star-filled.svg")
         .absolute()
-        .top(px(5.0 * s))
-        .right(px(6.0 * s))
-        .size(px(11.0 * s))
+        .top(px(4.0 * s))
+        .right(px(4.0 * s))
+        .size(px(14.0 * s))
         .text_color(need_color(light))
 }
 
