@@ -8,7 +8,7 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, MenuRow, ROW_PADDING_X, RowSpec, SELECT_WIDTH, render_more_menu,
-    setting_row, settings_button_sized, settings_select, settings_select_described, toggle_field,
+    setting_row, settings_button_sized, settings_select_described, toggle_field,
     wrapped_tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
