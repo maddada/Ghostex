@@ -166,10 +166,8 @@ impl GhostexGpuiApp {
                 frame.child(
                     div()
                         .flex_shrink_0()
-                        .px(px(6.0 * scale))
-                        .rounded_full()
-                        .bg(appearance.hover)
                         .text_size(px(11.0 * scale))
+                        .text_color(appearance.muted)
                         .child(crate::app::screenshot_mode::masked_string(badge)),
                 )
             })

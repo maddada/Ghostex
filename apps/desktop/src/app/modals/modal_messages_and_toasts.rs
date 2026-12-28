@@ -188,7 +188,7 @@ impl GhostexGpuiApp {
         self.app_toast_epoch = self.app_toast_epoch.wrapping_add(1);
         toast.epoch = self.app_toast_epoch;
         let auto_dismiss =
-            (!toast.persistent).then(|| (toast.id.clone(), toast.epoch, toast.duration_ms));
+            (!toast.persistent).then(|| (toast.id.clone(), toast.epoch, toast.shown_ms()));
         if let Some(existing) = self
             .app_toasts
             .iter_mut()

@@ -1,4 +1,4 @@
-//! Which frames of a Browser page play media that can be heard: the renderer half. The helper
+//! Which frames of a Browser page play media or Web Audio that can be heard: the renderer half. The helper
 //! binary (`bin/ghostex_gpui_cef_helper.rs`) includes this file with `#[path]`, as it does
 //! `offscreen_slot_bridge.rs`. shell/page_sound.rs is the browser half.
 #![allow(dead_code)]
@@ -15,16 +15,23 @@ use std::os::raw::c_int;
 
 /// `extra_info` key that marks a Browser page (a bool).
 pub(crate) const PAGE_SOUND_EXTRA_INFO_KEY: &str = "ghostexPageSound";
-/// Renderer to browser: one bool, whether the frame plays media that is not muted.
+/// Renderer to browser: one bool, whether the frame plays something that can be heard.
 pub(crate) const PAGE_SOUND_MESSAGE_NAME: &str = "ghostex.gpui.page.sound";
 
 /// Media events do not bubble and stay inside a shadow root, and a player made in script may never
 /// be in the document, so an element is also listened to once its `play` was called.
+///
+/// CDXC:Browser 2026-12-28 WHY:
+/// Games make their sound with Web Audio, which has no element and no event for silence: a context keeps running while nothing is heard. So what a page connects to a context's output is also connected to a meter, which passes nothing on, and twice a second it is read whether anything was louder than what Chromium itself calls silent. The meters and `report` stay inside this function: the page gets no new name, and its own `connect` and `disconnect` answer as before.
 const WATCH: &str = r#"(report) => {
   const Media = HTMLMediaElement, apply = Reflect.apply;
   const events = ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied'];
   const playing = new Set(), watched = new WeakSet();
-  let last = false;
+  const Live = AudioContext, Output = AudioDestinationNode, Meter = AnalyserNode;
+  const { connect, disconnect } = AudioNode.prototype, read = Meter.prototype.getFloatTimeDomainData;
+  const wait = setTimeout, size = 32768;
+  const meters = new WeakMap(), running = new Set();
+  let last = false, listening = false, samples;
   const say = (now) => { if (now !== last) { last = now; report(now); } };
   const look = () => {
     let heard = false;
@@ -32,8 +39,63 @@ const WATCH: &str = r#"(report) => {
       if (media.paused || media.ended) playing.delete(media);
       else if (!media.muted && media.volume > 0) heard = true;
     }
+    for (const meter of running) {
+      if (meter.context.state !== 'running') running.delete(meter);
+      else if (meter.quiet < 4) heard = true;
+    }
     say(heard);
   };
+  const loud = (meter) => {
+    samples ??= new Float32Array(size);
+    apply(read, meter.node, [samples]);
+    for (let i = 0; i < size; i++) if (Math.abs(samples[i]) > 0.00025) return true;
+    return false;
+  };
+  const listen = () => {
+    listening = false;
+    for (const meter of running) {
+      // Its first samples can be from before the context was suspended.
+      if (meter.old) meter.old = false;
+      else meter.quiet = loud(meter) ? 0 : meter.quiet + 1;
+    }
+    look();
+    listenOn();
+  };
+  const listenOn = () => {
+    if (listening || !running.size) return;
+    listening = true;
+    wait(listen, 500);
+  };
+  const metered = (context) => {
+    let meter = meters.get(context);
+    if (!meter) {
+      meter = { context, node: new Meter(context, { fftSize: size }) };
+      meters.set(context, meter);
+      const changed = () => {
+        if (context.state === 'running' && !running.has(meter)) {
+          meter.old = true;
+          meter.quiet = Infinity;
+          running.add(meter);
+          listenOn();
+        }
+        look();
+      };
+      context.addEventListener('statechange', changed);
+      changed();
+    }
+    return meter.node;
+  };
+  // `also` never stands in the way of what the page asked for.
+  const besides = (method, also) => new Proxy(method, {
+    apply(method, node, given) {
+      const answer = apply(method, node, given);
+      try {
+        const to = given[0];
+        if (to instanceof Output && to.context instanceof Live) also(node, to.context, given[1]);
+      } catch {}
+      return answer;
+    },
+  });
   const seen = (event) => {
     const media = event.target;
     if (!(media instanceof Media)) return;
@@ -43,6 +105,12 @@ const WATCH: &str = r#"(report) => {
   for (const event of events) addEventListener(event, seen, true);
   addEventListener('pagehide', () => say(false));
   addEventListener('pageshow', look);
+  AudioNode.prototype.connect = besides(connect, (node, context, output = 0) => {
+    apply(connect, node, [metered(context), output]);
+  });
+  AudioNode.prototype.disconnect = besides(disconnect, (node, context, output) => {
+    apply(disconnect, node, output === undefined ? [metered(context)] : [metered(context), output]);
+  });
   Media.prototype.play = new Proxy(Media.prototype.play, {
     apply(play, media, given) {
       if (media instanceof Media && !watched.has(media)) {

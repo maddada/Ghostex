@@ -16,7 +16,9 @@ if a[2] == "modes" { print(Set(modes.map { "\($0.width)x\($0.height)" }).sorted(
 if a[2] == "mode" { guard let m = modes.first(where: { $0.width == Int(a[3])! && $0.height == Int(a[4])! }) else { exit(3) }; var c: CGDisplayConfigRef?; CGBeginDisplayConfiguration(&c); CGConfigureDisplayWithDisplayMode(c, CGMainDisplayID(), m, nil); exit(CGCompleteDisplayConfiguration(c, .forSession) == .success ? 0 : 4) }
 if a[2] == "screen" { print(Int(CGDisplayBounds(CGMainDisplayID()).width)); exit(0) }
 guard let (f, id) = frame() else { print("no window"); exit(1) }
-func post(_ t: CGEventType, _ p: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap); usleep(60000) }
+// The flags are set each time: without that a click after Ctrl+G still carries Ctrl, and on a Mac that is a right click
+var held: CGEventFlags = []
+func post(_ t: CGEventType, _ p: CGPoint) { let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left); e?.flags = held; e?.post(tap: .cghidEventTap); usleep(60000) }
 switch a[2] {
 case "frame": print(id, Int(f.minX), Int(f.minY), Int(f.width), Int(f.height), "trusted:", AXIsProcessTrusted())
 case "place":
@@ -25,7 +27,7 @@ case "place":
   AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
 case "move": post(.mouseMoved, CGPoint(x: n(3) - 6, y: n(4) - 4)); post(.mouseMoved, CGPoint(x: n(3), y: n(4)))
 case "click": let p = CGPoint(x: n(3), y: n(4)); post(.mouseMoved, p); post(.leftMouseDown, p); post(.leftMouseUp, p)
-case "press": let q = CGPoint(x: n(3), y: n(4)); post(.mouseMoved, q); usleep(60000); post(.leftMouseDown, q); usleep(UInt32(n(5)) * 1000); post(.leftMouseUp, q)
+case "press": if a.count > 6 { held = .maskControl }; let q = CGPoint(x: n(3), y: n(4)); post(.mouseMoved, q); usleep(60000); post(.leftMouseDown, q); usleep(UInt32(n(5)) * 1000); post(.leftMouseUp, q)
 case "key":
   var fl: CGEventFlags = []; for x in a.dropFirst(4) { fl.insert(x == "ctrl" ? .maskControl : x == "cmd" ? .maskCommand : .maskShift) }
   for down in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(Int(a[3])!), keyDown: down); e?.flags = fl; e?.post(tap: .cghidEventTap); usleep(50000) }

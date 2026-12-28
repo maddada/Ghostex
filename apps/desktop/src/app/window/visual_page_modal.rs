@@ -19,6 +19,7 @@
 //! CDXC:SessionChat 2026-11-04 WHY:
 //! The controls can't float over the page itself: the page is a windowed CEF browser, a native view nothing drawn in the window can sit above, and a press the page passed back through the page bridge would arrive after its mouse-down, too late to start a window move (`start_window_move` drags with the event being handled). So the band is the window's own, and the page starts under it.
 //! SEE-ALSO: apps/desktop/src/app/visual_page_modal_lifecycle.rs (open and close), apps/desktop/src/app/native_chat/visual.rs (the card), packages/gx-visual (the `open` mark).
+mod bar_group;
 mod busy_screen;
 pub(crate) mod frame;
 mod glass;
@@ -240,8 +241,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// Who sent the page: the agent, the chat's name and when (`sender` and `createdAtMs` of
     /// `readVisualPageSource`; an older gxserver leaves them out).
     sender: Option<PageSender>,
-    /// How wide the bar's part that holds the sender was painted.
-    sender_room: Rc<std::cell::Cell<Option<f32>>>,
+    /// When the sender's name and the page's count came in (`bar_group.rs`).
+    bar_group: bar_group::BarGroup,
     /// gxserver says the user can ask the agent for changes to this page (`source.rs`).
     can_ask_for_changes: bool,
     /// gxserver says the user can withdraw this page (`source.rs`).
@@ -479,7 +480,7 @@ impl GpuiVisualPageModalWindow {
             owner_chat,
             questions_left: false,
             sender: None,
-            sender_room: Rc::default(),
+            bar_group: bar_group::BarGroup::default(),
             can_ask_for_changes: false,
             change_box: Default::default(),
             keys_back: false,
@@ -1027,7 +1028,7 @@ impl GpuiVisualPageModalWindow {
     /// A click away hides the window (CDXC:SessionChat 2026-11-11 DECISION above), unless the Keep
     /// open pin is on (`keep_open`).
     fn click_away(&mut self, cx: &mut Context<Self>) {
-        if !self.hidden && !self.beside() && !self.keep_open && self.snooze_popover.is_none() {
+        if !self.hidden && !self.beside() && !self.keep_open && !self.has_window_over(cx) {
             (self.host)(VisualPageModalCommand::Hide, cx);
         }
     }
@@ -1143,22 +1144,25 @@ impl GpuiVisualPageModalWindow {
         if event.keystroke.key == "escape" {
             window.prevent_default();
             cx.stop_propagation();
-            // Escape closes the ⋯ menu or the page's right-click menu first, then the window.
+            // Escape closes the ⋯ menu, the page's right-click menu or a small window over the page
+            // first, then the window.
             if self.more_menu.is_some() {
                 self.dismiss_more_menu(cx);
                 return;
             }
-            if self.dismiss_page_context_menu(cx) {
+            if self.dismiss_page_context_menu(cx) || self.close_window_over(cx) {
                 return;
             }
             (self.host)(VisualPageModalCommand::Close, cx);
         }
     }
 
-    /// Escape in the page, which left it alone. The first one closes the right-click menu or the
-    /// find bar, or leaves a text field; otherwise it closes the window, as the window's own does.
+    /// Escape in the page, which left it alone. The first one closes the right-click menu, a small
+    /// window over the page or the find bar, or leaves a text field; otherwise it closes the window,
+    /// as the window's own does.
     fn page_escaped(&mut self, in_field: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.hidden || std::mem::take(&mut self.escape_closed_menu) {
+        if self.hidden || std::mem::take(&mut self.escape_closed_menu) || self.close_window_over(cx)
+        {
             return;
         }
         if self.find.is_open() {
@@ -1280,22 +1284,21 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// The band over the page's top edge: nothing but the page's own backdrop, the round glass
-    /// controls in one corner, the page's send bar across from them (`send_bar.rs`), and the
-    /// loading spinner. The rest of the band moves the window.
+    /// controls in one corner, the sender's name and the page's send bar across from them
+    /// (`bar_group.rs`), and the loading spinner beside them. The rest of the band moves the window.
     fn top_band(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let glass = ControlGlass::for_theme(self.glass.light);
         let light = self.glass.light;
         let on_left = super::round_close_button::close_buttons_on_left();
         let refresh = self.source_changed || self.refreshing;
         let beside = self.beside();
-        let sender = self.sender_button(glass, window, cx);
         // The round buttons with their gaps and inset, and the Refresh pill at its widest.
         let buttons = if beside { 2.0 } else { 5.0 } + if self.place.can_move { 1.0 } else { 0.0 };
         let taken = CONTROL_INSET
             + buttons * CONTROL_SIZE
             + (buttons - 1.0) * 6.0
             + if refresh { REFRESH_ROOM } else { 0.0 };
-        let send_bar = self.send_bar(taken, glass, window, cx);
+        let group = self.bar_group(taken, on_left, glass, window, cx);
         let focused = self.send_bar.focused_button.clone();
         let ringed = |name: &str, button: gpui::Stateful<gpui::Div>| {
             let ring = gpui::rgba(if light { 0x71717bff } else { 0x8b919aff });
@@ -1303,22 +1306,38 @@ impl GpuiVisualPageModalWindow {
                 button.child(send_bar::focus_ring(ring))
             })
         };
-        let status = div().flex().items_center().h_full().pl(px(12.0)).when(
-            !self.loaded && self.error.is_none() && web_runtime_download_failure().is_none(),
-            |this| this.child(modal_spinner(glass.icon)),
-        );
-        let status = status
-            .relative()
-            .child(self.sender_room_probe(cx))
-            .children(sender)
-            .children(self.notice.clone().map(|notice| {
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(13.0))
-                    .text_color(glass.text)
-                    .child(notice)
-            }));
+        let strip = drawn_edge(beside);
+        // The spinner stands beside the round buttons, where its going moves nothing.
+        let spinner =
+            (!self.loaded && self.error.is_none() && web_runtime_download_failure().is_none())
+                .then(|| modal_spinner(glass.icon));
+        let notice = self.notice.clone().map(|notice| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(13.0))
+                .text_color(glass.text)
+                .child(notice)
+        });
+        let space = div().flex_1();
+        let status = h_flex().size_full().gap(px(8.0));
+        let status = if on_left {
+            status
+                .pl(px(12.0))
+                .pr(px(CONTROL_INSET - strip))
+                .children(spinner)
+                .children(notice)
+                .child(space)
+                .children(group)
+        } else {
+            status
+                .pl(px(CONTROL_INSET - strip))
+                .pr(px(12.0))
+                .children(group)
+                .children(notice)
+                .child(space)
+                .children(spinner)
+        };
         let close = control_button("visual-page-close", ICON_CLOSE, "Close", glass).on_click(
             cx.listener(|this, _, _, cx| {
                 this.close_more_menu(cx);
@@ -1405,14 +1424,8 @@ impl GpuiVisualPageModalWindow {
                 ),
             )
         };
-        let (leading_bar, trailing_bar) = if on_left {
-            (None, send_bar)
-        } else {
-            (send_bar, None)
-        };
-        let strip = drawn_edge(beside);
-        let leads = leading_close.is_some() || leading_bar.is_some();
-        let trails = trailing_close.is_some() || trailing_bar.is_some();
+        let leads = leading_close.is_some();
+        let trails = trailing_close.is_some();
         let drag_band = div().id("visual-page-drag-band").on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| this.close_more_menu(cx)),
@@ -1431,9 +1444,6 @@ impl GpuiVisualPageModalWindow {
                         .pl(px(CONTROL_INSET))
                         .child(close),
                 )
-            })
-            .when_some(leading_bar, |band, bar| {
-                band.child(div().flex_shrink_0().pl(px(CONTROL_INSET)).child(bar))
             })
             .child(
                 if beside {
@@ -1458,7 +1468,6 @@ impl GpuiVisualPageModalWindow {
                     .pt(px(CONTROL_INSET))
                     .pr(px(CONTROL_INSET))
                     .items_center()
-                    .children(trailing_bar)
                     .children(trailing_close),
             )
     }
@@ -1593,6 +1602,10 @@ impl Render for GpuiVisualPageModalWindow {
             .overflow_hidden()
             .bg(gpui::rgb(page_top))
             .child(crate::app::window::menu_press::watch_presses())
+            // A press on the page itself reaches them as a page press.
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.close_window_over(cx);
+            }))
             .on_key_down(cx.listener(Self::on_key_down))
             // The ⋯ menu's own windows never take the keyboard: its letters are read here.
             .when(self.more_menu.is_some(), |root| {
@@ -1925,10 +1938,10 @@ impl ModalCornerClose for GpuiVisualPageModalWindow {
         false
     }
 
-    /// The Keep open pin leaves the window up on a click in Ghostex (`keep_open`), and so does the
-    /// Custom… picker, a window of its own that takes the keyboard from this one.
-    fn keeps_open_on_click_away(&self, _window: &Window, _cx: &App) -> bool {
-        self.keep_open || self.snooze_popover.is_some()
+    /// The Keep open pin leaves the window up on a click in Ghostex (`keep_open`), and so does a
+    /// small window over it that takes the keyboard from this one (`has_window_over`).
+    fn keeps_open_on_click_away(&self, _window: &Window, cx: &App) -> bool {
+        self.keep_open || self.has_window_over(cx)
     }
 }
 

@@ -12,7 +12,7 @@ concurrency:
 jobs:
   look:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       JOB: tooling/w6-look/job.sh
     steps:
@@ -28,6 +28,7 @@ jobs:
       - run: /bin/bash $JOB press
       - run: /bin/bash $JOB server
       - run: /bin/bash $JOB video
+      - run: /bin/bash $JOB sound
       - if: ${{ always() }}
         run: /bin/bash $JOB end
       - if: ${{ always() }}
