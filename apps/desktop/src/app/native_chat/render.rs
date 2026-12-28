@@ -521,6 +521,7 @@ impl Render for NativeChatView {
                     .min_w_0()
                     .min_h_0()
                     .w_full()
+                    .child(self.stack_room.measure(self.header_over_chat()))
                     .child(clipped_transcript)
                     .child(composer)
                     .child(self.transcript_scrollbar())
@@ -536,8 +537,9 @@ impl Render for NativeChatView {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .min_h_0()
+                    .min_h(px(self.header_over_chat()))
                     .w_full()
+                    .child(self.stack_room.measure(self.header_over_chat()))
                     .child(content)
                     // The running tool calls' shimmer and spinner, over their rows (row_motion.rs).
                     .children(row_motion)
