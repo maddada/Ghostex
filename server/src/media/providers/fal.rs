@@ -24,6 +24,7 @@ pub fn generate(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provider
     payload.insert("prompt".into(), json!(call.prompt));
 
     match call.kind {
+        MediaKind::Audio => return Err(super::NOT_A_PICTURE.to_string()),
         MediaKind::Image | MediaKind::Edit => {
             if let Some(size) = call.size.filter(|s| !s.trim().is_empty()) {
                 let s = size.trim();

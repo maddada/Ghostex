@@ -37,7 +37,7 @@ Run `ghostex guide <chapter>` for the installed chapters:
   - **Interface**: Themes, Sidebar, Sessions, **Broadcast Mode** (hides secrets/emails/IPs while streaming or recording).
   - **Working**: Chat, Chat Box, Chat Transcript, Boosts, Terminal, Files & Links, Browser (with its profiles), Projects.
   - **Input**: Hotkeys, Dictation (Hex 3 / Hey Ghostex), Voice Agent.
-  - **Agents**: Agents, **Background model** (fast model for auto-naming, commit messages, Catch Me Up, GBot memory), **Media Gen** (image/edit/video providers & spending caps), Coordinators, Agent Permissions, Autopilot, Secrets (1Password), Integrations, Browser Use, Computer Use, Grok Bot.
+  - **Agents**: Agents, **Background model** (fast model for auto-naming, commit messages, Catch Me Up, GBot memory), **Media Gen** (image/edit/video/sound providers & spending caps), Coordinators, Agent Permissions, Autopilot, Secrets (1Password), Integrations, Browser Use, Computer Use, Grok Bot.
   - Standalone: **Accounts** (Claude/Codex multi-account, usage limits, Privacy, CLIProxyAPI hubs).
   - **Devices**: Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote screen, Advanced.
   - **Connect**: Sync, Shared Chats (Collab), Share Links.

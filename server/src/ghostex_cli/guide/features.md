@@ -819,20 +819,20 @@ File public GitHub bug reports or feedback directly from Ghostex—optionally wi
 
 ---
 
-## Media Gen (images, image edits, and video)
+## Media Gen (images, image edits, video, and sound)
 
-Unified image generation, image editing, and video generation for you and every coding agent, backed by your own APIs (**OpenRouter**, **Google AI Studio / Gemini**, **fal.ai**) or included plans (**Antigravity** Nano Banana, **Codex** GPT Image).
+Unified image generation, image editing, video generation, and sound (a voice reading a text, sound effects, music) for you and every coding agent, backed by your own APIs (**OpenRouter**, **Google AI Studio / Gemini**, **fal.ai**) or included plans (**Antigravity** Nano Banana, **Codex** GPT Image and its Sound plugin).
 
 - **Open / enable**: Click **Media Gen** on the left rail (behind the rail arrow if tucked) for the gallery & quick generator, or configure providers, encrypted/`op://` keys, Main/Secondary fallback models, and caps in **Settings > Media Gen**.
-- **Key capabilities**: Keys, defaults, spending ledger, and unified gallery live on your **main computer** (secondary computers and phone forward automatically). **Ask which video model each time** is on by default; paid single calls >$0.25 or daily spend >$5.00 prompt for confirmation.
-- **CLI & settings**: `ghostex media image|edit|video|models|status|history|defaults|guide`.
-- **Gotchas**: Keys, workers, and default models are configured on the computer (phone has gallery, generation box, and spending limits).
+- **Key capabilities**: Keys, defaults, spending ledger, and unified gallery live on your **main computer** (secondary computers and phone forward automatically). **Ask which video model each time** is on by default. **Audio** offers only what a model can make: its own voices (with a short sample where there is one), languages, longest text, and lengths, and shows the price before the start; ElevenLabs works through the OpenRouter or fal.ai key. Paid single calls >$0.25 or daily spend >$5.00 prompt for confirmation.
+- **CLI & settings**: `ghostex media image|edit|video|audio|models|status|history|defaults|guide`.
+- **Gotchas**: Codex makes sounds of up to 180 seconds and sometimes can't save them (a known Codex fault, openai/codex#70471); Ghostex then says so. Real people's voices can't be copied. Sound needs this version on the main computer too. Keys, workers, and default models are configured on the computer (phone has gallery, generation box, and spending limits).
 
 ---
 
 ## Answering the common questions
 
-- **"Generate images or video from an agent"**: Configure providers in **Settings > Media Gen**, open **Media Gen** on the rail, or run `ghostex media image|edit|video` (`ghostex media guide`).
+- **"Generate images, video, a voice, sound effects or music from an agent"**: Configure providers in **Settings > Media Gen**, open **Media Gen** on the rail, or run `ghostex media image|edit|video|audio` (`ghostex media guide`).
 - **"Make Claude control Codex"**: See **Agents, actions, and orchestration** (`ghostex agents guide`).
 - **"Match the terminal width to the chat"**: `ghostex settings set terminalViewWidthMode match-chat`.
 - **"How do I annotate a Browser page or Markdown file"**: Browser pages and HTML files in Files use **Agentation** (`Cmd+Ctrl+A` / `Alt+Shift+A` or **Annotate** in the header); Markdown files in Files support selecting text to comment or mark Looks good / Clarify / Needs tests and sending to the last-clicked session.

@@ -20,6 +20,7 @@ use super::catalog;
 use super::keys;
 use super::main_computer::forward::{call_main_if_remote, ForwardTarget};
 use super::providers::{self, ProviderCallParams};
+use super::sound;
 use super::store;
 use super::types::{
     CatalogModel, GenerateInput, InlineImage, MediaConfig, MediaGeneration, MediaKind,
@@ -30,7 +31,7 @@ const REMOTE_CONFIG_TIMEOUT: Duration = Duration::from_secs(30);
 const REMOTE_KEY_TIMEOUT: Duration = Duration::from_secs(90);
 const REMOTE_GENERATE_TIMEOUT: Duration = Duration::from_secs(14 * 60);
 
-fn bad(msg: impl Into<String>) -> DomainStateError {
+pub(super) fn bad(msg: impl Into<String>) -> DomainStateError {
     DomainStateError::bad_request(msg)
 }
 
@@ -183,6 +184,11 @@ pub(crate) fn local_set_config(
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
     let mut cfg = store::load_config(paths);
+    let before: Vec<ModelRef> = [&cfg.audio.primary, &cfg.audio.secondary]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
 
     // Shorthand per-kind update: `{ kind: "image", primary: "...", secondary: "..." }`
     if let Some(kind_str) = params.get("kind").and_then(Value::as_str) {
@@ -201,6 +207,7 @@ pub(crate) fn local_set_config(
         ("image", MediaKind::Image),
         ("edit", MediaKind::Edit),
         ("video", MediaKind::Video),
+        ("audio", MediaKind::Audio),
     ] {
         if let Some(obj) = params.get(key).and_then(Value::as_object) {
             if let Some(v) = obj.get("primary") {
@@ -209,6 +216,18 @@ pub(crate) fn local_set_config(
             if let Some(v) = obj.get("secondary") {
                 cfg.choice_mut(kind).secondary = parse_optional_model_patch(v)?;
             }
+        }
+    }
+
+    // Each way to name a sound model has another price and other fields, so one Ghostex doesn't know
+    // would only fail later, when somebody waits for the sound.
+    for model in [&cfg.audio.primary, &cfg.audio.secondary]
+        .into_iter()
+        .flatten()
+        .filter(|model| !before.contains(model))
+    {
+        if sound::models::find(model).is_none() {
+            return Err(bad(sound::models::unknown_words(model)));
         }
     }
 
@@ -250,7 +269,7 @@ pub(crate) fn local_set_config(
 }
 
 /// Saves default model choice back to the main computer (locally or via `/api/mediaRemote`).
-async fn save_defaults_on_main(
+pub(super) async fn save_defaults_on_main(
     state: &AppState,
     kind: MediaKind,
     primary: &ModelRef,
@@ -293,6 +312,22 @@ async fn save_defaults_on_main(
     }
 }
 
+/// The setup on the main computer, as [`local_read_state`] tells it.
+pub(super) async fn read_main_state(state: &AppState) -> Result<Value, DomainStateError> {
+    // An older Ghostex can't read a list with sound in it, so the main computer leaves it out unless
+    // it is asked for.
+    let params = json!({ "audio": true });
+    match call_main_if_remote(state, "readState", params, REMOTE_CONFIG_TIMEOUT).await? {
+        ForwardTarget::Remote(val) => Ok(val),
+        ForwardTarget::Local => {
+            let paths = state.paths.clone();
+            tokio::task::spawn_blocking(move || local_read_state(&paths))
+                .await
+                .map_err(|_| bad("Failed reading Media Gen state."))
+        }
+    }
+}
+
 /// Full generation orchestration called by `/api/generateMedia` (CLI, Desktop UI, Web UI, Phone).
 pub(crate) async fn run_generate(
     state: &Arc<AppState>,
@@ -309,6 +344,9 @@ pub(crate) async fn run_generate(
             MediaKind::Image
         }
     });
+    if kind == MediaKind::Audio {
+        return sound::run::generate(state, input, prompt).await;
+    }
     if kind == MediaKind::Edit
         && input.input_images.is_empty()
         && input.input_images_base64.is_empty()
@@ -333,16 +371,7 @@ pub(crate) async fn run_generate(
     };
 
     // 1. Read current state & ready models from the Main Computer.
-    let main_state =
-        match call_main_if_remote(state, "readState", json!({}), REMOTE_CONFIG_TIMEOUT).await? {
-            ForwardTarget::Remote(val) => val,
-            ForwardTarget::Local => {
-                let paths = state.paths.clone();
-                tokio::task::spawn_blocking(move || local_read_state(&paths))
-                    .await
-                    .map_err(|_| bad("Failed reading Media Gen state."))?
-            }
-        };
+    let main_state = read_main_state(state).await?;
 
     let config: MediaConfig =
         serde_json::from_value(main_state["config"].clone()).unwrap_or_default();
@@ -479,9 +508,16 @@ pub(crate) async fn run_generate(
         // Unset default (or caller passed `--ask` or `--provider` without `--model`):
         // ask the user to pick Main & Secondary (or write what they want) and save as default!
         if let Some((ref pid, ref sid)) = session_ctx {
-            let picked = cards::ask_default_models(state, pid, sid, kind, &ready_models_for_kind)
-                .await
-                .map_err(bad)?;
+            let picked = cards::ask_default_models(
+                state,
+                pid,
+                sid,
+                &kind.label().to_lowercase(),
+                true,
+                &ready_models_for_kind,
+            )
+            .await
+            .map_err(bad)?;
             if provider_filter.is_none() {
                 save_defaults_on_main(
                     state,
@@ -566,7 +602,7 @@ pub(crate) async fn run_generate(
                 state,
                 pid,
                 sid,
-                kind,
+                &kind.label().to_lowercase(),
                 &primary_info,
                 est_cost,
                 today_spend,
@@ -635,6 +671,16 @@ pub(crate) async fn run_generate(
         "includeFileBytes": input.out_path.is_some(),
     });
 
+    execute_and_deliver(state, exec_params, input.out_path.as_deref()).await
+}
+
+/// Runs a resolved generation on the main computer and puts its file where the caller can use it: at
+/// `out_path`, or in a cache on this computer when another one made it.
+pub(super) async fn execute_and_deliver(
+    state: &Arc<AppState>,
+    exec_params: Value,
+    out_path: Option<&str>,
+) -> Result<Value, DomainStateError> {
     // 5. Execute on Main Computer (remote or local).
     let mut exec_result = match call_main_if_remote(
         state,
@@ -677,13 +723,25 @@ pub(crate) async fn run_generate(
         .unwrap_or("output.png")
         .to_string();
 
-    let local_path = if let Some(out_raw) = input
-        .out_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let dest = PathBuf::from(out_raw);
+    let is_sound = exec_params["kind"].as_str() == Some(MediaKind::Audio.id());
+    let local_path = if let Some(out_raw) = out_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let mut dest = PathBuf::from(out_raw);
+        // The model decides between MP3 and WAV, and a player goes by the ending.
+        if let Some(ending) = std::path::Path::new(&file_name)
+            .extension()
+            .filter(|_| is_sound)
+        {
+            if !dest
+                .extension()
+                .is_some_and(|asked| asked.eq_ignore_ascii_case(ending))
+            {
+                dest = if ghostex_gx_protocol::sound_file::is_sound_path(out_raw) {
+                    dest.with_extension(ending)
+                } else {
+                    PathBuf::from(format!("{out_raw}.{}", ending.to_string_lossy()))
+                };
+            }
+        }
         if let Some(parent) = dest.parent() {
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)
@@ -754,7 +812,16 @@ pub(crate) async fn execute_resolved_on_main(
         .get("kind")
         .and_then(Value::as_str)
         .unwrap_or("image");
-    let kind = MediaKind::from_str_id(kind_str).unwrap_or(MediaKind::Image);
+    // Never a picture in place of something this version doesn't know yet.
+    let kind = MediaKind::from_str_id(kind_str).ok_or_else(|| {
+        bad(format!(
+            "{} runs an older Ghostex that can't make `{kind_str}`. Update it, then try again.",
+            crate::connected_computers::this_computer_name()
+        ))
+    })?;
+    if kind == MediaKind::Audio {
+        return sound::run::execute_on_main(state, params).await;
+    }
     let prompt = params
         .get("prompt")
         .and_then(Value::as_str)
@@ -885,6 +952,8 @@ pub(crate) async fn execute_resolved_on_main(
                                         height: None,
                                         duration_secs,
                                         resolution: resolution.clone(),
+                                        sound_type: None,
+                                        voice: None,
                                         est_cost_usd: 0.0,
                                         actual_cost_usd: None,
                                         included_in_plan: primary.provider.is_worker(),
@@ -926,6 +995,8 @@ pub(crate) async fn execute_resolved_on_main(
                             height: None,
                             duration_secs,
                             resolution: resolution.clone(),
+                            sound_type: None,
+                            voice: None,
                             est_cost_usd: 0.0,
                             actual_cost_usd: None,
                             included_in_plan: primary.provider.is_worker(),
@@ -974,6 +1045,8 @@ pub(crate) async fn execute_resolved_on_main(
             height: stored.height,
             duration_secs: output.duration_secs.or(duration_secs),
             resolution,
+            sound_type: None,
+            voice: None,
             est_cost_usd,
             actual_cost_usd: output.actual_cost_usd,
             included_in_plan: info.included_in_plan,

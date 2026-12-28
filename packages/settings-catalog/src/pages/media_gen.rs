@@ -1,6 +1,6 @@
 use crate::rows::{row, section, Page, Section};
 
-/// Settings > Media Gen: configure image, image-edit, and video generation providers (OpenRouter,
+/// Settings > Media Gen: configure image, image-edit, video, and sound generation providers (OpenRouter,
 /// Google AI Studio, fal.ai, Antigravity worker, Codex worker), main and secondary fallback
 /// models, spending guardrails, and the main computer that stores your keys and gallery.
 pub(crate) fn page() -> Page {
@@ -31,17 +31,17 @@ fn providers() -> Section {
             row(
                 "mediaGenOpenrouterKey",
                 "OpenRouter API key",
-                "Paid per-use key for 50+ image models and async video models (Veo, Kling, Wan, FLUX, Nano Banana, GPT Image). Supports 1Password op:// references.",
+                "Paid per-use key for 50+ image models and async video models (Veo, Kling, Wan, FLUX, Nano Banana, GPT Image), and ElevenLabs, Gemini and Lyria sound. Supports 1Password op:// references.",
             ),
             row(
                 "mediaGenGeminiKey",
                 "Google AI Studio API key",
-                "Nano Banana 3 images/edits and Veo 3.1 video. Paid personal Google AI Pro/Ultra plans include monthly Cloud credits claimable in AI Studio. Supports 1Password op:// references.",
+                "Nano Banana 3 images/edits, Veo 3.1 video, Gemini voices and Lyria music. Paid personal Google AI Pro/Ultra plans include monthly Cloud credits claimable in AI Studio. Supports 1Password op:// references.",
             ),
             row(
                 "mediaGenFalKey",
                 "fal.ai API key",
-                "Paid per-use key for fast FLUX images, FLUX Kontext edits, and Kling / Wan / Veo 3 video. Supports 1Password op:// references.",
+                "Paid per-use key for fast FLUX images, FLUX Kontext edits, Kling / Wan / Veo 3 video, and ElevenLabs voices, sound effects and music. Supports 1Password op:// references.",
             ),
             row(
                 "mediaGenAntigravityWorker",
@@ -51,7 +51,7 @@ fn providers() -> Section {
             row(
                 "mediaGenCodexWorker",
                 "Codex worker (codex)",
-                "Uses the official codex CLI with built-in GPT Image generation. Included in your ChatGPT / Codex plan ($0 direct API spend).",
+                "Uses the official codex CLI with built-in GPT Image generation and its Sound plugin. Included in your ChatGPT / Codex plan ($0 direct API spend).",
             ),
         ],
     )
@@ -77,6 +77,11 @@ fn defaults() -> Section {
                 "Video generation",
                 "Main and secondary video models, or ask with OpenRouter / fal.ai / Google AI Studio options and prices every time.",
             ),
+            row(
+                "mediaGenAudioModels",
+                "Audio generation",
+                "Main model and optional secondary fallback for voices, sound effects and music. If your main model can't make what is asked for, you pick another one that time.",
+            ),
         ],
     )
 }
@@ -99,7 +104,7 @@ fn spending() -> Section {
             row(
                 "mediaGenOutputDir",
                 "Gallery save folder",
-                "Where the main computer stores generated images and videos.",
+                "Where the main computer stores generated images, videos and sounds.",
             ),
         ],
     )

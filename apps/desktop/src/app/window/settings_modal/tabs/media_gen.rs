@@ -1,7 +1,7 @@
 //! Settings > Media Gen (id `mediaGen`): main computer selection, Direct API keys (OpenRouter,
 //! Google AI Studio, fal.ai — sealed in Vault or 1Password `op://`), subscription worker toggles
 //! (Antigravity `agy`, Codex `codex`), Main + Secondary fallback default models per kind (Image,
-//! Edit, Video), per-call video model prompt toggle, and spending guardrails ($0.25 / $5.00).
+//! Edit, Video, Audio), per-call video model prompt toggle, and spending guardrails ($0.25 / $5.00).
 
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
@@ -74,6 +74,7 @@ pub(crate) struct MediaGenTab {
     custom_image_primary: Entity<InputState>,
     custom_edit_primary: Entity<InputState>,
     custom_video_primary: Entity<InputState>,
+    custom_audio_primary: Entity<InputState>,
     confirm_above_input: Entity<InputState>,
     daily_cap_input: Entity<InputState>,
     output_dir_input: Entity<InputState>,
@@ -162,6 +163,7 @@ impl MediaGenTab {
             ),
             custom_edit_primary: mk_input("Or type provider:model for editing", window, cx),
             custom_video_primary: mk_input("Or type provider:model for video", window, cx),
+            custom_audio_primary: mk_input("Or type provider:model for audio", window, cx),
             confirm_above_input: mk_input("0.25", window, cx),
             daily_cap_input: mk_input("5.00", window, cx),
             output_dir_input: mk_input("Default (~/.ghostex/media/files)", window, cx),
@@ -709,7 +711,16 @@ impl MediaGenTab {
                 "Video generation",
                 self.custom_video_primary.clone(),
             ),
+            (
+                "audio",
+                "Audio generation",
+                self.custom_audio_primary.clone(),
+            ),
         ] {
+            // A main computer from before sound keeps no models for it.
+            if snap.pointer(&format!("/config/{kind}")).is_none() {
+                continue;
+            }
             let cur_primary = model_spec_of(snap.pointer(&format!("/config/{kind}/primary")));
             let cur_secondary = model_spec_of(snap.pointer(&format!("/config/{kind}/secondary")));
 

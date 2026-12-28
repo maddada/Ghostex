@@ -1,5 +1,5 @@
-//! `ghostex media`: generate images, edit images, and generate video from any agent or terminal
-//! using the main computer's configured providers (OpenRouter, Google AI Studio, fal.ai,
+//! `ghostex media`: generate images, edit images, and generate video and sound from any agent or
+//! terminal using the main computer's configured providers (OpenRouter, Google AI Studio, fal.ai,
 //! Antigravity worker, Codex worker).
 
 use std::env;
@@ -17,23 +17,26 @@ const USAGE: &str = "Usage:
   ghostex media image \"<prompt>\" [--model <provider:model>] [--provider <id>] [--size <WxH|aspect>] [--out <path>] [--ask] [--yes] [--json]
   ghostex media edit \"<prompt>\" --image <path> [--image <path2>...] [--model <provider:model>] [--provider <id>] [--size <WxH|aspect>] [--out <path>] [--ask] [--yes] [--json]
   ghostex media video \"<prompt>\" [--image <path>] [--model <provider:model>] [--provider <id>] [--duration <secs>] [--resolution <480p|720p|1080p>] [--aspect <16:9|9:16|1:1>] [--out <path>] [--ask] [--yes] [--json]
-  ghostex media models [--kind image|edit|video] [--provider <id>] [--ready] [--refresh] [--json]
+  ghostex media audio \"<text>\" [--type voice|effect|music] [--voice <name>] [--language <code>] [--duration <secs>] [--model <provider:model>] [--provider <id>] [--out <path>] [--ask] [--yes] [--json]
+  ghostex media models [--kind image|edit|video|audio] [--provider <id>] [--ready] [--refresh] [--json]
   ghostex media status [--json]
-  ghostex media history [--kind image|edit|video] [--search <text>] [--limit <n>] [--json]
+  ghostex media history [--kind image|edit|video|audio] [--search <text>] [--limit <n>] [--json]
   ghostex media defaults [--json]
-  ghostex media defaults set --kind image|edit|video --primary <provider:model> [--secondary <provider:model|none>] [--video-ask true|false] [--json]
+  ghostex media defaults set --kind image|edit|video|audio --primary <provider:model> [--secondary <provider:model|none>] [--video-ask true|false] [--json]
   ghostex media guide
 
 Notes:
   - API keys, defaults, spending guardrails, and the gallery live on your main computer.
   - If no default image/edit model is set yet, Ghostex asks the user in chat to pick Main + Secondary fallback (or write what they want) and saves them for next time.
   - For video, Ghostex shows real model options & prices across OpenRouter, fal.ai, and Google AI Studio unless --model is explicitly passed (or user opted into a saved default).
+  - For audio, the text is what a voice reads aloud, or what an effect or music should sound like. A voice takes as long as its text; --duration is for effects and music (Codex: up to 180 seconds).
+  - `ghostex media models --kind audio --json` lists each audio model with its voices, languages, lengths and price. Voices are the model's own; copying a real person's voice is not possible.
   - Paid calls above the per-call threshold ($0.25) or daily cap ($5.00) ask for confirmation.
   - Subscription workers (Antigravity `agy` and OpenAI `codex`) are included in your plan ($0 direct API cost).";
 
 const GUIDE: &str = "Ghostex Media Gen guide
 
-Any agent (Claude, Codex, Antigravity, OpenCode, etc.) can generate images, image edits, and video through `ghostex media`.
+Any agent (Claude, Codex, Antigravity, OpenCode, etc.) can generate images, image edits, video, and sound through `ghostex media`.
 
 1. Generate an image (uses the user's Main model, automatically falling back to Secondary if Main fails):
    ghostex media image \"minimal dark app icon for a terminal\" --out ./icon.png --json
@@ -47,7 +50,15 @@ Any agent (Claude, Codex, Antigravity, OpenCode, etc.) can generate images, imag
    - Video pricing and quality vary widely across OpenRouter, fal.ai, and Google AI Studio. Omit `--model` (or pass `--ask`) so Ghostex shows the user a clickable model + price picker in chat before spending money.
    - To inspect available models and prices first: `ghostex media models --kind video --ready --json`
 
-4. Check setup, defaults, and gallery:
+4. Make sound: a voice reading a text (the default), a sound effect, or music:
+   ghostex media audio \"Your build is finished.\" --voice Sarah --out ./done.mp3 --json
+   ghostex media audio \"heavy rain on a tin roof, distant thunder\" --type effect --duration 8 --out ./rain.mp3 --json
+   ghostex media audio \"calm piano, slow, no drums\" --type music --duration 30 --out ./intro.mp3 --json
+   - The model decides between MP3 and WAV: read the saved file's real name from `path` in the answer.
+   - Not every model makes all three, and each has its own voices, languages, longest text and lengths: `ghostex media models --kind audio --ready --json` lists them under `sound`.
+   - Never ask for the voice of a real person.
+
+5. Check setup, defaults, and gallery:
    ghostex media status --json
    ghostex media history --limit 10 --json
 
@@ -132,7 +143,7 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
     let as_json = parsed.flags.truthy("json");
 
     match sub {
-        "image" | "edit" | "video" => {
+        "image" | "edit" | "video" | "audio" => {
             let prompt = parsed.rest.join(" ").trim().to_string();
             let prompt = if prompt.is_empty() {
                 flag_str(&parsed, "prompt").unwrap_or_default()
@@ -154,6 +165,17 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
             }
             if let Some(p) = flag_str(&parsed, "provider") {
                 params.insert("provider".into(), json!(p));
+            }
+            if sub == "audio" {
+                for (flag, field) in [
+                    ("type", "soundType"),
+                    ("voice", "voice"),
+                    ("language", "language"),
+                ] {
+                    if let Some(value) = flag_str(&parsed, flag) {
+                        params.insert(field.into(), json!(value));
+                    }
+                }
             }
             if let Some(sz) = flag_str(&parsed, "size") {
                 params.insert("size".into(), json!(sz));
@@ -278,7 +300,7 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
                 }
             }
             println!("\nDefaults:");
-            for kind in ["image", "edit", "video"] {
+            for kind in ["image", "edit", "video", "audio"] {
                 let prim = format_model_ref(answer.pointer(&format!("/config/{kind}/primary")));
                 let sec = format_model_ref(answer.pointer(&format!("/config/{kind}/secondary")));
                 println!("  - {kind}: main={prim}, secondary={sec}");
@@ -413,7 +435,7 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
                 print_json(&json!({ "config": answer["config"] }));
                 return Ok(());
             }
-            for kind in ["image", "edit", "video"] {
+            for kind in ["image", "edit", "video", "audio"] {
                 let prim = format_model_ref(answer.pointer(&format!("/config/{kind}/primary")));
                 let sec = format_model_ref(answer.pointer(&format!("/config/{kind}/secondary")));
                 println!("{kind}: main={prim}, secondary={sec}");

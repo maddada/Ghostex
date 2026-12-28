@@ -352,19 +352,20 @@ pub(crate) struct DefaultPickOutcome {
 }
 
 /// Shows an interactive 2-question card letting the user pick Main + Secondary (fallback) models
-/// (or type what they want!) when no default is configured yet.
+/// (or type what they want!) when no default is configured yet. `what` is what gets made; without
+/// `saved` the usual model stays as it is and the pick counts once.
 pub(crate) async fn ask_default_models(
     state: &Arc<AppState>,
     project_id: &str,
     session_id: &str,
-    kind: MediaKind,
+    what: &str,
+    saved: bool,
     options: &[CatalogModel],
 ) -> Result<DefaultPickOutcome, String> {
     let capped: Vec<CatalogModel> = options.iter().take(6).cloned().collect();
     if capped.is_empty() {
         return Err(format!(
-            "No providers are ready for {} yet. Open Settings > Media Gen to add an API key or enable Antigravity/Codex.",
-            kind.label().to_lowercase()
+            "No providers are ready for {what} yet. Open Settings > Media Gen to add an API key or enable Antigravity/Codex."
         ));
     }
 
@@ -407,11 +408,14 @@ pub(crate) async fn ask_default_models(
 
     let questions = vec![
         SessionChatQuestion {
-            question: format!(
-                "Pick your main {} model (saved as your default on the main computer — or type any provider:model you want)",
-                kind.label().to_lowercase()
-            ),
-            header: Some(format!("Main {} model", kind.label().to_lowercase())),
+            question: if saved {
+                format!(
+                    "Pick your main {what} model (saved as your default on the main computer — or type any provider:model you want)"
+                )
+            } else {
+                format!("Your usual model can't make {what}. Which one should make it this time?")
+            },
+            header: Some(format!("Main {what} model")),
             multi_select: false,
             allow_custom: Some(true),
             tool_name: Some(CARD_TOOL_NAME.to_string()),
@@ -421,8 +425,7 @@ pub(crate) async fn ask_default_models(
         },
         SessionChatQuestion {
             question: format!(
-                "Pick a secondary fallback {} model if the main one fails (or type another model)",
-                kind.label().to_lowercase()
+                "Pick a secondary fallback {what} model if the main one fails (or type another model)"
             ),
             header: Some("Secondary fallback".to_string()),
             multi_select: false,
@@ -584,7 +587,7 @@ pub(crate) async fn ask_spend_approval(
     state: &Arc<AppState>,
     project_id: &str,
     session_id: &str,
-    kind: MediaKind,
+    what: &str,
     model: &CatalogModel,
     est_cost: f64,
     today_spend: f64,
@@ -596,13 +599,11 @@ pub(crate) async fn ask_spend_approval(
     let over_daily = today_spend + est_cost > daily_cap;
     let reason = if over_daily {
         format!(
-            "This {} call is estimated at ~${est_cost:.2}, which passes your ${daily_cap:.2} daily cap (today's spend: ${today_spend:.2}).",
-            kind.label().to_lowercase()
+            "This {what} call is estimated at ~${est_cost:.2}, which passes your ${daily_cap:.2} daily cap (today's spend: ${today_spend:.2})."
         )
     } else {
         format!(
-            "This {} call is estimated at ~${est_cost:.2} (today's spend: ${today_spend:.2} of ${daily_cap:.2} daily cap).",
-            kind.label().to_lowercase()
+            "This {what} call is estimated at ~${est_cost:.2} (today's spend: ${today_spend:.2} of ${daily_cap:.2} daily cap)."
         )
     };
 
