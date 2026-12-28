@@ -632,6 +632,22 @@ fn finish_run_failed(
     crate::server::republish_session_chat(state, &run_key.0, &run_key.1);
 }
 
+/// What the button of the chat's to-do `tag` does once its command ended well, for a to-do that was
+/// done some other way: the row is settled as Done and the waiting agent reads it.
+pub(crate) async fn finish_elsewhere(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    tag: &str,
+) {
+    let target = CommandTarget::SessionTodo {
+        tag: tag.to_string(),
+        command: String::new(),
+    };
+    let row_key = target.row_key();
+    auto_answer_done(state, project_id, session_id, &row_key, 0, &target).await;
+}
+
 async fn auto_answer_done(
     state: &AppState,
     project_id: &str,

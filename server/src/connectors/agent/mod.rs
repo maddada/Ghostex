@@ -47,6 +47,6 @@ pub(crate) use rules::forget_with_prefix as forget_rules_with_prefix;
 pub(crate) use session::bind_caller as bind_connector_agent_caller;
 pub(crate) use session::resolve_cached as resolve_connector_session;
 pub(super) use session::AgentSession;
-pub(super) use sign_in_row::clear_signed_in as clear_signed_in_rows;
+pub(super) use sign_in_row::finish_signed_in as finish_signed_in_rows;
 // What a call's tools are, from the provider that has them.
 pub(super) use whole_app::{asks_on_its_own, AppRef, ToolFacts};

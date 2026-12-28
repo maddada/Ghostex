@@ -33,10 +33,13 @@ pub(crate) fn start_connectors(state: Arc<AppState>) {
     });
     let weak: Weak<AppState> = Arc::downgrade(&state);
     let tell = listener.clone();
+    // A sign-in ends on a thread of its own, outside the runtime.
+    let runtime = tokio::runtime::Handle::current();
     let servers_listener: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |workspace: &str| {
         tell(workspace);
         if let Some(state) = weak.upgrade() {
-            super::agent::clear_signed_in_rows(&state, workspace);
+            let _inside = runtime.enter();
+            super::agent::finish_signed_in_rows(state, workspace.to_string());
         }
     });
     super::composio::set_changed_listener(listener.clone());

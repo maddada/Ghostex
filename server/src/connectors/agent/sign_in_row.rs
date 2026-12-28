@@ -19,6 +19,7 @@ use crate::server::AppState;
 use crate::storage::open_gxserver_database;
 
 use super::super::servers::{self, Connection};
+use super::calls::blocking;
 use super::session::AgentSession;
 
 /// The start of every row's command, which is how an open row is found again.
@@ -77,12 +78,24 @@ pub(super) fn ask(
     ))
 }
 
-/// Takes the rows of connections that are signed in again off their chats (the user signed in from
-/// Settings or another chat). A row whose own button is running is left to it: its end tells the
-/// agent. Blocking.
-pub(in crate::connectors) fn clear_signed_in(state: &AppState, workspace: &str) {
+/// Finishes the rows of connections that are signed in again (the user signed in from Settings or
+/// another chat), and tells their agents as the button would. A row whose own button is running is
+/// left to it.
+pub(in crate::connectors) fn finish_signed_in(state: Arc<AppState>, workspace: String) {
+    tokio::spawn(async move {
+        let reader = state.clone();
+        let rows = blocking(move || signed_in_rows(&reader, &workspace)).await;
+        for (project_id, session_id, tag) in rows.unwrap_or_default() {
+            crate::session_needs_you::finish_elsewhere(&state, &project_id, &session_id, &tag)
+                .await;
+        }
+    });
+}
+
+/// The open rows (project, chat, tag) of `workspace`'s connections that are signed in. Blocking.
+fn signed_in_rows(state: &AppState, workspace: &str) -> Vec<(String, String, String)> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
-        return;
+        return Vec::new();
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let chats: Vec<(String, String)> = db
@@ -96,13 +109,14 @@ pub(in crate::connectors) fn clear_signed_in(state: &AppState, workspace: &str) 
         })
         .unwrap_or_default();
     if chats.is_empty() {
-        return;
+        return Vec::new();
     }
     let done: Vec<String> = servers::connections_of(&state.paths, workspace)
         .iter()
         .filter(|connection| connection.ready())
         .map(|connection| command_for(workspace, connection))
         .collect();
+    let mut rows = Vec::new();
     for (project_id, session_id) in chats {
         let Ok(Some(chat)) = repository.get_session(&project_id, &session_id) else {
             continue;
@@ -111,15 +125,9 @@ pub(in crate::connectors) fn clear_signed_in(state: &AppState, workspace: &str) 
             if done.contains(&item.command)
                 && !crate::session_needs_you::command_runs(&project_id, &session_id, &item.tag)
             {
-                let _ = crate::session_needs_you::drop_ghostex_item(
-                    state,
-                    &db,
-                    &repository,
-                    &project_id,
-                    &session_id,
-                    &item.tag,
-                );
+                rows.push((project_id.clone(), session_id.clone(), item.tag));
             }
         }
     }
+    rows
 }
