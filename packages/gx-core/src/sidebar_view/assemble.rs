@@ -14,7 +14,7 @@ use super::daemon_wait::{DaemonWait, TRY_NOW_LABEL};
 use super::groups::{group_summary, GroupBuild, GroupKind, GroupPlan};
 use super::home_space::{HOME_SPACE_ICON, HOME_SPACE_ID, HOME_SPACE_LABEL};
 use super::inputs::{
-    effective_sidebar_mode, SidebarHostInputs, SidebarMode, SidebarSettings, SidebarUiState,
+    effective_sidebar_mode, SidebarHostInputs, SidebarMode, SidebarSettings, SidebarUiState, Stay,
     UnavailableState, LOCAL_MACHINE_ID,
 };
 use super::placed_chats::{OwnLine, PlacedChats};
@@ -234,6 +234,8 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     let active_projects_on = input.settings.active_projects && selection.is_some();
     let mut active_owners: BTreeSet<String> = BTreeSet::new();
     let mut active_until_ms: Option<u64> = None;
+    // Those that are in it only while the user swipes past in Flow (`OpenedLast`).
+    let mut passing: BTreeSet<String> = BTreeSet::new();
     if active_projects_on {
         let mut owners: BTreeMap<String, (bool, Option<u64>)> = BTreeMap::new();
         for plan in input.plans {
@@ -249,8 +251,14 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                 build.store_rows.iter().map(|session| session.row.as_ref()),
                 input.now_ms,
             );
-            let keeps = keeps || build.contains_focused_session();
-            let until = until.filter(|_| !build.contains_focused_session());
+            let opened = &input.ui.opened_last;
+            let here = opened.here(build.contains_focused_session(), build.core.is_active);
+            let stay = opened.stay(&owner, &build.store_rows, here);
+            if stay == Stay::Passing {
+                passing.insert(owner.clone());
+            }
+            let keeps = keeps || stay == Stay::Yes;
+            let until = until.filter(|_| stay != Stay::Yes);
             let entry = owners.entry(owner).or_insert((false, None));
             match (entry.0, keeps) {
                 (_, false) => {}
@@ -273,12 +281,11 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             }
         }
     }
+    passing.retain(|owner| !active_owners.contains(owner));
     let group_is_active = |group_id: &str| {
-        active_owners.contains(
-            owner_project_group_id(group_id)
-                .as_deref()
-                .unwrap_or(group_id),
-        )
+        let owner = owner_project_group_id(group_id);
+        let owner = owner.as_deref().unwrap_or(group_id);
+        active_owners.contains(owner) || passing.contains(owner)
     };
     // Bots and Autopilot system projects belong to no Space: a Space only ever shows and counts projects.
     let shows_group = |selection: &SpaceSelection, group_id: &str| -> bool {
@@ -466,6 +473,12 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     };
     let mut empty_projects = 0usize;
     let mut groups: Vec<GroupView> = Vec::new();
+    // Drawn as only their header whatever the user left them at.
+    let picked = selection.as_ref();
+    let mut folded = match picked.is_some_and(SpaceSelection::is_active_projects) {
+        true => passing.clone(),
+        false => BTreeSet::new(),
+    };
     let mut left_out: Vec<GroupView> = Vec::new();
     for plan in input.plans {
         if is_autopilot_group(&plan.group_id) {
@@ -543,13 +556,19 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         if hiding_on
             && plan.project.is_some()
             && !home_groups.contains(plan.group_id.as_str())
-            && !build.core.is_active
             && !projects_with_sessions.contains(&plan.group_id)
         {
-            empty_projects += 1;
-            if !input.ui.show_all_projects {
-                left_out.push(view());
-                continue;
+            let here = build.core.is_active;
+            let opened = &input.ui.opened_last;
+            match opened.stay(&plan.group_id, &build.store_rows, here) {
+                Stay::Yes => {}
+                _ if input.ui.show_all_projects => empty_projects += usize::from(!here),
+                Stay::Passing => _ = folded.insert(plan.group_id.clone()),
+                Stay::No => {
+                    empty_projects += 1;
+                    left_out.push(view());
+                    continue;
+                }
             }
         }
         if build.tag_filtered_out {
@@ -564,9 +583,16 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     let rendered_ids: Vec<String> = groups
         .iter()
         .map(|group| group.core.group_id.clone())
-        .filter(|group_id| !owner_project_collapsed(group_id, input.ui))
+        .filter(|group_id| !owner_folded(group_id, input.ui, &folded))
         .collect();
-    fold_hidden_group_summaries(&mut groups, input.ui);
+    fold_hidden_group_summaries(&mut groups, input.ui, &folded);
+    for group in &mut groups {
+        if folded.contains(&group.core.group_id) && !group.core.collapsed {
+            let mut core = (*group.core).clone();
+            core.collapsed = true;
+            group.core = std::sync::Arc::new(core);
+        }
+    }
     mark_inactive_projects(&mut groups);
     mark_projects_holding_active_session_group(&mut groups);
     let mut collections: Vec<CollectionView> = Vec::new();
@@ -1210,12 +1236,22 @@ pub(crate) fn owner_project_collapsed(group_id: &str, ui: &SidebarUiState) -> bo
         .is_some_and(|owner| ui.collapse.collapsed_groups.contains(&owner))
 }
 
+/// The same, also for the projects this list draws `folded` whatever the user left them at.
+fn owner_folded(group_id: &str, ui: &SidebarUiState, folded: &BTreeSet<String>) -> bool {
+    owner_project_collapsed(group_id, ui)
+        || owner_project_group_id(group_id).is_some_and(|owner| folded.contains(&owner))
+}
+
 /// A collapsed project counts the working, attention, question and awake rows of the session
 /// groups it hides, so its header's status still shows an agent working in one of them.
-fn fold_hidden_group_summaries(groups: &mut [GroupView], ui: &SidebarUiState) {
+fn fold_hidden_group_summaries(
+    groups: &mut [GroupView],
+    ui: &SidebarUiState,
+    folded: &BTreeSet<String>,
+) {
     let mut hidden: BTreeMap<String, GroupSummary> = BTreeMap::new();
     for group in groups.iter() {
-        if !owner_project_collapsed(&group.core.group_id, ui) {
+        if !owner_folded(&group.core.group_id, ui, folded) {
             continue;
         }
         let Some(owner) = owner_project_group_id(&group.core.group_id) else {

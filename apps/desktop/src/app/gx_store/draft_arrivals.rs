@@ -409,13 +409,12 @@ impl GhostexGpuiApp {
             .duration_since(web_time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_millis() as u64)
             .unwrap_or_default();
-        let focused = self
-            .gx_store
-            .core
-            .focus()
-            .focused_session
-            .as_ref()
-            .map(SessionKey::to_sidebar_session_id);
+        let focused = self.gx_store.core.focus().focused_session.as_ref();
+        // Swiped to in Ghostex Flow, it opens nothing (CDXC:Islands 2026-12-28 in
+        // islands/switch.rs).
+        #[cfg(not(ghostex_web))]
+        let focused = focused.filter(|session| !self.islands_only_went_to(session));
+        let focused = focused.map(SessionKey::to_sidebar_session_id);
         match self.native_sidebar.unified.clone() {
             Some(unified) => {
                 self.gx_store.draft_arrivals.project.reset();
@@ -531,6 +530,10 @@ impl GhostexGpuiApp {
     fn created_outside_list(&mut self, rows: &[DraftRow]) -> Option<String> {
         let focused = self.gx_store.core.focus().focused_session.clone()?;
         if !focused.machine.is_local() {
+            return None;
+        }
+        #[cfg(not(ghostex_web))]
+        if self.islands_only_went_to(&focused) {
             return None;
         }
         let row_id = focused.to_sidebar_session_id();

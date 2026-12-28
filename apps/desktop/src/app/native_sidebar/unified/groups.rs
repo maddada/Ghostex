@@ -12,12 +12,13 @@ use serde_json::Value;
 
 use ghostex_gx_core::unified_sidebar::UnifiedStatus;
 
-use super::cards::{named_repo_tile, status_look};
+use super::cards::{named_repo_tile, show_project_icons, status_look};
 use super::model::{UnifiedCard, UnifiedGroupView};
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
 use crate::app::native_sidebar::disclosure::unified_key;
 use crate::app::native_sidebar::focus_order::SidebarStopPlace;
+use crate::app::native_sidebar::project_tile::project_icon_element;
 
 /// A project header on the move.
 #[derive(Clone)]
@@ -31,6 +32,14 @@ impl Render for UnifiedGroupDrag {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         crate::app::helpers::drag_ghost(self.label.clone(), None, None, self.scale)
     }
+}
+
+/// Whether the current session is under this header, which carries the highlight while folded.
+fn has_focus(group: &UnifiedGroupView) -> bool {
+    let shelves = group.shelves.iter().flat_map(|shelf| shelf.cards.iter());
+    group.cards.iter().chain(shelves).any(|card| {
+        card.session.is_focused || (card.crew.as_ref()).is_some_and(|crew| crew.contains_active)
+    })
 }
 
 /// The most urgent status under a folded header, which its dot shows: its cards' and every thread
@@ -73,7 +82,8 @@ impl GhostexGpuiApp {
             .unified_sidebar
             .saved
             .folded_groups
-            .contains(&key);
+            .contains(&key)
+            || group.passing;
         let drop_line = self
             .native_sidebar
             .unified_drop_target
@@ -84,6 +94,8 @@ impl GhostexGpuiApp {
         let hovered = self.native_sidebar.hovered_group.as_ref() == Some(&hover_id);
         let (hint_rows, hint_id) = (self.native_sidebar.hint_rows.clone(), hover_id.clone());
         let toggle_key = key.clone();
+        #[cfg(not(ghostex_web))]
+        let passing = group.passing;
         let drag = UnifiedGroupDrag {
             repo_key: key.clone(),
             label: group.label.clone(),
@@ -107,6 +119,11 @@ impl GhostexGpuiApp {
             .text_size(px(13.5 * scale))
             .font_weight(gpui::FontWeight::NORMAL)
             .hover(|row| row.bg(appearance.hover))
+            .when(group.swiped_to || (folded && has_focus(group)), |row| {
+                row.bg(appearance.selected).child(
+                    crate::app::native_sidebar::decorations::selected_outline(appearance),
+                )
+            })
             .child(self.native_sidebar.header_hover.probe(hover_id))
             .child(
                 gpui::svg()
@@ -128,6 +145,14 @@ impl GhostexGpuiApp {
                     .max_by_key(|card| card.hide_project_icon)
                     .and_then(|card| named_repo_tile(card, appearance, hud)),
             )
+            .when(group.passing, |row| {
+                row.child(project_icon_element(
+                    group.icon.as_ref().filter(|_| show_project_icons(hud)),
+                    &group.label,
+                    appearance.light,
+                    scale,
+                ))
+            })
             /*
             CDXC:RemoteMachines 2026-11-06 DECISION:
             User: "also we should show this name on unified sidebar project headers when group by proj is enabled". A project on more than one computer, or only on another one, used to name each of them after its title in the Project sidebar header's chip, with the computer's short name (gx-core machine_short_names.rs).
@@ -205,13 +230,15 @@ impl GhostexGpuiApp {
                     ))
                 },
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .font_weight(gpui::FontWeight::LIGHT)
-                    .text_color(appearance.muted)
-                    .child(group.count.to_string()),
-            )
+            .when(!group.passing, |row| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .font_weight(gpui::FontWeight::LIGHT)
+                        .text_color(appearance.muted)
+                        .child(group.count.to_string()),
+                )
+            })
             .on_prepaint(move |bounds, window, app| {
                 record_owner(bounds, window, app);
                 hint_rows.note(&hint_id, bounds);
@@ -240,6 +267,14 @@ impl GhostexGpuiApp {
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();
                 app.note_native_sidebar_opening(true);
+                #[cfg(not(ghostex_web))]
+                if passing {
+                    app.islands_open_project_in_view(cx);
+                    let folds = &app.gx_store.unified_sidebar.saved.folded_groups;
+                    if !folds.contains(&toggle_key) {
+                        return;
+                    }
+                }
                 let host = &mut app.gx_store.unified_sidebar;
                 let folded = !host.saved.folded_groups.remove(&toggle_key);
                 if folded {

@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use ghostex_gx_core::flow_lanes::FlowList;
-use ghostex_gx_core::{ProjectKey, SessionKey};
+use ghostex_gx_core::{OpenedLast, ProjectKey, SessionKey};
 use ghostex_islands_core::{Action, ContentId, LaneId, Lanes, Row};
 use gpui::{App, Context, Entity};
 
@@ -237,6 +237,45 @@ impl GhostexGpuiApp {
     pub(crate) fn islands_focused_session(&self) -> Option<&SessionKey> {
         let focused = self.islands.focused.filter(|_| self.islands_on())?;
         self.islands.contents.key(focused)
+    }
+
+    /// What the sidebar's list keeps for the user being there.
+    pub(crate) fn islands_opened_last(&self) -> OpenedLast {
+        match self.islands_on() {
+            true => OpenedLast::Flow {
+                session: self.islands.opened.clone(),
+                group: self.islands.opened_group.clone(),
+            },
+            false => OpenedLast::OnScreen,
+        }
+    }
+
+    /// The user opens `session` or starts it.
+    pub(super) fn islands_user_opened(&mut self, session: &SessionKey) {
+        let row = self.gx_store_main_chat_of(session);
+        self.islands.opened = Some(row.unwrap_or_else(|| session.clone()));
+        self.islands.opened_group = None;
+    }
+
+    /// The user unfolds or goes to a project in the sidebar: it is not only swiped past any more.
+    pub(crate) fn islands_opened_group(&mut self, group: &str) {
+        if self.islands_on() {
+            self.islands.opened_group = Some(group.to_string());
+        }
+    }
+
+    /// The same for the project of the strip in view, whose header the user clicked.
+    pub(crate) fn islands_open_project_in_view(&mut self, cx: &mut Context<Self>) {
+        if let Some(project) = self.islands_project_in_view(cx) {
+            self.islands_opened_group(&project.to_sidebar_group_id());
+            self.gx_store_update_sidebar_list(cx);
+        }
+    }
+
+    /// Whether a swipe, the wheel or a key along the strips brought the focus to `session`, and not
+    /// the user opening it.
+    pub(crate) fn islands_only_went_to(&self, session: &SessionKey) -> bool {
+        self.islands_on() && self.islands.opened.as_ref() != Some(session)
     }
 
     /// The lane a session opens in, when it is not open yet, and the lanes' order with that one.
