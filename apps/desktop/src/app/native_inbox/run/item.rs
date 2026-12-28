@@ -12,21 +12,21 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::Value;
 
 use super::ANSWER_KEYS;
-use super::bar::run_item_answers;
+use super::bar::{NoticePlace, run_item_answers};
 use super::deck::{GONE, deck_colors, gone_note};
 use super::kind_label;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
-use crate::app::native_chat::QUEUE_ICON;
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::low_room::{
     ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
 };
 use crate::app::native_chat::zoom::chat_scale;
+use crate::app::native_chat::{QUEUE_ICON, RECOMMENDED_STAR_ROOM, recommended_corner_star};
 use crate::app::native_inbox::menus::item_menu;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{
-    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, icon_button_with_tip,
+    COMMAND_TEXT, ROW_TEXT, age, at, icon_at, icon_button, icon_button_with_tip,
 };
 use crate::app::native_inbox::rows::text;
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
@@ -68,7 +68,7 @@ impl InboxPage {
                 (body, approves.then(|| self.run_answers(entry, p, cx)))
             }
             false => {
-                let words = self.run_words(entry, p, cx);
+                let words = self.run_words(run, entry, p, cx);
                 let card = v_flex()
                     .w_full()
                     .child(
@@ -102,8 +102,9 @@ impl InboxPage {
             .child(
                 self.run_under()
                     .children(answers)
-                    .child(self.render_run_done(run, p, window, cx))
-                    .child(self.render_run_bar(run, &step, gone, p, window, cx)),
+                    .child(self.render_run_bar(run, &step, gone, p, window, cx))
+                    .children(self.run_notice(NoticePlace::BesideBar, run, p, window, cx))
+                    .children(self.run_notice(NoticePlace::Card, run, p, window, cx)),
             )
             .into_any_element()
     }
@@ -115,7 +116,7 @@ impl InboxPage {
             true => self.run_list_width() * (1.0 - self.look().list_share()),
             false => 0.0,
         };
-        v_flex().w_full().flex_shrink_0().pl(at(list))
+        v_flex().relative().w_full().flex_shrink_0().pl(at(list))
     }
 
     /// What is said over an item that is not to be answered any more: what was done with it here,
@@ -347,11 +348,16 @@ impl InboxPage {
     /// The item's title and words, which its card scrolls when they are long.
     pub(super) fn run_words(
         &self,
+        run: &InboxRun,
         entry: &InboxRunEntry,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row = &entry.row;
+        let computer = run
+            .project(&entry.project)
+            .and_then(|project| project.machine.remote_id())
+            .map(str::to_string);
         let small = |words: String| {
             div()
                 .text_size(at(ROW_TEXT))
@@ -403,6 +409,7 @@ impl InboxPage {
                         body.to_string(),
                         p,
                     )
+                    .on_computer(computer.clone())
                     .text_size(ROW_TEXT * chat_scale()),
                 )
             })
@@ -448,6 +455,7 @@ impl InboxPage {
                                 words.to_string(),
                                 p,
                             )
+                            .on_computer(computer)
                             .text_size(ROW_TEXT * chat_scale()),
                         ),
                 )
@@ -591,8 +599,7 @@ impl InboxPage {
         if lines.is_empty() && refused.is_none() {
             return div().into_any_element();
         }
-        // Nothing stands between them and the bar on a low page.
-        let foot = if self.look().low { 6.0 } else { 16.0 };
+        let foot = self.run_answers_foot(cx);
         let list = div().px(at(24.0)).pb(at(foot)).child(
             v_flex()
                 .w_full()
@@ -617,14 +624,16 @@ impl InboxPage {
             let scale = chat_scale();
             label_width(words, crate::ui_fonts::UI_FONT, weight, size * scale, cx) / scale
         };
-        let mark = wide("Recommended", FontWeight::NORMAL, PILL_TEXT);
         let answers: Vec<AnswerWords> = answers
             .enumerate()
             .map(|(place, (label, more, recommended))| {
                 let label = wide(&label, FontWeight::MEDIUM, ANSWER_TEXT);
                 let key = crate::hotkey_label::key_cap_label(&answer_key(place));
                 AnswerWords {
-                    label: if recommended { label.max(mark) } else { label },
+                    label: match recommended {
+                        true => label + RECOMMENDED_STAR_ROOM,
+                        false => label,
+                    },
                     more: wide(&more, FontWeight::NORMAL, ANSWER_MORE),
                     key: key_over(wide(&key, FontWeight::MEDIUM, 11.0)),
                 }
@@ -657,13 +666,6 @@ impl InboxPage {
         beside: bool,
         p: &ModalPalette,
     ) -> gpui::Stateful<gpui::Div> {
-        let mark = || {
-            div()
-                .flex_shrink_0()
-                .text_size(at(PILL_TEXT))
-                .text_color(hsla(p.muted))
-                .child("Recommended")
-        };
         let says = if recommended {
             format!("{label}, Recommended")
         } else {
@@ -676,6 +678,7 @@ impl InboxPage {
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    .when(recommended, |words| words.pr(at(RECOMMENDED_STAR_ROOM)))
                     .child(div().font_weight(FontWeight::MEDIUM).child(label))
                     .when(!more.is_empty(), |words| {
                         words.child(
@@ -685,10 +688,15 @@ impl InboxPage {
                                 .text_color(hsla(p.muted))
                                 .child(more),
                         )
-                    })
-                    .when(recommended && beside, |words| words.child(mark())),
+                    }),
             )
-            .when(recommended && !beside, |line| line.child(mark()))
+            .when(recommended, |line| {
+                line.relative()
+                    .child(recommended_corner_star(chat_scale(), hsla(p.foreground)))
+                    .tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip("Recommended").build(window, cx)
+                    })
+            })
     }
 
     /// A suggestion's Queue it, where its answer stands: always an icon, its name in the tooltip

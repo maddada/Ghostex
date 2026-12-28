@@ -48,6 +48,7 @@ mod project_tooltip;
 pub(crate) mod projects;
 mod reveal;
 pub(crate) mod rows;
+mod same_project;
 mod sections;
 #[cfg(test)]
 mod session_notes_tests;
@@ -146,6 +147,7 @@ pub use projects::{project_sidebar_icon_data_url, project_sidebar_icon_tile};
 pub use reveal::{
     reveal_plan, sidebar_mode_of_row, space_for_focused_row, FocusedRowSpace, SidebarRevealPlan,
 };
+pub use same_project::copies_on_other_computers;
 pub use session_slot::{rendered_session_ids, session_slot_plan, SessionSlotPlan};
 pub use slot_hotkey::{project_slot_plan, ProjectSlotPlan};
 pub use space_landing::space_landing_project_ids;

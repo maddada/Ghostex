@@ -507,7 +507,11 @@ impl GhostexGpuiApp {
     pub(crate) fn gx_store_update_sidebar_list(&mut self, cx: &mut gpui::Context<Self>) {
         // The chats name the other session on a message between agents from this list.
         // The page has no machine tabs: it streams only its own computer.
-        crate::app::gx_chat::session_directory::publish(self.gx_store.core.presentation(), &[]);
+        crate::app::gx_chat::session_directory::publish(
+            self.gx_store.core.presentation(),
+            &[],
+            None,
+        );
         // Script extensions' chat actions (chat_extensions.rs; the page draws no slots).
         crate::app::gx_chat::chat_extensions::publish(self.gx_store.core.presentation());
         let now_ms = now_ms();
@@ -595,6 +599,11 @@ impl GhostexGpuiApp {
 }
 
 impl GxStoreHost {
+    /// Whose row the sidebar draws focused. On the desktop that can also be one that did not start.
+    pub(crate) fn session_in_front(&self) -> Option<&SessionKey> {
+        self.core.focus().focused_session.as_ref()
+    }
+
     pub(crate) fn sidebar_view(&self) -> &ghostex_gx_core::SidebarView {
         self.sidebar_list.view()
     }

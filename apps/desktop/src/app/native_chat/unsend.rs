@@ -13,7 +13,7 @@
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::native_chat::cursor::ChatCursor as _;
-use ghostex_gx_chat_core::composer::unsend as rules;
+use crate::app::window::native_modal_kit::part_mark_has_keyboard;
 use ghostex_gx_chat_core::transcript::chat_look::UserStyle;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -38,7 +38,7 @@ const APART: f32 = 5.0;
 
 /// How long a message sent from this chat box waits, in ms; 0 while Unsend is off.
 pub(super) fn wait_ms() -> u64 {
-    rules::wait_from_settings(crate::shared_settings::shared_sidebar_settings_snapshot().object())
+    crate::app::gx_chat::undo_wait_ms()
 }
 
 /// The countdown: a full circle that empties clockwise with the seconds left in it. Under the
@@ -406,16 +406,19 @@ impl NativeChatView {
     }
 }
 
-/// Whether `key` presses the Unsend control or the new-chat Coordinator pill the keyboard is on. Everywhere else in the chat Enter
+/// Whether `key` presses the Unsend control, the new-chat Coordinator pill or the red i of a part
+/// that didn't load (window/native_modal_kit/part_mark.rs), whichever the keyboard is on. Everywhere else in the chat Enter
 /// and Space go to the chat box (`composer_background_key`), but an unsend has only seconds, and
-/// the pill opens its explanation for the keyboard, so it answers it too.
+/// the pill opens its explanation for the keyboard, so it answers it too. The red i is the only way to
+/// try again.
 pub(super) fn presses_control(key: &gpui::Keystroke, window: &Window) -> bool {
     matches!(key.key.as_str(), "enter" | "space")
         && !key.modifiers.modified()
-        && window
-            .context_stack()
-            .iter()
-            .any(|context| context.contains(KEY_CONTEXT))
+        && (part_mark_has_keyboard(window)
+            || window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains(KEY_CONTEXT)))
 }
 
 fn is_hotkey(id: &str, key: &gpui::Keystroke, cx: &App) -> bool {

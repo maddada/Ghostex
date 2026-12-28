@@ -299,6 +299,10 @@ fn enqueue_row_alert(
     let project = projects.iter().find(|project| {
         project.get("projectId").and_then(Value::as_str) == Some(text("projectId"))
     });
+    // A muted project tells no phone anything (inbox_list/mutes.rs).
+    if project.is_some_and(crate::inbox_list::is_muted) {
+        return;
+    }
     let agent_id = session
         .get("agentId")
         .and_then(Value::as_str)

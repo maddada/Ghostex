@@ -125,6 +125,7 @@ impl GhostexGpuiApp {
             answers: Vec::new(),
             words,
             until: Instant::now(),
+            reply: None,
             way_back: Some("restoresClosed"),
         });
         self.gx_store_join_inbox(cx);

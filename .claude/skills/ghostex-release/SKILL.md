@@ -215,8 +215,8 @@ tree:
 3. Commit and push every sub-repo with pending work (`apps/mobile/app`,
    `.dependencies/zmx`, `.dependencies/wmx`, ...), each on its own branch as
    usual. Then commit their pointer bumps in Ghostex.
-4. Commit all pending Ghostex work, following AGENTS.md (formatting pass when
-   quiet, no dropped hunks), then `git pull --rebase` and `git push origin main`.
+4. Commit all pending Ghostex work, formatted, leaving out nothing and changing
+   nothing someone else wrote, then `git pull --rebase` and `git push origin main`.
    Other machines push to the same repo, so pull right before pushing.
 5. Clear what remains in `git status --porcelain --untracked-files=all`:
    - ` M .dependencies/code-server` with an **unchanged** pointer (no `+` in
@@ -753,7 +753,13 @@ must print `Serial : 0436C352E3CB5E9769206A31B40CE463`,
 result for both architectures in the report. An unsigned or invalid file is a
 release defect: report it at once.
 
-### 8a. The small Mac installer, when it is wanted
+### 8a. Website docs
+
+Merge the draft pull requests in `maddada/maddada-com` whose feature is in this
+release, deploy with `vp run deploy` in that repository, and check that each
+page loads at `https://ghostex.dev/docs/<section>/<page>`.
+
+### 8b. The small Mac installer, when it is wanted
 
 A second, smaller Mac download made from the release that is already out. It is no part of the release: a failure
 here changes nothing that is published, and the release is done without it. Start it only when the whole release run

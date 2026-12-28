@@ -1026,7 +1026,7 @@ async fn answer_session_chat_prompt(
             .map(str::to_string)
             // The page's own window knows no Q tags: it says only that the user dismissed it.
             .or_else(|| {
-                (remove && params.get("dismissed") == Some(&Value::Bool(true)))
+                ((remove || restore) && params.get("dismissed") == Some(&Value::Bool(true)))
                     .then(|| crate::visual_pages::dismissal_name(state, &question_id))
                     .flatten()
             });

@@ -27,7 +27,10 @@ const ACP_HOSTS_DIR: &str = "acp-hosts";
 /// gxserver's `is_host_lock_held` probe takes the lock for an instant to test it, and a host
 /// replacing one that is just exiting can overlap it briefly; neither may make a real host quit.
 /// A live owner holds the lock for its whole life, so a true duplicate still exits.
-const ACQUIRE_RETRY_WINDOW: Duration = Duration::from_millis(1_500);
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// A host whose agent hangs while starting ends three seconds after it is told to (`UNHANDLED_TERMINATION_EXIT_AFTER` in host/signals.rs), and longer on a busy computer. With a window of 1.5 seconds the host that Retry or Full Reload started in its place met the old one, exited as the duplicate, and the chat had no agent.
+const ACQUIRE_RETRY_WINDOW: Duration = Duration::from_secs(8);
 const ACQUIRE_RETRY_STEP: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Serialize, Deserialize)]

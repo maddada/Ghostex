@@ -29,8 +29,8 @@ use crate::app::consts::{WINDOW_CONTROLS_LEADING_RESERVE, WORKAREA_HEADER_HEIGHT
 use crate::app::helpers::titlebar_project_text_color;
 use crate::app::helpers::{
     CHROME_LIGHT_APPEARANCE, chrome_ink, glass_clear, live_glass_window_creation_background,
-    set_own_glass_window, sync_own_window_glass, titlebar_svg_icon, workspace_background_color,
-    workspace_column_background,
+    pane_ground, set_own_glass_window, sync_own_window_glass, titlebar_svg_icon,
+    workspace_background_color, workspace_column_background,
 };
 use crate::app::model::TitlebarMode;
 use crate::app::render::sleeping_card::{view_card_button, view_card_frame};
@@ -325,7 +325,14 @@ impl GhostexGpuiApp {
             // The workspace column's tint over the glass, the board's own background in the panel.
             .bg(workspace_column_background())
             .children(self.render_native_kanban_window_header())
-            .child(div().flex_1().min_h_0().min_w_0().child(body));
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .bg(pane_ground(gpui::transparent_black()))
+                    .child(body),
+            );
         // Under an art theme the board's window paints the artwork under its column, as a
         // workspace window does (helpers/window_art.rs).
         match crate::app::helpers::window_art_backdrop(cx) {

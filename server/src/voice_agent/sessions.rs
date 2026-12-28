@@ -142,6 +142,8 @@ pub(super) struct Shown {
     pub(super) turn_over: bool,
     /// Its agent's own question card is open while its title still says working.
     pub(super) question_card: bool,
+    /// Its project is muted: a call says nothing of it unless the user asks (inbox_list/mutes.rs).
+    pub(super) muted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -198,6 +200,9 @@ impl SessionInfo {
     /// something open and a chat that does not go on by itself are among them.
     fn order(&self) -> u8 {
         match self.shown_state() {
+            state if self.shown.muted && (state.waits() || state == VoiceState::Sleeping) => {
+                VoiceState::Finished.order()
+            }
             VoiceState::Sleeping | VoiceState::Finished if self.waits_on_user() => {
                 VoiceState::WaitingOnQuestion.order()
             }
@@ -278,6 +283,9 @@ impl SessionInfo {
             "agent": self.agent,
             "state": attention::listed_as(self.attention(), self.shown_state()),
         });
+        if self.shown.muted {
+            value["mutedByUser"] = json!(true);
+        }
         if let Some(computer) = &self.computer {
             value["computer"] = json!(computer.name);
         }
@@ -307,6 +315,7 @@ impl SessionInfo {
 
 #[derive(Clone, Debug)]
 pub(super) struct ProjectInfo {
+    pub(super) muted: bool,
     pub(super) project_id: String,
     pub(super) name: String,
     pub(super) path: String,
@@ -502,6 +511,7 @@ pub(super) fn session_info(
         question_card: crate::session_approval::session_awaits_answer(session)
             && !crate::session_approval::session_holds_permission_card(session)
             && !crate::model_switch_question::writes_summary(session),
+        muted: (projects.iter()).any(|project| project.project_id == project_id && project.muted),
     };
     let waiting = match shown.attention {
         Some(Attention::Blocked | Attention::NeedsALook) => blocked_state(session)
@@ -660,6 +670,7 @@ pub(super) fn project_info(project: &Value) -> Option<ProjectInfo> {
         name,
         path,
         computer: None,
+        muted: crate::inbox_list::is_muted(project),
     })
 }
 

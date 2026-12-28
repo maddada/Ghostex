@@ -81,6 +81,10 @@ impl Role {
         }
     }
 
+    pub(crate) fn is_chief(&self) -> bool {
+        self.chief
+    }
+
     /// A GBot's chat here for another computer, whose GBot is there.
     pub(crate) fn is_visiting_bot(&self, session: &Value) -> bool {
         self.bot.is_none() && crate::gbots::chat_of(session).is_some()

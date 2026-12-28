@@ -445,15 +445,27 @@ impl GpuiMermaidDiagramModalWindow {
             .into_any_element()
     }
 
+    /// The mark of a diagram that isn't drawn yet, in the middle.
+    fn render_waiting(&self) -> AnyElement {
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(part_mark(
+                "mermaid-modal-part",
+                &crate::app::drawings::waiting_mark().unwrap_or_else(PartMark::drawing),
+                22.0,
+                hsla(self.palette.muted),
+                hsla(self.palette.destructive),
+                |_, _| crate::app::drawings::again(),
+            ))
+            .into_any_element()
+    }
+
     fn render_diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (svg, natural) = match &self.diagram {
-            Diagram::Rendering => {
-                let note = crate::app::drawings::waiting_note(false);
-                return self.status(vec![(
-                    note.unwrap_or_else(|| "Rendering diagram…".to_string()),
-                    false,
-                )]);
-            }
+            Diagram::Rendering => return self.render_waiting(),
             Diagram::Unavailable(note) => {
                 return self.status(vec![
                     (note.clone(), true),
@@ -482,7 +494,7 @@ impl GpuiMermaidDiagramModalWindow {
                 .h(px(height))
                 .mx_auto()
                 .into_any_element(),
-            _ => self.status(vec![("Rendering diagram…".to_string(), false)]),
+            _ => self.render_waiting(),
         };
         let viewport = self.viewport.clone();
         let view = cx.weak_entity();

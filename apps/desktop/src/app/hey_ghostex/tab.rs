@@ -12,7 +12,7 @@ use gpui::{
     WindowBackgroundAppearance, WindowTextSystem, point, px, size,
 };
 
-use super::floating::{Floating, TITLE};
+use super::floating::{Floating, Piece};
 use super::screens;
 use super::tab_look::{self, TabView};
 use crate::GhostexGpuiApp;
@@ -31,6 +31,10 @@ const DRAG: f32 = 4.0;
 const WINDOW_WIDE: f32 = 400.0;
 const HOVER_LEAVE: Duration = Duration::from_millis(250);
 const OPENS_FOR: Duration = Duration::from_millis(180);
+/// The system blurs what is behind the pill, in the pill's shape.
+///
+/// CDXC:HeyGhostex 2026-12-28 WHY: Windows blurs only whole windows, and rounds them by 8 points, or not at all (Windows 10, and Windows 11 without a graphics card). The pill's corners are rounder, so each showed a dark piece beside it. There the glass is a picture, as on Linux.
+pub(super) const SYSTEM_BLURS: bool = cfg!(target_os = "macos");
 /// It opens without its glass when the picture takes longer.
 const GLASS_WITHIN: Duration = Duration::from_millis(120);
 /// What the pill says with the mouse on its ×.
@@ -66,7 +70,7 @@ pub(super) struct Tab {
     pub(super) centered: bool,
     /// Its way open or shut.
     slide: Slide,
-    /// What is behind the open pill, on Linux.
+    /// What is behind the open pill, where the system doesn't blur it (`SYSTEM_BLURS`).
     pub(super) glass: Option<FrozenGlass>,
 }
 
@@ -120,13 +124,16 @@ fn stands_still(cx: &App) -> bool {
 }
 
 impl GhostexGpuiApp {
-    /// How many pixels a point is on the tab's screen.
+    /// How many pixels a point is on the tab's screen. The tab has no window while only the shortcut
+    /// opens Hey Ghostex.
     pub(super) fn hey_ghostex_scale(&self) -> f32 {
         self.hey_ghostex
             .tab
             .window
             .as_ref()
-            .map_or(1.0, |window| window.scale)
+            .map_or_else(crate::app::app_zoom::main_window_scale, |window| {
+                window.scale
+            })
     }
 
     pub(super) fn hey_ghostex_tab_window(&self) -> Option<(NativeWindow, f32)> {
@@ -270,7 +277,7 @@ impl GhostexGpuiApp {
         cx.defer(move |cx| {
             let owner = app.clone();
             let window = Floating::open(
-                TITLE,
+                Piece::Pill,
                 frame,
                 WindowBackgroundAppearance::Transparent,
                 cx,
@@ -316,6 +323,13 @@ impl GhostexGpuiApp {
         tab.centered = false;
         if let Some(window) = tab.window.as_mut() {
             window.place(frame, cx);
+        }
+    }
+
+    pub(super) fn zoom_hey_ghostex_tab(&mut self, by: f32, cx: &mut Context<Self>) {
+        if let Some(window) = self.hey_ghostex.tab.window.as_mut() {
+            window.follow_zoom(by, cx);
+            self.place_hey_ghostex_tab(cx);
         }
     }
 
@@ -484,7 +498,7 @@ impl GhostexGpuiApp {
 
     /// Opens it for its words.
     ///
-    /// CDXC:HeyGhostex 2026-12-27 WHY: only macOS and Windows blur what is behind such a window by themselves. On Linux the glass is a picture of what is there, as the card's is, so it has to be taken before the pill grows over it; the small pill, which is on it, is filled with what is beside it.
+    /// CDXC:HeyGhostex 2026-12-27 WHY: only macOS blurs what is behind the pill by itself (`SYSTEM_BLURS`). Elsewhere the glass is a picture of what is there, as the card's is, so it has to be taken before the pill grows over it; the small pill, which is on it, is filled with what is beside it.
     fn widen_hey_ghostex_tab(&mut self, cx: &mut Context<Self>) {
         if self.hey_ghostex.tab.wide {
             return self.grow_hey_ghostex_tab(cx);
@@ -493,7 +507,7 @@ impl GhostexGpuiApp {
         let screens = screens::all(scale, cx);
         let frame = self
             .hey_ghostex_tab_frame(&screens)
-            .filter(|_| cfg!(target_os = "linux") && window_glass_active());
+            .filter(|_| !SYSTEM_BLURS && window_glass_active());
         let Some((frame, on_left)) = frame else {
             return self.grow_hey_ghostex_tab(cx);
         };

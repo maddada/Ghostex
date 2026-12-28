@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use ghostex_islands_core::metrics::HEADER_H;
 use ghostex_islands_core::spring::Spring;
 use ghostex_islands_core::{
     Action, Content, ContentId, Focus, Frame, IslandFrame, LaneId, Lanes, Rect, Row, Scene, Size,
@@ -21,6 +22,7 @@ use super::bar_buttons::DrawnBar;
 use super::body::Body;
 use super::driver::Driver;
 use super::element::StageElement;
+use super::empty_project::EmptyProjects;
 use super::from_sidebar::Carried;
 use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
@@ -30,6 +32,7 @@ use super::view_menu::ViewRow;
 use crate::GhostexGpuiApp;
 use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
+use crate::app::native_chat::zoom::chat_scale;
 use crate::app::panel_motion::{panel_motion_duration, panel_motion_pace};
 
 /// What an island's bar says about its session, page or view, and the live view of it once there is one.
@@ -109,14 +112,21 @@ pub(crate) struct IslandsStage {
     pub(super) app: WeakEntity<GhostexGpuiApp>,
     pub(crate) scene: Scene,
     pub(super) place: Place,
+    /// How big the bars and names are drawn: the chat's zoom, as of this frame.
+    pub(super) scale: f32,
     pub(super) driver: Driver,
     pub(super) held: Option<Hold>,
     /// The pane whose bar the middle button went down on.
     pub(super) middle_pressed: Option<TileId>,
     /// Where the middle button closed a tab, until the pointer moves away.
     pub(super) middle_closed_tab: Option<gpui::Point<Pixels>>,
+    /// The last click closed a tab or a pane. A second one right after it is no double-click on
+    /// the bar that is under the pointer then.
+    pub(super) click_closed: bool,
     /// The last swipe or turn of the wheel was for a bar's tabs.
     pub(super) tabs_scrolled: bool,
+    /// The last swipe has ended and what still comes of it coasts.
+    pub(super) fingers_left: bool,
     /// The sidebar's row that is over the strip.
     pub(super) carried: Option<Carried>,
     /// The Escape being handled let go of something, which is all it does.
@@ -133,6 +143,7 @@ pub(crate) struct IslandsStage {
     faces: HashMap<ContentId, Face>,
     /// With nothing open: a chat is being started.
     pub(super) chat_comes: bool,
+    pub(super) empty: EmptyProjects,
     /// The page whose address is being typed.
     pub(super) address: Option<Address>,
     /// The page the last swipe began over.
@@ -182,11 +193,14 @@ impl IslandsStage {
             app,
             scene: Scene::new(lanes),
             place: Place::default(),
+            scale: 1.0,
             driver: Driver::new(),
             held: None,
             middle_pressed: None,
             middle_closed_tab: None,
+            click_closed: false,
             tabs_scrolled: false,
+            fingers_left: false,
             carried: None,
             escape_used: false,
             origin: gpui::Point::default(),
@@ -196,6 +210,7 @@ impl IslandsStage {
             pinched: None,
             faces: HashMap::new(),
             chat_comes: true,
+            empty: EmptyProjects::default(),
             address: None,
             asked: None,
             coasted: false,
@@ -293,6 +308,10 @@ impl IslandsStage {
     ) {
         self.origin = bounds.origin;
         self.size = bounds.size;
+        self.scale = chat_scale();
+        // A bar reaches at least as far down as the window's lights beside it.
+        let lights = self.place.lights.map_or(0.0, |(_, bottom)| bottom);
+        self.scene.header = (HEADER_H * self.scale).max(lights.min(HEADER_H));
         let stage = Size {
             w: bounds.size.width.as_f32(),
             h: bounds.size.height.as_f32(),

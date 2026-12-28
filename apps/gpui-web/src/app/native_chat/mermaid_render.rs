@@ -2,15 +2,12 @@
 //!
 //! CDXC:SessionChat 2026-09-30 WHY: mermaid-rs-renderer times its layout passes with `std::time::Instant`, which panics on wasm32-unknown-unknown, so the page cannot draw a diagram; it shows the diagram's source with this note, and has no larger viewer to open.
 
+use crate::app::window::native_modal_kit::PartMark;
 use gpui::RenderImage;
 use std::sync::Arc;
 
-pub(super) fn waiting_note() -> Option<String> {
+pub(super) fn waiting_mark() -> Option<PartMark> {
     None
-}
-
-pub(super) fn download_failed() -> bool {
-    false
 }
 
 pub(super) fn try_again() {}

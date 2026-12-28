@@ -409,6 +409,9 @@ impl GhostexGpuiApp {
         if self.gx_store_run_sidebar_space_sleep(&command, cx) {
             return;
         }
+        if self.gx_store_run_mute(&command, cx) {
+            return;
+        }
         // A Space menu's Hide Space and Unhide Space (gx_store/space_hide.rs).
         if self.gx_store_run_sidebar_space_hide(&command, cx) {
             return;

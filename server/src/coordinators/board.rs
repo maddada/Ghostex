@@ -36,8 +36,7 @@ use super::card_words::{card_words_refusal, has_choices};
 use super::records::{now_iso, sql_error, SessionKey};
 use super::work::{
     delete_work_item, derive, handle_work_request, item_number_of, list_work_items, parse_answers,
-    parse_status, split_answers, write_work_item, WorkAsk, WorkContext, WorkEvent, WorkItem,
-    WorkThread,
+    parse_status, split_answers, WorkAsk, WorkContext, WorkEvent, WorkItem, WorkThread,
 };
 use crate::domain::DomainStateError;
 
@@ -784,11 +783,21 @@ fn thread_target(params: &Map<String, Value>) -> Option<WorkThread> {
     })
 }
 
+/// Whether a group word is "Not being worked on" (`idle`), the one group that is no status of an
+/// item: `derive` works it out from In progress, so a card moved there is stored as In progress
+/// that the user set down ([`super::work::set_down_by_user`]).
+fn is_not_worked_on(word: &str) -> bool {
+    matches!(
+        word.to_ascii_lowercase().replace(['_', ' '], "-").as_str(),
+        "idle" | "not-being-worked-on"
+    )
+}
+
 /// The status and Later kind a board group word names (`needs-you`, `on-hold`, `parked`…).
 fn group_status(word: &str) -> Result<(&'static str, &'static str), DomainStateError> {
     parse_status(word).ok_or_else(|| {
         bad(format!(
-            "Unknown group {word}. Use todo (or later), parked, next, held, needs-you, blocked, on-hold, in-progress (or moving), done or backlog."
+            "Unknown group {word}. Use todo (or later), parked, next, held, needs-you, blocked, on-hold, in-progress (or moving), idle, done or backlog."
         ))
     })
 }
@@ -824,7 +833,7 @@ pub fn handle_board_request(
         let reason = text(work, "reason");
         json!({
             "item": text(work, "ref").replacen('W', "B", 1),
-            "group": board_group(status, &reason),
+            "group": if status == "idle" { status } else { board_group(status, &reason) },
             "reason": reason,
             "work": work,
         })
@@ -875,17 +884,24 @@ pub fn handle_board_request(
         // One-click answers make the item's ask, worded as its title.
         if let Some(answers) = param_text(params, "answers") {
             let number = added["number"].as_i64().unwrap_or_default();
-            if let Some(mut item) = list_work_items(db, key)?
-                .into_iter()
-                .find(|item| item.number == number)
-            {
-                item.asks.push(WorkAsk {
-                    text: item.title.clone(),
-                    answers,
-                    asked_at: now_iso(),
-                    ..WorkAsk::default()
-                });
-                write_work_item(db, key, &item)?;
+            let updated = super::playbook::in_write_transaction(db, |db| {
+                if let Some(mut item) = list_work_items(db, key)?
+                    .into_iter()
+                    .find(|item| item.number == number)
+                {
+                    item.asks.push(WorkAsk {
+                        text: item.title.clone(),
+                        answers: answers.clone(),
+                        asked_at: now_iso(),
+                        ..WorkAsk::default()
+                    });
+                    super::work::write_work_item_row(db, key, &item)?;
+                    return Ok(Some(item));
+                }
+                Ok(None)
+            })?;
+            if let Some(item) = updated {
+                super::work::after_work_item_written(db, key, &item);
             }
         }
         return Ok((board_answer(&added), true));
@@ -896,7 +912,12 @@ pub fn handle_board_request(
             "move" => {
                 let word = param_text(params, "group")
                     .ok_or_else(|| bad("Say which group to move it to."))?;
-                let (status, reason) = group_status(&word)?;
+                let set_down = is_not_worked_on(&word);
+                let (status, reason) = if set_down {
+                    ("moving", "")
+                } else {
+                    group_status(&word)?
+                };
                 if status == "finished" {
                     work(json!({ "op": "done", "item": name, "text": params.get("note"), "byUser": true }))?
                 } else {
@@ -905,6 +926,7 @@ pub fn handle_board_request(
                         "item": name,
                         "status": if reason.is_empty() { status } else { reason },
                         "note": params.get("note"),
+                        "setDown": set_down,
                     }))?
                 }
             }
@@ -986,36 +1008,62 @@ pub fn handle_board_request(
                 }
                 return Ok((thread_answer("", ""), true));
             }
-            let mut item = match holder {
-                Some(item) => item,
-                None => new_thread_item(db, key, threads, &target, &now)?,
+            let set_down = word.as_deref().is_some_and(is_not_worked_on);
+            let parsed_group = match word {
+                Some(_) if set_down => Some(("moving", "")),
+                Some(word) => Some(group_status(&word)?),
+                None => None,
             };
-            if let Some(word) = word {
-                let (status, reason) = group_status(&word)?;
-                if status == "finished" {
-                    item.finished_at = Some(now.clone());
+            let note_opt = params.get("note").and_then(Value::as_str);
+            let untested_opt = params.get("untested").and_then(Value::as_bool);
+            let written = super::playbook::in_write_transaction(db, |db| {
+                let fresh_holder = list_work_items(db, key)?
+                    .into_iter()
+                    .find(|item| item.has_thread(&target.project_id, &target.session_id));
+                let is_new = fresh_holder.is_none();
+                let mut item = match fresh_holder {
+                    Some(item) => item,
+                    None => new_thread_item(threads, &target, &now),
+                };
+                if let Some((status, reason)) = parsed_group {
+                    if status == "finished" {
+                        item.finished_at = Some(now.clone());
+                    }
+                    item.status = status.to_string();
+                    item.reason = reason.to_string();
                 }
-                item.status = status.to_string();
-                item.reason = reason.to_string();
-            }
-            if let Some(note) = params.get("note").and_then(Value::as_str) {
-                item.now = note.trim().to_string();
-            }
-            if let Some(untested) = params.get("untested").and_then(Value::as_bool) {
-                item.untested = untested;
-            }
-            item.dropped_at = None;
-            let heading = super::work::status_heading(&item.status).to_string();
-            item.updated_at = now.clone();
-            item.history.push(WorkEvent {
-                at: now.clone(),
-                kind: "status".to_string(),
-                text: heading,
-                status: item.status.clone(),
-            });
-            write_work_item(db, key, &item)?;
+                if let Some(note) = note_opt {
+                    item.now = note.trim().to_string();
+                }
+                if let Some(untested) = untested_opt {
+                    item.untested = untested;
+                }
+                item.dropped_at = None;
+                let heading = super::work::status_heading(&item.status).to_string();
+                item.updated_at = now.clone();
+                if set_down {
+                    super::work::set_down_by_user(&mut item, &now);
+                } else {
+                    item.history.push(WorkEvent {
+                        at: now.clone(),
+                        kind: "status".to_string(),
+                        text: heading,
+                        status: item.status.clone(),
+                    });
+                }
+                if is_new {
+                    super::work::insert_new_work_item_in_tx(db, key, &mut item)?;
+                } else {
+                    super::work::write_work_item_row(db, key, &item)?;
+                }
+                Ok(item)
+            })?;
+            super::work::after_work_item_written(db, key, &written);
             Ok((
-                thread_answer(board_group(&item.status, &item.reason), &item.reason),
+                thread_answer(
+                    board_group(&written.status, &written.reason),
+                    &written.reason,
+                ),
                 true,
             ))
         }
@@ -1027,16 +1075,28 @@ pub fn handle_board_request(
             Ok((thread_answer("done", ""), true))
         }
         "drop" => {
-            let mut item = match holder {
-                Some(item) => item,
-                None => new_thread_item(db, key, threads, &target, &now)?,
-            };
-            if item.dropped_at.is_some() {
-                return Err(bad("That is already under Removed."));
-            }
-            item.dropped_at = Some(now.clone());
-            item.updated_at = now;
-            write_work_item(db, key, &item)?;
+            let written = super::playbook::in_write_transaction(db, |db| {
+                let fresh_holder = list_work_items(db, key)?
+                    .into_iter()
+                    .find(|item| item.has_thread(&target.project_id, &target.session_id));
+                let is_new = fresh_holder.is_none();
+                let mut item = match fresh_holder {
+                    Some(item) => item,
+                    None => new_thread_item(threads, &target, &now),
+                };
+                if item.dropped_at.is_some() {
+                    return Err(bad("That is already under Removed."));
+                }
+                item.dropped_at = Some(now.clone());
+                item.updated_at = now.clone();
+                if is_new {
+                    super::work::insert_new_work_item_in_tx(db, key, &mut item)?;
+                } else {
+                    super::work::write_work_item_row(db, key, &item)?;
+                }
+                Ok(item)
+            })?;
+            super::work::after_work_item_written(db, key, &written);
             Ok((thread_answer("removed", ""), true))
         }
         "restore" => {
@@ -1058,13 +1118,8 @@ pub fn handle_board_request(
 }
 
 /// An item that exists only for one thread (a board pin), titled as the thread is.
-fn new_thread_item(
-    db: &Connection,
-    key: &SessionKey,
-    threads: &[Value],
-    target: &WorkThread,
-    now: &str,
-) -> Result<WorkItem, DomainStateError> {
+/// Its number is allocated atomically by `insert_new_work_item` inside the caller's write transaction.
+fn new_thread_item(threads: &[Value], target: &WorkThread, now: &str) -> WorkItem {
     let title = threads
         .iter()
         .find(|row| {
@@ -1074,8 +1129,8 @@ fn new_thread_item(
         .map(|row| text(row, "title"))
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| target.session_id.clone());
-    Ok(WorkItem {
-        number: super::work::next_item_number(db, key)?,
+    WorkItem {
+        number: 0,
         title,
         status: "later".to_string(),
         for_thread: true,
@@ -1083,7 +1138,7 @@ fn new_thread_item(
         created_at: now.to_string(),
         updated_at: now.to_string(),
         ..WorkItem::default()
-    })
+    }
 }
 
 /// The user's tag on a thread's card: its session's tag, where its sidebar row shows it too.
@@ -1390,7 +1445,7 @@ mod tests {
                 .find(|item| item.number == number)
                 .unwrap();
             item.status = "needs".to_string();
-            write_work_item(&db, &key, &item).unwrap();
+            super::super::work::write_work_item(&db, &key, &item).unwrap();
         }
         let needs = |db: &Connection| {
             let board = board_value(&[], &list_work_items(db, &key).unwrap(), None, now());

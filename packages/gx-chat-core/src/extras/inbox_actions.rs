@@ -12,7 +12,9 @@ use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::effect::Effect;
-use crate::extras::actions::{approved_label, flag, snooze_work_ask, text, UNDO_TOAST_MS};
+use crate::extras::actions::{
+    approved_label, flag, quiet_undo_ms, snooze_refused, snooze_work_ask, text,
+};
 use crate::state::{ChatContext, ChatState};
 use crate::wire::RpcOutcome;
 
@@ -59,15 +61,15 @@ pub(super) fn press(
         }
         // Seen on a page, Dismiss on a to-do, and Clear Inbox for all of them at once: each
         // leaves the Inbox as its own Dismiss would (the agent hears of it with its next message).
-        // Only the bulk presses (Clear Inbox, the Statuses' Mark all read: `undo: true`) are kept
-        // for an Undo toast (`MarkAllReadUndo`, work_cards/dock.rs `undoToast`); one row's Seen or
-        // Dismiss shows none and comes back from Recent's Mark as unread (`MarkInboxUnread`).
+        // The bulk presses (Clear Inbox, the Statuses' Mark all read: `undo: true`) and one row's
+        // Seen or Dismiss (`inbox_undo`) are kept for an Undo toast (`MarkAllReadUndo`,
+        // work_cards/dock.rs `undoToast`); both also come back from Recent's Mark as unread
+        // (`MarkInboxUnread`).
         //
-        // CDXC:Coordinators 2026-12-08 DECISION:
-        // User, of the "Marked 1 status seen · Undo" toast: "no need for this one. i want to be
-        // able to mark as unread from "recent" for everything there to bring them back to their
-        // original area tho". A single row's Seen or Dismiss shows no toast. Supersedes the
-        // 2026-11-25 Q4918 toast on every press; Q4931's Undo on Clear Inbox stays.
+        // CDXC:Coordinators 2026-12-28 DECISION:
+        // User: "While I'm in the inbox and I do an action ... I should see a toast for 5 seconds
+        // so I can undo what I just did ... Undo is very important to me." A single row's Seen or
+        // Dismiss has the toast too. Supersedes the 2026-12-08 "no need for this one".
         ActionKind::MarkAllInboxRead => {
             let list = |key: &str| -> Vec<String> {
                 action
@@ -158,7 +160,9 @@ pub(super) fn press(
                 && cleared_tags.is_empty()
                 && seen_statuses.is_empty()
                 && read_pings.is_empty())
-                || !flag(action, "undo")
+                || !(flag(action, "undo")
+                    || action.param(crate::extras::inbox_undo::PARAM).is_some())
+                || (approve && crate::extras::inbox_review::undo_ms(context) == 0)
             {
                 return effects;
             }
@@ -186,7 +190,12 @@ pub(super) fn press(
                 ping_keys: read_pings,
                 approval,
                 label,
-                expires_at_ms: context.now_millis() + UNDO_TOAST_MS,
+                expires_at_ms: context.now_millis()
+                    + if approve {
+                        crate::extras::inbox_review::undo_ms(context)
+                    } else {
+                        quiet_undo_ms(context)
+                    },
             });
             state.core.request_publish();
             effects
@@ -194,10 +203,24 @@ pub(super) fn press(
         // Recent's Mark as unread (`markUnread` on its row, extras/recent_answers.rs): the row goes
         // back to the section it came from, unread, on every client.
         ActionKind::MarkInboxUnread => {
+            // With a length it is Ask again later (extras/recent_menu.rs): it comes back then.
+            let later = SnoozeFor::from_params(&action.params);
+            if let Some(Err(message)) = later.map(|length| length.ends_at(context.now_millis())) {
+                return vec![snooze_refused(message)];
+            }
             let mut effects = Vec::new();
             let page_id = text(action, "pageId").trim().to_string();
             if !page_id.is_empty() {
                 effects.extend(crate::questions::later::mark_unread(state, &page_id));
+            }
+            let row = Some(text(action, "snoozeId")).filter(|id| !id.is_empty());
+            if let Some((id, length)) = row.zip(later) {
+                effects.extend(crate::questions::later::snooze_at(
+                    state,
+                    id,
+                    length,
+                    context.now_millis(),
+                ));
             }
             let status_id = text(action, "statusId").trim().to_string();
             if !status_id.is_empty() {
@@ -213,6 +236,8 @@ pub(super) fn press(
                 effects.push(crate::extras::needs_you::reopen(
                     state,
                     &tag,
+                    later,
+                    context.now_millis(),
                     next_request_id(),
                 ));
             }

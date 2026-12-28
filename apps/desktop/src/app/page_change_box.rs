@@ -49,6 +49,9 @@ pub(crate) struct ChangePage {
     pub(crate) machine_id: Option<String>,
     pub(crate) remote: Option<GpuiRemoteGxserverRequestTarget>,
     pub(crate) title: String,
+    /// Where it is asked, for the request's Undo.
+    #[cfg(not(ghostex_web))]
+    pub(crate) sent_from: crate::app::pending_actions::PageSentFrom,
 }
 
 /// The chat the request goes to, whose files, skills and Boosts the box offers.
@@ -89,6 +92,18 @@ impl EventEmitter<PageChangeBoxEvent> for PageChangeBox {}
 struct Outbox(Vec<Entity<PageChangeBox>>);
 
 impl Global for Outbox {}
+
+/// The words of requests taken back before they went out, by page, for the page's next box when
+/// its gxserver, an older one, could not keep them.
+#[derive(Default)]
+struct Undone(std::collections::HashMap<String, String>);
+
+impl Global for Undone {}
+
+#[cfg(not(ghostex_web))]
+pub(crate) fn note_undone(page_id: &str, words: String, cx: &mut App) {
+    (cx.default_global::<Undone>().0).insert(page_id.to_string(), words);
+}
 
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().trim().to_string()
@@ -460,7 +475,11 @@ impl PageChangeBox {
         let events = cx.subscribe(&view, |this, _, event: &NativeChatEvent, cx| {
             this.receive(event, cx);
         });
-        let words = text(&unsent["note"]);
+        let undone = (cx.default_global::<Undone>().0).remove(&page.id);
+        let words = Some(text(&unsent["note"]))
+            .filter(|words| !words.is_empty())
+            .or(undone)
+            .unwrap_or_default();
         view.update(cx, |view, cx| view.page_box_restore(&words, cx));
         let failure = Some(text(&unsent["reason"])).filter(|reason| !reason.is_empty());
         #[cfg(ghostex_web)]
@@ -734,6 +753,7 @@ impl PageChangeBox {
             &body.to_string(),
             self.page.title.clone(),
             self.page.machine_id.clone(),
+            self.page.sent_from.clone(),
             cx,
         );
         // The box's draft is marked as sent after the text was handed over.

@@ -46,6 +46,8 @@ pub(crate) enum HubView {
     File(HubFileTarget),
     Folders,
     BuiltIn(String),
+    /// One skill an agent brought with it, to read.
+    BuiltInSkill(HubReadTarget),
     Hooks,
     Commands,
     SettingsFiles,
@@ -61,6 +63,7 @@ impl HubView {
             HubView::File(file) => file.title.clone(),
             HubView::Folders => "Folder files".into(),
             HubView::BuiltIn(_) => "Built into your agents".into(),
+            HubView::BuiltInSkill(target) => target.name.clone(),
             HubView::Hooks => "Hooks".into(),
             HubView::Commands => "Subagents and commands".into(),
             HubView::SettingsFiles => "Agent settings files".into(),
@@ -71,7 +74,7 @@ impl HubView {
 
 /// A file the editor view opens: its path, the name it's shown under, one line about where it
 /// lives, and the agents expected to read it (instructions only).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct HubFileTarget {
     pub(crate) path: String,
     pub(crate) title: String,
@@ -79,6 +82,53 @@ pub(crate) struct HubFileTarget {
     pub(crate) readers: Vec<String>,
     /// Instruction files say who reads them; other files don't.
     pub(crate) instructions: bool,
+    /// The line to open at, from 1.
+    pub(crate) line: Option<usize>,
+    /// The other computer the file is on; `None` for this one.
+    pub(crate) place: Option<HubPlace>,
+}
+
+/// A skill an agent brought with it, as its reading page shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct HubReadTarget {
+    pub(crate) agent_id: String,
+    /// The agent whose folder it is in, when that is another one.
+    pub(crate) folder_of: Option<String>,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) plugin: Option<String>,
+    pub(crate) skill_file: String,
+}
+
+impl HubReadTarget {
+    pub(crate) fn new(agent_id: &str, skill: &HubBuiltInSkill) -> Self {
+        Self {
+            agent_id: agent_id.to_string(),
+            folder_of: skill.folder_of.clone(),
+            name: skill.name.clone(),
+            description: skill.description.clone(),
+            plugin: skill.plugin.clone(),
+            skill_file: skill.skill_file.clone(),
+        }
+    }
+}
+
+/// A project on another computer, for the rules files found there.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct HubPlace {
+    pub(crate) machine_id: String,
+    pub(crate) machine_name: String,
+    pub(crate) project_path: String,
+}
+
+/// `AgentsHubModalCommand::ReadOtherComputer`'s answer: where the open project is, and what needs
+/// attention there.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct HubElsewhere {
+    pub(crate) place: HubPlace,
+    pub(crate) attention: Vec<HubProblem>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -108,6 +158,34 @@ pub(crate) struct HubProblem {
     pub(crate) agent_id: Option<String>,
     pub(crate) action: Option<String>,
     pub(crate) action_label: Option<String>,
+    /// `rulesFileCut`: the file, and how much of it each agent reads.
+    pub(crate) rules_file: Option<HubRulesFile>,
+    /// The other computer this is about; `None` for this one.
+    #[serde(skip)]
+    pub(crate) place: Option<HubPlace>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct HubRulesFile {
+    pub(crate) path: String,
+    pub(crate) name: String,
+    pub(crate) size_bytes: usize,
+    /// The agent that stops first comes first.
+    pub(crate) readers: Vec<HubRulesReader>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct HubRulesReader {
+    pub(crate) name: String,
+    pub(crate) limit_bytes: usize,
+    pub(crate) limit_kb: usize,
+    pub(crate) percent: usize,
+    pub(crate) heading: Option<String>,
+    pub(crate) line: usize,
+    /// The other files that fill the same limit.
+    pub(crate) with: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -174,6 +252,8 @@ pub(crate) struct HubBuiltInSkill {
     pub(crate) description: String,
     pub(crate) plugin: Option<String>,
     pub(crate) skill_file: String,
+    /// One in another agent's folder (Antigravity reads Claude's), that agent.
+    pub(crate) folder_of: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -292,6 +372,14 @@ impl HubAnswer {
             (rank, skill.name.to_lowercase())
         });
         skills
+    }
+
+    /// The built-in skill whose SKILL.md is `path`.
+    pub(crate) fn built_in_at(&self, path: &str) -> Option<HubReadTarget> {
+        self.built_in.iter().find_map(|agent| {
+            let skill = agent.skills.iter().find(|skill| skill.skill_file == path)?;
+            Some(HubReadTarget::new(&agent.agent_id, skill))
+        })
     }
 
     /// How many skills the agents brought with them, all agents together.

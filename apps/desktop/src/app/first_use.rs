@@ -11,8 +11,9 @@ use ghostex_first_use::{
     DownloadFailureReason, Failure, Host, InstalledPart, Part, Parts, Phase, SealedPart, Status,
 };
 
+use crate::app::window::native_modal_kit::PartMark;
 use crate::app::window::toast::{
-    GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastLevel,
+    GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
 };
 use crate::component_store;
 
@@ -29,7 +30,7 @@ pub(crate) const DIAGRAMS_MATHS: &str = "diagrams-maths";
 /// Every part the desktop uses.
 const USED: &[&str] = &[COMMON_GRAMMARS, PROMPT_EDITOR, SOUNDS, DIAGRAMS_MATHS];
 
-/// How long someone waits for a part before the window says it is downloading.
+/// How long someone waits for a part before the window shows that it loads.
 const NOTICE_AFTER: Duration = Duration::from_millis(700);
 const NOTICE_EVERY: Duration = Duration::from_millis(200);
 
@@ -143,35 +144,28 @@ fn notice_id(name: &str) -> String {
     format!("gpui-app-toast-first-use-{name}")
 }
 
-/// What is said about a part someone waits for.
-#[derive(Clone, PartialEq)]
-pub(crate) struct Notice {
-    pub(crate) title: String,
-    /// How far it is, or why it didn't come.
-    pub(crate) description: Option<String>,
-    pub(crate) failed: bool,
-}
-
-fn notice(title: &str, status: &Status) -> Option<Notice> {
-    let (title, description, failed) = match &status.phase {
-        Phase::Downloading { .. } => (
-            format!("Downloading {title}"),
-            Some(format!("{}%", status.percent().unwrap_or(0))),
-            false,
-        ),
-        Phase::Installing => (format!("Installing {title}"), None, false),
+/// What the mark of a part says (window/native_modal_kit/part_mark.rs): how far it is, or why it
+/// didn't come. `title` is the part in the words of a sentence ("the prompt editor").
+pub(crate) fn mark(title: &str, status: &Status) -> Option<PartMark> {
+    let (says, failed) = match &status.phase {
+        Phase::Downloading { .. } => (loading(title, status.percent()), false),
+        Phase::Installing => (loading(title, None), false),
         Phase::Failed { failure, .. } => (
-            format!("{} didn't download", capitalized(title)),
-            Some(failure.reason.sentence_without_details().to_string()),
+            format!(
+                "{} didn't download. {}",
+                capitalized(title),
+                failure.reason.sentence_without_details()
+            ),
             true,
         ),
         Phase::Idle => return None,
     };
-    Some(Notice {
-        title,
-        description,
-        failed,
-    })
+    Some(PartMark { says, failed })
+}
+
+fn loading(title: &str, percent: Option<u8>) -> String {
+    let percent = percent.map_or_else(String::new, |percent| format!(" ({percent}%)"));
+    format!("Loading {title}{percent}. This happens once.")
 }
 
 fn capitalized(text: &str) -> String {
@@ -184,8 +178,8 @@ fn capitalized(text: &str) -> String {
 
 impl crate::GhostexGpuiApp {
     /// Someone asked for what `name` does and it isn't here: downloads it (again, after a failure)
-    /// and says in the main window how far it is, then runs `then` with whether it came. `title` is
-    /// the part in the words of a sentence ("the prompt editor").
+    /// with its mark at the bottom of the main window, then runs `then` with whether it came. `title`
+    /// is the part in the words of a sentence ("the prompt editor").
     pub(crate) fn wait_for_first_use_part(
         &mut self,
         name: &'static str,
@@ -197,12 +191,8 @@ impl crate::GhostexGpuiApp {
             name,
             title,
             cx,
-            move |this, notice, cx| match notice {
-                Some(Notice {
-                    title,
-                    description,
-                    failed,
-                }) => this.upsert_gpui_app_toast(
+            move |this, mark, cx| match mark {
+                Some(PartMark { says, failed }) => this.upsert_gpui_app_toast(
                     GpuiAppToast {
                         id: notice_id(name),
                         level: if failed {
@@ -210,10 +200,10 @@ impl crate::GhostexGpuiApp {
                         } else {
                             GpuiAppToastLevel::Info
                         },
-                        title,
-                        description,
+                        title: says,
+                        description: None,
                         copy_text: None,
-                        action: None,
+                        action: Some(GpuiAppToastAction::FirstUsePart { name, title }),
                         loading: !failed,
                         persistent: !failed,
                         duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS * 2,
@@ -227,20 +217,19 @@ impl crate::GhostexGpuiApp {
         );
     }
 
-    /// [`Self::wait_for_first_use_part`] with the notice where `show` puts it: `None` takes it away.
+    /// [`Self::wait_for_first_use_part`] with the mark where `show` puts it: `None` takes it away.
     pub(crate) fn follow_first_use_part(
         &mut self,
         name: &'static str,
         title: &'static str,
         cx: &mut gpui::Context<Self>,
-        show: impl Fn(&mut Self, Option<Notice>, &mut gpui::Context<Self>) + 'static,
+        show: impl Fn(&mut Self, Option<PartMark>, &mut gpui::Context<Self>) + 'static,
         then: impl FnOnce(&mut Self, bool, &mut gpui::Context<Self>) + 'static,
     ) {
-        // After a failure the notice says at once that it tries again.
+        // After a failure the mark turns at once.
         let mut shown =
-            matches!(parts().status(name).phase, Phase::Failed { .. }).then(|| Notice {
-                title: format!("Downloading {title}"),
-                description: None,
+            matches!(parts().status(name).phase, Phase::Failed { .. }).then(|| PartMark {
+                says: loading(title, None),
                 failed: false,
             });
         if shown.is_some() {
@@ -253,8 +242,8 @@ impl crate::GhostexGpuiApp {
             loop {
                 let status = parts().status(name);
                 let here = status.installed.is_some();
-                let next = if here { None } else { notice(title, &status) };
-                let over = here || next.as_ref().is_none_or(|notice| notice.failed);
+                let next = if here { None } else { mark(title, &status) };
+                let over = here || next.as_ref().is_none_or(|mark| mark.failed);
                 if next != shown {
                     let updated = this.update(cx, |this, cx| show(this, next.clone(), cx));
                     if updated.is_err() {

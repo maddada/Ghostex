@@ -326,10 +326,9 @@ fn shared_rows(
             .detail(Some(error))
             .render(&t.p)
         });
-        rows.push(with_row_card(
-            capture_row(tab, t, cx),
-            guide_card.or(reset_card),
-        ));
+        if let Some(row) = capture_row(tab, t, cx) {
+            rows.push(with_row_card(row, guide_card.or(reset_card)));
+        }
     }
     if shown(QUALITY) {
         rows.push(choice_row(
@@ -534,26 +533,37 @@ fn titled(t: &RemoteTokens, title: &'static str, line: String) -> AnyElement {
         .into_any_element()
 }
 
-/// Whether this computer can capture its screen, in the words of its platform.
-fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+/// Whether this computer can capture its screen, in the words of its platform. `None` until the part
+/// that does it is asked for (`helper_part_row`).
+fn capture_row(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    cx: &mut Context<RemoteTab>,
+) -> Option<AnyElement> {
     const ID: &str = "remoteScreenCapture";
     const TITLE: &str = "Screen capture permission";
     let Some(status) = tab.remote_screen.status.as_ref() else {
         let value = value_text(t, "Checking\u{2026}").into_any_element();
-        return editor_row(&t.p, ID, RowSpec::new(TITLE), value);
+        return Some(editor_row(&t.p, ID, RowSpec::new(TITLE), value));
     };
     if let Some(download) = status.helper_download.as_ref() {
-        return helper_download_row(tab, t, download, cx);
+        // A failure from before sharing was switched off is no fault of a feature that is off.
+        let shown = match download.phase.as_str() {
+            "waiting" => false,
+            "failed" => status.enabled,
+            _ => true,
+        };
+        return shown.then(|| helper_part_row(tab, t, download, cx));
     }
     if !status.helper_installed {
-        return editor_row(
+        return Some(editor_row(
             &t.p,
             ID,
             RowSpec::new(TITLE).hint(
                 "The screen helper is missing from this install. Install Ghostex again to add it.",
             ),
             value_text(t, "Missing").into_any_element(),
-        );
+        ));
     }
     let (help, value, reset) = match status.platform.as_str() {
         "linux-wayland-wlroots" => (
@@ -573,7 +583,7 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
         ),
         "linux-x11" => ("X11: the screen is captured directly.", "Ready", false),
         "macos" => match status.permissions {
-            Some(permissions) => return mac_permissions_row(tab, t, permissions, cx),
+            Some(permissions) => return Some(mac_permissions_row(tab, t, permissions, cx)),
             // An older gxserver can't check.
             None => (
                 "macOS asks for Screen & System Audio Recording and Accessibility (Device Control and Data Access on macOS 27), under System Settings > Privacy & Security.",
@@ -602,40 +612,37 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
             ))
         })
         .into_any_element();
-    info_row(t, ID, TITLE, help, value)
+    Some(info_row(t, ID, TITLE, help, value))
 }
 
-/// The part of Ghostex that shares the screen, while it is still to come (it downloads on first use:
-/// CDXC:FirstUseParts 2026-12-26 in packages/first-use/src/lib.rs).
-fn helper_download_row(
+/// The part of Ghostex that shares the screen, while it is on its way or didn't come (it loads on
+/// first use: CDXC:FirstUseParts 2026-12-26 in packages/first-use/src/lib.rs).
+fn helper_part_row(
     tab: &RemoteTab,
     t: &RemoteTokens,
     download: &ghostex_gx_protocol::remote_screen::RemoteScreenHelperDownload,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
-    let line = download.line("this computer");
-    let spec = RowSpec::new("Screen sharing part");
-    let (spec, words) = match download.phase.as_str() {
-        "downloading" => (spec.hint(line), "Downloading"),
-        "installing" => (spec.hint(line), "Installing"),
-        "failed" => (spec.hint(line), "Not downloaded"),
-        _ => (spec.description(line), "Downloads on first use"),
-    };
-    let end = if download.phase == "failed" && tab.remote_screen_switch(ENABLED, cx) {
-        row_button(
-            t,
-            "remote-screen-helper-again",
-            "Try again",
-            false,
-            false,
-            None,
-            |tab: &mut RemoteTab, _window, cx| tab.download_remote_screen_helper(cx),
-            cx,
-        )
-    } else {
-        value_text(t, words).into_any_element()
-    };
-    editor_row(&t.p, "remoteScreenCapture", spec, end)
+    let view = cx.entity().downgrade();
+    let mark = part_mark(
+        "remote-screen-helper-part",
+        &PartMark {
+            says: download.line("this computer"),
+            failed: download.phase == "failed",
+        },
+        16.0,
+        hsla(t.muted),
+        hsla(t.p.destructive),
+        move |_, cx| {
+            let _ = view.update(cx, |tab, cx| tab.download_remote_screen_helper(cx));
+        },
+    );
+    editor_row(
+        &t.p,
+        "remoteScreenCapture",
+        RowSpec::new("Screen sharing part"),
+        mark,
+    )
 }
 
 /// What macOS lets GhostexScreen do, with Open on Settings > System > Permissions, where it is

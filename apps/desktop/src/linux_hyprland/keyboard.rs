@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::{instance_directory, running_on_hyprland, send_request};
-use crate::app::hey_ghostex::floating::{CARD_TITLE, TITLE};
+use crate::app::hey_ghostex::floating::{CARD_TITLE, TITLES};
 
 /// The address of the window that had the keyboard before the card.
 static BEFORE: Mutex<Option<String>> = Mutex::new(None);
@@ -52,16 +52,17 @@ fn start(work: impl FnOnce(PathBuf, u64) + Send + 'static) {
         .spawn(move || work(directory, request));
 }
 
-/// Gives the card the keyboard.
-pub(crate) fn take() {
-    start(|directory, request| {
-        for _ in 0..TRIES {
+/// Gives the card the keyboard. With `once` it is asked for one time: where the focus follows the
+/// mouse, the app under it has it back at once, and would lose it again and again.
+pub(crate) fn take(once: bool) {
+    start(move |directory, request| {
+        for _ in 0..if once { 1 } else { TRIES } {
             let front = active(&directory);
             if !is_last(request) || matches!(&front, Some((title, _)) if title == CARD_TITLE) {
                 return;
             }
             // A click on one of the pen's pictures of the screens gave it to that.
-            if let Some((_, address)) = front.filter(|(title, _)| title != TITLE)
+            if let Some((_, address)) = front.filter(|(title, _)| !TITLES.contains(&title.as_str()))
                 && let Ok(mut before) = BEFORE.lock()
             {
                 *before = Some(address);

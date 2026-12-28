@@ -29,6 +29,10 @@ pub(crate) struct Drag {
     pub(crate) lift: Spring,
 }
 
+/// How low a gap can be dragged: a chat's title, its Inbox's bar and the text field of its box
+/// (apps/desktop/src/app/native_chat/low_pane.rs).
+const LEAST_HEIGHT: f32 = 176.0;
+
 impl Drag {
     pub(crate) fn lifted_tile(&self) -> Option<TileId> {
         match self.source {
@@ -419,7 +423,7 @@ impl Scene {
                     continue;
                 }
                 let y = ((p.y - r.y) / r.h).clamp(0.0, 1.0);
-                if p.y - r.y < HEADER_H || (0.32..0.68).contains(&y) {
+                if p.y - r.y < self.header || (0.32..0.68).contains(&y) {
                     return (own_tab != Some(t.id))
                         .then_some(Drop::Tabs { tile: t.id })
                         .and_then(at);
@@ -435,7 +439,8 @@ impl Scene {
 
     fn land(&mut self, source: DragSource, to: LaneId, drop: Drop, from_rect: Rect) {
         let (DragSource::Tile(was) | DragSource::Tab(was, _)) = source;
-        let away = self.lanes.lane_of(was).is_some_and(|l| l.id != to);
+        let home = self.lanes.lane_of(was).map(|l| l.id);
+        let away = home.is_some_and(|home| home != to);
         if away {
             self.note_left(&self.contents_of(source));
         }
@@ -445,6 +450,9 @@ impl Scene {
         };
         if away {
             self.moved.extend(tile.tabs.iter().map(|t| t.content.id));
+            if let Some(home) = home.and_then(|home| self.lanes.get_mut(home)) {
+                home.keep_if_empty();
+            }
         }
         let from = from.filter(|f| f.0 == to).map(|f| f.1);
         self.set_down(tile, from, to, drop, from_rect);
@@ -699,7 +707,7 @@ impl Scene {
                 shares,
                 ..
             } => {
-                let least = 120.0_f32.min((a + b) * 0.4);
+                let least = LEAST_HEIGHT.min((a + b) * 0.4);
                 let na = (a + by).clamp(least, a + b - least);
                 let tiles = &mut columns[col].tiles;
                 tiles[above].share = shares * na / (a + b);

@@ -35,12 +35,8 @@ pub(crate) async fn formula(
     library.formula(latex, font_size, padding, dpr).ok()
 }
 
-pub(crate) fn waiting_note(_source_below: bool) -> Option<String> {
+pub(crate) fn waiting_mark() -> Option<crate::app::window::native_modal_kit::PartMark> {
     None
-}
-
-pub(crate) fn failed() -> bool {
-    false
 }
 
 pub(crate) fn again() {}

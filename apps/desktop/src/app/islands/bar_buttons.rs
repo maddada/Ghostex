@@ -71,6 +71,8 @@ pub(super) type SlotLook = (HeaderSlot, HeaderSlotState, Option<SharedString>);
 pub(super) struct DrawnBar {
     /// It had the button that opens its page in the default browser.
     pub(super) outside: bool,
+    /// Where that button is.
+    pub(super) outside_at: MenuOwner,
     pub(super) slots: Vec<HeaderSlot>,
     /// Its three dots.
     pub(super) more: MenuOwner,
@@ -81,8 +83,11 @@ pub(super) struct DrawnBar {
     pub(super) buttons: Rc<RefCell<Vec<BarButton>>>,
     pub(super) strip: TabStrip,
     pub(super) scroll: ScrollHandle,
-    /// The tab the strip was last scrolled to, its place, and the room the tabs had.
-    pub(super) revealed: Option<(TabId, usize, f32)>,
+    /// The tab the strip was last scrolled to, its place, the room the tabs had, and how wide the
+    /// strip was when it was last laid out.
+    pub(super) revealed: Option<(TabId, usize, f32, Pixels)>,
+    /// The active tab was scrolled out of view by hand, so a new width leaves it there.
+    pub(super) scrolled_away: bool,
 }
 
 /// A row that waits for its pane to stand still, for what it opens hangs from the pane's bar.
@@ -92,7 +97,7 @@ pub(super) struct AskedSlot {
     slot: HeaderSlot,
 }
 
-/// How wide the control is with the space before it, as render/workarea_header draws it.
+/// How wide the control is at 100% zoom, with the space before it, as render/workarea_header draws it.
 fn slot_width((slot, state, words): &SlotLook, named: bool, window: &Window) -> f32 {
     let label = |text: SharedString| 5.0 + text_width(&text, 12.0, window);
     let icon = 2.0 * TITLEBAR_BUTTON_HORIZONTAL_PADDING + HEADER_ICON_BOX;
@@ -192,19 +197,20 @@ impl IslandsStage {
             return Vec::new();
         }
         let session = shell_id(tile.content().id);
+        let scale = self.scale;
         let buttons = self.app.update(cx, |app, cx| {
             let mut button = |slot| match slot {
                 HeaderSlot::Voice => Some(
-                    app.render_workarea_header_voice_button(cx)
+                    app.render_workarea_header_voice_button(scale, cx)
                         .into_any_element(),
                 ),
-                HeaderSlot::SessionDetails => app.render_session_details_button(session, cx),
-                HeaderSlot::Share => app.render_share_button(session, cx),
-                HeaderSlot::Popout => app.render_popout_button(session, cx),
+                HeaderSlot::SessionDetails => app.render_session_details_button(session, scale, cx),
+                HeaderSlot::Share => app.render_share_button(session, scale, cx),
+                HeaderSlot::Popout => app.render_popout_button(session, scale, cx),
                 HeaderSlot::NewPane => None,
                 _ => {
                     let this = |other| other == slot;
-                    let buttons = app.render_project_buttons(!named, this, window, cx);
+                    let buttons = app.render_project_buttons(!named, scale, this, window, cx);
                     buttons.into_iter().next()
                 }
             };

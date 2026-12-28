@@ -20,9 +20,13 @@ pub(crate) use lines::{
     carry_to_restored_session as carry_lines_to_restored_session,
     read_stored as read_stored_secret_lines,
 };
+#[cfg(test)]
 pub(crate) use store::{
-    has_any_pending, has_pending_for_session, is_put_away, list_for_session, pending_for_session,
-    put_away, repoint_coordinator, sessions_of, SecretRequestView,
+    answer, cancel, create, expire_for_tests, ForwardedSecretTarget, NewSecretRequest, SecretAnswer,
+};
+pub(crate) use store::{
+    generation, has_any_pending, has_pending_for_session, is_put_away, list_for_session,
+    pending_for_session, put_away, repoint_coordinator, sessions_of, SecretRequestView,
 };
 
 #[cfg(test)]

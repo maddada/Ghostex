@@ -128,6 +128,9 @@ pub(crate) fn machine_tab_summary(
         ) {
             continue;
         }
+        if machine.project_is_muted(project_id) {
+            continue;
+        }
         let members = project_members(store, machine, machine_id, project_id);
         let session_ids = members.session_ids.iter().chain(
             members

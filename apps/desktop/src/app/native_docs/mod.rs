@@ -31,6 +31,7 @@ pub(crate) mod format_bar;
 pub(crate) mod format_bar_window;
 pub(crate) mod gutter;
 pub(crate) mod history;
+pub(crate) mod host;
 pub(crate) mod json_view;
 pub(crate) mod list_keys;
 pub(crate) mod live;

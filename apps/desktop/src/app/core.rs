@@ -48,6 +48,8 @@ pub struct GhostexGpuiApp {
     pub(crate) browser_url: String,
     pub(crate) active_mode: TitlebarMode,
     pub(crate) shell_focus: ShellFocusTarget,
+    /// Since when the keys go to `shell_focus`.
+    pub(crate) shell_focus_since: std::time::Instant,
     pub(crate) previous_non_command_focus: Option<ShellFocusTarget>,
     pub(crate) first_responder_target: FirstResponderTarget,
     pub(crate) first_responder_transition_suppressed_by_programmatic_focus: bool,
@@ -518,6 +520,11 @@ pub struct GhostexGpuiApp {
     /// Pending attaches whose early chat (the `attachSessionMetadata` preview) has started, so a
     /// Chat intent armed while one runs starts it once (workspace_events.rs).
     pub(crate) local_workspace_attach_chat_previewed: HashSet<GpuiLocalWorkspaceSessionKey>,
+    /// The terminals that could not be attached, by the card in their tab (start_failure_panes.rs).
+    pub(crate) terminals_not_attached: HashMap<
+        GpuiWorkspaceTerminalSessionKey,
+        crate::app::native_chat::start_failure_card::StartFailurePane,
+    >,
     /// Sessions whose attach gxserver refused because of their account (`accountUnavailable`),
     /// with the account id they were on then. See `local_workspace_attach_refused_still` in
     /// workspace_events.rs.
@@ -880,7 +887,7 @@ pub struct GhostexGpuiApp {
     pub(crate) pending_keyboard_handoff: Option<PendingKeyboardHandoff>,
     /// When the last keyboard handoff was asked for: the focus log reports how long a switched-to chat took to take the keyboard, and how keys typed in that window were routed.
     pub(crate) keyboard_handoff_requested_at: Option<std::time::Instant>,
-    /// True while the pending handoff is the one a closing modal asked for, which yields to a text field the user focused in the meantime.
+    /// True while the pending handoff is the one a closing modal asked for, or one that waited for a menu to close, which yields to a text field the user focused in the meantime.
     pub(crate) pending_keyboard_handoff_returns_from_modal: bool,
     /// The composited terminal the keyboard router currently treats as owner, with the native root it was claimed on, so a terminal that stops rendering can be released.
     pub(crate) composited_terminal_keyboard_owner: Option<(usize, GpuiEngineTerminalEventTarget)>,
@@ -1089,6 +1096,19 @@ pub struct GhostexGpuiApp {
     pub(crate) titlebar_popup_menu: Option<GpuiTitlebarPopupState>,
     pub(crate) context_menu: Option<crate::app::context_menu::GpuiContextMenu>,
     pub(crate) titlebar_popup_window: Option<WindowHandle<GpuiTitlebarPopupWindow>>,
+    /// The page of another computer that was asked to open outside (open_outside_notice.rs).
+    pub(crate) outside_ask: Option<crate::app::open_outside_notice::OutsideAsk>,
+    pub(crate) outside_asks: u64,
+    /// Pages being looked for from here (helpers/remote/outside_address.rs), with their computer.
+    pub(crate) outside_looks: Vec<(String, String)>,
+    /// The link of another computer that was asked to open outside (open_link_outside.rs).
+    pub(crate) link_outside_ask: Option<crate::app::open_link_outside::LinkOutsideAsk>,
+    /// Where each Browser pane's Open Externally is, and in which window.
+    pub(crate) browser_outside_buttons:
+        Rc<std::cell::RefCell<HashMap<BrowserPaneId, (gpui::WindowId, Bounds<Pixels>)>>>,
+    /// The zoom and the bell an open Notifications dropdown was last fitted to
+    /// (`fit_open_notifications_dropdown`).
+    pub(crate) notifications_dropdown_fitted: Option<(f32, Bounds<Pixels>)>,
     /// A menu dropdown drawn inside the main window instead of `titlebar_popup_window`
     /// (titlebar/in_window_popup.rs).
     pub(crate) titlebar_popup_in_window:

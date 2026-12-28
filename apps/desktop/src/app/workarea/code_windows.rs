@@ -178,8 +178,12 @@ impl GhostexGpuiApp {
                 };
                 let location = origin
                     .as_ref()
+                    .filter(|_| placement != cef::BrowserPopupPlacement::DefaultBrowser)
                     .and_then(|origin| code_window_location(&target, origin));
                 let Some(location) = location else {
+                    let outside = placement == cef::BrowserPopupPlacement::DefaultBrowser
+                        || !shared_settings::shared_sidebar_settings_snapshot()
+                            .web_links_open_in_app();
                     // The view's own origin (`/proxy/<port>/`) is this computer's, even for a
                     // remote project, whose editor reaches this computer through a tunnel.
                     let own_origin = origin
@@ -194,6 +198,11 @@ impl GhostexGpuiApp {
                         foreground
                             .spawn(async move {
                                 let _ = app.update_in(&mut async_cx, |this, _window, cx| {
+                                    if outside {
+                                        let machine = &remote_project.remote_machine_id;
+                                        this.open_link_outside(&requested_url, Some(machine), cx);
+                                        return;
+                                    }
                                     this.open_remote_machine_loopback_link(
                                         &requested_url,
                                         remote_project,
@@ -204,8 +213,7 @@ impl GhostexGpuiApp {
                             .detach();
                         return;
                     }
-                    if !shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app()
-                    {
+                    if outside {
                         let _ = gpui_open_terminal_action_url(&requested_url);
                         return;
                     }

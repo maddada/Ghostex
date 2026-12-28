@@ -69,6 +69,10 @@ pub(super) async fn route_connectors_http(
         crate::connectors::ADD_SERVER_TO_CLAUDE_LOGIN_ENDPOINT => {
             Some(crate::connectors::add_server_to_claude_login)
         }
+        "/api/signInClaudeSlack" => Some(crate::connectors::sign_in_claude_slack),
+        "/api/finishClaudeSlackSignIn" => Some(crate::connectors::finish_claude_slack_sign_in),
+        "/api/cancelClaudeSlackSignIn" => Some(crate::connectors::cancel_claude_slack_sign_in),
+        "/api/signOutClaudeSlack" => Some(crate::connectors::sign_out_claude_slack),
         // Answered on their own below: a call may wait on the user's card for 30 minutes, and a
         // helper's wait for a change for a few.
         "/api/callConnectorAgentTool" | "/api/waitConnectorAgentTools" => None,

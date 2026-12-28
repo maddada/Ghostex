@@ -562,12 +562,9 @@ pub(super) fn migrate_legacy_board_items(
         } else {
             vec![link.trim().to_string()]
         };
-        let new_num = next_num;
-        next_num += 1;
-        let new_ref = format!("W{new_num}");
-        if !dry_run {
-            let item = WorkItem {
-                number: new_num,
+        let new_ref = if !dry_run {
+            let mut item = WorkItem {
+                number: 0,
                 title: title_trimmed.to_string(),
                 status: status.to_string(),
                 reason: reason.to_string(),
@@ -595,14 +592,19 @@ pub(super) fn migrate_legacy_board_items(
                 updated_at: now.to_string(),
                 ..WorkItem::default()
             };
-            write_work_item(db, dest_key, &item)?;
+            let new_num = insert_new_work_item_in_tx(db, dest_key, &mut item)?;
             db.execute(
                 "UPDATE coordinator_board_items SET removedAt = ?4, updatedAt = ?4 \
                  WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND itemNumber = ?3",
                 params![source_key.0, source_key.1, old_num, now],
             )
             .map_err(sql_error)?;
-        }
+            format!("W{new_num}")
+        } else {
+            let new_num = next_num;
+            next_num += 1;
+            format!("W{new_num}")
+        };
         out.push(json!({
             "from": format!("B{old_num}"),
             "to": new_ref,
@@ -655,6 +657,8 @@ pub(super) fn render_import_summary_html(
     coming_pages: &[Value],
     suggestions: &[Value],
     reminders: &[Value],
+    scheduled_reminders: &[Value],
+    skipped_scheduled_reminders: &[Value],
     statuses: &[Value],
     skipped_sleeping: &[Value],
     left_resolved_or_closed: usize,
@@ -686,6 +690,9 @@ pub(super) fn render_import_summary_html(
     }
     if !reminders.is_empty() {
         chips.push(plural(reminders.len(), "reminder"));
+    }
+    if !scheduled_reminders.is_empty() {
+        chips.push(plural(scheduled_reminders.len(), "scheduled reminder"));
     }
     chips.push("0 rules copied".to_string());
 
@@ -892,6 +899,44 @@ pub(super) fn render_import_summary_html(
                 esc_html(to),
                 esc_html(from),
                 esc_html(detail),
+            ));
+        }
+        sections.push_str("    </ul>\n  </section>\n");
+    }
+
+    if !scheduled_reminders.is_empty() {
+        sections.push_str(&format!(
+            "  <section class=\"imp-sec\">\n    <h2>Scheduled reminders moved ({})</h2>\n    <ul class=\"imp-list\">\n",
+            scheduled_reminders.len()
+        ));
+        for rm in scheduled_reminders {
+            let tag = rm["tag"].as_str().unwrap_or("");
+            let message = rm["message"].as_str().unwrap_or("");
+            let due_at = rm["dueAt"].as_str().unwrap_or("");
+            sections.push_str(&format!(
+                "      <li><b>{}</b> <span class=\"imp-meta\">{} · due {}</span></li>\n",
+                esc_html(message),
+                esc_html(tag),
+                esc_html(due_at),
+            ));
+        }
+        sections.push_str("    </ul>\n  </section>\n");
+    }
+
+    if !skipped_scheduled_reminders.is_empty() {
+        sections.push_str(&format!(
+            "  <section class=\"imp-sec\">\n    <h2>Scheduled reminders left on old coordinator ({})</h2>\n    <ul class=\"imp-list\">\n",
+            skipped_scheduled_reminders.len()
+        ));
+        for rm in skipped_scheduled_reminders {
+            let tag = rm["tag"].as_str().unwrap_or("");
+            let message = rm["message"].as_str().unwrap_or("");
+            let due_at = rm["dueAt"].as_str().unwrap_or("");
+            sections.push_str(&format!(
+                "      <li><b>{}</b> <span class=\"imp-meta\">{} · due {} · stayed on old coordinator</span></li>\n",
+                esc_html(message),
+                esc_html(tag),
+                esc_html(due_at),
             ));
         }
         sections.push_str("    </ul>\n  </section>\n");

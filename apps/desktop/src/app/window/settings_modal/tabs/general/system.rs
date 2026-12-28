@@ -625,7 +625,6 @@ fn sounds_section(
             cx,
         ));
     }
-    let below_the_sounds = rows.len();
     rows.extend(page.slider(
         g,
         s,
@@ -670,11 +669,6 @@ fn sounds_section(
             cx,
         ));
     }
-    if !rows.is_empty()
-        && let Some(row) = sounds_download_row(page, &p, cx)
-    {
-        rows.insert(below_the_sounds, row);
-    }
     settings_section(
         &p,
         g.section_title("notifications", "Sounds"),
@@ -683,54 +677,6 @@ fn sounds_section(
         rows,
     )
     .map(|section| PageBlock::section("notifications", section))
-}
-
-/// The sounds nobody picked are not in the app (packages/first-use/parts.json): how their download
-/// goes after someone played one, with Try again when it failed (`gpui_sounds_download_message`).
-fn sounds_download_row(
-    page: &GeneralTab,
-    p: &SettingsPalette,
-    cx: &mut Context<GeneralTab>,
-) -> Option<AnyElement> {
-    let download = page.store.read(cx).host_payload("soundsDownload")?;
-    let title = download.get("title")?.as_str()?.to_string();
-    let description = download
-        .get("description")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    if download.get("failed").and_then(Value::as_bool) != Some(true) {
-        let done = div()
-            .text_size(px(13.0))
-            .text_color(hsla(p.muted))
-            .child(description.unwrap_or_default())
-            .into_any_element();
-        return Some(setting_row(
-            p,
-            "soundsDownload",
-            RowSpec::new(title),
-            None,
-            done,
-            cx,
-        ));
-    }
-    let sound = download.get("sound").cloned().unwrap_or_default();
-    let again: PageAction<GeneralTab> = Rc::new(move |page: &mut GeneralTab, _window, cx| {
-        let store = page.store.clone();
-        let volume = store.read(cx).f64(NOTIFICATION_SOUND_VOLUME_KEY);
-        post_store_message(
-            &store,
-            json!({ "sound": sound, "type": "playCompletionSoundPreview", "volume": volume }),
-            cx,
-        );
-    });
-    let spec = RowSpec::new(title).hint(description.unwrap_or_default());
-    Some(action_buttons_field(
-        p,
-        "soundsDownload",
-        spec,
-        vec![("Try again", again)],
-        cx,
-    ))
 }
 
 /// What selecting a sleeping session does, on the Sessions page. Its two Dim switches are on the
@@ -789,5 +735,11 @@ pub(super) fn notifications_sections(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Vec<PageBlock> {
-    sounds_section(page, g, window, cx).into_iter().collect()
+    [
+        sounds_section(page, g, window, cx),
+        super::muted::muted_section(page, g, cx),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }

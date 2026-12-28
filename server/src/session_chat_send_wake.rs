@@ -789,11 +789,19 @@ fn fail_held_message(
 /// phone, though no later check could start that agent. The message is the user's to send again:
 /// it fails here with the agent's own startup error when the host reported one, and Retry on its
 /// card starts the agent again and sends it.
+/// A start whose own card keeps the message (`startup_error::keeps_message`) is left alone.
 pub(crate) fn fail_waiting_message_after_heal_gave_up(
     state: &AppState,
     project_id: &str,
     session_id: &str,
 ) {
+    let failed = crate::acp::startup_error::get(project_id, session_id);
+    if failed
+        .as_ref()
+        .is_some_and(crate::acp::startup_error::keeps_message)
+    {
+        return;
+    }
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return;
     };
@@ -803,7 +811,7 @@ pub(crate) fn fail_waiting_message_after_heal_gave_up(
     let Some(prompt_id) = snapshot.deliverable_head().map(|head| head.id.clone()) else {
         return;
     };
-    let reason = match crate::acp::startup_error::get(project_id, session_id) {
+    let reason = match failed {
         Some(failed) => crate::acp::startup_error::failed_start_reason(&failed),
         None => "The agent stopped before it started a conversation, and Ghostex had nothing to restart it on, so the message was not sent.".to_string(),
     };

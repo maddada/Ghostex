@@ -5,6 +5,9 @@
 //! is unreachable or busy, and shown in the sidebar (native_sidebar/pending_actions.rs) while it is
 //! on its way or after it failed.
 //!
+//! CDXC:PendingActions 2026-12-28 DECISION:
+//! User: "If I have 5 seconds' undo, I should see a toast for 5 seconds so I can undo what I just did on a live page or on something like this. Undo is very important to me." What a page's Send, Archive or Ask for changes hands over waits here as long as Unsend is set to (Settings > Chat) before its first try, under a toast with Undo, and nothing says "Sending" until then. Undo drops it and shows the page again with its picks, which it saved before it handed over. The page still closes on the press.
+//!
 //! CDXC:PendingActions 2026-12-07 WHY:
 //! One queue for the whole app, whichever window queued the action: the rows show in every
 //! workspace window's sidebar, and a remote computer's tunnel port is asked of any window that
@@ -20,10 +23,11 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use ghostex_gx_core::pending_actions::{
-    PENDING_ACTION_AUTO_ATTEMPTS, PendingAction, PendingActionKind, PendingActionOutcome,
-    page_action_kind, page_change_note, pending_action_call_outcome, pending_action_outcome,
+    PENDING_ACTION_AUTO_ATTEMPTS, PENDING_WAIT_COPY_GRACE_MS, PENDING_WAIT_QUIET_MS, PendingAction,
+    PendingActionKind, PendingActionOutcome, PendingWait, page_action_kind, page_change_note,
+    pending_action_call_outcome, pending_action_hold, pending_action_outcome,
     pending_action_retry_delay_ms, pending_action_row, pending_action_try_timeout_ms,
-    without_pictures,
+    pending_action_undo_title, pending_action_wait_ms, without_pictures,
 };
 use gpui::{App, AsyncApp, Entity, Global, Task, WeakEntity};
 use serde_json::{Value, json};
@@ -32,9 +36,13 @@ use crate::GhostexGpuiApp;
 use crate::app::gx_store::{
     PageAsk, RecordStore, gx_rpc, remove_record, scan_record_raw, write_record,
 };
+use crate::app::helpers::GpuiRemoteProjectReference;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::app::native_chat::state::NativeChatView;
 use crate::app::native_sidebar::pending_actions::{PendingActionCommand, SidebarPendingActions};
+use crate::app::window::toast::{
+    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast,
+};
 
 const MIB: i64 = 1024 * 1024;
 
@@ -55,7 +63,26 @@ struct Queued {
     action: PendingAction,
     /// The task trying to send it; dropping it stops the tries.
     sending: Option<Task<()>>,
+    /// Where the reader sent it, for its Undo; `None` for one kept from before a restart.
+    from: Option<PageSentFrom>,
 }
+
+/// Where a page was sent from: who shows its Undo, and where that shows the page again.
+#[derive(Clone)]
+pub(crate) enum PageSentFrom {
+    /// A place that closed it, or still shows it as sent: a toast, whose Undo runs this.
+    Page(Rc<dyn Fn(&mut App)>),
+    /// Its card in a chat's Catch up, whose own notice has the Undo (gx-chat-core
+    /// `inbox_catch_up/pages.rs`).
+    CatchUp(WeakEntity<NativeChatView>),
+    /// Catch up of the Inbox of every project, whose own notice has it too.
+    InboxRun,
+}
+
+/// The toast's id: one at a time, for the page sent last.
+const UNDO_TOAST_ID: &str = "page-undo";
+/// How often a copy's Undo is told to gxserver again while it did not answer.
+const UNDO_TOLD_AGAIN: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct PendingActions {
@@ -116,18 +143,20 @@ pub(crate) fn in_flight_page_actions(chat_machine_id: &str, cx: &App) -> Vec<Val
             queued.action.failure.is_none()
                 && machine_matches(queued.action.machine_id.as_deref(), chat_machine_id)
         })
-        .filter_map(|queued| pending_chat_action(&queued.action, page_id_of(&queued.action)?))
+        .filter_map(|queued| pending_chat_action(&queued.action, page_id_of(&queued.action)?, 0))
         .collect()
 }
 
-/// What an open chat hears when a page's action is queued.
-fn pending_chat_action(action: &PendingAction, page_id: &str) -> Option<Value> {
+/// What an open chat hears when a page's action is queued. `undo_ms` is how long it can be taken
+/// back, for the chat whose Catch up shows its Undo.
+fn pending_chat_action(action: &PendingAction, page_id: &str, undo_ms: i64) -> Option<Value> {
     match action.kind {
         PendingActionKind::PageSend | PendingActionKind::PageArchive => Some(json!({
             "type": "pageSubmitPending",
             "pageId": page_id,
             "seenOnly": action.kind == PendingActionKind::PageArchive,
             "atMs": action.created_at_ms,
+            "undoMs": undo_ms,
         })),
         PendingActionKind::PageChange => Some(json!({
             "type": "pageChangePending",
@@ -135,6 +164,7 @@ fn pending_chat_action(action: &PendingAction, page_id: &str) -> Option<Value> {
             "title": action.subject,
             "note": page_change_note(&action.body),
             "atMs": action.created_at_ms,
+            "undoMs": undo_ms,
         })),
         PendingActionKind::ShareLink
         | PendingActionKind::PageDismiss
@@ -167,8 +197,87 @@ pub(crate) fn enqueue_page_menu_call(
         created_at_ms: now_ms(),
         attempts: 0,
         failure: None,
+        waits: None,
     };
+    let undo = action.clone();
     enqueue(action, cx);
+    show_menu_undo(undo, cx);
+}
+
+/// Undo of a page's Dismiss or Snooze. Neither tells the agent anything, so they went at once.
+fn show_menu_undo(action: PendingAction, cx: &mut App) {
+    let title = match action.kind {
+        PendingActionKind::PageDismiss => "Dismissed",
+        PendingActionKind::PageSnooze => "Snoozed",
+        _ => return,
+    };
+    let subject = action.subject.clone();
+    let wait = crate::app::gx_chat::undo_wait_ms().max(PENDING_WAIT_QUIET_MS);
+    let command = json!({ "undoPageMenu": action.id });
+    let run = Rc::new(move |cx: &mut App| undo_menu_call(action.clone(), cx));
+    let toast = undo_toast(title, subject, command, run, wait);
+    cx.defer(move |cx| {
+        if let Some(app) = first_app(cx) {
+            app.update(cx, |app, cx| app.upsert_gpui_app_toast(toast, cx));
+        }
+    });
+}
+
+fn undo_menu_call(action: PendingAction, cx: &mut App) {
+    /// How long the call that is taken back can still be on its way.
+    const LANDS_WITHIN: Duration = Duration::from_secs(3);
+    let Ok(mut body) = serde_json::from_str::<Value>(&action.body) else {
+        return;
+    };
+    if action.kind == PendingActionKind::PageDismiss {
+        body["kind"] = json!("questionRestore");
+    } else {
+        body = json!({
+            "kind": "questionForLater",
+            "questionId": body["questionId"],
+            "later": false,
+            "projectId": body["projectId"],
+            "sessionId": body["sessionId"],
+        });
+    }
+    let id = action.id;
+    cx.spawn(async move |cx| {
+        let began = std::time::Instant::now();
+        while cx.update(|cx| queued_action(&id, cx).is_some_and(|action| action.failure.is_none()))
+            && began.elapsed() < LANDS_WITHIN
+        {
+            cx.background_executor().timer(Duration::from_millis(100)).await;
+        }
+        let remote = cx.update(|cx| {
+            let queue = cx.global_mut::<PendingActions>();
+            queue.queued.retain(|queued| queued.action.id != id);
+            forget(id.clone(), cx);
+            publish(cx);
+            match action.machine_id.as_deref() {
+                Some(machine) => remote_target(machine, cx).map(Some).ok_or(()),
+                None => Ok(None),
+            }
+        });
+        let undone = match remote {
+            Ok(remote) => gx_rpc(remote, &action.url, body).await.is_ok(),
+            Err(()) => false,
+        };
+        if !undone {
+            cx.update(|cx| {
+                if let Some(app) = first_app(cx) {
+                    app.update(cx, |app, cx| {
+                        app.dispatch_gpui_app_modal_toast(
+                            "warning",
+                            "Could not undo",
+                            "The page's computer can't be reached. Find the page in the Inbox under Snoozed or Recent.",
+                            cx,
+                        )
+                    });
+                }
+            });
+        }
+    })
+    .detach();
 }
 
 /// Whether a message from a page's bridge hands over what the reader sent: the page's answers
@@ -187,6 +296,7 @@ pub(crate) fn enqueue_live_page_hand_off(
     body: &str,
     subject: String,
     machine_id: Option<String>,
+    from: PageSentFrom,
     cx: &mut App,
 ) {
     let page_id = page_id.trim();
@@ -216,8 +326,13 @@ pub(crate) fn enqueue_live_page_hand_off(
     if change {
         drop_failed_changes(page_id, machine_id.as_deref(), cx);
     }
+    let wait = pending_action_wait_ms(kind, crate::app::gx_chat::undo_wait_ms());
+    let waits = (wait > 0).then(|| PendingWait {
+        until_ms: now_ms() + wait as i64,
+        hold_id: uuid::Uuid::new_v4().to_string(),
+    });
     let action = PendingAction {
-        id,
+        id: id.clone(),
         kind,
         subject,
         machine_id,
@@ -226,8 +341,240 @@ pub(crate) fn enqueue_live_page_hand_off(
         created_at_ms: now_ms(),
         attempts: 0,
         failure: None,
+        waits,
     };
-    enqueue(action, cx);
+    enqueue_from(action, Some(from), cx);
+    show_undo(cx);
+}
+
+/// The address of `action`'s page, and how its computer is reached: what opens it again.
+fn page_of(action: &PendingAction) -> Option<(String, Option<GpuiRemoteProjectReference>)> {
+    let (page, _) = action.url.rsplit_once('/')?;
+    let remote = action.machine_id.clone();
+    let remote = remote.map(|remote_machine_id| GpuiRemoteProjectReference {
+        remote_machine_id,
+        project_id: String::new(),
+    });
+    Some((page.to_string(), remote))
+}
+
+/// Whether the place `action` was sent from shows its Undo itself now.
+fn has_own_notice(queued: &Queued, cx: &App) -> bool {
+    match &queued.from {
+        // Also once it is closed: its dock has a toast then.
+        Some(PageSentFrom::CatchUp(chat)) => chat.upgrade().is_some(),
+        Some(PageSentFrom::InboxRun) => {
+            first_app(cx).is_some_and(|app| app.read(cx).gx_store.inbox.run_is_open())
+        }
+        Some(PageSentFrom::Page(_)) => false,
+        None => true,
+    }
+}
+
+/// Raises the toast with Undo for the page sent last that still waits, for as long as it does.
+pub(crate) fn show_undo(cx: &mut App) {
+    // Deferred: the app may be what is being updated right now.
+    cx.defer(|cx| {
+        let waiting = cx.try_global::<PendingActions>().and_then(|queue| {
+            let waiting = |queued: &&Queued| {
+                (queued.action.waits.as_ref()).is_some_and(|waits| waits.until_ms > now_ms())
+            };
+            (queue.queued.iter().rev())
+                .filter(waiting)
+                .find(|queued| !has_own_notice(queued, cx))
+                .map(|queued| queued.action.clone())
+        });
+        let Some(app) = first_app(cx) else {
+            return;
+        };
+        let Some((action, waits)) =
+            waiting.and_then(|action| action.waits.clone().map(|waits| (action, waits)))
+        else {
+            app.update(cx, |app, cx| app.remove_gpui_app_toast(UNDO_TOAST_ID, cx));
+            return;
+        };
+        let id = action.id.clone();
+        let run: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| undo(&id, true, cx));
+        let toast = undo_toast(
+            pending_action_undo_title(action.kind),
+            action.subject,
+            json!({ "undoPageSend": waits.hold_id }),
+            run,
+            (waits.until_ms - now_ms()).max(0) as u64,
+        );
+        app.update(cx, |app, cx| app.upsert_gpui_app_toast(toast, cx));
+    });
+}
+
+pub(crate) fn undo_toast(
+    title: &str,
+    subject: String,
+    command: Value,
+    run: Rc<dyn Fn(&mut App)>,
+    duration_ms: u64,
+) -> GpuiAppToast {
+    GpuiAppToast {
+        id: UNDO_TOAST_ID.to_string(),
+        level: GpuiAppToastLevel::Success,
+        title: title.to_string(),
+        description: Some(subject).filter(|subject| !subject.is_empty()),
+        copy_text: None,
+        action: Some(GpuiAppToastAction::ChatUndo(Box::new(GpuiChatUndoToast {
+            chat: WeakEntity::new_invalid(),
+            command,
+            label: None,
+            run: Some(run),
+        }))),
+        loading: false,
+        persistent: false,
+        duration_ms,
+        epoch: 0,
+    }
+}
+
+/// Undo on what `page_id` sent (on `machine_id`, when that is known), from Catch up's own notice. `reopen`
+/// opens the page on its own.
+pub(crate) fn undo_page(page_id: &str, machine_id: Option<&str>, reopen: bool, cx: &mut App) {
+    let id = cx.try_global::<PendingActions>().and_then(|queue| {
+        (queue.queued.iter().rev())
+            .map(|queued| &queued.action)
+            .find(|action| {
+                action.waits.is_some()
+                    && page_id_of(action).is_some_and(|id| id.eq_ignore_ascii_case(page_id))
+                    && machine_id.is_none_or(|id| machine_matches(action.machine_id.as_deref(), id))
+            })
+            .map(|action| action.id.clone())
+    });
+    match id {
+        Some(id) => undo(&id, reopen, cx),
+        None => too_late(cx),
+    }
+}
+
+fn too_late(cx: &mut App) {
+    if let Some(app) = first_app(cx) {
+        app.update(cx, |app, cx| {
+            app.dispatch_gpui_app_modal_toast(
+                "warning",
+                "Too late to undo",
+                "Your answer was already sent.",
+                cx,
+            )
+        });
+    }
+}
+
+/// Takes back the waiting action `id`: it never goes out, and its page waits on the reader again.
+fn undo(id: &str, reopen: bool, cx: &mut App) {
+    let queue = cx.global_mut::<PendingActions>();
+    let waits = |queued: &Queued| queued.action.id == id && queued.action.waits.is_some();
+    let Some(at) = queue.queued.iter().position(waits) else {
+        too_late(cx);
+        return;
+    };
+    let Queued { action, from, .. } = queue.queued.remove(at);
+    forget(id.to_string(), cx);
+    if action.kind == PendingActionKind::PageChange
+        && let Some(page_id) = page_id_of(&action)
+    {
+        crate::app::page_change_box::note_undone(page_id, page_change_note(&action.body), cx);
+    }
+    notify_chats_for_page_action(&action, PageActionPhase::Failed(""), cx);
+    let show = reopen.then(|| match from {
+        Some(PageSentFrom::Page(show)) => show,
+        _ => open_page(&action),
+    });
+    drop_copy(action, show, cx);
+    publish(cx);
+    show_undo(cx);
+}
+
+/// Opens the page of `action` where Settings > Chat > Open Live pages in says.
+fn open_page(action: &PendingAction) -> Rc<dyn Fn(&mut App)> {
+    let page = page_of(action);
+    Rc::new(move |cx| {
+        if let (Some((url, remote)), Some(app)) = (page.clone(), first_app(cx)) {
+            app.update(cx, |app, cx| app.open_linked_visual_page(url, remote, cx));
+        }
+    })
+}
+
+/// Has the page's gxserver keep a copy of what waits (`pending_action_hold`). One that can't, an
+/// older Ghostex on another computer, leaves it to this app, which keeps it on disk.
+fn keep_copy(action: &PendingAction, cx: &mut App) {
+    let Some((hold, _)) = pending_action_hold(action, now_ms()) else {
+        return;
+    };
+    let Ok(url) = hold_address(action, cx) else {
+        return;
+    };
+    cx.background_executor()
+        .spawn(async move { post(&url, &hold.to_string(), Duration::from_secs(10)) })
+        .detach();
+}
+
+/// Where the copy of `action` is kept, on its computer's current port.
+fn hold_address(action: &PendingAction, cx: &mut App) -> Result<String, String> {
+    let (_, url) = pending_action_hold(action, 0).unwrap_or_default();
+    address_now(
+        &PendingAction {
+            url,
+            ..action.clone()
+        },
+        cx,
+    )
+}
+
+/// Tells gxserver to drop its copy, again and again until it answers or the copy's time is over.
+/// One that says it went out is told to the reader: the page is answered. `show` shows the page
+/// again: at once, or for a change request once gxserver has its words for the page's box.
+fn drop_copy(action: PendingAction, show: Option<Rc<dyn Fn(&mut App)>>, cx: &mut App) {
+    /// How long the page waits for that.
+    const WORDS: Duration = Duration::from_millis(1_500);
+    let Some(waits) = action.waits.clone() else {
+        return;
+    };
+    let mut cancel = json!({ "op": "cancel", "holdId": waits.hold_id });
+    let mut show = show;
+    if action.kind == PendingActionKind::PageChange {
+        cancel["note"] = json!(page_change_note(&action.body));
+    } else if let Some(show) = show.take() {
+        cx.defer(move |cx| show(cx));
+    }
+    let cancel = cancel.to_string();
+    cx.spawn(async move |cx| {
+        while now_ms() < waits.until_ms + PENDING_WAIT_COPY_GRACE_MS {
+            let url = cx.update(|cx| hold_address(&action, cx));
+            if let Ok(url) = url {
+                let body = cancel.clone();
+                let timeout = if show.is_some() {
+                    WORDS
+                } else {
+                    Duration::from_secs(5)
+                };
+                let posting = (cx.background_executor())
+                    .spawn(async move { post_as_page(&url, &body, timeout) });
+                let (status, answer) = posting.await;
+                if let Some(show) = show.take() {
+                    cx.update(|cx| show(cx));
+                }
+                if status.is_some() {
+                    if answer["sent"] == true {
+                        cx.update(|cx| {
+                            notify_chats_for_page_action(&action, PageActionPhase::Settled, cx);
+                            too_late(cx);
+                        });
+                    }
+                    return;
+                }
+            }
+            if let Some(show) = show.take() {
+                cx.update(|cx| show(cx));
+            }
+            cx.background_executor().timer(UNDO_TOLD_AGAIN).await;
+        }
+    })
+    .detach();
 }
 
 /// A new request for a page takes the place of one that failed, whose row and words go.
@@ -326,6 +673,12 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
         return;
     }
     let ask = match phase {
+        PageActionPhase::Pending
+            if action.waits.is_some()
+                && matches!(queued_from(&action.id, cx), Some(PageSentFrom::InboxRun)) =>
+        {
+            PageAsk::Waits
+        }
         PageActionPhase::Pending => PageAsk::OnItsWay,
         PageActionPhase::Settled => PageAsk::Taken,
         PageActionPhase::Failed(_) => PageAsk::NotSent,
@@ -360,12 +713,22 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
         _ => None,
     };
     let change = action.kind == PendingActionKind::PageChange;
-    let pending = matches!(phase, PageActionPhase::Pending)
-        .then(|| pending_chat_action(action, page_id))
-        .flatten();
+    // Only the chat whose Catch up it was sent from shows its Undo.
+    let undo_in = queued_from(&action.id, cx).and_then(|from| match from {
+        PageSentFrom::CatchUp(chat) => chat.upgrade(),
+        _ => None,
+    });
+    let left = (action.waits.as_ref()).map_or(0, |waits| waits.until_ms - now_ms());
     for chat in chats {
         let payload = match phase {
-            PageActionPhase::Pending => pending.clone().unwrap_or_default(),
+            PageActionPhase::Pending => {
+                let undo_ms = if undo_in.as_ref() == Some(&chat) {
+                    left
+                } else {
+                    0
+                };
+                pending_chat_action(action, page_id, undo_ms).unwrap_or_default()
+            }
             PageActionPhase::Settled if change => {
                 json!({ "type": "pageChangeSettled", "pageId": page_id })
             }
@@ -499,6 +862,7 @@ pub(crate) fn attach(app: WeakEntity<GhostexGpuiApp>, cx: &mut App) {
                 queue.queued.push(Queued {
                     action,
                     sending: None,
+                    from: None,
                 });
             }
             for action in &notify_pending {
@@ -517,6 +881,10 @@ pub(crate) fn attach(app: WeakEntity<GhostexGpuiApp>, cx: &mut App) {
 /// once: any open chat hides the page in the same turn, and the disk write runs concurrently
 /// with the post so storage never stalls delivery.
 pub(crate) fn enqueue(action: PendingAction, cx: &mut App) {
+    enqueue_from(action, None, cx);
+}
+
+fn enqueue_from(action: PendingAction, from: Option<PageSentFrom>, cx: &mut App) {
     let queue = cx.default_global::<PendingActions>();
     let id = action.id.clone();
     // Deduplicate double-clicks / double-hotkeys while an identical action is already in flight.
@@ -532,7 +900,9 @@ pub(crate) fn enqueue(action: PendingAction, cx: &mut App) {
     queue.queued.push(Queued {
         action,
         sending: None,
+        from,
     });
+    keep_copy(&snapshot, cx);
     notify_chats_for_page_action(&snapshot, PageActionPhase::Pending, cx);
     send(id, true, cx);
     publish(cx);
@@ -619,6 +989,12 @@ fn send(id: String, write: bool, cx: &mut App) {
     }
 }
 
+fn queued_from(id: &str, cx: &App) -> Option<PageSentFrom> {
+    (cx.try_global::<PendingActions>()?.queued.iter())
+        .find(|queued| queued.action.id == id)
+        .and_then(|queued| queued.from.clone())
+}
+
 fn queued_action(id: &str, cx: &App) -> Option<PendingAction> {
     cx.try_global::<PendingActions>()?
         .queued
@@ -670,8 +1046,31 @@ fn forget(id: String, cx: &mut App) {
         .detach();
 }
 
-/// Posts the action until it landed, failed for good, or ran out of tries.
+/// Posts the action until it landed, failed for good, or ran out of tries, once its Undo is over.
 async fn try_until_settled(id: String, cx: &mut AsyncApp) {
+    if let Some(waits) = cx.update(|cx| queued_action(&id, cx)?.waits) {
+        let left = (waits.until_ms - now_ms()).max(0) as u64;
+        cx.background_executor()
+            .timer(Duration::from_millis(left))
+            .await;
+        cx.update(|cx| {
+            let queue = cx.global_mut::<PendingActions>();
+            for queued in queue
+                .queued
+                .iter_mut()
+                .filter(|queued| queued.action.id == id)
+            {
+                queued.action.waits = None;
+            }
+            let sent_from_run = matches!(queued_from(&id, cx), Some(PageSentFrom::InboxRun));
+            if let Some(action) = queued_action(&id, cx).filter(|_| sent_from_run)
+                && let Some(page_id) = page_id_of(&action)
+            {
+                tell_inbox_page_asked(page_id, PageAsk::OnItsWay, cx);
+            }
+            publish(cx);
+        });
+    }
     loop {
         let Some((action, address)) = cx.update(|cx| {
             let action = queued_action(&id, cx)?;
@@ -833,6 +1232,12 @@ pub(crate) fn first_app(cx: &App) -> Option<Entity<GhostexGpuiApp>> {
 /// was not reached, the answer's `error` text, and whether it says that a page whose answer was
 /// taken back was sent again as it was (`unchanged`), so its agent was told nothing.
 fn post(url: &str, body: &str, timeout: Duration) -> (Option<u16>, Option<String>, bool) {
+    let (status, answer) = post_as_page(url, body, timeout);
+    let error = answer["error"].as_str().map(str::to_string);
+    (status, error, answer["unchanged"] == true)
+}
+
+fn post_as_page(url: &str, body: &str, timeout: Duration) -> (Option<u16>, Value) {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
@@ -846,7 +1251,7 @@ fn post(url: &str, body: &str, timeout: Duration) -> (Option<u16>, Option<String
         .header("X-Ghostex-Answer-Surface", "visual_page_window")
         .send(body)
     else {
-        return (None, None, false);
+        return (None, Value::Null);
     };
     let status = response.status().as_u16();
     let answer = response
@@ -855,8 +1260,7 @@ fn post(url: &str, body: &str, timeout: Duration) -> (Option<u16>, Option<String
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .unwrap_or_default();
-    let error = answer["error"].as_str().map(str::to_string);
-    (Some(status), error, answer["unchanged"] == true)
+    (Some(status), answer)
 }
 
 fn tell_nothing_changed(action: &PendingAction, cx: &mut App) {
@@ -876,6 +1280,8 @@ fn publish(cx: &mut App) {
     let rows = queue
         .queued
         .iter()
+        // One that waits has its Undo, and no row until it is on its way.
+        .filter(|queued| queued.action.waits.is_none())
         .map(|queued| pending_action_row(&queued.action))
         .collect();
     let apps = queue.apps.clone();

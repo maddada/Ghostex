@@ -9,6 +9,7 @@
 
 use super::{appearance::ChatAppearance, fonts::CHAT_MONO, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::native_modal_kit::{PartMark, part_mark};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -364,12 +365,6 @@ impl NativeChatView {
                 ))
             }
         });
-        let try_again = matches!(body, Err(None)) && super::mermaid_render::download_failed();
-        // While what draws it is on its way the source is what shows, so there is no other side.
-        let body = match body {
-            Err(None) => Err(super::mermaid_render::waiting_note()),
-            body => body,
-        };
         let drawable = !matches!(body, Err(Some(_)));
         let body = match body {
             _ if showing_source && drawable => Body::Source(None),
@@ -423,15 +418,6 @@ impl NativeChatView {
                     .items_center()
                     .flex_shrink_0()
                     .gap(px(2.0 * s))
-                    .when(try_again, |this| {
-                        this.child(button(
-                            "mermaid-try-again",
-                            "titlebar/refresh.svg",
-                            Some("Try again"),
-                            p,
-                            |_| super::mermaid_render::try_again(),
-                        ))
-                    })
                     .when(drawable, |this| {
                         let chat = chat.clone();
                         let key = key.clone();
@@ -496,7 +482,19 @@ impl NativeChatView {
                 .child(text)
         };
         let content: AnyElement = match body {
-            Body::Pending => status("Drawing diagram…".to_string()).into_any_element(),
+            Body::Pending => div()
+                .flex()
+                .justify_center()
+                .p(px(PADDING * s))
+                .child(part_mark(
+                    format!("mermaid-part:{key}"),
+                    &super::mermaid_render::waiting_mark().unwrap_or_else(PartMark::drawing),
+                    16.0 * s,
+                    p.muted,
+                    p.error(),
+                    |_, _| super::mermaid_render::try_again(),
+                ))
+                .into_any_element(),
             Body::Picture(image, display, ratio) => self.nested_scroll(
                 format!("mermaid-diagram:{key}"),
                 div()
