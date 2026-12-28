@@ -53,8 +53,22 @@ fn protected_roots() -> &'static Vec<PathBuf> {
     })
 }
 
+/// Where a chat's pictures and tools' sounds are kept. Only a portable copy, whose data, state and
+/// config are one folder, has it inside a protected one; it is as readable there as anywhere else.
+fn kept_media() -> &'static [PathBuf] {
+    static KEPT: OnceLock<Vec<PathBuf>> = OnceLock::new();
+    KEPT.get_or_init(|| {
+        let folder = ghostex_paths::GhostexPaths::resolve().data_dir.join("i");
+        let real = std::fs::canonicalize(&folder).ok();
+        std::iter::once(folder).chain(real).collect()
+    })
+}
+
 /// Whether `file` (a real, absolute path) is a place no link may read.
 pub(super) fn is_protected(file: &Path) -> bool {
+    if file.is_file() && kept_media().iter().any(|kept| file.starts_with(kept)) {
+        return is_protected_with(file, &[]);
+    }
     is_protected_with(file, protected_roots())
 }
 

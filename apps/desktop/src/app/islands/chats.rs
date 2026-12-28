@@ -825,7 +825,8 @@ impl GhostexGpuiApp {
     }
 
     /// What the strip says and shows for each open session.
-    pub(super) fn island_faces(&self) -> HashMap<ContentId, Face> {
+    pub(super) fn island_faces(&self, cx: &gpui::App) -> HashMap<ContentId, Face> {
+        let playing = crate::app::sound_player::playing_now(cx);
         self.islands
             .contents
             .ids()
@@ -853,7 +854,16 @@ impl GhostexGpuiApp {
                     .or_else(|| self.island_terminal_pane(id).map(Body::Terminal));
                 // The popup draws it, also while its island still fades.
                 let body = body.filter(|_| !self.is_popped_out(id));
-                Some((id, self.island_face(key, body)))
+                let mut face = self.island_face(key, body);
+                face.heard = playing.as_ref().is_some_and(|playing| {
+                    let machine = key.machine.remote_id().unwrap_or("local");
+                    playing.starts_with(&crate::app::native_chat::sounds::chat_sound_prefix(
+                        machine,
+                        &key.project_id,
+                        &key.session_id,
+                    ))
+                });
+                Some((id, face))
             })
             .collect()
     }
@@ -886,6 +896,7 @@ impl GhostexGpuiApp {
                 view_rows: Vec::new(),
                 terminal: false,
                 page: None,
+                heard: false,
                 dot: None,
                 doing: None,
                 both: false,
@@ -926,6 +937,7 @@ impl GhostexGpuiApp {
                     .failed_start(key)
                     .is_some_and(|failed| failed.is_terminal()),
             page: None,
+            heard: false,
             dot: state.map(|(color, _)| color),
             doing: state.map(|(_, doing)| doing),
             both: !row.is_draft

@@ -441,6 +441,15 @@ fn project_message_quoting(
     let mut references = markdown_references(&native_body);
     // A message pill's hover names the message it points at (`message_numbers.rs`).
     crate::transcript::message_numbers::dress_message_references(&mut references, messages);
+    // Players for the sounds this message holds or links (`sounds.rs`).
+    let sounds = crate::transcript::sounds::message_sounds(
+        &message.blocks,
+        &references,
+        is_user || message.role == ChatRole::Assistant,
+    );
+    if !sounds.is_empty() {
+        projected.insert("sounds".to_string(), Value::Array(sounds));
+    }
     projected.insert("markdownReferences".to_string(), Value::Array(references));
     projected.insert(
         "collapsedReferences".to_string(),

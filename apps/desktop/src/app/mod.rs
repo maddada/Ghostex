@@ -212,6 +212,7 @@ pub(crate) mod status_activation;
 pub(crate) mod storybook;
 pub(crate) mod tab_actions;
 pub(crate) mod terminal_input;
+pub(crate) mod sound_player;
 pub(crate) mod terminal_open_failure;
 pub(crate) mod terminal_sync;
 mod terminal_view;

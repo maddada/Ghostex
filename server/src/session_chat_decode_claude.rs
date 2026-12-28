@@ -178,7 +178,12 @@ fn attach_claude_tool_pictures(
         if item.get("type").and_then(Value::as_str) != Some("tool_result") {
             continue;
         }
-        let pictures = tool_result_pictures(item.get("content"));
+        let mut pictures = tool_result_pictures(item.get("content"));
+        pictures.extend(crate::session_chat_sounds::tool_result_sounds(
+            item.get("content"),
+            crate::session_chat_sounds::SoundsOf::AnyTool,
+            parse_timestamp(record.get("timestamp")),
+        ));
         if pictures.is_empty() {
             continue;
         }
@@ -1220,10 +1225,14 @@ fn decode_claude_record_as_written(
         // timestamp, as if I had sent them". `attach_claude_tool_pictures` puts a result's
         // pictures right after it, so a row of results alone no longer held results alone and
         // fell through to the user's role. Those pictures are the tool's output: the row stays a
-        // tool row, as Codex's and Pi's rows with pictures already are.
+        // tool row, as Codex's and Pi's rows with pictures already are. A sound is the same.
         let only_tool_results = blocks.iter().any(is_tool_result_block)
             && blocks.iter().all(|block| {
-                is_tool_result_block(block) || matches!(block, SessionChatBlock::ImageRef { .. })
+                is_tool_result_block(block)
+                    || matches!(
+                        block,
+                        SessionChatBlock::ImageRef { .. } | SessionChatBlock::SoundRef { .. }
+                    )
             });
         if only_tool_results {
             SessionChatRole::Tool

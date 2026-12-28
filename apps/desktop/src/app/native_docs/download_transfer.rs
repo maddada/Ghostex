@@ -64,6 +64,8 @@ pub(crate) struct DownloadProgress {
     pub(crate) total: AtomicU64,
     pub(crate) cancelled: AtomicBool,
     pub(crate) waiting: AtomicBool,
+    /// The largest file worth bringing, in bytes; 0 is any.
+    pub(crate) most: u64,
 }
 
 pub(crate) enum DownloadError {
@@ -75,6 +77,8 @@ pub(crate) enum DownloadError {
     /// A kind of file no link serves outside the project.
     OtherKind,
     Failed(String),
+    /// Over [`DownloadProgress::most`].
+    TooLarge,
 }
 
 impl DownloadError {
@@ -82,7 +86,7 @@ impl DownloadError {
     pub(crate) fn reason(&self, computer: &str) -> String {
         let computer = &[("computer", computer)];
         match self {
-            Self::Cancelled => String::new(),
+            Self::Cancelled | Self::TooLarge => String::new(),
             Self::Dropped => tr_args("The connection to {computer} dropped. Try again.", computer),
             Self::NotFound => tr_args("This file isn't on {computer}.", computer),
             Self::OtherKind => {
@@ -259,6 +263,9 @@ pub(crate) fn download(
     let name = safe_file_name(path.rsplit('/').next().unwrap_or_default());
     let before = source.stat()?;
     progress.total.store(before.0, Ordering::Relaxed);
+    if progress.most > 0 && before.0 > progress.most {
+        return Err(DownloadError::TooLarge);
+    }
     let partial = folder.join(format!(".ghostex-{}.part", uuid::Uuid::new_v4().simple()));
     let mut target = None;
     let saved = (|| {

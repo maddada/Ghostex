@@ -10233,5 +10233,14 @@
  "Ask the agent for the file's full path, then download that.": "エージェントにファイルのフルパスを聞いて、そこからダウンロードしてください。",
  "Ghostex can't play this kind of file": "Ghostex はこの種類のファイルを再生できません",
  "Download it to play it on this computer.": "ダウンロードすると、このコンピューターで再生できます。",
- "Open it on {computer}.": "{computer} で開いてください。"
+ "Open it on {computer}.": "{computer} で開いてください。",
+ "Ghostex couldn't reach the computer it's on.": "このファイルがあるコンピューターに接続できませんでした。",
+ "No speakers or headphones were found.": "スピーカーまたはヘッドホンが見つかりませんでした。",
+ "Pause sound": "音声を一時停止",
+ "Position": "再生位置",
+ "The link to this sound ended before Ghostex could save it.": "Ghostex が保存する前に、この音声のリンクの期限が切れました。",
+ "The sound couldn't be made.": "音声を作成できませんでした。",
+ "This file couldn't be played.": "このファイルを再生できませんでした。",
+ "This sound is too large to play here.": "この音声は大きすぎるため、ここでは再生できません。",
+ "This sound was moved or deleted.": "この音声は移動または削除されました。"
 }

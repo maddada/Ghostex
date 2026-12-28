@@ -163,6 +163,7 @@ mod secret_send_warning;
 mod sent_history;
 mod side_chats;
 mod side_question;
+pub(crate) mod sounds;
 mod staged;
 pub(crate) mod start_failure_card;
 mod startup_delivery;
