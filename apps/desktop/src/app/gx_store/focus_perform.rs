@@ -529,9 +529,8 @@ impl GhostexGpuiApp {
             .and_then(GpuiPreferredAgentInterface::from_str)
     }
 
-    /// The workspace focus request, as the bridge's `WorkspaceTerminalFocus` entry performed it: a
-    /// launch placeholder the session takes over, then the project switch coalescer, then the
-    /// open.
+    /// The workspace focus request, as the bridge's `WorkspaceTerminalFocus` entry performed it:
+    /// the project switch coalescer, then the open.
     pub(crate) fn gx_store_request_workspace_focus(
         &mut self,
         message: GpuiSidebarWorkspaceTerminalFocusMessage,
@@ -540,7 +539,6 @@ impl GhostexGpuiApp {
         if self.islands_take_workspace_focus(&message, cx) {
             return;
         }
-        self.adopt_agent_launch_placeholder(&message, cx);
         /*
         CDXC:Navigation 2026-07-29:
         The focus state goes out before this imperative focus request, so when that state is collapsed into the trailing switch this request must ride with it. Running it now would attach the session into the outgoing project's workspace, which the trailing swap would then tear down.
