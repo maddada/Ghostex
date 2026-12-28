@@ -7,6 +7,7 @@
 
 use super::appearance::SidebarAppearance;
 use crate::GhostexGpuiApp;
+use ghostex_i18n::{tr, tr_args};
 use ghostex_settings_catalog::unsend;
 use gpui::{AnyElement, StatefulInteractiveElement};
 use serde_json::{Value, json};
@@ -65,13 +66,15 @@ impl GhostexGpuiApp {
         }
         let seconds =
             ghostex_gx_chat_core::composer::unsend::wait_from_settings(settings.object()) / 1_000;
-        let detail = if seconds == 1 {
-            "Your messages wait 1 second before the agent gets them, so you can unsend them."
-                .to_string()
+        let detail: gpui::SharedString = if seconds == 1 {
+            tr("Your messages wait 1 second before the agent gets them, so you can unsend them.")
+                .into()
         } else {
-            format!(
-                "Your messages wait {seconds} seconds before the agent gets them, so you can unsend them."
+            tr_args(
+                "Your messages wait {seconds} seconds before the agent gets them, so you can unsend them.",
+                &[("seconds", &seconds.to_string())],
             )
+            .into()
         };
         Some(
             self.native_sidebar_card(
