@@ -75,11 +75,7 @@ impl GhostexGpuiApp {
             self.finish_ghostex_capture(cx);
             return;
         }
-        let pointer = self
-            .ghostex_capture
-            .icon
-            .as_ref()
-            .and_then(|icon| platform::pointer(icon.scale));
+        let pointer = platform::pointer(self.ghostex_capture_scale());
         let frames: Vec<(usize, Screen)> = screens
             .iter()
             .enumerate()
