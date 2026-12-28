@@ -4,9 +4,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, IntoElement, ParentElement as _, Pixels, Styled as _,
-    Window, canvas, div, fill, point, px, rgb, size,
+    Window, canvas, deferred, div, fill, point, px, rgb, size,
 };
 use serde_json::Value;
 
@@ -93,14 +94,14 @@ impl GhostexGpuiApp {
             .relative()
             .size_full()
             .child(sidebar)
-            .child(
-                canvas(
+            .when(cx.has_active_drag(), |column| {
+                let marks = canvas(
                     |_, _, _| {},
                     move |_, _, window, cx| app.read(cx).paint_native_drop_line(window),
-                )
-                .absolute()
-                .inset_0(),
-            )
+                );
+                // Over the header that stays at the top of the list too (5, sticky.rs).
+                column.child(deferred(marks.absolute().inset_0()).with_priority(6))
+            })
             .into_any_element()
     }
 

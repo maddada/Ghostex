@@ -73,6 +73,9 @@ pub(crate) struct NativeSidebarState {
     pub(crate) drop_lines: super::drop_lines::DropLines,
     /// How far the list scrolls with each picture while a drag is held at its edge (scroll.rs).
     pub(crate) drag_edge_step: gpui::Pixels,
+    /// The list changed under a drag: what lies under the pointer is looked up again once the new
+    /// one is painted (scroll.rs).
+    pub(crate) drag_aims_again: bool,
     pub(crate) name_editor: Option<super::rename::SidebarNameEditor>,
     /// The tab each extension panel shows and the text blocks expanded (extension_panel/).
     pub(crate) extension_panel_ui: ghostex_gx_core::extension_panel::ExtensionPanelUiState,
@@ -186,6 +189,10 @@ impl GhostexGpuiApp {
         {
             self.native_sidebar.pending_reveal = Some(request.clone());
             self.native_sidebar.handled_reveal = Some(request.request_id);
+        }
+        if cx.has_active_drag() {
+            self.native_sidebar.drop_memo = None;
+            self.native_sidebar.drag_aims_again = true;
         }
         if let Some(menu) = self.native_sidebar.menu.as_mut() {
             menu.refresh(&snapshot);

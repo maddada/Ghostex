@@ -659,6 +659,7 @@ impl GhostexGpuiApp {
                         track_pointer_presence(presence_view, hitbox, window);
                         header_hover.track(header_view, window);
                         hint_rows.settle(list_scroll.bounds(), window, cx);
+                        wheel_view.update(cx, |app, _| app.aim_native_sidebar_drag_again(window));
                         let view = wheel_view.clone();
                         window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
                             if phase == gpui::DispatchPhase::Capture && cx.has_active_drag() {

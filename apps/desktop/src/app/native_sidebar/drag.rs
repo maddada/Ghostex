@@ -623,13 +623,14 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn finish_native_sidebar_drop(&mut self, cx: &mut Context<Self>) {
-        if let Some(command) = self.native_sidebar.drop_command.take() {
+        if let Some(mut command) = self.native_sidebar.drop_command.take() {
             // After the mouse handler: what is taken in first can need the window it runs in.
             let app = cx.weak_entity();
             cx.defer(move |cx| {
                 let _ = app.update(cx, |app, cx| {
                     #[cfg(not(ghostex_web))]
                     app.gx_store_take_in_waiting(cx);
+                    app.aim_drop_beside_closed_row(&mut command);
                     app.perform_native_sidebar_drop(command, cx);
                 });
             });
@@ -638,6 +639,27 @@ impl GhostexGpuiApp {
         // back in the sidebar is the release the window root never sees.
         self.finish_workspace_tab_drag(cx);
         cx.notify();
+    }
+
+    /// The row a drop aims at can have closed during the drag, which shows only once the drop has
+    /// taken in what waited (gx_store/drag_rest.rs): a neighbour of the drop line takes its place.
+    fn aim_drop_beside_closed_row(&self, command: &mut Value) {
+        let listed = |id: &str| {
+            ghostex_gx_core::SessionKey::parse_sidebar_session_id(id)
+                .is_some_and(|key| self.gx_store.core.presentation().session(&key).is_some())
+        };
+        if command["targetSessionId"].as_str().is_none_or(listed) {
+            return;
+        }
+        let beside = [("afterSessionId", "after"), ("beforeSessionId", "before")];
+        let beside = beside.into_iter().find_map(|(key, position)| {
+            let id = command["landing"][key].as_str().filter(|id| listed(id))?;
+            Some((id.to_string(), position))
+        });
+        if let Some((id, position)) = beside {
+            command["targetSessionId"] = json!(id);
+            command["position"] = json!(position);
+        }
     }
 
     fn perform_native_sidebar_drop(&mut self, command: Value, cx: &mut Context<Self>) {

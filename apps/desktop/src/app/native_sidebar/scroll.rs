@@ -1,5 +1,8 @@
 use crate::{GhostexGpuiApp, app::helpers::*};
-use gpui::{AnyElement, Bounds, IntoElement, Pixels, Point, Styled, Window, canvas, px};
+use gpui::{
+    AnyElement, Bounds, IntoElement, MouseButton, MouseMoveEvent, Pixels, PlatformInput, Point,
+    Styled, Window, canvas, px,
+};
 use web_time::Instant;
 
 /// The project header pinned at the top of the list (sticky.rs).
@@ -36,6 +39,26 @@ impl GhostexGpuiApp {
         if std::mem::replace(&mut self.native_sidebar.drag_edge_step, step) != step {
             self.notify_native_sidebar(cx);
         }
+    }
+
+    /// Called as the sidebar is painted, by the window that shows it.
+    ///
+    /// CDXC:Sidebar 2026-12-28 WHY:
+    /// What the computers sent during a drag shows when the pointer rests (gx_store/drag_rest.rs), which is just before the user lets go. Rows can move then, and the line stayed with the row that had been under the pointer while the release took the one that is there now. The pointer is sent where it already is, over the rows just painted, so the line and the release agree.
+    pub(crate) fn aim_native_sidebar_drag_again(&mut self, window: &mut Window) {
+        if !std::mem::take(&mut self.native_sidebar.drag_aims_again) {
+            return;
+        }
+        window.on_next_frame(|window, cx| {
+            if cx.has_active_drag() {
+                let still = MouseMoveEvent {
+                    position: window.mouse_position(),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: window.modifiers(),
+                };
+                window.dispatch_event(PlatformInput::MouseMove(still), cx);
+            }
+        });
     }
 
     pub(crate) fn update_native_sidebar_scroll(
