@@ -125,7 +125,8 @@ pub(crate) struct EditorView {
     /// paste work as in any text box.
     text_field: Option<TextField>,
     view: ViewState,
-    /// The handle under the pointer, for its resize cursor.
+    /// Where the pointer was last seen, and the handle under it, for its resize cursor.
+    pointer: Option<Point<Pixels>>,
     hovered: Option<Grab>,
     /// Where the button went down, until the pointer has moved far enough to drag a handle.
     pressed_at: Option<Point<Pixels>>,
@@ -179,6 +180,7 @@ impl EditorView {
             doc,
             shown: None,
             text_field: None,
+            pointer: None,
             hovered: None,
             pressed_at: None,
             commit,
@@ -807,9 +809,8 @@ impl EditorView {
     }
 
     fn hover(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let grab = self.grab_at(position);
-        if grab != self.hovered {
-            self.hovered = grab;
+        self.pointer = Some(position);
+        if self.grab_at(position) != self.hovered {
             cx.notify();
         }
     }
@@ -1224,6 +1225,9 @@ impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_text_field(window, cx);
         self.compute_layout(window.viewport_size());
+        // Here and not only on a move: a crop, a zoom or another tool changes what lies under a
+        // pointer that stays still.
+        self.hovered = self.pointer.and_then(|pointer| self.grab_at(pointer));
         let layout = self.layout;
         let image = self.render_image();
         let (width, height) = self.doc.size();
@@ -1286,8 +1290,6 @@ impl Render for EditorView {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, _, cx| {
                     this.mouse_up(cx);
-                    // A crop moves the picture under the pointer.
-                    this.compute_layout(this.layout.viewport);
                     this.hover(event.position, cx);
                 }),
             )
@@ -1295,8 +1297,6 @@ impl Render for EditorView {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, _, cx| {
                     this.mouse_up(cx);
-                    // A crop moves the picture under the pointer.
-                    this.compute_layout(this.layout.viewport);
                     this.hover(event.position, cx);
                 }),
             )
