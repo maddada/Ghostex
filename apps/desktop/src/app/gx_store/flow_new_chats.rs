@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use ghostex_gx_core::flow_lanes::{FlowLane, flow_lane_projects, flow_worktree_parent};
+use ghostex_gx_core::flow_lanes::{FlowChat, FlowLane, flow_lane_projects, flow_worktree_parent};
 use ghostex_gx_core::{LOCAL_MACHINE_ID, MachineId, ProjectKey, SessionKey, is_pending_session_id};
 use serde_json::json;
 
@@ -41,6 +41,54 @@ impl GhostexGpuiApp {
         let mut lanes = list.lanes().filter(|lane| !lane.own);
         let lane = lanes.find(|lane| flow_lane_projects(presentation, lane).contains(project))?;
         Some(lane.id.clone())
+    }
+
+    /// The chats of a strip that were used last, the last one first, and when. Not the ones that are
+    /// put away, nothing was written in, or are only the threads of another there.
+    pub(crate) fn gx_store_flow_last_used(
+        &self,
+        strip: &str,
+        most: usize,
+    ) -> Vec<(SessionKey, i64)> {
+        let Some(list) = self.gx_store_flow_list() else {
+            return Vec::new();
+        };
+        let presentation = self.gx_store.core.presentation();
+        let chats: Vec<&FlowChat> = match strip {
+            GHOSTEX_AI_STRIP => list.ghostex_ai.iter().collect(),
+            NO_PROJECT_STRIP => list.recent.iter().chain(&list.more).collect(),
+            strip => {
+                let lane = list.lane(strip).into_iter();
+                lane.flat_map(|lane| lane.coordinator.iter().chain(&lane.chats))
+                    .collect()
+            }
+        };
+        let used = |chat: &&FlowChat| {
+            let shown = chat.row.as_deref()?;
+            let key = shown.key.clone()?;
+            let row = presentation.session(&key)?;
+            // The time its row in the sidebar has: an imported chat is older than its row.
+            let used = shown.timing.last_interaction_ms;
+            let there = !chat.resting
+                && !is_pending_session_id(&key.session_id)
+                && !presentation_draft_is_untouched(row.as_ref());
+            there.then_some((key, used.unwrap_or(chat.last_used_ms)))
+        };
+        let mut chats: Vec<_> = chats.iter().filter_map(used).collect();
+        chats.sort_by_key(|(_, used)| std::cmp::Reverse(*used));
+        chats.truncate(most);
+        chats
+    }
+
+    /// The project chats without one are in, on this computer.
+    pub(crate) fn gx_store_no_project(&self) -> Option<ProjectKey> {
+        let local = self
+            .gx_store
+            .core
+            .presentation()
+            .loaded(&MachineId::Local)?;
+        let row = no_project_row(local.projects())?;
+        Some(ProjectKey::local(row.project_id.clone()))
     }
 
     /// Whether `session` works for the strip it is in: it is in that strip's project (or a worktree
@@ -166,11 +214,7 @@ impl GhostexGpuiApp {
             self.gx_store_flow_lane_project(lane)
         };
         // Any other project would take the window out of Home.
-        let no_project = || {
-            let local = self.gx_store.core.presentation().loaded(&MachineId::Local);
-            let row = no_project_row(local?.projects()).filter(|_| scope.has_home())?;
-            Some(ProjectKey::local(row.project_id.clone()))
-        };
+        let no_project = || self.gx_store_no_project().filter(|_| scope.has_home());
         let shown = classics.clone().filter(shows);
         shown.or_else(last).or_else(no_project).or(classics)
     }

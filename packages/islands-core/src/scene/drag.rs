@@ -435,7 +435,8 @@ impl Scene {
 
     fn land(&mut self, source: DragSource, to: LaneId, drop: Drop, from_rect: Rect) {
         let (DragSource::Tile(was) | DragSource::Tab(was, _)) = source;
-        let away = self.lanes.lane_of(was).is_some_and(|l| l.id != to);
+        let home = self.lanes.lane_of(was).map(|l| l.id);
+        let away = home.is_some_and(|home| home != to);
         if away {
             self.note_left(&self.contents_of(source));
         }
@@ -445,6 +446,9 @@ impl Scene {
         };
         if away {
             self.moved.extend(tile.tabs.iter().map(|t| t.content.id));
+            if let Some(home) = home.and_then(|home| self.lanes.get_mut(home)) {
+                home.keep_if_empty();
+            }
         }
         let from = from.filter(|f| f.0 == to).map(|f| f.1);
         self.set_down(tile, from, to, drop, from_rect);

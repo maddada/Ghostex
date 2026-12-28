@@ -6,8 +6,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use ghostex_gx_core::{
-    Intent, MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages,
-    session_claude_cloud_page,
+    ExternalFocusUpdate, Intent, MachineId, SessionKey,
+    session_chat_view_unavailable_showing_cloud_pages, session_claude_cloud_page,
 };
 use ghostex_islands_core::{Content, ContentId, ContentKind};
 use ghostex_settings_catalog::agents_in_terminal;
@@ -393,21 +393,37 @@ impl GhostexGpuiApp {
         self.islands_hand_over_keyboard();
     }
 
-    /// A page or a view is no session, so while one has the focus the sidebar shows its project.
+    /// A page or a view is no session, so while one has the focus the sidebar shows its project, and
+    /// so it does where nothing is open.
     /// At a start the page has the focus before the projects are there, so this is asked again once
     /// the strip's project is known (`islands_follow_project`).
     pub(super) fn islands_sidebar_shows_whose_page(&mut self, cx: &mut Context<Self>) {
-        let on_page = |id| self.islands.contents.key(id).is_none();
-        if self.islands.focused.is_some_and(on_page)
-            && let Some(project) = self.islands_project_in_view(cx)
-            && self.gx_store.core.focus().active_project.as_ref() != Some(&project)
-        {
+        let stage = self.islands.stage.as_ref().map(|stage| stage.read(cx));
+        let empty = || stage.is_some_and(|stage| stage.empty_in_view().is_some());
+        let of_project = match self.islands.focused {
+            Some(id) => self.islands.contents.key(id).is_none(),
+            None => empty(),
+        };
+        let nothing_open = self.islands.focused.is_none() && of_project;
+        let project = of_project.then(|| self.islands_project_in_view(cx));
+        let Some(project) = project.flatten() else {
+            return;
+        };
+        let focus = self.gx_store.core.focus();
+        if focus.active_project.as_ref() != Some(&project) {
             let mut sessions = self.gx_store.core.focus().visible_sessions.clone();
             sessions.retain(|session| session.project_key() == project);
             self.gx_store_focus_intent(Intent::FocusProject { project }, cx);
             // That leaves the chats marked as on screen to the host (CDXC:FocusRouting 2026-10-26
             // in gx_store/local_focus.rs), and those of the project left behind are not.
             self.gx_store_focus_intent(Intent::SetVisibleSessions { sessions }, cx);
+        }
+        // The chat that was closed here last is of this project, and it isn't open any more.
+        let focus = self.gx_store.core.focus();
+        if nothing_open && focus.focused_session.is_some() {
+            let nothing = ExternalFocusUpdate::new(focus.local_stamp).clear_focused_session();
+            let nothing = nothing.with_visible_sessions(Vec::new());
+            self.gx_store_focus_intent(Intent::ExternalFocus(nothing), cx);
         }
     }
 
@@ -791,7 +807,7 @@ impl GhostexGpuiApp {
         crate::app::screenshot_mode::masked_string(title.unwrap_or_default())
     }
 
-    fn island_face(&self, key: &SessionKey, body: Option<Body>) -> Face {
+    pub(super) fn island_face(&self, key: &SessionKey, body: Option<Body>) -> Face {
         let row = self.gx_store.core.presentation().session(key);
         let Some(row) = row.as_deref() else {
             return Face {

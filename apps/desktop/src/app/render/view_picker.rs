@@ -345,7 +345,7 @@ impl GhostexGpuiApp {
         // The letters open a view in the classic window's panel only.
         let shortcut = view_picker_shortcut(mode).filter(|_| island_content.is_none());
         let dashed = mode.is_addon_view();
-        let (fill, border, hover) = view_picker_card_colors();
+        let (_, _, hover) = view_picker_card_colors();
         // A card that can't open says why where its description was, at full strength: only its
         // icon, name and fill dim, so the reason stays readable over an artwork.
         let description = match item.disabled_reason {
@@ -360,22 +360,12 @@ impl GhostexGpuiApp {
             ),
             None => format!("ghostex-gpui-view-picker-card-{}", mode.element_slug()),
         };
-        div()
-            .id(card_id)
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .gap(px(3.0))
-            .px(px(14.0))
-            .py(px(12.0))
-            .rounded(px(12.0))
-            .border_1()
-            .when(dashed, |this| this.border_dashed())
-            .border_color(border)
-            .bg(fill.opacity(dim))
-            .cursor_default()
+        let look = PickerCard {
+            scale: 1.0,
+            dashed,
+            dim,
+        };
+        picker_card(card_id, icon, pane_choice_label(mode), description, look)
             .when_some(full_description, |this, description| {
                 this.tooltip(move |window, cx| titlebar_tooltip(description.clone(), window, cx))
             })
@@ -400,40 +390,6 @@ impl GhostexGpuiApp {
                             }
                         }
                     }),
-                )
-            })
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(8.0))
-                    .opacity(dim)
-                    .child(icon)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(titlebar_active_text_color())
-                            .child(pane_choice_label(mode)),
-                    ),
-            )
-            .when(!description.is_empty(), |this| {
-                this.child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(12.0))
-                        .line_height(px(16.0))
-                        .text_color(titlebar_inactive_text_color())
-                        .child(description),
                 )
             })
             // Its letter does nothing while the view can't open.
@@ -555,11 +511,82 @@ impl GhostexGpuiApp {
     }
 }
 
+/// How a card of [`picker_card`] is drawn.
+pub(crate) struct PickerCard {
+    /// 1 is the picker's own size.
+    pub(crate) scale: f32,
+    pub(crate) dashed: bool,
+    /// How strong its icon, name and fill are.
+    pub(crate) dim: f32,
+}
+
+/// The card of the picker, and of a project with nothing open in Ghostex Flow
+/// (islands/empty_project.rs): an icon and a name, and a line under them unless `line` is empty.
+/// What a click, a drag or the pointer over it does is its owner's.
+pub(crate) fn picker_card(
+    id: impl Into<gpui::ElementId>,
+    icon: AnyElement,
+    name: gpui::SharedString,
+    line: gpui::SharedString,
+    PickerCard { scale, dashed, dim }: PickerCard,
+) -> gpui::Stateful<gpui::Div> {
+    let (fill, border, _) = view_picker_card_colors();
+    let one_line = || {
+        div()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+    };
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap(px(3.0 * scale))
+        .px(px(14.0 * scale))
+        .py(px(12.0 * scale))
+        .rounded(px(12.0 * scale))
+        .border_1()
+        .when(dashed, |this| this.border_dashed())
+        .border_color(border)
+        .bg(fill.opacity(dim))
+        .cursor_default()
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap(px(8.0 * scale))
+                .opacity(dim)
+                .child(icon)
+                .child(
+                    one_line()
+                        .flex_1()
+                        .text_size(px(13.0 * scale))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(titlebar_active_text_color())
+                        .child(name),
+                ),
+        )
+        .when(!line.is_empty(), |this| {
+            this.child(
+                one_line()
+                    .text_size(px(12.0 * scale))
+                    .line_height(px(16.0 * scale))
+                    .text_color(titlebar_inactive_text_color())
+                    .child(line),
+            )
+        })
+}
+
 /// A picker card's fill, border and hover fill.
 ///
 /// CDXC:Theming 2026-09-23 DECISION:
 /// User: "make this also glassy matching the main area glass bg look and same for the cards". Under window glass the picker paints no page fill of its own, so the work area's frosted glass shows through, and its cards are the same flat ink wash as the frosted view cards (sleeping and setup cards) with a faint ink border and a stronger wash on hover. The opaque window keeps its solid menu-toned cards.
-fn view_picker_card_colors() -> (gpui::Hsla, gpui::Hsla, gpui::Hsla) {
+pub(crate) fn view_picker_card_colors() -> (gpui::Hsla, gpui::Hsla, gpui::Hsla) {
     if !window_glass_active() {
         return (
             titlebar_popup_menu_background(),

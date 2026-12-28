@@ -169,7 +169,7 @@ fn body_size(island: &IslandFrame, header: f32) -> gpui::Size<Pixels> {
 }
 
 /// The focused island's border, stronger in the overview, where the islands are small.
-fn focus_color(overview: f32) -> Hsla {
+pub(super) fn focus_color(overview: f32) -> Hsla {
     if show_active_pane_outline() {
         workspace_pane_focused_border_color()
     } else {
@@ -191,6 +191,7 @@ impl IslandsStage {
                     .child(self.nothing_open(cx)),
             );
         }
+        strip = strip.children(self.empty_strips(&frame, cx));
         if let Some((slot, shown)) = frame.slot {
             strip = strip.child(self.slot(slot, shown));
         }

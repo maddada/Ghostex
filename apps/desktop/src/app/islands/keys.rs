@@ -382,6 +382,13 @@ impl GhostexGpuiApp {
             let leaves = free && key == "escape" && !keys.modified();
             return leaves && self.islands_leave_inbox(cx);
         }
+        if free
+            && !overview
+            && !keys.modified()
+            && stage.update(cx, |stage, cx| stage.empty_project_key(key, cx))
+        {
+            return true;
+        }
         let action = if with_option_too {
             with_command_and_option(key, keys.shift)
         } else if with_shift_only {
