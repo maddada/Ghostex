@@ -88,9 +88,7 @@ impl GhostexGpuiApp {
     /// on that computer, else where Classic starts one. When the picked Space has not got that, it is the
     /// project used last in this one, or no project at Home.
     pub(crate) fn gx_store_start_flow_chat(&mut self, cx: &mut gpui::Context<Self>) {
-        let here = self.islands_project_in_view(cx);
-        let here = here.filter(|project| !self.gx_store_is_system_project(project));
-        let Some(project) = here.or_else(|| self.gx_store_flow_project_to_start_in()) else {
+        let Some(project) = self.gx_store_flow_chat_project(cx) else {
             return;
         };
         let presentation = self.gx_store.core.presentation();
@@ -109,6 +107,16 @@ impl GhostexGpuiApp {
         }
         self.gx_store.flow_lanes.asked = Some(Instant::now());
         self.start_new_agent_session_in_group(project.to_sidebar_group_id(), cx);
+    }
+
+    /// Where that is now.
+    pub(crate) fn gx_store_flow_chat_project(
+        &self,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<ProjectKey> {
+        let here = self.islands_project_in_view(cx);
+        let here = here.filter(|project| !self.gx_store_is_system_project(project));
+        here.or_else(|| self.gx_store_flow_project_to_start_in())
     }
 
     /// New coordinator asked for a chat and this empty one is it. One that is not drawn yet takes

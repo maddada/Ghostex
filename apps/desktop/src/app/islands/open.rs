@@ -345,9 +345,7 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        for content in &closing {
-            self.island_pick_was_closed(content.id, cx);
-        }
+        let waiting: Vec<_> = closing.iter().map(|content| content.id).collect();
         let pages = closing
             .iter()
             .filter_map(|content| {
@@ -372,6 +370,9 @@ impl GhostexGpuiApp {
             )
         {
             return;
+        }
+        for pane in waiting {
+            self.island_pick_was_closed(pane, cx);
         }
         let focused = self.islands.focused;
         let closed = pages.iter().find(|(id, _)| Some(*id) == focused);

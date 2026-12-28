@@ -77,7 +77,7 @@ impl GhostexGpuiApp {
     ) -> bool {
         let opens = self.gx_store_still_where_asked(asked, session);
         #[cfg(not(ghostex_web))]
-        let opens = opens || self.islands_user_waits_for(session);
+        let opens = opens || self.islands_user_waits_for(session, cx);
         if !opens {
             self.gx_store_leave_created_session(session, preferred_interface, cx);
             #[cfg(not(ghostex_web))]

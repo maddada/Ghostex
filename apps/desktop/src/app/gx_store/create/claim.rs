@@ -301,7 +301,9 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         {
             self.gx_store_flow_chat_made();
-            self.islands_pick_has_row(&key, terminal);
+            if focus {
+                self.islands_pick_has_row(&key, terminal, cx);
+            }
         }
         self.gx_store.sidebar_list.note_changes(&output.changes);
         self.gx_store_update_sidebar_list(cx);

@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use ghostex_gx_core::{SessionKey, is_pending_session_id};
+use ghostex_gx_core::{ProjectKey, SessionKey, is_pending_session_id};
 use ghostex_islands_core::{ContentId, ContentKind, geom::smoothstep};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, IntoElement as _, ParentElement as _,
@@ -23,8 +23,10 @@ use crate::app::helpers::*;
 use crate::app::model::GpuiPreferredAgentInterface;
 use crate::app::row_open::RowOpen;
 use crate::app::view_skeletons::{ViewSkeletonKind, render_view_skeleton};
+use crate::app::voice_agent::typing::typing_in_page;
 
-/// How long a pick waits for its row, which comes after a look at the agent's hooks.
+/// How long a pick waits for its row, which comes at once unless Ghostex still finds out where
+/// agents can run.
 const ROW_COMES_WITHIN: Duration = Duration::from_secs(60);
 /// How long one that was made may take to open.
 const OPENS_WITHIN: Duration = Duration::from_secs(20);
@@ -34,8 +36,12 @@ const SAYS_SO_AFTER: Duration = Duration::from_millis(500);
 pub(super) struct Picked {
     pane: ContentId,
     terminal: bool,
+    /// The project a chat was asked for in.
+    project: Option<ProjectKey>,
     /// The row that stands for it, and then the session.
     row: Option<SessionKey>,
+    /// The user closed the pane before there was a row, so the row goes as soon as it comes.
+    closed: bool,
     /// It was no empty pane before: a click on the row opened it, and it goes when nothing comes.
     of_row: bool,
 }
@@ -50,10 +56,16 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> bool {
         self.islands.picked.retain(|picked| picked.pane != pane);
+        let project = match terminal {
+            true => None,
+            false => self.gx_store_flow_chat_project(cx),
+        };
         self.islands.picked.push(Picked {
             pane,
             terminal,
+            project,
             row: None,
+            closed: false,
             of_row: false,
         });
         start(self, cx);
@@ -97,13 +109,29 @@ impl GhostexGpuiApp {
         self.picked_in(pane)?.row.as_ref()
     }
 
-    /// A row stands for a new chat or terminal: the one that was picked first has it now.
-    pub(crate) fn islands_pick_has_row(&mut self, row: &SessionKey, terminal: bool) {
-        let mut picked = self.islands.picked.iter_mut();
-        let first = picked.find(|picked| picked.row.is_none() && picked.terminal == terminal);
-        if let Some(picked) = first {
-            picked.row = Some(row.clone());
+    /// A row stands for a new chat or terminal that the user asked for: the one that was picked first
+    /// has it now.
+    pub(crate) fn islands_pick_has_row(
+        &mut self,
+        row: &SessionKey,
+        terminal: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let project = row.project_key();
+        let is_it = |picked: &Picked| {
+            let there = picked.project.as_ref().is_none_or(|its| *its == project);
+            picked.row.is_none() && picked.terminal == terminal && there
+        };
+        let picked = &mut self.islands.picked;
+        let Some(at) = picked.iter().position(is_it) else {
+            return;
+        };
+        if picked[at].closed {
+            picked.remove(at);
+            self.gx_store_close_pending_session_from_sidebar(row, cx);
+            return;
         }
+        picked[at].row = Some(row.clone());
     }
 
     /// The row is the session `real` now, which opens next. In Classic that is not in the strip, and
@@ -165,14 +193,32 @@ impl GhostexGpuiApp {
         self.islands.contents.view(pane).map(|_| pane)
     }
 
-    /// Whether the user is on the pane that waits for `session`.
-    pub(crate) fn islands_user_waits_for(&self, session: &SessionKey) -> bool {
+    /// Whether the user is on the pane that waits for `session`, and their keys go there: not while
+    /// they type in the sidebar, a popup or a page beside it.
+    pub(crate) fn islands_user_waits_for(
+        &self,
+        session: &SessionKey,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let mut picked = self.islands.picked.iter();
-        self.islands_on()
+        let on_it = self.islands_on()
             && !self.islands_covered()
             && picked.any(|picked| {
                 picked.row.as_ref() == Some(session) && self.islands.focused == Some(picked.pane)
-            })
+            });
+        let main = self
+            .main_window_handle
+            .filter(|_| on_it && !typing_in_page());
+        let main = main.filter(|main| cx.active_window() == Some(*main));
+        let elsewhere = main.and_then(|main| {
+            let asks = main.update(cx, |_, window, cx| {
+                self.main_window_text_field_owns_focus(window, cx)
+                    || self.native_sidebar_stop_focused(window)
+                    || self.in_window_popup_has_keyboard(window, cx)
+            });
+            asks.ok()
+        });
+        elsewhere == Some(false)
     }
 
     /// `session` was made, or has its card, while the user went elsewhere: it is in the pane that
@@ -197,7 +243,10 @@ impl GhostexGpuiApp {
         if kind == ContentKind::Chat && !is_pending_session_id(&session.session_id) {
             self.request_session_chat_launch_draft(shell_id(content.id), cx);
         }
+        // The pane may be the one in front while the user types beside the strip.
+        self.islands.keys_stay = true;
         self.island_is_now(pane, content, session.clone(), cx);
+        self.islands.keys_stay = false;
         true
     }
 
@@ -227,7 +276,9 @@ impl GhostexGpuiApp {
         self.islands.picked.push(Picked {
             pane: content.id,
             terminal: self.island_kind(row, None) == Some(ContentKind::Terminal),
+            project: Some(row.project_key()),
             row: Some(row.clone()),
+            closed: false,
             of_row: true,
         });
         let (place, order) = self.islands_row_for(row, Some(content.id), cx);
@@ -245,7 +296,7 @@ impl GhostexGpuiApp {
     pub(super) fn islands_keep_picks(&mut self, open: &BTreeSet<ContentId>) {
         self.islands
             .picked
-            .retain(|picked| open.contains(&picked.pane));
+            .retain(|picked| picked.closed || open.contains(&picked.pane));
     }
 
     pub(super) fn render_island_waiting(&self, pane: ContentId) -> Option<AnyElement> {
@@ -274,6 +325,10 @@ impl GhostexGpuiApp {
         let Some(at) = picked.iter().position(|picked| picked.pane == pane) else {
             return;
         };
+        if picked[at].row.is_none() {
+            picked[at].closed = true;
+            return;
+        }
         let row = picked.remove(at).row;
         if let Some(row) = row.filter(|row| is_pending_session_id(&row.session_id)) {
             self.gx_store_close_pending_session_from_sidebar(&row, cx);

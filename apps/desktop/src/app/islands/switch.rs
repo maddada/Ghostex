@@ -100,6 +100,8 @@ pub(crate) struct Islands {
     pub(super) by_use: Vec<ContentId>,
     /// The panes that wait for what was picked in them.
     pub(super) picked: Vec<super::picked::Picked>,
+    /// The focus moves without the keyboard, which the user has somewhere else.
+    pub(super) keys_stay: bool,
     /// The chat or terminal each lane had the focus on last, of those that count for its strip
     /// (`islands_counts_for`), and its project, which is still known once it is closed.
     pub(super) last_chats: HashMap<LaneId, (ContentId, ProjectKey)>,
@@ -158,6 +160,7 @@ impl Islands {
             finishing: Default::default(),
             by_use: Vec::new(),
             picked: Vec::new(),
+            keys_stay: false,
             last_chats: HashMap::new(),
             last_agents: HashMap::new(),
             chat_in_front: None,
@@ -540,7 +543,7 @@ impl GhostexGpuiApp {
     /// The keyboard goes to the focused chat, terminal or page, or to nothing in particular when none is.
     /// A Space's panel keeps it until it closes, also when its pick starts that page again.
     pub(crate) fn islands_hand_over_keyboard(&mut self) {
-        if self.native_sidebar.flow.space_panel.is_some() {
+        if self.native_sidebar.flow.space_panel.is_some() || self.islands.keys_stay {
             return;
         }
         self.request_keyboard_handoff(PendingKeyboardHandoff {
