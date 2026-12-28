@@ -90,6 +90,15 @@ impl Computer {
 
     /// The desktop app: saves every patch the server hands it, as the real one does.
     pub(super) async fn app_saves(&mut self) {
+        self.app_answers(true).await;
+    }
+
+    /// The app closed before it saved what the server handed it.
+    pub(super) async fn app_saves_nothing(&mut self) {
+        self.app_answers(false).await;
+    }
+
+    async fn app_answers(&mut self, saves: bool) {
         while let Ok(Some(event)) = timeout(Duration::from_millis(400), self.app.recv()).await {
             let command = &event["command"];
             if command["action"] != json!("updateSettingsPatch") {
@@ -99,14 +108,16 @@ impl Computer {
             for (key, value) in command["payload"]["patch"].as_object().expect("patch") {
                 settings[key] = value.clone();
             }
-            self.write(settings);
+            if saves {
+                self.write(settings);
+            }
             let id = command["commandId"].as_str().expect("command id");
             self.state
                 .event_hub
                 .handle_renderer_command_result(&serde_json::Map::from_iter([
                     ("commandId".to_string(), json!(id)),
-                    ("ok".to_string(), json!(true)),
-                    ("result".to_string(), json!({ "ok": true })),
+                    ("ok".to_string(), json!(saves)),
+                    ("result".to_string(), json!({ "ok": saves })),
                 ]))
                 .await;
         }

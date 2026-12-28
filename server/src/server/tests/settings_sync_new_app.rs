@@ -127,8 +127,8 @@ async fn an_app_that_moves_to_a_wsl_that_synced_with_nobody_keeps_its_settings()
     assert_eq!(wsl.settings()[SPACES], own[SPACES]);
 }
 
-#[tokio::test]
-async fn an_app_that_moves_to_a_wsl_with_a_main_computer_follows_it_and_can_go_back() {
+/// The main computer with Everything else on, and the WSL Ghostex that follows it.
+async fn main_and_follower() -> (Computer, Computer) {
     let mut main = Computer::new("S1a", existing(json!({ "chatCopyOnSelect": true }))).await;
     let old = existing(json!({ "chatInboxReplyArrow": false }));
     let mut wsl = Computer::new("S2b", old).await;
@@ -140,6 +140,12 @@ async fn an_app_that_moves_to_a_wsl_with_a_main_computer_follows_it_and_can_go_b
     .await;
     meet(&mut main, &mut wsl).await;
     assert_ne!(wsl.settings()["chatInboxReplyArrow"], json!(false));
+    (main, wsl)
+}
+
+#[tokio::test]
+async fn an_app_that_moves_to_a_wsl_with_a_main_computer_follows_it_and_can_go_back() {
+    let (mut main, mut wsl) = main_and_follower().await;
     let own = main.settings();
 
     // The new app's user had chosen something: the main computer's setting wins there too.
@@ -158,4 +164,18 @@ async fn an_app_that_moves_to_a_wsl_with_a_main_computer_follows_it_and_can_go_b
     assert_ne!(wsl.settings()["chatInboxReplyArrow"], json!(false));
     assert_ne!(wsl.settings()["chatCopyOnSelect"], json!(true));
     assert_ne!(main.settings()["chatTypeToReply"], json!(false));
+}
+
+#[tokio::test]
+async fn a_go_back_the_old_app_never_saved_does_not_reach_the_new_one() {
+    let (mut main, mut wsl) = main_and_follower().await;
+    wsl.call("/api/restoreSettingsSyncBackup", json!({})).await;
+    wsl.app_saves_nothing().await;
+    assert_ne!(wsl.settings()["chatInboxReplyArrow"], json!(false));
+    wsl.write(moved_in(
+        json!({ "chatInboxReplyArrow": wsl.settings()["chatInboxReplyArrow"] }),
+    ));
+    round_alone(&mut wsl).await;
+    meet(&mut main, &mut wsl).await;
+    assert_ne!(wsl.settings()["chatInboxReplyArrow"], json!(false));
 }

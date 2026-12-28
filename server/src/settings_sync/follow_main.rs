@@ -164,6 +164,8 @@ impl Engine<'_> {
                 copy.applied.remove(key);
             }
         }
+        // A Go back the app before it never saved is not for this one either.
+        self.store.going_back = Default::default();
         let Some(primary) = self.primary().filter(|_| !following.is_empty()) else {
             return;
         };
@@ -171,8 +173,12 @@ impl Engine<'_> {
         if copy.items.is_empty() {
             copy.at_ms = now_ms();
         }
-        copy.starting
-            .extend(following.iter().map(|prefix| prefix.to_string()));
+        copy.starting.extend(
+            following
+                .iter()
+                .filter(|prefix| !category_setting_keys(prefix).is_empty())
+                .map(|prefix| prefix.to_string()),
+        );
     }
 
     /// This computer was the main one for a while and follows again: what it still has as sync
