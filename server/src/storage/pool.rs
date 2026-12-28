@@ -24,7 +24,7 @@ const POOLED_CONNECTIONS_MAX_IDLE: usize = 16;
 /// are trimmed once they sit idle for `POOLED_CONNECTION_IDLE_TTL` so post-burst SQLite page
 /// caches do not linger forever.
 const POOLED_CONNECTIONS_WARM_IDLE: usize = 4;
-const POOLED_CONNECTION_IDLE_TTL: Duration = Duration::from_secs(60);
+const POOLED_CONNECTION_IDLE_TTL: Duration = Duration::from_secs(15);
 
 /// Room for every hot statement the repositories prepare with `prepare_cached`.
 const POOLED_STATEMENT_CACHE_CAPACITY: usize = 64;

@@ -430,6 +430,7 @@ say them in the report. `$ref` is a step's `globalRef` (`$S show`).
 | 7.1 Phone launch | Stop on a crash |
 | 7.2 Phone connect and chat | Warn; NOT RUN only if the pairing itself fails |
 | 7.3 Phone chat (demo) | Warn |
+| 9.1 Update and back, running terminals (Mac, signed build) | Stop |
 
 ### 1. The last crash (crash checks; see "Keeping the list")
 
@@ -1032,6 +1033,63 @@ and delete `<run>\gx`. Close the real step 2 threads with
   skipping it.
 - Put the Windows lines in the report under the Mac's, each marked `Windows`.
 
+### 9. Update and back (Mac, signed build)
+
+**9.1 Terminals that are running stay alive** through the update and through
+going back to the published version. People update with work in their terminals,
+so this runs for every release (user's condition of 2026-12-27 for the terminal
+engine: terminals started by the version before must go on working after the
+update and after going back).
+
+**It needs the signed build made from the release point before the tag.** Only a
+signed app has `Contents/Helpers/GhostexSessionHost.app`, and its terminals run
+from a copy of that one. The smoke's own build is unsigned and starts them from
+another place, so it can't stand in. Compare the build's commit with the release
+point first. No signed build yet is `NOT RUN`, which counts as a Stop.
+
+Use a separate copy, never the installed app and never `/Applications`:
+
+1. Put the published app and the signed build in a new folder on the internal
+   disk: `gh release download v<published> --repo maddada/Ghostex --pattern
+   'ghostex-<published>-arm64.dmg'`, `hdiutil attach -nobrowse -noautoopen
+   -readonly`, `ditto` the app out, then `lsregister -u` the app on the DMG
+   and detach it (`ai/building-and-starting.md`, "App bundles on a Mac"). Do the
+   same with the signed build. `codesign --verify --deep --strict` both.
+2. `cargo xtask test-server start --name upd-<ver>`, then `cargo xtask
+   test-server stop upd-<ver>`: the script below only uses its home and port. A
+   running test server takes zmx from the checkout, never from the app.
+3. `U="python3 .claude/skills/ghostex-release/scripts/update-and-back.py <work
+   folder>"`, then one after the other:
+   `$U start <published app> --test-server upd-<ver>`, `$U swap <signed app>`,
+   `$U swap <published app>`.
+   Each one prints PASS or FAIL per line. It starts a shell with 3,000 numbered
+   lines and a counter that never stops, puts the other app in the first one's
+   place and deletes the old one, as the update does. Then it compares the
+   processes and the text and types a line. After the update it also starts a
+   terminal with the new build, which going back must keep too.
+4. **After each of the three, look at it in the window.** Launch `<work
+   folder>/Ghostex.app` as in "Prepare a private test copy", but with
+   `GHOSTEX_GXSERVER_BIN` and `GHOSTEX_GXSERVER_CLI` set to that app's
+   `Contents/Resources/Web/gxserver/bin/gxserver`. Open `shell`, scroll to
+   `line-1-end` and back, type `echo window-<n>` with real keys and press
+   Return, make the window narrower and wider again, and open `counter`. Close
+   that copy by its pid before the next `swap`, then run `$U check`.
+5. `$U cleanup`, `cargo xtask test-server remove upd-<ver>`, and delete the
+   folder. The script takes its app off the LaunchServices list itself.
+
+**Look at:** the same process ids and start times; all 3,000 lines once each; no
+counter number missing or twice; every line typed so far; no "Reconnecting", no
+empty terminal and no doubled text in the window. For the signed build
+`session host app in this build: True` must show, and each zmx path must be in
+`session-hosts.noindex`.
+**Pass:** every line of the script passes three times and the window shows the
+same. **Stop** otherwise: a release that ends running terminals loses people's
+work.
+
+The script was tried on Linux on 2026-12-28 (14.3.0 to a newer build and back,
+and a terminal ended on purpose, which it reports). Its first run on a Mac is
+14.4.0's: correct here what turns out wrong.
+
 ### One-time pop-ups (extras)
 
 A release with a one-time pop-up gets its screenshot and checks without
@@ -1082,6 +1140,7 @@ Claude account: real accounts | #N <email> (cswap bridge on the test server)
 5.5 PASS  hidden on a fresh home; Default Apps appears when on; Collab half NOT RUN (needs the owner's approval)
 6.2 PASS
 7 (phone), Windows, Linux: <their lines, or NOT RUN: why>
+9.1 PASS  <published> -> signed <commit> -> <published>, 3 terminals, same processes, no line lost
 Crashes: none | <step, file or panic line>
 Stops: none | <step list>     Warnings: none | <step list>
 Cleaned up: <sessions, page, browser pane>
@@ -1130,6 +1189,6 @@ palette half, so it doesn't count either, though all four checks passed in it):
 - A crash fixed in a release adds a step in section 1 with the same columns.
   Steps 2 to 6 are permanent: the user's list. Step 7 and the Windows and
   Linux pass are coverage the user added (2026-11-20), not crash checks, so
-  they don't expire either.
+  they don't expire either. Neither does 9.1.
 - The model-change, terminal-paste and long-message fixes live in 4.1, 5.4, 6.1
   and 6.2, which stay because they are the user's permanent list.

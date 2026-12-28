@@ -447,6 +447,52 @@ impl GhostexGpuiApp {
         });
     }
 
+    /// Gives an open Notifications dropdown the size and place it would open with now: the zoom
+    /// keys and Settings' Scale change both while it is open. Called as the window draws.
+    pub(crate) fn fit_open_notifications_dropdown(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let kind = GpuiTitlebarPopupKind::Notifications;
+        let scale = crate::app::native_chat::zoom::chat_scale();
+        let bell = self.titlebar_notification_bell_bounds.get();
+        let Some(state) = self
+            .titlebar_popup_menu
+            .as_mut()
+            .filter(|state| state.kind == kind)
+        else {
+            self.notifications_dropdown_fitted = None;
+            return;
+        };
+        // The bell it hangs from grows with the sidebar.
+        if let Some(bell) = bell.filter(|bell| bell.intersects(&state.trigger_bounds)) {
+            state.trigger_bounds = bell;
+        }
+        let trigger_bounds = state.trigger_bounds;
+        let now = (scale, trigger_bounds);
+        let before = self.notifications_dropdown_fitted.replace(now);
+        if before.is_none_or(|before| before == now) {
+            return;
+        }
+        let bounds = titlebar_popup_window_bounds_for_trigger_bounds(
+            kind,
+            trigger_bounds,
+            self.titlebar_popup_content_height(kind),
+            titlebar_popup_menu_width(kind),
+            window,
+        );
+        let place = Bounds::new(bounds.origin - window.bounds().origin, bounds.size);
+        if self.place_titlebar_popup_in_window(kind, place, cx) {
+            return;
+        }
+        if let Some(popup) = self.titlebar_popup_window {
+            cx.defer(move |cx| {
+                let _ = popup.update(cx, |_, popup, _| popup.resize(bounds.size));
+            });
+        }
+    }
+
     pub(crate) fn close_gpui_titlebar_popup(
         &mut self,
         kind: Option<GpuiTitlebarPopupKind>,

@@ -122,7 +122,7 @@ fn normalize_host(host: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn ip_is_private(ip: IpAddr) -> bool {
+pub(crate) fn ip_is_private(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => ipv4_is_private(ip),
         IpAddr::V6(ip) => {

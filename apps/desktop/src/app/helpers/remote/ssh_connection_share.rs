@@ -389,6 +389,8 @@ pub(crate) fn gpui_remote_ssh_reuse_control_socket(
 }
 
 /// The host the machine's SSH connection goes to, with an alias of the user's SSH config looked up.
+/// `None` when it goes through another computer: the host is then an address as that one sees it,
+/// which from here can be somebody else's.
 #[cfg(not(ghostex_web))]
 pub(crate) fn gpui_remote_ssh_host_name(config: &GpuiRemoteMachineConfig) -> Option<String> {
     use crate::app::helpers::remote::ssh_process::{
@@ -404,11 +406,20 @@ pub(crate) fn gpui_remote_ssh_host_name(config: &GpuiRemoteMachineConfig) -> Opt
         None,
         Duration::from_secs(2),
     );
-    let name = |line: &str| Some(line.strip_prefix("hostname ")?.trim().to_string());
-    (result.exit_code == 0)
-        .then(|| result.stdout.lines().find_map(name))
-        .flatten()
+    if result.exit_code != 0 {
+        return None;
+    }
+    let value = |key: &str| {
+        let mut lines = result.stdout.lines();
+        lines.find_map(|line| Some(line.strip_prefix(key)?.strip_prefix(' ')?.trim()))
+    };
+    let through = |key| value(key).is_some_and(|jump| !jump.is_empty() && jump != "none");
+    if through("proxyjump") || through("proxycommand") {
+        return None;
+    }
+    value("hostname")
         .filter(|name| !name.is_empty())
+        .map(str::to_string)
 }
 
 /// The `controlpath` line of `ssh -G` output (tokens and `~` already expanded), unless it is unset.

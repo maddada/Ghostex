@@ -1096,6 +1096,9 @@ pub struct GhostexGpuiApp {
     /// Where each Browser pane's Open Externally is, and in which window.
     pub(crate) browser_outside_buttons:
         Rc<std::cell::RefCell<HashMap<BrowserPaneId, (gpui::WindowId, Bounds<Pixels>)>>>,
+    /// The zoom and the bell an open Notifications dropdown was last fitted to
+    /// (`fit_open_notifications_dropdown`).
+    pub(crate) notifications_dropdown_fitted: Option<(f32, Bounds<Pixels>)>,
     /// A menu dropdown drawn inside the main window instead of `titlebar_popup_window`
     /// (titlebar/in_window_popup.rs).
     pub(crate) titlebar_popup_in_window:
