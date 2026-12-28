@@ -1063,6 +1063,11 @@ pub(super) fn store_scroll(
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
 }
 
+/// Whether the reader has had page `id` open and scrolled it ([`store_scroll`]).
+pub(crate) fn was_scrolled(gxserver_state_dir: &Path, id: &str) -> bool {
+    read_record(gxserver_state_dir, id).is_some_and(|record| record.get("scrollY").is_some())
+}
+
 /// Notes on the record that the reader closed the old-layout notice (notice.rs). Closing it again
 /// keeps the first time.
 pub(super) fn dismiss_layout_notice(

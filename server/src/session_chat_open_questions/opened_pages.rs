@@ -234,3 +234,108 @@ pub(super) fn opened_still_open(
         .cloned()
         .collect()
 }
+
+/// Set once the opens an earlier version forgot were put back.
+const LOST_OPENS_DONE_KEY: &str = "openedPagesPutBack";
+
+/// Of a session's waiting pages that ask nothing, those the reader opened though no list says so:
+/// they left the session's published pages, and the page kept where the reader scrolled to.
+fn lost_opens(
+    waiting: &HashSet<String>,
+    known: &[Vec<String>],
+    was_scrolled: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut lost: Vec<String> = waiting
+        .iter()
+        .filter(|id| {
+            !known
+                .iter()
+                .flatten()
+                .any(|known| known.eq_ignore_ascii_case(id))
+                && was_scrolled(id)
+        })
+        .cloned()
+        .collect();
+    lost.sort();
+    lost
+}
+
+/// Puts back, once per computer, that the reader opened pages whose open was forgotten when they
+/// left the list of published pages (session_chat_resources.rs `waiting_status_page_ids`), so
+/// they leave Review again. One nothing proves they opened stays there. Blocking.
+pub(crate) fn put_back_lost_opens_once(state: &AppState) {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let done = db.query_row(
+        "SELECT 1 FROM metadata WHERE key = ?1",
+        [LOST_OPENS_DONE_KEY],
+        |_| Ok(()),
+    );
+    if done.is_ok() {
+        return;
+    }
+    // Only a session whose list is full can have lost one.
+    let sessions: rusqlite::Result<Vec<(String, String)>> = db
+        .prepare(&format!(
+            "SELECT projectId, sessionId FROM sessions
+            WHERE json_array_length(runtimeSettingsJson, '$.{PUBLISHED_KEY}') >= ?1"
+        ))
+        .and_then(|mut statement| {
+            statement
+                .query_map([PUBLISHED_LIMIT as i64], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?
+                .collect()
+        });
+    let Ok(sessions) = sessions else {
+        return;
+    };
+    for (project_id, session_id) in sessions {
+        let (project_id, session_id) = (project_id.as_str(), session_id.as_str());
+        let mut opened = read_opened_page_ids(&db, project_id, session_id);
+        let known = [
+            opened.clone(),
+            read_published_page_ids(&db, project_id, session_id),
+            read_removed_ids(&db, project_id, session_id),
+            crate::visual_pages::read_retired_page_ids(&db, project_id, session_id),
+        ];
+        let lost = lost_opens(
+            &crate::session_chat_resources::waiting_status_page_ids(&db, project_id, session_id),
+            &known,
+            |id| crate::visual_pages::was_scrolled(&state.paths.root_dir, id),
+        );
+        if lost.is_empty() {
+            continue;
+        }
+        // In front: the list drops its oldest first.
+        opened.splice(0..0, lost);
+        crate::session_chat_resources::invalidate_session(project_id, session_id);
+        if write_id_list(state, &db, project_id, session_id, OPENED_KEY, &opened).is_err() {
+            return;
+        }
+        refresh(state, project_id, session_id, None);
+    }
+    let _ = db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, 'true', ?2) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+        rusqlite::params![LOST_OPENS_DONE_KEY, chrono::Utc::now().to_rfc3339()],
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_opened_before_it_left_the_published_list_is_put_back() {
+        let waiting: HashSet<String> = ["opened", "never", "listed", "cleared"]
+            .map(str::to_string)
+            .into();
+        let known = [vec!["Listed".to_string()], vec!["cleared".to_string()]];
+        assert_eq!(
+            lost_opens(&waiting, &known, |id| id != "never"),
+            vec!["opened".to_string()]
+        );
+    }
+}

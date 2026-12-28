@@ -162,7 +162,7 @@ pub(crate) use store::{
     is_page_gone, note_page_owners_moved, note_page_purpose, page_answered_at_ms,
     page_exists as page_is_stored, page_from_thread, page_purpose, page_records_generation,
     page_session_ref, page_source_path, prune_old_pages, read_import_page_record,
-    repoint_page_session, same_page_content, source_key_of, ImportPageRecord,
+    repoint_page_session, same_page_content, source_key_of, was_scrolled, ImportPageRecord,
     VISUAL_PAGE_MAX_BYTES,
 };
 pub(crate) use take_back::{
