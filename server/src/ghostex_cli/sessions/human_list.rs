@@ -459,6 +459,7 @@ mod tests {
                 "capabilities": { "attentionNotificationId": true, "sessionSettlement": true },
                 "ok": true,
                 "product": "gxserver",
+                "sidebarSessionLinks": "off",
                 "revision": "r1",
                 "projects": [ { "name": "Alpha", "path": "/a", "projectId": "P1" } ],
                 "recentProjects": [],
