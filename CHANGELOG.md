@@ -6,7 +6,7 @@
 
 - **You see at once what waits for your yes.** Every row in Pings and Review now ends with how long ago it came, instead of "To check" or "To answer" on each one. Only a row that waits for your yes has a mark before the time: Merge?, Allow? or Secret. Finished work that waits to be merged stands first in Review and its button says Merge. On the computer and the phone.
 - **Suggestions are sorted by how much they count.** The agent rates each one P0 to P3 when it makes it, and the list starts with P0, on your computer and on your phone. Change a rating with Rating in the row's three dots; your choice stays. Suggestions from before are rated once, by themselves.
-- **Always how long ago.** Suggestions and statuses above the chat box say "30m" or "1h" now, never a time like "12:01 AM". Point at it for the date and time.
+- **Always how long ago.** Suggestions and statuses above the chat box say "30m" or "1h" now, never a time like "12:01 AM".
 
 ## 15.0.0 - 2026-12-28
 

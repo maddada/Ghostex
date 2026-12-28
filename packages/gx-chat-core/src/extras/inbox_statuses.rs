@@ -150,7 +150,7 @@ fn is_requested_page(state: &ChatState, id: &str) -> bool {
 /// How long ago a status was sent, as its row says it: "30m", "26h", "3d".
 ///
 /// CDXC:Inbox 2026-12-29 DECISION:
-/// User, of the "12:01 AM" on a suggestion above the chat box: "please never show the time here like you show 12:01 AM, always say 30m 1h etc". The hover (`sentTitle`) has the date and time. Supersedes the clock time today, the weekday and the date.
+/// User, of the "12:01 AM" on a suggestion above the chat box: "please never show the time here like you show 12:01 AM, always say 30m 1h etc". Supersedes the clock time today, the weekday and the date.
 pub fn sent_label(at: i64, context: &ChatContext) -> String {
     crate::transcript::message_time::age_label(context.now_millis(), at)
 }
