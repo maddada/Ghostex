@@ -234,6 +234,23 @@ impl GhostexGpuiApp {
             }
             self.failed_start_shows_its_text(&key, cx);
         }
+        if self.islands_on() {
+            return;
+        }
+        // The one in front in Flow may have no tab yet.
+        let front = self.gx_store.session_in_front().cloned();
+        if let Some(front) = front.filter(|key| self.failed_start(key).is_some()) {
+            self.show_failed_start_tab(&front, true, cx);
+        }
+    }
+
+    /// Its tab has just come to the front, so its row is the selected one.
+    pub(crate) fn failed_start_is_in_front(&mut self, key: &SessionKey, cx: &mut Context<Self>) {
+        let intent = Intent::FocusSession {
+            session: key.clone(),
+            visible: None,
+        };
+        self.gx_store_focus_intent(intent, cx);
     }
 
     fn put_up_failed_start(

@@ -107,6 +107,8 @@ impl GhostexGpuiApp {
     ) {
         if front && !self.shows_project_of(key) {
             let project = key.project_key().to_workspace_project_id();
+            // The store goes there too: the window follows it, and came back from here at its next word.
+            self.gx_store_focus_project(&project, cx);
             self.swap_agents_workspace_to_project_id(Some(project), cx);
         }
         // Shown with its project, when the user goes there.
@@ -139,6 +141,7 @@ impl GhostexGpuiApp {
             self.agents_workspace.select_tab(pane, tab);
             self.focus_shell_target(ShellFocusTarget::AgentsPane(pane), cx);
             self.scroll_workspace_pane_active_tab(pane);
+            self.failed_start_is_in_front(key, cx);
         }
         self.update_active_mode_cef_child_visibility(cx);
         self.persist_shell_layout_state();

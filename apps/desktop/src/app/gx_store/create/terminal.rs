@@ -308,7 +308,7 @@ impl GhostexGpuiApp {
             );
             return;
         }
-        if !self.gx_store_creates_the_windows_way() {
+        if !self.gx_store_creates_the_windows_way(None) {
             self.gx_store_create_terminal(group_id, cx).detach();
             return;
         }
@@ -333,12 +333,17 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:Islands 2026-12-27 WHY:
     /// Windows made every new chat and terminal that way in Flow too, so it opened in a tab of the Classic window nobody sees: New session seemed to do nothing, and a new user looked at "Starting a chat…" for good. Flow attaches what is in its strip itself, on Windows as elsewhere.
-    pub(super) fn gx_store_creates_the_windows_way(&self) -> bool {
+    /// `again` is the row of a start that is tried again. That goes on in the tab of its card, which keeps its text until the chat is there; the Windows way opens a tab of its own and had to drop the card first.
+    pub(super) fn gx_store_creates_the_windows_way(&self, again: Option<&SessionKey>) -> bool {
         #[cfg(not(ghostex_web))]
-        let in_strip = self.islands_on();
+        let has_its_place =
+            self.islands_on() || again.is_some_and(|row| self.failed_start(row).is_some());
         #[cfg(ghostex_web)]
-        let in_strip = false;
-        cfg!(target_os = "windows") && !in_strip
+        let has_its_place = {
+            let _ = again;
+            false
+        };
+        cfg!(target_os = "windows") && !has_its_place
     }
 
     /// `ensureLocalProjectPathAvailable(projectId)`: a folder the daemon reports as gone opens the
