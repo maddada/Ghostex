@@ -849,6 +849,21 @@ fn gxserver_private_paths() -> Vec<String> {
         .collect()
 }
 
+/// Resolved paths for `gxserver_private_paths()` (plus their raw forms when not yet on disk), used
+/// by read-only worker allowlists so gxserver auth, SQLite state, logs and GBot folders stay denied
+/// (CDXC:Coordinators 2026-12-27 SAF-3).
+pub(crate) fn gxserver_private_paths_resolved() -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for raw in gxserver_private_paths() {
+        let path = std::path::PathBuf::from(raw);
+        if let Ok(real) = path.canonicalize() {
+            out.push(real);
+        }
+        out.push(path);
+    }
+    out
+}
+
 /*
 CDXC:GBots 2026-11-09 WHY:
 Security review of the GBot API (finding 1): "Ask" alone kept an API chat from editing without asking but not from reading. Codex's sandbox below Full reads the whole disk and runs plain reads (`cat`, `ls`) without asking, and the secret-folder list applied only at the home folder or to Codex at Full, so a message relayed from outside could have the reply carry ~/.ssh or the GBot's memory back out. So every API chat starts held to the list whatever its folder and whether Main Hub is on, with gxserver's own files added: Codex in a profile that reads everywhere but the denied paths, writes only its own folder, reaches the network (so `ghostex` reaches gxserver) and never asks, so text from outside can't raise it; Claude with its deny rules (its file tools; a shell `cat` still asks first, and only the user answers an API chat). Other agents can't be held to the list, so the Bot API is for Claude and Codex GBots only (gbots/api/chat.rs).

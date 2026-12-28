@@ -13,9 +13,9 @@ USAGE
                               [--json]
   ghostex coordinator make-main <session-ref> [--computer <name>] [--json]
   ghostex coordinator options [--json]
-  ghostex coordinator list [--project-id <id>] [--json]
+  ghostex coordinator list [--project-id <id>] [--all] [--json]
   ghostex coordinator inbox [--coordinator <ref>] [--json]
-  ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--full] [--json]
+  ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--all-threads] [--full] [--json]
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage
   ghostex coordinator answer "<subject>: <short answer>" --detail "<markdown>" [--link <url|label=url>]
                               [--availability "<pill>"] [--review "<what to check>"]
@@ -84,8 +84,8 @@ USAGE
                               [--answers "A,B"] [--multiple [--recommended A,B]] [--free-text] [--holds]
                               [--command "<ghostex ...>"] [--steps <file|url>] [--tag Q12] [--json]
   ghostex coordinator item ask [<W7>] (--done <Q12> | --withdraw <Q12>) [--json]
-  ghostex coordinator item wait [<W7>] [--on <W8|Q12|release|ota|rebuild>]... [--until <YYYY-MM-DD>] [--every <7d>] ["<line>"] [--json]
-  ghostex coordinator item delivered <release|ota|rebuild> [<name>] [--json]
+  ghostex coordinator item wait [<W7>] [--on <W8|Q12|cloud[:<runId>]|pr[:<num>]|release|ota|rebuild>]... [--on-cloud [<runId>]] [--on-pr [<num>]] [--until <YYYY-MM-DD>] [--every <7d>] ["<line>"] [--json]
+  ghostex coordinator item delivered <release|ota|rebuild|cloud|pr> [<name>] [--json]
   ghostex coordinator item done [<W7>] "<what changed for the user>" [--headline "<2-6 word outcome>"]
                               [--note "<internal bookkeeping>"] [--landed main|app|release|phone|posted|none]
                               [--release <name>] [--link <url|path>] [--final] [--force] [--wake]
@@ -106,13 +106,14 @@ USAGE
   ghostex coordinator board done <B7|thread-ref> [--keep-open] [--json]
   ghostex coordinator board drop <B7|thread-ref> [--json]
   ghostex coordinator board restore <B7|thread-ref> [--json]
-  ghostex coordinator remember [--replaces <n[,m]>] [--until <YYYY-MM-DD|RFC3339>]
+  ghostex coordinator remember [--shared] [--replaces <M1|PM1|n[,m]>] [--until <YYYY-MM-DD|RFC3339>]
     [--for-release <ver>] <note> [--coordinator <ref>]
-  ghostex coordinator forget <number> [--coordinator <ref>]
+    (--until YYYY-MM-DD keeps the note through that local date and expires the next day)
+  ghostex coordinator forget [--shared] <M1|PM1|number> [--coordinator <ref>]
   ghostex coordinator rule list [--coordinator <ref>] [--json]
-  ghostex coordinator rule add [--when always|after-merge|after-done|after-approval|before-done|when-unowned]
+  ghostex coordinator rule add [--shared] [--when always|after-merge|after-done|after-approval|before-done|when-unowned]
                               "<rule text>" [--coordinator <ref>] [--json]
-  ghostex coordinator rule remove <SR1> [--coordinator <ref>] [--json]
+  ghostex coordinator rule remove [--shared] <SR1|PSR1> [--coordinator <ref>] [--json]
     after-approval rules start only on the user's clear yes ("Yes", "Approve", "Merge both").
     After No, Skip, "Not yet" or a yes with a condition the work waits on the user's Inbox card
     "Work waits for your yes": don't start it yourself. Any other answer starts nothing.
@@ -599,8 +600,11 @@ WORK ITEMS
   (republishing the same unanswered file keeps working), and puts any unpasted
   published page into Needs you automatically.
   An event clears the wait when it happens after the wait was set: a rebuild
-  when gxserver restarts on a newer build, a release or ota when the release
-  flow runs `item delivered release v11.7.1` (it can't be seen from here).
+  when gxserver restarts on a newer build, a cloud wait (`--on cloud[:<runId>]`)
+  automatically when that cloud run finishes, and a release, ota, or pr wait
+  (`--on pr[:<num>]`) when someone runs `item delivered <release|ota|pr> <name>`
+  (Ghostex does not poll GitHub PRs or releases; for PRs, have the worker
+  watching the PR report back and clear the wait with `item delivered pr <num>`).
   The item then comes back as delivered: check it shipped and finish it.
   delivered records that an event happened now, for every coordinator of this
   project, and lists the items it delivered (for rebuild, also any `--landed main`

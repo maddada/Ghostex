@@ -157,9 +157,9 @@ impl Drop for Git<'_> {
 }
 
 /// Collects the files of `worktree`. `store` is a private folder that stays between runs.
-pub(super) fn collect(worktree: &Path, store: &Path) -> Answer<Source> {
+pub(super) fn collect(worktree: &Path, store: &Path, confirm_public: bool) -> Answer<Source> {
     let mut source = Source::default();
-    collect_repo(worktree, "", store, &mut source)?;
+    collect_repo(worktree, "", store, confirm_public, &mut source)?;
     if source.with_keys.is_empty() {
         return Ok(source);
     }
@@ -172,13 +172,26 @@ pub(super) fn collect(worktree: &Path, store: &Path) -> Answer<Source> {
     ))
 }
 
-fn collect_repo(dir: &Path, folder: &str, store: &Path, source: &mut Source) -> Answer<()> {
+fn collect_repo(
+    dir: &Path,
+    folder: &str,
+    store: &Path,
+    confirm_public: bool,
+    source: &mut Source,
+) -> Answer<()> {
     let ask = |args: &[&str]| super::project::git(dir, args);
     // A submodule has a branch of its own.
-    if ask(&["symbolic-ref", "-q", "--short", "HEAD"])
-        .is_some_and(|branch| super::project::names_security_work(&branch))
-    {
-        return Err(super::project::SECURITY_WORK.to_string());
+    if !confirm_public {
+        if let Some(branch) = ask(&["symbolic-ref", "-q", "--short", "HEAD"]) {
+            if let Some(word) = super::project::matched_security_word(&branch, true) {
+                let where_found = if folder.is_empty() {
+                    format!("branch \"{branch}\"")
+                } else {
+                    format!("submodule \"{folder}\" branch \"{branch}\"")
+                };
+                return Err(super::project::format_security_refusal(&where_found, word));
+            }
+        }
     }
     let place = |name: &str| {
         ask(&["rev-parse", "--path-format=absolute", "--git-path", name])
@@ -281,7 +294,13 @@ fn collect_repo(dir: &Path, folder: &str, store: &Path, source: &mut Source) -> 
         base: base.map(|commit| Base { commit, address }),
     });
     for path in submodules {
-        collect_repo(&dir.join(&path), &shown(&path), store, source)?;
+        collect_repo(
+            &dir.join(&path),
+            &shown(&path),
+            store,
+            confirm_public,
+            source,
+        )?;
     }
     Ok(())
 }

@@ -331,6 +331,32 @@ fn make_at(
             let request = request(key)?;
             twice(&|| {
                 call(request.clone(), agent37::parse_machine).map(|machine| machine.provider_box_id)
+            })
+            .map_err(|mut err| {
+                // CDXC:CloudBoxes 2026-12-27 SAF-2: enrich `instance_limit_reached` with live
+                // account-wide running box count & RAM (including `box-build` and `ghostex-run`
+                // boxes) so coordinators stop idle boxes instead of requesting unnecessary top-ups.
+                if err.code.as_deref() == Some("instance_limit_reached") {
+                    if let Ok(all) = call(agent37::list(key), agent37::parse_account_inventory) {
+                        let active: Vec<&agent37::AccountInstance> = all
+                            .iter()
+                            .filter(|b| matches!(b.status.as_str(), "running" | "creating" | "starting"))
+                            .collect();
+                        let active_ram: u64 = active.iter().map(|b| b.memory_gb).sum();
+                        let total_ram: u64 = all.iter().map(|b| b.memory_gb).sum();
+                        let other_active = active.iter().filter(|b| !b.is_ghostex_chat).count();
+                        err.message = format!(
+                            "Agent 37 hit its account limit (instance_limit_reached): {} running box{} using {} GB RAM ({} outside Ghostex chat; {} total boxes, {} GB across account). Stop or delete unused boxes in your Agent 37 account (or run `ghostex cloud drop` in folders with idle Ghostex run boxes), or pick a smaller size instead of topping up.",
+                            active.len(),
+                            if active.len() == 1 { "" } else { "es" },
+                            active_ram,
+                            other_active,
+                            all.len(),
+                            total_ram,
+                        );
+                    }
+                }
+                err
             })?
         }
         Ops::Boat { key } => {
