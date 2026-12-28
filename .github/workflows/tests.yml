@@ -8,8 +8,13 @@ name: Tests
 #
 # Left out: tests marked #[ignore] (they need a real agent, a running Ghostex or a private network),
 # anything only macOS or Windows compiles, and the phone app's own suite, which lives in its repository.
+#
+# CDXC:Build 2026-12-28 WHY: a pull request of ours runs the test jobs only when it touches data,
+# sync, sign-in, releases or the like (`careful` in tooling/pick-test-jobs.sh). Ordinary changes are
+# tested on a cloud box before the merge and here on main, so nobody waits for a free runner.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   workflow_dispatch:
@@ -44,6 +49,7 @@ jobs:
       contents: read
       actions: read
     outputs:
+      full: ${{ steps.filter.outputs.full }}
       server: ${{ steps.filter.outputs.server }}
       crates: ${{ steps.filter.outputs.crates }}
       desktop: ${{ steps.filter.outputs.desktop }}
@@ -62,10 +68,20 @@ jobs:
           EVENT: ${{ github.event_name }}
           BRANCH: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          DRAFT: ${{ github.event.pull_request.draft || false }}
         run: tooling/pick-test-jobs.sh
+      - name: No library goes back to an older version
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: tooling/check-library-pins.sh
 
   checks:
     name: Types, formatting and TypeScript tests
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -74,12 +90,6 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
           submodules: false
-      - name: No library goes back to an older version
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: tooling/check-library-pins.sh
       # Some tests compare the phone's copy of a rule with the original.
       - name: Check out the phone app
         run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- apps/mobile/app
@@ -297,11 +307,12 @@ jobs:
         working-directory: ${{ matrix.crate }}
         run: cargo test --locked --no-fail-fast ${{ matrix.tests }}
 
-  # One check that stands for all of them: a job this change didn't need counts as passed.
+  # One check that stands for all of them: a job this change didn't need counts as passed. It is
+  # skipped, not green, for an ordinary pull request, because nothing was tested here.
   result:
     name: Tests passed
     needs: [changes, checks, server, crates, desktop]
-    if: ${{ always() }}
+    if: ${{ always() && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

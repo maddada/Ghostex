@@ -7,11 +7,25 @@
 # with the commit of the last green run of tests.yml on main covers every push since main was last
 # proven green, and falls back to all jobs whenever that base is missing, unreachable or not an
 # ancestor of HEAD. Pull requests keep comparing HEAD^1..HEAD so forks need no API access.
+#
+# CDXC:Build 2026-12-28 DECISION: "why are we waiting on github?" The user wants an ordinary change
+# tested on a cloud box and merged without waiting for GitHub, which tests main afterwards. So a pull
+# request of ours runs these jobs only when it touches a path in `careful` below. Pull requests from
+# forks always run them. A draft of ours runs none until it is ready.
 set -euo pipefail
 
 event="${EVENT:?EVENT is required}"
 branch="${BRANCH:-main}"
 head_ref="${HEAD_REF:-HEAD}"
+
+# Data, chats, sync, pairing, sign-in, security, installers, releases and workflows: a mistake there is
+# hard to take back, so these wait for GitHub (AGENTS.md). A change here changes what is merged untested.
+careful='^(\.github/|tooling/(release|install|packaging|pick-test-jobs|check-|package-age|client-storage|storage)|deny\.toml$'
+careful+='|server/src/(storage|settings_sync|team_sync|security|remote_access|connected_computers|accounts|sharing|secret_|updates/|app_update|session_chat_(queue|send|draft|delivered|decode|history|rewind|fork))'
+careful+='|server/src/(auth|identity|vault|sealed_copy|session_approval|agent_sign_in|agent_message_deliveries|delayed_sends)'
+careful+='|server/(collab|push-relay|share-relay)/'
+careful+='|packages/(agent-sync|client-storage|client-storage-native|owner-keys|pair-route|team-sync)/|packages/gx-core/src/(settings_sync|doc_sync)'
+careful+='|apps/desktop/src/app/(terminal_sync|owner_security|updates)|\.dependencies/(zmx|wmx)$)'
 
 emit() {
   echo "$1"
@@ -21,6 +35,7 @@ emit() {
 }
 
 run_all() {
+  emit "full=true"
   emit "server=true"
   emit "crates=true"
   emit "desktop=true"
@@ -111,10 +126,21 @@ if ! git diff --name-only "$base" "$head_sha" > "$changed"; then
 fi
 
 cat "$changed"
+
+if [[ "$event" == pull_request && "${FORK:-true}" == false ]]; then
+  if [[ "${DRAFT:-false}" == true ]] || ! grep -qE "$careful" "$changed"; then
+    echo "An ordinary change or a draft: tested on a cloud box, and by this workflow once it is on main."
+    echo "To run every job here anyway: gh workflow run tests.yml --ref <branch>"
+    emit "full=false"
+    exit 0
+  fi
+fi
+emit "full=true"
+
 needs() {
   if grep -qE "$2" "$changed"; then emit "$1=true"; else emit "$1=false"; fi
 }
 shared='^(\.cargo/|\.dependencies/markdown-rs/|\.github/workflows/tests\.yml$|tooling/pick-test-jobs\.sh$|packages/|package\.json$|apps/mobile/app$)'
 needs server "$shared|^(server/|skills/|agent-model-catalog\.json$)"
-needs crates "$shared|^(server/(collab|push-relay|share-relay|storage-scan)/|apps/(history-cli|screen-helper)/|tooling/xtask/|\.dependencies/disktree$)"
+needs crates "$shared|^(server/(collab|push-relay|share-relay)/|apps/(history-cli|screen-helper)/|tooling/xtask/|\.dependencies/disktree$)"
 needs desktop "$shared|^(apps/(desktop|gpui-web)/|\.dependencies/)"
