@@ -92,6 +92,11 @@ impl GhostexGpuiApp {
         group_id: Option<&str>,
         cx: &mut Context<Self>,
     ) {
+        // GPUI tells every row of every move, and only a Space's tile wants to know that the
+        // pointer is elsewhere (`hold_over_space`).
+        if target_kind != "space" && !event.bounds.contains(&event.event.position) {
+            return;
+        }
         let source = event.drag(cx).clone();
         self.resolve_native_sidebar_drop(
             &source,
@@ -130,9 +135,7 @@ impl GhostexGpuiApp {
         }
         *source.hint.borrow_mut() = None;
         if source.panes_only {
-            if self.native_sidebar.drop_command.take().is_some() {
-                cx.notify();
-            }
+            self.set_native_sidebar_drop(None, cx);
             return;
         }
         // Under a block only a chat gets a place of its own; a project keeps the one aimed at last.
@@ -151,15 +154,11 @@ impl GhostexGpuiApp {
                 bounds,
                 source.scale,
             );
-            if self.native_sidebar.drop_command != command {
-                self.native_sidebar.drop_command = command;
-                cx.notify();
-            }
+            self.set_native_sidebar_drop(command, cx);
             return;
         }
         if source.kind == target_kind && source.id == target_id {
-            self.native_sidebar.drop_command = None;
-            cx.notify();
+            self.set_native_sidebar_drop(None, cx);
             return;
         }
         let pointer_y = position.y;
@@ -181,10 +180,7 @@ impl GhostexGpuiApp {
                     )
                 })
                 .flatten();
-            if self.native_sidebar.drop_command != command {
-                self.native_sidebar.drop_command = command;
-                cx.notify();
-            }
+            self.set_native_sidebar_drop(command, cx);
             return;
         }
         if source.kind == "session" && !source.selection.is_empty() {
@@ -244,16 +240,11 @@ impl GhostexGpuiApp {
                         app.with_native_sidebar_project_drop_landing(command)
                     })
                 });
-            if self.native_sidebar.drop_command != command {
-                self.native_sidebar.drop_command = command;
-                cx.notify();
-            }
+            self.set_native_sidebar_drop(command, cx);
             return;
         }
         if target_kind == "section" && source.kind != "session" {
-            if self.native_sidebar.drop_command.take().is_some() {
-                cx.notify();
-            }
+            self.set_native_sidebar_drop(None, cx);
             return;
         }
         if source.kind == "session" {
@@ -279,10 +270,7 @@ impl GhostexGpuiApp {
                         app.with_native_sidebar_project_drop_landing(command)
                     })
                 });
-            if self.native_sidebar.drop_command != command {
-                self.native_sidebar.drop_command = command;
-                cx.notify();
-            }
+            self.set_native_sidebar_drop(command, cx);
             return;
         }
         let command = if target_kind == "space"
@@ -309,8 +297,7 @@ impl GhostexGpuiApp {
                 _ => return,
             }
         } else {
-            self.native_sidebar.drop_command = None;
-            cx.notify();
+            self.set_native_sidebar_drop(None, cx);
             return;
         };
         let command = if matches!(
@@ -330,10 +317,7 @@ impl GhostexGpuiApp {
         } else {
             Some(command)
         };
-        if self.native_sidebar.drop_command != command {
-            self.native_sidebar.drop_command = command;
-            cx.notify();
-        }
+        self.set_native_sidebar_drop(command, cx);
     }
 
     /// What dropping one session here asks for, a move to another section of its project aside
@@ -482,10 +466,7 @@ impl GhostexGpuiApp {
                 false => "Lines of their own".into(),
             }),
         };
-        if self.native_sidebar.drop_command != command {
-            self.native_sidebar.drop_command = command;
-            cx.notify();
-        }
+        self.set_native_sidebar_drop(command, cx);
     }
 
     fn with_native_sidebar_session_drop_landing(&mut self, mut command: Value) -> Option<Value> {
@@ -634,10 +615,10 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         if !event.bounds.contains(&event.event.position)
-            && self.native_sidebar.drop_command.take().is_some()
+            && self.native_sidebar.drop_command.is_some()
         {
             *event.drag(cx).hint.borrow_mut() = None;
-            cx.notify();
+            self.set_native_sidebar_drop(None, cx);
         }
     }
 
@@ -671,32 +652,6 @@ impl GhostexGpuiApp {
             .then(|| command.get("position").and_then(Value::as_str))
             .flatten()
     }
-}
-
-pub(super) fn drop_line(position: &str, scale: f32) -> AnyElement {
-    drop_line_spanning(position, scale, px(0.0), px(0.0))
-}
-
-/// The drop line of a row whose box is wider than its parent's block: `left` and `right` are how far
-/// the box sits inside (positive) or outside (negative) the block's edges.
-pub(super) fn drop_line_spanning(
-    position: &str,
-    scale: f32,
-    left: gpui::Pixels,
-    right: gpui::Pixels,
-) -> AnyElement {
-    let mut line = div()
-        .absolute()
-        .left(left)
-        .right(right)
-        .h(px(2.0 * scale))
-        .bg(gpui::rgb(0x60a5fa));
-    line = match position {
-        "after" => line.bottom(px(-3.0 * scale)),
-        "first" => line.top_0(),
-        _ => line.top(px(-3.0 * scale)),
-    };
-    line.into_any_element()
 }
 
 pub(super) trait SidebarDropTarget:

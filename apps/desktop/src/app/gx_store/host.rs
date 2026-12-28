@@ -517,6 +517,7 @@ impl GhostexGpuiApp {
         }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
+                super::drag_rest::drag_rests(&this, cx).await;
                 while wakes.try_recv().is_ok() {}
                 let alive = this.update(cx, |this, cx| {
                     if this.gx_store_pump(cx) {

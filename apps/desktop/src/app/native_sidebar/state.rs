@@ -69,6 +69,10 @@ pub(crate) struct NativeSidebarState {
     pub(crate) drop_memo: Option<(serde_json::Value, Option<serde_json::Value>)>,
     /// The list's scroll offset the last frame of a drag drew (scroll.rs).
     pub(crate) drag_scroll_offset: Option<gpui::Point<gpui::Pixels>>,
+    /// Where the drop line can stand (drop_lines.rs).
+    pub(crate) drop_lines: super::drop_lines::DropLines,
+    /// How far the list scrolls with each picture while a drag is held at its edge (scroll.rs).
+    pub(crate) drag_edge_step: gpui::Pixels,
     pub(crate) name_editor: Option<super::rename::SidebarNameEditor>,
     /// The tab each extension panel shows and the text blocks expanded (extension_panel/).
     pub(crate) extension_panel_ui: ghostex_gx_core::extension_panel::ExtensionPanelUiState,
@@ -149,6 +153,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) usage_rail_hover_generation: u64,
     /// Where the rows with a hint are, so that one goes with its row (hint_rows.rs).
     pub(super) hint_rows: super::hint_rows::HintRows,
+    /// The rows under each heading, ready to draw (section_rows.rs).
+    pub(super) section_rows: super::section_rows::SectionRows,
     /// Every painted session card's bounds. A tooltip captures its span the moment hover starts, so the card it belongs to must already be known then.
     pub(crate) session_card_bounds: std::collections::HashMap<String, gpui::Bounds<gpui::Pixels>>,
     /// Armed Delayed Send / Close After Done labels by sidebar session id, for every session rather than only the rows the snapshot shows (session_chat_armed_actions.rs).

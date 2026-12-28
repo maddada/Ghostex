@@ -19,10 +19,9 @@ use super::pinned_drag::{PINNED_TARGET, pinned_scope};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::chrome_color;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
-use crate::app::native_sidebar::drag::{
-    SidebarDrag, SidebarDragPreview, SidebarDropTarget as _, drop_line,
-};
+use crate::app::native_sidebar::drag::{SidebarDrag, SidebarDragPreview, SidebarDropTarget as _};
 use crate::app::native_sidebar::drag_source::SidebarDragSource as _;
+use crate::app::native_sidebar::drop_lines::LineRow;
 use crate::app::native_sidebar::focus_order::SidebarStopPlace;
 use crate::app::native_sidebar::row_drag::{RowDragIdentity, RowDragPreview};
 use crate::app::native_sidebar::status::{self, FAILED_COLOR, QUESTION_COLOR, WORKING_COLOR};
@@ -740,10 +739,10 @@ impl GhostexGpuiApp {
                 )
             })
             // The line a pinned drag draws where this card would take it (pinned_drag.rs).
-            .children(
-                self.unified_pinned_drop_line(&session.session_id)
-                    .map(|position| drop_line(position, scale)),
-            )
+            .when(cx.has_active_drag(), |row| {
+                let card = LineRow::UnifiedCard(session.session_id.clone());
+                row.child(self.native_sidebar.drop_lines.note(card, scale, 0.0, 0.0))
+            })
             .when(focused, |row| {
                 mark_active(
                     row,

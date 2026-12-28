@@ -914,6 +914,7 @@ impl GhostexGpuiApp {
         let owner = machine_id.to_string();
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
+                super::drag_rest::drag_rests(&this, cx).await;
                 // Drain duplicate wake tokens queued before this turn so we enter the main-thread
                 // entity update once per wake burst.
                 while wakes.try_recv().is_ok() {}
@@ -1003,6 +1004,7 @@ impl GhostexGpuiApp {
         self.gx_store.remote.flush_scheduled = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
+            super::drag_rest::drag_rests(&this, cx).await;
             let _ = this.update(cx, |this, cx| {
                 this.gx_store.remote.flush_scheduled = false;
                 this.gx_store_flush_remote_updates(cx);
