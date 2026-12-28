@@ -10,7 +10,6 @@
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
-use std::time::Instant;
 
 use ghostex_islands_core::{ContentId, TileId};
 use gpui::{AnyElement, App, AppContext as _, Context, SharedString, Window};
@@ -125,24 +124,35 @@ impl GhostexGpuiApp {
         // tabs: a new one comes where the picker was.
         let asked = self.gx_store_asked_from();
         let stage = self.islands_stage(cx);
-        let lanes = &stage.read(cx).scene.lanes;
-        let tile = lanes.place(id).and_then(|place| lanes.tile(place.tile));
-        let among_tabs = tile.filter(|tile| tile.tabs.len() > 1).map(|tile| tile.id);
-        match mode {
-            TitlebarMode::Agents => self.gx_store_start_flow_chat(cx),
+        let waits = match mode {
+            TitlebarMode::Agents => {
+                self.island_waits_for_pick(id, false, Self::gx_store_start_flow_chat, cx)
+            }
             TitlebarMode::Browser => {
                 let project = self.view_project_id().map(str::to_string);
-                let near = among_tabs.map_or(Near::Island(None), |_| Near::Tab(id));
+                // Among other tabs the page is one of them too.
+                let lanes = &stage.read(cx).scene.lanes;
+                let tile = lanes.place(id).and_then(|place| lanes.tile(place.tile));
+                let near = match tile.is_some_and(|tile| tile.tabs.len() > 1) {
+                    true => Near::Tab(id),
+                    false => Near::Island(None),
+                };
                 self.islands_new_page_near(project, near, cx);
+                false
             }
-            TitlebarMode::Terminal => self.islands_new_terminal(cx),
+            TitlebarMode::Terminal => {
+                self.island_waits_for_pick(id, true, Self::islands_new_terminal, cx)
+            }
             _ => return self.island_view_picked(id, mode, None, cx),
+        };
+        if waits {
+            self.islands_reconcile(cx);
+            return;
         }
         // A chat or a terminal comes once gxserver has answered. Where the picker was all there is,
         // the strip is empty until then and would put a message box of its own beside it.
         if mode != TitlebarMode::Browser {
             self.islands_expect_chat();
-            self.islands.tab_waits = among_tabs.map(|tile| (tile, Instant::now()));
         }
         stage.update(cx, |stage, cx| stage.remove_contents(&[id], cx));
         self.islands_reconcile(cx);
@@ -195,11 +205,13 @@ impl GhostexGpuiApp {
         self.islands_reconcile(cx);
     }
 
-    /// The pane the user is in, when it is an empty one.
+    /// The pane the user is in, when it is an empty one. One that waits for what was picked in it shows
+    /// no cards.
     pub(super) fn focused_island_picker(&self) -> Option<ContentId> {
         let focused = self.islands.focused?;
         let view = self.islands.contents.view(focused)?;
-        view.mode.is_none().then_some(focused)
+        let empty = view.mode.is_none() && self.island_waits(focused).is_none();
+        empty.then_some(focused)
     }
 
     /// The cards of an empty pane.
@@ -214,6 +226,7 @@ impl GhostexGpuiApp {
     /// Keeps only the live `ViewPane` entities whose content is still open in the strip.
     pub(super) fn keep_island_views(&mut self, open: &BTreeSet<ContentId>) {
         self.islands.views.retain(|id, _| open.contains(id));
+        self.islands_keep_picks(open);
     }
 
     /// Creates live `ViewPane` entities for view tabs that are on screen.

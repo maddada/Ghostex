@@ -811,7 +811,7 @@ Minimal, anonymous usage telemetry sent only by local `gxserver` to PostHog usin
 
 File public GitHub bug reports or feedback directly from Ghostex—optionally with an AI agent that gathers redacted logs/settings and reproduces the issue first.
 
-- **Open / enable**: `☰ > Send Bug / Feedback with AI` (phone: `☰ > More > Send Bug / Feedback with AI`), or **Feedback or Bug** at the bottom of the sidebar. Requires your GitHub username (remembered) and supports up to 5 screenshots (≤5 MB each).
+- **Open / enable**: `☰ > Send Bug / Feedback with AI` (phone: `☰ > More > Send Bug / Feedback with AI`), **Feedback or Bug** at the bottom of the sidebar, or Cmd+K (phone: Search) and type what you want: "send bug", "report a bug", "feedback". Requires your GitHub username (remembered) and supports up to 5 screenshots (≤5 MB each).
 - **Key capabilities**: **Collect details with AI to help the developer** (on by default) starts a chosen agent in `~/.config/ghostex` (or on the active remote computer), investigates read-only, strips secrets/paths, shows you the draft, and files it only after you confirm. Includes **Copy Report** on "Message not sent" cards, browser fallback if `gxserver` is down, and automatic redacted crash-report prompts (desktop & mobile; iOS keeps the last 5 in **Settings > Devices > Troubleshooting > Crash reports**).
 - **CLI & settings**: `ghostex feedback send --title <t> --body-file <f> --github-user <u> [--image <f>] [--attach <f>] [--dry-run]`, `ghostex feedback comment --issue <n> --body-file <f>`, `ghostex feedback brief`.
 - **Gotchas**: Reports are public on Ghostex's GitHub—always review the draft before sending.

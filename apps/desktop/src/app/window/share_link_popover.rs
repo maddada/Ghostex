@@ -215,18 +215,34 @@ pub(crate) fn is_port_share_blocked(port: u16, process: Option<&str>) -> Option<
     None
 }
 
-/// Opens the frosted Share link popover window for a Live page or localhost port. There is one at a
-/// time.
+/// Opens the frosted Share link popover window for a Live page or localhost port, in the middle of
+/// the screen `over` is on (the main screen when that one is gone). There is one at a time.
 pub(crate) fn open_share_link_popover(
     target: ShareLinkTarget,
     remote: Option<GpuiRemoteGxserverRequestTarget>,
+    over: Option<gpui::AnyWindowHandle>,
     cx: &mut App,
 ) {
     close_share_link_popover(cx);
-    let bounds = WindowBounds::centered(size(px(POPOVER_WIDTH), px(POPOVER_INITIAL_HEIGHT)), cx);
+    // Deferred, because a window can't be asked for its place during its own click.
+    cx.defer(move |cx| open_centered(target, remote, over, cx));
+}
+
+fn open_centered(
+    target: ShareLinkTarget,
+    remote: Option<GpuiRemoteGxserverRequestTarget>,
+    over: Option<gpui::AnyWindowHandle>,
+    cx: &mut App,
+) {
+    let (bounds, display_id) = super::opener_screen::centered_over(
+        over,
+        size(px(POPOVER_WIDTH), px(POPOVER_INITIAL_HEIGHT)),
+        cx,
+    );
     let glass = window_glass_active();
     let options = WindowOptions {
-        window_bounds: Some(bounds),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         titlebar: None,
         focus: true,
         show: true,
