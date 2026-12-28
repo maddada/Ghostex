@@ -64,6 +64,8 @@ impl InboxPage {
             return div().into_any_element();
         };
         self.note_card_asks(&step.entry.row);
+        // The web build has no picture of its own window to put behind the card.
+        #[cfg(not(ghostex_web))]
         if p.glass && self.run_view.card_glass.is_none() {
             self.run_view.card_glass =
                 crate::app::ghostex_capture::own_window::freeze_shown_window(window);
