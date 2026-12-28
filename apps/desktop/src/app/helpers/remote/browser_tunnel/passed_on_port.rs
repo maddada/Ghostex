@@ -5,7 +5,7 @@
 //! User, asked how a localhost page of another computer opens in the external browser: "Through Ghostex's connection, and the notice when nothing answers", and how long such a port may stay open: "While Ghostex is open and connected to that computer, so the tab keeps working". So the port belongs to the computer's Browser tunnel, stops with it, and comes back at the same number after a reconnect (`keep_passed_on_ports`).
 //!
 //! CDXC:Browser 2026-12-28 WHY:
-//! It listens on loopback only, so no other computer reaches it. Every program and account of this computer does while it is open, as with a dev server that runs here. So one is opened only for a port the user asked to see outside, and kept only when a server answers there. The other computer's gxserver still asks for its token behind such a port.
+//! It listens on loopback only, like most dev servers that run here, and what reaches those reaches it: every program and account of this computer, and a computer of the user's that is connected to this one. So one is opened only for a port the user asked to see outside, and kept only when a server answers there. A Share Link never shows what is behind it (CDXC:Sharing 2026-12-28 in server/src/sharing/port_program.rs). The other computer's gxserver still asks for its token behind such a port.
 
 use std::{
     io,
@@ -120,6 +120,21 @@ async fn serve(
 
 async fn pass_on(mut browser: TcpStream, there: u16, proxy_port: u16) -> Result<()> {
     browser.set_nodelay(true)?;
+    let mut proxy = connect_there(there, proxy_port).await?;
+    tokio::io::copy_bidirectional(&mut browser, &mut proxy).await?;
+    Ok(())
+}
+
+/// `false` when the other computer says no server listens on `there`. A Windows one may take
+/// seconds to say so. SSH says yes before it knows. Blocks.
+pub(super) fn takes_connection(there: u16, proxy_port: u16) -> bool {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .is_ok_and(|runtime| runtime.block_on(connect_there(there, proxy_port)).is_ok())
+}
+
+async fn connect_there(there: u16, proxy_port: u16) -> Result<TcpStream> {
     let connect = async {
         let mut proxy = connect_loopback(proxy_port).await?;
         proxy.set_nodelay(true)?;
@@ -136,9 +151,7 @@ async fn pass_on(mut browser: TcpStream, there: u16, proxy_port: u16) -> Result<
         if answer[1] != REPLY_SUCCEEDED {
             bail!("Nothing answers there.");
         }
-        Ok::<_, anyhow::Error>(proxy)
+        Ok(proxy)
     };
-    let mut proxy = tokio::time::timeout(CONNECT_TIMEOUT, connect).await??;
-    tokio::io::copy_bidirectional(&mut browser, &mut proxy).await?;
-    Ok(())
+    tokio::time::timeout(CONNECT_TIMEOUT, connect).await?
 }

@@ -122,15 +122,21 @@ impl GhostexGpuiApp {
         }
         self.end_link_outside_ask(cx);
         let surface = surface.map(gpui::Entity::downgrade);
-        self.look_for_address_from_here(address.clone(), machine_id, cx, move |app, found, cx| {
-            let Some(url) = found else {
-                app.show_outside_notice(page, address, computer, from, cx);
-                return;
-            };
-            app.end_outside_ask(cx);
-            let surface = surface.and_then(|surface| surface.upgrade());
-            app.open_outside(Leaving::web(url, surface.as_ref(), close), cx);
-        });
+        self.look_for_address_from_here(
+            address.clone(),
+            machine_id,
+            computer.clone(),
+            cx,
+            move |app, found, cx| {
+                let Some(url) = found else {
+                    app.show_outside_notice(page, address, computer, from, cx);
+                    return;
+                };
+                app.end_outside_ask(cx);
+                let surface = surface.and_then(|surface| surface.upgrade());
+                app.open_outside(Leaving::web(url, surface.as_ref(), close), cx);
+            },
+        );
     }
 
     fn outside_page_is_open(&self, page: &OutsidePage) -> bool {
@@ -155,6 +161,13 @@ impl GhostexGpuiApp {
         self.defer_in_main_window(cx, move |this, window, cx| {
             if !this.outside_page_is_open(&page) {
                 this.end_outside_ask(cx);
+                // The user went elsewhere while the computer was asked.
+                let title = ghostex_i18n::tr_args(
+                    "This page runs on {computer}",
+                    &[("computer", &computer)],
+                );
+                let words = ghostex_i18n::tr("It might not work in the external browser.");
+                this.dispatch_gpui_app_modal_toast("warning", &title, &words, cx);
                 return;
             }
             this.outside_asks += 1;

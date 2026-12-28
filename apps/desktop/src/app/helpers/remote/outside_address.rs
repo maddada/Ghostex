@@ -5,25 +5,36 @@
 //! It replaced asking at the computer's saved address (its Tailscale name), which answered for
 //! about half of the usual dev servers: the others listen only to their own computer.
 
-use std::time::Duration;
+use std::{net::Ipv4Addr, time::Duration};
 
 use gpui::{AsyncApp, Context, WeakEntity, http_client::Url};
 
+use ureq::unversioned::{
+    resolver::{ResolvedSocketAddrs, Resolver},
+    transport::{DefaultConnector, NextTimeout},
+};
+
 use crate::GhostexGpuiApp;
+use crate::app::helpers::remote::config::gpui_remote_machine_is_off;
+use crate::app::remote_browser::{another_computer_had_port, remember_passed_on_port};
+use crate::shared_settings::shared_sidebar_settings_snapshot;
 
 /// How long the computer's tunnel may take to start, the first time.
 const TUNNEL_STARTS_WITHIN: Duration = Duration::from_secs(12);
 const LOOKS_EVERY: Duration = Duration::from_millis(100);
 /// How long a server may take to say anything.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// A look that takes longer says so.
+const SILENT_FOR: Duration = Duration::from_millis(800);
 
 impl GhostexGpuiApp {
     /// Hands `then` the address `url` has from here, `None` when nothing answers. Asked for the
-    /// same page again meanwhile, the first look goes on.
+    /// same page again meanwhile, the first look goes on. `computer` is the machine's name.
     pub(crate) fn look_for_address_from_here(
         &mut self,
         url: String,
         machine_id: String,
+        computer: String,
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Option<String>, &mut Context<Self>) + 'static,
     ) {
@@ -32,6 +43,18 @@ impl GhostexGpuiApp {
             return;
         }
         self.outside_looks.push(page.clone());
+        let looked_for = page.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SILENT_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.outside_looks.contains(&looked_for) {
+                    let words =
+                        ghostex_i18n::tr_args("Reaching {computer}…", &[("computer", &computer)]);
+                    this.dispatch_gpui_app_modal_toast("info", &words, "", cx);
+                }
+            });
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let (machine_id, url) = page.clone();
             let found = address_from_here(this.clone(), url, machine_id, cx).await;
@@ -63,6 +86,13 @@ async fn address_from_here(
     let mut waited = Duration::ZERO;
     let tunnel = loop {
         let found = app.update(cx, |app, cx| {
+            // Another window may still hold the tunnel of a computer that is off here.
+            let settings = shared_sidebar_settings_snapshot();
+            if !app.remote_gxserver_connections.contains_key(&machine_id)
+                || gpui_remote_machine_is_off(settings.object(), &machine_id)
+            {
+                return (None, false);
+            }
             let tunnel = app.ensure_remote_browser_tunnel(&machine_id, waited.is_zero(), cx);
             (tunnel, app.remote_browser_tunnel_starts(&machine_id))
         });
@@ -75,9 +105,18 @@ async fn address_from_here(
             _ => return None,
         }
     };
+    // A tab of the other computer's page would show this one's, with its cookies.
+    let at = if another_computer_had_port(&machine_id, there) {
+        0
+    } else {
+        there
+    };
     let passed_on = cx.background_executor().spawn(async move {
+        if !tunnel.takes_connection(there) {
+            return None;
+        }
         let port = tunnel
-            .pass_on(there, there)
+            .pass_on(there, at)
             .or_else(|| tunnel.pass_on(there, 0))?;
         url.set_port(Some(port.here)).ok()?;
         if something_answers(url.as_str()) {
@@ -89,12 +128,12 @@ async fn address_from_here(
         None
     });
     let (url, port) = passed_on.await?;
-    crate::app::remote_browser::remember_passed_on_port(&machine_id, port);
+    remember_passed_on_port(&machine_id, port);
     Some(url)
 }
 
 /// CDXC:Browser 2026-12-28 WHY:
-/// Asked with HEAD: the browser asks for the page right after, and an address that works once (a sign-in link) would be used up by a second GET. Whatever the server says counts, also an error page or a certificate made for its own computer: the browser shows that better than a notice. One that takes long is there too (a dev server builds a page when it is first asked for). Where no server listens, the connection closes at once.
+/// Asked with HEAD: the browser asks for the page right after, and an address that works once (a sign-in link) would be used up by a second GET. Whatever the server says counts, also an error page or a certificate made for its own computer: the browser shows that better than a notice. One that takes long is there too (a dev server builds a page when it is first asked for). Where no server listens, `takes_connection` said so, or SSH closes the connection at once.
 fn something_answers(url: &str) -> bool {
     let tls = ureq::tls::TlsConfig::builder()
         // Nothing it says is used. The browser checks the certificate itself.
@@ -107,6 +146,26 @@ fn something_answers(url: &str) -> bool {
         .max_redirects(0)
         .http_status_as_error(false)
         .build();
-    let answer = ureq::Agent::new_with_config(config).head(url).call();
+    let answer = ureq::Agent::with_parts(config, DefaultConnector::default(), ThisComputer)
+        .head(url)
+        .call();
     matches!(answer, Ok(_) | Err(ureq::Error::Timeout(_)))
+}
+
+/// Browsers take every `*.localhost` name as this computer. The system's look-up may not know it.
+#[derive(Debug)]
+struct ThisComputer;
+
+impl Resolver for ThisComputer {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        _: &ureq::config::Config,
+        _: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let port = uri.port_u16().ok_or(ureq::Error::HostNotFound)?;
+        let mut found = self.empty();
+        found.push((Ipv4Addr::LOCALHOST, port).into());
+        Ok(found)
+    }
 }

@@ -87,12 +87,16 @@ impl GhostexGpuiApp {
         if asked.is_some_and(|ask| ask.address == address) {
             return self.open_address_outside(address, cx);
         }
-        self.look_for_address_from_here(address.clone(), machine_id, cx, move |app, found, cx| {
-            match found {
+        self.look_for_address_from_here(
+            address.clone(),
+            machine_id,
+            computer.clone(),
+            cx,
+            move |app, found, cx| match found {
                 Some(url) => app.open_address_outside(url, cx),
                 None => app.ask_before_link_opens(from, address, computer, cx),
-            }
-        });
+            },
+        );
     }
 
     fn open_address_outside(&mut self, url: String, cx: &mut Context<Self>) {

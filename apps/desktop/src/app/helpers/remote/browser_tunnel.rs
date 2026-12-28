@@ -50,16 +50,23 @@ impl RemoteBrowserTunnel {
     /// This computer's port that leads to the machine's port `there`: the one that does already, or
     /// a new one `at` that number (0 for any). `None` when `at` is taken here. Blocks for a moment.
     pub(crate) fn pass_on(&self, there: u16, at: u16) -> Option<PassedOn> {
-        let mut passed_on = self.passed_on.lock().ok()?;
-        if let Some(open) = passed_on.get(&there) {
-            let here = open.port;
-            return Some(PassedOn {
+        let open = |passed_on: &HashMap<u16, passed_on_port::PassedOnPort>| {
+            let here = passed_on.get(&there)?.port;
+            Some(PassedOn {
                 there,
                 here,
                 new: false,
-            });
+            })
+        };
+        if let Some(known) = open(&*self.passed_on.lock().ok()?) {
+            return Some(known);
         }
+        // Not under the lock, which `stop` takes on the main thread.
         let opened = passed_on_port::PassedOnPort::open(at, there, self.port).ok()?;
+        let mut passed_on = self.passed_on.lock().ok()?;
+        if let Some(known) = open(&passed_on) {
+            return Some(known);
+        }
         let here = opened.port;
         passed_on.insert(there, opened);
         Some(PassedOn {
@@ -68,15 +75,22 @@ impl RemoteBrowserTunnel {
             new: true,
         })
     }
+    /// `false` when the machine says that nothing listens on its port `there`. Blocks.
+    pub(crate) fn takes_connection(&self, there: u16) -> bool {
+        passed_on_port::takes_connection(there, self.port)
+    }
     pub(crate) fn end_passed_on(&self, there: u16) {
         if let Ok(mut passed_on) = self.passed_on.lock() {
             passed_on.remove(&there);
         }
     }
-    pub(crate) fn stop(&self) {
+    pub(crate) fn end_all_passed_on(&self) {
         if let Ok(mut passed_on) = self.passed_on.lock() {
             passed_on.clear();
         }
+    }
+    pub(crate) fn stop(&self) {
+        self.end_all_passed_on();
         self.proxy.stop();
         self.transport.stop();
     }

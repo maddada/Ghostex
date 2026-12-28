@@ -91,7 +91,40 @@ pub(crate) fn remember_passed_on_port(machine_id: &str, port: PassedOn) {
     });
 }
 
+/// Whether a tab of the default browser may still show `machine_id`'s page at another computer's
+/// number `here`.
+pub(crate) fn another_computer_had_port(machine_id: &str, here: u16) -> bool {
+    SHARED_REMOTE_BROWSER_TUNNELS.with(|shared| {
+        shared
+            .borrow()
+            .iter()
+            .filter(|(computer, _)| *computer != machine_id)
+            .any(|(_, entry)| entry.passed_on.iter().any(|port| port.here == here))
+    })
+}
+
+/// A computer the user turned off or removed gives up its ports at once, also while another window
+/// is still connected to it.
+pub(crate) fn close_passed_on_ports_of_unsaved_machines(
+    settings: &serde_json::Map<String, serde_json::Value>,
+) {
+    SHARED_REMOTE_BROWSER_TUNNELS.with(|shared| {
+        for (machine_id, entry) in shared.borrow().iter() {
+            if gpui_remote_machine_is_off(settings, machine_id)
+                && let Some(tunnel) = entry.tunnel.upgrade()
+            {
+                tunnel.end_all_passed_on();
+            }
+        }
+    });
+}
+
+/// The ports that open again with the computer's next tunnel.
 fn passed_on_ports(machine_id: &str) -> Vec<PassedOn> {
+    let settings = shared_settings::shared_sidebar_settings_snapshot();
+    if gpui_remote_machine_is_off(settings.object(), machine_id) {
+        return Vec::new();
+    }
     SHARED_REMOTE_BROWSER_TUNNELS.with(|shared| {
         shared
             .borrow()
@@ -104,6 +137,18 @@ fn passed_on_ports(machine_id: &str) -> Vec<PassedOn> {
 fn last_remote_browser_tunnel_port(machine_id: &str) -> Option<u16> {
     SHARED_REMOTE_BROWSER_TUNNELS
         .with(|shared| shared.borrow().get(machine_id).map(|entry| entry.port))
+}
+
+/// Opens the computer's ports again, each only at the number the browser's tab has.
+fn open_passed_on_ports(machine_id: &str, tunnel: &Arc<RemoteBrowserTunnel>, cx: &gpui::App) {
+    let ports = passed_on_ports(machine_id);
+    let tunnel = tunnel.clone();
+    let open = async move {
+        for port in ports {
+            tunnel.pass_on(port.there, port.here);
+        }
+    };
+    cx.background_executor().spawn(open).detach();
 }
 
 /// Lets go of this window's hold on a computer's tunnel: it stops only when no other window holds
@@ -543,15 +588,7 @@ impl GhostexGpuiApp {
                             }
                             None => {
                                 remember_shared_remote_browser_tunnel(&machine_id, &tunnel);
-                                let ports = passed_on_ports(&machine_id);
-                                let opens = tunnel.clone();
-                                // Only at the number the browser's tab has.
-                                let open = async move {
-                                    for port in ports {
-                                        opens.pass_on(port.there, port.here);
-                                    }
-                                };
-                                cx.background_executor().spawn(open).detach();
+                                open_passed_on_ports(&machine_id, &tunnel, cx);
                                 tunnel
                             }
                         };
@@ -590,12 +627,15 @@ impl GhostexGpuiApp {
     }
 
     /// Starts the tunnels again that ended while a page of theirs is open in the default browser,
-    /// so its tab goes on working. Nothing else asks for a tunnel then.
+    /// so its tab goes on working, and opens a port again whose number was taken for a while.
+    /// Nothing else asks for them.
     pub(crate) fn keep_passed_on_ports(&mut self, cx: &mut gpui::Context<Self>) {
         let connected: Vec<String> = self.remote_gxserver_connections.keys().cloned().collect();
         for machine_id in connected {
-            if !passed_on_ports(&machine_id).is_empty() {
-                self.ensure_remote_browser_tunnel(&machine_id, true, cx);
+            if !passed_on_ports(&machine_id).is_empty()
+                && let Some(tunnel) = self.ensure_remote_browser_tunnel(&machine_id, true, cx)
+            {
+                open_passed_on_ports(&machine_id, &tunnel, cx);
             }
         }
     }
