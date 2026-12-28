@@ -10469,7 +10469,7 @@
  "About ${price} an hour for a build box, to the service you pick and not to Ghostex. In our runs a 4 minute build cost half a cent.": "Cerca de US$ {price} por hora por um box de build, para o serviço que você escolher e não para o Ghostex. Nos nossos testes, um build de 4 minutos custou meio centavo.",
  "Accounts your boxes may use": "Contas que seus boxes podem usar",
  "Advanced: your own server and more clouds": "Avançado: seu próprio servidor e mais nuvens",
- "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 3 hours without one.": "Os agentes executam comandos nele. Ele entra em repouso 5 minutos depois do último e é excluído após 3 horas sem nenhum.",
+ "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 45 minutes without one.": "Os agentes executam comandos nele. Ele entra em repouso 5 minutos depois do último e é excluído após 45 minutos sem nenhum.",
  "Agents stop at ${limit} a day until you allow more, and idle boxes stop by themselves.": "Os agentes param em US$ {limit} por dia até você permitir mais, e boxes ociosos param sozinhos.",
  "Agents stop at a daily limit until you allow more, and idle boxes stop by themselves.": "Os agentes param em um limite diário até você permitir mais, e boxes ociosos param sozinhos.",
  "All Prices": "Todos os preços",

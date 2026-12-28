@@ -10473,7 +10473,7 @@
  "About ${price} an hour for a build box, to the service you pick and not to Ghostex. In our runs a 4 minute build cost half a cent.": "ビルド用ボックスは 1 時間あたり約 ${price} で、Ghostex ではなく選んだサービスに支払います。当社の実行では、4 分のビルドが 0.5 セントでした。",
  "Accounts your boxes may use": "ボックスが使えるアカウント",
  "Advanced: your own server and more clouds": "詳細設定: 自分のサーバーとその他のクラウド",
- "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 3 hours without one.": "エージェントがここでコマンドを実行します。最後のコマンドから 5 分でスリープし、3 時間使われないと削除されます。",
+ "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 45 minutes without one.": "エージェントがここでコマンドを実行します。最後のコマンドから 5 分でスリープし、45 分使われないと削除されます。",
  "Agents stop at ${limit} a day until you allow more, and idle boxes stop by themselves.": "エージェントは 1 日 ${limit} で止まり、それ以上はあなたの許可が必要です。アイドル状態のボックスは自動で停止します。",
  "Agents stop at a daily limit until you allow more, and idle boxes stop by themselves.": "エージェントは 1 日の上限で止まり、それ以上はあなたの許可が必要です。アイドル状態のボックスは自動で停止します。",
  "All Prices": "すべての料金",

@@ -10475,7 +10475,7 @@
  "About ${price} an hour for a build box, to the service you pick and not to Ghostex. In our runs a 4 minute build cost half a cent.": "构建用 Box 每小时约 ${price}，付给你选择的服务，而不是 Ghostex。在我们的测试中，一次 4 分钟的构建花费半美分。",
  "Accounts your boxes may use": "你的 Box 可以使用的账户",
  "Advanced: your own server and more clouds": "高级：你自己的服务器和更多云",
- "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 3 hours without one.": "智能体在上面运行命令。最后一条命令结束 5 分钟后进入休眠，3 小时没有命令后删除。",
+ "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 45 minutes without one.": "智能体在上面运行命令。最后一条命令结束 5 分钟后进入休眠，45 分钟没有命令后删除。",
  "Agents stop at ${limit} a day until you allow more, and idle boxes stop by themselves.": "在你允许更多之前，智能体每天到 ${limit} 就会停止，闲置的 Box 会自动停止。",
  "Agents stop at a daily limit until you allow more, and idle boxes stop by themselves.": "在你允许更多之前，智能体到达每日上限就会停止，闲置的 Box 会自动停止。",
  "All Prices": "全部价格",
