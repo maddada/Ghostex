@@ -6,6 +6,7 @@
 //!
 //! The rows, their words and the user's decisions: packages/gx-protocol/src/mac_permissions.rs.
 use super::super::super::native_modal_kit::*;
+use super::super::computer_title::{back_to_this_computer, title_line};
 use super::super::fields::{
     ButtonVariant, ComputerDropdownLook, ComputerOption, FieldStates, FoldFrame, FoldRow,
     ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, SettingsPage, computer_dropdown, icon,
@@ -41,7 +42,6 @@ const REMOTE_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long the app on the other Mac gets to open this page there.
 const SHOW_TIMEOUT: Duration = Duration::from_secs(15);
 const PICKER_ID: &str = "mac-permissions-mac";
-const PICKER_WIDTH: f32 = 220.0;
 /// The row's icon and the space to its label; the opened part lines up with the label.
 const ICON_SIZE: f32 = 18.0;
 const ICON_GAP: f32 = 14.0;
@@ -355,20 +355,34 @@ impl MacPermissionsTab {
             None => "this Mac",
             Some(_) => mac.name.as_str(),
         };
-        let title = page_header(
-            SettingsTabId::MacPermissions,
-            p,
-            Some(format!("What macOS lets Ghostex do on {place}.")),
-        );
-        let picker = (macs.len() > 1).then(|| self.picker(p, macs, mac, window, cx));
-        h_flex()
-            .w_full()
-            .items_start()
-            .justify_between()
-            .gap(px(16.0))
-            .child(div().flex_1().min_w_0().child(title))
-            .children(picker.map(|picker| div().flex_shrink_0().child(picker)))
-            .into_any_element()
+        let intro = format!("What macOS lets Ghostex do on {place}.");
+        // The title names the Mac like every page's (../computer_title.rs), among Macs only.
+        if macs.len() > 1 {
+            let picker = self.picker(p, macs, mac, window, cx);
+            let back = (mac.machine_id.is_some()
+                && macs.iter().any(|mac| mac.machine_id.is_none()))
+            .then(|| back_to_this_computer(p, &self.store, cx));
+            return v_flex()
+                .w_full()
+                .gap(px(4.0))
+                .child(title_line(
+                    p,
+                    SettingsTabId::MacPermissions,
+                    "on",
+                    picker,
+                    back,
+                ))
+                .child(
+                    div()
+                        .px(px(2.0))
+                        .text_size(px(13.5))
+                        .line_height(px(19.0))
+                        .text_color(hsla(p.muted))
+                        .child(intro),
+                )
+                .into_any_element();
+        }
+        page_header(SettingsTabId::MacPermissions, p, Some(intro)).into_any_element()
     }
 
     fn picker(
@@ -403,7 +417,7 @@ impl MacPermissionsTab {
             mac.machine_id.as_deref().unwrap_or(THIS_COMPUTER),
             ComputerDropdownLook {
                 footer: Some("Only connected Macs shown".into()),
-                ..ComputerDropdownLook::fixed(PICKER_WIDTH)
+                ..ComputerDropdownLook::default()
             },
             |page: &mut Self, value: String, _window, cx| {
                 let machine = (value != THIS_COMPUTER).then_some(value);

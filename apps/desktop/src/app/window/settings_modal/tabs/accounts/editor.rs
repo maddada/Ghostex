@@ -723,6 +723,7 @@ impl AccountsTab {
                             "accountId": id,
                             "name": name,
                             "email": email,
+                            "machineId": page.store.read(cx).picked_machine(),
                         }),
                         cx,
                     );
@@ -1267,6 +1268,7 @@ impl AccountsTab {
                 },
                 cx,
             );
+            let computer = super::super::machine_picker::changed_computer(self.store.read(cx));
             let sessions = account.session_count();
             let effect = match sessions {
                 0 => "No saved chats are linked.".to_string(),
@@ -1290,8 +1292,9 @@ impl AccountsTab {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
                             .child(format!(
-                                "Remove {} from Ghostex?",
-                                account_text(&account.shown_name(), hide)
+                                "Remove {} from {}?",
+                                account_text(&account.shown_name(), hide),
+                                computer.as_deref().unwrap_or("Ghostex")
                             )),
                     )
                     .child(
@@ -1300,7 +1303,10 @@ impl AccountsTab {
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
                             .child(if account.usage_only() {
-                                "Its sign-in is deleted from this computer. You can add it again at any time.".to_string()
+                                format!(
+                                    "Its sign-in is deleted from {}. You can add it again at any time.",
+                                    computer.as_deref().unwrap_or("this computer")
+                                )
                             } else {
                                 format!(
                                     "{effect} Your login and history stay in {}.",

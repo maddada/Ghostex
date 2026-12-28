@@ -270,16 +270,18 @@ impl VoiceAgentTab {
                 rows.push(row);
             }
         }
-        if visible(HOTKEY) {
+        // The hotkey, microphone and spacing are this computer's own.
+        let here = self.dictate.machine.is_none();
+        if here && visible(HOTKEY) {
             rows.push(self.hotkey_row(p, cx));
         }
-        if visible(HOTKEY_MODE) {
+        if here && visible(HOTKEY_MODE) {
             rows.push(self.hotkey_mode_row(p, cx));
         }
-        if visible(MICROPHONE) {
+        if here && visible(MICROPHONE) {
             rows.push(self.microphone_row(p, window, cx));
         }
-        if visible(SPACING) {
+        if here && visible(SPACING) {
             rows.push(self.spacing_row(p, cx));
         }
         rows.extend(remove_hex);

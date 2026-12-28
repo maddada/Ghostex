@@ -878,7 +878,12 @@ impl AccountsTab {
                         p,
                         Some(ListItemStatus::Warning),
                         None,
-                        format!("Uninstall {name}?"),
+                        super::super::machine_picker::question_naming(
+                            &format!("Uninstall {name}?"),
+                            "from",
+                            super::super::machine_picker::changed_computer(self.store.read(cx))
+                                .as_deref(),
+                        ),
                         Some(
                             div()
                                 .whitespace_normal()

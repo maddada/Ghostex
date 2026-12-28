@@ -396,6 +396,10 @@ impl AccountsTab {
     fn sync_machine(&mut self, cx: &mut Context<Self>) -> MachineShown {
         let picked = self.store.read(cx).picked_machine().map(str::to_string);
         if picked != self.shown_machine {
+            // A sign-in asked for on the computer left behind never starts on this one.
+            if self.shown_machine.is_some() {
+                self.pending_reconnect = None;
+            }
             self.shown_machine = picked.clone();
             self.pane = None;
             self.pending_job = None;
@@ -429,26 +433,28 @@ impl AccountsTab {
     /// button that can't work.
     fn render_unreachable_section(&mut self, name: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = self.store.read(cx).palette();
-        let show_here = settings_sized_button(
-            &p,
-            "accounts-show-this-computer",
-            "Show this computer's accounts",
-            None,
-            None,
-            SizedButtonVariant::Outline,
-            SizedButtonSize::Sm,
-            false,
-            None,
-            |page: &mut Self, _window, cx| {
-                page.pending_reconnect = None;
-                let store = page.store.clone();
-                store.update(cx, |store, cx| store.set_picked_machine(None, cx));
-            },
-            cx,
-        );
+        // Gx Max has Back to this computer in the title (../computer_title.rs).
+        let show_here = self.store.read(cx).request().air.then(|| {
+            settings_sized_button(
+                &p,
+                "accounts-show-this-computer",
+                "Show this computer's accounts",
+                None,
+                None,
+                SizedButtonVariant::Outline,
+                SizedButtonSize::Sm,
+                false,
+                None,
+                |page: &mut Self, _window, cx| {
+                    let store = page.store.clone();
+                    store.update(cx, |store, cx| store.set_picked_machine(None, cx));
+                },
+                cx,
+            )
+        });
         settings_section(
             &p,
-            "Configuration",
+            "",
             None,
             None,
             vec![settings_list_item(
@@ -463,7 +469,7 @@ impl AccountsTab {
                         ))
                         .into_any_element(),
                 ),
-                Some(show_here),
+                show_here,
             )],
         )
         .map(IntoElement::into_any_element)
@@ -1027,23 +1033,6 @@ impl Render for AccountsTab {
             let section = self.render_unreachable_section(name, cx);
             blocks.push(PageBlock::section("accounts", section));
             return settings_page(&self.store, SettingsTabId::Accounts, &p, blocks, cx);
-        }
-        let store = self.store.clone();
-        if let Some(picker) = super::machine_picker::render_machine_picker_described(
-            self,
-            &p,
-            &store,
-            |shown| match shown {
-                Some(name) => format!(
-                    "Showing the accounts saved on {name}. Sign-ins run there, and their sign-in page opens here."
-                ),
-                None => "Pick a connected computer to see its accounts and sign them in from here."
-                    .to_string(),
-            },
-            window,
-            cx,
-        ) {
-            blocks.push(PageBlock::section("accounts-machine", picker));
         }
         if self.shown_machine.is_some()
             && let Some(name) =

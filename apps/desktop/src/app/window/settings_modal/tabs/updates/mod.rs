@@ -20,12 +20,11 @@
 //! CDXC:Updates 2026-11-09 DECISION:
 //! User: "on the update page in settings we should show a dropdown at the top that lets me select
 //! which machine we're configuring updates for", "also we should have a button to update all
-//! machines". The page has the machine picker Agents, Integrations and Voice agent use (one pick
-//! serves them all; it shows once a remote machine is saved) and shows only the picked machine's
-//! cards, Up to date and Not installed, replacing the heading per computer above. Update all in the
-//! page's header updates the shown machine; "Update all machines" beside the picker updates every
-//! connected machine, and a line per machine under the picker says how that went (a failure names
-//! its machine and why). Alone, the page has no picker and its Update all is this computer's.
+//! machines". The computer is picked in the page's title (CDXC:Settings 2026-12-28 in
+//! ../computer_title.rs) and the page shows only its cards, Up to date and Not installed. Update all
+//! on it names that computer; "Update all computers" at the top updates every connected one, and a
+//! line per computer under it says how that went (a failure names its computer and why). With one
+//! computer neither shows, and Update all is this computer's.
 //! SEE-ALSO: server/src/updates/mod.rs (all of the user's picks), app/updates/mod.rs.
 mod card;
 mod checks;
@@ -42,7 +41,8 @@ use super::super::fields::FieldStates;
 use super::super::fields::ROW_PADDING_X;
 use super::super::fields::settings_segmented;
 use super::super::fields::{
-    ButtonSize, ButtonVariant, SettingsPage, settings_button_sized, settings_section,
+    ButtonSize, ButtonVariant, RowSpec, SettingsPage, setting_row, settings_button_sized,
+    settings_section,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -270,8 +270,8 @@ impl UpdatesTab {
             Some(_) if running => "Updating…".to_string(),
             Some(payload) => checked_line(payload),
         };
-        // The cards shown: the shown machine's updates in the picked group (Update all machines,
-        // by the picker, runs every machine's).
+        // The cards shown: the shown machine's updates in the picked group (Update all computers,
+        // above them, runs every machine's).
         //
         // CDXC:Updates 2026-11-17 FIX: User: Update all updates exactly the rows shown. WHY: with
         // a group picked (Agents, say), Update all also ran the hidden groups' updates.
@@ -373,10 +373,17 @@ impl UpdatesTab {
                     .child(settings_button_sized(
                         p,
                         "updates-update-all",
-                        if update_all > 0 {
-                            format!("Update all · {update_all}")
-                        } else {
-                            "Update all".to_string()
+                        {
+                            let words = match machine_picker::changed_computer(self.store.read(cx))
+                            {
+                                Some(computer) => format!("Update all on {computer}"),
+                                None => "Update all".to_string(),
+                            };
+                            if update_all > 0 {
+                                format!("{words} · {update_all}")
+                            } else {
+                                words
+                            }
                         },
                         Some("modals/settings/download.svg"),
                         ButtonVariant::Default,
@@ -510,16 +517,18 @@ impl UpdatesTab {
         settings_section(p, "Not installed", None, None, rows).map(IntoElement::into_any_element)
     }
 
-    /// The machine picker, with "Update all machines" beside its heading and, after a run, a line
-    /// per machine saying how it went. `None` while no remote machine is saved.
-    fn picker(
+    /// Every connected computer at once: Update all computers and, after a run, a line per computer
+    /// saying how it went. `None` while no other computer is saved.
+    fn all_computers(
         &mut self,
         p: &SettingsPalette,
         items: &[Value],
         computers: &[Value],
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if machine_picker::store_choices(self.store.read(cx)).len() < 2 {
+            return None;
+        }
         // Every connected machine's updates, by machine (an offline one has no items listed).
         let plan: Vec<(String, String, Vec<String>)> = computers
             .iter()
@@ -539,15 +548,15 @@ impl UpdatesTab {
             p,
             "updates-update-all-machines",
             if total > 0 {
-                format!("Update all machines · {total}")
+                format!("Update all computers · {total}")
             } else {
-                "Update all machines".to_string()
+                "Update all computers".to_string()
             },
             Some("modals/settings/download.svg"),
             ButtonVariant::Default,
             ButtonSize::Sm,
             total == 0,
-            Some("Every connected machine is up to date.".into()),
+            Some("Every connected computer is up to date.".into()),
             move |tab: &mut Self, _window, cx| {
                 let ids: Vec<String> = plan
                     .iter()
@@ -562,35 +571,23 @@ impl UpdatesTab {
             },
             cx,
         );
-        let rows: Vec<AnyElement> = self
-            .all_run
-            .iter()
-            .map(|(id, name, sent)| {
-                let computer = computers
-                    .iter()
-                    .find(|computer| computer["id"] == id.as_str());
-                let (line, outcome) = run_line(computer, sent, items);
-                run_row(p, id, name, line, outcome)
-            })
-            .collect();
-        let store = self.store.clone();
-        machine_picker::render_machine_picker_with(
-            self,
+        let mut rows = vec![setting_row::<Self>(
             p,
-            &store,
-            |shown| {
-                match shown {
-                Some(name) => format!(
-                    "Showing the updates on {name}. Updates and installs run there, through its Ghostex."
-                ),
-                None => "Showing this computer's updates. Pick a connected machine to see and update its own.".to_string(),
-            }
-            },
-            Some(button),
-            rows,
-            window,
+            "updates-all-computers",
+            RowSpec::new("All your computers")
+                .description("Updates every computer that is connected right now, not only the one in the title."),
+            None,
+            button,
             cx,
-        )
+        )];
+        rows.extend(self.all_run.iter().map(|(id, name, sent)| {
+            let computer = computers
+                .iter()
+                .find(|computer| computer["id"] == id.as_str());
+            let (line, outcome) = run_line(computer, sent, items);
+            run_row(p, id, name, line, outcome)
+        }));
+        settings_section(p, "", None, None, rows).map(IntoElement::into_any_element)
     }
 }
 
@@ -868,8 +865,8 @@ impl Render for UpdatesTab {
             .filter(|item| self.filter == "all" || item["group"] == self.filter.as_str())
             .collect();
 
-        if let Some(picker) = self.picker(&p, &items, &computers, window, cx) {
-            blocks.push(PageBlock::section("machinePicker", picker));
+        if let Some(all) = self.all_computers(&p, &items, &computers, cx) {
+            blocks.push(PageBlock::section("allComputers", all));
         }
 
         let header = self.header(&p, payload.as_ref(), &here, &shown, cx);

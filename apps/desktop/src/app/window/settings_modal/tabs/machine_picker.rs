@@ -1,30 +1,22 @@
-//! The computer picker at the top of Settings > Coordinators, Agents, Integrations, Dictation and
-//! Updates: this computer first, then the saved remote computers connected right now, with "Only
-//! connected computers shown" under the list. Picking one makes those pages read and install through that machine's gxserver
-//! (`store_machine_gxserver_rpc`); a picked machine that disconnects goes back to this computer.
+//! The computers Settings can change: this one first, then the saved remote computers. The list
+//! itself stands in the page's title (../computer_title.rs); picking one makes the pages read and
+//! install through that machine's gxserver (`store_machine_gxserver_rpc`).
 //!
 //! CDXC:RemoteMachines 2026-11-10 DECISION:
-//! User (Q2108, then Q2112 "Yes, connected only everywhere"): "for machine picker, please don't show disconneted machines. just show text at the bottom saying 'Only connected shown'", later worded "Only connected machines shown". Every page's picker lists only connected machines, and a picked machine that is no longer connected falls back to this computer. Supersedes the 2026-10-26 picker that listed every saved machine with why it couldn't be picked. Since 2026-12-18 (issue #1814) the words say "computer", never "machine": the card is headed Computer and the footer reads "Only connected computers shown". A connected machine that can't do a page's work (an older Ghostex, no agent there) is still listed, and the page says why.
+//! User (Q2108, then Q2112 "Yes, connected only everywhere"): "for machine picker, please don't show disconneted machines. just show text at the bottom saying 'Only connected shown'", later worded "Only connected machines shown". The list shows only connected machines (and the picked one while it is away: CDXC:Settings 2026-12-28 in computer_title.rs). Since 2026-12-18 (issue #1814) the words say "computer", never "machine". A connected machine that can't do a page's work (an older Ghostex, no agent there) is still listed, and the page says why.
 //!
 //! CDXC:RemoteMachines 2026-10-26 DECISION:
-//! User: "we need to show a dropdown at the top on agents page showing all the machines in settings and allowing us to update different remote machines. also same for integrations page (all should go through gxserver on that remote machine basically)". One pick serves both pages and lasts until Settings closes; the picker shows only once a remote machine is saved.
-//! Since 2026-12-27 it is the app's one computer dropdown (CDXC:RemoteMachines 2026-12-27 in fields/computer_dropdown.rs).
-//! SEE-ALSO: apps/desktop/src/app/remote_conn/settings_rpc.rs, server/src/machine_integrations.rs.
-use super::super::fields::{
-    ComputerDropdownLook, ComputerOption, RowSpec, SettingsPage, computer_dropdown, setting_row,
-    settings_section,
-};
-use super::super::palette::SettingsPalette;
+//! User: "we need to show a dropdown at the top on agents page showing all the machines in settings and allowing us to update different remote machines. also same for integrations page (all should go through gxserver on that remote machine basically)". One pick serves every page and lasts until Settings closes; it shows only once a remote machine is saved. Since 2026-12-28 it stands in the title (computer_title.rs).
+//! SEE-ALSO: apps/desktop/src/app/remote_conn/settings_rpc.rs, server/src/machine_integrations.rs, fields/computer_dropdown.rs.
+use super::super::fields::ComputerOption;
 use super::super::store::{SettingsStore, post_store_message};
 use crate::app::gx_chat::session_directory::machine_icon;
-use gpui::{AnyElement, Context, Entity, IntoElement, Window};
+use gpui::Entity;
 use serde_json::{Value, json};
 
 /// The select's value for this computer (also the key of its hidden Developer Mode notice,
 /// windows_link_notice.rs).
 pub(crate) const THIS_COMPUTER: &str = "this-computer";
-const PICKER_ID: &str = "settings-machine-picker";
-const PICKER_WIDTH: f32 = 272.0;
 
 /// One entry of the picker.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,31 +113,17 @@ pub(crate) fn store_choices(store: &SettingsStore) -> Vec<MachineChoice> {
     )
 }
 
-/// The machine the page shows, as a choice: `None` for this computer, or for a picked machine that
-/// is no longer saved or no longer connected (the pick is dropped).
+/// The machine the page shows, as a choice: `None` for this computer. One that is not connected
+/// stays the page's (computer_title.rs locks it meanwhile).
 pub(crate) fn picked_machine_choice(
     store: &Entity<SettingsStore>,
-    cx: &mut gpui::App,
+    cx: &gpui::App,
 ) -> Option<MachineChoice> {
-    let picked = store.read(cx).picked_machine()?.to_string();
-    let choice = store_choices(store.read(cx))
+    let store = store.read(cx);
+    let picked = store.picked_machine()?;
+    store_choices(store)
         .into_iter()
-        .find(|choice| choice.machine_id.as_deref() == Some(picked.as_str()));
-    // Only once the states are known: before they arrive every machine reads as not connected.
-    let known = store
-        .read(cx)
-        .host_payload("remoteMachineConnectStates")
-        .is_some();
-    let gone = choice.is_none()
-        || (known
-            && choice
-                .as_ref()
-                .is_some_and(|choice| choice.unavailable.is_some()));
-    if gone {
-        store.update(cx, |store, cx| store.set_picked_machine(None, cx));
-        return None;
-    }
-    choice
+        .find(|choice| choice.machine_id.as_deref() == Some(picked))
 }
 
 /// A saved machine's name and whether it can be reached, without dropping a pick (Settings ›
@@ -155,7 +133,7 @@ pub(crate) fn machine_status(
     store: &SettingsStore,
     machine_id: &str,
 ) -> Option<(String, Option<bool>)> {
-    let known = store.host_payload("remoteMachineConnectStates").is_some();
+    let known = states_known(store);
     store_choices(store)
         .into_iter()
         .find(|choice| choice.machine_id.as_deref() == Some(machine_id))
@@ -174,134 +152,45 @@ pub(crate) fn request_machine_states(store: &Entity<SettingsStore>, cx: &mut gpu
     }
 }
 
-/// The picker's card, or `None` while no remote machine is saved.
-pub(crate) fn render_machine_picker<V: SettingsPage>(
-    page: &mut V,
-    p: &SettingsPalette,
-    store: &Entity<SettingsStore>,
-    what: &str,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> Option<AnyElement> {
-    render_machine_picker_described(
-        page,
-        p,
-        store,
-        |shown| match shown {
-            Some(name) => format!(
-                "Showing the {what} on {name}. Installs and updates run there, through its Ghostex."
-            ),
-            None => format!("Pick a connected computer to see and update its {what}."),
-        },
-        window,
-        cx,
-    )
+/// The computers' connection states have arrived; before, every computer reads as not connected.
+pub(crate) fn states_known(store: &SettingsStore) -> bool {
+    store.host_payload("remoteMachineConnectStates").is_some()
 }
 
-/// [`render_machine_picker`] with the page's own sentence under it: `describe` gets the shown
-/// machine's name, `None` for this computer.
-pub(crate) fn render_machine_picker_described<V: SettingsPage>(
-    page: &mut V,
-    p: &SettingsPalette,
-    store: &Entity<SettingsStore>,
-    describe: impl Fn(Option<&str>) -> String,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> Option<AnyElement> {
-    render_machine_picker_with(page, p, store, describe, None, Vec::new(), window, cx)
-}
-
-/// [`render_machine_picker_described`] with `actions` beside the "Computer" heading and `rows`
-/// under the picker in its card (Settings > Updates: Update all machines and how each went).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn render_machine_picker_with<V: SettingsPage>(
-    page: &mut V,
-    p: &SettingsPalette,
-    store: &Entity<SettingsStore>,
-    describe: impl Fn(Option<&str>) -> String,
-    actions: Option<AnyElement>,
-    rows: Vec<AnyElement>,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> Option<AnyElement> {
-    picker_card(page, p, store, describe, actions, rows, window, cx)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn picker_card<V: SettingsPage>(
-    page: &mut V,
-    p: &SettingsPalette,
-    store: &Entity<SettingsStore>,
-    describe: impl Fn(Option<&str>) -> String,
-    actions: Option<AnyElement>,
-    rows: Vec<AnyElement>,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> Option<AnyElement> {
-    let choices = store_choices(store.read(cx));
+/// The name of the computer the page changes, for a question or button that can't be taken back
+/// ("Remove Work from Studio?"); `None` with one computer only.
+pub(crate) fn changed_computer(store: &SettingsStore) -> Option<String> {
+    let choices = store_choices(store);
     if choices.len() < 2 {
         return None;
     }
-    let picked = store.read(cx).picked_machine().map(str::to_string);
-    // Until the states arrive every machine reads as not connected: the pick stays named meanwhile.
-    let known = store
-        .read(cx)
-        .host_payload("remoteMachineConnectStates")
-        .is_some();
-    let choices: Vec<MachineChoice> = choices
+    let picked = store.picked_machine();
+    choices
         .into_iter()
-        .filter(|choice| choice.unavailable.is_none() || (!known && choice.machine_id == picked))
-        .collect();
-    // An `open_select` deep link naming the picker opens it (the preview binary's open state).
-    let open_now = store.update(cx, |store, _| {
-        let request = store.request_mut();
-        if request.open_select.as_deref() == Some(PICKER_ID) {
-            request.open_select = None;
-            true
-        } else {
-            false
-        }
-    });
-    let options = choices.iter().map(MachineChoice::option).collect();
-    let store_for_change = store.clone();
-    let select = computer_dropdown(
-        p,
-        PICKER_ID,
-        options,
-        picked.as_deref().unwrap_or(THIS_COMPUTER),
-        ComputerDropdownLook {
-            footer: Some("Only connected computers shown".into()),
-            open_now,
-            ..ComputerDropdownLook::fixed(PICKER_WIDTH)
-        },
-        move |_page: &mut V, value: String, _window, cx| {
-            let machine = (value != THIS_COMPUTER).then_some(value);
-            store_for_change.update(cx, |store, cx| store.set_picked_machine(machine, cx));
-        },
-        window,
-        cx,
-    );
-    let shown = choices
-        .iter()
-        .find(|choice| choice.machine_id == picked)
-        .map(|choice| choice.name.clone())
-        .unwrap_or_else(crate::host_name::local_computer_name);
-    let description = describe(picked.is_some().then_some(shown.as_str()));
-    let row = setting_row::<V>(
-        p,
-        "settings-machine-picker-row",
-        RowSpec {
-            label: "Editing settings for".into(),
-            subtitle: Some(description.into()),
-            ..RowSpec::default()
-        },
-        None,
-        select,
-        cx,
-    );
-    let mut all_rows = vec![row];
-    all_rows.extend(rows);
-    settings_section(p, "Computer", None, actions, all_rows).map(IntoElement::into_any_element)
+        .find(|choice| choice.machine_id.as_deref() == picked)
+        .map(|choice| choice.name)
+}
+
+/// This computer's name on a page that changes only this one; `None` with one computer only.
+pub(crate) fn this_computer_among_others(store: &SettingsStore) -> Option<String> {
+    (store_choices(store).len() > 1).then(crate::host_name::local_computer_name)
+}
+
+/// `question` with where it happens before its question mark: "Remove Hex?" becomes "Remove Hex
+/// from Studio?".
+pub(crate) fn question_naming(question: &str, word: &str, computer: Option<&str>) -> String {
+    match computer {
+        Some(computer) => format!("{} {word} {computer}?", question.trim_end_matches('?')),
+        None => question.to_string(),
+    }
+}
+
+/// `label` with where it happens: "Sign out" becomes "Sign out on Studio".
+pub(crate) fn label_naming(label: &str, word: &str, computer: Option<&str>) -> String {
+    match computer {
+        Some(computer) => format!("{} {word} {computer}", ghostex_i18n::tr(label)),
+        None => label.to_string(),
+    }
 }
 
 #[cfg(test)]

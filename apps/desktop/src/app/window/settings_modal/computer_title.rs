@@ -1,0 +1,460 @@
+//! The computer Settings changes, in every page's title: "Accounts on [Studio ⌄]", kept above the
+//! page while its rows scroll. With one computer nothing of this shows and the page draws its plain
+//! title (`page_header`).
+//!
+//! CDXC:Settings 2026-12-28 DECISION:
+//! User (Q3284 "In the page's title", Q3285 "This computer, unless the button fixes something on another one"), after "whenever i access the accounts page on mac14 it defaults to showing me my mac16 accounts.. this is annoying": the picked computer stands in the title of every page, which is its one picker, with Back to this computer beside it while it is another one. Pages that hold for all computers, or only for this one, say so in the same place. The pick stays while going from page to page and is gone when Settings closes. Supersedes the "Computer / Editing settings for" card at the top of each page (2026-10-26).
+//! A picked computer that disconnects stays picked and the page is locked until it is back; it no longer falls back to this computer (2026-11-10, Q2108), which put a button meant for the other computer under the pointer for this one. The list still shows only connected computers.
+//! SEE-ALSO: tabs/machine_picker.rs, apps/mobile/app/src/settings/settingsComputer.ts.
+use super::super::native_modal_kit::*;
+use super::fields::{
+    ComputerDropdownLook, SizedButtonSize, SizedButtonVariant, computer_dropdown, settings_icon,
+    settings_list_item, settings_section, settings_sized_button, title_badge,
+};
+use super::model::SettingsTabId;
+use super::off_page::page_is_off;
+use super::page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH};
+use super::palette::SettingsPalette;
+use super::shell::{BODY_PADDING, GpuiSettingsModalWindow};
+use super::store::SettingsStore;
+use super::tabs::machine_picker::{
+    MachineChoice, THIS_COMPUTER, machine_status, states_known, store_choices,
+};
+use ghostex_gx_core::settings_sync::{ALWAYS_CATEGORY, SYNC_CATEGORIES, category_setting_keys};
+use ghostex_settings_catalog::{Platform, general_sections, layout::general_group};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, App, Context, Entity, Global, IntoElement, ParentElement as _, Styled as _, Window,
+    div, px,
+};
+use gpui_component::{h_flex, v_flex};
+use std::collections::HashSet;
+
+const PICKER_ID: &str = "settings-machine-picker";
+
+/// Whom a change on a page reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    /// The computer picked in the title.
+    Picked,
+    ThisComputer,
+    AllComputers,
+}
+
+fn reach(store: &SettingsStore, tab: SettingsTabId) -> Reach {
+    let synced = |switch: &str| {
+        if store.bool(switch) {
+            Reach::AllComputers
+        } else {
+            Reach::ThisComputer
+        }
+    };
+    // A page whose extension is off here offers to turn it on here (off_page.rs).
+    if page_is_off(store, tab) {
+        return Reach::ThisComputer;
+    }
+    match tab.id() {
+        // Only Executor's sign-ins can be another computer's (tabs/connectors).
+        "connectors" if store.connectors_sign_ins() && !store.is_searching() => Reach::Picked,
+        "accounts" | "agents" | "autopilot" | "browserUse" | "computerUse" | "coordinators"
+        | "dictation" | "extensions" | "integrations" | "permissions" | "secrets" | "updates"
+        | "voiceAgent" => Reach::Picked,
+        // Each lists its computers itself, or is one setting for all of them.
+        "broadcastMode" | "cloudBoxes" | "mediaGen" | "sync" => Reach::AllComputers,
+        "theme" | "textFonts" | "windowLayout" => synced("syncAppearance"),
+        "sidebar" => synced("syncSpaces"),
+        "boosts" => synced("syncBoosts"),
+        "hotkeys" => synced("syncKeybindings"),
+        "backgroundModel" => synced("syncAgentDefaults"),
+        "notifications" => synced("syncSoundsAndNotifications"),
+        _ => Reach::ThisComputer,
+    }
+}
+
+/// Whether the window draws `tab`'s title, with its computer, so the page leaves its own out.
+/// Devices names its computers in its own bar, and Permissions picks among Macs only.
+pub(crate) fn draws_title(store: &SettingsStore, tab: SettingsTabId) -> bool {
+    !store.request().air
+        && !tab.is_devices_page()
+        && tab != SettingsTabId::MacPermissions
+        && store_choices(store).len() > 1
+}
+
+/// The picked computer's name while `tab` changes it and it can't be reached.
+fn unreachable(store: &SettingsStore, tab: SettingsTabId) -> Option<String> {
+    if reach(store, tab) != Reach::Picked {
+        return None;
+    }
+    let (name, reachable) = machine_status(store, store.picked_machine()?)?;
+    (reachable == Some(false)).then_some(name)
+}
+
+/// The open page's rows that reach further, or less far, than its title says: they carry it
+/// beside their label.
+#[derive(Default)]
+struct RowsElsewhere {
+    /// The page, whom its title names and the Sync switches `rows` was read for.
+    read_for: Option<(SettingsTabId, Option<Reach>, Vec<bool>)>,
+    rows: HashSet<&'static str>,
+    says: Option<Elsewhere>,
+}
+
+/// The icon and words of a row that isn't changed where its page's title says.
+#[derive(Clone, Copy)]
+pub(crate) struct Elsewhere {
+    pub(crate) icon: &'static str,
+    pub(crate) tooltip: &'static str,
+}
+
+const ALL_COMPUTERS: Elsewhere = Elsewhere {
+    icon: "titlebar/computers/world.svg",
+    tooltip: "Changes all your computers",
+};
+const ONLY_THIS_COMPUTER: Elsewhere = Elsewhere {
+    icon: "titlebar/computers/device-laptop.svg",
+    tooltip: "Changes only this computer",
+};
+
+impl Global for RowsElsewhere {}
+
+/// What the row of `setting` shows beside its label when it isn't changed where the title says.
+pub(crate) fn row_elsewhere(setting: &str, cx: &App) -> Option<Elsewhere> {
+    cx.try_global::<RowsElsewhere>()
+        .filter(|shown| shown.rows.contains(setting))
+        .and_then(|shown| shown.says)
+}
+
+/// The settings `tab`'s own rows change, for the pages the settings catalog lists by section.
+fn page_settings(tab: SettingsTabId) -> Vec<&'static str> {
+    // The Interface group's sections are pages of their own.
+    let own = [match tab.id() {
+        "theme" => "theming",
+        id => id,
+    }];
+    let sections = general_group(tab.id()).map_or(&own[..], |page| page.sections);
+    general_sections(Platform::current())
+        .iter()
+        .filter(|entry| sections.contains(&entry.id))
+        .flat_map(|entry| entry.settings.iter().map(|row| row.key))
+        .collect()
+}
+
+fn read_rows_elsewhere(store: &Entity<SettingsStore>, tab: SettingsTabId, cx: &mut App) {
+    let (reach, switches) = {
+        let store = store.read(cx);
+        (
+            draws_title(store, tab).then(|| reach(store, tab)),
+            SYNC_CATEGORIES
+                .iter()
+                .map(|category| category.available && store.bool(category.setting_key))
+                .collect::<Vec<bool>>(),
+        )
+    };
+    let read_for = Some((tab, reach, switches.clone()));
+    if cx.default_global::<RowsElsewhere>().read_for == read_for {
+        return;
+    }
+    let synced: HashSet<&'static str> = SYNC_CATEGORIES
+        .iter()
+        .zip(switches)
+        .filter(|(_, on)| *on)
+        .flat_map(|(category, _)| category_setting_keys(category.prefix))
+        .chain(category_setting_keys(ALWAYS_CATEGORY))
+        .collect();
+    let settings = page_settings(tab).into_iter();
+    let (rows, says) = match reach {
+        Some(Reach::ThisComputer) => (
+            settings.filter(|key| synced.contains(key)).collect(),
+            Some(ALL_COMPUTERS),
+        ),
+        Some(Reach::AllComputers) => (
+            settings.filter(|key| !synced.contains(key)).collect(),
+            Some(ONLY_THIS_COMPUTER),
+        ),
+        _ => (HashSet::new(), None),
+    };
+    cx.set_global(RowsElsewhere {
+        read_for,
+        rows,
+        says,
+    });
+}
+
+/// Back to this computer, for a title that names another one.
+pub(crate) fn back_to_this_computer<V: 'static>(
+    p: &SettingsPalette,
+    store: &Entity<SettingsStore>,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let store = store.clone();
+    settings_sized_button(
+        p,
+        "settings-back-to-this-computer",
+        "Back to this computer",
+        None,
+        None,
+        SizedButtonVariant::Outline,
+        SizedButtonSize::Sm,
+        false,
+        None,
+        move |_: &mut V, _window, cx| {
+            store.update(cx, |store, cx| store.set_picked_machine(None, cx));
+        },
+        cx,
+    )
+}
+
+/// The title line: the page's name, "on" or "for", the computer, and what stands at the right.
+pub(crate) fn title_line(
+    p: &SettingsPalette,
+    tab: SettingsTabId,
+    word: &'static str,
+    computer: AnyElement,
+    right: Option<AnyElement>,
+) -> gpui::Div {
+    let text = || {
+        div()
+            .flex_shrink_0()
+            .text_size(px(20.0))
+            .line_height(px(26.0))
+    };
+    h_flex()
+        .w_full()
+        .min_h(px(34.0))
+        .px(px(2.0))
+        .gap_x(px(9.0))
+        .gap_y(px(6.0))
+        .flex_wrap()
+        .items_center()
+        .child(
+            text()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(hsla(p.foreground))
+                .child(ghostex_i18n::tr(tab.title())),
+        )
+        .when_some(tab.badge(), |line, badge| line.child(title_badge(badge, p)))
+        .child(
+            text()
+                .text_color(hsla(p.muted))
+                .child(ghostex_i18n::tr(word)),
+        )
+        .child(div().min_w_0().child(computer))
+        .child(div().flex_1())
+        .children(right)
+}
+
+impl GpuiSettingsModalWindow {
+    /// Before a page is drawn: a pick that is no longer saved is dropped, the pages of a computer
+    /// that went away are closed (their open questions with them), and the rows learn which of
+    /// them reach further than the title says.
+    pub(crate) fn settle_computer(&mut self, tab: SettingsTabId, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        let (gone, away) = {
+            let store = store.read(cx);
+            let picked = store.picked_machine();
+            let status = picked.map(|picked| machine_status(store, picked));
+            (
+                matches!(status, Some(None)),
+                matches!(status, Some(Some((_, Some(false))))),
+            )
+        };
+        if gone {
+            store.update(cx, |store, cx| store.set_picked_machine(None, cx));
+        }
+        if away {
+            // Accounts keeps its page: a sign-in may be running there, and it says itself that the
+            // computer can't be reached (Q2781).
+            let pages: Vec<SettingsTabId> = {
+                let store = store.read(cx);
+                self.open_tabs()
+                    .filter(|tab| {
+                        *tab != SettingsTabId::Accounts && reach(store, *tab) == Reach::Picked
+                    })
+                    .collect()
+            };
+            self.close_tabs(&pages);
+        }
+        read_rows_elsewhere(&store, tab, cx);
+    }
+
+    /// Whether `tab` waits for its computer to be back, with the card said in its place.
+    pub(crate) fn waits_for_computer(&self, tab: SettingsTabId, cx: &App) -> bool {
+        tab != SettingsTabId::Accounts && unreachable(self.store.read(cx), tab).is_some()
+    }
+
+    /// The card shown instead of a page whose computer can't be reached.
+    pub(crate) fn computer_away_card(
+        &self,
+        p: &SettingsPalette,
+        tab: SettingsTabId,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let name = unreachable(self.store.read(cx), tab)?;
+        let card = settings_section(
+            p,
+            "",
+            None,
+            None,
+            vec![settings_list_item(
+                p,
+                Some(super::fields::ListItemStatus::Warning),
+                None,
+                format!("Can't reach {name} right now"),
+                Some(
+                    div()
+                        .child("Nothing here can be changed until it's connected again.")
+                        .into_any_element(),
+                ),
+                None,
+            )],
+        )?;
+        Some(self.title_column(card.into_any_element()))
+    }
+
+    fn title_column(&self, inner: AnyElement) -> AnyElement {
+        h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .justify_center()
+            .pr(px(BODY_PADDING))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(CONTENT_MAX_WIDTH + CONTENT_GUTTER * 2.0))
+                    .px(px(CONTENT_GUTTER))
+                    .child(inner),
+            )
+            .into_any_element()
+    }
+
+    /// The page's title with its computer; `None` while the page draws its own (`draws_title`).
+    pub(crate) fn render_computer_title(
+        &mut self,
+        p: &SettingsPalette,
+        tab: SettingsTabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let store = self.store.clone();
+        let (reach, picked) = {
+            let store = store.read(cx);
+            if !draws_title(store, tab) {
+                return None;
+            }
+            (
+                reach(store, tab),
+                store.picked_machine().map(str::to_string),
+            )
+        };
+        let (word, computer) = match reach {
+            Reach::Picked => ("on", self.computer_list(p, picked.as_deref(), window, cx)),
+            Reach::ThisComputer => ("on", this_computer(p, no_row_elsewhere(cx))),
+            Reach::AllComputers => ("for", all_computers(p)),
+        };
+        let back = (reach == Reach::Picked && picked.is_some())
+            .then(|| back_to_this_computer(p, &store, cx));
+        let line = title_line(p, tab, word, computer, back);
+        Some(self.title_column(line.mt(px(8.0)).into_any_element()))
+    }
+
+    fn computer_list(
+        &mut self,
+        p: &SettingsPalette,
+        picked: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let known = states_known(self.store.read(cx));
+        // Until the states arrive every computer reads as not connected, so the picked one says
+        // nothing about it yet.
+        let options = store_choices(self.store.read(cx))
+            .into_iter()
+            .filter(|choice| choice.unavailable.is_none() || choice.machine_id.as_deref() == picked)
+            .map(|choice| MachineChoice {
+                unavailable: choice.unavailable.filter(|_| known),
+                ..choice
+            })
+            .map(|choice| choice.option())
+            .collect();
+        // An `open_select` deep link naming the picker opens it (the preview binary's open state).
+        let open_now = self.store.update(cx, |store, _| {
+            let request = store.request_mut();
+            let named = request.open_select.as_deref() == Some(PICKER_ID);
+            if named {
+                request.open_select = None;
+            }
+            named
+        });
+        computer_dropdown(
+            p,
+            PICKER_ID,
+            options,
+            picked.unwrap_or(THIS_COMPUTER),
+            ComputerDropdownLook {
+                footer: Some("Only connected computers shown".into()),
+                open_now,
+                ..ComputerDropdownLook::default()
+            },
+            |shell: &mut Self, value: String, _window, cx| {
+                let machine = (value != THIS_COMPUTER).then_some(value);
+                shell
+                    .store
+                    .clone()
+                    .update(cx, |store, cx| store.set_picked_machine(machine, cx));
+            },
+            window,
+            cx,
+        )
+    }
+}
+
+/// A computer (or all of them) that can't be picked on this page: its icon and name.
+fn fixed_computer(p: &SettingsPalette, icon: AnyElement, name: String) -> gpui::Div {
+    h_flex()
+        .h(px(32.0))
+        .min_w_0()
+        .gap(px(7.0))
+        .items_center()
+        .text_size(px(14.0))
+        .text_color(hsla(p.foreground))
+        .child(icon)
+        .child(div().min_w_0().truncate().child(name))
+}
+
+fn no_row_elsewhere(cx: &App) -> bool {
+    cx.try_global::<RowsElsewhere>()
+        .is_none_or(|shown| shown.rows.is_empty())
+}
+
+/// `only`: no row of the page reaches further, so the title says Only here.
+fn this_computer(p: &SettingsPalette, only: bool) -> AnyElement {
+    let icon =
+        crate::app::gx_chat::session_directory::machine_icon(ghostex_gx_core::LOCAL_MACHINE_ID)
+            .element(16.0, 1.0, hsla(p.foreground))
+            .into_any_element();
+    fixed_computer(p, icon, crate::host_name::local_computer_name())
+        .when(only, |line| {
+            line.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.5))
+                    .text_color(hsla(p.muted))
+                    .child(ghostex_i18n::tr("Only here")),
+            )
+        })
+        .into_any_element()
+}
+
+fn all_computers(p: &SettingsPalette) -> AnyElement {
+    let icon = settings_icon("titlebar/computers/world.svg", 16.0, p.foreground).into_any_element();
+    fixed_computer(p, icon, ghostex_i18n::tr("All your computers").to_string()).into_any_element()
+}
+
+/// The page body's place while its computer can't be reached.
+pub(crate) fn away_body(card: AnyElement) -> AnyElement {
+    v_flex()
+        .size_full()
+        .pt(px(16.0))
+        .child(card)
+        .into_any_element()
+}

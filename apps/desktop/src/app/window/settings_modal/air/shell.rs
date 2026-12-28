@@ -1,10 +1,12 @@
 //! The frame of the simple settings: the list of pages, the page's title, and the way back to Gx Max.
 
 use super::super::super::native_modal_kit::*;
+use super::super::computer_title::back_to_this_computer;
 use super::super::fields::{icon, settings_icon};
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
 use super::super::shell::{GpuiSettingsModalWindow, settings_surface};
+use super::super::tabs::machine_picker::machine_status;
 use super::main_computer::MainComputerView;
 use super::{GENERAL, PAGES, page_title};
 use crate::app::render::window_drag_region::child_window_move_region;
@@ -74,7 +76,7 @@ impl GpuiSettingsModalWindow {
                         .bg(hsla(p.raised))
                         .border_l_1()
                         .border_color(hsla(p.hairline))
-                        .child(self.air_title(p, title, cx))
+                        .child(self.air_title(p, tab, title, cx))
                         .child(body),
                 ),
         )
@@ -129,6 +131,7 @@ impl GpuiSettingsModalWindow {
     fn air_title(
         &self,
         p: &SettingsPalette,
+        tab: SettingsTabId,
         title: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -143,6 +146,22 @@ impl GpuiSettingsModalWindow {
                 "modals/settings/arrow-left.svg",
                 press,
             )
+        });
+        // Accounts can be another computer's (its sign-in, opened from a chat): the title says whose.
+        let other = {
+            let store = self.store.read(cx);
+            store
+                .picked_machine()
+                .filter(|_| tab == SettingsTabId::Accounts)
+                .and_then(|picked| machine_status(store, picked))
+                .map(|(name, _)| name)
+        };
+        let here = other
+            .is_some()
+            .then(|| back_to_this_computer(p, &self.store.clone(), cx));
+        let title_text = title.map(|title| match &other {
+            Some(name) => format!("{} {} {name}", tr_text(title), tr_text("on")).into(),
+            None => tr_text(title),
         });
         let close = round_button(
             p,
@@ -171,8 +190,9 @@ impl GpuiSettingsModalWindow {
                     .text_size(px(21.0))
                     .line_height(px(28.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .children(title.map(tr_text)),
+                    .children(title_text.map(|title| div().min_w_0().truncate().child(title))),
             )
+            .children(here.map(|here| div().flex_shrink_0().mr(px(8.0)).child(here)))
             .child(close)
             .into_any_element()
     }
