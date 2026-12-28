@@ -345,8 +345,9 @@ impl Render for GpuiFlowHelloModalWindow {
                 || FlowHelloCommand::Close,
             )],
         };
-        let inner = v_flex()
+        let content = v_flex()
             .w_full()
+            .on_children_prepainted(self.fit.listener(2.0 * PAD + MODAL_FOOTER_BUTTON_HEIGHT))
             .child(
                 v_flex()
                     .w_full()
@@ -379,8 +380,19 @@ impl Render for GpuiFlowHelloModalWindow {
                             .text_color(hsla(p.muted))
                             .child(words::tr_text(kind.says())),
                     ),
-            )
-            .child(modal_footer(buttons));
+            );
+        // On a very low screen the picture and the words scroll, and the buttons stay.
+        let content = match self.fit.scrolls() {
+            true => div()
+                .id("flow-hello-content")
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(content)
+                .into_any_element(),
+            false => content.into_any_element(),
+        };
         div()
             .id("ghostex-gpui-flow-hello")
             .size_full()
@@ -391,11 +403,13 @@ impl Render for GpuiFlowHelloModalWindow {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .child(
-                v_flex()
-                    .size_full()
-                    .p(px(PAD))
-                    .on_children_prepainted(self.fit.listener(2.0 * PAD))
-                    .child(inner),
+                v_flex().size_full().p(px(PAD)).child(content).child(
+                    div()
+                        .w_full()
+                        .flex_none()
+                        .h(px(MODAL_FOOTER_BUTTON_HEIGHT))
+                        .child(modal_footer(buttons)),
+                ),
             )
     }
 }
