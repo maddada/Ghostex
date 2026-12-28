@@ -34,6 +34,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(5);
 const UNSEEN_FOR: Duration = Duration::from_secs(90);
 /// How often the upkeep reads the setting and the CLI versions.
 const UPKEEP_EVERY: Duration = Duration::from_secs(5);
+/// How often an updated agent is looked for (`ask_agents_ahead`).
+const ASK_AHEAD_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// The Codex card's Update button (answered in session_chat_agent_restart.rs).
 pub(crate) const ACTION_UPDATE_CODEX: &str = "updateCodexForHookFree";
@@ -635,9 +637,28 @@ pub(super) fn spawn_upkeep(state: &Arc<AppState>) -> tokio::task::JoinHandle<()>
     })
 }
 
+/// Has the agents most chats run on answer what a launch asks them (agent_cli/answers.rs): all of it
+/// as gxserver starts, and later what an updated one has not said.
+fn ask_agents_ahead(starting: bool) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap_or_else(|error| error.into_inner());
+        if !starting && last.is_some_and(|last| last.elapsed() < ASK_AHEAD_EVERY) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    crate::acp::claude_chrome::ask_claude_ahead(starting);
+    crate::agents::ask_codex_ahead(starting);
+    if let Ok(home) = crate::accounts::launch::home() {
+        crate::accounts::launch::ask_claude_swap_ahead(&home, starting);
+    }
+}
+
 /// One upkeep pass; returns the setting it saw.
 fn upkeep(state: &AppState, previous: Option<bool>) -> bool {
     let home = state.paths.agent_config_home_dir().to_path_buf();
+    ask_agents_ahead(previous.is_none());
     for agent in ["claude", "codex"] {
         hook_free::refresh_cli_version(agent, &home);
     }
