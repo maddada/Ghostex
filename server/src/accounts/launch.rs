@@ -1,11 +1,15 @@
 use super::{helpers, model::*, store};
 use crate::{
+    agent_cli::answers::{self, Question},
     agents::{command_word, quote_shell_arg, reusable_account_command},
     domain::{DomainRepository, DomainStateError},
 };
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// CDXC:AgentProviders 2026-09-07 DECISION:
 /// Picking an account for a custom agent keeps its model, instructions and other command arguments. Replace only the provider invocation, retaining the original command for later account switches and resumes.
@@ -382,40 +386,36 @@ enum ShareHistory {
     RefusedOnWindows,
 }
 
-/// What `cswap run --help` said, per executable and modification time, so an update is read again.
-type ShareHistoryReadings =
-    std::collections::HashMap<PathBuf, (std::time::SystemTime, ShareHistory)>;
-static SHARE_HISTORY_HELP: std::sync::LazyLock<std::sync::Mutex<ShareHistoryReadings>> =
-    std::sync::LazyLock::new(Default::default);
+/// `cswap run --help`.
+const RUN_HELP: Question = Question {
+    id: "cswap-run-help",
+    stands: Duration::from_secs(10 * 60),
+    wait: answers::SHORT_WAIT,
+    can_mislead: true,
+};
 
 /// CDXC:AgentProviders 2026-10-16 WHY:
 /// Ghostex starts every Claude account as `cswap run <N> --share-history`, and without the flag the account's conversations fork into its own profile where the chat never looks, so the flag is never dropped. No released Claude Swap (0.16.0, which added the flag, through 0.29.0) runs it on Windows: `cswap run` printed "--share-history is not supported on Windows yet", PowerShell stayed open, and a customer's chat sat at "starting" with "hello" queued for good (2026-10-16). Ghostex's Windows build (claude_swap_build.rs) and any cswap built from realiti4/claude-swap#429 can, and the version number cannot tell them apart, but cswap's own `run --help` can: every refusing release ends the flag's help with "Not supported on Windows.", and the PR removes that sentence. `None` when the help could not be read, which refuses nothing.
 /// CDXC:AgentProviders 2026-11-07 WHY: claude-swap 1.0.0 shares history on Windows itself (realiti4/claude-swap#559) and its help says how ("On Windows, projects/ is shared either way…") without that sentence, so the same reading accepts it and every later release.
 fn share_history_support(executable: &Path) -> Option<ShareHistory> {
-    let modified = std::fs::metadata(executable)
-        .and_then(|metadata| metadata.modified())
-        .ok()?;
-    let readings = || {
-        SHARE_HISTORY_HELP
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
+    let program = executable.to_path_buf();
+    answers::ask(RUN_HELP, executable, move |limit| {
+        let mut command = crate::platform::process::background_command(program);
+        command.args(["run", "--help"]).env("COLUMNS", "200");
+        crate::agent_hooks::probing::run_command_stdout_with_timeout(command, limit)
+    })
+    .map(|help| share_history_in_help(&help, cfg!(windows)))
+}
+
+/// Has the installed cswap say what a chat on one of its accounts needs to know before one is made:
+/// what it has not said yet, or everything `again`.
+pub(crate) fn ask_claude_swap_ahead(home: &Path, again: bool) {
+    let Some(executable) = helpers::executable(home, Provider::Claude.helper()) else {
+        return;
     };
-    if let Some((at, support)) = readings().get(executable) {
-        if *at == modified {
-            return Some(*support);
-        }
+    if again || !answers::is_answered(RUN_HELP, &executable) {
+        share_history_support(&executable);
     }
-    // Outside the lock and with a time limit: a cswap that never answers (a shim that finds itself
-    // again) otherwise held every Claude account's start for good.
-    let mut command = crate::platform::process::background_command(executable);
-    command.args(["run", "--help"]).env("COLUMNS", "200");
-    let output =
-        crate::managed_tools::run::output_within(command, crate::managed_tools::run::PROBE_TIMEOUT)
-            .ok()
-            .filter(|output| output.status.success())?;
-    let support = share_history_in_help(&output.stdout, cfg!(windows));
-    readings().insert(executable.to_path_buf(), (modified, support));
-    Some(support)
 }
 
 /// What `cswap run --help` says about `--share-history` on Windows (`windows`) or elsewhere.
