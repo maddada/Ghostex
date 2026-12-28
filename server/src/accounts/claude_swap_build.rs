@@ -11,6 +11,9 @@ use crate::managed_tools::{self, Log};
 /// WHY: `uv tool install` ignores a `#sha256=` fragment on a wheel URL (a wrong hash installed fine on 2026-10-16), so Ghostex downloads the wheel itself, checks it against `SHA256` and installs the checked file.
 const GHOSTEX_BUILD: bool = true;
 const VERSION: &str = "1.9.0.post1+ghostex";
+/// Oldest upstream `claude-swap` release whose `cswap-pin` install the hourly check leaves alone
+/// (`helper_tools.rs`). Raise this when Ghostex starts to need a newer `claude-swap` release.
+const MIN_PIN_KEEP_VERSION: (u64, u64, u64) = (1, 9, 0);
 const WHEEL: &str = "claude_swap-1.9.0.post1+ghostex-py3-none-any.whl";
 const URL: &str = "https://github.com/maddada/claude-swap/releases/download/v1.9.0.post1%2Bghostex/claude_swap-1.9.0.post1%2Bghostex-py3-none-any.whl";
 const SHA256: &str = "c1e14a336cb2606d29ed3d33cff7b7aae2cb7c534fa3a49dfef092f8d385acb9";
@@ -68,6 +71,54 @@ pub(crate) fn must_replace(installed: &str) -> bool {
     }
 }
 
+/// Whether `installed` is a parseable version at least [`MIN_PIN_KEEP_VERSION`] (comparing numeric
+/// version parts, so `1.10.0 > 1.9.0`, `1.9.0.post1+ghostex` counts as `1.9.0`, and pre-releases
+/// such as `1.9.0rc1` or unparseable strings return `false`).
+pub(crate) fn meets_pin_keep_floor(installed: &str) -> bool {
+    let Some((release, prerelease)) = parse_release(installed) else {
+        return false;
+    };
+    release > MIN_PIN_KEEP_VERSION || (release == MIN_PIN_KEEP_VERSION && !prerelease)
+}
+
+/// Parses a PEP 440 / dotted release version into `((major, minor, patch), is_prerelease)`.
+fn parse_release(version: &str) -> Option<((u64, u64, u64), bool)> {
+    let trimmed = version.trim();
+    let base = trimmed
+        .strip_prefix(['v', 'V'])
+        .unwrap_or(trimmed)
+        .split('+')
+        .next()?;
+    if base.is_empty() {
+        return None;
+    }
+    let mut nums = Vec::with_capacity(3);
+    let mut prerelease = false;
+    for part in base.split('.') {
+        if let Ok(n) = part.parse::<u64>() {
+            nums.push(n);
+            continue;
+        }
+        let digit_len = part.bytes().take_while(u8::is_ascii_digit).count();
+        if digit_len > 0 {
+            if let Ok(n) = part[..digit_len].parse::<u64>() {
+                nums.push(n);
+            }
+            let suffix = part[digit_len..].to_ascii_lowercase();
+            prerelease = !suffix.starts_with("post") && !suffix.starts_with("-post");
+        } else {
+            let lower = part.to_ascii_lowercase();
+            prerelease = !lower.starts_with("post");
+        }
+        break;
+    }
+    if nums.len() < 2 {
+        return None;
+    }
+    let release = (nums[0], nums[1], nums.get(2).copied().unwrap_or(0));
+    Some((release, prerelease))
+}
+
 fn wheel(log: &Log) -> Result<PathBuf, String> {
     let dir = managed_tools::paths::tools_root().join("claude-swap");
     std::fs::create_dir_all(&dir)
@@ -116,5 +167,21 @@ mod tests {
         assert!(URL.contains(&format!("/v{}/", VERSION.replace('+', "%2B"))));
         assert_eq!(SHA256.len(), 64);
         assert!(install_command().ends_with(URL));
+    }
+
+    #[test]
+    fn pin_keep_floor_compares_versions_numerically() {
+        assert!(!meets_pin_keep_floor("1.0.0.post2+ghostex"));
+        assert!(!meets_pin_keep_floor("1.8.0"));
+        assert!(!meets_pin_keep_floor("1.8.9"));
+        assert!(!meets_pin_keep_floor("1.9.0rc1"));
+        assert!(!meets_pin_keep_floor("1.9.0.dev1"));
+        assert!(!meets_pin_keep_floor(""));
+        assert!(!meets_pin_keep_floor("unknown"));
+        assert!(meets_pin_keep_floor("1.9.0"));
+        assert!(meets_pin_keep_floor("1.9.0.post1+ghostex"));
+        assert!(meets_pin_keep_floor("1.9.1"));
+        assert!(meets_pin_keep_floor("1.10.0"));
+        assert!(meets_pin_keep_floor("2.0.0"));
     }
 }

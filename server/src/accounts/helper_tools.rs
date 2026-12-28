@@ -742,10 +742,12 @@ impl PinProbeEnv {
 
 /// Whether the hourly background check should replace the installed `cswap` at `executable`.
 ///
-/// The optional `[pin]` extra (`cswap-pin`) exists only from claude-swap 1.9.0 onward, so an
-/// install that carries it is never older than what Ghostex needs; leave it alone here so the
-/// hourly check does not swap it for our bare wheel and break the user's pin. Settings > Accounts
-/// keeps its manual Update button.
+/// Leaves an install carrying `cswap-pin` alone only when its version is known and at least
+/// `claude_swap_build::MIN_PIN_KEEP_VERSION` (1.9.0), so the hourly check does not swap a current
+/// pinned install for our bare wheel and break the user's pin. Older installs (where `cswap-pin`
+/// was injected manually) and broken installs (`version == None`, e.g. on Windows) are still
+/// replaced as before. Settings > Accounts keeps its manual Update button; note that an upstream
+/// pinned install left alone here runs without #448 and #711.
 fn should_auto_replace_claude_swap(
     home: &Path,
     executable: &Path,
@@ -756,7 +758,12 @@ fn should_auto_replace_claude_swap(
         Some(version) => claude_swap_build::must_replace(version),
         None => cfg!(windows) && claude_swap_build::pinned().is_some(),
     };
-    replace && !claude_swap_has_pin(home, executable, env)
+    if !replace {
+        return false;
+    }
+    let keep_pinned = version.is_some_and(claude_swap_build::meets_pin_keep_floor)
+        && claude_swap_has_pin(home, executable, env);
+    !keep_pinned
 }
 
 /// Pure-filesystem check (never starts `cswap`, `uv`, `pipx`, or `python`) for whether the tool
@@ -1165,7 +1172,11 @@ mod tests {
             &env
         ));
 
-        // With cswap-pin installed in site-packages: hourly check leaves it alone.
+        let without_pin_none = should_auto_replace_claude_swap(home, &shim, None, &env);
+
+        // With cswap-pin installed in site-packages: hourly check leaves known >= 1.9.0 alone,
+        // still replaces older versions (1.0.0.post2+ghostex, 1.8.0), and treats version == None
+        // the same as without the pin (repairs broken Windows installs).
         std::fs::create_dir_all(site.join("cswap_pin")).unwrap();
         assert!(!should_auto_replace_claude_swap(
             home,
@@ -1173,6 +1184,28 @@ mod tests {
             Some("1.9.0"),
             &env
         ));
+        assert!(!should_auto_replace_claude_swap(
+            home,
+            &shim,
+            Some("1.10.0"),
+            &env
+        ));
+        assert!(should_auto_replace_claude_swap(
+            home,
+            &shim,
+            Some("1.0.0.post2+ghostex"),
+            &env
+        ));
+        assert!(should_auto_replace_claude_swap(
+            home,
+            &shim,
+            Some("1.8.0"),
+            &env
+        ));
+        assert_eq!(
+            should_auto_replace_claude_swap(home, &shim, None, &env),
+            without_pin_none
+        );
     }
 
     #[test]
