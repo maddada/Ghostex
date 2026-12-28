@@ -145,13 +145,14 @@ mod os {
             return;
         };
         // Outside any update, as `frame::keep_moved_frame` moves it: AppKit reports the frame at once.
-        if pressed {
-            platform::zoom_window_to_frame(native, frame);
+        let on_its_way = if pressed {
+            platform::glide_window_to_frame(native, frame)
         } else {
             platform::set_window_frame(native, frame, 1.0);
-        }
+            std::time::Duration::ZERO
+        };
         cx.background_executor()
-            .timer(std::time::Duration::from_millis(30))
+            .timer(on_its_way + std::time::Duration::from_millis(30))
             .await;
         // Closed meanwhile, its view is gone.
         if cx.update(|_, _| ()).is_ok() {
