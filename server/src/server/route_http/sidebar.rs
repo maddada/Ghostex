@@ -455,6 +455,8 @@ pub(super) async fn route_sidebar_http(
                         &collections,
                     )?;
                     crate::settings_sync::nudge_settings_sync();
+                    drop(_event_sequence);
+                    crate::server::inbox_http::publish_mutes(&state);
                     Ok(json!({ "sidebarProjectCollections": collections }))
                 },
             )
@@ -498,6 +500,8 @@ pub(super) async fn route_sidebar_http(
                         &collections,
                     )?;
                     crate::settings_sync::nudge_settings_sync();
+                    drop(_event_sequence);
+                    crate::server::inbox_http::publish_mutes(&state);
                     Ok(json!({
                         "projectId": project_id,
                         "sidebarProjectCollections": collections,
@@ -553,6 +557,8 @@ pub(super) async fn route_sidebar_http(
                     {
                         crate::achievements::note(&state, "room-to-grow");
                     }
+                    drop(_event_sequence);
+                    crate::server::inbox_http::publish_mutes(&state);
                     Ok(json!({ "sidebarSpaces": spaces }))
                 },
             )

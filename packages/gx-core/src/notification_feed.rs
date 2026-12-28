@@ -132,6 +132,9 @@ fn normalize_item(value: &Value) -> Option<Value> {
     if raw.get("awaitingApproval") == Some(&Value::Bool(true)) {
         item.insert("awaitingApproval".into(), Value::Bool(true));
     }
+    if raw.get("muted") == Some(&Value::Bool(true)) {
+        item.insert("muted".into(), Value::Bool(true));
+    }
     if raw.get("coordinatorAsk") == Some(&Value::Bool(true)) {
         item.insert("coordinatorAsk".into(), Value::Bool(true));
     }

@@ -401,6 +401,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/deleteSyncedProjectGroup"
         | "/api/setSettingsSyncPrimary"
         | "/api/answerSettingsSyncOffer"
+        | "/api/previewSettingsSync"
+        | "/api/turnOnSettingsSync"
         | "/api/restoreSettingsSyncBackup" => remote_allowed(path),
         // The phone and a desktop connected to this computer turn Autopilot on and off and read its log too.
         "/api/autopilot" => remote_allowed(path),

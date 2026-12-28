@@ -180,6 +180,7 @@ impl NativeChatView {
                     let chat = chat.clone();
                     move |window, cx| {
                         crate::app::window::popup_frame::strip_gpui_popup_window_frame(window);
+                        crate::app::window::window_name::name_window(window, "Message", cx);
                         crate::app::window::attach_gpui_app_modal_window_to_main_window(
                             window,
                             parent_native_view,

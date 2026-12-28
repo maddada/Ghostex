@@ -13,6 +13,25 @@ pub(super) fn describe() -> String {
         .collect()
 }
 
+/// Whether a key was pressed a moment ago, where the system tells it without being asked to follow
+/// the keyboard.
+pub(super) fn typing_now() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        const MOMENT: f64 = 2.0;
+        const COMBINED_SESSION: i32 = 0;
+        const KEY_DOWN: u32 = 10;
+        #[link(name = "CoreGraphics", kind = "framework")]
+        unsafe extern "C" {
+            fn CGEventSourceSecondsSinceLastEventType(state: i32, kind: u32) -> f64;
+        }
+        // SAFETY: takes and gives plain numbers.
+        unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION, KEY_DOWN) < MOMENT }
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 pub(super) fn joined(app: &str, title: &str) -> Option<String> {
     let (app, title) = (app.trim(), title.trim());
     match (app.is_empty(), title.is_empty()) {

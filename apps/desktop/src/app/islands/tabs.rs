@@ -80,13 +80,13 @@ impl IslandsStage {
             // After the mouse closed a tab they stay where they are.
             let held = drawn.strip.held_width().is_some();
             let same = before.map(|(id, ..)| id) == shown;
-            // Nor when only the room changed after they were scrolled by hand: a pane that is no
-            // longer the focused one shows other buttons, and its tabs would jump back.
+            // Nor when only the room changed after the active one was scrolled out of view: a pane
+            // that is no longer the focused one shows other buttons, and its tabs would jump back.
             let place = before.map(|(id, index, ..)| (id, index));
             if place != shown.map(|id| (id, tile.active)) {
-                drawn.by_hand = false;
+                drawn.scrolled_away = false;
             }
-            if before != drawn.revealed && !(held && same) && !drawn.by_hand {
+            if before != drawn.revealed && !(held && same) && !drawn.scrolled_away {
                 drawn.scroll.scroll_to_item(tile.active);
             }
             (drawn.strip.clone(), drawn.scroll.clone())
@@ -139,7 +139,12 @@ impl IslandsStage {
         if x != at.x {
             scroll.set_offset(point(x, at.y));
             if let Some(bar) = self.bars.borrow_mut().get_mut(&tile) {
-                bar.by_hand = true;
+                let active = self.scene.lanes.tile(tile).map_or(0, |tile| tile.active);
+                let view = scroll.bounds();
+                bar.scrolled_away = scroll.bounds_for_item(active).is_some_and(|tab| {
+                    tab.left() + x < view.left() - px(1.0)
+                        || tab.right() + x > view.right() + px(1.0)
+                });
             }
             cx.notify();
         }

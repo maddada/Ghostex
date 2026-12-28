@@ -448,7 +448,11 @@ impl GhostexGpuiApp {
         // The sidebar's own state and this computer's stored rows, read before the first frame so
         // it is drawn settled (local_last_seen.rs); then the asynchronous read, which only acts
         // when that one failed and books the retries.
+        #[cfg(not(ghostex_web))]
+        self.restore_failed_starts(cx);
         self.gx_store_warm_start(cx);
+        #[cfg(not(ghostex_web))]
+        self.stand_failed_rows(cx);
         self.gx_store_restore_sidebar_ui(cx);
         // A machine may already have connected before the store came up, and the machine tabs are
         // built here whether or not one has. The first time, the remote computers' last-seen

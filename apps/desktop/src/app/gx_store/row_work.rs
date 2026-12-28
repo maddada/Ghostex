@@ -126,7 +126,10 @@ impl GhostexGpuiApp {
         };
         self.gx_store_say_row_work(&pending, None, cx);
         match made {
-            Some(made) => self.gx_store_finish_pending_create(Some(&pending), made, cx),
+            Some(made) => {
+                let landed = self.gx_store_finish_pending_create(Some(&pending), made, cx);
+                landed == super::create::Landed::Closed
+            }
             None => {
                 self.gx_store_cancel_pending_session(Some(&pending), cx);
                 false
