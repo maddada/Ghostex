@@ -834,9 +834,12 @@ impl NativeChatView {
     }
 
     /// A Reply box's words changed on `row`: saved `SAVE_AFTER` after the last edit. gxserver keeps
-    /// the session's one draft only (any other row read back becomes it).
+    /// the session's one draft and a suggestion's own ones (any other row read back becomes the
+    /// session's).
     fn note_reply_edit(&mut self, row: String, cx: &mut Context<Self>) {
-        if row != SESSION_REPLY_ROW {
+        if row != SESSION_REPLY_ROW
+            && !ghostex_gx_chat_core::extras::suggestion_queue::is_own_draft(&row)
+        {
             return;
         }
         self.reply_popover.unsaved.insert(row);
