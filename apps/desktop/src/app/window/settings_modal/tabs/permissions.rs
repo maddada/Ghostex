@@ -635,7 +635,7 @@ impl PermissionsTab {
                 p,
                 "Default level",
                 Some(match &self.machine_name {
-                    Some(name) => format!("How every agent on {name} asks before acting. Pairing, Easy Connect, Collab and private secret cards always ask.").into(),
+                    Some(name) => ghostex_i18n::tr_args("How every agent on {computer} asks before acting. Pairing, Easy Connect, Collab and private secret cards always ask.", &[("computer", name.as_str())]).into(),
                     None => "How every agent on this computer asks before acting. Pairing, Easy Connect, Collab and private secret cards always ask.".into(),
                 }),
                 custom.then(|| custom_note(p)),

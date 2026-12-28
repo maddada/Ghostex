@@ -170,8 +170,10 @@ impl ConnectorsTab {
                     super::super::machine_picker::label_naming(
                         "Sign out",
                         "on",
-                        super::super::machine_picker::changed_computer(self.store.read(cx))
-                            .as_deref(),
+                        super::super::machine_picker::this_computer_among_others(
+                            self.store.read(cx),
+                        )
+                        .as_deref(),
                     )
                 },
                 None,

@@ -374,7 +374,12 @@ impl AccountsTab {
                             } else if account.synced_from().is_some() {
                                 self.here_or_there(
                                     "Sign in on this computer",
-                                    |name| format!("Sign in on {name}"),
+                                    |name| {
+                                        ghostex_i18n::tr_args(
+                                            "Sign in on {computer}",
+                                            &[("computer", name)],
+                                        )
+                                    },
                                     cx,
                                 )
                             } else {
@@ -463,7 +468,12 @@ impl AccountsTab {
         } else if account.synced_from().is_some() {
             self.here_or_there(
                 "Sign in on this computer to use this account here.",
-                |name| format!("Sign in on {name} to use this account there."),
+                |name| {
+                    ghostex_i18n::tr_args(
+                        "Sign in on {computer} to use this account there.",
+                        &[("computer", name)],
+                    )
+                },
                 cx,
             )
         } else if account.needs_sign_in() {

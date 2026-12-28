@@ -585,7 +585,7 @@ impl AccountsTab {
     }
 
     /// `here` on this computer; on another one the page shows, `there` with its name, since "here"
-    /// would read as the computer the user sits at. `here` stays a whole sentence: it is translated.
+    /// would read as the computer the user sits at. Both are whole sentences: they are translated.
     pub(crate) fn here_or_there(
         &self,
         here: &str,

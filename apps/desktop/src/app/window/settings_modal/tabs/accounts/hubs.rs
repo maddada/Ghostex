@@ -1969,14 +1969,7 @@ impl AccountsTab {
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
-                                .child(super::super::machine_picker::question_naming(
-                                    "Remove this account from the hub?",
-                                    "on",
-                                    super::super::machine_picker::changed_computer(
-                                        self.store.read(cx),
-                                    )
-                                    .as_deref(),
-                                )),
+                                .child(ghostex_i18n::tr("Remove this account from the hub?")),
                         )
                         .child(muted(p, "Deletes the saved credential file from CLIProxyAPI. You can sign it in again later from the hub pane."))
                         .child(

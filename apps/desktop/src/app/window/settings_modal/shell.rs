@@ -256,10 +256,11 @@ impl GpuiSettingsModalWindow {
         self.tabs.keys().copied()
     }
 
-    pub(crate) fn close_tabs(&mut self, tabs: &[SettingsTabId]) {
-        for tab in tabs {
-            self.tabs.remove(tab);
-        }
+    /// A page with a form not finished yet (a new agent, a custom view) stays: its draft is this
+    /// computer's, and the page is drawn again when its computer is.
+    pub(crate) fn close_tabs(&mut self, tabs: &[SettingsTabId], cx: &App) {
+        self.tabs
+            .retain(|tab, view| !tabs.contains(tab) || settings_tab_open_form(view, cx).is_some());
     }
 
     /// A page with a form notified: save the open forms once its typing settles.

@@ -842,7 +842,7 @@ impl AccountsTab {
             } else if has_cli && !installed {
                 body.push(sentence(
                     p,
-                    self.here_or_there("The Copilot CLI isn't installed here, so Ghostex signs in only to read Copilot's usage.", |name| format!("The Copilot CLI isn't installed on {name}, so Ghostex signs in only to read Copilot's usage."), cx),
+                    self.here_or_there("The Copilot CLI isn't installed here, so Ghostex signs in only to read Copilot's usage.", |name| ghostex_i18n::tr_args("The Copilot CLI isn't installed on {computer}, so Ghostex signs in only to read Copilot's usage.", &[("computer", name)]), cx),
                 ));
             }
             let usage_account = account_id.filter(|_| started);

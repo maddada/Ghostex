@@ -368,7 +368,12 @@ impl AccountsTab {
                     "Reading Antigravity usage…".to_string(),
                     self.here_or_there(
                         "Ghostex is asking the Antigravity CLI on this computer.",
-                        |name| format!("Ghostex is asking the Antigravity CLI on {name}."),
+                        |name| {
+                            ghostex_i18n::tr_args(
+                                "Ghostex is asking the Antigravity CLI on {computer}.",
+                                &[("computer", name)],
+                            )
+                        },
                         cx,
                     ),
                 )
@@ -378,7 +383,10 @@ impl AccountsTab {
                     self.here_or_there(
                         "Ghostex is reading the plan usage of Grok Build on this computer.",
                         |name| {
-                            format!("Ghostex is reading the plan usage of Grok Build on {name}.")
+                            ghostex_i18n::tr_args(
+                                "Ghostex is reading the plan usage of Grok Build on {computer}.",
+                                &[("computer", name)],
+                            )
                         },
                         cx,
                     ),
@@ -784,12 +792,12 @@ impl AccountsTab {
             let (again_provider, again_id) = (provider.clone(), id.clone());
             let (card_text, button) = if antigravity {
                 (
-                    self.here_or_there("The Antigravity CLI on this computer is signed out, so Ghostex can't read its usage.", |name| format!("The Antigravity CLI on {name} is signed out, so Ghostex can't read its usage."), cx),
+                    self.here_or_there("The Antigravity CLI on this computer is signed out, so Ghostex can't read its usage.", |name| ghostex_i18n::tr_args("The Antigravity CLI on {computer} is signed out, so Ghostex can't read its usage.", &[("computer", name)]), cx),
                     "Sign in",
                 )
             } else if provider == "grok" {
                 (
-                    self.here_or_there("Grok Build on this computer is signed out or its sign-in expired, so Ghostex can't read its usage.", |name| format!("Grok Build on {name} is signed out or its sign-in expired, so Ghostex can't read its usage."), cx),
+                    self.here_or_there("Grok Build on this computer is signed out or its sign-in expired, so Ghostex can't read its usage.", |name| ghostex_i18n::tr_args("Grok Build on {computer} is signed out or its sign-in expired, so Ghostex can't read its usage.", &[("computer", name)]), cx),
                     "Sign in",
                 )
             } else {

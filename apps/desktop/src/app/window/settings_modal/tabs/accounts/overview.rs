@@ -874,7 +874,13 @@ impl AccountsTab {
                 if ends_soon || on_token.is_some() {
                     "Sign in again".to_string()
                 } else if account.synced_from().is_some() {
-                    self.here_or_there("Sign in here", |name| format!("Sign in on {name}"), cx)
+                    self.here_or_there(
+                        "Sign in here",
+                        |name| {
+                            ghostex_i18n::tr_args("Sign in on {computer}", &[("computer", name)])
+                        },
+                        cx,
+                    )
                 } else {
                     "Reconnect".to_string()
                 },
@@ -999,7 +1005,12 @@ impl AccountsTab {
                         Some(
                             self.here_or_there(
                                 "No login on this computer",
-                                |name| format!("No login on {name}"),
+                                |name| {
+                                    ghostex_i18n::tr_args(
+                                        "No login on {computer}",
+                                        &[("computer", name)],
+                                    )
+                                },
                                 cx,
                             )
                             .into(),

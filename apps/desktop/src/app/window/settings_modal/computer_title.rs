@@ -308,7 +308,7 @@ impl GpuiSettingsModalWindow {
                     })
                     .collect()
             };
-            self.close_tabs(&pages);
+            self.close_tabs(&pages, cx);
         }
         read_rows_elsewhere(&store, tab, cx);
     }
@@ -335,10 +335,15 @@ impl GpuiSettingsModalWindow {
                 p,
                 Some(super::fields::ListItemStatus::Warning),
                 None,
-                format!("Can't reach {name} right now"),
+                ghostex_i18n::tr_args(
+                    "Can't reach {computer} right now",
+                    &[("computer", name.as_str())],
+                ),
                 Some(
                     div()
-                        .child("Nothing here can be changed until it's connected again.")
+                        .child(ghostex_i18n::tr(
+                            "Nothing here can be changed until it's connected again.",
+                        ))
                         .into_any_element(),
                 ),
                 None,
