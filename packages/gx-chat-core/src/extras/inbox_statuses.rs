@@ -1265,12 +1265,14 @@ pub fn split(
         row["section"] = json!(kind_of(row));
     }
     opened.extend(notes_seen);
+    // What waits for a yes to merge comes first (row_asks.rs, CDXC:Inbox 2026-12-28).
     // Requested `--page` status pages stay ahead of unrequested proof/done rows before "N more",
     // ordered newest first within each group (W151 Q1059).
     unread.sort_by(|left, right| {
-        let left_req = left.1["requested"] == true;
-        let right_req = right.1["requested"] == true;
-        right_req.cmp(&left_req).then_with(|| right.0.cmp(&left.0))
+        let place = |row: &Value| (row["asksMerge"] == true, row["requested"] == true);
+        place(&right.1)
+            .cmp(&place(&left.1))
+            .then_with(|| right.0.cmp(&left.0))
     });
     (asks, unread, opened)
 }

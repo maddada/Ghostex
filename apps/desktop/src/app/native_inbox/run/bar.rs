@@ -195,9 +195,13 @@ fn dismisses(row: &Value, answer: &Value) -> bool {
 /// The numbered answers above the bar: Approve for what is for review, and an item's own without
 /// what the bar has.
 pub(super) fn run_item_answers(row: &Value) -> Vec<Value> {
-    let approve = &row["review"]["approve"]["command"];
-    if approve.is_object() {
-        return vec![json!({ "label": "Approve", "command": approve, "approves": true })];
+    let approve = &row["review"]["approve"];
+    if approve["command"].is_object() {
+        return vec![json!({
+            "label": crate::app::native_inbox::rows::approve_word(approve),
+            "command": approve["command"],
+            "approves": true,
+        })];
     }
     let comment = &row["comment"];
     (row["answers"].as_array().into_iter().flatten())

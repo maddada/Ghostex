@@ -80,7 +80,7 @@ impl InboxPart {
         match self {
             Self::Quick => "Quick answers",
             Self::Page => "Pages that ask you",
-            Self::Review => "To review",
+            Self::Review => "Review",
             Self::Suggestion => "Suggestions",
             Self::Finished => "Finished",
         }

@@ -27,7 +27,9 @@ use super::parts::{
 };
 use crate::app::gx_store::{InboxWrite, done_words};
 use crate::app::native_chat::fonts::label_width;
-use crate::app::native_chat::{COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, rest_word};
+use crate::app::native_chat::{
+    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, mark_text, rest_mark,
+};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_hover_wash};
@@ -76,6 +78,14 @@ pub(crate) fn row_icon(row: &Value) -> &'static str {
         "wait" => "clock",
         _ if row["finished"] == true => "circle-check",
         _ => "help-circle",
+    }
+}
+
+/// What the button that approves `approve` says: Merge when that is what it does.
+pub(super) fn approve_word(approve: &Value) -> &'static str {
+    match text(approve, "label") {
+        "Merge" => "Merge",
+        _ => "Approve",
     }
 }
 
@@ -178,22 +188,13 @@ impl InboxPage {
         } else {
             row["kind"] != "savedAnswer" && row["unread"] == false
         };
-        // The computer that holds the chat names the row, and one from before 2026-12-25 still names
-        // every row (Pictures, Page, To check; gx-chat-core `extras/inbox_review.rs`).
-        let pill = match text(review, "icon") {
-            "git-pull-request" => text(review, "pill").to_string(),
-            // How often a suggestion came up, and how many belong with it.
-            _ => text(row, "count").to_string(),
-        };
+        // How often a suggestion came up, and how many belong with it.
+        let pill = text(row, "count").to_string();
         let from = masked_string(text(row, "from"));
         let detail = match text(review, "what") {
             "" => text(row, "detail"),
             what => what,
         };
-        // Its time, where a word stands in its place.
-        let since = (row["at"].as_i64())
-            .filter(|_| ghostex_gx_chat_core::extras::row_asks::asks(row).is_some())
-            .map(|since| age(Some(since)));
         let tip = match (from.is_empty(), detail) {
             (true, "") => title.clone(),
             (true, detail) => masked_string(detail),
@@ -206,10 +207,6 @@ impl InboxPage {
             true => format!("{}\n\n{tip}", masked_string(text(row, "command"))),
             false => tip,
         };
-        let tip = match since {
-            None => tip,
-            Some(since) => format!("{tip}\n\n{since}"),
-        };
         let wash = ui_hover_wash(p.foreground);
         let open_key = key.clone();
         let menu: MenuItems = Rc::new({
@@ -219,7 +216,7 @@ impl InboxPage {
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
         let (press_name, press_menu) = (menu_name.clone(), menu.clone());
-        // At rest one word; its buttons and ⋯ take that place under the pointer or the keyboard.
+        // At rest its time; its buttons and ⋯ take that place under the pointer or the keyboard.
         let at_rest = self.at_rest(&key, cx);
         let busy = row["busy"] == true;
         let line = v_flex().id(SharedString::from(format!("inbox-row-{key}")));
@@ -340,14 +337,18 @@ impl InboxPage {
                                 )
                             })
                             .when(at_rest && !busy, |line| {
-                                let age = row["at"].as_i64().map(|since| age(Some(since)));
-                                line.child(
+                                line.children(rest_mark(row).map(|words| {
+                                    mark_text(words, at(ROW_TEXT), hsla(p.foreground))
+                                }))
+                                .child(
                                     div()
                                         .flex_shrink_0()
+                                        .min_w(at(AGE_WIDTH))
+                                        .text_right()
                                         .whitespace_nowrap()
                                         .text_size(at(ROW_TEXT))
                                         .text_color(hsla(p.muted))
-                                        .child(rest_word(row, age.unwrap_or_default())),
+                                        .child(age(row["at"].as_i64())),
                                 )
                             })
                             .when(!at_rest || busy, |line| {
@@ -487,7 +488,7 @@ impl InboxPage {
                 let row = row.clone();
                 let command = approve["command"].clone();
                 buttons.push(
-                    small_button(id("approve"), None, "Approve", false, p)
+                    small_button(id("approve"), None, approve_word(approve), false, p)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.answer(
                                 session.clone(),

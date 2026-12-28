@@ -1132,6 +1132,8 @@ in the Inbox, above Finished, with your words on its card; say in one or two sen
 at and where. A Live page that asks nothing, a report with pictures and work whose pull request
 is not merged go there by themselves, so leave the flag out for those. The user's Approve arrives as
 a message and means go ahead: merge what was waiting. Leave it out for plain news.
+A yes you wait for before a merge is never a status: ask it with needs-you add "Merge <the thing>?"
+--answer "Merge it" --answer "Not yet", and its row says Merge?.
 suggest: something you came across that is worth fixing but is not your task. It goes quietly under
 Suggestions in the Inbox (from a thread, its coordinator's Inbox) and nothing starts until the user
 presses Queue it, so don't fix it yourself. When a task is done, two at most, the worst ones; most

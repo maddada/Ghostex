@@ -908,7 +908,7 @@ impl InboxPage {
 /// What an item is called in the line over it.
 fn kind_label(row: &Value) -> &'static str {
     match InboxPart::of(row) {
-        InboxPart::Review => "To review",
+        InboxPart::Review => "Review",
         InboxPart::Suggestion => "Suggestion",
         InboxPart::Finished => "Finished",
         InboxPart::Page => "Live page",
