@@ -52,6 +52,15 @@ on:
         required: false
         default: ''
         type: string
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY:
+        required: false
+      COMPONENTS_GITHUB_TOKEN:
+        required: false
+      GHOSTEX_APPIMAGE_SIGNING_KEY:
+        required: false
+      GHOSTEX_APPIMAGE_SIGNING_PASSPHRASE:
+        required: false
   workflow_dispatch:
     inputs:
       version:
@@ -71,11 +80,7 @@ on:
         type: choice
         options: [x64, arm64]
 
-permissions:
-  attestations: write
-  contents: write
-  id-token: write
-
+# Permissions come from the caller job (read-only for build-only runs; attestations + id-token for releases).
 # Ghostex's component signing key (tooling/release-gpui/component-signing.mjs): publish-component.mjs
 # signs every component archive it records; GHOSTEX_REQUIRE_COMPONENT_SIGNATURES makes it, and the seal, refuse unsigned ones (#495).
 # The key itself is set only on the steps that publish or seal a component, never workflow-wide, so
@@ -122,6 +127,7 @@ jobs:
       # Leave out and record the parts that download on first use (release-gpui-first-use-parts.yml, tooling/first-use-parts/parts.mjs).
       GHOSTEX_FIRST_USE_PARTS_SEAL: '1'
       GHOSTEX_FIRST_USE_PARTS_OPTIONAL: ${{ inputs.build_only && '1' || '0' }}
+      GHOSTEX_FIRST_USE_PARTS_LOCAL_DIR: ${{ inputs.build_only && inputs.runtime_artifacts_ready && format('{0}/build/first-use-parts/local-assets', github.workspace) || '' }}
       LINUX_ARCH: ${{ inputs.arch }}
       LINUX_DEB_ARCH: ${{ inputs.arch == 'arm64' && 'arm64' || 'amd64' }}
       LINUX_RPM_ARCH: ${{ inputs.arch == 'arm64' && 'aarch64' || 'x86_64' }}
@@ -146,6 +152,7 @@ jobs:
       # github.token cannot write; fail before any build work when the PAT is
       # missing (see tooling/release-gpui/components-repo-setup.md).
       - name: Require the components publishing token
+        if: ${{ !inputs.build_only }}
         shell: bash
         env:
           COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
@@ -344,6 +351,28 @@ jobs:
         run: |
           mkdir -p "build/remote-gxserver-linux/$LINUX_ARCH/package"
           tar -xzf "build/runtime-artifacts/$LINUX_ARCH/gxserver-linux-$LINUX_ARCH.tar.gz" -C "build/remote-gxserver-linux/$LINUX_ARCH/package"
+      - name: Await the first-use parts of this run (build-only)
+        if: ${{ inputs.build_only && inputs.runtime_artifacts_ready }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NAMES="$(node tooling/first-use-parts/parts.mjs artifacts "linux-$LINUX_ARCH")"
+          node tooling/release-gpui/await-run-artifacts.mjs \
+            --names "$NAMES" \
+            --producer-pattern "^(first-use-parts|first_use_parts_build_only) / (plan|.*\\((linux-$LINUX_ARCH|any)\\))$" \
+            --timeout-minutes 60
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.build_only && inputs.runtime_artifacts_ready }}
+        with:
+          pattern: first-use-part-*-linux-${{ env.LINUX_ARCH }}
+          path: build/first-use-parts/local-assets
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        if: ${{ inputs.build_only && inputs.runtime_artifacts_ready }}
+        with:
+          pattern: first-use-part-*-any
+          path: build/first-use-parts/local-assets
+          merge-multiple: true
       - name: Stage the Linux desktop payload once
         env:
           GHOSTEX_COMPONENT_SIGNATURES_DEFERRED: '1'
@@ -366,10 +395,20 @@ jobs:
             apps/desktop/build/linux/Ghostex/resources/on-demand-resources.json \
             "$GHOSTEX_LINUX_PACKAGE_ROOT/opt/ghostex/resources/on-demand-resources.json"
       - name: Publish the CEF, Easy Connect helper and Source components
+        if: ${{ !inputs.build_only }}
         env:
           GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
           COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
+        run: |
+          tooling/release-gpui/linux-publish-components.sh \
+            '${{ steps.code_server_identity.outputs.component_version }}' \
+            "${{ github.workspace }}/build/runtime-artifacts/code-server-$LINUX_ARCH/${{ steps.code_server_identity.outputs.archive_name }}"
+      - name: Record the CEF, Easy Connect helper and Source component metadata (build-only)
+        if: ${{ inputs.build_only }}
+        env:
+          GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           tooling/release-gpui/linux-publish-components.sh \
             '${{ steps.code_server_identity.outputs.component_version }}' \
@@ -539,56 +578,56 @@ jobs:
           name: release-linux-rpm-${{ env.LINUX_ARCH }}
           path: build/release-gpui/${{ inputs.version }}/linux-rpm-${{ env.LINUX_ARCH }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         if: ${{ contains(inputs.packages, 'tar') }}
         with:
           name: release-linux-tar-${{ env.LINUX_ARCH }}
           path: build/release-gpui/${{ inputs.version }}/linux-tar-${{ env.LINUX_ARCH }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         if: ${{ contains(inputs.packages, 'appimage') }}
         with:
           name: release-linux-appimage-${{ env.LINUX_ARCH }}
           path: build/release-gpui/${{ inputs.version }}/linux-appimage-${{ env.LINUX_ARCH }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         if: ${{ contains(inputs.packages, 'deb') }}
         with:
           name: release-linux-deb-${{ env.LINUX_ARCH }}
           path: build/release-gpui/${{ inputs.version }}/linux-deb-${{ env.LINUX_ARCH }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         if: ${{ inputs.plan != '' && contains(inputs.packages, 'rpm') }}
         with:
           name: release-provenance-linux-rpm-${{ env.LINUX_ARCH }}
           path: build/release-gpui/${{ inputs.version }}/linux-rpm-${{ env.LINUX_ARCH }}/provenance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         if: ${{ inputs.plan != '' && contains(inputs.packages, 'tar') }}
         with:
           name: release-provenance-linux-tar-${{ env.LINUX_ARCH }}
           path: build/release-gpui/${{ inputs.version }}/linux-tar-${{ env.LINUX_ARCH }}/provenance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         if: ${{ inputs.plan != '' && contains(inputs.packages, 'appimage') }}
         with:
           name: release-provenance-linux-appimage-${{ env.LINUX_ARCH }}
           path: build/release-gpui/${{ inputs.version }}/linux-appimage-${{ env.LINUX_ARCH }}/provenance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         if: ${{ inputs.plan != '' && contains(inputs.packages, 'deb') }}
         with:
           name: release-provenance-linux-deb-${{ env.LINUX_ARCH }}
           path: build/release-gpui/${{ inputs.version }}/linux-deb-${{ env.LINUX_ARCH }}/provenance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       # A build-only run publishes no component, so a tester serves this sealed
       # archive through GHOSTEX_ON_DEMAND_BASE_URL (<base>/<downloadTag>/<asset>).
       - uses: actions/upload-artifact@v7
@@ -600,4 +639,4 @@ jobs:
             build/on-demand-components/assets/tailcat-*-linux-${{ env.LINUX_ARCH }}.tar.?z
             build/on-demand-components/components.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3

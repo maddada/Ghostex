@@ -24,6 +24,16 @@ on:
       arch:
         required: true
         type: string
+      build_only:
+        description: Reuse only with 3-day artifact retention; refuse builds and publish nothing
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      GHOSTEX_COMPONENT_SIGNING_KEY:
+        required: false
+      COMPONENTS_GITHUB_TOKEN:
+        required: false
     outputs:
       component_version:
         value: ${{ jobs.component.outputs.component_version }}
@@ -48,11 +58,7 @@ on:
         type: choice
         options: [x64, arm64]
 
-permissions:
-  attestations: write
-  contents: write
-  id-token: write
-
+# Permissions come from the caller job (read-only for build-only runs; attestations + id-token for releases).
 # Ghostex's component signing key (tooling/release-gpui/component-signing.mjs): publish-component.mjs
 # signs every component archive it records; GHOSTEX_REQUIRE_COMPONENT_SIGNATURES makes it, and the seal, refuse unsigned ones (#495).
 # The key itself is set only on the steps that publish or seal a component, never workflow-wide, so
@@ -143,8 +149,13 @@ jobs:
       # only with a maddada/Ghostex attestation from refs/heads/main, and a published asset can never be
       # replaced, so a branch run that published would leave a content-addressed version no release or local
       # build could use. A dispatch from another branch builds, verifies and uploads the Actions artifact only.
+      - name: Refuse code-server build in a build-only run
+        if: ${{ inputs.build_only && steps.probe.outputs.action == 'build' }}
+        run: |
+          echo "::error::A build-only run cannot build or publish a new code-server component."
+          exit 1
       - name: Require the components publishing token
-        if: ${{ steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
+        if: ${{ !inputs.build_only && steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
         shell: bash
         env:
           COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
@@ -258,7 +269,7 @@ jobs:
             --version '${{ steps.code_server_identity.outputs.component_version }}' \
             --platform "linux-${{ inputs.arch }}"
       - name: Publish the immutable component
-        if: ${{ steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
+        if: ${{ !inputs.build_only && steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
         env:
           GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
@@ -273,7 +284,7 @@ jobs:
             --asset-dir "$OUTPUT_DIR" \
             --output build/on-demand-components/components.json
       - name: Attest build provenance
-        if: ${{ steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
+        if: ${{ !inputs.build_only && steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: ${{ env.OUTPUT_DIR }}/${{ steps.code_server_identity.outputs.archive_name }}
@@ -292,4 +303,4 @@ jobs:
           name: ${{ steps.code_server_identity.outputs.artifact_name }}
           path: ${{ env.OUTPUT_DIR }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}

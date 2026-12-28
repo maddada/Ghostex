@@ -23,6 +23,11 @@ on:
         required: false
         default: ''
         type: string
+      build_only:
+        description: Upload 3-day Actions artifacts only; attest nothing
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       version:
@@ -40,10 +45,7 @@ on:
         required: true
         type: string
 
-permissions:
-  attestations: write
-  contents: read
-  id-token: write
+# Permissions come from the caller job (read-only for build-only runs; attestations + id-token for releases).
 
 jobs:
   package:
@@ -86,6 +88,7 @@ jobs:
           "${{ inputs.arch }}"
           "build/runtime-artifacts/${{ inputs.arch }}/gxserver-linux-${{ inputs.arch }}.tar.gz"
       - name: Attest build provenance
+        if: ${{ !inputs.build_only }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: build/release-gpui/${{ inputs.version }}/gxserver-wsl-windows-${{ inputs.arch }}/gxserver-wsl-windows-${{ inputs.arch }}.zip
@@ -94,11 +97,11 @@ jobs:
           name: release-gxserver-wsl-windows-${{ inputs.arch }}
           path: build/release-gpui/${{ inputs.version }}/gxserver-wsl-windows-${{ inputs.arch }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         if: ${{ inputs.plan != '' }}
         with:
           name: release-provenance-gxserver-wsl-windows-${{ inputs.arch }}
           path: build/release-gpui/${{ inputs.version }}/gxserver-wsl-windows-${{ inputs.arch }}/provenance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}

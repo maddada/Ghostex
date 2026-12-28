@@ -38,6 +38,10 @@ jobs:
 
   build:
     needs: validate
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
     uses: ./.github/workflows/release-gpui-android.yml
     with:
       version: ${{ inputs.version }}

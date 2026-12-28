@@ -16,6 +16,11 @@ on:
         required: false
         default: github
         type: string
+      build_only:
+        description: Upload 3-day Actions artifacts only; attest nothing
+        required: false
+        default: false
+        type: boolean
     secrets:
       ANDROID_RELEASE_KEYSTORE_BASE64:
         required: true
@@ -42,10 +47,7 @@ on:
           - github
           - play
 
-permissions:
-  attestations: write
-  contents: read
-  id-token: write
+# Permissions come from the caller job (read-only for build-only runs; attestations + id-token for releases).
 
 jobs:
   build:
@@ -298,11 +300,12 @@ jobs:
           name: ota-bundles
           path: build/release-gpui/${{ inputs.version }}/ota/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - name: Report ccache statistics
         if: ${{ always() && steps.ccache.conclusion == 'success' }}
         run: ccache --show-stats
       - name: Attest build provenance
+        if: ${{ !inputs.build_only }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: build/release-gpui/${{ inputs.version }}/${{ env.ANDROID_RELEASE_PLATFORM }}/${{ env.ANDROID_RELEASE_FILE }}
@@ -313,17 +316,17 @@ jobs:
           name: release-${{ env.ANDROID_RELEASE_PLATFORM }}-r8-mapping
           path: build/release-gpui/${{ inputs.version }}/${{ env.ANDROID_RELEASE_PLATFORM }}-r8/
           if-no-files-found: error
-          retention-days: 90
+          retention-days: ${{ inputs.build_only && 3 || 90 }}
       - uses: actions/upload-artifact@v7
         with:
           name: release-${{ env.ANDROID_RELEASE_PLATFORM }}
           path: build/release-gpui/${{ inputs.version }}/${{ env.ANDROID_RELEASE_PLATFORM }}/
           if-no-files-found: error
-          retention-days: ${{ inputs.distribution == 'play' && 90 || 14 }}
+          retention-days: ${{ inputs.build_only && 3 || (inputs.distribution == 'play' && 90 || 14) }}
       - uses: actions/upload-artifact@v7
         if: ${{ inputs.plan != '' }}
         with:
           name: release-provenance-android
           path: build/release-gpui/${{ inputs.version }}/android/provenance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}

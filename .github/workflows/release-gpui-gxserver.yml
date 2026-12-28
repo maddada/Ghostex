@@ -42,10 +42,7 @@ on:
         type: choice
         options: [x64, arm64]
 
-permissions:
-  attestations: write
-  contents: read
-  id-token: write
+# Permissions come from the caller job (read-only for build-only runs; attestations + id-token for releases).
 
 jobs:
   build:
@@ -220,11 +217,11 @@ jobs:
           name: release-gxserver-linux-${{ inputs.arch }}
           path: build/release-gpui/${{ inputs.version }}/gxserver-linux-${{ inputs.arch }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
       - uses: actions/upload-artifact@v7
         if: ${{ inputs.plan != '' }}
         with:
           name: release-provenance-gxserver-linux-${{ inputs.arch }}
           path: build/release-gpui/${{ inputs.version }}/gxserver-linux-${{ inputs.arch }}/provenance.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.build_only && 3 || 14 }}
