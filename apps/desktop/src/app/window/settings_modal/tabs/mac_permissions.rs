@@ -1,4 +1,4 @@
-//! Settings > macOS Permissions (id `macPermissions`): what macOS lets Ghostex do on a Mac, one
+//! Settings > System > Permissions (id `macPermissions`): what macOS lets Ghostex do on a Mac, one
 //! list named by what each permission is for, with Allow on a row and Allow all on top. The app
 //! reads this Mac's list and walks through System Settings (app/mac_permissions/); another Mac's
 //! list comes from its gxserver (`/api/macPermissions`) and is read-only here, because macOS only

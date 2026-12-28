@@ -41,6 +41,13 @@ ignore = [
   # yet. cargo-deny can't expire an entry: review this one by 2027-03-31, and remove it when no
   # lockfile has a zbus below 6.9.0.
   { id = "RUSTSEC-2026-0724", reason = "accepted until 2027-03-31: no fixed zbus 5.x release exists, and accesskit has no zbus 6 release yet" },
+  # field-offset 0.3.6, through gtk: the editor window compiles it on Linux, the tray helper only has it in
+  # its lockfile. Its author withdrew every version below 0.3.8 on 2026-12-27 because `apply_mut` lets
+  # safe code keep a reference longer than its value. gtk only reads the byte offset from it and nothing
+  # in either program calls `apply_mut`. 0.3.8 was hours old, and the user wants packages to be 10 days
+  # old first (2026-12-28).
+  # cargo-deny can't expire an entry: on 2027-01-07 take 0.3.8 and remove this.
+  { crate = "field-offset@0.3.6", reason = "accepted until 2027-01-07: withdrawn, but gtk never calls the faulty function; 0.3.8 is not 10 days old yet" },
 ]
 
 [licenses]

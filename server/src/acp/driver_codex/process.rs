@@ -189,7 +189,7 @@ pub(super) fn spawn_and_init_codex(
         process_gen.fetch_add(1, Ordering::AcqRel);
         *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
         state.lock().unwrap_or_else(|p| p.into_inner()).child_pid = 0;
-        let exited = child.try_wait().ok().flatten();
+        let exited = super::startup_error::exit_of_failed_start(&mut child, &err);
         stop_codex_gracefully(&transport, &mut child, &mut lifetime, child_pid);
         // Codex has stopped; its last stderr lines may still be on their way.
         let _ = stderr_done.recv_timeout(Duration::from_secs(2));

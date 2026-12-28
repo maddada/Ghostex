@@ -9,6 +9,7 @@
 //! SEE-ALSO: packages/gx-protocol/src/presentation.rs (`PresentationGbotsBot`, `PresentationGbotsChat`), packages/shared/gxserver-protocol-presentation.ts.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
 use rusqlite::Connection;
@@ -19,6 +20,12 @@ use super::record::{color_hex, list_bots};
 
 /// `gbotsBot` objects by bot id; `None` until first read.
 static BOTS: RwLock<Option<HashMap<String, Value>>> = RwLock::new(None);
+static PRESENTED_BOTS_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic in-process generation bumped whenever `BOTS` is refreshed.
+pub(crate) fn presented_bots_generation() -> u64 {
+    PRESENTED_BOTS_GEN.load(Ordering::Acquire)
+}
 
 /// Reads every bot into the copy presentations use.
 pub(crate) fn refresh_presented_bots(db: &Connection) {
@@ -70,6 +77,7 @@ pub(crate) fn refresh_presented_bots(db: &Connection) {
     *BOTS
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(map);
+    PRESENTED_BOTS_GEN.fetch_add(1, Ordering::AcqRel);
 }
 
 fn presented_bot(bot_id: &str) -> Option<Value> {

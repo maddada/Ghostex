@@ -9,7 +9,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Condvar, LazyLock, Mutex, MutexGuard,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -407,6 +407,18 @@ pub(crate) fn put_lines_back(mut lines: Vec<ChatSecretLine>) {
 static REGISTRY: LazyLock<(Mutex<Registry>, Condvar)> =
     LazyLock::new(|| (Mutex::new(Registry::default()), Condvar::new()));
 
+static SECRET_REQUESTS_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic in-process generation bumped whenever pending secret requests or their coordinator
+/// put-away/repoint state change in memory.
+pub(crate) fn generation() -> u64 {
+    SECRET_REQUESTS_GEN.load(Ordering::Acquire)
+}
+
+fn bump_generation() {
+    SECRET_REQUESTS_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
 fn registry() -> MutexGuard<'static, Registry> {
     REGISTRY
         .0
@@ -478,6 +490,9 @@ fn settle(registry: &mut Registry, now: i64) -> bool {
     registry
         .recent_saves
         .retain(|save| now - save.saved_at_ms <= SAVED_REUSE_WINDOW.as_millis() as i64);
+    if changed {
+        bump_generation();
+    }
     changed
 }
 
@@ -656,6 +671,7 @@ pub(crate) fn create(input: NewSecretRequest) -> Result<CreatedSecretRequest, Se
             collected: false,
         },
     );
+    bump_generation();
     Ok(CreatedSecretRequest { id, reused: None })
 }
 
@@ -693,6 +709,9 @@ pub(crate) fn repoint_coordinator(
                 moved = true;
             }
         }
+    }
+    if moved {
+        bump_generation();
     }
     moved
 }
@@ -747,6 +766,7 @@ pub(crate) fn put_away(id: &str, coordinator: &(String, String), away: bool) -> 
         return false;
     };
     target.dismissed_at_ms = away.then(now_ms);
+    bump_generation();
     true
 }
 
@@ -921,6 +941,7 @@ pub(crate) fn answer(
         queue_lines(lines, request, now);
     }
     recent_saves.extend(remembered);
+    bump_generation();
     drop(registry);
     REGISTRY.1.notify_all();
     Ok(())
@@ -1092,6 +1113,7 @@ pub(crate) fn cancel(id: &str) -> bool {
     let now = now_ms();
     request.answered_at_ms = Some(now);
     queue_lines(lines, request, now);
+    bump_generation();
     drop(registry);
     REGISTRY.1.notify_all();
     true
