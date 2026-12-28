@@ -103,13 +103,31 @@ fn cancel_running(key: &str) -> bool {
     running.is_some()
 }
 
-/// `path`, which a chat names from `folder` (the session's, or the home folder for `~/…`), as a
-/// whole path.
+/// Whether a chat's path starts at the root, a drive or a network share.
+fn is_whole_path(path: &str) -> bool {
+    path.starts_with(['/', '\\']) || path.get(1..2) == Some(":")
+}
+
+/// `path` as a whole path without `..`. A relative one is named from `folder`: the session's, or
+/// the home folder for `~/…`.
 fn whole_chat_path(path: &str, folder: &str) -> Option<String> {
-    let folder = folder.replace('\\', "/");
     let path = path.replace('\\', "/");
-    let mut parts: Vec<&str> = folder.trim_end_matches('/').split('/').collect();
-    for part in path.trim_start_matches("~/").split('/') {
+    // A network share, which is refused on its text.
+    if path.starts_with("//") {
+        return Some(path);
+    }
+    let folder = folder.replace('\\', "/");
+    let (start, rest) = if path.starts_with('/') {
+        ("", path.as_str())
+    } else if is_whole_path(&path) {
+        path.split_at(2)
+    } else if folder.is_empty() {
+        return None;
+    } else {
+        (folder.trim_end_matches('/'), path.trim_start_matches("~/"))
+    };
+    let mut parts: Vec<&str> = start.split('/').collect();
+    for part in rest.split('/') {
         match part {
             "" | "." => {}
             // Never above the root or the drive, the first part.
@@ -120,7 +138,7 @@ fn whole_chat_path(path: &str, folder: &str) -> Option<String> {
             part => parts.push(part),
         }
     }
-    (!folder.is_empty()).then(|| parts.join("/"))
+    Some(parts.join("/"))
 }
 
 fn toast(
@@ -526,6 +544,9 @@ pub(crate) fn bring_file(
             // the home folder Add Project's list there starts from. A relative path is
             // the project's, or from the session's own folder.
             let whole = || {
+                if is_whole_path(path) {
+                    return whole_chat_path(path, "");
+                }
                 let (endpoint, params, field) = if path.starts_with("~/") {
                     let params = json!({ "partialPath": "~", "limit": 1 });
                     ("/api/browseProjectDirectories", params, "parentPath")
@@ -543,8 +564,7 @@ pub(crate) fn bring_file(
             let climbs = path.split(['/', '\\']).any(|part| part == "..");
             if !path.starts_with("~/") && !climbs {
                 let saved = from_place(path);
-                let relative = !path.starts_with(['/', '\\']) && path.get(1..2) != Some(":");
-                if !relative || !matches!(saved, Err(DownloadError::NotFound)) {
+                if is_whole_path(path) || !matches!(saved, Err(DownloadError::NotFound)) {
                     return saved;
                 }
             }
@@ -570,5 +590,32 @@ fn download_is_running(key: &str, progress: &Arc<DownloadProgress>) -> bool {
 fn forget_download(key: &str, progress: &Arc<DownloadProgress>) {
     if download_is_running(key, progress) {
         RUNNING.with(|running| running.borrow_mut().remove(key));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whole_chat_path;
+
+    /// A whole path is never joined to the session's folder, and a share's path stays one.
+    #[test]
+    fn a_chat_path_is_made_whole() {
+        for (path, folder, whole) in [
+            ("sub/../x.blend", "/home/a/proj", "/home/a/proj/x.blend"),
+            ("../x.mov", "/home/a/proj/", "/home/a/x.mov"),
+            ("~/Desktop/x.mov", "/home/a", "/home/a/Desktop/x.mov"),
+            (
+                "/home/a/proj/sub/../x.blend",
+                "/home/a/proj",
+                "/home/a/proj/x.blend",
+            ),
+            (r"C:\p\sub\..\x.blend", r"C:\p", "C:/p/x.blend"),
+            (r"sub\..\x.blend", r"C:\p", "C:/p/x.blend"),
+            (r"\\nas\share\..\x.mov", "/home/a", "//nas/share/../x.mov"),
+        ] {
+            assert_eq!(whole_chat_path(path, folder).as_deref(), Some(whole));
+        }
+        assert_eq!(whole_chat_path("../../x.mov", "/home"), None);
+        assert_eq!(whole_chat_path("x.mov", ""), None);
     }
 }
