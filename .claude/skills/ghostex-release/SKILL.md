@@ -759,6 +759,13 @@ Merge the draft pull requests in `maddada/maddada-com` whose feature is in this
 release, deploy with `vp run deploy` in that repository, and check that each
 page loads at `https://ghostex.dev/docs/<section>/<page>`.
 
+### 8b. The small Mac installer, when it is wanted
+
+A second, smaller Mac download made from the release that is already out. It is no part of the release: a failure
+here changes nothing that is published, and the release is done without it. Start it only when the whole release run
+has finished. The steps (build and check, test, publish, `release:verify`) are in `ai/mac-installer.md`, "For each
+release". Never publish one that wasn't tested.
+
 ### 9. Announce in Discord #announcements
 
 **The release is not done until it is announced.** Once it is live (step 8

@@ -180,11 +180,7 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
             return true;
         }
         match tab {
-            // The Interface pages: one catalog section each (CDXC:Settings 2026-11-18 in model.rs).
             SettingsTabId::Theme => general.subsection_visible("theming"),
-            SettingsTabId::TextFonts => general.subsection_visible("textFonts"),
-            SettingsTabId::SizeZoom => general.subsection_visible("sizeZoom"),
-            SettingsTabId::WindowLayout => general.subsection_visible("windowLayout"),
             SettingsTabId::Hotkeys => !sections.is_empty(),
             tab if tab.is_devices_page() => super::tabs::remote::search_page_sections(store)
                 .is_none_or(|found| {

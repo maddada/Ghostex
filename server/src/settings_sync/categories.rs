@@ -489,14 +489,18 @@ impl Engine<'_> {
             // CDXC:Spaces 2026-12-12 WHY: the catalog keeps true for older profiles. A new
             // computer's initial false must not turn Spaces off on those computers when it
             // joins sync. Once a baseline exists, changes in either direction are real edits.
+            let key = ghostex_gx_core::settings_sync::setting_sync_key(
+                prefix,
+                ghostex_settings_catalog::spaces::SWITCH_KEY,
+            );
             if prefix == SIDEBAR_ORGANIZATION
-                && !self.store.value_baselines.contains_key(prefix)
-                && crate::native_mode_default::spaces_started_off(&self.state.paths)
+                && !(self.store.value_baselines.get(prefix))
+                    .is_some_and(|baseline| baseline.contains_key(&key))
+                && match self.windows_app_profile() {
+                    Some(app) => super::settings_file_owner::spaces_started_off(&app),
+                    None => crate::native_mode_default::spaces_started_off(&self.state.paths),
+                }
             {
-                let key = ghostex_gx_core::settings_sync::setting_sync_key(
-                    prefix,
-                    ghostex_settings_catalog::spaces::SWITCH_KEY,
-                );
                 if current.get(&key) == Some(&Value::Bool(false)) {
                     defaults.insert(key);
                 } else if self

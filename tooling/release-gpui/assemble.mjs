@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { validateOnDemandManifestV2 } from './on-demand-manifest.mjs';
 import { validateWindowsUpdateFeed } from './windows-update-feed.mjs';
 import { evaluateReleaseSizes, fetchPreviousStableReleaseAssets } from './size-guard.mjs';
-import { renderCustomerDownloadNotes } from './customer-downloads.mjs';
+import { macInstallerName, renderCustomerDownloadNotes } from './customer-downloads.mjs';
 import { releaseProvenanceAssetName } from './provenance.mjs';
 import {
   advanceMainWithAppcast,
@@ -489,11 +489,13 @@ function validateLiveRelease(liveRelease, { verifyProvenanceDigest = true } = {}
   if (Boolean(liveRelease.prerelease) !== expectedPrerelease) {
     throw new Error(`Live release prerelease=${liveRelease.prerelease}; expected ${expectedPrerelease}`);
   }
+  // The small Mac installer joins a release later (add-mac-installer.mjs).
+  const liveAssets = (liveRelease.assets ?? []).filter((asset) => asset.name !== macInstallerName(version));
   // A staged release grows as later stages amend it, so a stage only checks its own assets.
-  if (!publishStage && liveRelease.assets?.length !== expectedAssets.size) {
-    throw new Error(`Live release has ${liveRelease.assets?.length ?? 0} assets; expected ${expectedAssets.size}`);
+  if (!publishStage && liveAssets.length !== expectedAssets.size) {
+    throw new Error(`Live release has ${liveAssets.length} assets; expected ${expectedAssets.size}`);
   }
-  const liveByName = new Map((liveRelease.assets ?? []).map((asset) => [asset.name, asset]));
+  const liveByName = new Map(liveAssets.map((asset) => [asset.name, asset]));
   for (const [name, expectedSha] of expectedAssets) {
     if (name === provenanceAssetName && !verifyProvenanceDigest) continue;
     const asset = liveByName.get(name);
@@ -506,7 +508,7 @@ function validateLiveRelease(liveRelease, { verifyProvenanceDigest = true } = {}
     }
   }
   if (!publishStage) {
-    for (const asset of liveRelease.assets ?? []) {
+    for (const asset of liveAssets) {
       if (!expectedAssets.has(asset.name)) throw new Error(`Live release carries an unexpected asset: ${asset.name}`);
     }
   }

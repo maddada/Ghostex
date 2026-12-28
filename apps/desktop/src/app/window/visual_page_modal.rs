@@ -73,15 +73,41 @@ use std::{
 pub(crate) use super::page_band_geometry::PAGE_BAND_HEIGHT;
 
 /// How far the page stops short of the window's left, right and bottom edges, which resize the
-/// window there (Windows only).
+/// window there (`page_resize_edge` says where that is needed).
 ///
 /// CDXC:SessionChat 2026-11-26 WHY:
-/// Windows asks the window under the pointer where its resize edges are, and over the page that is the page's own browser window, which answers "inside": the page window could be resized only from its top band. The page now stops this far short of the window's left, right and bottom edges, so those strips belong to the window itself and resize it (gpui_windows' hit test for pop-ups), as a real frame rather than a hit-test override on the browser. macOS and Linux resize a window from its border over any child view, so there the page runs to the edges.
-const RESIZE_EDGE: f32 = if cfg!(all(target_os = "windows", not(ghostex_web))) {
-    6.0
-} else {
-    0.0
-};
+/// Windows asks the window under the pointer where its resize edges are, and over the page that is the page's own browser window, which answers "inside": the page window could be resized only from its top band. The page now stops this far short of the window's left, right and bottom edges, so those strips belong to the window itself and resize it (gpui_windows' hit test for pop-ups), as a real frame rather than a hit-test override on the browser. macOS resizes a window from its border over any child view, so there the page runs to the edges.
+/// CDXC:SessionChat 2026-12-28 WHY:
+/// On Linux the edges of the page window did nothing on GNOME (#3034): the window asks for no frame (`child_window_decorations`), and a window manager that respects that gives it no edges to grab either. There the page stops short too, and the window's own strips lie in the gap (`render/linux_window_edges.rs`), as the main window's frame does. Hyprland resizes a window without a frame itself, over the page too, and ignores a window that asks for it, so there the page runs to the edges.
+const RESIZE_EDGE: f32 = 6.0;
+
+/// `RESIZE_EDGE` where the page has to leave room for the window's edges, else 0. A page beside the
+/// chat has no window of its own.
+fn page_resize_edge(beside: bool) -> f32 {
+    #[cfg(all(target_os = "windows", not(ghostex_web)))]
+    let needed = {
+        let _ = beside;
+        true
+    };
+    #[cfg(all(target_os = "linux", not(ghostex_web)))]
+    let needed = !beside && !crate::linux_hyprland::running_on_hyprland();
+    #[cfg(any(target_os = "macos", ghostex_web))]
+    let needed = {
+        let _ = beside;
+        false
+    };
+    if needed { RESIZE_EDGE } else { 0.0 }
+}
+
+/// How wide the strips are that the window draws along its own edges: on Linux, where
+/// `page_resize_edge` leaves room for them. Windows answers for its edges itself.
+fn drawn_edge(beside: bool) -> f32 {
+    if cfg!(target_os = "linux") {
+        page_resize_edge(beside)
+    } else {
+        0.0
+    }
+}
 use super::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE};
 use super::page_controls::{ControlGlass, control_button, keep_open_button};
 use place::close_more_menu_on_press_beside;
@@ -791,12 +817,13 @@ impl GpuiVisualPageModalWindow {
         // window's scale, instead of 1x1 (cef/shell/browser.rs `initial_frame`), and hidden until a
         // paint has placed it there (element/cef_surface.rs `show_when_placed`), so no frame from
         // before its real size or scale is ever seen: the "collapsed to the top left" flash.
+        let edge = page_resize_edge(self.beside());
         let initial_frame = (
             gpui::Bounds::new(
-                area.origin + point(px(RESIZE_EDGE), px(PAGE_BAND_HEIGHT)),
+                area.origin + point(px(edge), px(PAGE_BAND_HEIGHT)),
                 size(
-                    (area.size.width - px(2.0 * RESIZE_EDGE)).max(px(1.0)),
-                    (area.size.height - px(PAGE_BAND_HEIGHT + RESIZE_EDGE)).max(px(1.0)),
+                    (area.size.width - px(2.0 * edge)).max(px(1.0)),
+                    (area.size.height - px(PAGE_BAND_HEIGHT + edge)).max(px(1.0)),
                 ),
             ),
             window.scale_factor(),
@@ -1383,6 +1410,9 @@ impl GpuiVisualPageModalWindow {
         } else {
             (send_bar, None)
         };
+        let strip = drawn_edge(beside);
+        let leads = leading_close.is_some() || leading_bar.is_some();
+        let trails = trailing_close.is_some() || trailing_bar.is_some();
         let drag_band = div().id("visual-page-drag-band").on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| this.close_more_menu(cx)),
@@ -1413,7 +1443,12 @@ impl GpuiVisualPageModalWindow {
                 }
                 .flex_1()
                 .min_w_0()
-                .h_full()
+                // Under the window's top edge and beside the side one, which resize it on Linux.
+                .self_end()
+                .h(px(PAGE_BAND_HEIGHT - strip))
+                .pb(px(strip))
+                .when(!leads, |drag| drag.ml(px(strip)))
+                .when(!trails, |drag| drag.mr(px(strip)))
                 .child(status),
             )
             .child(
@@ -1460,12 +1495,14 @@ impl Render for GpuiVisualPageModalWindow {
             Rc::new(|this: &mut Self, command, window, cx| this.find_command(command, window, cx)),
             cx,
         );
+        let beside = self.beside();
+        let edge = page_resize_edge(beside);
         let body = div()
             .flex_1()
             .min_h_0()
             .w_full()
-            .px(px(RESIZE_EDGE))
-            .pb(px(RESIZE_EDGE))
+            .px(px(edge))
+            .pb(px(edge))
             .children(self.surface.clone())
             .when(self.surface.is_none() && self.error.is_none(), |this| {
                 let this = this
@@ -1663,8 +1700,17 @@ impl Render for GpuiVisualPageModalWindow {
             .aria_label(self.title.clone())
             .child(band)
             // Find in the page, a row of the window's own between its band and the page.
-            .children(find_bar)
+            .children(
+                find_bar.map(|bar| div().flex_shrink_0().px(px(drawn_edge(beside))).child(bar)),
+            )
             .child(body)
+            .map(|page| {
+                #[cfg(all(target_os = "linux", not(ghostex_web)))]
+                if edge > 0.0 {
+                    return page.children(self.edge_strips(edge, window, cx));
+                }
+                page
+            })
             .children(self.change_box.shown())
     }
 }

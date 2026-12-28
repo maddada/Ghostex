@@ -162,6 +162,11 @@ function Publish-WindowsComponents {
     foreach ($ComponentPublish in $ComponentPublishes) {
         $PublishArgs = @(
             (Join-Path $RepoRoot "tooling/release-gpui/publish-component.mjs")
+        )
+        if ($env:GHOSTEX_RELEASE_BUILD_ONLY -eq "1") {
+            $PublishArgs += "--metadata-only"
+        }
+        $PublishArgs += @(
             "--component"
             $ComponentPublish.Name
             "--version"

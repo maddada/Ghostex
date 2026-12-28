@@ -464,7 +464,7 @@ fn list_command(args: &[String]) -> CliResult<()> {
         .iter()
         .filter(|entry| !hidden_here(entry, &file))
         .filter(|entry| !writable_only || entry.agent_writable)
-        // `interface` names the rail's Interface group: its four pages (Themes keeps the `theme` id).
+        // `interface` was the page Themes is now (it keeps the `theme` id).
         // `devices` names the Devices group, whose rows all have the tab `remote`; its other pages are
         // the sections of that tab.
         .filter(|entry| {

@@ -53,7 +53,7 @@ impl GpuiVisualPageModalWindow {
     /// Whether the menu offers Ask for changes: the page's bar has no room for its button, or has
     /// none and gxserver says the page can take one.
     fn offers_ask_for_changes(&self) -> bool {
-        if self.send_bar.has_items() {
+        if self.send_bar.page_has_bar() {
             // The page has the button itself, beside Submit; only the bar of an older gxserver's
             // page brings it here.
             self.send_bar.ask_folded()

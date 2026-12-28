@@ -850,11 +850,26 @@ impl NativeChatView {
         if !line.time.is_empty() {
             segments.push((format!("\u{2002}{}", line.time), None));
         }
-        let spoken = segments
+        let mut spoken = segments
             .iter()
             .map(|(piece, _)| piece.as_str())
             .collect::<String>();
-        self.quiet_line(
+        if !open && !line.calls.is_empty() {
+            spoken = format!("{spoken}, {}", line.calls);
+        }
+        // The running turn's calls so far, small and muted at the column's right end: the words are
+        // cut before them (gx-chat-core `running_words`, CDXC:SessionChat 2026-12-28).
+        let calls = (!open && !line.calls.is_empty()).then(|| {
+            div()
+                .flex_shrink_0()
+                .ml_auto()
+                .pl(px(10.0 * p.scale))
+                .text_size(px(super::cards::SINGLE_LINE_CARD.pill_text_size() * p.scale))
+                .text_color(p.quiet_dim())
+                .child(line.calls.clone())
+                .into_any_element()
+        });
+        self.quiet_line_with(
             line.key.clone(),
             spoken,
             icons,
@@ -863,6 +878,7 @@ impl NativeChatView {
             !line.empty,
             line.open_inner.clone(),
             actions,
+            calls.into_iter().collect(),
             p,
             cx,
         )

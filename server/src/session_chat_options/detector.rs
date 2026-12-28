@@ -570,7 +570,9 @@ impl SessionChatOptionDetector {
         if let Some(notice) = detected.notice.as_ref().filter(|notice| {
             crate::accounts::recovery::retryable(notice)
                 || notice.sign_in_error()
-                || notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+                || (notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+                    && notice.source
+                        == crate::session_chat_notice::SessionChatTerminalNoticeSource::Screen)
         }) {
             if let Ok(db) = open_gxserver_database(&self.paths) {
                 let repository = DomainRepository::new(&db, self.server_id.as_str());
