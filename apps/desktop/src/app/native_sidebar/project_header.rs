@@ -353,6 +353,7 @@ impl GhostexGpuiApp {
         let only_coordinator = group.only_coordinator.clone().filter(|_| home.is_none());
         let opens_coordinator = only_coordinator.clone();
         let fold_toggle = json!({"type": "toggleGroup", "groupId": id});
+        let arrow_toggle = fold_toggle.clone();
         // Where this header (or its pinned copy) was painted: its menus hang below it (menus.rs).
         let header_bounds = Rc::new(Cell::new(None::<gpui::Bounds<gpui::Pixels>>));
         // CDXC:Projects 2026-09-18 DECISION:
@@ -757,6 +758,23 @@ impl GhostexGpuiApp {
                     app.sidebar_keyboard_follow_opened(event, window, cx);
                 }),
             )
+            // Enter and Space are the click, which opens the chat here, so Left and Right fold.
+            .when(only_coordinator.is_some(), |row| {
+                let (collapsed, toggle) = (group.collapsed, arrow_toggle);
+                row.on_key_down(cx.listener(move |app, event: &gpui::KeyDownEvent, _, cx| {
+                    let folds = match event.keystroke.key.as_str() {
+                        "left" => !collapsed,
+                        "right" => collapsed,
+                        _ => return,
+                    };
+                    if !event.keystroke.modifiers.modified() {
+                        cx.stop_propagation();
+                        if folds {
+                            app.dispatch_native_sidebar_ui(toggle.clone(), cx);
+                        }
+                    }
+                }))
+            })
             // The header in the list is the stop; its pinned copy only mirrors it (sticky.rs).
             .when(!pinned, |row| {
                 self.sidebar_focus_stop(
