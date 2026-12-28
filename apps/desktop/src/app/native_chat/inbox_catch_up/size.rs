@@ -180,18 +180,17 @@ impl NativeChatView {
         ))
     }
 
-    /// The header beside its buttons, which answers a double click as the size button does.
-    pub(super) fn catch_up_size_band(
-        band: gpui::Div,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        band.id("inbox-catch-up-band").on_click(cx.listener(
-            |this, event: &gpui::ClickEvent, _, cx| {
-                if event.click_count() == 2 {
+    /// The header beside its buttons, which answers a double click as the size button does: on the
+    /// second press, since Windows tells no click count with the release.
+    pub(super) fn catch_up_size_band(band: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        band.on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                if event.click_count == 2 {
                     this.toggle_catch_up_size(cx);
                 }
-            },
-        ))
+            }),
+        )
     }
 
     fn toggle_catch_up_size(&mut self, cx: &mut Context<Self>) {
