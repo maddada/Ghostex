@@ -84,6 +84,14 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
     params: &Map<String, Value>,
     client_presence: Option<&crate::client_presence::ClientPresence>,
 ) -> Result<Value, DomainStateError> {
+    struct AcpStateInvalidator<'a>(&'a LifecycleParams);
+    impl Drop for AcpStateInvalidator<'_> {
+        fn drop(&mut self) {
+            crate::acp::channel::invalidate_channel_state(&self.0.project_id, &self.0.session_id);
+        }
+    }
+    crate::acp::channel::invalidate_channel_state(&lifecycle.project_id, &lifecycle.session_id);
+    let _invalidate_on_exit = AcpStateInvalidator(lifecycle);
     let current = require_session(repository, lifecycle)?;
     if launch_agent_mismatch(&current, read_text(params, "agentName").as_deref()) {
         let previous = normalize_agent_activity_value(
@@ -204,6 +212,7 @@ pub(crate) fn ingest_agent_hook_event(
     params: &Map<String, Value>,
     home_dir: &Path,
 ) -> Result<Value, DomainStateError> {
+    crate::acp::channel::invalidate_channel_state(&lifecycle.project_id, &lifecycle.session_id);
     ingest_agent_hook_event_with_presence(repository, lifecycle, params, home_dir, None)
 }
 

@@ -24,11 +24,11 @@ pub(super) async fn route_projects_http(
     } = request;
     Ok(match endpoint.path.as_str() {
         "/api/createProject" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 // Only gxserver and the user's own devices mark a project as a bot's.
                 let kept;
                 let params = if caller.is_user_device() {
@@ -56,11 +56,11 @@ pub(super) async fn route_projects_http(
             },
         ).await,
         "/api/updateProject" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 // The guards read the stored project by this id as text, so it must be text
                 // (session_own_limits.rs, re-check 2 of #762, R1).
                 crate::session_own_limits::require_string_ids(params, &["projectId"])?;
@@ -118,11 +118,11 @@ pub(super) async fn route_projects_http(
             },
         ).await,
         "/api/relocateProject" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 // Only the owner's own app may re-root a project whose folder is still there
                 // (`relocate_project_moving_sessions`).
                 let owner_app = matches!(caller, crate::security::Principal::Owner { .. });
@@ -151,11 +151,11 @@ pub(super) async fn route_projects_http(
             },
         ).await,
         "/api/listProjects" => handle_domain_http_as(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, _, params, _| {
+            body_json,
+            move |repository, _, params, _| {
                 if slim_payloads::wants(params, "checkOnly") {
                     Ok(crate::domain::repository::ListProjectsResult::Read(Vec::new()))
                 } else if slim_payloads::wants(params, "slim") {
@@ -195,22 +195,22 @@ pub(super) async fn route_projects_http(
             },
         ).await,
         "/api/listRecentProjects" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, _, _, _| {
+            body_json,
+            move |repository, _, _, _| {
                 repository.list_recent_projects().map(|recent_projects| {
                     moved_result("recentProjects", Value::Array(recent_projects))
                 })
             },
         ).await,
         "/api/closeProjectToRecent" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 /*
                 CDXC:Projects 2026-06-24-12:38:
                 GPUI's reused SidebarApp sends the same close-vs-remove command split as macOS. Close parks the canonical gxserver project with a server timestamp and broadcasts a presentation removal for active groups; remove remains the hard-delete endpoint.
@@ -240,11 +240,11 @@ pub(super) async fn route_projects_http(
             },
         ).await,
         "/api/restoreRecentProject" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 /*
                 CDXC:Projects 2026-06-24-12:27:
                 GPUI restores Recent Projects through gxserver project ids.
@@ -268,11 +268,11 @@ pub(super) async fn route_projects_http(
             },
         ).await,
         "/api/removeRecentProject" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 let project_id = read_project_id(params)?;
                 let project = repository.remove_recent_project(&project_id)?;
                 invalidate_places_cache(&state.paths);
@@ -288,11 +288,11 @@ pub(super) async fn route_projects_http(
             },
         ).await,
         "/api/addProjectPath" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 // Only gxserver and the user's own devices mark a project as a bot's.
                 let kept;
                 let params = if caller.is_user_device() {
@@ -383,11 +383,11 @@ pub(super) async fn route_projects_http(
                 .await
         }
         "/api/removeProject" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 // The CLI's `remove-project` passes --project-id, --path or --name, like `group-project`.
                 let project_id = resolve_sidebar_collection_project_id(repository, params)?;
                 crate::project_folder_move::refuse_if_moving(&project_id, None)?;
@@ -412,11 +412,11 @@ pub(super) async fn route_projects_http(
         `ghostex rename-project` and the sidebar's Rename row change the project's display name only: the id, folder, sessions, history, groups, board and settings stay, where remove-project + add-project lost every session record. The selector (`projectId`, `path` or `name`, as remove-project takes) and the new name (`newName`) are separate fields because `name` is a selector here. A worktree project is renamed with Rename Worktree (/api/renameWorktreeProject), which also moves its folder and branch, so this refuses one.
         */
         "/api/renameProject" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 let new_name = params
                     .get("newName")
                     .and_then(Value::as_str)
@@ -464,11 +464,11 @@ pub(super) async fn route_projects_http(
         // The icon a user gives a project (project_icon/chosen.rs), from Edit Project or
         // `ghostex project-icon`.
         "/api/setProjectIcon" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 let project_id = resolve_sidebar_collection_project_id(repository, params)?;
                 let current = repository.get_project(&project_id)?.ok_or_else(|| {
                     DomainStateError::not_found(format!("Project {project_id} does not exist."))
@@ -506,11 +506,11 @@ pub(super) async fn route_projects_http(
         // Edit Project's "Found:" line and its Look again: reads the project's folder for its logo
         // now, not at the next pass, and says which file it is.
         "/api/findProjectIcon" => handle_domain_http(
-            &state,
+            state.clone(),
             endpoint.path,
             request_id,
-            &body_json,
-            |repository, db, params, _| {
+            body_json,
+            move |repository, db, params, _| {
                 let project_id = resolve_sidebar_collection_project_id(repository, params)?;
                 let project = repository.get_project(&project_id)?.ok_or_else(|| {
                     DomainStateError::not_found(format!("Project {project_id} does not exist."))
@@ -560,11 +560,11 @@ pub(super) async fn route_projects_http(
         "/api/addProjectFolder" | "/api/removeProjectFolder" | "/api/setProjectMainFolder" => {
             let route = endpoint.path.clone();
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let project_id = resolve_sidebar_collection_project_id(repository, params)?;
                     crate::project_folder_move::refuse_if_moving(&project_id, None)?;
                     let current = repository.get_project(&project_id)?.ok_or_else(|| {

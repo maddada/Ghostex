@@ -1299,7 +1299,10 @@ impl GhostexGpuiApp {
     /// User (rail page): "account usage pinning at the bottom of the sidebar can be a toggle there in that bar at the bottom of it instead of the hidden button we have now". With the rail on, the chart at the rail's foot shows and hides the tiles in one click; the sidebar's hidden handle and its hover peek are not drawn (native_sidebar/usage.rs).
     ///
     /// CDXC:Sidebar 2026-11-21 DECISION:
-    /// User: "make this button for the usages not have a background when it is enabled or disabled. No need for that. Just make it a toggle. Should stay the same look, basically, if it is enabled, if it is pinned or not pinned." The chart looks the same whether the tiles show or not: no fill and the rail's usual icon ink, with the rail's hover fill under the pointer. This supersedes "filled while they show" above; the tooltip still says Show or Hide, and the button still reports its state to screen readers.
+    /// User: "make this button for the usages not have a background when it is enabled or disabled. No need for that. Just make it a toggle. Should stay the same look, basically, if it is enabled, if it is pinned or not pinned." The chart looks the same whether the tiles show or not: no fill and the rail's usual icon ink, with the rail's hover fill under the pointer. This supersedes "filled while they show" above; the button still reports its state to screen readers.
+    ///
+    /// CDXC:Sidebar 2026-12-28 DECISION:
+    /// User: "dont show this tooltip pls", of "Show account usage" on this button. It lay on top of the account tiles in the sidebar, right where one wants to read. The button has no tooltip in any state; its name is there for screen readers only. The other rail buttons keep theirs.
     fn render_sidebar_rail_usage_toggle(
         &self,
         appearance: &SidebarAppearance,
@@ -1309,7 +1312,7 @@ impl GhostexGpuiApp {
         let has_accounts = self.has_account_usage();
         let on = has_accounts && self.sidebar_usage_visible;
         let hover = appearance.hover;
-        let tooltip = if !has_accounts {
+        let name = if !has_accounts {
             ghostex_i18n::tr("Set up account usage")
         } else if on {
             ghostex_i18n::tr("Hide account usage")
@@ -1317,14 +1320,10 @@ impl GhostexGpuiApp {
             ghostex_i18n::tr("Show account usage")
         }
         .to_string();
-        // Hovering peeks the unpinned strip at the sidebar's bottom
-        // (`set_sidebar_rail_usage_hovered`). A GPUI element holds one hover listener and the
-        // tooltip takes the button's, so the hover lives on this wrapper, as for the sidebar's
-        // usage handle (native_sidebar/usage.rs).
-        let button = div()
+        div()
             .id("ghostex-gpui-sidebar-rail-usage")
             .role(gpui::Role::Button)
-            .aria_label(tooltip.clone())
+            .aria_label(name)
             .aria_selected(on)
             .flex_shrink_0()
             .size(px(RAIL_BUTTON))
@@ -1348,25 +1347,12 @@ impl GhostexGpuiApp {
                 }
                 app.sidebar_rail_picked(cx);
             }))
-            .rail_tooltip(
-                move |window, cx| {
-                    crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
-                        tooltip.clone(),
-                        window,
-                        cx,
-                    )
-                },
-                cx,
-            );
-        div()
-            .id("ghostex-gpui-sidebar-rail-usage-hover")
-            .flex_shrink_0()
             // Always there, so it has no menu of its own.
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            // Hovering peeks the unpinned strip at the sidebar's bottom.
             .on_hover(cx.listener(|app, hovered: &bool, _, cx| {
                 app.set_sidebar_rail_usage_hovered(*hovered && app.has_account_usage(), cx);
             }))
-            .child(button)
             .into_any_element()
     }
 }

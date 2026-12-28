@@ -655,7 +655,9 @@ impl GhostexGpuiApp {
                     if mode == "focus" {
                         let is_pending = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
                             .is_some_and(|key| ghostex_gx_core::is_pending_session_id(&key.session_id));
-                        if !is_pending {
+                        if is_pending {
+                            if let Some(row) = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id) { app.gx_store_waiting_row_clicked(&row); }
+                        } else {
                             let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
                             app.reveal_floating_sessions(cx);
                         }

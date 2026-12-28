@@ -48,6 +48,8 @@ pub struct GhostexGpuiApp {
     pub(crate) browser_url: String,
     pub(crate) active_mode: TitlebarMode,
     pub(crate) shell_focus: ShellFocusTarget,
+    /// Since when the keys go to `shell_focus`.
+    pub(crate) shell_focus_since: std::time::Instant,
     pub(crate) previous_non_command_focus: Option<ShellFocusTarget>,
     pub(crate) first_responder_target: FirstResponderTarget,
     pub(crate) first_responder_transition_suppressed_by_programmatic_focus: bool,
@@ -1090,6 +1092,9 @@ pub struct GhostexGpuiApp {
     pub(crate) titlebar_popup_menu: Option<GpuiTitlebarPopupState>,
     pub(crate) context_menu: Option<crate::app::context_menu::GpuiContextMenu>,
     pub(crate) titlebar_popup_window: Option<WindowHandle<GpuiTitlebarPopupWindow>>,
+    /// The zoom and the bell an open Notifications dropdown was last fitted to
+    /// (`fit_open_notifications_dropdown`).
+    pub(crate) notifications_dropdown_fitted: Option<(f32, Bounds<Pixels>)>,
     /// A menu dropdown drawn inside the main window instead of `titlebar_popup_window`
     /// (titlebar/in_window_popup.rs).
     pub(crate) titlebar_popup_in_window:

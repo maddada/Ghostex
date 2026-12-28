@@ -163,7 +163,7 @@ pub(super) fn spawn_and_initialize_grok(
     let init_res = match transport.call("initialize", init_params, GROK_INITIALIZE_TIMEOUT) {
         Ok(res) => res,
         Err(err) => {
-            let exited = child.try_wait().ok().flatten();
+            let exited = crate::acp::startup_error::exit_of_failed_start(&mut child, &err);
             cleanup_on_err(&transport, &mut child, &mut child_lifetime, child_pid);
             return Err(crate::acp::startup_error::startup_failure_message(
                 "Grok Native",

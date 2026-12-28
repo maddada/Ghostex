@@ -304,7 +304,7 @@ impl GhostexGpuiApp {
                 )
                 .child(
                     crate::app::native_chat::session_details::session_details_ring_label(
-                        label, text,
+                        label, text, 1.0,
                     ),
                 )
                 .tooltip(move |window, cx| {
@@ -369,7 +369,7 @@ impl GhostexGpuiApp {
             .when(compact || !summary.shows_arrows(), |half| {
                 half.child(header_icon(TITLEBAR_ICON_GIT_COMMIT, color))
             })
-            .when(!compact, |half| match summary.render() {
+            .when(!compact, |half| match summary.render(1.0) {
                 Some(rich) => half.child(rich),
                 None => half.child("Commit"),
             })

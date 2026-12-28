@@ -216,6 +216,7 @@ impl GhostexGpuiApp {
             "agentId": agent,
             "greet": true,
         });
+        let asked = self.gx_store_asked_from();
         // A preset fills the look, description and starter notes (server/src/gbots/team_file/).
         if let Some(preset) = preset {
             params["preset"] = json!(preset);
@@ -254,17 +255,14 @@ impl GhostexGpuiApp {
                     if let (Some(project_id), Some(session_id)) =
                         (chat["projectId"].as_str(), chat["sessionId"].as_str())
                     {
-                        this.dispatch_native_sidebar_ui(
-                            json!({"type": "setSidebarMode", "mode": "gbots"}),
-                            cx,
-                        );
-                        this.gx_store_focus_created_session(
-                            project_id,
-                            session_id,
-                            false,
-                            Some("chat"),
-                            cx,
-                        );
+                        let chat = ghostex_gx_core::SessionKey::local(project_id, session_id);
+                        if this.gx_store_still_where_asked(&asked, &chat) {
+                            this.dispatch_native_sidebar_ui(
+                                json!({"type": "setSidebarMode", "mode": "gbots"}),
+                                cx,
+                            );
+                        }
+                        this.gx_store_open_created_session(&asked, &chat, false, Some("chat"), cx);
                     }
                     if reply.finish(Ok(()), cx) {
                         this.release_native_app_modal_window(
