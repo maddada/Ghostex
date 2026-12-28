@@ -639,6 +639,16 @@ pub(crate) fn set_docs_drawer_glass_window(window: Option<gpui::AnyWindowHandle>
     );
 }
 
+/// `window` closed; another Ghostex window's list keeps its glass.
+pub(crate) fn forget_docs_drawer_glass_window(window: gpui::AnyWindowHandle) {
+    let _ = DOCS_DRAWER_WINDOW_ID.compare_exchange(
+        window.window_id().as_u64(),
+        u64::MAX,
+        Ordering::Relaxed,
+        Ordering::Relaxed,
+    );
+}
+
 /// The floating reveal panel draws the main window's sidebar and sessions column in a blurred
 /// window of its own, so its surfaces take glass exactly as they do docked.
 static FLOATING_REVEAL_WINDOW_ID: AtomicU64 = AtomicU64::new(u64::MAX);
