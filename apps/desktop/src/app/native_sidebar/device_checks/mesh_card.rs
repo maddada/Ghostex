@@ -15,7 +15,7 @@ use super::menu::{MenuRow, item};
 use super::mesh::{Ask, Candidate, Operation, Shown};
 use super::*;
 use crate::app::gx_chat::session_directory::{computer_icon, this_computer_icon};
-use crate::app::owner_security::computer_keys::ComputerKeys;
+use crate::app::owner_security::{computer_keys::ComputerKeys, re_added::another_saved_with};
 use crate::app::window::native_modal_kit::ComputerGlyph;
 use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
@@ -426,6 +426,7 @@ impl GhostexGpuiApp {
         members
             .iter()
             .find(|one| one.member.end.server_id == server && !one.doubled)
+            .filter(|_| another_saved_with(&server, machine).is_none())
             .cloned()
     }
 
@@ -440,11 +441,23 @@ impl GhostexGpuiApp {
         let agents = computers(c)
             .into_iter()
             .filter_map(|computer| {
-                let member = self.member_of(c, &computer.id)?;
+                let Some(member) = self.member_of(c, &computer.id) else {
+                    // One of the group by what it says: its switch is there, but not to press.
+                    let says = self.server_of(c, &computer.id)?;
+                    let mut members = shown.mesh.as_ref()?.members().iter();
+                    members.find(|one| one.member.end.server_id == says)?;
+                    let unsure = AgentsSwitch {
+                        on: false,
+                        locked: true,
+                        unsure: true,
+                    };
+                    return Some((computer.id, unsure));
+                };
                 let here = Some(&member.id) == me.as_ref();
                 let switch = AgentsSwitch {
                     on: member.access == Access::On,
                     locked: !may_change || (member.off_by_itself && !here),
+                    unsure: false,
                 };
                 Some((computer.id, switch))
             })
@@ -994,7 +1007,12 @@ impl GhostexGpuiApp {
                 continue;
             }
             let known = keys.server_of(key, pinned).map(str::to_owned);
-            let connect_back = !one.legacy && (known.is_some() || all_proved);
+            // One in the list has its id, so it may be that one.
+            let above = known.as_deref().is_some_and(|known| {
+                in_mesh(known) || machines.iter().any(|(_, s)| s.as_deref() == Some(known))
+            });
+            let known = known.filter(|_| !above);
+            let connect_back = !one.legacy && !above && (known.is_some() || all_proved);
             one.server = known;
             let row = self.let_in_row(one, connect_back, drawn.len(), cx);
             drawn.push(row);

@@ -27,6 +27,8 @@ pub(crate) struct AgentsSwitch {
     pub(crate) on: bool,
     /// It can't be changed from here.
     pub(crate) locked: bool,
+    /// It isn't certain which computer of the group this is, so nothing is switched from here.
+    pub(crate) unsure: bool,
 }
 
 /// "Fall back to Easy Connect", for all of the user's computers.
@@ -409,7 +411,16 @@ impl RemoteTab {
         id: &str,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let AgentsSwitch { on, locked } = *self.from_app.agents.get(id)?;
+        let AgentsSwitch { on, locked, unsure } = *self.from_app.agents.get(id)?;
+        if unsure {
+            return Some(list_row(
+                t,
+                AGENTS_TITLE,
+                Some(AGENTS_UNSURE),
+                value_text(t, "Can’t be changed now").into_any_element(),
+                None,
+            ));
+        }
         let set = self.from_app.set_agents.clone().filter(|_| !locked);
         let id = id.to_owned();
         Some(match set {
@@ -442,4 +453,5 @@ impl RemoteTab {
 }
 
 pub(super) const AGENTS_TITLE: &str = "Agents can use it";
+const AGENTS_UNSURE: &str = "Ghostex can’t tell for certain which of your computers this is. Connect to it once. If two of them say they are the same one, remove the one you don’t know in the list first.";
 pub(super) const AGENTS_INFO: &str = "While it’s on for two computers, their agents can read, message and start chats on each other. It gives no direct access to files, terminal or screen. Phones that use all your computers can use a computer only while it’s on there.";

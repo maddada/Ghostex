@@ -37,6 +37,9 @@ pub(super) struct Remove {
     kept: Option<String>,
     /// The gxserver behind it, as far as it is known.
     server: Option<String>,
+    /// Another saved computer has the same server id, so no pairing is told by it.
+    #[cfg(not(ghostex_web))]
+    shared: bool,
     /// The pairing the user pressed Remove on.
     pairing: Option<String>,
     name: String,
@@ -61,7 +64,13 @@ impl Remove {
     fn ends(&self, keys: &ComputerKeys, one: &LetIn) -> bool {
         let (key, pinned) = (one.key.as_deref(), one.server.as_deref());
         Some(&one.device) == self.pairing.as_ref()
-            || keys.is(key, pinned, self.saved_as(), self.server.as_deref())
+            || keys.is(key, pinned, self.saved_as(), self.own_server())
+    }
+
+    /// Its server, where no other computer can have the same.
+    #[cfg(not(ghostex_web))]
+    fn own_server(&self) -> Option<&str> {
+        self.server.as_deref().filter(|_| !self.shared)
     }
 
     /// It runs or stopped halfway: closing the page must not drop it, or the computer would keep
@@ -159,6 +168,9 @@ const SAME_ID: &str = "Two of your computers say they are this one, so both stay
 const WHICH_ONE: &str = "Ghostex can’t tell which of your computers this is, so this only removes the saved entry. If it has another row in the list, remove that too.";
 #[cfg(not(ghostex_web))]
 const SAYS_ANOTHER: &str = "It says it is another computer than the one you saved, so this only removes the saved entry. Look at the list for what else it can do.";
+
+#[cfg(not(ghostex_web))]
+const CHANGED_PLACE: &str = "Your computers just changed, so nothing more was removed. Look at the list and press Remove… on what is still there.";
 
 /// The place in the group of the member that was `pressed`, else of the computer behind `server`, or
 /// why it stays there. Two members can say they are one server: only the pressed one is certain.
@@ -274,7 +286,7 @@ impl GhostexGpuiApp {
             machine = Some(list.swap_remove(idx));
         }
         #[cfg(not(ghostex_web))]
-        let (server, member, stays, kept, name) = {
+        let (server, shared, member, stays, kept, name) = {
             let c = &self.native_sidebar.checks;
             let shown = c.mesh.shown.as_ref();
             let pressed = what
@@ -297,6 +309,7 @@ impl GhostexGpuiApp {
                 )
             };
             let mut kept = None;
+            let mut shared = false;
             let mut server = match (pressed, &id, &what.pairing) {
                 // Another one says it is this one, so only its place in the group is certain.
                 (Some(pressed), _, _) if pressed.doubled => {
@@ -311,9 +324,10 @@ impl GhostexGpuiApp {
                     if other.is_some() || !id.as_ref().is_some_and(its) {
                         machine = None;
                     }
+                    shared = other.is_some();
                     kept = other.map(|other| {
                         format!(
-                            "{other} is saved here with the same Ghostex id, so the saved entries stay. Remove each one you don’t want."
+                            "{other} is saved here with the same Ghostex id, so the saved entries stay, and so does what they can open here. Remove each one you don’t want."
                         )
                     });
                     Some(server.clone())
@@ -349,7 +363,7 @@ impl GhostexGpuiApp {
                 server = None;
             }
             let name = pressed.map(|one| one.member.end.name.clone());
-            (server, member, stays, kept, name)
+            (server, shared, member, stays, kept, name)
         };
         #[cfg(ghostex_web)]
         let (server, member, name): (Option<String>, _, Option<String>) = (None, what.member, None);
@@ -368,6 +382,8 @@ impl GhostexGpuiApp {
             stays,
             #[cfg(not(ghostex_web))]
             kept,
+            #[cfg(not(ghostex_web))]
+            shared,
             server,
             pairing: what.pairing.map(|one| one.device),
             name,
@@ -440,7 +456,10 @@ impl GhostexGpuiApp {
                 lines.push("It can’t open this computer any more.".into())
             }
             Some(_) => {}
-            None => lines.push("If it can open this computer, that ends too.".into()),
+            None if remove.own_server().is_some() || remove.pairing.is_some() => {
+                lines.push("If it can open this computer, that ends too.".into())
+            }
+            None => {}
         }
         if remove.machine.is_some() {
             lines.push(
@@ -704,6 +723,16 @@ impl GhostexGpuiApp {
                 };
                 let (member, stays) =
                     place_in_group(&shown, remove.server.as_deref(), remove.member.as_deref());
+                // Taken out meanwhile, or let in anew at another place. Which one is it now? The
+                // list shows it, and the user presses Remove on what is still there.
+                let there = |id: &str| shown.mesh.as_ref().is_some_and(|m| m.member(id).is_some());
+                if stays.is_none() && remove.member.as_deref().is_some_and(|id| !there(id)) {
+                    checks.removal = None;
+                    checks.notice = Some(CHANGED_PLACE.into());
+                    checks.mesh.shown = Some(shown);
+                    app.say_if_unseen("warning", CHANGED_PLACE.into(), "", String::new(), cx);
+                    return cx.notify();
+                }
                 let busy = checks.mesh.busy;
                 if !busy {
                     checks.mesh.shown = Some(shown);
@@ -771,6 +800,7 @@ impl GhostexGpuiApp {
         // These calls have limits of their own.
         remove.step += 1;
         let (server, pressed) = (remove.server.clone(), remove.pairing.clone());
+        let own_server = remove.own_server().map(str::to_owned);
         let machine = remove.saved_as().map(str::to_owned);
         cx.spawn(async move |app, cx| {
             let ended = async {
@@ -785,7 +815,7 @@ impl GhostexGpuiApp {
                     &answer,
                     &ComputerKeys::now(),
                     machine.as_deref(),
-                    server.as_deref(),
+                    own_server.as_deref(),
                     pressed.as_deref(),
                 );
                 for device in end {
