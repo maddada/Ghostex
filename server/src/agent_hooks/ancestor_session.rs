@@ -72,6 +72,22 @@ pub fn adopt_ancestor_session_for_cli() {
 /// live Ghostex chat attached to that job, or record a refusal when no single chat is attached.
 /// Returns `true` when daemon-hosted.
 fn adopt_claude_daemon_session_for_cli() -> bool {
+    let marked_bound = env::var("GHOSTEX_DAEMON_TARGET_BOUND").ok().as_deref() == Some("1");
+    env::remove_var("GHOSTEX_DAEMON_TARGET_BOUND");
+    // When `ghostex-mcp tools mcp` (or `ghostex tools mcp`) already resolved the target chat and
+    // got approval for it before spawning this child, keep that bound target even if the user
+    // switched or detached the background chat while waiting on the approval card. Requiring the
+    // immediate parent process to be `tools mcp` ensures an arbitrary shell command inside the
+    // daemon cannot forge this marker.
+    if marked_bound
+        && claude_daemon::parent_is_ghostex_tools_mcp()
+        && has_session_token()
+        && env::var("GHOSTEX_GLOBAL_SESSION_REF")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty())
+    {
+        return true;
+    }
     let resolution = claude_daemon::resolve_current_daemon_session();
     match resolution {
         DaemonResolution::NotDaemonHosted => false,

@@ -280,6 +280,11 @@ impl Link {
                         .dev_port
                         .clone()
                         .or_else(|| Some(server.1.to_string()));
+                    let ghostex_home = attached.ghostex_home.clone().or_else(|| {
+                        same_server
+                            .then(|| read_env("GHOSTEX_HOME").map(PathBuf::from))
+                            .flatten()
+                    });
                     Ok(ResolvedTarget {
                         server,
                         server_id: Some(attached.server_id),
@@ -289,7 +294,7 @@ impl Link {
                         zmx_session: Some(zmx_name),
                         base_url,
                         auth_token_file,
-                        ghostex_home: attached.ghostex_home,
+                        ghostex_home,
                         dev_port,
                         token,
                         from_claude_daemon: true,

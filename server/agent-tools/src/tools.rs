@@ -195,6 +195,10 @@ impl Server {
                 .env_remove("GHOSTEX_NATIVE_SESSION_ID")
                 .env_remove("ZMX_SESSION")
                 .env_remove("GHOSTEX_SESSION_STATE_FILE")
+                .env_remove("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")
+                .env_remove("GHOSTEX_HOME")
+                .env_remove("GHOSTEX_GXSERVER_DEV_PORT")
+                .env("GHOSTEX_DAEMON_TARGET_BOUND", "1")
                 .env("GHOSTEX_SESSION_TOKEN", &target.token)
                 .env("GHOSTEX_GXSERVER_BASE_URL", &target.base_url);
             if let Some(global_ref) = &target.caller_session {

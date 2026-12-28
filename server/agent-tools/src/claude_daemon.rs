@@ -130,7 +130,37 @@ pub trait ProcessInspector {
     fn arguments(&self, pid: u32) -> Option<Vec<String>>;
     fn environment(&self, pid: u32) -> Option<Vec<(String, String)>>;
     fn is_alive(&self, pid: u32, proc_start: Option<&str>) -> bool;
+    fn process_started_at_ms(&self, _pid: u32) -> Option<i64> {
+        None
+    }
     fn claude_attach_candidates(&self) -> Vec<(u32, Vec<String>)>;
+}
+
+/// Returns `true` when this process's immediate parent is `ghostex-mcp tools mcp` or
+/// `ghostex`/`gxserver tools mcp` (which already resolved the daemon chat and obtained approval
+/// before spawning a `ghostex` CLI child).
+pub fn parent_is_ghostex_tools_mcp() -> bool {
+    let inspector = os::OsInspector::new();
+    parent_is_ghostex_tools_mcp_in(&inspector)
+}
+
+pub(crate) fn parent_is_ghostex_tools_mcp_in(inspector: &dyn ProcessInspector) -> bool {
+    let Some(ppid) = inspector.parent(inspector.current_pid()) else {
+        return false;
+    };
+    let Some(stem) = inspector.executable_stem(ppid) else {
+        return false;
+    };
+    let stem = stem.trim_start_matches('-').to_ascii_lowercase();
+    let stem = stem.strip_suffix(".exe").unwrap_or(&stem);
+    if !matches!(stem, "ghostex-mcp" | "ghostex" | "gxserver") {
+        return false;
+    }
+    let Some(args) = inspector.arguments(ppid) else {
+        return false;
+    };
+    args.get(1).map(String::as_str) == Some("tools")
+        && args.get(2).map(String::as_str) == Some("mcp")
 }
 
 /// Detects whether this process runs inside Claude Code's background daemon.
@@ -264,7 +294,14 @@ pub fn resolve_job_session_in(
                 continue;
             };
             let proc_start = record["procStart"].as_str();
-            if !inspector.is_alive(pid, proc_start) {
+            let started_at_ms = record["startedAt"].as_i64();
+            if !inspector.is_alive(pid, proc_start)
+                || !record_matches_process_start(
+                    inspector.process_started_at_ms(pid),
+                    started_at_ms,
+                    proc_start,
+                )
+            {
                 continue;
             }
             match record["kind"].as_str() {
@@ -562,6 +599,82 @@ pub(super) fn is_claude_version_path(path: &str) -> bool {
     lower.contains("/claude/versions/") || lower.contains("\\claude\\versions\\")
 }
 
+fn is_claude_code_package_script(script: &str) -> bool {
+    let lower = script.to_ascii_lowercase();
+    lower.contains("/@anthropic-ai/claude-code/")
+        || lower.contains("\\@anthropic-ai\\claude-code\\")
+}
+
+/// How much later than the record's `startedAt` a Unix process may have started and still be the
+/// process that wrote the record (matches `server/src/agent_hooks/claude_session_record.rs`).
+const RECORD_START_SLACK_MS: i64 = 2_000;
+
+/// Checks whether a live process started at `process_start_ms` (whole-second ms since Unix epoch)
+/// can be the process described by a `<config>/sessions/<pid>.json` record.
+pub(crate) fn record_matches_process_start(
+    process_start_ms: Option<i64>,
+    started_at_ms: Option<i64>,
+    proc_start: Option<&str>,
+) -> bool {
+    let Some(process_start_ms) = process_start_ms else {
+        return true;
+    };
+    if let Some(started_at_ms) = started_at_ms.filter(|value| *value > 0) {
+        return process_start_ms <= started_at_ms + RECORD_START_SLACK_MS;
+    }
+    match proc_start.and_then(parse_utc_lstart) {
+        Some(record_start_ms) => (record_start_ms - process_start_ms).abs() <= 1_000,
+        None => true,
+    }
+}
+
+/// Parses UTC `ps -o lstart=` output (`"Thu Nov  5 14:27:39 2026"`) into ms since Unix epoch
+/// without adding a date-parsing crate to `ghostex-mcp`.
+fn parse_utc_lstart(text: &str) -> Option<i64> {
+    let parts: Vec<&str> = text.split_whitespace().collect();
+    if parts.len() != 5 {
+        return None;
+    }
+    let month: u32 = match parts[1] {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let day: u32 = parts[2].parse().ok()?;
+    let year: i64 = parts[4].parse().ok()?;
+    if !(1..=31).contains(&day) || !(1970..=9999).contains(&year) {
+        return None;
+    }
+    let mut hms = parts[3].split(':');
+    let hour: u32 = hms.next()?.parse().ok()?;
+    let minute: u32 = hms.next()?.parse().ok()?;
+    let second: u32 = hms.next()?.parse().ok()?;
+    if hms.next().is_some() || hour >= 24 || minute >= 60 || second > 60 {
+        return None;
+    }
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days
+        .checked_mul(86_400)?
+        .checked_add(i64::from(hour) * 3_600 + i64::from(minute) * 60 + i64::from(second))?;
+    secs.checked_mul(1_000)
+}
+
 fn basename_lower(program: &str) -> String {
     let base = program
         .rsplit(['/', '\\'])
@@ -593,6 +706,8 @@ pub(super) fn claude_argv_tail<'a>(
             || script_base == "openclaude"
             || script_base.starts_with("claude.")
             || script_base.starts_with("openclaude.")
+            || (matches!(script_base.as_str(), "cli.js" | "cli.mjs")
+                && is_claude_code_package_script(script))
         {
             return Some(&argv[2..]);
         }

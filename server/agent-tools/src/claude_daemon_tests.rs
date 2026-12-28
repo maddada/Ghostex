@@ -15,6 +15,7 @@ struct FakeProc {
 struct FakeInspector {
     current: u32,
     procs: HashMap<u32, FakeProc>,
+    started_at_ms: HashMap<u32, i64>,
 }
 
 impl FakeInspector {
@@ -22,11 +23,16 @@ impl FakeInspector {
         Self {
             current,
             procs: HashMap::new(),
+            started_at_ms: HashMap::new(),
         }
     }
 
     fn add(&mut self, pid: u32, proc: FakeProc) {
         self.procs.insert(pid, proc);
+    }
+
+    fn set_started_at_ms(&mut self, pid: u32, ms: i64) {
+        self.started_at_ms.insert(pid, ms);
     }
 }
 
@@ -61,6 +67,9 @@ impl ProcessInspector for FakeInspector {
             Some(expected) => p.proc_start.as_deref() == Some(expected),
             None => true,
         }
+    }
+    fn process_started_at_ms(&self, pid: u32) -> Option<i64> {
+        self.started_at_ms.get(&pid).copied()
     }
     fn claude_attach_candidates(&self) -> Vec<(u32, Vec<String>)> {
         self.procs
@@ -656,4 +665,246 @@ fn security_json_lookup_reads_only_matching_session_gxs_token_never_owner_token(
         None
     );
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn npm_claude_code_cli_js_is_accepted_but_other_cli_js_is_not() {
+    let npm_attach = vec![
+        "node".to_string(),
+        "/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js".to_string(),
+        "attach".to_string(),
+        "job-npm".to_string(),
+    ];
+    assert_eq!(attach_target(&npm_attach).as_deref(), Some("job-npm"));
+
+    let win_npm_attach = vec![
+        "node.exe".to_string(),
+        "C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js"
+            .to_string(),
+        "attach".to_string(),
+        "job-win".to_string(),
+    ];
+    assert_eq!(attach_target(&win_npm_attach).as_deref(), Some("job-win"));
+
+    let other_cli = vec![
+        "node".to_string(),
+        "/opt/other-tool/cli.js".to_string(),
+        "attach".to_string(),
+        "job-other".to_string(),
+    ];
+    assert_eq!(attach_target(&other_cli), None);
+
+    // Parked interactive npm cli.js resolves as a Claude viewer.
+    let cfg = temp_claude_dir("npm-parked");
+    fs::write(
+        cfg.join("sessions/500.json"),
+        json!({"pid": 500, "kind": "interactive", "parkedJobId": "job-npm"}).to_string(),
+    )
+    .unwrap();
+    let mut inspector = FakeInspector::new(900);
+    add_zmx_pane(&mut inspector, 10, 11, "S1-P1-G1");
+    inspector.add(
+        500,
+        FakeProc {
+            parent: Some(11),
+            stem: "node".into(),
+            path: Some("/usr/bin/node".into()),
+            args: vec![
+                "node".into(),
+                "/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js".into(),
+            ],
+            env: vec![
+                ("GHOSTEX_GLOBAL_SESSION_REF".into(), "S1:P1:G1".into()),
+                ("GHOSTEX_SESSION_TOKEN".into(), "gxs_npm".into()),
+            ],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    match resolve_job_session_in(&inspector, &cfg, "job-npm") {
+        DaemonResolution::Attached(s) => {
+            assert_eq!(s.global_ref(), "S1:P1:G1");
+            assert_eq!(s.session_token.as_deref(), Some("gxs_npm"));
+        }
+        other => panic!("expected Attached for npm cli.js viewer, got {other:?}"),
+    }
+    fs::remove_dir_all(&cfg).unwrap();
+}
+
+#[test]
+fn stale_unix_record_whose_pid_was_reused_by_newer_claude_is_ignored() {
+    // Regression guard: an old parked record whose PID now belongs to a newer Claude in another
+    // chat must not turn a single valid attachment into Ambiguous.
+    let cfg = temp_claude_dir("unix-reuse");
+    let stale_started_at_ms: i64 = 1_790_829_608_184;
+    let newer_process_start_ms: i64 = 1_793_881_104_000;
+    let live_process_start_ms: i64 = 1_793_888_859_000;
+
+    // Stale record in chat B (reused PID 300 started much later than record's startedAt).
+    fs::write(
+        cfg.join("sessions/300.json"),
+        json!({
+            "pid": 300,
+            "kind": "interactive",
+            "parkedJobId": "job1",
+            "startedAt": stale_started_at_ms
+        })
+        .to_string(),
+    )
+    .unwrap();
+    // Genuine live record in chat A (startedAt is ~1.9s after process start).
+    fs::write(
+        cfg.join("sessions/301.json"),
+        json!({
+            "pid": 301,
+            "kind": "interactive",
+            "parkedJobId": "job1",
+            "startedAt": 1_793_888_860_922_i64
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let mut inspector = FakeInspector::new(900);
+    add_zmx_pane(&mut inspector, 10, 11, "S1-P1-G1");
+    add_zmx_pane(&mut inspector, 20, 21, "S1-P2-G2");
+    inspector.add(
+        300,
+        FakeProc {
+            parent: Some(21),
+            stem: "claude".into(),
+            path: None,
+            args: vec!["claude".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    inspector.set_started_at_ms(300, newer_process_start_ms);
+    inspector.add(
+        301,
+        FakeProc {
+            parent: Some(11),
+            stem: "claude".into(),
+            path: None,
+            args: vec!["claude".into()],
+            env: vec![
+                ("GHOSTEX_GLOBAL_SESSION_REF".into(), "S1:P1:G1".into()),
+                ("GHOSTEX_SESSION_TOKEN".into(), "gxs_chat1".into()),
+            ],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    inspector.set_started_at_ms(301, live_process_start_ms);
+
+    match resolve_job_session_in(&inspector, &cfg, "job1") {
+        DaemonResolution::Attached(s) => assert_eq!(s.global_ref(), "S1:P1:G1"),
+        other => panic!("expected Attached to chat 1, got {other:?}"),
+    }
+
+    // Also verify procStart UTC lstart fallback without startedAt.
+    assert!(record_matches_process_start(
+        Some(1_793_888_859_000),
+        None,
+        Some("Thu Nov  5 14:27:39 2026"),
+    ));
+    assert!(!record_matches_process_start(
+        Some(1_793_881_104_000),
+        None,
+        Some("Thu Oct  1 04:40:07 2026"),
+    ));
+    fs::remove_dir_all(&cfg).unwrap();
+}
+
+#[test]
+fn parent_is_ghostex_tools_mcp_matches_only_direct_tools_mcp_parent() {
+    let mut from_mcp = FakeInspector::new(50);
+    from_mcp.add(
+        40,
+        FakeProc {
+            parent: Some(10),
+            stem: "ghostex-mcp".into(),
+            path: None,
+            args: vec![
+                "ghostex-mcp".into(),
+                "tools".into(),
+                "mcp".into(),
+                "--cli".into(),
+                "/bin/ghostex".into(),
+            ],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    from_mcp.add(
+        50,
+        FakeProc {
+            parent: Some(40),
+            stem: "ghostex".into(),
+            path: None,
+            args: vec!["ghostex".into(), "work".into(), "item".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    assert!(parent_is_ghostex_tools_mcp_in(&from_mcp));
+
+    // Windows / fallback install where parent stays `ghostex.exe tools mcp`.
+    let mut from_cli_mcp = FakeInspector::new(50);
+    from_cli_mcp.add(
+        40,
+        FakeProc {
+            parent: Some(10),
+            stem: "ghostex.exe".into(),
+            path: None,
+            args: vec!["ghostex.exe".into(), "tools".into(), "mcp".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    from_cli_mcp.add(
+        50,
+        FakeProc {
+            parent: Some(40),
+            stem: "ghostex.exe".into(),
+            path: None,
+            args: vec!["ghostex.exe".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    assert!(parent_is_ghostex_tools_mcp_in(&from_cli_mcp));
+
+    // A Bash child trying to impersonate a pre-bound target has `bash` as parent -> rejected.
+    let mut from_bash = FakeInspector::new(50);
+    from_bash.add(
+        40,
+        FakeProc {
+            parent: Some(10),
+            stem: "bash".into(),
+            path: None,
+            args: vec!["bash".into(), "-c".into(), "ghostex agents whoami".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    from_bash.add(
+        50,
+        FakeProc {
+            parent: Some(40),
+            stem: "ghostex".into(),
+            path: None,
+            args: vec!["ghostex".into(), "agents".into(), "whoami".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    assert!(!parent_is_ghostex_tools_mcp_in(&from_bash));
 }

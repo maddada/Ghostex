@@ -17,13 +17,28 @@ impl OsInspector {
         Self
     }
 
-    fn stat_state_and_ppid(pid: u32) -> Option<(char, u32)> {
+    fn stat_state_ppid_and_starttime(pid: u32) -> Option<(char, u32, u64)> {
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         let after_name = &stat[stat.rfind(')')? + 1..];
         let mut fields = after_name.split_whitespace();
         let state = fields.next()?.chars().next()?;
         let ppid = fields.next()?.parse::<u32>().ok()?;
-        Some((state, ppid))
+        // Field 22 (`starttime`) is 18 whitespace tokens after `ppid` (index 19 after `)`).
+        let starttime = fields.nth(17)?.parse::<u64>().ok()?;
+        Some((state, ppid, starttime))
+    }
+
+    fn boot_time_secs() -> Option<u64> {
+        let stat = fs::read_to_string("/proc/stat").ok()?;
+        stat.lines()
+            .find_map(|line| line.strip_prefix("btime "))
+            .and_then(|value| value.trim().parse::<u64>().ok())
+    }
+
+    fn clock_ticks_per_sec() -> Option<u64> {
+        // SAFETY: `sysconf(_SC_CLK_TCK)` has no preconditions.
+        let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        u64::try_from(hz).ok().filter(|value| *value > 0)
     }
 }
 
@@ -34,7 +49,7 @@ impl ProcessInspector for OsInspector {
     }
 
     fn parent(&self, pid: u32) -> Option<u32> {
-        let (_, ppid) = Self::stat_state_and_ppid(pid)?;
+        let (_, ppid, _) = Self::stat_state_ppid_and_starttime(pid)?;
         (ppid > 1 && ppid != pid).then_some(ppid)
     }
 
@@ -83,7 +98,18 @@ impl ProcessInspector for OsInspector {
         if unsafe { libc::kill(pid as libc::pid_t, 0) } != 0 {
             return false;
         }
-        Self::stat_state_and_ppid(pid).is_none_or(|(state, _)| state != 'Z')
+        Self::stat_state_ppid_and_starttime(pid).is_none_or(|(state, _, _)| state != 'Z')
+    }
+
+    fn process_started_at_ms(&self, pid: u32) -> Option<i64> {
+        let (state, _, ticks) = Self::stat_state_ppid_and_starttime(pid)?;
+        if state == 'Z' {
+            return None;
+        }
+        let boot_secs = Self::boot_time_secs()?;
+        let hz = Self::clock_ticks_per_sec()?;
+        let seconds = boot_secs.checked_add(ticks / hz)?;
+        i64::try_from(seconds).ok()?.checked_mul(1_000)
     }
 
     fn claude_attach_candidates(&self) -> Vec<(u32, Vec<String>)> {
@@ -108,7 +134,7 @@ impl ProcessInspector for OsInspector {
             if meta.uid() != own_uid {
                 continue;
             }
-            if Self::stat_state_and_ppid(pid).is_some_and(|(state, _)| state == 'Z') {
+            if Self::stat_state_ppid_and_starttime(pid).is_some_and(|(state, _, _)| state == 'Z') {
                 continue;
             }
             let Some(argv) = self.arguments(pid) else {
@@ -289,6 +315,18 @@ impl ProcessInspector for OsInspector {
     fn is_alive(&self, pid: u32, _proc_start: Option<&str>) -> bool {
         const MACOS_SZOMB: u32 = 5;
         pid > 1 && Self::bsd_info(pid).is_some_and(|info| info.pbi_status != MACOS_SZOMB)
+    }
+
+    fn process_started_at_ms(&self, pid: u32) -> Option<i64> {
+        const MACOS_SZOMB: u32 = 5;
+        if pid <= 1 {
+            return None;
+        }
+        let info = Self::bsd_info(pid)?;
+        if info.pbi_status == MACOS_SZOMB {
+            return None;
+        }
+        i64::try_from(info.pbi_start_tvsec).ok()?.checked_mul(1_000)
     }
 
     fn claude_attach_candidates(&self) -> Vec<(u32, Vec<String>)> {
