@@ -72,7 +72,7 @@ mod dock_row_card;
 mod draft_project_picker;
 pub(crate) mod edit_shortcuts;
 mod error_card;
-mod file_actions;
+pub(crate) mod file_actions;
 mod file_change_card;
 mod files_links;
 mod first_message_card;

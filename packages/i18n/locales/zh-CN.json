@@ -10225,9 +10225,13 @@
  "that computer": "那台电脑",
  "{done} of {total}": "{done} / {total}",
  "There isn't enough free space on this computer.": "这台电脑的可用空间不足。",
- "Only pictures, videos, audio, PDFs and text can be downloaded from outside the project.": "项目以外只能下载图片、视频、音频、PDF 和文本。",
  "The file changed while it was downloading. Try again.": "文件在下载时发生了更改。请重试。",
  "Reconnect that computer, then try again.": "请重新连接那台电脑，然后重试。",
  "Copy it from the network share instead.": "请改为从网络共享中复制。",
- "Copy path on {computer}": "复制 {computer} 上的路径"
+ "Copy path on {computer}": "复制 {computer} 上的路径",
+ "This kind of file can only be downloaded from inside the project.": "此类文件只能从项目内下载。",
+ "Ask the agent for the file's full path, then download that.": "请向智能体询问文件的完整路径，然后再下载。",
+ "Ghostex can't play this kind of file": "Ghostex 无法播放此类文件",
+ "Download it to play it on this computer.": "下载后即可在此电脑上播放。",
+ "Open it on {computer}.": "请在 {computer} 上打开。"
 }

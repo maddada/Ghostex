@@ -10222,9 +10222,13 @@
  "that computer": "тот компьютер",
  "{done} of {total}": "{done} из {total}",
  "There isn't enough free space on this computer.": "На этом компьютере недостаточно места.",
- "Only pictures, videos, audio, PDFs and text can be downloaded from outside the project.": "Вне проекта можно скачать только изображения, видео, аудио, PDF и текст.",
  "The file changed while it was downloading. Try again.": "Файл изменился во время загрузки. Попробуйте ещё раз.",
  "Reconnect that computer, then try again.": "Подключите этот компьютер снова и повторите попытку.",
  "Copy it from the network share instead.": "Скопируйте его из сетевой папки.",
- "Copy path on {computer}": "Копировать путь на {computer}"
+ "Copy path on {computer}": "Копировать путь на {computer}",
+ "This kind of file can only be downloaded from inside the project.": "Файлы этого типа можно скачать только из проекта.",
+ "Ask the agent for the file's full path, then download that.": "Попросите у агента полный путь к файлу и скачайте по нему.",
+ "Ghostex can't play this kind of file": "Ghostex не может воспроизвести файл этого типа",
+ "Download it to play it on this computer.": "Скачайте его, чтобы воспроизвести на этом компьютере.",
+ "Open it on {computer}.": "Откройте его на {computer}."
 }

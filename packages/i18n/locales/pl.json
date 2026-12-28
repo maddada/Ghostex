@@ -10220,9 +10220,13 @@
  "that computer": "tamten komputer",
  "{done} of {total}": "{done} z {total}",
  "There isn't enough free space on this computer.": "Na tym komputerze jest za mało wolnego miejsca.",
- "Only pictures, videos, audio, PDFs and text can be downloaded from outside the project.": "Spoza projektu można pobrać tylko obrazy, filmy, dźwięk, pliki PDF i tekst.",
  "The file changed while it was downloading. Try again.": "Plik zmienił się podczas pobierania. Spróbuj ponownie.",
  "Reconnect that computer, then try again.": "Połącz ponownie ten komputer i spróbuj jeszcze raz.",
  "Copy it from the network share instead.": "Skopiuj go z udziału sieciowego.",
- "Copy path on {computer}": "Kopiuj ścieżkę na {computer}"
+ "Copy path on {computer}": "Kopiuj ścieżkę na {computer}",
+ "This kind of file can only be downloaded from inside the project.": "Ten rodzaj pliku można pobrać tylko z projektu.",
+ "Ask the agent for the file's full path, then download that.": "Poproś agenta o pełną ścieżkę pliku, a potem go pobierz.",
+ "Ghostex can't play this kind of file": "Ghostex nie może odtworzyć tego rodzaju pliku",
+ "Download it to play it on this computer.": "Pobierz go, aby odtworzyć go na tym komputerze.",
+ "Open it on {computer}.": "Otwórz go na komputerze {computer}."
 }

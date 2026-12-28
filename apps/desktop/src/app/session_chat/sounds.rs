@@ -112,6 +112,7 @@ impl GhostexGpuiApp {
                 DownloadError::NotFound | DownloadError::Cancelled => SoundFailure::Gone,
                 DownloadError::Dropped => SoundFailure::Unreachable,
                 DownloadError::TooLarge => SoundFailure::TooLarge,
+                DownloadError::OtherKind => SoundFailure::Unreadable,
                 DownloadError::Failed(words) => SoundFailure::Said(words),
             })
         }));
