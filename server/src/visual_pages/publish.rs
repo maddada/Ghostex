@@ -549,25 +549,47 @@ fn publish_page_detailed(
     let mut requested = replaced_ids
         .iter()
         .any(|old_id| is_requested_page(&state.paths.root_dir, old_id));
+    let replaced_titles: Vec<String> = replaced_ids
+        .iter()
+        .filter_map(|old_id| {
+            super::store::read_record(&state.paths.root_dir, old_id)
+                .and_then(|rec| rec.get("title").and_then(Value::as_str).map(str::to_string))
+        })
+        .collect();
     if let Some(key) = &publisher {
         if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
             let is_lead_origin = worker_origin.as_ref().is_some_and(|origin| origin.is_lead);
             if !is_lead_origin {
                 let settled_by_worker = worker_origin.as_ref().is_some_and(|origin| {
-                    crate::coordinators::note_page_shown(
+                    crate::coordinators::note_page_shown_with_replaced(
                         &db,
                         &origin.worker_key,
                         title,
                         source,
                         &id,
+                        &replaced_titles,
                     )
                 });
                 let settled_by_owner = if !settled_by_worker {
-                    crate::coordinators::note_page_shown(&db, key, title, source, &id)
+                    crate::coordinators::note_page_shown_with_replaced(
+                        &db,
+                        key,
+                        title,
+                        source,
+                        &id,
+                        &replaced_titles,
+                    )
                 } else {
                     false
                 };
-                if settled_by_worker || settled_by_owner {
+                let settled_replaced = !replaced_titles.is_empty()
+                    && crate::coordinators::settle_replaced_coming_pages(
+                        &db,
+                        key,
+                        &replaced_titles,
+                        &id,
+                    );
+                if settled_by_worker || settled_by_owner || settled_replaced {
                     requested = true;
                 }
                 if requested {
