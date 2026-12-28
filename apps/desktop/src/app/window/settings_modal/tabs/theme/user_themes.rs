@@ -48,6 +48,7 @@ const NOT_IN_A_THEME: &[&str] = &[
     "windowGlassVideoDark",
     "windowGlassVideoLight",
     "terminalBackgroundImage",
+    "popUpSeconds",
 ];
 
 /// Settings a look is made of that have no row of their own: the custom colours' depths, which

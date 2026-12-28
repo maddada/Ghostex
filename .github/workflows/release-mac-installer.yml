@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release that is already out, such as 14.4.0
+        description: Release that is already out, such as 15.0.0
         required: true
         type: string
       tested_run_id:
