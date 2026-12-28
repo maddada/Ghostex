@@ -17,10 +17,10 @@
 param([Parameter(Mandatory)][string]$Root, [string]$From = "$env:LOCALAPPDATA\Ghostex\current", [switch]$Fresh)
 $ErrorActionPreference = 'Stop'
 if ($Fresh -or -not (Test-Path "$Root\current\Ghostex.exe")) {
-  # Reading a large file from a shared folder sometimes fails once and works a moment later.
-  # Each pass only copies what is still missing.
+  # /J: through the file cache, large files from a shared folder failed 3 times out of 4 ("Error performing inpage
+  # operation"), without it never. Each pass only copies what is still missing.
   foreach ($pass in 1..4) {
-    $said = robocopy $From "$Root\current" /MIR /NFL /NDL /NJH /NJS /NP /R:3 /W:2
+    $said = robocopy $From "$Root\current" /MIR /J /NFL /NDL /NJH /NJS /NP /R:3 /W:2
     $code = $LASTEXITCODE
     if ($code -lt 8) { break }
     Start-Sleep -Seconds 3
