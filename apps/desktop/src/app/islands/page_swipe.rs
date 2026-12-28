@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use ghostex_islands_core::{Hit, Phase, Point, Route, Sideways};
 use gpui::{App, Window};
+use gpui_base::horizontal_scroll_room;
 
 use super::stage::IslandsStage;
-use crate::app::window::native_modal_kit::sideways_room::sideways_room;
 use crate::cef::{CefBrowser, PageSwipe};
 
 /// A page too busy to say by then does not hold the strip up any longer.
@@ -37,7 +37,7 @@ impl IslandsStage {
             self.asked = self.ask_page_under(at, cx);
         }
         let Some(asked) = self.asked.as_ref().filter(|_| phase != Phase::Wheel) else {
-            return match sideways_room(window) {
+            return match horizontal_scroll_room(window) {
                 Some(room) => Sideways::Scrolls {
                     to_start: room.to_start,
                     to_end: room.to_end,

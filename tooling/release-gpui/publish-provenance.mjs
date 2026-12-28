@@ -91,6 +91,24 @@ export function planActionToRecordAction(action) {
  * present they must agree exactly; a disagreement means someone hand-dispatched
  * a plan that does not describe these artifacts.
  */
+export function assertSourceRunNotBuildOnly(jobs, { runId = '' } = {}) {
+  if (!Array.isArray(jobs)) refuse('could not inspect the source run jobs');
+  const buildOnlyJobs = jobs.filter(
+    (job) => typeof job?.name === 'string' && /_build_only(?:\s|$|\/)/u.test(job.name) && job.conclusion !== 'skipped'
+  );
+  if (buildOnlyJobs.length > 0) {
+    const label = runId ? `source run ${runId}` : 'the source run';
+    const names = buildOnlyJobs
+      .slice(0, 4)
+      .map((job) => job.name)
+      .join(', ');
+    refuse(
+      `${label} ran build-only jobs (${names}) whose packages reference unpublished components and first-use parts`
+    );
+  }
+  return true;
+}
+
 export function readPublishPlan({ artifactsRoot, env = process.env, fileExists, readTextFile }) {
   const inline = (env.GHOSTEX_RELEASE_PLAN ?? '').trim();
   const uploadedPath = path.join(artifactsRoot, RELEASE_PLAN_ARTIFACT_DIRECTORY, RELEASE_PLAN_ARTIFACT_FILE);
@@ -103,6 +121,11 @@ export function readPublishPlan({ artifactsRoot, env = process.env, fileExists, 
   }
   const plan = validatePlan(JSON.parse(inline || uploadedText));
   if (inline && uploadedText) assertPlansAgree(plan, validatePlan(JSON.parse(uploadedText)));
+  if (plan.buildOnly) {
+    refuse(
+      'this release plan came from a build-only run whose packages reference unpublished components and first-use parts'
+    );
+  }
   return plan;
 }
 
@@ -113,6 +136,9 @@ export function assertPlansAgree(dispatched, uploaded) {
         `the dispatched plan ${field} ${dispatched[field]} does not match the run's recorded plan ${uploaded[field]}`
       );
     }
+  }
+  if (Boolean(dispatched.buildOnly) !== Boolean(uploaded.buildOnly)) {
+    refuse("the dispatched plan buildOnly flag disagrees with the run's recorded plan");
   }
   if (JSON.stringify(dispatched.expectedPlatforms) !== JSON.stringify(uploaded.expectedPlatforms)) {
     refuse(
@@ -145,6 +171,11 @@ export function assertPlansAgree(dispatched, uploaded) {
  * already is, and any disagreement is reported loudly rather than obeyed.
  */
 export function resolvePublishRecoveryInputs({ flags = {}, plan }) {
+  if (plan?.buildOnly) {
+    refuse(
+      "the source run's recorded plan came from a build-only run whose packages reference unpublished components and first-use parts"
+    );
+  }
   const scope = plan?.scope;
   if (!scope || typeof scope !== 'object' || Array.isArray(scope)) {
     refuse("the source run's recorded plan carries no resolved scope; refusing publish-only recovery");

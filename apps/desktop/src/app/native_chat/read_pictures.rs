@@ -11,13 +11,13 @@
 use super::pills_strip::{PILLS_FADE, edge_fade};
 use super::tool_run::{ROW_PAD_X, TILE};
 use super::{appearance::ChatAppearance, images::VISUAL, state::NativeChatView};
-use crate::app::window::native_modal_kit::sideways_room::sideways_scroller;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, DispatchPhase, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _,
     canvas, div, point, px,
 };
+use gpui_base::horizontal_scroller;
 use serde_json::Value;
 
 /// Where a strip under a closed fold of a message's calls starts: under a tool row's label.
@@ -120,7 +120,7 @@ impl NativeChatView {
                         .track_scroll(&handle)
                         .child(row),
                 )
-                .child(sideways_scroller(&handle))
+                .child(horizontal_scroller(&handle))
                 .when(fade && shown.0, |strip| {
                     strip.child(edge_fade(true, edge, PILLS_FADE * s))
                 })

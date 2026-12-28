@@ -1,4 +1,4 @@
-// hand <window owner pid> screen|frame|place X Y W H | move X Y | click X Y | key CODE [ctrl|cmd|shift ...]   points of the screen; only for GitHub's throwaway Mac
+// hand <window owner pid> screen|modes|mode W H|frame|place X Y W H | move X Y | click X Y | key CODE [ctrl|cmd|shift ...]   points of the screen; only for GitHub's throwaway Mac
 import CoreGraphics
 import ApplicationServices
 import Foundation
@@ -11,6 +11,9 @@ func frame() -> (CGRect, Int)? {
   }
   return best
 }
+let modes = (CGDisplayCopyAllDisplayModes(CGMainDisplayID(), nil) as? [CGDisplayMode]) ?? []
+if a[2] == "modes" { print(Set(modes.map { "\($0.width)x\($0.height)" }).sorted().joined(separator: " ")); exit(0) }
+if a[2] == "mode" { guard let m = modes.first(where: { $0.width == Int(a[3])! && $0.height == Int(a[4])! }) else { exit(3) }; var c: CGDisplayConfigRef?; CGBeginDisplayConfiguration(&c); CGConfigureDisplayWithDisplayMode(c, CGMainDisplayID(), m, nil); exit(CGCompleteDisplayConfiguration(c, .forSession) == .success ? 0 : 4) }
 if a[2] == "screen" { print(Int(CGDisplayBounds(CGMainDisplayID()).width)); exit(0) }
 guard let (f, id) = frame() else { print("no window"); exit(1) }
 func post(_ t: CGEventType, _ p: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap); usleep(60000) }
