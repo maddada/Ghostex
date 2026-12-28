@@ -5,16 +5,18 @@
 //! stops there and says so; Try again does the rest.
 //!
 //! CDXC:Security 2026-12-28 WHY: a pairing here ends only when it is certain that it is the very
-//! computer being removed: it has the key that computer proved to be its own
-//! (packages/pair-route/src/computer_key.rs) or is pinned to its server (`serverId` of
-//! `/api/pairedDevices`), or it is the one the user pressed Remove on. Two computers can have one
-//! name, so any other is never matched by its name: it keeps a row of its own, and while it may be
-//! this computer, the question and the notice after it say so.
+//! computer being removed: it has the key that computer proved to be its own, or is pinned to its
+//! server, which no other computer has (owner_security/computer_keys.rs), or it is the one the user
+//! pressed Remove on. Two computers can have one name, so any other is never matched by its name: it
+//! keeps a row of its own, and while it may be this computer, the question and the notice after it
+//! say so. Nor does a computer's own word count: one that reports another's id would have that one
+//! removed. Its server is the one its connection first registered with, and when it reports
+//! another now, or another saved computer has the same, only its saved entry goes.
 #[cfg(not(ghostex_web))]
 use super::mesh::Shown;
 use super::*;
 #[cfg(not(ghostex_web))]
-use crate::app::owner_security::computer_keys::computer_keys;
+use crate::app::owner_security::{computer_keys::ComputerKeys, re_added::another_saved_with};
 use crate::app::window::settings_modal::tabs::remote::your_devices::LetIn;
 use crate::app::window::settings_modal::{fields::settings_dialog_sheet, palette::SettingsPalette};
 #[cfg(not(ghostex_web))]
@@ -25,8 +27,9 @@ pub(super) struct Remove {
     machine: Option<Value>,
     /// Its place in the user's group of computers, until it is taken out.
     member: Option<String>,
-    /// Why it stays in the group: that can't be changed from here.
-    stays: Option<&'static str>,
+    /// What of it stays, and why.
+    #[cfg(not(ghostex_web))]
+    stays: Option<String>,
     /// The gxserver behind it, as far as it is known.
     server: Option<String>,
     /// The pairing the user pressed Remove on.
@@ -35,11 +38,27 @@ pub(super) struct Remove {
     focus: gpui::FocusHandle,
     focused: bool,
     working: bool,
+    /// Counts the steps, so an answer that comes after its time was up is dropped.
+    #[cfg(not(ghostex_web))]
+    step: u32,
     /// Why it stopped.
     error: Option<String>,
 }
 
 impl Remove {
+    #[cfg(not(ghostex_web))]
+    fn saved_as(&self) -> Option<&str> {
+        self.machine.as_ref()?["id"].as_str()
+    }
+
+    /// Whether it ends the pairing `one`.
+    #[cfg(not(ghostex_web))]
+    fn ends(&self, keys: &ComputerKeys, one: &LetIn) -> bool {
+        let (key, pinned) = (one.key.as_deref(), one.server.as_deref());
+        Some(&one.device) == self.pairing.as_ref()
+            || keys.is(key, pinned, self.saved_as(), self.server.as_deref())
+    }
+
     /// It runs or stopped halfway: closing the page must not drop it, or the computer would keep
     /// what the later steps end.
     pub(super) fn unfinished(&self) -> bool {
@@ -104,68 +123,58 @@ fn unique(machines: &[Value], id: &str) -> Option<usize> {
     found.next().is_none().then_some(idx)
 }
 
-/// The server of the computer a pairing is, where that is certain: the one that proved to have its
-/// `key`, else the one it is pinned to.
-#[cfg(not(ghostex_web))]
-pub(super) fn whose<'a>(
-    keys: Option<&'a ComputerKeys>,
-    key: Option<&str>,
-    pinned: Option<&'a str>,
-) -> Option<&'a str> {
-    key.and_then(|key| keys?.server_of(key))
-        .or(pinned)
-        .filter(|server| !server.is_empty())
-}
-
 /// The pairings in `devices` (`/api/pairedDevices`) that a removal ends: the one that was pressed,
-/// and those that are the computer behind `server`. Phones are never told to be one.
+/// and those that are the computer being removed.
 #[cfg(not(ghostex_web))]
 fn pairings_to_end(
     devices: &Value,
     keys: &ComputerKeys,
+    machine: Option<&str>,
     server: Option<&str>,
     pressed: Option<&str>,
 ) -> Vec<String> {
-    let server = server.filter(|server| !server.is_empty());
-    let ends = |one: &&Value| {
-        let its = whose(
-            Some(keys),
-            one["deviceKeyId"].as_str(),
-            one["serverId"].as_str(),
-        );
-        pressed.is_some_and(|id| !id.is_empty() && one["id"] == id)
-            || (server.is_some() && its == server)
-    };
     let devices = devices["devices"].as_array().into_iter().flatten();
     devices
-        .filter(ends)
+        .filter(|one| {
+            let (key, pinned) = (one["deviceKeyId"].as_str(), one["serverId"].as_str());
+            pressed.is_some_and(|id| !id.is_empty() && one["id"] == id)
+                || keys.is(key, pinned, machine, server)
+        })
         .filter_map(|one| one["id"].as_str().map(str::to_owned))
         .collect()
 }
 
+#[cfg(not(ghostex_web))]
+const UNREADABLE: &str = "Your group of computers can’t be read here, so it may stay in it. Take it out on another one of yours, too.";
+#[cfg(not(ghostex_web))]
+const NOT_FROM_HERE: &str = "Its agents and the ones here can’t reach each other any more. Your other computers still trust it, because they can’t be changed from here. Take it out on one of them, too.";
+#[cfg(not(ghostex_web))]
+const NEVER_REACHED: &str =
+    "Ghostex never reached it from here, so this only removes the saved entry.";
+#[cfg(not(ghostex_web))]
+const SAYS_ANOTHER: &str = "It says it is another computer than the one you saved, so this only removes the saved entry. Look at the list for what else it can do.";
+
 /// The place of the computer behind `server` in the group, or why it stays there.
 #[cfg(not(ghostex_web))]
-fn place_in_group(shown: &Shown, server: Option<&str>) -> (Option<String>, Option<&'static str>) {
-    if shown.unreadable {
-        return (
-            None,
-            Some(
-                "Your group of computers can’t be read here, so it may stay in it. Take it out on another one of yours, too.",
-            ),
-        );
+fn place_in_group(shown: &Shown, server: &str) -> (Option<String>, Option<&'static str>) {
+    if shown.unreadable || (shown.status["broken"] == true && shown.mesh.is_none()) {
+        return (None, Some(UNREADABLE));
     }
     let mut members = shown.mesh.iter().flat_map(|mesh| mesh.members());
-    let place = server
-        .and_then(|server| members.find(|one| one.member.end.server_id == server))
-        .map(|one| one.id.clone());
-    match place {
-        Some(_) if !shown.may_change() => (
-            None,
-            Some(
-                "Its agents and the ones here can’t reach each other any more. Your other computers still trust it, because they can’t be changed from here. Take it out on one of them, too.",
-            ),
-        ),
-        place => (place, None),
+    match members.find(|one| one.member.end.server_id == server) {
+        Some(_) if !shown.may_change() => (None, Some(NOT_FROM_HERE)),
+        place => (place.map(|one| one.id.clone()), None),
+    }
+}
+
+/// The server of the computer saved as `id`, or why it isn't certain.
+#[cfg(not(ghostex_web))]
+pub(super) fn sure_server(c: &Checks, id: &str) -> Result<String, &'static str> {
+    let first = first_server_id(id).ok_or(NEVER_REACHED)?;
+    let says = server_id(c, id).or_else(|| direct_row(c, id)?["serverId"].as_str());
+    match says {
+        Some(says) if says != first => Err(SAYS_ANOTHER),
+        _ => Ok(first),
     }
 }
 
@@ -247,46 +256,72 @@ impl GhostexGpuiApp {
             machine = Some(list.swap_remove(idx));
         }
         #[cfg(not(ghostex_web))]
-        let (server, name) = {
+        let (server, member, stays, name) = {
             let c = &self.native_sidebar.checks;
-            let mesh = c.mesh.shown.as_ref().and_then(|shown| shown.mesh.as_ref());
+            let shown = c.mesh.shown.as_ref();
             let end = what
                 .member
                 .as_deref()
-                .and_then(|id| mesh?.member(id))
+                .and_then(|id| shown?.mesh.as_ref()?.member(id))
                 .map(|listed| listed.member.end.clone());
-            let server = end
+            let id = machine
                 .as_ref()
-                .map(|end| end.server_id.clone())
-                .or_else(|| self.server_of(c, what.machine.as_deref()?));
-            (server, end.map(|end| end.name))
+                .and_then(|machine| machine["id"].as_str())
+                .map(str::to_owned);
+            let mut stays = None;
+            let server = match (&end, &id, &what.pairing) {
+                // The whole computer: the group says which one it is.
+                (Some(end), id, _) => {
+                    let its = |id: &String| sure_server(c, id).as_ref() == Ok(&end.server_id);
+                    if !id.as_ref().is_some_and(its) {
+                        machine = None;
+                    }
+                    Some(end.server_id.clone())
+                }
+                (None, Some(id), _) => match sure_server(c, id) {
+                    Ok(server) => match another_saved_with(&server, id) {
+                        Some(other) => {
+                            let named = saved().into_iter().find(|one| one["id"] == *other);
+                            let other = named.as_ref().map_or("Another computer", device_name);
+                            stays = Some(format!(
+                                "{other} is saved here with the same Ghostex id, so this only removes this entry. Everything {other} can do stays."
+                            ));
+                            None
+                        }
+                        None => Some(server),
+                    },
+                    Err(why) => {
+                        stays = Some(why.to_owned());
+                        None
+                    }
+                },
+                (None, None, Some(one)) => ComputerKeys::now()
+                    .server_of(one.key.as_deref(), one.server.as_deref())
+                    .map(str::to_owned),
+                (None, None, None) => None,
+            };
+            let mut member = what.member;
+            if let (Some(shown), Some(server)) = (shown, server.as_deref()) {
+                let (place, why) = place_in_group(shown, server);
+                member = place;
+                stays = why.map(str::to_owned);
+            }
+            (server, member, stays, end.map(|end| end.name))
         };
         #[cfg(ghostex_web)]
-        let (server, name): (Option<String>, Option<String>) = (None, None);
+        let (server, member, name): (Option<String>, _, Option<String>) = (None, what.member, None);
         let name = machine
             .as_ref()
             .map(|machine| device_name(machine).to_owned())
             .or(name)
             .or_else(|| what.pairing.as_ref().map(|one| one.shown.clone()))
             .unwrap_or_default();
-        #[cfg(not(ghostex_web))]
-        let server = server.or_else(|| {
-            let one = what.pairing.as_ref()?;
-            let keys = self.native_sidebar.checks.keys.as_ref();
-            whose(keys, one.key.as_deref(), one.server.as_deref()).map(str::to_owned)
-        });
-        #[cfg(not(ghostex_web))]
-        let (member, stays) = match &self.native_sidebar.checks.mesh.shown {
-            Some(shown) => place_in_group(shown, server.as_deref()),
-            None => (what.member, None),
-        };
-        #[cfg(ghostex_web)]
-        let (member, stays) = (what.member, None);
         let checks = &mut self.native_sidebar.checks;
         checks.notice = None;
         checks.removal = Some(Remove {
             machine,
             member,
+            #[cfg(not(ghostex_web))]
             stays,
             server,
             pairing: what.pairing.map(|one| one.device),
@@ -294,28 +329,35 @@ impl GhostexGpuiApp {
             focus: cx.focus_handle(),
             focused: false,
             working: false,
+            #[cfg(not(ghostex_web))]
+            step: 0,
             error: None,
         });
         cx.notify();
     }
 
-    /// The computers that can open this one, and may be the one being removed for all Ghostex knows.
-    /// None once that one has proved its own key: then none of the others is it.
+    /// The computers that can open this one still, and may be the one being removed for all Ghostex
+    /// knows. None once that one has proved its own key, unless a copy of it has the same.
     #[cfg(not(ghostex_web))]
     fn may_be_it(&self, remove: &Remove, cx: &Context<Self>) -> Vec<String> {
-        let c = &self.native_sidebar.checks;
-        let keys = c.keys.as_ref();
-        let sure = |server: &String| keys.is_some_and(|keys| keys.key_of(server).is_some());
-        if remove.pairing.is_some() || remove.server.as_ref().is_some_and(sure) {
+        if remove.pairing.is_some() {
             return vec![];
         }
-        let view = c.controls.view.as_ref();
+        let keys = ComputerKeys::now();
+        let machine = remove.saved_as();
+        let proved = machine.is_some_and(|machine| keys.has_proved(machine));
+        let may = |one: &LetIn| {
+            let (key, pinned) = (one.key.as_deref(), one.server.as_deref());
+            let copy = key.is_some_and(|key| {
+                keys.copied(key) && machine.is_some_and(|machine| keys.proved(machine, key))
+            });
+            copy || (!proved && keys.server_of(key, pinned).is_none() && !remove.ends(&keys, one))
+        };
+        let view = self.native_sidebar.checks.controls.view.as_ref();
         view.and_then(|view| view.read(cx).computers_let_in())
             .into_iter()
             .flatten()
-            .filter(|one| {
-                !one.legacy && whose(keys, one.key.as_deref(), one.server.as_deref()).is_none()
-            })
+            .filter(|one| !one.legacy && may(one))
             .map(|one| one.shown)
             .collect()
     }
@@ -332,16 +374,13 @@ impl GhostexGpuiApp {
                 "Its agents and yours can’t reach each other any more. {}",
                 who.unwrap_or_default()
             ));
-        } else if let Some(why) = remove.stays {
-            lines.push(why.into());
+        } else if let Some(why) = &remove.stays {
+            lines.push(why.clone());
         }
         let view = c.controls.view.as_ref();
         let let_in = view.and_then(|view| view.read(cx).computers_let_in());
-        let its = |one: &LetIn| {
-            let server = whose(c.keys.as_ref(), one.key.as_deref(), one.server.as_deref());
-            Some(&one.device) == remove.pairing.as_ref()
-                || (server.is_some() && server == remove.server.as_deref())
-        };
+        let keys = ComputerKeys::now();
+        let its = |one: &LetIn| remove.ends(&keys, one);
         match &let_in {
             Some(all) if all.iter().any(its) => {
                 lines.push("It can’t open this computer any more.".into())
@@ -475,26 +514,73 @@ impl GhostexGpuiApp {
         // Its question comes up again with the page.
         remove.focused = false;
         remove.error = Some(why.clone());
-        // Your devices draws the question; anywhere else it has to be said another way.
         #[cfg(not(ghostex_web))]
-        if !checks.open || !self.on_devices_overview() {
-            let title = self
-                .native_sidebar
-                .checks
-                .removal
-                .as_ref()
-                .map_or_else(String::new, |remove| {
-                    format!("Removing {} didn’t finish", remove.name)
-                });
-            self.dispatch_gpui_workspace_action_toast_with_details(
+        {
+            remove.step += 1;
+            let title = format!("Removing {} didn’t finish", remove.name);
+            self.say_if_unseen(
                 "warning",
-                &title,
+                title,
                 "Open Settings → Devices and press Try again.",
-                &why,
+                why,
                 cx,
             );
         }
         cx.notify();
+    }
+
+    /// Says it in a corner of the app when Your devices, which draws it, isn't on the screen: another
+    /// page is open, or Settings is closed.
+    #[cfg(not(ghostex_web))]
+    fn say_if_unseen(
+        &self,
+        level: &'static str,
+        title: String,
+        line: &'static str,
+        details: String,
+        cx: &mut Context<Self>,
+    ) {
+        let drawn = self.native_sidebar.checks.drawn;
+        cx.spawn(async move |app, cx| {
+            let wait = cx.background_executor().timer(Duration::from_secs(1));
+            wait.await;
+            let _ = app.update(cx, |app, cx| {
+                let checks = &app.native_sidebar.checks;
+                if !checks.open || checks.drawn == drawn {
+                    app.dispatch_gpui_workspace_action_toast_with_details(
+                        level, &title, line, &details, cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Stops the step that starts now when it takes longer than `limit`: the key store may never
+    /// answer, and while it works the question can't be closed.
+    #[cfg(not(ghostex_web))]
+    fn limit_step(&mut self, limit: Duration, cx: &mut Context<Self>) -> u32 {
+        let Some(remove) = self.native_sidebar.checks.removal.as_mut() else {
+            return 0;
+        };
+        remove.step += 1;
+        let step = remove.step;
+        cx.spawn(async move |app, cx| {
+            cx.background_executor().timer(limit).await;
+            let _ = app.update(cx, |app, cx| {
+                if app.removal_is_at(step) {
+                    app.removal_stopped("It took too long. Try again.".into(), cx);
+                }
+            });
+        })
+        .detach();
+        step
+    }
+
+    #[cfg(not(ghostex_web))]
+    fn removal_is_at(&self, step: u32) -> bool {
+        let remove = self.native_sidebar.checks.removal.as_ref();
+        remove.is_some_and(|remove| remove.working && remove.step == step)
     }
 
     fn remove_confirmed(&mut self, cx: &mut Context<Self>) {
@@ -519,15 +605,16 @@ impl GhostexGpuiApp {
         }
         #[cfg(not(ghostex_web))]
         {
-            if self.native_sidebar.checks.mesh.busy {
-                return;
-            }
             let Some(remove) = self.native_sidebar.checks.removal.as_mut() else {
                 return;
             };
             remove.working = true;
             remove.error = None;
-            self.look_up_the_group(cx);
+            // Nothing in the group is certain to be one without a server.
+            match remove.server.clone() {
+                Some(server) => self.look_up_the_group(server, cx),
+                None => self.end_pairings(cx),
+            }
             cx.notify();
         }
         #[cfg(ghostex_web)]
@@ -538,15 +625,15 @@ impl GhostexGpuiApp {
     /// the page may not have read it yet, or it changed since. What the question didn't say is said
     /// first.
     #[cfg(not(ghostex_web))]
-    fn look_up_the_group(&mut self, cx: &mut Context<Self>) {
+    fn look_up_the_group(&mut self, server: String, cx: &mut Context<Self>) {
+        let step = self.limit_step(Duration::from_secs(60), cx);
         let executor = cx.background_executor().clone();
         cx.spawn(async move |app, cx| {
             let now = super::mesh::look(&executor, false).await;
             let _ = app.update(cx, |app, cx| {
-                let checks = &mut app.native_sidebar.checks;
-                let Some(remove) = checks.removal.as_mut().filter(|remove| remove.working) else {
+                if !app.removal_is_at(step) {
                     return;
-                };
+                }
                 let shown = match now {
                     Ok(shown) => shown,
                     Err(why) => {
@@ -556,22 +643,32 @@ impl GhostexGpuiApp {
                         return app.removal_stopped(why, cx);
                     }
                 };
-                let (member, stays) = place_in_group(&shown, remove.server.as_deref());
-                let unsaid = (member.is_some() && member != remove.member)
-                    || (stays.is_some() && stays != remove.stays);
-                (remove.member, remove.stays) = (member.clone(), stays);
+                let (member, stays) = place_in_group(&shown, &server);
+                let stays = stays.map(str::to_owned);
+                let checks = &mut app.native_sidebar.checks;
                 let busy = checks.mesh.busy;
                 if !busy {
                     checks.mesh.shown = Some(shown);
                 }
-                if unsaid || (busy && member.is_some()) {
-                    return app.removal_stopped(
+                let Some(remove) = checks.removal.as_mut() else {
+                    return;
+                };
+                let unsaid = (member.is_some() && member != remove.member)
+                    || (stays.is_some() && stays != remove.stays);
+                (remove.member, remove.stays) = (member.clone(), stays);
+                match member {
+                    _ if unsaid => app.removal_stopped(
                         "Your computers just changed. Read this again, then go on.".into(),
                         cx,
-                    );
-                }
-                match member {
-                    Some(member) => app.mesh_action(super::mesh::Operation::Remove(member), cx),
+                    ),
+                    Some(_) if busy => app.removal_stopped(
+                        "Another change to your computers is still running. Try again.".into(),
+                        cx,
+                    ),
+                    Some(member) => {
+                        app.limit_step(Duration::from_secs(180), cx);
+                        app.mesh_action(super::mesh::Operation::Remove(member), cx)
+                    }
                     None => app.end_pairings(cx),
                 }
             });
@@ -603,19 +700,17 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Ends the computer's pairing here, by what gxserver says now and not what the page last read.
+    /// Ends the computer's pairing here, by what gxserver says now and not what the page last read,
+    /// and has its agents kept off here, which a saved entry may have done until now.
     #[cfg(not(ghostex_web))]
     fn end_pairings(&mut self, cx: &mut Context<Self>) {
         let Some(remove) = self.native_sidebar.checks.removal.as_ref() else {
             return;
         };
         let (server, pressed) = (remove.server.clone(), remove.pairing.clone());
-        let executor = cx.background_executor().clone();
+        let machine = remove.saved_as().map(str::to_owned);
         cx.spawn(async move |app, cx| {
-            let keys = executor.spawn(async { computer_keys() }).await;
             let ended = async {
-                // Without them a pairing of its own could stay behind unsaid.
-                let keys = keys?;
                 let ask = |path: &'static str, params: Value, timeout: Duration| {
                     let answer =
                         crate::app::gx_store::gx_rpc_with_timeout(None, path, params, timeout);
@@ -623,10 +718,25 @@ impl GhostexGpuiApp {
                 };
                 let mut answer =
                     ask("/api/pairedDevices", json!({}), Duration::from_secs(20)).await?;
-                let end = pairings_to_end(&answer, &keys, server.as_deref(), pressed.as_deref());
+                let end = pairings_to_end(
+                    &answer,
+                    &ComputerKeys::now(),
+                    machine.as_deref(),
+                    server.as_deref(),
+                    pressed.as_deref(),
+                );
                 for device in end {
                     let params = json!({ "deviceId": device });
                     answer = ask("/api/removePairedDevice", params, PAIRING_TIMEOUT).await?;
+                }
+                if let (Some(server), Some(_)) = (&server, &machine) {
+                    let params = json!({ "serverId": server, "removed": true });
+                    ask(
+                        "/api/unregisterConnectedComputer",
+                        params,
+                        Duration::from_secs(20),
+                    )
+                    .await?;
                 }
                 Ok::<Value, String>(answer)
             }
@@ -654,18 +764,10 @@ impl GhostexGpuiApp {
         let Some(remove) = checks.removal.as_ref().filter(|remove| remove.working) else {
             return;
         };
-        let mut done = match remove.stays {
-            Some(_) => format!(
-                "Removed {} from this computer. Take it out on another one of yours, too.",
-                remove.name
-            ),
-            None => format!("Removed {}.", remove.name),
-        };
-        if let Some(line) = may_still_get_in(&self.may_be_it(remove, cx)) {
-            done += " ";
-            done += &line;
-        }
-        let server = remove.server.clone();
+        let title = format!("Removed {}.", remove.name);
+        let mut more: Vec<String> = remove.stays.iter().cloned().collect();
+        more.extend(may_still_get_in(&self.may_be_it(remove, cx)));
+        let more = more.join(" ");
         let id = remove
             .machine
             .as_ref()
@@ -693,18 +795,17 @@ impl GhostexGpuiApp {
                 })
                 .detach();
         }
-        // Its pairing is gone; a new one proves its key again.
-        if let Some(server) = server {
-            cx.background_executor()
-                .spawn(async move { note_computer_keys(vec![(server, None)]) })
-                .detach();
-        }
+        self.say_if_unseen("info", title.clone(), "", more.clone(), cx);
         let checks = &mut self.native_sidebar.checks;
         checks.removal = None;
         if !checks.open {
             return;
         }
-        checks.notice = Some(done);
+        checks.notice = Some(if more.is_empty() {
+            title
+        } else {
+            format!("{title} {more}")
+        });
         checks.expanded = None;
         checks.pair = None;
         checks.stale = true;
@@ -766,34 +867,29 @@ impl GhostexGpuiApp {
 mod tests {
     use super::*;
 
-    /// Who is let in ends by id: a namesake, a phone and a pairing without an id all stay.
+    /// Without a proof only the pressed pairing and those pinned to its server end: a namesake, a
+    /// phone and one without an id all stay (computer_keys.rs tests the proofs).
     #[test]
-    fn a_removal_ends_only_the_pairings_that_carry_its_id() {
+    fn a_removal_ends_only_what_is_the_computers_own() {
         let devices = json!({"devices": [
             {"id": "a", "name": "Studio", "serverId": "server-1"},
             {"id": "b", "name": "Studio"},
             {"id": "c", "name": "Studio", "serverId": "server-2"},
             {"id": "d", "name": "Phone", "platform": "ios", "deviceKeyId": "phone"},
             {"id": "e", "name": "Odd", "serverId": ""},
-            {"id": "f", "name": "Studio", "deviceKeyId": "key-1"},
-            {"id": "g", "name": "Studio", "deviceKeyId": "key-3"},
-            {"id": "h", "name": "Studio", "deviceKeyId": "twice"},
-            // Pinned to one computer, but another one proved to have its key.
-            {"id": "i", "name": "Studio", "serverId": "server-1", "deviceKeyId": "key-2"},
         ]});
-        let keys = ComputerKeys::of(&[
-            ("server-1", "key-1"),
-            ("server-2", "key-2"),
-            ("server-4", "twice"),
-            ("server-5", "twice"),
-        ]);
-        let ends = |server, pressed| pairings_to_end(&devices, &keys, server, pressed);
-        assert_eq!(ends(Some("server-1"), None), ["a", "f"]);
-        assert_eq!(ends(Some("server-2"), None), ["c", "i"]);
-        assert!(ends(Some("server-4"), None).is_empty());
+        let ends = |server, pressed| {
+            pairings_to_end(
+                &devices,
+                &ComputerKeys::default(),
+                Some("m"),
+                server,
+                pressed,
+            )
+        };
+        assert_eq!(ends(Some("server-1"), None), ["a"]);
         assert_eq!(ends(None, Some("b")), ["b"]);
         assert!(ends(None, None).is_empty());
         assert!(ends(Some(""), Some("")).is_empty());
-        assert!(pairings_to_end(&json!({}), &keys, Some("server-1"), Some("a")).is_empty());
     }
 }

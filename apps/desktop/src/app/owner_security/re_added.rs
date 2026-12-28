@@ -24,7 +24,13 @@ const REMOTE_ENTRY_PREFIX: &str = "remote-";
 struct FirstRegistration {
     server_id: String,
     name: String,
+    /// The keys it proved to pair with, newest last (computer_keys.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    keys: Vec<String>,
 }
+
+/// A key is made anew only when its file is lost.
+const MAX_KEYS: usize = 4;
 
 static FIRST_IDS: Mutex<Option<BTreeMap<String, FirstRegistration>>> = Mutex::new(None);
 
@@ -99,6 +105,7 @@ pub(crate) fn note_registered(machine_id: &str, server_id: &str, name: &str) {
                     FirstRegistration {
                         server_id: server_id.to_string(),
                         name: name.to_string(),
+                        keys: Vec::new(),
                     },
                 );
             }
@@ -112,12 +119,51 @@ pub(crate) fn note_registered(machine_id: &str, server_id: &str, name: &str) {
     });
 }
 
+/// Entry `machine_id` proved that the computer with `server_id` pairs with `key`. Counts only for the
+/// id it first registered with.
+pub(crate) fn note_key(machine_id: &str, server_id: &str, key: &str) {
+    with_first_ids(|ids| {
+        let ids = ids?;
+        let mut next = ids.clone();
+        let first = next.get_mut(machine_id)?;
+        if first.server_id != server_id || first.keys.last().is_some_and(|last| last == key) {
+            return None;
+        }
+        first.keys.retain(|known| known != key);
+        first.keys.push(key.to_string());
+        let old = first.keys.len().saturating_sub(MAX_KEYS);
+        first.keys.drain(..old);
+        save_first_ids(&next).then(|| *ids = next)
+    });
+}
+
+/// Every entry this app ever connected, by its id: its first server id and the keys it proved. None
+/// while the record can't be read, so nothing is certain then.
+pub(super) fn all_keys() -> Vec<(String, String, Vec<String>)> {
+    with_first_ids(|ids| {
+        ids.into_iter()
+            .flatten()
+            .map(|(id, first)| (id.clone(), first.server_id.clone(), first.keys.clone()))
+            .collect()
+    })
+}
+
 fn first_registration(machine_id: &str) -> Option<FirstRegistration> {
     with_first_ids(|ids| ids.and_then(|ids| ids.get(machine_id).cloned()))
 }
 
 pub(crate) fn first_server_id(machine_id: &str) -> Option<String> {
     first_registration(machine_id).map(|first| first.server_id)
+}
+
+/// Another entry in Settings > Devices that first registered with `server_id`: the same computer
+/// saved twice, or two that share an id.
+pub(crate) fn another_saved_with(server_id: &str, machine_id: &str) -> Option<String> {
+    let saved = configured_machine_ids()?;
+    all_keys()
+        .into_iter()
+        .find(|(id, server, _)| server == server_id && id != machine_id && saved.contains(id))
+        .map(|(id, ..)| id)
 }
 
 /// The machine ids in Settings > Devices now; `None` when the settings say nothing about remote

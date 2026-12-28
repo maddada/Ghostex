@@ -439,7 +439,11 @@ impl GhostexGpuiApp {
         let removed = !gpui_settings_object_has_remote_machine_id(
             shared_settings::shared_sidebar_settings_snapshot().object(),
             remote_machine_id,
-        );
+        ) && crate::app::owner_security::re_added::another_saved_with(
+            &server_id,
+            remote_machine_id,
+        )
+        .is_none();
         spawn_unregister_connected_computer(server_id, removed);
     }
 

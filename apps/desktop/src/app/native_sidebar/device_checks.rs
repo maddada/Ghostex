@@ -2,10 +2,7 @@
 use std::collections::BTreeMap;
 
 #[cfg(not(ghostex_web))]
-use crate::app::owner_security::{
-    computer_keys::{ComputerKeys, note_computer_keys},
-    re_added::first_server_id,
-};
+use crate::app::owner_security::re_added::{first_server_id, note_key};
 use crate::app::window::settings_modal::{
     model::SettingsTabId,
     page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH},
@@ -67,9 +64,8 @@ pub(crate) struct Checks {
     mesh: mesh::Panel,
     #[cfg(not(ghostex_web))]
     uses: computer_use::Panel,
-    /// The keys the user's computers pair with. `None` until the first reports.
-    #[cfg(not(ghostex_web))]
-    keys: Option<ComputerKeys>,
+    /// How often Your devices was drawn.
+    drawn: u64,
     popover: menu::Popover,
     controls: controls::Controls,
     /// The tab a search last flashed, and how many flashes so far (each flash a new animation).
@@ -133,25 +129,23 @@ fn failures(c: &Checks) -> Vec<String> {
     names
 }
 
-/// The keys the connected computers proved in `reports` and that aren't noted yet. A computer
-/// speaks for itself alone: for the server its connection first registered with.
+/// Notes the keys the connected computers proved in `reports`. A computer speaks for itself alone:
+/// for the server its connection first registered with.
 #[cfg(not(ghostex_web))]
-fn proven_keys(
-    asked: &[Option<String>],
-    reports: &[(String, Result<Value, String>)],
-    known: Option<&ComputerKeys>,
-) -> Vec<(String, Option<String>)> {
-    let own = |(machine, (_, report)): (&Option<String>, &(String, Result<Value, String>))| {
-        let server = first_server_id(machine.as_deref()?)?;
-        let report = report.as_ref().ok()?;
-        let key: ComputerKey = serde_json::from_value(report["computerKey"].clone()).ok()?;
-        let key = (report["origin"] == server.as_str())
-            .then(|| key.id_for(&server))
-            .flatten()?;
-        let new = !known.is_some_and(|known| known.knows(&server, &key));
-        new.then_some((server, Some(key)))
-    };
-    asked.iter().zip(reports).filter_map(own).collect()
+fn note_proven_keys(asked: &[Option<String>], reports: &[(String, Result<Value, String>)]) {
+    for (machine, (_, report)) in asked.iter().zip(reports) {
+        let proved = || {
+            let machine = machine.as_deref()?;
+            let server = first_server_id(machine)?;
+            let report = report.as_ref().ok()?;
+            let key: ComputerKey = serde_json::from_value(report["computerKey"].clone()).ok()?;
+            let own = report["origin"] == server.as_str();
+            Some((machine, key.id_for(&server).filter(|_| own)?, server))
+        };
+        if let Some((machine, key, server)) = proved() {
+            note_key(machine, &server, &key);
+        }
+    }
 }
 
 impl Checks {
@@ -306,7 +300,6 @@ impl GhostexGpuiApp {
         checks.generation += 1;
         let generation = checks.generation;
         #[cfg(not(ghostex_web))]
-        let known = checks.keys.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let reports = futures::stream::iter(sources)
@@ -334,25 +327,17 @@ impl GhostexGpuiApp {
                 .collect::<Vec<_>>()
                 .await;
             #[cfg(not(ghostex_web))]
-            let keys = {
-                let proven = proven_keys(&asked, &reports, known.as_ref());
-                match known {
-                    Some(known) if proven.is_empty() => Some(known),
-                    known => {
-                        cx.background_executor()
-                            .spawn(async move { note_computer_keys(proven).ok().or(known) })
-                            .await
-                    }
-                }
+            let reports = {
+                let noted = async move {
+                    note_proven_keys(&asked, &reports);
+                    reports
+                };
+                cx.background_executor().spawn(noted).await
             };
             let _ = this.update(cx, |app, cx| {
                 let checks = &mut app.native_sidebar.checks;
                 if checks.generation != generation {
                     return;
-                }
-                #[cfg(not(ghostex_web))]
-                {
-                    checks.keys = keys;
                 }
                 checks.busy = false;
                 if std::mem::take(&mut checks.pending_refresh) {
@@ -465,6 +450,7 @@ impl GhostexGpuiApp {
         if let Some(panel) = self.remote_panel(window, cx) {
             return panel;
         }
+        self.native_sidebar.checks.drawn += 1;
         let view = self.native_sidebar.checks.controls.view.clone();
         let mut parts = view
             .map(|view| view.update(cx, |view, cx| view.your_devices(window, cx)))

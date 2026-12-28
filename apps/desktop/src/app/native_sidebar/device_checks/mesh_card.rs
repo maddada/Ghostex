@@ -15,6 +15,7 @@ use super::menu::{MenuRow, item};
 use super::mesh::{Ask, Candidate, Operation, Shown};
 use super::*;
 use crate::app::gx_chat::session_directory::{computer_icon, this_computer_icon};
+use crate::app::owner_security::computer_keys::ComputerKeys;
 use crate::app::window::native_modal_kit::ComputerGlyph;
 use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
@@ -787,14 +788,28 @@ impl GhostexGpuiApp {
             list = list.child(warning(c.mesh.notice.clone(), "", None));
         }
         let mut drawn: Vec<Row> = vec![];
+        // The other computers with a row: the saved entry that certainly is it, and its server.
+        let mut listed: Vec<(Option<&str>, Option<&str>)> = vec![];
+        let sure = |machine: &str, server: &str| {
+            super::removal::sure_server(c, machine).is_ok_and(|sure| sure == server)
+        };
+        // The saved entries that open from the row of a computer in the mesh.
+        let mut used: Vec<&str> = vec![];
         if let Some(shown) = shown {
             list = list.children(self.mesh_warnings(shown, &members, pc.len() > 1, cx));
             for (index, member) in members.iter().enumerate() {
                 let server = member.member.end.server_id.as_str();
-                let machine = machines
+                let its: Vec<&str> = machines
                     .iter()
-                    .find(|(_, s)| s.as_deref() == Some(server))
-                    .map(|(m, _)| m.id.as_str());
+                    .filter(|(_, s)| s.as_deref() == Some(server))
+                    .map(|(m, _)| m.id.as_str())
+                    .collect();
+                let certain = its.iter().find(|machine| sure(machine, server)).copied();
+                let machine = certain.or(its.first().copied());
+                used.extend(machine);
+                if Some(member.id.as_str()) != me {
+                    listed.push((certain, Some(server)));
+                }
                 drawn.push(self.member_row(
                     c,
                     shown,
@@ -816,15 +831,32 @@ impl GhostexGpuiApp {
             if this && (!local_id(&computer.id) || me.is_some()) {
                 continue;
             }
+            // Another computer in the list has its id: it is saved twice, or says it is that one.
+            let mut twin = None;
             if let Some(server) = server {
                 if in_mesh(server) || seen.contains(server) {
-                    continue;
+                    if this || used.contains(&computer.id.as_str()) {
+                        continue;
+                    }
+                    let member = members.iter().find(|m| &m.member.end.server_id == server);
+                    twin = member.map(|m| m.member.end.name.clone()).or_else(|| {
+                        let first = machines.iter().find(|(_, s)| s.as_ref() == Some(server));
+                        first.map(|(first, _)| first.name.clone())
+                    });
+                } else {
+                    seen.push(server.clone());
                 }
-                seen.push(server.clone());
+            }
+            if !this {
+                let server = server
+                    .as_deref()
+                    .filter(|server| sure(&computer.id, server));
+                listed.push((Some(&computer.id), server));
             }
             let index = drawn.len();
             let old = report(c, &computer.id).is_some_and(|r| r["meshVersion"] != 1);
-            let new = server.as_ref().filter(|_| !this).map(|server| Candidate {
+            let addable = !this && twin.is_none();
+            let new = server.as_ref().filter(|_| addable).map(|server| Candidate {
                 server: server.clone(),
                 machine: computer.id.clone(),
                 name: computer.name.clone(),
@@ -839,6 +871,8 @@ impl GhostexGpuiApp {
             let mut add = None;
             let mut line = if this {
                 "This computer".to_owned()
+            } else if let Some(twin) = &twin {
+                format!("Has the same Ghostex id as {twin}")
             } else if wish {
                 menu.insert(0, dont_add(server.as_deref().unwrap_or_default()));
                 joins_line(old)
@@ -931,24 +965,27 @@ impl GhostexGpuiApp {
                 menu,
             });
         }
-        // Computers that can get in here and are neither: matched by their key, never by name.
+        // Computers that can get in here and are none of those, for all Ghostex knows.
         let view = c.controls.view.as_ref();
         let let_in = view.and_then(|view| view.read(cx).computers_let_in());
-        let keys = c.keys.as_ref();
-        let proved = |server: &str| keys.is_some_and(|keys| keys.key_of(server).is_some());
-        // A computer above that never proved its key may be any of these.
-        let all_proved = machines
+        let let_in: Vec<LetIn> = let_in.into_iter().flatten().filter(|_| !c.air).collect();
+        let keys = if let_in.is_empty() {
+            ComputerKeys::default()
+        } else {
+            ComputerKeys::now()
+        };
+        // One above that never proved its key may be any of these.
+        let all_proved = listed
             .iter()
-            .filter(|(computer, _)| !self.is_this_computer(&computer.id))
-            .all(|(_, server)| server.as_deref().is_some_and(proved));
-        for mut one in let_in.into_iter().flatten().filter(|_| !c.air) {
-            one.server = super::removal::whose(keys, one.key.as_deref(), one.server.as_deref())
-                .map(str::to_owned);
-            let is = one.server.as_deref();
-            if is.is_some_and(|server| in_mesh(server) || seen.iter().any(|s| s == server)) {
+            .all(|(machine, _)| machine.is_some_and(|machine| keys.has_proved(machine)));
+        for mut one in let_in {
+            let (key, pinned) = (one.key.as_deref(), one.server.as_deref());
+            if (listed.iter()).any(|(machine, server)| keys.is(key, pinned, *machine, *server)) {
                 continue;
             }
-            let one_way = !one.legacy && (is.is_some() || all_proved);
+            let known = keys.server_of(key, pinned).map(str::to_owned);
+            let one_way = !one.legacy && (known.is_some() || all_proved);
+            one.server = known;
             let row = self.let_in_row(one, one_way, drawn.len(), cx);
             drawn.push(row);
         }
