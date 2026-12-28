@@ -13,8 +13,8 @@ use gpui_component::ElementExt as _;
 use gpui_component::v_flex;
 
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection, is_rail_foot_item, is_rail_window_item,
-    rail_item,
+    RAIL_FLOW_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection, is_rail_foot_item,
+    is_rail_window_item, rail_item,
 };
 
 use super::fold::{rail_attention_dot, rail_fold_clip};
@@ -955,6 +955,12 @@ impl GhostexGpuiApp {
         // The chord goes last, where the tooltip draws a trailing "(⌘P)" as its key icons.
         let tooltip = match rail_item_hotkey(&key) {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
+            None if key == RAIL_FLOW_ITEM && self.flow_button_goes_to_classic() => {
+                ghostex_i18n::tr("Switch to Classic").to_string()
+            }
+            None if key == RAIL_FLOW_ITEM && !self.islands_on() => {
+                ghostex_i18n::tr("Switch to Flow").to_string()
+            }
             None => name,
         };
         let color = if key == "heyGhostex" {

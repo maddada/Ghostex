@@ -89,11 +89,14 @@ pub fn is_rail_foot_item(key: &str) -> bool {
 }
 
 /// Classic and Flow, the two kinds of window: a click shows that one, and the one on screen is lit.
-/// Drawn only where Flow is on (macOS). While they stand first on the rail a line sets them apart
+/// A click on Flow while it is lit goes back to Classic. Drawn only where Flow is on. While they stand first on the rail a line sets them apart
 /// (apps/desktop/src/app/sidebar_rail/render.rs).
 ///
 /// CDXC:Islands 2026-12-27 DECISION:
 /// User: "let's please move classic to be unpinned in the rail (under the 3 dots)". Both are ordinary icons: pinned, unpinned, dragged and tucked away like the others. Flow starts first, Classic in ⋯; in a window that shows Classic its icon is under the dashed line, as any unpinned one that is on screen. For whoever had both buttons too, once (`pin_flow_on_saved_rail_pins` in packages/settings-catalog). Supersedes the two fixed buttons at the rail's top (2026-12-23).
+///
+/// CDXC:Islands 2026-12-28 DECISION:
+/// User: "i think we agreed we toggle classic/flow by clicking on the button itself in the sidebar for now". So Flow's button goes there and back, and its tooltip says where. For someone whose Classic is off (a new user, new_rail.rs in packages/settings-catalog) a click on it in Flow does nothing.
 pub const RAIL_CLASSIC_ITEM: &str = "classic";
 pub const RAIL_FLOW_ITEM: &str = "flow";
 
