@@ -103,7 +103,14 @@ describe('release product input map', () => {
       'ghostex-7.8.0-linux-arm64.AppImage.zsync',
     ]);
     expect(productDefinition('android').artifacts(version)).toEqual(['ghostex-android.apk']);
-    expect(productDefinition('gxserver-linux-arm64').artifacts(version)).toEqual(['gxserver-linux-arm64.tar.gz']);
+    expect(productDefinition('gxserver-linux-x64').artifacts(version)).toEqual([
+      'gxserver-linux-x64.tar.gz',
+      'gxserver-linux-x64.tar.xz',
+    ]);
+    expect(productDefinition('gxserver-linux-arm64').artifacts(version)).toEqual([
+      'gxserver-linux-arm64.tar.gz',
+      'gxserver-linux-arm64.tar.xz',
+    ]);
     expect(productDefinition('gxserver-wsl-windows-x64').artifacts(version)).toEqual(['gxserver-wsl-windows-x64.zip']);
     expect(productDefinition('windows-x64').artifacts(version)).toEqual([
       'ghostex-7.8.0-windows-x64.exe',
@@ -304,8 +311,7 @@ describe('pinned toolchain values track the workflows', () => {
     expect(macos).toContain('"$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"');
     expect(workflow('release-gpui-linux.yml')).toContain(`mise" install zig@${TOOLCHAIN.zig}\n`);
     expect(workflow('release-gpui-linux.yml')).toContain('"$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"');
-    expect(readFileSync('tooling/release-gpui/macos.sh', 'utf8')).toContain(`== "${TOOLCHAIN.zig}"`);
-    expect(readFileSync('tooling/release-gpui/macos-prerequisite.sh', 'utf8')).toContain(`== "${TOOLCHAIN.zig}"`);
+    expect(macos).toContain(`[[ "$($ZIG_BIN version)" == "${TOOLCHAIN.zig}" ]]`);
     expect(windows).toContain(`dotnet-version: ${TOOLCHAIN.dotnet}`);
     expect(windows).toContain(`vpk --version ${TOOLCHAIN.vpk}`);
     expect(android).toContain(`node-version: ${TOOLCHAIN.node}`);

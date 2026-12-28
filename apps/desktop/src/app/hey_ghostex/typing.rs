@@ -105,8 +105,10 @@ impl GhostexGpuiApp {
         }));
     }
 
-    /// The shortcut: the card, ready to type in.
-    fn type_to_hey_ghostex(&mut self, cx: &mut Context<Self>) {
+    /// The shortcut, and Start on the pill: the card, ready to type in.
+    ///
+    /// CDXC:HeyGhostex 2026-12-28 DECISION: User: "I want for [Hey Ghostex], in the actual UI that we have on the side of the screen, a button I can click there in order to make it start recording so I don't need to say [Hey Ghostex] all the time. And then I can type, you know, or I click on the mic to use the mic basically instead of typing". So Start opens the same card as the shortcut, with the microphone off until its button is clicked, also while listening for the name is paused. Asked, the user picked this over opening the microphone at once.
+    pub(super) fn type_to_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         // The setup hears the user say the name.
         if self.hey_ghostex.setup.is_some() {
             return;

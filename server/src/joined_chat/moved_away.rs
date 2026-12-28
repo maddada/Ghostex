@@ -96,6 +96,7 @@ pub(super) fn came_back(
 }
 
 /// Sends what came for the closed row to the chat itself. `None` when the chat is here.
+#[crate::one_copy]
 pub(crate) async fn pass_on(
     state: &AppState,
     path: &'static str,

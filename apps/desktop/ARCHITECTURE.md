@@ -2,7 +2,7 @@
 
 <!--
 CDXC:RepoStructure 2026-06-24-21:16:
-This document explains the technology used by each GPUI prototype surface so future work can preserve the intended split: GPUI owns native shell layout, chrome, and composited terminal rendering, CEF owns React/web surfaces, and AppKit shims bridge platform services plus the retained inactive GhosttyKit implementation.
+This document explains the technology used by each GPUI prototype surface so future work can preserve the intended split: GPUI owns native shell layout, chrome, and composited terminal rendering, CEF owns React/web surfaces, and AppKit shims bridge platform services.
 -->
 
 This folder contains the macOS-first GPUI prototype for Ghostex. The short version is:
@@ -10,7 +10,7 @@ This folder contains the macOS-first GPUI prototype for Ghostex. The short versi
 - **GPUI/Rust** owns the native app shell: titlebar, panes, tabs, split layout, resize handles, drag/drop, focus bookkeeping, persistence, and OS menus.
 - **CEF/Chromium** owns embedded web surfaces: the React sidebar, Browser pages, Kanban, Manage, and the shared React app-modal host.
 - **GPUI + libghostty-vt** own terminal process state and composited terminal rendering on every OS.
-- **AppKit Objective-C shims** provide the platform glue that GPUI/CEF need on macOS. The GhosttyKit terminal host shims remain compiled for now but are not selected at runtime.
+- **AppKit Objective-C shims** provide the platform glue that GPUI/CEF need on macOS.
 - **gxserver** is the live project/session/sidebar data source used by the CEF sidebar and many modal/settings actions.
 
 ## Main runtime shape
@@ -31,9 +31,8 @@ The core rule is that **GPUI owns layout boundaries**. CEF child views are posit
 
 - `gpui/src/main.rs` — main GPUI shell, models, render tree, actions, menus, focus, CEF surface ownership, terminal surface orchestration, settings/modal glue.
 - `gpui/src/cef/macos.rs` — cef-rs wrapper, CEF initialization, browser child view wrapper, process-message/V8 bridge installation, popup and metadata handlers.
-- `gpui/src/terminal_ghostty_surface/` — GhosttyKit config loading (fonts, colors, metrics) for the composited terminal on macOS.
+- `gpui/src/terminal_ghostty_surface/` — reads the terminal config (fonts, colors, metrics) for the composited terminal on macOS.
 - `gpui/src/terminal_gpui_engine.rs` / `gpui/src/terminal_element.rs` — the libghostty-vt terminal engine and the GPUI element that draws it.
-- `gpui/src/ghostty_kit.rs` — GhosttyKit path helpers and C ABI declarations.
 - `gpui/src/shared_settings.rs` — focused GPUI shared settings service and supported settings parsing.
 - `gpui/native/macos/*.m` — Objective-C AppKit shims for CEF, notifications, and keychain.
 - `gpui/sidebar/*.tsx` / `gpui/sidebar/*.ts` — CEF React entrypoints and TypeScript runtime/bridge adapters.
@@ -79,7 +78,7 @@ Main code:
 
 GPUI renders the Agents workspace tree and the terminal itself: panes, tab bars, split handles, placeholders, drag/drop, close-confirm UI, focus chrome, text, cursor, selection, and terminal effects. libghostty-vt supplies terminal parsing/state while TerminalElement paints it as a normal GPUI child on every OS.
 
-Non-running states such as sleeping, mounting, restored/unmounted, failed-startup, popped-out, and missing sessions stay as GPUI placeholder cards. Running selected terminal slots create or reattach composited engine records from the same explicit launch-payload boundaries. The GhosttyKit/AppKit surface implementation remains in the source and macOS build for possible removal later, but runtime slot selection does not feed it.
+Non-running states such as sleeping, mounting, restored/unmounted, failed-startup, popped-out, and missing sessions stay as GPUI placeholder cards. Running selected terminal slots create or reattach composited engine records from the same explicit launch-payload boundaries.
 
 ### Command pane terminals
 
@@ -90,7 +89,7 @@ Main code:
 - `gpui/src/main.rs`
 - shared terminal modules listed above
 
-The command pane is a separate GPUI model and render tree from Agents. It can be pinned, floating, or collapsed, and it has its own tab groups and horizontal splits. Running command terminals use GhosttyKit/AppKit surfaces through command-specific mount slot keys, so command terminal state does not enter Agents workspace maps.
+The command pane is a separate GPUI model and render tree from Agents. It can be pinned, floating, or collapsed, and it has its own tab groups and horizontal splits. Running command terminals use the same composited terminals through command-specific mount slot keys, so command terminal state does not enter Agents workspace maps.
 
 ### Browser panes
 

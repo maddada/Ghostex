@@ -75,6 +75,9 @@ pub(crate) struct ChatAppearance {
     pub(crate) text_strength: u8,
     /// Whether this chat is drawn on window glass (`on_window_glass`).
     pub(crate) window_glass: bool,
+    /// Whether this is drawn on the Inbox's floating card, whose buttons and text boxes have a look
+    /// of their own (floating_card.rs).
+    pub(crate) on_card: bool,
     /// The chat look settings, from the document's `chatLook` (absent: all Default, today's chat).
     pub(crate) chat_look: ChatLook,
     /// Chat box matches transcript width (`chatComposerMatchesTranscriptWidth`, desktop only): the
@@ -557,6 +560,7 @@ impl ChatAppearance {
                 .and_then(ghostex_gx_chat_core::transcript::text_strength::text_strength)
                 .unwrap_or(0),
             window_glass: false,
+            on_card: false,
             // Published only when a setting is off Default, with the effective layout already in
             // `messageLayout` (gx-chat-core transcript/chat_look.rs).
             chat_look: ChatLook::deserialize(&state["chatLook"]).unwrap_or_default(),

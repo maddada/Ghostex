@@ -13,7 +13,11 @@ pub(super) fn verify(
     signature: &str,
 ) -> Result<(), (&'static str, String)> {
     let refused = || {
-        ("forbidden", "Approve this Executor change in an updated Ghostex app on an owner computer, with your device lock. The phone can't approve it yet.".to_string())
+        (
+            "forbidden",
+            "Approve this Executor change in an updated Ghostex app on an owner computer or a paired phone, with your device lock."
+                .to_string(),
+        )
     };
     if signature.is_empty() || signature.len() > 1024 {
         return Err(refused());

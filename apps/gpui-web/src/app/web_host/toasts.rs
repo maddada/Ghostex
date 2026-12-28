@@ -252,6 +252,8 @@ impl GhostexGpuiApp {
                 let _ = self.accept_gpui_switch_request_toast(None, cx);
             }
             GpuiAppToastAction::ChatUndo(undo) => undo.run(cx),
+            // Raised only by the app, which has the parts (app/first_use.rs).
+            GpuiAppToastAction::FirstUsePart { .. } => {}
             GpuiAppToastAction::OpenAccounts { .. } => self.dispatch_gpui_workspace_action_toast(
                 "info",
                 "Not in the browser",

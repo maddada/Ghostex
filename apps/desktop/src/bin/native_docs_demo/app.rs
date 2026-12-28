@@ -45,6 +45,8 @@ pub(crate) mod native_chat {
         }
     }
 }
+#[path = "drawings.rs"]
+pub(crate) mod drawings;
 #[path = "helpers.rs"]
 pub(crate) mod helpers;
 #[path = "native_docs.rs"]

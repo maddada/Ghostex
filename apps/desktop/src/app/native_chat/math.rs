@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use super::math_render::{Formula, render};
+use super::math_render::{Formula, Typeset, render};
 
 const BLOCK: &str = "gx-math-block";
 const INLINE: &str = "gx-math-inline";
@@ -69,7 +69,12 @@ fn formula(latex: &str, display: bool, size: f32, dpr: f32, rgb: [u8; 3]) -> Opt
     if let Some(found) = FORMULAS.lock().ok()?.get(&key) {
         return found.clone();
     }
-    let typeset = render(latex, display, size, dpr, rgb).map(Arc::new);
+    let typeset = match render(latex, display, size, dpr, rgb) {
+        Typeset::Done(formula) => Some(Arc::new(formula)),
+        Typeset::Unreadable => None,
+        // Not remembered: it is asked again once it can be drawn (`sync_drawings`).
+        Typeset::Later => return None,
+    };
     let mut formulas = FORMULAS.lock().ok()?;
     if formulas.len() >= REMEMBERED {
         formulas.clear();

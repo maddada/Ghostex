@@ -385,6 +385,7 @@ impl Render for NativeChatView {
             self.refresh_minimized_pages(cx);
         }
         self.note_drawn_in(window, cx);
+        self.note_catch_up_window(window);
         self.settle_catch_up_keys(window, cx);
         self.note_relayed_answers(window, cx);
         if self.maximized_window.is_none() {
@@ -395,6 +396,7 @@ impl Render for NativeChatView {
         self.sync_catch_up_find(window, cx);
         super::card_deck::CardDeck::sync_catch_up_look(self, window, cx);
         self.sync_chat_zoom();
+        self.sync_drawings();
         let p = ChatAppearance::current_with_glass(
             &self.snapshot,
             crate::app::helpers::window_glass_active_for(self.main_window),

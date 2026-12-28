@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { basename, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -178,7 +179,18 @@ export function inspectCodeServerTarGz(bytes) {
   } catch (error) {
     throw new Error(`Invalid code-server gzip archive: ${error.message}`);
   }
+  return inspectCodeServerTar(tar);
+}
 
+function inspectCodeServerTarXz(archivePath) {
+  const unpacked = spawnSync('xz', ['--decompress', '--stdout', archivePath], { maxBuffer: 2 ** 31 });
+  if (unpacked.status !== 0) {
+    throw new Error(`Invalid code-server xz archive: ${unpacked.error?.message ?? unpacked.stderr}`);
+  }
+  return inspectCodeServerTar(unpacked.stdout);
+}
+
+function inspectCodeServerTar(tar) {
   const entries = new Map();
   const seen = new Map();
   const links = new Map();
@@ -307,7 +319,11 @@ export function parseCodeServerChecksumSidecar(contents, expectedArchiveName) {
 
 /** @param {{ archivePath: string, componentVersion: string, platform: string, sidecarPath?: string }} options */
 export async function verifyCodeServerArchive({ archivePath, componentVersion, platform, sidecarPath }) {
-  const expectedArchiveName = codeServerComponentNames(componentVersion, platform).archiveName;
+  const gzipArchiveName = codeServerComponentNames(componentVersion, platform).archiveName;
+  // Only the macOS one may be in xz (component-archive-name.mjs).
+  const xzArchiveName = gzipArchiveName.replace(/\.gz$/, '.xz');
+  const isXz = platform === 'darwin-arm64' && basename(archivePath) === xzArchiveName;
+  const expectedArchiveName = isXz ? xzArchiveName : gzipArchiveName;
   if (basename(archivePath) !== expectedArchiveName) {
     throw new Error(
       `Code-server archive identity mismatch: expected ${expectedArchiveName}, got ${basename(archivePath)}`
@@ -325,7 +341,7 @@ export async function verifyCodeServerArchive({ archivePath, componentVersion, p
     throw new Error(`Code-server archive checksum mismatch for ${expectedArchiveName}`);
   }
 
-  const entries = inspectCodeServerTarGz(archiveBytes);
+  const entries = isXz ? inspectCodeServerTarXz(archivePath) : inspectCodeServerTarGz(archiveBytes);
   const requiredEntries = codeServerRequiredArchiveEntries(platform);
   const executableEntries = new Set(codeServerExecutableArchiveEntries(platform));
   for (const requiredEntry of requiredEntries) {

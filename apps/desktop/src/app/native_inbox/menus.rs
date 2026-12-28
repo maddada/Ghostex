@@ -477,7 +477,7 @@ pub(super) fn suggestions_menu<'a>(
         .collect()
 }
 
-/// The top bar's ⋯: what goes for every project shown.
+/// The ⋯ above the list: what goes for every project shown.
 pub(super) fn all_menu(list: &InboxList) -> Vec<Value> {
     let shown: Vec<&InboxProject> = list.shown().collect();
     sweep_rows(shown.iter().copied(), json!({ "all": true }))

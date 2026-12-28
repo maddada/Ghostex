@@ -35,10 +35,11 @@ pub(super) const TEXT: f32 = 12.0;
 const GAP: f32 = 10.0;
 const CLOSE: f32 = 28.0;
 const UNDO: f32 = 54.0;
+const START: f32 = 68.0;
 
 /// Everything of the open pill but its words.
 pub(super) fn around_words(note: bool) -> f32 {
-    WIDE + LOGO + 3.0 * GAP + 8.0 + if note { UNDO } else { CLOSE }
+    WIDE + LOGO + 3.0 * GAP + 8.0 + if note { UNDO } else { CLOSE + GAP + START }
 }
 
 pub(super) fn font(title: bool) -> Font {
@@ -383,6 +384,24 @@ impl Render for TabView {
                         .text_color(c.muted),
                 )
             };
+            let start = (!note).then(|| {
+                self.button(
+                    "hey-ghostex-start",
+                    "Start Hey Ghostex",
+                    GhostexGpuiApp::type_to_hey_ghostex,
+                    &c,
+                )
+                .w(px(START))
+                .gap(px(5.0))
+                .bg(c.hover)
+                .child(
+                    gpui::svg()
+                        .path("titlebar/microphone.svg")
+                        .size(px(13.0))
+                        .text_color(c.strong),
+                )
+                .child(words("Start", true, c.strong))
+            });
             let text = div()
                 .flex()
                 .flex_col()
@@ -416,6 +435,7 @@ impl Render for TabView {
                 .child(button)
                 .child(app_icon(LOGO).when(off, |logo| logo.opacity(0.55)))
                 .child(text)
+                .children(start)
                 .into_any_element()
         });
 

@@ -42,6 +42,7 @@ pub mod press_guard;
 pub mod recorded_answers;
 pub mod resource_index;
 pub mod resource_modal;
+pub(crate) mod row_actions;
 pub mod sign_in;
 mod space_wait;
 pub mod sync;
