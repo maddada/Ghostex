@@ -61,7 +61,7 @@ pub(super) fn start(state: Arc<AppState>) {
             let _ = tokio::task::spawn_blocking(move || {
                 tell_waiting(&pass_state);
                 if usage_due {
-                    usage::push(&pass_state, &tokens::computers_on_tokens(&pass_state.paths));
+                    usage::push(&pass_state);
                 }
             })
             .await;
@@ -213,7 +213,8 @@ fn tell(state: &AppState, account_id: &str, server_id: &str) {
                         crate::audit::Outcome::Done,
                         None,
                     );
-                    usage::push(state, std::slice::from_ref(&key));
+                    usage::offer_again(&key);
+                    usage::push(state);
                 }
                 noted
             }

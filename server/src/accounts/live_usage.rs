@@ -16,6 +16,9 @@
 //! early drop means the user used a reset, and the next poll must see it to continue the sessions
 //! waiting on that limit (`reset_used::reset_early`), so the snapshot is marked for a new poll
 //! instead.
+//!
+//! An account on a one-year token has no poll: what its chats report is kept as its reading
+//! (`long_token/usage.rs`).
 
 use std::{
     collections::HashMap,
@@ -25,11 +28,15 @@ use std::{
 
 use serde_json::{json, Map, Value};
 
+use super::long_token;
 use super::model::{DiscoveredAccount, Provider, UsageWindow};
 
 /// Two resets of the same kind of window are hours apart; a reset this close is the same window
 /// (the usage endpoints and the agents' frames round the reset time differently).
 const SAME_WINDOW_SECONDS: i64 = 600;
+
+/// The live id of Fable's weekly limit (`acp/live_rate_limits.rs`).
+const FABLE: &str = "fable";
 
 /// How long the account a session runs on is reused before it is looked up again.
 const ACCOUNT_LOOKUP_TTL: Duration = Duration::from_secs(60);
@@ -229,8 +236,10 @@ fn lookup_session_account(
 
 /// The account window a live window id lands on.
 fn matches(provider: Provider, live_id: &str, live: &Window, window: &UsageWindow) -> bool {
-    if window.model.as_deref().is_some_and(|m| !m.is_empty()) {
-        return false;
+    if let Some(model) = window.model.as_deref().filter(|m| !m.is_empty()) {
+        return provider == Provider::Claude
+            && live_id == FABLE
+            && model.eq_ignore_ascii_case(FABLE);
     }
     match provider {
         Provider::Claude => window.id == live_id,
@@ -298,12 +307,74 @@ fn merge(
     (changed, early_drop)
 }
 
+fn on_token(account_id: &str) -> bool {
+    super::runtime::current_snapshot()
+        .accounts
+        .iter()
+        .any(|account| account.long_token && super::endpoint::account_id(account) == account_id)
+}
+
+fn chat_limits(windows: &[(String, Window)]) -> Vec<long_token::usage::ChatLimit> {
+    windows
+        .iter()
+        .map(|(id, window)| long_token::usage::ChatLimit {
+            // As the usage page and Claude Swap name it.
+            window: if id == FABLE { "Fable" } else { id }.to_string(),
+            used: window.used,
+            resets_at: window
+                .resets_at
+                .and_then(|at| chrono::DateTime::from_timestamp(at, 0)),
+        })
+        .collect()
+}
+
+/// What the terminal chats of one Claude login last reported in their status line
+/// (`agent_hooks/statusline_shared_limits.rs`), for an account on a one-year token.
+pub(crate) fn terminal_reading(
+    login: &str,
+    five_hour: Option<(f64, i64)>,
+    seven_day: Option<(f64, i64)>,
+    read_at: chrono::DateTime<chrono::Utc>,
+) {
+    let windows: Vec<_> = [("fiveHour", five_hour), ("sevenDay", seven_day)]
+        .into_iter()
+        .filter_map(|(id, window)| {
+            let (used, resets_at) = window?;
+            let window = Window {
+                used: used.clamp(0.0, 100.0),
+                resets_at: Some(resets_at),
+                minutes: None,
+            };
+            Some((id.to_string(), window))
+        })
+        .collect();
+    let id = super::endpoint::id_of(Provider::Claude, login);
+    if !windows.is_empty() && on_token(&id) {
+        apply_to_account(Provider::Claude, &id, &windows, read_at);
+    }
+}
+
 fn apply_to_account(
     provider: Provider,
     account_id: &str,
     windows: &[(String, Window)],
     now: chrono::DateTime<chrono::Utc>,
 ) {
+    // A one-year token can't read its own usage: these numbers are the reading.
+    if provider == Provider::Claude && on_token(account_id) {
+        if long_token::usage::note_chat(account_id, chat_limits(windows), now) {
+            super::runtime::update_snapshot(|snapshot| {
+                for account in snapshot.accounts.iter_mut().filter(|account| {
+                    account.long_token
+                        && account.status == "ready"
+                        && super::endpoint::account_id(account) == account_id
+                }) {
+                    long_token::usage::apply(account_id, account, now);
+                }
+            });
+        }
+        return;
+    }
     let early_drop = super::runtime::update_snapshot(|snapshot| {
         let account = snapshot.accounts.iter_mut().find(|account| {
             account.provider == provider && super::endpoint::account_id(account) == account_id

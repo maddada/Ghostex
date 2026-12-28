@@ -1902,6 +1902,24 @@ pub(super) fn limit_ran_out(
             .all(|reset| reset.is_some_and(|at| at + margin <= now))
 }
 /// Where an automatic switch at a usage limit takes the session.
+/// Whether an account on a one-year token had room when its usage was last known (its age is on
+/// the row). Such an account has no usage page to poll, so after a quiet hour it would never be
+/// picked again and chats would wait beside a free account.
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// It counts only after every account with a current reading (`ranked_in_pool`). If it is full
+/// after all, Claude says so with the first message, which is a new reading, and the chat moves on.
+pub(super) fn last_known_room(account: &DiscoveredAccount, model: &str) -> bool {
+    account.long_token
+        && account.usage_stale
+        && account.status == "ready"
+        && reading_time(account).is_some()
+        && !account.usage.is_empty()
+        && account
+            .limits()
+            .filter(|w| relevant(w, model))
+            .all(|w| w.used_percent < 100.)
+}
 #[derive(Debug, PartialEq)]
 pub(super) enum SwitchTarget {
     /// The best account with room.
@@ -2023,7 +2041,10 @@ pub(super) fn ranked_in_pool<'a>(
             snapshot
                 .accounts
                 .iter()
-                .find(|d| endpoint::account_id(d) == a.id && trusted_room(d, model))
+                .find(|d| {
+                    endpoint::account_id(d) == a.id
+                        && (trusted_room(d, model) || last_known_room(d, model))
+                })
                 .map(|d| (a, d))
         })
         .collect();
@@ -2061,7 +2082,10 @@ pub(super) fn ranked_in_pool<'a>(
                 (None, None) => std::cmp::Ordering::Equal,
             },
         };
-        order.then_with(|| a.id.cmp(&b.id))
+        ua.usage_stale
+            .cmp(&ub.usage_stale)
+            .then(order)
+            .then_with(|| a.id.cmp(&b.id))
     });
     rows.into_iter().map(|(a, _)| a).collect()
 }

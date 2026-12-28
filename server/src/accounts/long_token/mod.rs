@@ -29,7 +29,7 @@ pub(crate) mod held;
 pub(crate) mod night_cover;
 mod receive;
 mod send;
-mod usage;
+pub(crate) mod usage;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -65,6 +65,7 @@ pub(crate) fn start(state: Arc<AppState>) {
     if let Some(db) = &db {
         held::load(db);
     }
+    usage::load(&state.paths, db.as_deref());
     night_cover::start(state.clone(), db.as_deref());
     send::start(state);
 }

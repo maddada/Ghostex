@@ -322,7 +322,7 @@ fn token_usage_notice(from: Option<&str>, age: Option<f64>) -> String {
         (None, None) => "A long-lasting token can't read its own usage.".into(),
     }
 }
-fn age_text(seconds: f64) -> String {
+pub(super) fn age_text(seconds: f64) -> String {
     let unit = |count: i64, name: &str| {
         if count == 1 {
             format!("1 {name}")
@@ -620,6 +620,9 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
             account.usage.push(w);
         }
         account.usage_updated_at = fetched_at.as_str().map(str::to_string);
+        if account.long_token && account.status == "ready" {
+            super::long_token::usage::apply(&id, &mut account, chrono::Utc::now());
+        }
         if account.status == "ready" {
             account.login_ends_at = row["loginExpiresAt"].as_str().map(str::to_string);
         }

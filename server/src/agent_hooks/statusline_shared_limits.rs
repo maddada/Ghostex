@@ -228,6 +228,28 @@ fn rescan_folder(index: &mut FolderIndex, folder: &Path, home: &Path) {
             }
         }
     }
+    // An account on a one-year token has no other reading. Only news is handed over: an idle chat
+    // rewrites its last numbers every few seconds.
+    for (login, windows) in &newest_by_login {
+        let news = |slot: usize| {
+            let known = index
+                .newest_by_login
+                .get(login)
+                .and_then(|known| known[slot]);
+            windows[slot]
+                .filter(|reading| known.is_none_or(|known| reading.supersedes(known)))
+                .map(|reading| (reading.used, reading.resets_at.round() as i64))
+        };
+        let (five_hour, seven_day) = (news(0), news(1));
+        if five_hour.is_some() || seven_day.is_some() {
+            crate::accounts::live_usage::terminal_reading(
+                login,
+                five_hour,
+                seven_day,
+                chrono::Utc::now(),
+            );
+        }
+    }
     index.files = files;
     index.newest_by_login = newest_by_login;
 }

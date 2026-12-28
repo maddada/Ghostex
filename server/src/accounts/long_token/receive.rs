@@ -6,7 +6,7 @@
 //! | --- | --- |
 //! | `save` | saves the token as the account's login in Claude Swap, and adds the account |
 //! | `drop` | removes that login again, if the account still holds exactly it |
-//! | `usage` | gives Claude Swap the other computer's usage reading of the account |
+//! | `usage` | keeps the other computer's usage reading of the account (usage.rs) |
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -53,7 +53,7 @@ pub(crate) fn handle(
     let answer = match text(params, "op") {
         "save" => save(state, server_id, name, params),
         "drop" => drop_token(state, server_id, params),
-        "usage" => usage::take(state, server_id, params),
+        "usage" => usage::take(state, server_id, name, params),
         _ => Err(DomainStateError::bad_request(
             "This Ghostex doesn't know that request.",
         )),
@@ -344,7 +344,7 @@ pub(super) fn envelope(
 }
 
 /// The account's token from `server_id`, and the slot that should hold it.
-pub(super) fn held_slot(
+fn held_slot(
     state: &AppState,
     server_id: &str,
     account_id: &str,

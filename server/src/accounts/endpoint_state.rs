@@ -63,6 +63,7 @@ pub(super) fn state_value(
             chrono::Utc::now()
         ));
         row["longToken"] = super::long_token::row_value(&id, found.long_token);
+        row["usageFrom"] = super::long_token::usage::from_value(found, &id);
         // The registry wins over a reading cached or started before Pause. Retain
         // identity and the saved sidebar preference, never its stale meters or warnings.
         if saved.is_some_and(|account| account.user_disabled) {
