@@ -92,13 +92,20 @@ pub(crate) async fn serve(
         .is_some_and(|query| query.split('&').any(|pair| pair == READ_ONLY_QUERY));
     // A v2 coordinator's thread's page takes answers wherever it is opened (thread_answers.rs).
     // That reads the database, which can wait on a lock, so it is asked here and not on the lane.
-    let answers_to_thread = read_only
-        && crate::server::blocking_section(|| {
-            read_record(&gxserver_state_dir, &id).is_some_and(|record| {
-                super::thread_answers::answers_to_v2_thread(&paths, &server_id, &record)
+    let answers_to_thread = if read_only {
+        let check_state_dir = gxserver_state_dir.clone();
+        let check_id = id.clone();
+        let check_paths = paths.clone();
+        let check_server_id = server_id.clone();
+        crate::server::blocking_section(move || {
+            read_record(&check_state_dir, &check_id).is_some_and(|record| {
+                super::thread_answers::answers_to_v2_thread(&check_paths, &check_server_id, &record)
             })
         })
-        .await;
+        .await
+    } else {
+        false
+    };
     let settings_paths = paths.clone();
     let asked_id = id.clone();
     let page = serve_lane::run(move || {
@@ -163,7 +170,7 @@ pub(crate) async fn serve(
     .flatten();
     let Some(page) = page else {
         let policy = served_policy(&asked_id, host, false);
-        return crate::server::blocking_section(|| {
+        return crate::server::blocking_section(move || {
             super::gone::respond(&paths, &server_id, &asked_id, &policy)
         })
         .await;

@@ -1,7 +1,6 @@
 //! What is on the ground around the islands: in the overview each strip's name over it, and the name of
 //! a strip as it comes into view.
 
-use ghostex_islands_core::metrics::HEADER_H;
 use ghostex_islands_core::{Frame, Rect, RowFrame, geom::lerp};
 use gpui::{
     AnyElement, Corners, Div, Hsla, IntoElement as _, ParentElement as _, Styled as _, Window, div,
@@ -59,7 +58,7 @@ impl IslandsStage {
         // Nothing is beside it.
         let room = self.scene.view().right() - place.x;
         let place = Rect {
-            w: place.w.max(NAME.min(room)),
+            w: place.w.max((NAME * self.scale).min(room)),
             ..place
         };
         let color = if row.active {
@@ -71,7 +70,7 @@ impl IslandsStage {
         let label = at(place).flex().items_center().opacity(shown);
         Some(
             label
-                .child(text(name.to_string(), TEXT, color))
+                .child(text(name.to_string(), TEXT * self.scale, color))
                 .into_any_element(),
         )
     }
@@ -81,18 +80,26 @@ impl IslandsStage {
         let (lane, shown) = frame.arrived?;
         let name = lane_name(self.scene.lanes.get(lane)?);
         let view = self.scene.view();
-        let y = view.y + HEADER_H + lerp(4.0, 12.0, shown);
+        let y = view.y + self.scene.header + lerp(4.0, 12.0, shown);
         let ink = Hsla::from(chrome_ink());
+        let height = 32.0 * self.scale;
         let card = floating(div().relative(), 10.0, window)
             .border_color(ink.opacity(0.14))
-            .h(px(32.0))
+            .h(px(height))
             .max_w(px(view.w * 0.6))
-            .px(px(16.0))
+            .px(px(16.0 * self.scale))
             .flex()
             .items_center()
-            .child(text(name.to_string(), 13.5, titlebar_active_text_color()).relative());
+            .child(
+                text(
+                    name.to_string(),
+                    13.5 * self.scale,
+                    titlebar_active_text_color(),
+                )
+                .relative(),
+            );
         Some(
-            at(Rect::new(view.x, y, view.w, 32.0))
+            at(Rect::new(view.x, y, view.w, height))
                 .flex()
                 .justify_center()
                 .opacity(shown)

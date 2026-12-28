@@ -30,6 +30,7 @@ pub(super) fn stand_in(
     face: &Face,
     drawn: bool,
     width: f32,
+    scale: f32,
     window: &Window,
     cx: &App,
 ) -> Option<StandIn> {
@@ -45,12 +46,12 @@ pub(super) fn stand_in(
             .gap(px(8.0))
     };
     let says = |text: SharedString| {
-        let whole = text_width(&text, TEXT, window);
+        let whole = text_width(&text, TEXT * scale, window);
         readable(whole, width - 2.0 * PAD).then(|| {
             div()
                 .max_w_full()
                 .truncate()
-                .text_size(px(TEXT))
+                .text_size(px(TEXT * scale))
                 .text_color(titlebar_text_color().opacity(0.6))
                 .child(text)
         })
@@ -68,7 +69,7 @@ pub(super) fn stand_in(
                 return None;
             }
             let site = face.page.as_ref().map(|page| page.site.clone());
-            let icon = face_icon(face, ICON);
+            let icon = face_icon(face, ICON * scale);
             over(card().children(icon).children(site.and_then(says)))
         }
         // The card it has at its full size is too small to read here.
@@ -97,6 +98,9 @@ impl IslandsStage {
         (width, height): (f32, f32),
         cx: &App,
     ) -> Option<Div> {
+        let scale = self.scale;
+        // What fits is worked out in the lengths it has at 100% zoom, like a bar's.
+        let (width, height) = (width / scale, height / scale);
         let active = tile.content().id;
         let face = self.face(active)?;
         let sleeps = matches!(&face.body, Some(Body::Terminal(pane)) if pane.read(cx).sleeps());
@@ -113,7 +117,7 @@ impl IslandsStage {
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(TEXT))
+                .text_size(px(TEXT * scale))
                 .text_color(titlebar_text_color().opacity(0.7))
                 .child(text)
         };
@@ -121,10 +125,10 @@ impl IslandsStage {
             div()
                 .flex_none()
                 .max_w_full()
-                .h(px(LINE))
+                .h(px(LINE * scale))
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(6.0 * scale))
         };
         // The state stays when the island is low; the icon goes first, then the title's later lines.
         let below = (doing.is_some() as u8 + (more > 0) as u8) as f32 * (LINE + 6.0);
@@ -137,8 +141,8 @@ impl IslandsStage {
             div()
                 .w_full()
                 .text_center()
-                .text_size(px(BIG_TEXT))
-                .line_height(px(LINE))
+                .text_size(px(BIG_TEXT * scale))
+                .line_height(px(LINE * scale))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(titlebar_text_color())
                 .map(|title| match lines {
@@ -147,30 +151,32 @@ impl IslandsStage {
                 })
                 .child(face.title.clone())
         });
-        let speaker =
-            sound(face).map(|sound| titlebar_svg_icon(sound.icon(), 14.0, titlebar_icon_color()));
+        let speaker = sound(face)
+            .map(|sound| titlebar_svg_icon(sound.icon(), 14.0 * scale, titlebar_icon_color()));
         Some(
             div()
                 .absolute()
                 .inset_0()
-                .p(px(PAD))
+                .p(px(PAD * scale))
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(6.0))
+                .gap(px(6.0 * scale))
                 .overflow_hidden()
-                .children(icon.then(|| tab_icon(face, BIG_ICON)))
+                .children(icon.then(|| tab_icon(face, BIG_ICON * scale)))
                 .children(title)
                 .children(doing.map(|doing| {
                     let doing = ghostex_i18n::tr(doing).to_string().into();
-                    row().children(face.dot.map(dot)).child(says(doing))
+                    row()
+                        .children(face.dot.map(|color| dot(color, scale)))
+                        .child(says(doing))
                 }))
                 .children((more > 0 || speaker.is_some()).then(|| {
                     row()
                         .children(speaker)
                         .children((more > 0).then(|| says(format!("+{more}").into())))
-                        .children(dots.into_iter().map(dot))
+                        .children(dots.into_iter().map(|color| dot(color, scale)))
                 })),
         )
     }

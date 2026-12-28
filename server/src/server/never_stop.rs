@@ -113,7 +113,7 @@ pub(crate) fn card_stored(state: &AppState, project_id: &str, session_id: &str) 
             let (state, key) = (state.clone(), key.clone());
             tokio::task::spawn_blocking(move || {
                 (
-                    crate::acp::channel::channel_state(&key.0, &key.1),
+                    crate::acp::channel::channel_state_fresh(&key.0, &key.1),
                     super::delete_check::chat_folder(&state, &key),
                 )
             })

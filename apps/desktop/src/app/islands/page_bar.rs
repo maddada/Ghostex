@@ -185,11 +185,13 @@ impl IslandsStage {
         outside: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let scale = self.scale;
         let press = |id, icon, label, keys, wish: PageWish, can: bool| {
+            let side = (15.0, BUTTON);
             if !can {
-                return still_button(id, icon, 15.0, BUTTON, label, keys).opacity(FAINT);
+                return still_button(id, icon, side, scale, label, keys).opacity(FAINT);
             }
-            button(id, icon, 15.0, BUTTON, label, keys).on_click(cx.listener(
+            button(id, icon, side, scale, label, keys).on_click(cx.listener(
                 move |stage, _, _, cx| {
                     stage.act(Action::FocusTile(island), cx);
                     let wish = wish.clone();
@@ -229,10 +231,10 @@ impl IslandsStage {
         let outside_room = outside.as_ref().map_or(0.0, |_| OUTSIDE);
         let room = buttons_width(annotate) + ADDRESS_SHORTEST + outside_room;
         div()
-            .min_w(px(room))
+            .min_w(px(room * scale))
             .flex()
             .items_center()
-            .gap(px(GAP))
+            .gap(px(GAP * scale))
             .child(press(
                 "back",
                 back,
@@ -278,7 +280,14 @@ impl IslandsStage {
                 .into(),
         };
         let icon = BROWSER_ICON_ANNOTATE;
-        let button = button_that_says("annotate", icon, 15.0, BUTTON, label.into(), tip);
+        let button = button_that_says(
+            "annotate",
+            icon,
+            (15.0, BUTTON),
+            self.scale,
+            label.into(),
+            tip,
+        );
         if !face.annotates {
             return button.opacity(FAINT);
         }
@@ -299,15 +308,16 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let whole = face.address.clone();
+        let scale = self.scale;
         div()
             .id("address")
             .role(Role::Button)
             .aria_label(ghostex_i18n::tr("Edit address").to_string())
             .min_w_0()
-            .max_w(px(ADDRESS_MOST))
-            .h(px(BUTTON))
-            .px(px(ADDRESS_PAD))
-            .rounded(px(6.0))
+            .max_w(px(ADDRESS_MOST * scale))
+            .h(px(BUTTON * scale))
+            .px(px(ADDRESS_PAD * scale))
+            .rounded(px(6.0 * scale))
             .flex()
             .items_center()
             .cursor_text()
@@ -322,7 +332,7 @@ impl IslandsStage {
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(TEXT))
+                    .text_size(px(TEXT * scale))
                     .text_color(titlebar_text_color().opacity(0.6))
                     .child(face.site.clone()),
             )
@@ -331,14 +341,15 @@ impl IslandsStage {
 
     fn address_field(&self, address: &Address, cx: &mut Context<Self>) -> AnyElement {
         let input = address.input.clone();
+        let scale = self.scale;
         div()
             .id("address-field")
             .key_context(BROWSER_KEY_CONTEXT)
-            .w(px(FIELD))
+            .w(px(FIELD * scale))
             .min_w_0()
-            .h(px(BUTTON))
-            .px(px(9.0))
-            .rounded(px(6.0))
+            .h(px(BUTTON * scale))
+            .px(px(9.0 * scale))
+            .rounded(px(6.0 * scale))
             .border_1()
             .border_color(titlebar_text_color().opacity(0.5))
             .bg(workspace_column_background())
@@ -371,7 +382,7 @@ impl IslandsStage {
                     .focus_bordered(false)
                     .w_full()
                     .p(px(0.0))
-                    .text_size(px(TEXT))
+                    .text_size(px(TEXT * scale))
                     .text_color(titlebar_active_text_color()),
             )
             .into_any_element()

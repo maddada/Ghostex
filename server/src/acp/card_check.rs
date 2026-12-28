@@ -59,7 +59,7 @@ fn check_blocking(state: &crate::server::AppState, project_id: &str, session_id:
         return;
     };
     let asked_at = crate::presentation::now_iso();
-    let Some(host) = super::channel::channel_state(project_id, session_id) else {
+    let Some(host) = super::channel::channel_state_fresh(project_id, session_id) else {
         return;
     };
     let shown = before
