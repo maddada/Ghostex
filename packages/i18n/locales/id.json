@@ -10226,5 +10226,14 @@
  "Ask the agent for the file's full path, then download that.": "Minta jalur lengkap file kepada agen, lalu unduh dari situ.",
  "Ghostex can't play this kind of file": "Ghostex tidak dapat memutar jenis file ini",
  "Download it to play it on this computer.": "Unduh untuk memutarnya di komputer ini.",
- "Open it on {computer}.": "Buka di {computer}."
+ "Open it on {computer}.": "Buka di {computer}.",
+ "Ghostex couldn't reach the computer it's on.": "Ghostex tidak dapat menjangkau komputer tempat file ini berada.",
+ "No speakers or headphones were found.": "Speaker atau headphone tidak ditemukan.",
+ "Pause sound": "Jeda suara",
+ "Position": "Posisi",
+ "The link to this sound ended before Ghostex could save it.": "Tautan ke suara ini berakhir sebelum Ghostex sempat menyimpannya.",
+ "The sound couldn't be made.": "Suara tidak dapat dibuat.",
+ "This file couldn't be played.": "File ini tidak dapat diputar.",
+ "This sound is too large to play here.": "Suara ini terlalu besar untuk diputar di sini.",
+ "This sound was moved or deleted.": "Suara ini telah dipindahkan atau dihapus."
 }

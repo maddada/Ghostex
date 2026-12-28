@@ -10233,5 +10233,14 @@
  "Ask the agent for the file's full path, then download that.": "请向智能体询问文件的完整路径，然后再下载。",
  "Ghostex can't play this kind of file": "Ghostex 无法播放此类文件",
  "Download it to play it on this computer.": "下载后即可在此电脑上播放。",
- "Open it on {computer}.": "请在 {computer} 上打开。"
+ "Open it on {computer}.": "请在 {computer} 上打开。",
+ "Ghostex couldn't reach the computer it's on.": "Ghostex 无法连接到该文件所在的电脑。",
+ "No speakers or headphones were found.": "未找到扬声器或耳机。",
+ "Pause sound": "暂停声音",
+ "Position": "播放位置",
+ "The link to this sound ended before Ghostex could save it.": "在 Ghostex 保存之前，该声音的链接已失效。",
+ "The sound couldn't be made.": "无法生成声音。",
+ "This file couldn't be played.": "无法播放此文件。",
+ "This sound is too large to play here.": "此声音太大，无法在这里播放。",
+ "This sound was moved or deleted.": "此声音已被移动或删除。"
 }
