@@ -293,7 +293,7 @@ fn apply_frosted_overlay(
             move |window, cx| {
                 if blurred {
                     window.set_background_corner_radius(radius);
-                    crate::app::helpers::hold_back_system_blur(window);
+                    crate::app::helpers::glass_behind_menu(window);
                 }
                 attach_overlay_window(window, parent);
                 let view = cx.new(|cx| FrostedOverlayView {

@@ -62,9 +62,26 @@ pub(crate) fn floating_glass_backdrop_over(
     ))
 }
 
+/// What a menu's own window has behind its card on macOS (`glass_behind_menu`): the frosted artwork
+/// and the colours over it, bottom first. The card's see-through fill (`frosted_menu_fill`) comes on
+/// top, so the last colour makes up what that lacks to the tint of [`floating_glass_backdrop`].
+/// `None` without an artwork or before it loads.
+#[cfg(all(target_os = "macos", not(ghostex_web)))]
+pub(crate) fn menu_window_artwork() -> Option<(Arc<RenderImage>, [Hsla; 2])> {
+    let (frost, wash) = super::window_art_floating_frost()?;
+    let wanted = if super::chrome_uses_light_appearance() {
+        FLOATING_TINT_LIGHT
+    } else {
+        FLOATING_TINT_DARK
+    };
+    let left = (1.0 - wanted) / (1.0 - super::frosted_menu_alpha()).max(0.01);
+    let tint = super::titlebar_popup_menu_background().opacity((1.0 - left).clamp(0.0, 1.0));
+    Some((frost.image, [wash.opacity(frost.dim), tint]))
+}
+
 /// The backdrop of a menu in a small window of its own (the chat's menus and pickers): the first
-/// child of the card, over the card's own solid colour. In the app that window blurs what is behind
-/// it, so there is none.
+/// child of the card, over the card's own solid colour. In the app that window has its glass behind
+/// the card (`glass_behind_menu`), so there is none.
 ///
 /// CDXC:WebGpui 2026-12-25 DECISION:
 /// User picked, of a menu in the browser with the chat's words shining through it: "The same as in the app. The blurred picture on themes with a picture, a solid menu on the others." A page cannot blur what is under such a menu, so the menu paints the theme's blurred artwork itself, lined up with the page's ([`artwork_place`]), and without an artwork its card stays solid (`ChatAppearance::menu_surface`).
