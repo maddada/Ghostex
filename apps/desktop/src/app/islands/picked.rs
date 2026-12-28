@@ -360,10 +360,14 @@ impl GhostexGpuiApp {
         asked: Option<RowOpen>,
         cx: &mut Context<Self>,
     ) {
+        let has_row = !row.session_id.is_empty();
+        match has_row {
+            true => self.islands_user_opened(row),
+            false => self.islands_opened_group(&row.project_key().to_sidebar_group_id()),
+        }
         self.islands_uncover();
         let stage = self.islands_stage(cx);
         let content = self.islands.contents.view_opened(None);
-        let has_row = !row.session_id.is_empty();
         self.islands.picked.push(Picked {
             pane: content.id,
             terminal,
