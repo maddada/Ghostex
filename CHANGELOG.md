@@ -7,6 +7,7 @@
 - **New pane in Ghostex Flow opens an empty pane at once.** Pick a chat, a terminal, a web page or a view in it. Right-click New pane for the same list as a menu, where you can also pin a view to the top of the pane.
 - **Turn a view off where you see it.** Point at it in Open a view, or in New pane's menu, and click the x twice. Views, at the end of both, turns it on again. More views is gone: everything that is on is in one list.
 - **A button for the overview in Ghostex Flow.** All panes, an icon at the top of the rail, shows every open pane of every project at once. Click it again to go back. If you don't want it, right-click it and unpin it.
+- **Say hello to Ghostex Flow shows how to get around.** Swipe to the next chat or project, open a chat in a new pane with Option-click (Alt on Windows and Linux) or by dragging it out of the sidebar, and open Files, Changes and more with New pane. New users see it once, too.
 - **Flow's button on the rail goes both ways.** In Ghostex Flow a click on it shows Classic, in Classic it shows Flow.
 - **Live pages remember how you left them.** Maximize one and the next opens maximized. Center it and the next opens centered over Ghostex, now a little wider and taller. Drag or resize a page and that is what the next one takes.
 - **On a Mac, a Live page grows and centers smoothly.** Its size button and the double click on its top edge now move it the way macOS moves a window that fills the screen.
