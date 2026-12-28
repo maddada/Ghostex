@@ -18,25 +18,41 @@ pub(crate) fn shared_codex_commands(
     rows: &[Row],
     session_of: impl FnMut(u32) -> Option<String>,
 ) -> HashMap<u32, String> {
-    walk(rows, session_of).0
+    walk(rows, sharing_programs(rows), session_of).0
 }
 
 /// The sharing programs, their Codex and what serves all chats.
 pub(crate) fn shared_codex_programs(rows: &[Row], commands: &HashSet<u32>) -> HashSet<u32> {
-    walk(rows, |pid| commands.contains(&pid).then(String::new)).1
+    walk(rows, sharing_programs(rows), |pid| {
+        commands.contains(&pid).then(String::new)
+    })
+    .1
+}
+
+/// `codex` (a shared Codex, or the account's wrapper around it) and what is below it, without the
+/// commands of the chats: one of those can be a `codex` too, on another login.
+pub(crate) fn without_commands(
+    rows: &[Row],
+    codex: u32,
+    session_of: impl FnMut(u32) -> Option<String>,
+) -> HashSet<u32> {
+    walk(rows, VecDeque::from([codex]), session_of).1
+}
+
+pub(crate) fn sharing_programs(rows: &[Row]) -> VecDeque<u32> {
+    rows.iter()
+        .filter(|(_, _, command)| super::is_share_command_line(command))
+        .map(|(pid, ..)| *pid)
+        .collect()
 }
 
 fn walk(
     rows: &[Row],
+    mut open: VecDeque<u32>,
     mut session_of: impl FnMut(u32) -> Option<String>,
 ) -> (HashMap<u32, String>, HashSet<u32>) {
     let mut commands = HashMap::new();
     let mut programs = HashSet::new();
-    let mut open: VecDeque<u32> = rows
-        .iter()
-        .filter(|(_, _, command)| super::is_share_command_line(command))
-        .map(|(pid, ..)| *pid)
-        .collect();
     if open.is_empty() {
         return (commands, programs);
     }

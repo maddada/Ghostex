@@ -3,12 +3,13 @@
 //! doubles work, and nobody can see it from outside.
 
 use std::io::Write;
-use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::router::Router;
+use super::outbox::{outbox, OutboxOut};
+use super::router::{Router, ASK_AGAIN, UNKNOWN_LIMIT};
 
 #[derive(Clone, Default)]
 struct ToCodex(Arc<Mutex<Vec<u8>>>);
@@ -50,14 +51,15 @@ impl ToCodex {
 
 struct Chat {
     host: u64,
-    lines: mpsc::Receiver<String>,
+    lines: OutboxOut,
 }
 
 impl Chat {
     fn heard(&self) -> Vec<Value> {
         self.lines
-            .try_iter()
-            .map(|line| serde_json::from_str(&line).unwrap())
+            .all()
+            .iter()
+            .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
 }
@@ -68,13 +70,17 @@ fn router() -> (Arc<Router>, ToCodex) {
     (Arc::new(router), codex)
 }
 
+fn joined(router: &Router) -> Chat {
+    let (sender, lines) = outbox();
+    let host = router.join(sender);
+    Chat { host, lines }
+}
+
 /// A chat whose conversation `thread` is open.
 fn chat(router: &Router, codex: &ToCodex, thread: &str) -> Chat {
-    let (sender, lines) = mpsc::channel();
-    let host = router.join(sender);
-    let chat = Chat { host, lines };
+    let chat = joined(router);
     router.from_host(
-        host,
+        chat.host,
         &json!({ "id": 1, "method": "thread/start", "params": {} }).to_string(),
     );
     let id = codex.wait_for("thread/start")["id"].clone();
@@ -91,12 +97,21 @@ fn says(router: &Router, message: Value) -> bool {
 /// Codex's answer to whose conversation `child` is.
 fn belongs_to(router: &Router, codex: &ToCodex, child: &str, parent: &str) -> bool {
     let question = codex.wait_for("thread/read");
+    codex.clear();
     assert_eq!(question["params"]["threadId"], child);
     let about = json!({ "id": child, "parentThreadId": parent, "status": { "type": "active" } });
     says(
         router,
         json!({ "id": question["id"], "result": { "thread": about } }),
     )
+}
+
+fn asks_to_run(router: &Router, id: u64, thread: &str) {
+    says(
+        router,
+        json!({ "id": id, "method": "item/commandExecution/requestApproval",
+            "params": { "threadId": thread, "command": "rm" } }),
+    );
 }
 
 fn turn(router: &Router, what: &str, thread: &str) -> bool {
@@ -133,11 +148,7 @@ fn each_chat_hears_only_its_own_conversation() {
     // Codex never says that it started a subagent, so the router asks whose it is. Its approval
     // goes to that chat, and only that chat can answer.
     codex.clear();
-    says(
-        &router,
-        json!({ "id": 7, "method": "item/commandExecution/requestApproval",
-            "params": { "threadId": "child-of-a", "command": "rm" } }),
-    );
+    asks_to_run(&router, 7, "child-of-a");
     assert!(a.heard().is_empty());
     belongs_to(&router, &codex, "child-of-a", "thread-a");
     assert_eq!(a.heard().last().unwrap()["id"], 7);
@@ -149,12 +160,98 @@ fn each_chat_hears_only_its_own_conversation() {
     router.from_host(a.host, &accept);
     assert_eq!(codex.all()[0]["result"]["decision"], "accept");
 
-    // What Codex says about the account is for everyone.
+    // What Codex says about the account is for everyone, but its usage only for the chat it is
+    // working on.
+    for (method, heard) in [
+        ("account/updated", (1, 1)),
+        ("account/rateLimits/updated", (1, 0)),
+    ] {
+        says(&router, json!({ "method": method, "params": {} }));
+        assert_eq!((a.heard().len(), b.heard().len()), heard);
+    }
+}
+
+#[test]
+fn a_chat_cant_reach_into_the_conversation_of_another() {
+    let (router, codex) = router();
+    let a = chat(&router, &codex, "thread-a");
+    let b = chat(&router, &codex, "thread-b");
+    for method in [
+        "turn/start",
+        "turn/steer",
+        "turn/interrupt",
+        "thread/revert",
+    ] {
+        let request =
+            json!({ "id": 2, "method": method, "params": { "threadId": "thread-a" } }).to_string();
+        router.from_host(b.host, &request);
+        assert!(codex.all().is_empty(), "{method}");
+        assert!(b.heard()[0]["error"].is_object(), "{method}");
+        router.from_host(a.host, &request);
+        codex.wait_for(method);
+        codex.clear();
+    }
+}
+
+/// Codex waits for the answer to every question, so one nobody hears holds a subagent up for good.
+#[test]
+fn a_subagents_question_always_gets_an_answer() {
+    let (router, codex) = router();
+    let a = chat(&router, &codex, "thread-a");
+
+    // A subagent of a subagent, and Codex can't say at once whose that one is.
+    asks_to_run(&router, 7, "grandchild-of-a");
+    assert!(!belongs_to(
+        &router,
+        &codex,
+        "grandchild-of-a",
+        "child-of-a"
+    ));
+    let question = codex.wait_for("thread/read");
+    codex.clear();
+    assert_eq!(question["params"]["threadId"], "child-of-a");
     says(
         &router,
-        json!({ "method": "account/rateLimits/updated", "params": { "rateLimits": {} } }),
+        json!({ "id": question["id"], "error": { "code": -32600, "message": "not now" } }),
     );
-    assert_eq!((a.heard().len(), b.heard().len()), (1, 1));
+    assert!(codex.all().is_empty() && a.heard().is_empty());
+    assert!(!router.tick(Instant::now() + ASK_AGAIN));
+    belongs_to(&router, &codex, "child-of-a", "thread-a");
+    assert_eq!(a.heard()[0]["id"], 7);
+
+    // One Codex never says anything about is refused in the end.
+    asks_to_run(&router, 8, "nobody-knows");
+    codex.wait_for("thread/read");
+    codex.clear();
+    router.tick(Instant::now() + UNKNOWN_LIMIT);
+    let refusal = &codex.all()[0];
+    assert!(refusal["id"] == 8 && refusal["error"].is_object());
+}
+
+#[test]
+fn a_conversation_that_opens_after_its_chat_left_is_let_go() {
+    let (router, codex) = router();
+    let chat = joined(&router);
+    let request = json!({ "id": 1, "method": "thread/start", "params": {} });
+    router.from_host(chat.host, &request.to_string());
+    let id = codex.wait_for("thread/start")["id"].clone();
+    let leaving = {
+        let router = router.clone();
+        std::thread::spawn(move || router.leave(chat.host))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!leaving.is_finished());
+    says(
+        &router,
+        json!({ "id": id, "result": { "thread": { "id": "late" } } }),
+    );
+    let let_go = codex.wait_for("thread/unsubscribe");
+    assert_eq!(let_go["params"]["threadId"], "late");
+    says(
+        &router,
+        json!({ "method": "thread/closed", "params": { "threadId": "late" } }),
+    );
+    leaving.join().unwrap();
 }
 
 #[test]
@@ -177,11 +274,7 @@ fn a_chat_that_is_gone_stops_working_before_its_conversation_opens_again() {
         stop["params"],
         json!({ "threadId": "thread-a", "turnId": "turn of thread-a" })
     );
-    let (sender, lines) = mpsc::channel();
-    let again = Chat {
-        host: router.join(sender),
-        lines,
-    };
+    let again = joined(&router);
     let coming_back = {
         let (router, host) = (router.clone(), again.host);
         std::thread::spawn(move || {

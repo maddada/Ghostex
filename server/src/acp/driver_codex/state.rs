@@ -108,6 +108,8 @@ pub(super) struct CodexState {
     pub(super) shared_agent: Option<Value>,
     /// Codex ended while it worked on this chat.
     pub(super) cut_off: bool,
+    /// Why the shared Codex is ended on purpose, once it said so (`codex_share::EndReason`).
+    pub(super) goodbye: Option<String>,
     pub(super) child_exited: bool,
 }
 
@@ -174,6 +176,7 @@ impl CodexState {
             child_pid: 0,
             shared_agent: None,
             cut_off: false,
+            goodbye: None,
             child_exited: false,
         }
     }
@@ -246,6 +249,18 @@ impl CodexState {
         Value::Object(obj)
     }
 
+    /// Says that the reply Codex was working on is not complete.
+    ///
+    /// The message is never sent again: Codex may have acted on it already.
+    pub(super) fn tell_cut_off(&mut self) {
+        let why = match self.goodbye.as_deref() {
+            Some("memory") => CUT_OFF_FOR_MEMORY_MESSAGE,
+            _ => CUT_OFF_MESSAGE,
+        };
+        self.last_turn_stop_error = Some("error".to_string());
+        self.last_error = Some((None, why.to_string()));
+    }
+
     /// This chat has no Codex right now.
     pub(super) fn no_agent(&mut self) {
         self.child_pid = 0;
@@ -316,6 +331,10 @@ impl CodexState {
         })
     }
 }
+
+/// What a chat says when Codex stopped while it worked there.
+const CUT_OFF_MESSAGE: &str = "Codex stopped unexpectedly while it was working, so this reply is not complete. Codex is running again: send a message to go on.";
+const CUT_OFF_FOR_MEMORY_MESSAGE: &str = "Ghostex started Codex again because this computer was running out of memory, so this reply is not complete.";
 
 #[derive(Clone)]
 pub(super) struct CodexActivityReporter {

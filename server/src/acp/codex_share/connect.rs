@@ -3,7 +3,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -32,6 +32,23 @@ pub(super) struct ShareFiles {
     /// What a host must say first. It lies beside gxserver's own token, which the chats of
     /// strangers can't read (`gxserver_private_paths`).
     pub(super) secret: PathBuf,
+}
+
+/// Why this chat does not run in a shared Codex.
+#[derive(Debug)]
+pub(in crate::acp) struct NotShared {
+    pub(in crate::acp) why: String,
+    /// What names the chat's group changed meanwhile, so it is worth another look.
+    pub(in crate::acp) again: bool,
+}
+
+impl NotShared {
+    pub(in crate::acp) fn because(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            again: false,
+        }
+    }
 }
 
 impl ShareFiles {
@@ -105,27 +122,74 @@ pub(super) struct StartLock(#[allow(dead_code)] std::fs::File);
 
 impl StartLock {
     pub(super) fn take(path: &Path, wait: Duration) -> Result<Self, String> {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(|error| error.to_string())?;
         let until = Instant::now() + wait;
-        // SAFETY: flock on a descriptor this function owns; closing the file releases it.
-        while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            if Instant::now() >= until {
-                return Err("another chat is still starting the shared Codex".to_string());
+        loop {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .mode(0o600)
+                .open(path)
+                .map_err(|error| error.to_string())?;
+            // SAFETY: flock on a descriptor this function owns; closing the file releases it.
+            while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+                if Instant::now() >= until {
+                    return Err("another chat is still starting the shared Codex".to_string());
+                }
+                std::thread::sleep(Duration::from_millis(20));
             }
-            std::thread::sleep(Duration::from_millis(20));
+            // An old file is removed under its own lock (`remove_old_files`); whoever waited for
+            // that one holds a lock nobody else sees.
+            if is_file_at(&file, path) {
+                return Ok(Self(file));
+            }
         }
-        Ok(Self(file))
+    }
+}
+
+fn is_file_at(file: &std::fs::File, path: &Path) -> bool {
+    match (file.metadata(), std::fs::metadata(path)) {
+        (Ok(open), Ok(there)) => (open.dev(), open.ino()) == (there.dev(), there.ino()),
+        _ => false,
+    }
+}
+
+/// How long the files of a group that nobody uses stay. Each version of Codex, of Ghostex and each
+/// change of a login makes a group of its own.
+const OLD_FILES: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Removes what groups left that were not used for a week.
+pub(super) fn remove_old_files(dir: &Path) {
+    let is_old = |path: &Path| {
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|changed| changed.elapsed().is_ok_and(|age| age > OLD_FILES))
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        match path.extension().and_then(|ending| ending.to_str()) {
+            Some("unfit") if is_old(&path) => {
+                let _ = std::fs::remove_file(&path);
+            }
+            Some("lock") if is_old(&path) => {
+                let socket = path.with_extension("sock");
+                // Not one that is being started, nor one whose program runs.
+                let Ok(_lock) = StartLock::take(&path, Duration::ZERO) else {
+                    continue;
+                };
+                if UnixStream::connect(&socket).is_err() {
+                    let _ = std::fs::remove_file(&socket);
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
 /// One chat's line to the shared Codex: the same newline-separated JSON as Codex's own stdio.
 pub(in crate::acp) struct ShareLink {
+    key: String,
     stream: UnixStream,
     /// The shared Codex. Only ever shown or looked at: every chat of the group runs in it.
     pub(in crate::acp) codex_pid: u32,
@@ -133,6 +197,12 @@ pub(in crate::acp) struct ShareLink {
 }
 
 impl ShareLink {
+    /// Whether this very Codex still runs. The sharing program takes its socket away before any
+    /// chat can notice that Codex ended, so then only a later Codex answers, or none.
+    pub(in crate::acp) fn codex_lives(&self) -> bool {
+        join(&self.key).is_some_and(|again| again.codex_pid == self.codex_pid)
+    }
+
     pub(in crate::acp) fn reader(&self) -> std::io::Result<UnixStream> {
         self.stream.try_clone()
     }
@@ -209,28 +279,32 @@ impl Drop for HostWriter {
 
 /// Joins the sharing program of `spec`'s group, or starts it. The error says why this chat needs a
 /// Codex of its own instead.
-pub(in crate::acp) fn connect(spec: &ShareSpec) -> Result<ShareLink, String> {
+pub(in crate::acp) fn connect(spec: &ShareSpec) -> Result<ShareLink, NotShared> {
     let files = ShareFiles::of(&spec.key);
-    if let Some(link) = join(&files) {
+    if let Some(link) = join(&spec.key) {
         return Ok(link);
     }
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(&files.dir)
-        .map_err(|error| error.to_string())?;
-    let _lock = StartLock::take(&files.lock, START_TIMEOUT)?;
+        .map_err(|error| NotShared::because(error.to_string()))?;
+    let lock = StartLock::take(&files.lock, START_TIMEOUT).map_err(NotShared::because)?;
     // Another chat may have started it while this one waited for the lock.
-    if let Some(link) = join(&files) {
+    if let Some(link) = join(&spec.key) {
         return Ok(link);
     }
-    files.ensure()?;
+    // The age of the file says when its group was last used (`remove_old_files`).
+    let _ = lock.0.set_modified(std::time::SystemTime::now());
+    files.ensure().map_err(NotShared::because)?;
     start(spec)?;
-    join(&files).ok_or_else(|| "the shared Codex ended while this chat joined it".to_string())
+    join(&spec.key)
+        .ok_or_else(|| NotShared::because("the shared Codex ended while this chat joined it"))
 }
 
 /// `None` when no sharing program answers: none runs, or it is just ending.
-fn join(files: &ShareFiles) -> Option<ShareLink> {
+fn join(key: &str) -> Option<ShareLink> {
+    let files = ShareFiles::of(key);
     let mut stream = UnixStream::connect(&files.socket).ok()?;
     let secret = files.read_secret().ok()?;
     stream
@@ -242,6 +316,7 @@ fn join(files: &ShareFiles) -> Option<ShareLink> {
     Some(ShareLink {
         codex_pid: u32::try_from(hello["codexPid"].as_u64()?).ok()?,
         linked_at_ms: crate::acp::host::now_ms(),
+        key: key.to_string(),
         stream,
     })
 }
@@ -266,21 +341,28 @@ pub(super) fn read_line(stream: &mut impl Read) -> Option<Value> {
 /// It starts through a program that ends at once and in a session of its own, so it is nobody's
 /// child: below the first chat's `zmx` it would count as that chat's (its memory, its commands)
 /// and end with it.
-fn start(spec: &ShareSpec) -> Result<(), String> {
-    let ghostex = running_program().map_err(|error| error.to_string())?;
+///
+/// CDXC:Coordinators 2026-12-28 WHY: a Ghostex program that finds `EXEC_ENV` in its environment takes itself for a worker's `codex` before it looks at anything else (codex_workers/exec.rs), so with that variable the sharing program turned into `codex acp-codex-share`, failed, and no worker's chat on a saved account ever shared. It goes in the order, and only Codex gets it.
+fn start(spec: &ShareSpec) -> Result<(), NotShared> {
+    const EXEC_ENV: &str = ghostex_paths::codex_workers::EXEC_ENV;
+    let failed = |error: std::io::Error| NotShared::because(error.to_string());
+    let ghostex = running_program().map_err(failed)?;
     let mut command = cli_command(&ghostex);
     command
         .arg(super::SHARE_COMMAND)
         .arg("detach")
         .arg(&spec.key)
         .env_clear()
-        .envs(&spec.env)
+        .envs(spec.env.iter().filter(|(name, _)| *name != EXEC_ENV))
         .current_dir("/")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let mut child = command.spawn().map_err(failed)?;
     let order = json!({
+        "protocol": super::identity::SHARE_PROTOCOL,
+        "login": spec.login,
+        "workerCodex": spec.env.get(EXEC_ENV),
         "prog": spec.prog,
         "argv": spec.argv,
         "client": crate::acp::client_info(),
@@ -299,10 +381,13 @@ fn start(spec: &ShareSpec) -> Result<(), String> {
     let _ = child.wait();
     match answer {
         Some(answer) if answer["ready"] == true => Ok(()),
-        Some(answer) => Err(answer["error"]
-            .as_str()
-            .unwrap_or("the shared Codex did not start")
-            .to_string()),
-        None => Err("the shared Codex did not start in time".to_string()),
+        Some(answer) => Err(NotShared {
+            why: answer["error"]
+                .as_str()
+                .unwrap_or("the shared Codex did not start")
+                .to_string(),
+            again: answer["again"] == true,
+        }),
+        None => Err(NotShared::because("the shared Codex did not start in time")),
     }
 }

@@ -99,13 +99,25 @@ fn is_expected_login(agent: &str, expected_identity: &str, identity: &str) -> bo
     })
 }
 
-/// Pid, parent and command line of `root` and everything below it.
-fn process_rows_below(root: i64) -> Vec<(i64, i64, String)> {
+/// Pid, parent and command line of the shared Codex `root` and what is below it, without the
+/// commands it runs for its chats.
+fn shared_codex_rows(root: i64) -> Vec<(i64, i64, String)> {
     #[cfg(unix)]
-    return crate::zmx::process_tree_rows_below(&[root])
-        .iter()
-        .map(|row| (row.pid(), row.ppid(), row.command().to_string()))
-        .collect();
+    {
+        let rows = crate::zmx::process_tree_rows_below(&[root]);
+        let id = |pid: i64| u32::try_from(pid).unwrap_or_default();
+        let table: Vec<_> = rows
+            .iter()
+            .map(|row| (id(row.pid()), id(row.ppid()), row.command()))
+            .collect();
+        let own = crate::acp::shared_codex_processes::without_commands(&table, id(root), |pid| {
+            super::process_login::environment_value(pid.into(), "ZMX_SESSION").flatten()
+        });
+        rows.iter()
+            .filter(|row| own.contains(&id(row.pid())))
+            .map(|row| (row.pid(), row.ppid(), row.command().to_string()))
+            .collect()
+    }
     #[cfg(not(unix))]
     {
         let _ = root;
@@ -140,7 +152,7 @@ async fn observe_new_acp_login(
         let child_pid = crate::acp::shared_codex_processes::agent_process(&snap)?;
         let shared = snap.pointer("/sharedAgent/codexPid").is_some();
         let tree = if shared {
-            Some(process_rows_below(child_pid))
+            Some(shared_codex_rows(child_pid))
         } else {
             crate::zmx::read_zmx_session_tree(&name)
                 .ok()

@@ -80,9 +80,10 @@ pub(in crate::acp) fn initialize_params(client: Value) -> Value {
     })
 }
 
-/// Join or start a Codex (`start_codex`), run `initialize`/`initialized`, populate
-/// models if needed, and open/resume/fork the thread under the requested profile. Never falls back
-/// to a deny-dropping `sandboxPolicy`: a failed resume stops the child and returns `Err`.
+/// Join or start a Codex (`start_codex`) and open the conversation there (`open_in_codex`).
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// A shared Codex that ends while this chat opens its conversation in it was perhaps ended by just that, so this chat must not take the next one down as well. It is also not this chat's own failure: the host gave up then, and the chat was gone with what it had to say about its unfinished reply. It opens once more in a Codex of its own.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_and_init_codex(
     cfg: &CodexSpawnConfig,
@@ -100,20 +101,89 @@ pub(super) fn spawn_and_init_codex(
     process_gen: &Arc<AtomicU64>,
     my_gen: u64,
 ) -> Result<CodexProcess, String> {
-    let deny_profiles = cfg.deny_profiles();
+    let first_start = my_gen == 1;
+    let mut generation = my_gen;
+    loop {
+        let deny_profiles = cfg.deny_profiles();
+        let mut started = start_codex(cfg, deny_profiles.is_some())?;
+        let shared = started.agent.is_shared();
+        let stdin = std::mem::replace(&mut started.stdin, Box::new(std::io::sink()));
+        let transport = Arc::new(CodexTransport::new(stdin, &cfg.spool_session_id));
+        let opened = open_in_codex(
+            cfg,
+            started,
+            transport.clone(),
+            deny_profiles,
+            resume_thread_id,
+            fork_session,
+            reason,
+            approval_level,
+            use_cli_default,
+            read_only,
+            profile,
+            state,
+            activity,
+            child_pid,
+            active_transport,
+            process_gen,
+            generation,
+            first_start,
+        );
+        match opened {
+            Err(why) if shared && transport.has_ended() => {
+                eprintln!("[Codex Native] The shared Codex ended while this chat opened in it ({why}); trying again.");
+                let on_purpose = state
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .goodbye
+                    .take()
+                    .is_some();
+                if !on_purpose {
+                    cfg.stop_sharing();
+                }
+                generation = process_gen.fetch_add(1, Ordering::AcqRel) + 1;
+            }
+            opened => return opened,
+        }
+    }
+}
+
+/// Run `initialize`/`initialized` with the Codex just started or joined, populate
+/// models if needed, and open/resume/fork the thread under the requested profile. Never falls back
+/// to a deny-dropping `sandboxPolicy`: a failed resume stops the child and returns `Err`.
+#[allow(clippy::too_many_arguments)]
+fn open_in_codex(
+    cfg: &CodexSpawnConfig,
+    started: StartedCodex,
+    transport: Arc<CodexTransport>,
+    deny_profiles: Option<CodexDenyProfiles>,
+    resume_thread_id: Option<&str>,
+    fork_session: bool,
+    reason: OpenReason,
+    approval_level: AcpApprovalLevel,
+    use_cli_default: bool,
+    read_only: bool,
+    profile: Option<&'static str>,
+    state: &Arc<Mutex<CodexState>>,
+    activity: &CodexActivityReporter,
+    child_pid: &Arc<AtomicU32>,
+    active_transport: &Arc<Mutex<Option<Arc<CodexTransport>>>>,
+    process_gen: &Arc<AtomicU64>,
+    my_gen: u64,
+    first_start: bool,
+) -> Result<CodexProcess, String> {
     let StartedCodex {
         mut agent,
-        stdin,
         stdout,
         stderr,
-    } = start_codex(cfg, deny_profiles.is_some())?;
+        ..
+    } = started;
     child_pid.store(agent.child_pid(), Ordering::Release);
     {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         s.child_pid = agent.child_pid();
         s.shared_agent = agent.shared_json();
     }
-    let transport = Arc::new(CodexTransport::new(stdin, &cfg.spool_session_id));
     *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = Some(transport.clone());
 
     // The first lines Codex prints on stderr, kept for a start that fails before `initialize`.
@@ -175,7 +245,7 @@ pub(super) fn spawn_and_init_codex(
 
     // CDXC:AgentProviders 2026-11-30 WHY:
     // A signed-out Codex opened its thread and failed only on the first message ("unauthorized"). `account/read` says so at start (`account: null`, `requiresOpenaiAuth: true`), so the chat shows its sign-in card before anything is sent and the message waits for the sign-in (session_chat_agent_sign_in.rs). Only the first start asks: a restart mid-chat keeps today's path. A Codex that can't answer `account/read` starts as before.
-    if my_gen == 1 && codex_signed_out(&transport) {
+    if first_start && codex_signed_out(&transport) {
         process_gen.fetch_add(1, Ordering::AcqRel);
         *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
         state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
@@ -565,6 +635,9 @@ pub(super) fn spawn_and_init_codex(
             *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
             state.lock().unwrap_or_else(|p| p.into_inner()).no_agent();
             stop_codex_gracefully(&transport, &mut agent, child_pid);
+            if err == super::codex_share::NOT_STOPPED {
+                return Err(err);
+            }
             return Err(format!(
                 "Codex thread open/resume failed: {}",
                 shown_codex_error(&err)
@@ -962,13 +1035,13 @@ pub(super) fn restart_codex_process(
         cancel_all_pending_codex(&old.transport, state);
         stop_codex_gracefully(&old.transport, &mut old.agent, child_pid);
     }
-    let (resume_id, level, use_cli_default, read_only, next_profile) = {
+    let (resume_id, level, use_cli_default, read_only, next_profile, cut_off) = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        let cut_off = std::mem::take(&mut s.cut_off);
         s.working = false;
         s.compacting = false;
         s.compacting_started_at = None;
         s.no_agent();
-        s.cut_off = false;
         s.recovery = None;
         s.child_exited = false;
         s.fatal_error = None;
@@ -979,6 +1052,12 @@ pub(super) fn restart_codex_process(
         s.file_change_items.clear();
         s.pending_requests.clear();
         s.clear_live_turn_output();
+        // Before Codex starts, so the chat hears it also when that fails.
+        if cut_off {
+            s.tell_cut_off();
+        }
+        s.goodbye = None;
+        s.notices.set_not_stopped(None);
         let prof = desired_codex_profile(s.deny_mode, s.approval_level, s.read_only);
         (
             s.thread_id.clone().filter(|_| !s.unprompted),
@@ -986,8 +1065,12 @@ pub(super) fn restart_codex_process(
             s.use_cli_default,
             s.read_only,
             prof,
+            cut_off,
         )
     };
+    if cut_off {
+        activity.sync();
+    }
     match spawn_and_init_codex(
         cfg,
         resume_id.as_deref(),
@@ -1012,7 +1095,11 @@ pub(super) fn restart_codex_process(
         Err(err) => {
             {
                 let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                s.fatal_error = Some(err.clone());
+                if err == super::codex_share::NOT_STOPPED {
+                    s.notices.set_not_stopped(Some(&now_iso_rfc3339()));
+                } else {
+                    s.fatal_error = Some(err.clone());
+                }
                 s.working = false;
             }
             activity.sync();

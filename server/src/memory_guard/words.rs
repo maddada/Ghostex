@@ -5,7 +5,7 @@
 //! the card's Details toggle. Messages to the agent open with "Ghostex:" like every message Ghostex
 //! types into a session.
 
-use super::usage::{ChildGroup, SessionUsage};
+use super::usage::{ChildGroup, SessionUsage, SharedCodexUsage};
 
 /// "9.8 GB" (one decimal from 1 GB, whole megabytes below).
 pub(crate) fn size_text(bytes: u64) -> String {
@@ -105,6 +105,31 @@ pub(crate) fn restarted_agent_message(usage: &SessionUsage) -> String {
     format!(
         "Ghostex: you were restarted because your own process used {} while this computer was running out of memory. Check where you were and carry on.",
         size_text(usage.agent_bytes)
+    )
+}
+
+/// The card in each chat of a shared Codex that was restarted; `working`: Codex was in the middle
+/// of a reply there.
+pub(crate) fn restarted_shared_codex_card(usage: &SharedCodexUsage, working: bool) -> CardWords {
+    let then = if working {
+        "It was restarted where it left off and asked to carry on."
+    } else {
+        "It was restarted, and nothing in this chat was lost."
+    };
+    CardWords {
+        title: "Restarted Codex to free memory".to_string(),
+        detail: format!(
+            "Codex used {} for your Codex chats while this computer was running out of memory. {then}",
+            size_text(usage.total)
+        ),
+        details: String::new(),
+    }
+}
+
+pub(crate) fn restarted_shared_codex_message(usage: &SharedCodexUsage) -> String {
+    format!(
+        "Ghostex: you were restarted because Codex used {} for all its chats while this computer was running out of memory. Your last step was cut off. Check where you were and carry on.",
+        size_text(usage.total)
     )
 }
 

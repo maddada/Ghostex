@@ -6,9 +6,6 @@ use super::*;
 /// (`CodexSpawnConfig::stop_sharing`).
 const SHARED_CRASH_WINDOW: Duration = Duration::from_secs(600);
 
-/// What a chat says when Codex stopped while it worked there.
-const CUT_OFF_MESSAGE: &str = "Codex stopped unexpectedly while it was working, so this reply is not complete. Codex is running again: send a message to go on.";
-
 /// A host that is told to end lets its conversation go first, so the next one can open it: a
 /// Codex of its own is killed for that, a shared one needs a moment to stop the turn.
 #[cfg(unix)]
@@ -370,28 +367,34 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
         if state.lock().unwrap_or_else(|p| p.into_inner()).child_exited {
             let now = Instant::now();
-            while crash_restarts
-                .front()
-                .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60))
-            {
-                crash_restarts.pop_front();
+            let on_purpose = state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .goodbye
+                .is_some();
+            if !on_purpose {
+                while crash_restarts
+                    .front()
+                    .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60))
+                {
+                    crash_restarts.pop_front();
+                }
+                if crash_restarts.len() >= 3 {
+                    println!("\r\n[Codex Native] Agent process exited repeatedly; stopping host.");
+                    break;
+                }
+                crash_restarts.push_back(now);
             }
-            if crash_restarts.len() >= 3 {
-                println!("\r\n[Codex Native] Agent process exited repeatedly; stopping host.");
-                break;
-            }
-            crash_restarts.push_back(now);
-            let (cut_off, shared) = {
-                let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                (std::mem::take(&mut s.cut_off), s.shared_agent.is_some())
-            };
-            if shared {
-                if last_shared_crash
+            let crashed = !on_purpose
+                && proc_opt
+                    .as_ref()
+                    .is_some_and(|proc| proc.agent.shared_codex_ended());
+            if crashed
+                && last_shared_crash
                     .replace(now)
                     .is_some_and(|before| now.duration_since(before) < SHARED_CRASH_WINDOW)
-                {
-                    spawn_cfg.stop_sharing();
-                }
+            {
+                spawn_cfg.stop_sharing();
             }
             println!("\r\n[Codex Native] Agent process exited unexpectedly; restarting...");
             let _ = std::io::stdout().flush();
@@ -411,15 +414,11 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         "\r\n[Codex Native] Agent process restarted and conversation resumed."
                     );
                     let _ = std::io::stdout().flush();
-                    if cut_off {
-                        // The message is never sent again: Codex may have acted on it already.
-                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                        s.last_turn_stop_error = Some("error".to_string());
-                        s.last_error = Some((None, CUT_OFF_MESSAGE.to_string()));
-                    }
                     activity.sync();
                     continue;
                 }
+                // The chat says so, and its next message tries again.
+                Err(err) if err == codex_share::NOT_STOPPED => continue,
                 Err(err) => {
                     eprintln!("[Codex Native] Failed to restart crashed agent process: {err}");
                     break;

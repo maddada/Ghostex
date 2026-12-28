@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 /// Changes when the sharing program and the hosts would no longer understand each other.
-const SHARE_PROTOCOL: u32 = 1;
+pub(super) const SHARE_PROTOCOL: u32 = 2;
 
 /// Every program of the group this chat belongs to is the same in all of this.
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -18,6 +18,8 @@ pub(in crate::acp) struct ShareSpec {
     pub(in crate::acp) argv: Vec<String>,
     /// The program's whole environment, with no chat's own variables in it.
     pub(in crate::acp) env: BTreeMap<String, String>,
+    /// The login the key stands for ([`login`]).
+    pub(in crate::acp) login: String,
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -38,11 +40,13 @@ pub(in crate::acp) struct ChatFacts<'a> {
     pub(in crate::acp) gbot_api_chat: bool,
 }
 
-/// The one place that decides whether a Native Codex chat shares its Codex.
+/// The one place that decides whether a Native Codex chat shares its Codex. Asked at every start of
+/// one: the login or a program may have changed since the last.
 ///
 /// CDXC:AgentProviders 2026-12-28 WHY:
 /// A chat keeps a Codex of its own where sharing can't be right:
 /// - On Windows: the sharing program talks over a Unix socket.
+/// - On macOS, until it was tried on a Mac: macOS decides the access to Documents, Desktop, Downloads and the local network by the program it holds responsible, and that is the `zmx` of the chat that started the shared Codex. Once that chat is closed the others would lose their network (GitHub #504, .dependencies/zmx/src/daemonize.zig) and could lose their folders. The sharing program needs a launchd job of its own there, as a session has (zmx/launch.rs).
 /// - On a deny profile (chats at the home folder, GBots) and for a GBot chat strangers write in: its commands are kept from the user's secrets, so it neither lends its Codex to other chats nor borrows theirs. Its `TMPDIR` rule and launch flags are per program too (`keep_default`).
 /// - When this Codex turned out too old for it (`serve::FIRST_SHARED_VERSION`, remembered by a marker), when the path of the socket is too long for the system, or when a variable cannot be passed on as text.
 /// - When the user's `shell_environment_policy.include_only` would drop the chat's own variables again; only Codex knows that, for the chat's folder, so `driver_codex/start.rs` asks it and calls the sharing off then.
@@ -50,11 +54,10 @@ pub(in crate::acp) struct ChatFacts<'a> {
 /// Everything else that must not differ inside one program is part of its key, so two chats that differ in it get two programs: the Codex on disk (a new version starts a new one), its arguments, its folder and login, the worker history, this Ghostex and its home, and the environment. The whole environment counts, not a list of known names, because Codex reads any variable a config names (`env_key`, `env_vars`, `bearer_token_env_var`): a chat in a folder with a `direnv` of its own must neither lend nor borrow those.
 pub(in crate::acp) fn share_or_own(chat: &ChatFacts) -> Sharing {
     let own = |why: &str| Sharing::Own(why.to_string());
-    if cfg!(not(unix)) {
-        return own("this system has no Unix sockets");
+    if !cfg!(target_os = "linux") {
+        return own("chats share one on Linux only so far");
     }
-    // Unit tests drive a stand-in Codex over its own stdin.
-    if cfg!(test) || std::env::var_os("GHOSTEX_NATIVE_CODEX_OWN").is_some() {
+    if std::env::var_os("GHOSTEX_NATIVE_CODEX_OWN").is_some() {
         return own("sharing is turned off for this process");
     }
     if chat.gbot_api_chat {
@@ -68,11 +71,13 @@ pub(in crate::acp) fn share_or_own(chat: &ChatFacts) -> Sharing {
     };
     let env = program_environment(all);
     let paths = crate::paths::get_gxserver_paths(None);
+    let login = login(env.get("CODEX_HOME").map(String::as_str), &paths.home_dir);
     let spec = ShareSpec {
-        key: group_key(chat, &env, &paths),
+        key: group_key(chat, &env, &login, &paths),
         prog: chat.prog.to_string(),
         argv: chat.argv.to_vec(),
         env,
+        login,
     };
     #[cfg(unix)]
     {
@@ -157,6 +162,7 @@ fn path_for_key(path: &str) -> String {
 fn group_key(
     chat: &ChatFacts,
     env: &BTreeMap<String, String>,
+    login: &str,
     paths: &crate::paths::GxserverPaths,
 ) -> String {
     let mut hash = Sha256::new();
@@ -192,7 +198,7 @@ fn group_key(
             value.clone()
         });
     }
-    add(&login(env, &paths.home_dir));
+    add(login);
     // Short, because it is part of a socket's path (`ShareFiles::socket_path_fits`).
     hash.finalize()
         .iter()
@@ -203,15 +209,21 @@ fn group_key(
 
 /// The login in the Codex folder these chats use. Codex keeps the one it started with, so a chat
 /// started again after the folder's login was switched must not join a program on the old one.
-fn login(env: &BTreeMap<String, String>, home: &Path) -> String {
-    let root = env
-        .get("CODEX_HOME")
+fn login(codex_home: Option<&str>, home: &Path) -> String {
+    let root = codex_home
         .filter(|root| !root.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| ghostex_paths::agent_homes::codex_default_home(home));
     crate::accounts::session_identity::codex_login_identity(&root, home)
         // An API key or a login elsewhere has no name; the file's own change tells it.
         .unwrap_or_else(|| file_stamp(&root.join("auth.json")))
+}
+
+/// The same from inside the sharing program, which runs with the environment of the group.
+#[cfg(unix)]
+pub(super) fn login_of_this_program() -> String {
+    let paths = crate::paths::get_gxserver_paths(None);
+    login(std::env::var("CODEX_HOME").ok().as_deref(), &paths.home_dir)
 }
 
 /// Every program `prog` can lead to, except Ghostex's own `codex` wrapper: that is written again at
@@ -316,6 +328,24 @@ fn config_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The login names the program, so a chat that starts after a switch can't join the old one.
+    #[test]
+    fn another_login_in_the_same_folder_names_another_program() {
+        let home = std::env::temp_dir().join(format!("ghostex-codex-login-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let now = || login(home.to_str(), &home);
+        let sign_in = |key: &str| {
+            let text = json!({ "OPENAI_API_KEY": key }).to_string();
+            std::fs::write(home.join("auth.json"), text).unwrap();
+        };
+        sign_in("first");
+        let first = now();
+        assert_eq!(first, now());
+        sign_in("another one");
+        assert_ne!(first, now());
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     /// A session's token in the shared program would let every other chat there speak as that one.
     #[test]

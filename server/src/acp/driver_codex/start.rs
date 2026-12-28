@@ -8,7 +8,8 @@ use super::*;
 /// What a chat needs to run in a shared Codex.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(super) struct CodexShare {
-    pub(super) spec: codex_share::ShareSpec,
+    /// Codex's arguments without what is this chat's alone.
+    argv: Vec<String>,
     /// This chat's flags and variables, for its conversation's `config`.
     pub(super) config: Map<String, Value>,
     /// Set once this chat must not share again ([`CodexSpawnConfig::stop_sharing`]).
@@ -16,9 +17,9 @@ pub(super) struct CodexShare {
 }
 
 impl CodexShare {
-    pub(super) fn new(spec: codex_share::ShareSpec, config: Map<String, Value>) -> Self {
+    pub(super) fn new(argv: Vec<String>, config: Map<String, Value>) -> Self {
         Self {
-            spec,
+            argv,
             config,
             given_up: AtomicBool::new(false),
         }
@@ -32,11 +33,16 @@ pub(super) fn share_of_chat(
     flags: &[String],
     connector_envs: &[(String, String)],
 ) -> Option<CodexShare> {
+    // Unit tests drive a stand-in Codex over its own stdin.
+    if cfg!(test) {
+        return None;
+    }
     let why = match codex_share::share_or_own(chat) {
         codex_share::Sharing::Own(why) => why,
-        codex_share::Sharing::Shared(spec) => {
+        // Which one it joins is looked up when it starts.
+        codex_share::Sharing::Shared(_) => {
             match codex_share::per_chat_config(flags, connector_envs, chat.envs) {
-                Some(config) => return Some(CodexShare::new(spec, config)),
+                Some(config) => return Some(CodexShare::new(chat.argv.to_vec(), config)),
                 None => "one of its settings only works on Codex's command line".to_string(),
             }
         }
@@ -47,7 +53,7 @@ pub(super) fn share_of_chat(
 
 impl CodexSpawnConfig {
     /// CDXC:AgentProviders 2026-12-28 WHY:
-    /// A chat that makes Codex crash would take the others down each time it starts again. So a chat whose shared Codex crashed twice within ten minutes goes on in one of its own: every chat of that program does, and only the one at fault keeps crashing.
+    /// A chat that makes Codex crash would take the others down each time it starts again. So a chat whose shared Codex crashed twice within ten minutes goes on in one of its own: every chat of that program does, and only the one at fault keeps crashing. So does a chat whose shared Codex ended while it was opening its conversation there: that may be what ended it (`process::spawn_and_init_codex`).
     pub(super) fn stop_sharing(&self) {
         if let Some(share) = self.share.as_ref() {
             share.given_up.store(true, Ordering::Release);
@@ -91,6 +97,15 @@ impl CodexAgent {
         }
     }
 
+    /// Whether the shared Codex this chat was in ended, and not only its connection there.
+    pub(super) fn shared_codex_ended(&self) -> bool {
+        match self {
+            Self::Own { .. } => false,
+            #[cfg(unix)]
+            Self::Shared(link) => !link.codex_lives(),
+        }
+    }
+
     pub(super) fn exit_of_failed_start(&mut self, error: &str) -> Option<std::process::ExitStatus> {
         match self {
             Self::Own { child, .. } => super::startup_error::exit_of_failed_start(child, error),
@@ -120,7 +135,7 @@ pub(super) fn start_codex(
         .as_ref()
         .filter(|share| !share.given_up.load(Ordering::Acquire))
     {
-        match join_shared(share, &cfg.cwd) {
+        match join_shared(cfg, share) {
             Ok(started) => return Ok(started),
             Err(why) => eprintln!("[Codex Native] This chat runs in a Codex of its own: {why}."),
         }
@@ -128,9 +143,40 @@ pub(super) fn start_codex(
     start_own(cfg, deny_profiles)
 }
 
+/// How often a login that keeps changing is looked at again.
 #[cfg(unix)]
-fn join_shared(share: &CodexShare, cwd: &str) -> Result<StartedCodex, String> {
-    let mut link = codex_share::connect(&share.spec)?;
+const LOOKS: usize = 3;
+
+#[cfg(unix)]
+fn join_shared(cfg: &CodexSpawnConfig, share: &CodexShare) -> Result<StartedCodex, String> {
+    let chat = codex_share::ChatFacts {
+        prog: &cfg.prog,
+        argv: &share.argv,
+        envs: &cfg.acp_envs,
+        // `share_of_chat` asked with the chat's own; one of these never gets here.
+        deny_profile: cfg.deny.is_some(),
+        gbot_api_chat: false,
+    };
+    let mut link = None;
+    let mut why = String::new();
+    for _ in 0..LOOKS {
+        let spec = match codex_share::share_or_own(&chat) {
+            codex_share::Sharing::Shared(spec) => spec,
+            codex_share::Sharing::Own(why) => return Err(why),
+        };
+        match codex_share::connect(&spec) {
+            Ok(joined) => {
+                link = Some(joined);
+                break;
+            }
+            Err(not_shared) if not_shared.again => why = not_shared.why,
+            Err(not_shared) => return Err(not_shared.why),
+        }
+    }
+    let Some(mut link) = link else {
+        return Err(why);
+    };
+    let cwd = &cfg.cwd;
     // `include_only` is applied after `set`, so this chat's commands would lose its session, and
     // the walk up from a command (agent_hooks/ancestor_session.rs) finds none above a shared Codex.
     let config = link.ask("config/read", json!({ "cwd": cwd, "includeLayers": false }))?;
@@ -234,5 +280,136 @@ pub(super) fn stop_codex_gracefully(
                 return;
             }
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    const CONVERSATION: &str = "thread-of-this-chat";
+
+    /// Stands in for the sharing program of the group `key`: it lets a chat in and is gone as soon
+    /// as that one begins to open its conversation. Gives the methods it was asked for.
+    fn shared_codex_that_ends(key: &str) -> mpsc::Receiver<String> {
+        let paths = crate::paths::get_gxserver_paths(None);
+        let dir = paths.runtime_dir.join("codex-share");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&paths.auth_dir).unwrap();
+        std::fs::write(paths.auth_dir.join("codex-share.key"), "k".repeat(64)).unwrap();
+        let socket = dir.join(format!("{key}.sock"));
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (asked, methods) = mpsc::channel();
+        thread::spawn(move || {
+            let (mut chat, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(chat.try_clone().unwrap()).lines();
+            lines.next();
+            writeln!(chat, "{}", json!({ "codexPid": 1 })).unwrap();
+            for line in lines.map_while(Result::ok) {
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let method = request["method"].as_str().unwrap_or_default().to_string();
+                let ends = method == "initialize";
+                if ends {
+                    let _ = std::fs::remove_file(&socket);
+                }
+                let _ = asked.send(method);
+                if ends {
+                    return;
+                }
+                writeln!(chat, "{}", json!({ "id": request["id"], "result": {} })).unwrap();
+            }
+        });
+        methods
+    }
+
+    /// The host gave up here: the chat was gone, and with it the word that its last reply is not
+    /// complete.
+    #[test]
+    fn a_chat_outlives_a_shared_codex_that_ends_while_it_opens_there() {
+        let dir = std::env::temp_dir().join(format!("ghostex-codex-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let own_codex = dir.join("codex");
+        let stand_in = format!(
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  [ -n "$id" ] && printf '{{"id":%s,"result":{{"thread":{{"id":"{CONVERSATION}"}}}}}}\n' "$id"
+done
+"#
+        );
+        std::fs::write(&own_codex, stand_in).unwrap();
+        std::fs::set_permissions(&own_codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let argv = vec!["app-server".to_string(), "--stdio".to_string()];
+        let spool_session_id = format!("test-codex-start-{}", std::process::id());
+        let cfg = CodexSpawnConfig {
+            prog: own_codex.to_string_lossy().to_string(),
+            argv: argv.clone(),
+            acp_envs: Vec::new(),
+            cwd: dir.to_string_lossy().to_string(),
+            spool_session_id: spool_session_id.clone(),
+            record_target: None,
+            deny: None,
+            share: Some(CodexShare::new(argv.clone(), Map::new())),
+        };
+        let group = codex_share::share_or_own(&codex_share::ChatFacts {
+            prog: &cfg.prog,
+            argv: &argv,
+            envs: &[],
+            deny_profile: false,
+            gbot_api_chat: false,
+        });
+        let asked = match group {
+            codex_share::Sharing::Shared(spec) => shared_codex_that_ends(&spec.key),
+            codex_share::Sharing::Own(why) => panic!("{why}"),
+        };
+
+        let mut state = CodexState::new(
+            AcpApprovalLevel::Ask,
+            false,
+            false,
+            CodexDenyMode::None,
+            None,
+            None,
+            dir.clone(),
+            vec![dir.clone()],
+            None,
+            None,
+        );
+        state.thread_id = Some(CONVERSATION.to_string());
+        state.child_exited = true;
+        state.cut_off = true;
+        let state = Arc::new(Mutex::new(state));
+        let child_pid = Arc::new(AtomicU32::new(0));
+        let mut proc = None;
+        restart_codex_process(
+            &mut proc,
+            &cfg,
+            &state,
+            &CodexActivityReporter { tx: None },
+            &child_pid,
+            &Arc::new(Mutex::new(None)),
+            &Arc::new(AtomicU64::new(1)),
+            OpenReason::Maintenance,
+        )
+        .expect("the chat opens in a Codex of its own");
+
+        assert_eq!(asked.try_iter().last().as_deref(), Some("initialize"));
+        assert!(cfg.share.as_ref().unwrap().given_up.load(Ordering::Acquire));
+        let now = state.lock().unwrap().snapshot_json();
+        assert_eq!(now["nativeSessionId"], CONVERSATION);
+        assert!(now["sharedAgent"].is_null() && now["childPid"] != 0);
+        assert!(now["lastError"]["message"]
+            .as_str()
+            .is_some_and(|said| said.contains("not complete")));
+
+        let mut proc = proc.unwrap();
+        stop_codex_gracefully(&proc.transport, &mut proc.agent, &child_pid);
+        let _ = std::fs::remove_dir_all(&dir);
+        let spool = crate::paths::get_gxserver_paths(None)
+            .root_dir
+            .join("acp-spool");
+        let _ = std::fs::remove_file(spool.join(format!("{spool_session_id}.jsonl")));
     }
 }
