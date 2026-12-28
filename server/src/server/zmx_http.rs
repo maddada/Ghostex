@@ -4,6 +4,7 @@ use super::*;
 CDXC:RepoStructure 2026-06-15-18:06:
 Phase 5 lifecycle and session-I/O endpoints run through the same authenticated RPC envelope as the TypeScript daemon while zmx process work stays behind explicit endpoint handlers. Presentation deltas are still scheduled from durable state after lifecycle mutations so clients never infer sidebar state from subprocess output.
 */
+#[crate::one_copy]
 pub(crate) async fn handle_zmx_lifecycle_http(
     state: &AppState,
     endpoint_path: String,
@@ -1010,6 +1011,7 @@ pub(crate) struct SettingsSaveError {
 /// running desktop app saves it with the Settings window's own save path, or, on a computer without
 /// the app, gxserver itself (headless_settings.rs). Callers check the keys first
 /// (settings_agent_writable.rs).
+#[crate::one_copy]
 pub(crate) async fn save_settings_patch(
     state: &AppState,
     mut payload: Map<String, Value>,

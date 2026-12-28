@@ -774,6 +774,7 @@ pub(crate) async fn sync_moved_remote_thread_peer(
 }
 
 /// Remote page answers use the same request ID on every POST, including after a tunnel drops.
+#[crate::one_copy]
 pub(crate) async fn deliver_remote_page_answers(
     server_id: &str,
     project_id: &str,

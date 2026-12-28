@@ -19,7 +19,8 @@ autolink brackets, underlined links that open on a click, or on Cmd/Ctrl-click w
 empty-text image links; `[~]`/`[-]` task states and the Docs checkbox; the Docs heading scale,
 quote bar, uppercase alert labels with a tinted body, and code cards whose fence rows carry the
 language and copy chips; a host view per Mermaid block (`set_mermaid_view_provider`) and
-`:::mermaid` blocks; a heading-fold API for a host-drawn fold lane (`heading_folds`); switches
+`:::mermaid` blocks; the editor's keys resting while a control inside the document has the
+keyboard; a heading-fold API for a host-drawn fold lane (`heading_folds`); switches
 for the block-drag grip and the hover chevrons; and table controls (`caret_table`,
 `table_header_cells`, `sort_table`, TSV copy and cell clearing of a cell-range selection).
 

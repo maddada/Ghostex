@@ -170,7 +170,6 @@ How to use this file:
 - **Terminal background opacity (%)** `terminalBackgroundOpacity` (number default 100) [power user flag]: How much of the work area's glass tint terminals keep while transparency is on (Interface > Themes > Transparency). 100% matches the rest of the work area; lower shows more of what is behind the window. Off while transparency is off.
 - **Terminal background image** `terminalBackgroundImage` (text, default (empty)) [power user flag]: Absolute path to an image drawn behind terminal panes.
 - **Background image opacity** `terminalBackgroundImageOpacity` (number default 1) [power user flag]: Blend the background image toward the terminal background color.
-- **Terminal shaders** `terminalShadersEnabled` (boolean, default false) [power user flag]: Apply the shaders from Ghostex's terminal config in order. They draw the background too, so Terminal background is hidden while this is on. Tested on Apple Silicon, not yet on Intel Macs. Turn off to restore ordinary rendering in the same sessions. Off by default. Only on macOS.
 ### Text and cursor
 
 - **Font weight** `terminalFontWeight` (number default 300) [power user flag]: Set terminal text weight.

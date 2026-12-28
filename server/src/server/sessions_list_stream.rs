@@ -909,6 +909,7 @@ async fn cloud_boxes(state: &Arc<AppState>) -> Option<Value> {
     .ok()
 }
 
+#[crate::one_copy]
 async fn run(
     state: Arc<AppState>,
     outbound: EventClientSender,

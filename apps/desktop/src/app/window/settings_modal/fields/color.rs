@@ -243,13 +243,6 @@ fn save_color<V: SettingsPage>(
     }
     let value = json!(value);
     store.update(cx, |store, cx| {
-        // A picker or text event can arrive after the shader switch changed.
-        if cfg!(target_os = "macos")
-            && key == "workspaceBackgroundColor"
-            && store.bool("terminalShadersEnabled")
-        {
-            return;
-        }
         if commit {
             store.update_setting(key, value, cx);
         } else {

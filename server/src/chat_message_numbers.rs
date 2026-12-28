@@ -694,6 +694,7 @@ pub(crate) fn annotate_messages_nonblocking(
 /// (in-memory on warm chats, or via one indexed SELECT on cold chats) and triggers older-page
 /// numbering backfill asynchronously so initial `readSessionChat` never blocks on multi-page
 /// transcript scans.
+#[crate::one_copy]
 pub(crate) async fn annotate_result_async(
     result: &mut Map<String, Value>,
     project_id: &str,

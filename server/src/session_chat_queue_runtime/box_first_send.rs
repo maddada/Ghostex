@@ -10,6 +10,7 @@ use super::*;
 /// thread to its terminal, where the box boots) and the message rides the launch as the agent's
 /// first prompt, or, past the launch's inline limit, is typed once the box's agent shows its input.
 #[allow(clippy::too_many_arguments)]
+#[crate::one_copy]
 pub(super) async fn send_pending_box_first_message(
     state: &AppState,
     project_id: &str,

@@ -8,8 +8,8 @@ use ghostex_gx_core::flow_lanes::{flow_list, FlowCopies, FlowDocument, FlowList}
 use ghostex_gx_core::protocol::PresentationSnapshot;
 use ghostex_gx_core::unified_sidebar::unified_lane_inputs;
 use ghostex_gx_core::{
-    hidden_items_from_storage, ConnectionUpdate, Core, Event, MachineId, SessionSortMode,
-    SidebarHiddenItems, SidebarInputs, SidebarSettings, SidebarViewModel, HIDDEN_ITEMS_STORAGE_KEY,
+    hidden_items_from_storage, Core, MachineId, SessionSortMode, SidebarHiddenItems, SidebarInputs,
+    SidebarSettings, SidebarViewModel, HIDDEN_ITEMS_STORAGE_KEY,
 };
 use serde_json::Value;
 
@@ -28,16 +28,28 @@ pub fn list_from_sidebars(
     client_storage: &Path,
     now_ms: u64,
 ) -> FlowList {
-    let mut core = Core::new();
-    let mut machines: Vec<MachineId> = Vec::with_capacity(sidebars.len());
-    for sidebar in sidebars {
-        let machine = match machines.is_empty() {
-            true => MachineId::Local,
-            false => MachineId::Remote(sidebar.server_id.clone()),
-        };
-        take_in(&mut core, &machine, sidebar, now_ms);
-        machines.push(machine);
-    }
+    let computers: Vec<(MachineId, String, PresentationSnapshot)> = sidebars
+        .into_iter()
+        .enumerate()
+        .map(|(at, sidebar)| {
+            let ComputerSidebar {
+                server_id,
+                mut snapshot,
+            } = sidebar;
+            let machine = match at {
+                0 => MachineId::Local,
+                _ => MachineId::Remote(server_id.clone()),
+            };
+            // A window of the app shows one workspace at a time, this list shows every project.
+            snapshot.sidebar_workspaces = None;
+            (machine, server_id, snapshot)
+        })
+        .collect();
+    let machines: Vec<MachineId> = computers
+        .iter()
+        .map(|(machine, ..)| machine.clone())
+        .collect();
+    let core = Core::reading(computers, now_ms);
     let list_inputs = list_inputs(settings, client_storage);
     let views: Vec<(MachineId, SidebarViewModel)> = machines
         .into_iter()
@@ -60,29 +72,6 @@ pub fn list_from_sidebars(
         FlowCopies::Together,
         now_ms,
     )
-}
-
-fn take_in(core: &mut Core, machine: &MachineId, sidebar: ComputerSidebar, now_ms: u64) {
-    let ComputerSidebar {
-        server_id,
-        mut snapshot,
-    } = sidebar;
-    // A window of the app shows one workspace at a time, this list shows every project.
-    snapshot.sidebar_workspaces = None;
-    core.handle_batch(
-        [
-            Event::SnapshotRead {
-                machine: machine.clone(),
-                server_id,
-                snapshot: Box::new(snapshot),
-            },
-            Event::Connection {
-                machine: machine.clone(),
-                update: ConnectionUpdate::Live,
-            },
-        ],
-        now_ms,
-    );
 }
 
 /// The app's own settings, and what the user hid in Ghostex Classic.

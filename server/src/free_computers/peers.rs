@@ -51,6 +51,7 @@ fn is_older(error: &str) -> bool {
 
 /// Asks one computer and keeps what it says. No answer keeps its last reading, but not that it needs
 /// an update: it may be off now.
+#[crate::one_copy]
 async fn ask(state: Arc<AppState>, server_id: String, name: String, probe: bool) {
     let path = format!(
         "{}{}",

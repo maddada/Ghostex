@@ -1,5 +1,5 @@
-//! Rendered blocks in the live Markdown editor: ```mermaid diagrams (mermaid-rs-renderer to SVG,
-//! then resvg), `$$…$$` / `$…$` math (RaTeX), images, and code colours (gpui-component's
+//! Rendered blocks in the live Markdown editor: ```mermaid diagrams (drawings.rs to SVG, then
+//! resvg), `$$…$$` / `$…$` math (drawings.rs), images, and code colours (gpui-component's
 //! tree-sitter highlighter). The editor asks for these while it paints, so every slow render runs
 //! in the background and lands in a shared cache; the window repaints when it arrives.
 //!
@@ -19,6 +19,8 @@ use zorite_editor::EditorState;
 
 /// The em the math rasters are typeset at; inline formulas scale from it to the text size.
 pub(crate) const MATH_EM: f32 = 20.0;
+/// Logical pixels of air around a formula.
+const MATH_PAD: f32 = 8.0;
 const RASTER_DPR: f32 = 2.0;
 /// Diagrams and SVG images are scaled down to fit the 800px text column.
 const MAX_DIAGRAM_WIDTH: f32 = 760.0;
@@ -227,20 +229,17 @@ pub(crate) fn prerender(
         let cache = cache.clone();
         let editor = editor.downgrade();
         let scope = scope.clone();
-        let text_color: Hsla = gpui::rgb(math_color).into();
         let task = cx.background_spawn(async move {
             match job {
                 Job::Mermaid(source) => {
-                    let rendered = render_mermaid(&source, light);
+                    let rendered = render_mermaid(&source, light).await;
                     (
                         format!("m:{light}:{source}"),
                         Landed::Mermaid(source, rendered),
                     )
                 }
                 Job::Math(latex) => {
-                    let rendered =
-                        ratex_gpui::render::render_latex(&latex, MATH_EM, RASTER_DPR, text_color)
-                            .map(|done| (done.image, done.width, done.height));
+                    let rendered = render_math(&latex, math_color).await;
                     (
                         format!("x:{math_color}:{latex}"),
                         Landed::Math(latex, rendered),
@@ -350,26 +349,20 @@ fn fontdb() -> Arc<resvg::usvg::fontdb::Database> {
     .clone()
 }
 
-/// Mermaid source to SVG in the Docs look: a transparent background and Inter, the dark or light
-/// theme. The app's diagram popup (window/mermaid_diagram_modal.rs) draws the same SVG.
-pub(crate) fn mermaid_svg(source: &str, light: bool) -> Result<String, String> {
-    let mut theme = if light {
-        mermaid_rs_renderer::Theme::modern()
-    } else {
-        mermaid_rs_renderer::Theme::dark()
-    };
-    theme.background = "transparent".into();
-    theme.font_family = "Inter, Helvetica Neue, Arial, sans-serif".into();
-    let options = mermaid_rs_renderer::RenderOptions {
-        theme,
-        ..Default::default()
-    };
-    mermaid_rs_renderer::render_with_options(source, options).map_err(|error| error.to_string())
+async fn render_mermaid(source: &str, light: bool) -> Option<Rendered> {
+    let svg = crate::app::drawings::diagram(source, light).await.ok()?;
+    rasterize_svg(&svg, MAX_DIAGRAM_WIDTH)
 }
 
-fn render_mermaid(source: &str, light: bool) -> Option<Rendered> {
-    let svg = mermaid_svg(source, light).ok()?;
-    rasterize_svg(&svg, MAX_DIAGRAM_WIDTH)
+async fn render_math(latex: &str, color: u32) -> Option<Rendered> {
+    let mask = crate::app::drawings::formula(latex, MATH_EM, MATH_PAD, RASTER_DPR).await?;
+    let (width, height) = (mask.width as f32, mask.height as f32);
+    let [_, r, g, b] = color.to_be_bytes();
+    Some((
+        mask.painted([r, g, b])?,
+        width / RASTER_DPR,
+        height / RASTER_DPR,
+    ))
 }
 
 pub(crate) fn svg_tree(svg: &str) -> Option<resvg::usvg::Tree> {
@@ -470,7 +463,6 @@ fn highlight(
         "md" => "markdown",
         other => other,
     };
-    super::grammars::register();
     let mut highlighter = gpui_component::highlighter::SyntaxHighlighter::new(lang_name);
     let rope = gpui_component::Rope::from(text);
     highlighter.update(None, &rope, None);

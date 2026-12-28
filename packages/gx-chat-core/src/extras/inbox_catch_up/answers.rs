@@ -119,7 +119,7 @@ pub(super) fn with_roles(mut answers: Value) -> Value {
     answers
 }
 
-/// The commands that can answer an item.
+/// The commands that can answer an item. One that is new here is run in headless/inbox_turn.rs too.
 pub(super) fn may_answer(kind: &ActionKind) -> bool {
     matches!(
         kind,
