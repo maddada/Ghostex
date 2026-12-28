@@ -360,7 +360,7 @@
  "Add a link": "添加链接",
  "Add a project": "添加项目",
  "Add a screenshot of your window if you like, then press Create.": "如有需要，添加窗口截图，然后按“创建”。",
- "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.": "在空间栏开头添加一个星标标签页，汇集你当前在所有空间中正在处理的每个项目（任何有忙碌或等待中会话的项目，或最近 8 小时内用过的项目），这样无需更改空间就能在它们之间切换。右键单击星标可隐藏它。",
+ "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy session, one that started waiting for you in the last 24 hours, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.": "在空间栏开头添加一个星标标签页，汇集你当前在所有空间中正在处理的每个项目（任何有忙碌会话的项目、有会话在最近 24 小时内开始等待你的项目，或最近 8 小时内用过的项目），这样无需更改空间就能在它们之间切换。右键单击星标可隐藏它。",
  "Add a step": "添加步骤",
  "Add a terminal or browser action that should be available in every project.": "添加应在每个项目中都可用的终端或浏览器操作。",
  "Add a terminal or browser action.": "添加终端或浏览器操作。",

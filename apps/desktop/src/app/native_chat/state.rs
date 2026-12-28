@@ -341,6 +341,7 @@ pub(crate) struct NativeChatView {
     /// Every disclosure that is opening, closing or folding, and the state each was last drawn in.
     /// A cell because rows drawn through `&self` report their state too.
     pub(super) disclosure_motion: std::cell::RefCell<super::disclosure_motion::DisclosureMotions>,
+    pub(super) answer_pieces: std::cell::RefCell<super::ask_piece::AnswerPieces>,
     /// True while a row of the subagent viewer's transcript renders, where a rewind would act on the wrong conversation.
     pub(super) in_subagent: bool,
     /// The Summary view's shut replies (reply_folds.rs).
@@ -1067,6 +1068,7 @@ impl NativeChatView {
             table_menu: None,
             hidden_work: None,
             disclosure_motion: Default::default(),
+            answer_pieces: Default::default(),
             transcript_focus_follow: Default::default(),
             reply_arrival: Default::default(),
             answer_hold: Default::default(),
