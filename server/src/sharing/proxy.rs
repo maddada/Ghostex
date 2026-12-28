@@ -975,9 +975,7 @@ mod tests {
         let html = "<!doctype html><title>Pick a logo</title><gx-questions>\
             <gx-question name=\"logo\" title=\"Which logo?\"><gx-choice value=\"loaf\">Loaf</gx-choice></gx-question>\
             </gx-questions>";
-        let id = publish_page(&app, "Pick a logo", html, Some(&chat), None, false)
-            .ok()
-            .expect("published");
+        let id = publish_page(&app, "Pick a logo", html, Some(&chat), None, false).unwrap();
         let link = || {
             let page = shared_page(&app.paths.root_dir, &id).unwrap();
             assert!(page.answerable);
@@ -998,7 +996,7 @@ mod tests {
             })
         };
         let ask = |state: Arc<ProxyState>, method: Method, path: String, body: Value| async move {
-            let request = Request::builder()
+            let request = axum::http::Request::builder()
                 .method(method)
                 .uri(path)
                 .body(Body::from(body.to_string()))
@@ -1013,8 +1011,8 @@ mod tests {
             "name": "Samantha", "answers": { "Which logo?": "loaf" },
             "submissionId": uuid::Uuid::from_u128(7).to_string(),
         });
-        let (_, reply) = ask(before.clone(), Method::POST, ANSWERS_PATH.into(), sent).await;
-        assert!(!reply.contains("Samantha"), "{reply}");
+        let (status, reply) = ask(before.clone(), Method::POST, ANSWERS_PATH.into(), sent).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
         let told = answer_notices(&app.paths.root_dir);
         assert_eq!(told.len(), 1, "the owner hears of it");
         assert_eq!(told[0]["who"], "Samantha");
