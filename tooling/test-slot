@@ -27,7 +27,8 @@ What waited 10 minutes for memory gets the next that is free: nothing that came 
 Where agent-guard runs, a test that did nothing for 4 minutes gives its slot back and keeps running (it counts again once it
 works), and heavy work an agent started without test-slot is paused until it is its turn.
 agent-guard also ends an app or emulator that nobody used for 10 minutes, after one message to its thread: no command named its
-folder, test server or screen, an emulator had no adb traffic, and it did next to nothing itself. `keep` prevents that.
+test server or screen, itself or in its script, nothing new connected to its screen, an emulator had no adb traffic, and it did
+next to nothing itself. Other work in the test's folder keeps it for 20 minutes more at most. `keep` prevents that.
 Only a Linux computer that set up ghostex-agent-work.slice has turns; anywhere else the command just runs (agent-run.sh).
 A computer can keep its own copy in ~/.local/share/agent-work/Ghostex/test-slot. Every checkout then uses that one, so they
 all follow the same rules, however old the checkout is.
@@ -190,12 +191,16 @@ def keep(pid, minutes):
 def will_end(e): return e.get("stops") and time.time() - e.get("used", time.time()) >= WARN and not kept(e) and not os.path.exists(warned(e))
 
 
+def own_use(e): return e.get("own", e["used"])         # used also counts other work in its folder, for a while
+
+
 def warn(e):
     """What its thread is told, or "" when somebody else just told it."""
     try: open(warned(e), "x").close()
     except FileExistsError: return ""
     what = "Android emulator" if e["kind"] == "emulator" else "test app"
-    return (f"Nobody has used your {what} (pid {e['pid']}, in {e.get('folder')}) for {(time.time() - e['used']) / 60:.0f} minutes. It is ended once nobody used it for {UNUSED // 60} minutes, so the next test gets its memory and its place. "
+    return (f"Nobody has used your {what} (pid {e['pid']}, in {e.get('folder')}) for {(time.time() - own_use(e)) / 60:.0f} minutes. If that stays so, it is ended in about {max(UNUSED - WARN, e['used'] + UNUSED - time.time()) / 60:.0f} minutes, so the next test gets its memory and its place. "
+            + ("Other work in its folder, such as git or a build, only counts for a while. " if e["used"] - own_use(e) > 60 else "") +
             f"Its files stay. If you still need it, keep it for an hour: {OWN} keep {e['pid']}. Otherwise there is nothing to do.")
 
 
@@ -279,8 +284,8 @@ def line(e):
 
 
 def unused_for(e):
-    if not e.get("used") or time.time() - e["used"] < 3 * 60: return ""
-    return f"  (unused for {(time.time() - e['used']) / 60:.0f} min" + (f", kept until {time.strftime('%H:%M', time.localtime(kept(e)))}" if kept(e) else f", ends after {UNUSED // 60}" if e.get("stops") else "") + ")"
+    if not e.get("used") or time.time() - own_use(e) < 3 * 60: return ""
+    return f"  (unused for {(time.time() - own_use(e)) / 60:.0f} min" + (f", kept until {time.strftime('%H:%M', time.localtime(kept(e)))}" if kept(e) else f", ends in about {max(0, e['used'] + UNUSED - time.time()) / 60:.0f}" if e.get("stops") and time.time() - e["used"] > 60 else "") + ")"
 
 
 def take(kind, pid, first=False):
