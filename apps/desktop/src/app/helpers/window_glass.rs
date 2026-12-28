@@ -945,6 +945,7 @@ pub(crate) fn apply_frosted_menu_blur(window: &gpui::Window) {
         gpui::px(frosted_surface_blur()),
         FROSTED_MENU_KEEP_SATURATION,
     );
+    super::hold_back_system_blur(window);
 }
 
 /// `apply_frosted_menu_blur` for the page window's ⋯ menu and its Snooze lengths, whose raised
@@ -955,6 +956,7 @@ pub(crate) fn apply_raised_menu_blur(window: &gpui::Window) {
         gpui::px(frosted_menu_blur_value() * FROSTED_SURFACE_BLUR_SCALE * RAISED_MENU_BLUR_SCALE),
         FROSTED_MENU_KEEP_SATURATION,
     );
+    super::hold_back_system_blur(window);
 }
 
 /// How much more than the other frosted surfaces the page window's ⋯ menu blurs: the mockup the
@@ -967,6 +969,7 @@ pub(crate) fn apply_frosted_tooltip_blur(window: &gpui::Window) {
         gpui::px(frosted_menu_blur_value()),
         FROSTED_MENU_KEEP_SATURATION,
     );
+    super::hold_back_system_blur(window);
 }
 
 /// The Menu blur slider's value (`windowGlassMenuBlurRadius`), in points.

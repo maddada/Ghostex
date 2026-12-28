@@ -228,8 +228,21 @@ fn dim(pixel: &mut [u8; 4]) {
 
 /// The system blur of a card in a window of its own (macOS), held back like the picture. Call it
 /// from the card's render: the blur follows the Menu blur setting while the card is open.
-pub(crate) fn apply_card_blur(window: &gpui::Window, light: bool) {
+pub(crate) fn apply_card_blur(window: &gpui::Window) {
     super::apply_frosted_menu_blur(window);
+    // Windows rounds a borderless window only when asked.
+    #[cfg(all(target_os = "windows", not(ghostex_web)))]
+    if super::window_glass_active() {
+        window.set_background_corner_radius(px(SYSTEM_CARD_RADIUS));
+    }
+}
+
+/// Holds back the system blur of a frosted window on macOS: nothing brighter than
+/// `MOST_LIGHT_ON_DARK` behind it in dark mode, nothing darker than `LEAST_LIGHT_ON_LIGHT` in light
+/// mode. Every frosted window takes it with its blur (`apply_frosted_menu_blur` and its siblings),
+/// because without it the window turns light grey in a picture of the window
+/// (CDXC:Theming 2026-12-28 in native/macos/GpuiCardGlass.m).
+pub(crate) fn hold_back_system_blur(window: &gpui::Window) {
     #[cfg(all(target_os = "macos", not(ghostex_web)))]
     if let Ok(view) = super::cef_parent_native_view(window) {
         unsafe extern "C" {
@@ -240,6 +253,7 @@ pub(crate) fn apply_card_blur(window: &gpui::Window, light: bool) {
                 shade: f64,
             );
         }
+        let light = super::chrome_uses_light_appearance();
         let shade = if light {
             LEAST_LIGHT_ON_LIGHT
         } else {
@@ -255,13 +269,8 @@ pub(crate) fn apply_card_blur(window: &gpui::Window, light: bool) {
             );
         }
     }
-    // Windows rounds a borderless window only when asked.
-    #[cfg(all(target_os = "windows", not(ghostex_web)))]
-    if super::window_glass_active() {
-        window.set_background_corner_radius(px(SYSTEM_CARD_RADIUS));
-    }
     #[cfg(not(all(target_os = "macos", not(ghostex_web))))]
-    let _ = light;
+    let _ = window;
 }
 
 /// The corners macOS gives the window of a card, which the card rounds itself on Linux, where the

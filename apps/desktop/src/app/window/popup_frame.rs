@@ -148,6 +148,7 @@ pub(crate) fn fade_in_popup_window(window: &Window, reduce_motion: bool) {
 pub(crate) fn reveal_popup_window(window: &mut Window, reduce_motion: bool) {
     if crate::app::helpers::window_glass_active() {
         window.set_background_appearance(gpui::WindowBackgroundAppearance::Blurred);
+        crate::app::helpers::hold_back_system_blur(window);
     }
     fade_in_popup_window(window, reduce_motion);
 }
