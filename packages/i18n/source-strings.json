@@ -7380,7 +7380,7 @@
  "Show the unread notification count on the app icon in the Dock or taskbar.",
  "Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).",
  "Show the wide New session button at the top of the sidebar. It starts a chat in the project you have open. Turn off to start sessions from each project's header instead; Cmd+N (Ctrl+N on Windows and Linux) still starts one.",
- "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.",
+ "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.",
  "Show them",
  "Show thinking in grey",
  "Show this account's stats in the sidebar",

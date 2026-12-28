@@ -1191,12 +1191,15 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let key = self.board.dock_modal.clone()?;
         if let Some(prompt_id) = key.strip_prefix(super::queued_prompt_panel::QUEUED_PANEL_PREFIX) {
+            crate::app::window::window_name::name_window(window, "Queued prompt", cx);
             return self.queued_prompt_panel(prompt_id, p, measured, cx);
         }
         if key == super::recent_panel::RECENT_HISTORY_KEY {
+            crate::app::window::window_name::name_window(window, "Recent", cx);
             return self.recent_history_panel(p, measured, window, cx);
         }
         if let Some(id) = key.strip_prefix(super::being_built_panel::BEING_BUILT_PANEL_PREFIX) {
+            crate::app::window::window_name::name_window(window, "Being built", cx);
             return self.being_built_panel(id, p, measured, cx);
         }
         let row = self.dock_ask_row();
@@ -1211,6 +1214,7 @@ impl NativeChatView {
             return None;
         }
         let row = row?;
+        crate::app::window::window_name::name_window(window, &text(&row, "title"), cx);
         // An answered row of the Recent drawer: its read-only view (recent_panel.rs).
         if row["readOnly"].is_object() {
             return self.recent_answer_panel(&row, p, measured, cx);

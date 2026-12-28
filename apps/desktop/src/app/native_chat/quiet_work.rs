@@ -376,6 +376,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) {
         self.closing_rail.clear_key(key);
+        self.held_quiet_lines.remove(key);
         self.anchor_disclosure_toggle(
             key,
             !expanded,

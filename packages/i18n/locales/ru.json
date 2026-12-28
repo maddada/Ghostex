@@ -7794,7 +7794,7 @@
  "Show the unread notification count on the app icon in the Dock or taskbar.": "Показывать число непрочитанных уведомлений на значке приложения в Dock или на панели задач.",
  "Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).": "Показывать число непрочитанных уведомлений на значке приложения в Dock или на панели задач. Требуется колокольчик «Уведомления», по умолчанию выключен (Настройки > Расширения).",
  "Show the window buttons when the sidebar is collapsed": "Показывать кнопки окна, когда боковая панель свёрнута",
- "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.": "Показывать работу после самого нового ответа или идущий ход открытыми, а не одной строкой. Сворачивается, когда приходит более новый ответ.",
+ "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.": "Пока агент работает, показывать идущий ход открытым, а не одной строкой. Сворачивается, как только агент останавливается.",
  "Show them": "Показать их",
  "Show thinking in grey": "Показывать размышления серым",
  "Show this account's stats in the sidebar": "Показывать статистику этого аккаунта на боковой панели",

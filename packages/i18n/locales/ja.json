@@ -7796,7 +7796,7 @@
  "Show the unread notification count on the app icon in the Dock or taskbar.": "Dock またはタスクバーのアプリアイコンに、未読通知の数を表示します。",
  "Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).": "Dock またはタスクバーのアプリアイコンに、未読通知の数を表示します。デフォルトでオフの「通知ベル」が必要です(設定 > 拡張機能)。",
  "Show the window buttons when the sidebar is collapsed": "サイドバーを折りたたんだときにウィンドウボタンを表示",
- "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.": "最新の返信の後、または実行中のターンの作業を、1行ではなく開いた状態で表示します。新しい返信が来ると折りたたまれます。",
+ "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.": "エージェントの作業中は、実行中のターンを1行ではなく開いた状態で表示します。エージェントが止まるとすぐに折りたたまれます。",
  "Show them": "表示する",
  "Show thinking in grey": "思考をグレーで表示",
  "Show this account's stats in the sidebar": "このアカウントの統計をサイドバーに表示",

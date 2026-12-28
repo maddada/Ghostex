@@ -159,6 +159,33 @@ fn work_area_window_background<E: gpui::Styled + gpui::ParentElement>(content: E
 }
 
 impl GhostexGpuiApp {
+    /// What a popped-out side panel's window is called: its selected tab. A web page, a file, a
+    /// side chat and a drawing have a name of their own; another view adds its project.
+    fn side_panel_window_name(&self) -> String {
+        let page = |id: BrowserTabId| self.browser_tabs.tab(id).map(|tab| tab.display_title());
+        let own = match self.view_strip_showing_key() {
+            Some(ViewStripTabKey::Browser(id)) => page(id),
+            Some(ViewStripTabKey::SideChat(id)) => Some(self.side_chat_tab_title(id)),
+            Some(ViewStripTabKey::View(TitlebarMode::Browser)) => {
+                self.browser_page_on_screen().and_then(page)
+            }
+            Some(ViewStripTabKey::View(TitlebarMode::Manage)) => self
+                .native_docs
+                .active
+                .as_deref()
+                .map(|path| crate::app::window::window_name::file_name(path).to_string()),
+            Some(ViewStripTabKey::View(mode)) if mode.is_canvas() => Some(self.canvas_tab_label()),
+            _ => None,
+        };
+        own.filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| {
+                let view = self
+                    .open_view_mode()
+                    .map_or_else(|| "Side panel".to_string(), TitlebarMode::tab_label);
+                format!("{view} – {}", self.project_name)
+            })
+    }
+
     /// A popped-out side panel's window (instance.rs): its title band and the panel's view under
     /// it. Built inside the panel's own app, so the menus, shortcuts and drags here reach its
     /// handlers.
@@ -170,11 +197,7 @@ impl GhostexGpuiApp {
         if !self.is_side_panel_instance() {
             return div().into_any_element();
         }
-        let title = format!(
-            "{}: side panel",
-            crate::app::screenshot_mode::masked_string(self.project_name.clone())
-        );
-        window.set_window_title(&title);
+        crate::app::window::window_name::name_window(window, &self.side_panel_window_name(), cx);
         let mode = self.open_view_mode();
         let strip_mode = mode.unwrap_or(TitlebarMode::Agents);
         let mode_slug = strip_mode.element_slug();
@@ -274,7 +297,7 @@ impl GhostexGpuiApp {
             .and_then(|id| model.and_then(|model| model.tab(id)))
             .map(|tab| tab.display_title())
             .unwrap_or_else(|| "Page".to_string());
-        window.set_window_title(&crate::app::screenshot_mode::masked_string(title));
+        crate::app::window::window_name::name_window(window, &title, cx);
         let strip_name = format!("browser-tab-window-{project}");
         let mut shown = self.popped_out_browser_tabs_for(project).to_vec();
         shown.retain(|id| {

@@ -839,6 +839,11 @@ pub(crate) mod render {
 pub(crate) mod window {
     pub(crate) use crate::{menu_press, native_modal_kit, popup_dismissal, space_editor_modal};
 
+    /// app/window/window_name.rs: a preview's window keeps the title it opened with.
+    pub(crate) mod window_name {
+        pub(crate) fn name_window(_: &mut gpui::Window, _: &str, _: &mut gpui::App) {}
+    }
+
     /// app/window/popup_frame.rs without its open animation: a preview shows the settled pop-up.
     pub(crate) mod popup_frame {
         use gpui::{AnyElement, IntoElement, ParentElement, Styled};
