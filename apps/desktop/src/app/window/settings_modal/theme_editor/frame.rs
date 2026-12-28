@@ -1,13 +1,11 @@
-//! The window's top and bottom bars, and the order of its sections.
+//! The window's top and bottom bars around the Themes view.
 
 use super::*;
 
 impl GpuiThemeEditorWindow {
-    // ---- sections ----------------------------------------------------------------------------
-
     fn header(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
         let hover_bg = hsla(p.foreground_alpha(0.08));
-        let can_undo = !self.undo_stack.is_empty();
+        let can_undo = self.page.read(cx).can_undo_look();
         let icon_btn =
             |id: &'static str, icon_path: &'static str, tip: &'static str, enabled: bool| {
                 div()
@@ -69,7 +67,7 @@ impl GpuiThemeEditorWindow {
                     .text_size(px(13.5))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(hsla(p.foreground))
-                    .child(ghostex_i18n::tr("Theme")),
+                    .child(ghostex_i18n::tr("Themes")),
             );
         h_flex()
             .flex_shrink_0()
@@ -85,115 +83,95 @@ impl GpuiThemeEditorWindow {
                 icon_btn("theme-editor-undo", ICON_UNDO, "Undo last change", can_undo).on_click(
                     cx.listener(move |editor, _: &ClickEvent, _window, cx| {
                         if can_undo {
-                            editor.undo(cx);
+                            let page = editor.page.clone();
+                            page.update(cx, |page, cx| page.undo_look(cx));
                         }
                     }),
                 ),
             )
             .child(
-                icon_btn(
-                    "theme-editor-close",
-                    ICON_CLOSE,
-                    "Close floating editor",
-                    true,
-                )
-                .on_click(cx.listener(|editor, _: &ClickEvent, window, cx| {
-                    editor.close_window(window, cx);
-                })),
+                icon_btn("theme-editor-close", ICON_CLOSE, "Close", true).on_click(cx.listener(
+                    |editor, _: &ClickEvent, window, cx| {
+                        editor.close_window(window, cx);
+                    },
+                )),
             )
             .into_any_element()
     }
 
+    /// All theme settings on the left; on the right the way back to the theme's own values, by the
+    /// theme's name, or off while the look is none of the themes'.
     fn footer(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
-        let fg = hsla(p.foreground);
-        let muted = hsla(p.muted);
+        let theme = self.page.update(cx, |page, cx| page.base_theme_name(cx));
+        let link = |id: &'static str, icon: &'static str, text: SharedString| {
+            let fg = hsla(p.foreground);
+            h_flex()
+                .id(id)
+                .min_w_0()
+                .gap(px(5.0))
+                .items_center()
+                .cursor_pointer()
+                .text_size(px(12.0))
+                .text_color(hsla(p.muted))
+                .hover(move |s| s.text_color(fg))
+                .child(settings_icon(icon, 12.0, p.muted).flex_shrink_0())
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(text),
+                )
+        };
         h_flex()
             .flex_shrink_0()
             .w_full()
             .h(px(FOOTER_HEIGHT))
-            .px(px(12.0))
+            .px(px(14.0))
             .items_center()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(12.0))
             .border_t_1()
             .border_color(hsla(p.hairline))
             .child(
-                h_flex()
-                    .id("theme-editor-all-settings")
-                    .gap(px(5.0))
-                    .items_center()
-                    .cursor_pointer()
-                    .text_size(px(11.5))
-                    .text_color(muted)
-                    .hover(move |s| s.text_color(fg))
-                    .on_click(cx.listener(|editor, _: &ClickEvent, _window, cx| {
-                        let store = editor.store.clone();
-                        store.update(cx, |store, cx| store.open_theme_settings(cx));
-                    }))
-                    .child(settings_icon(ICON_SETTINGS, 12.5, p.muted))
-                    .child(ghostex_i18n::tr("All theme settings")),
+                link(
+                    "theme-editor-all-settings",
+                    ICON_SETTINGS,
+                    ghostex_i18n::tr("All theme settings").to_string().into(),
+                )
+                .flex_shrink_0()
+                .on_click(cx.listener(|editor, _: &ClickEvent, _window, cx| {
+                    let store = editor.store.clone();
+                    store.update(cx, |store, cx| store.open_theme_settings(cx));
+                })),
             )
-            .child(
-                h_flex()
-                    .id("theme-editor-reset")
-                    .gap(px(4.0))
-                    .items_center()
-                    .cursor_pointer()
-                    .text_size(px(11.5))
-                    .text_color(muted)
-                    .hover(move |s| s.text_color(fg))
-                    .on_click(cx.listener(|editor, _: &ClickEvent, _window, cx| {
-                        editor.reset_to_default(cx);
-                    }))
-                    .child(settings_icon(ICON_RESET, 11.5, p.muted))
-                    .child(ghostex_i18n::tr("Reset")),
-            )
+            .child(match theme {
+                Some(theme) => link(
+                    "theme-editor-reset",
+                    ICON_RESET,
+                    format!("Reset to {theme}").into(),
+                )
+                .on_click(cx.listener(|editor, _: &ClickEvent, _window, cx| {
+                    let page = editor.page.clone();
+                    page.update(cx, |page, cx| page.reset_to_base_theme(cx));
+                })),
+                None => link(
+                    "theme-editor-reset",
+                    ICON_RESET,
+                    ghostex_i18n::tr("Reset").to_string().into(),
+                )
+                .opacity(0.45)
+                .cursor_default()
+                .tooltip(tooltip_text("Pick a theme first")),
+            })
             .into_any_element()
     }
 }
 
 impl Render for GpuiThemeEditorWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.scheme_dark = !matches!(
-            window.appearance(),
-            WindowAppearance::Light | WindowAppearance::VibrantLight
-        );
-        let (p, values) = {
-            let store = self.store.read(cx);
-            (store.palette(), store.values())
-        };
-        let appearance = values.string("sidebarTheme");
-        let dark = preview_scheme_dark(&appearance, self.scheme_dark);
-        let picked = backdrop(&values, dark);
-        let appearance_section = Self::section_box(
-            &p,
-            vec![
-                Self::section_heading(&p, "Appearance", None),
-                self.segmented(
-                    &p,
-                    "float-appearance",
-                    &[
-                        ("system", "System"),
-                        ("plain-light", "Light"),
-                        ("dark-2", "Dark"),
-                    ],
-                    &appearance,
-                    |editor, value, _window, cx| {
-                        editor.artworks_revealed = None;
-                        editor.save_one("sidebarTheme", json!(value), cx);
-                    },
-                    cx,
-                ),
-            ],
-        );
-        let themes_section = self.themes_grid_section(&p, &values, cx);
-        let artwork_section = self.artwork_section(&p, &values, dark, &picked, window, cx);
-        let colour_section = self.colour_section(&p, &values, dark, window, cx);
-        let accent_section = self.accent_and_roles_section(&p, &values, !dark, window, cx);
-        let transparency_section =
-            self.window_transparency_section(&p, &values, dark, &picked, window, cx);
-        let chat_term_section = self.chat_and_terminal_section(&p, &values, cx);
-        let color_picker_overlay = self.active_color_picker_overlay(&p, &values, dark, window, cx);
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.store.read(cx).palette();
         v_flex()
             .id("ghostex-floating-theme-editor")
             .relative()
@@ -206,29 +184,7 @@ impl Render for GpuiThemeEditorWindow {
             .overflow_hidden()
             .on_key_down(cx.listener(Self::on_key_down))
             .child(self.header(&p, cx))
-            .child(
-                div()
-                    .id("theme-editor-scroll-body")
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .px(px(12.0))
-                    .pb(px(12.0))
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .child(appearance_section)
-                            .child(themes_section)
-                            .child(artwork_section)
-                            .child(transparency_section)
-                            .child(colour_section)
-                            .child(accent_section)
-                            .child(chat_term_section),
-                    ),
-            )
+            .child(div().flex_1().min_h_0().w_full().child(self.page.clone()))
             .child(self.footer(&p, cx))
-            .children(color_picker_overlay)
     }
 }

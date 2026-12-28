@@ -81,7 +81,7 @@ pub(crate) fn art_choice(
     light: bool,
 ) -> Option<ArtChoice> {
     let art_key = if light { "windowArtLight" } else { "windowArt" };
-    // Dimming and blur are the setup's own (CDXC:Theming 2026-12-03 in the settings catalog's
+    // Blur is the setup's own, like the dimming (CDXC:Theming 2026-12-03 in the settings catalog's
     // setups.rs).
     let percent = |key: &str, max: f64| {
         art_percent(
@@ -122,7 +122,7 @@ pub(crate) fn art_choice(
     id_and_picture.map(|(id, picture)| ArtChoice {
         id,
         picture,
-        dim: percent("windowArtDim", ghostex_settings_catalog::MAX_WINDOW_ART_DIM),
+        dim: art_dim(object, light),
         blur: percent(
             "windowArtBlur",
             ghostex_settings_catalog::MAX_WINDOW_ART_BLUR,
@@ -130,6 +130,15 @@ pub(crate) fn art_choice(
         light,
         tone: art_tone(object, light),
     })
+}
+
+/// How much the artwork is dimmed, percent, in the `light` or dark appearance.
+pub(crate) fn art_dim(object: &serde_json::Map<String, serde_json::Value>, light: bool) -> u8 {
+    art_percent(
+        object,
+        ghostex_settings_catalog::setups::setup_key("windowArtDim", light),
+        ghostex_settings_catalog::MAX_WINDOW_ART_DIM,
+    )
 }
 
 fn art_percent(object: &serde_json::Map<String, serde_json::Value>, key: &str, max: f64) -> u8 {
@@ -171,7 +180,10 @@ pub(crate) fn art_surface_percents(
 /// How the artwork is drawn: the theme's text colour (the Text theme role, else the chat's own text
 /// grey), its work area colour, whether Black and white (`windowArtMonochrome`, off by default)
 /// draws in that text colour, and the style (`windowArtStyle`, Picture by default).
-fn art_tone(object: &serde_json::Map<String, serde_json::Value>, light: bool) -> ArtTone {
+pub(crate) fn art_tone(
+    object: &serde_json::Map<String, serde_json::Value>,
+    light: bool,
+) -> ArtTone {
     let monochrome = object
         .get(ghostex_settings_catalog::setups::setup_key(
             "windowArtMonochrome",
@@ -589,6 +601,25 @@ enum PreviewSlot {
     Ready(Arc<RenderImage>),
 }
 
+/// Frees pictures no longer kept. They are asked for while a window draws, and `drop_image` doesn't
+/// reach that window until it is done.
+fn free_after_drawing(slots: impl Iterator<Item = PreviewSlot>, cx: &mut App) {
+    let images: Vec<Arc<RenderImage>> = slots
+        .filter_map(|slot| match slot {
+            PreviewSlot::Ready(image) => Some(image),
+            PreviewSlot::Pending | PreviewSlot::Failed => None,
+        })
+        .collect();
+    if images.is_empty() {
+        return;
+    }
+    cx.defer(move |cx| {
+        for image in images {
+            cx.drop_image(image, None);
+        }
+    });
+}
+
 /// The style previews asked for, oldest first, by artwork, tone, appearance and dimming.
 static STYLE_PREVIEWS: Mutex<Vec<((ArtKey, u8), PreviewSlot)>> = Mutex::new(Vec::new());
 
@@ -671,11 +702,7 @@ where
         let over = previews.len().saturating_sub(STYLE_PREVIEW_KEEP);
         previews.drain(..over).collect::<Vec<_>>()
     };
-    for (_, slot) in evicted {
-        if let PreviewSlot::Ready(image) = slot {
-            cx.drop_image(image, None);
-        }
-    }
+    free_after_drawing(evicted.into_iter().map(|(_, slot)| slot), cx);
     let bytes = fetch(choice.id, light);
     let background = cx.background_executor().clone();
     cx.spawn(async move |cx| {
@@ -701,6 +728,83 @@ where
     })
     .detach();
     None
+}
+
+/// How wide a thumbnail is drawn in a style: enough characters and dots across a theme's card to
+/// read as that style.
+const STYLED_THUMBNAIL_WIDTH: u32 = 480;
+/// How many styled thumbnails are kept: a few pages of cards (about 0.5 MB each).
+const STYLED_THUMBNAIL_KEEP: usize = 24;
+
+type StyledThumbnailKey = (u64, ArtTone, bool);
+
+/// The thumbnails drawn in a style, oldest first, so each is drawn once and not on every frame.
+static STYLED_THUMBNAILS: Mutex<Vec<(StyledThumbnailKey, PreviewSlot)>> = Mutex::new(Vec::new());
+
+/// An artwork's thumbnail drawn in `tone` the way the window draws the artwork itself
+/// (`stylise_artwork`), for a theme's little window. `None` while it is being made (every window
+/// redraws when it is ready), and for a picture that can't be read.
+pub(crate) fn styled_thumbnail(
+    picture: &gpui::Image,
+    tone: ArtTone,
+    light: bool,
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
+    let key = (picture.id(), tone, light);
+    let evicted = {
+        let mut kept = STYLED_THUMBNAILS.lock().ok()?;
+        if let Some((_, slot)) = kept.iter().find(|(asked, _)| *asked == key) {
+            return match slot {
+                PreviewSlot::Ready(image) => Some(image.clone()),
+                PreviewSlot::Pending | PreviewSlot::Failed => None,
+            };
+        }
+        kept.push((key, PreviewSlot::Pending));
+        let over = kept.len().saturating_sub(STYLED_THUMBNAIL_KEEP);
+        kept.drain(..over).collect::<Vec<_>>()
+    };
+    free_after_drawing(evicted.into_iter().map(|(_, slot)| slot), cx);
+    let bytes = picture.bytes().to_vec();
+    let drawing = cx
+        .background_executor()
+        .spawn(async move { styled_thumbnail_image(&bytes, tone, light) });
+    cx.spawn(async move |cx| {
+        let image = drawing.await;
+        let _ = cx.update(|cx| {
+            if let Ok(mut kept) = STYLED_THUMBNAILS.lock()
+                && let Some((_, slot)) = kept.iter_mut().find(|(asked, _)| *asked == key)
+            {
+                *slot = match image {
+                    Some(image) => PreviewSlot::Ready(image),
+                    None => PreviewSlot::Failed,
+                };
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+    None
+}
+
+/// Clear where the window shows its own colour.
+fn styled_thumbnail_image(bytes: &[u8], tone: ArtTone, light: bool) -> Option<Arc<RenderImage>> {
+    let picture = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (width, height) = picture.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let out_height = (height * STYLED_THUMBNAIL_WIDTH / width).max(1);
+    let mut drawn = image::imageops::resize(
+        &picture,
+        STYLED_THUMBNAIL_WIDTH,
+        out_height,
+        image::imageops::FilterType::Triangle,
+    );
+    stylise_artwork(&mut drawn, tone, light);
+    for pixel in drawn.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(drawn)])))
 }
 
 /// The ASCII characters, darkest last, as alpha stamps (`stylise_artwork`).

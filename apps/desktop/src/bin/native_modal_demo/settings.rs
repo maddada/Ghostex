@@ -798,8 +798,73 @@ fn air() -> bool {
     super::env("GHOSTEX_NATIVE_MODAL_DEMO_AIR") == "1"
 }
 
+/// The pop-up's host: saves go into `settings` (and the test gxserver, when there is one) and come
+/// back as the app's hydrate does, and `/api/theme` goes to that server.
+fn theme_editor_host(
+    settings: Rc<RefCell<serde_json::Map<String, Value>>>,
+    opened: Rc<RefCell<Option<Entity<GpuiThemeEditorWindow>>>>,
+) -> SettingsModalHost {
+    let hydrate = {
+        let settings = settings.clone();
+        move |cx: &mut App| {
+            let message = sidebar_state(&settings.borrow());
+            let editor = opened.borrow().clone();
+            if let Some(editor) = editor {
+                cx.defer(move |cx| {
+                    editor.update(cx, |editor, cx| editor.receive_sidebar_state(message, cx))
+                });
+            }
+        }
+    };
+    Rc::new(move |command, cx: &mut App| match command {
+        SettingsModalCommand::Close => cx.quit(),
+        SettingsModalCommand::OpenThemeSettings => eprintln!("open theme settings"),
+        SettingsModalCommand::SavePatch { patch, source } => {
+            eprintln!("save patch ({source}): {}", Value::Object(patch.clone()));
+            settings_themes::save_on_server(&patch);
+            settings.borrow_mut().extend(patch);
+            hydrate(cx);
+        }
+        SettingsModalCommand::Toast {
+            title, description, ..
+        } => eprintln!("toast: {title}: {description}"),
+        SettingsModalCommand::GxserverRpc {
+            path,
+            params,
+            reply,
+            ..
+        } => {
+            if !settings_themes::forwards(&path) {
+                cx.defer(move |cx| reply(Err("No test gxserver.".to_string()), cx));
+                return;
+            }
+            let changes_look = settings_themes::changes_look(&params);
+            let background = cx.background_executor().clone();
+            let settings = settings.clone();
+            let hydrate = hydrate.clone();
+            cx.spawn(async move |cx| {
+                let result = background
+                    .spawn(async move { settings_themes::forward(&path, &params) })
+                    .await;
+                let server = (changes_look && result.is_ok())
+                    .then(settings_themes::server_settings)
+                    .flatten();
+                let _ = cx.update(|cx| {
+                    if let Some(server) = server {
+                        settings.borrow_mut().extend(server);
+                        hydrate(cx);
+                    }
+                    reply(result, cx)
+                });
+            })
+            .detach();
+        }
+        _ => {}
+    })
+}
+
 /// Standalone preview of the compact draggable floating Theme Editor (`GHOSTEX_NATIVE_MODAL_DEMO=theme-editor`),
-/// rendered at its real 320x640 size floating over a 1650x962 app-window backdrop so offscreen
+/// rendered at its real size floating over a 1650x962 app-window backdrop so offscreen
 /// screenshots show its frosted glass surface and live layout in both dark glass and light mode.
 pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
     use gpui::{
@@ -1051,6 +1116,10 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
     };
     let request =
         SettingsOpenRequest::from_open_message("settings", &json!({ "initialTab": "theme" }));
+    // With a test gxserver, the pop-up starts on that server's settings, as Settings does.
+    if let Some(server) = settings_themes::server_settings() {
+        initial.extend(server);
+    }
     let config = SettingsModalConfig {
         palette,
         request,
@@ -1058,12 +1127,8 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
         open_forms: Value::Null,
         devices_page: None,
     };
-    let host: SettingsModalHost = Rc::new(|command, cx| match command {
-        SettingsModalCommand::Close => cx.quit(),
-        SettingsModalCommand::OpenThemeSettings => eprintln!("open theme settings"),
-        SettingsModalCommand::SwitchToGxMax => eprintln!("switch to Gx Max"),
-        _ => {}
-    });
+    let opened: Rc<RefCell<Option<Entity<GpuiThemeEditorWindow>>>> = Rc::new(RefCell::new(None));
+    let host = theme_editor_host(Rc::new(RefCell::new(initial)), opened.clone());
     let width = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH")
         .parse::<f32>()
         .unwrap_or(1650.0);
@@ -1073,26 +1138,29 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
     let light = demo.palette.light;
     let open_picker = state == "picker" || state == "theme-editor-picker";
     let open_role_picker = state == "theme-editor-role-picker";
+    let open_groups = state == "theme-editor-groups" || open_role_picker;
+    let scroll = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SCROLL")
+        .parse::<f32>()
+        .unwrap_or(0.0);
     let _ = super::open_modal_window(
         width,
         height,
         move |window, cx| {
-            let editor = cx.new(|cx| {
-                let mut view = GpuiThemeEditorWindow::new(config, host, window, cx);
+            let editor = cx.new(|cx| GpuiThemeEditorWindow::new(config, host, window, cx));
+            *opened.borrow_mut() = Some(editor.clone());
+            let page = editor.read(cx).page_for_demo();
+            page.update(cx, |page, cx| {
+                page.show_for_demo(open_groups, scroll, cx);
                 if open_picker {
-                    view.open_custom_color_picker_for_demo(!light, window, cx);
+                    page.open_picker_for_demo(None, window, cx);
                 }
                 if open_role_picker {
                     let role = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_ROLE")
                         .ok()
                         .filter(|role| !role.is_empty())
                         .map_or("danger", |role| &*Box::leak(role.into_boxed_str()));
-                    view.open_role_picker_for_demo(role, !light, window, cx);
-                    if let Ok(y) = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SCROLL").parse::<f32>() {
-                        view.scroll_for_demo(y);
-                    }
+                    page.open_picker_for_demo(Some(role), window, cx);
                 }
-                view
             });
             cx.new(|_| FloatingThemeEditorStage { editor, light })
         },

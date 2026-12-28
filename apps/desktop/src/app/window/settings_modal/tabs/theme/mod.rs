@@ -9,6 +9,7 @@
 mod ai_card;
 pub(crate) mod art;
 pub(crate) mod artwork;
+mod base_theme;
 mod chat_colours;
 mod chat_preview;
 pub(crate) mod colours;
@@ -20,8 +21,10 @@ pub(crate) mod gallery;
 mod general_page;
 mod interface_scale;
 mod library;
+mod look_undo;
 pub(crate) mod mini_window;
 mod panels;
+mod pop_up;
 pub(crate) mod presets;
 pub(crate) mod prompt_gallery;
 pub(crate) mod role_defaults;
@@ -35,6 +38,7 @@ mod terminal_text;
 pub(crate) mod transparency;
 mod user_themes;
 
+pub(crate) use pop_up::theme_pop_up_view;
 pub(crate) use terminal_page::look_rows_view;
 
 use super::super::super::native_modal_kit::*;
@@ -192,6 +196,8 @@ pub(crate) struct ThemeTab {
     /// The Colours card's width at the last paint, so rows too narrow for their label and control
     /// side by side put the control under the label (`stacks`).
     row_width: Rc<Cell<f32>>,
+    /// Set while this view is the Themes pop-up's body instead of a Settings page (pop_up.rs).
+    pop_up: Option<pop_up::PopUp>,
 }
 
 fn palette_dark_dropdown(page: &mut ThemeTab) -> &mut DropdownState {
@@ -213,6 +219,7 @@ impl ThemeTab {
             if page.page == SettingsTabId::Theme {
                 page.community_settings_changed(cx);
             }
+            page.note_look_change(cx);
             cx.notify()
         })
         .detach();
@@ -274,6 +281,7 @@ impl ThemeTab {
             user_themes: user_themes::UserThemes::default(),
             ai_card: ai_card::AiCard::default(),
             row_width: Rc::new(Cell::new(f32::INFINITY)),
+            pop_up: None,
         };
         if page.page == SettingsTabId::Theme {
             page.load_theme_artist(cx);
@@ -537,6 +545,9 @@ impl ThemeTab {
         if (light && light_colour_visible) || (!light && dark_colour_visible) {
             rows.push(self.theme_colour_row(t, !light, window, cx));
         }
+        if self.pop_up.is_some() {
+            rows.push(self.accent_row(t, cx));
+        }
         if visible("themeSidebarContrast") || visible("themeWorkAreaContrast") {
             let step = colourfulness_step_index(values);
             let control = h_flex()
@@ -716,27 +727,29 @@ impl ThemeTab {
                 if light { "light" } else { "dark" },
             )
         };
-        let editor = super::super::fields::settings_sized_button(
-            p,
-            "theme-open-floating-editor",
-            "Floating Editor",
-            Some(ICON_COLOURFULNESS),
-            None,
-            super::super::fields::SizedButtonVariant::Secondary,
-            super::super::fields::SizedButtonSize::Sm,
-            false,
-            None,
-            |page: &mut Self, _window, cx| {
-                let store = page.store.clone();
-                store.update(cx, |store, cx| store.open_theme_editor(cx));
-            },
-            cx,
-        );
+        let editor = self.pop_up.is_none().then(|| {
+            super::super::fields::settings_sized_button(
+                p,
+                "theme-open-floating-editor",
+                "Floating Editor",
+                Some(ICON_COLOURFULNESS),
+                None,
+                super::super::fields::SizedButtonVariant::Secondary,
+                super::super::fields::SizedButtonSize::Sm,
+                false,
+                None,
+                |page: &mut Self, _window, cx| {
+                    let store = page.store.clone();
+                    store.update(cx, |store, cx| store.open_theme_editor(cx));
+                },
+                cx,
+            )
+        });
         let flip = auto.then(|| self.setup_flip_button(p, "theme-setup-flip", cx));
         let buttons = h_flex()
             .gap(px(8.0))
             .items_center()
-            .child(editor)
+            .children(editor)
             .children(flip)
             .into_any_element();
         (title.to_string(), Some(description.into()), Some(buttons))
@@ -813,7 +826,12 @@ impl ThemeTab {
             .collect();
         let tint_key = custom_tint_key(dark);
         let tint = values.string(tint_key);
-        let picker = trigger_tint_picker(self, &p, tint_key, &tint, window, cx);
+        // The pop-up draws the dialog centred over itself (pop_up.rs).
+        let picker = if self.pop_up.is_some() {
+            None
+        } else {
+            trigger_tint_picker(self, &p, tint_key, &tint, window, cx)
+        };
         squares.push(custom_swatch(
             &p,
             SharedString::from(format!("theme-colour-{mode}-custom")),
@@ -1176,6 +1194,9 @@ impl Render for ThemeTab {
                 matching,
             )
         };
+        if self.pop_up.is_some() {
+            return self.render_pop_up(t, window, cx);
+        }
         let p = t.p;
         let tab = self.page;
         let mut blocks: Vec<PageBlock> = Vec::new();
