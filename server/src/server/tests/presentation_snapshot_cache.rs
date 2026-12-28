@@ -1,4 +1,3 @@
-use std::sync::Mutex;
 use std::time::Duration;
 
 use super::*;
@@ -14,14 +13,10 @@ use crate::storage::open_gxserver_database;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{json, Value};
 
-/// Serializes tests in this module so our own overlay mutations and 4-entry snapshot cache
-/// lookups never race with sibling tests in this file.
-static TEST_LOCK: Mutex<()> = Mutex::new(());
-
-fn lock_module_tests() -> std::sync::MutexGuard<'static, ()> {
-    TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+/// Serializes tests that inspect or mutate process-wide presentation overlays so sibling cache
+/// and `sessionsList` stream tests never race with each other.
+fn lock_module_tests() -> tokio::sync::MutexGuard<'static, ()> {
+    super::presentation_overlay_test_lock().blocking_lock()
 }
 
 struct RemoteBackgroundGuard {

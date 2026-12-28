@@ -12,6 +12,7 @@
 - **Escape closes a Live page after you click in it.** It did nothing until you clicked the page's top edge. While you type in the page, the first Escape only leaves the text box.
 - **No more white flash when a Live page opens on Linux.** The page now shows once it is drawn.
 - **Agents Hub says when an agent misses part of your rules.** Codex and Antigravity stop reading a long AGENTS.md partway. A card now names the agent and the first part it never sees, and can start a chat to shorten the file. On the phone too.
+- **On a Mac, what you drag stays closer to the pointer.** It shows about a hundredth of a second sooner than before.
 
 ## 14.3.0 - 2026-12-27
 

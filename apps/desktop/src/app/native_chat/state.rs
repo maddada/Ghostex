@@ -1755,7 +1755,11 @@ impl NativeChatView {
         // Picked in an account card's dropdown (notice.rs `notice_action_menu_rows`): the app's own
         // Settings, never the chat core.
         if action.get("type").and_then(Value::as_str) == Some("openAccountsSettings") {
-            self.open_accounts_settings(action["reconnectAccountId"].as_str(), cx);
+            self.open_accounts_settings(
+                action["reconnectAccountId"].as_str(),
+                action["there"] == true,
+                cx,
+            );
             return;
         }
         // Catch up's ⋯ menu Pop out (inbox_catch_up.rs): the app opens the page, never the core.
