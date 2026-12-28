@@ -36,6 +36,9 @@ pub(super) struct Pull {
     /// Lets go where it began, so that nothing has moved afterwards.
     #[serde(default = "yes")]
     home: bool,
+    /// Goes there once and stays.
+    #[serde(default)]
+    stay: bool,
     /// Real events come from outside; this only writes down.
     #[serde(default)]
     listen: bool,
@@ -58,7 +61,10 @@ impl Pull {
     fn at(&self, t: f32) -> (f32, f32) {
         let (dx, dy) = (self.to_x - self.x, self.to_y - self.y);
         let long = dx.hypot(dy).max(1.0);
-        let gone = (self.speed * t) % (2.0 * long);
+        let gone = match self.stay {
+            true => (self.speed * t).min(long),
+            false => (self.speed * t) % (2.0 * long),
+        };
         let along = if gone > long { 2.0 * long - gone } else { gone };
         (self.x + dx * along / long, self.y + dy * along / long)
     }
@@ -90,8 +96,36 @@ fn send(window: AnyWindowHandle, event: PlatformInput, cx: &mut AsyncApp) -> any
     })
 }
 
+/// Where the islands, the opening and the ghost are in every picture.
+struct Places {
+    stage: gpui::Entity<super::stage::IslandsStage>,
+    start: Instant,
+    seen: RefCell<Vec<Value>>,
+}
+
+impl Places {
+    fn note(&self, cx: &App) {
+        let frame = self.stage.read(cx).scene.frame();
+        let of = |r: islands_core::Rect| json!([r.x, r.y, r.w, r.h]);
+        self.seen.borrow_mut().push(json!({
+            "ms": ms(self.start.elapsed()),
+            "islands": frame.islands.iter().map(|i| json!([format!("{:?}", i.tile), of(i.rect), i.opacity])).collect::<Vec<_>>(),
+            "slot": frame.slot.map(|(r, shown)| json!([of(r), shown])),
+            "merge": frame.merge.map(of),
+            "ghost": frame.ghost.map(|g| of(g.rect)),
+        }));
+    }
+}
+
 /// Keeps asking for the numbers of each picture, which only costs a callback at its start.
-fn count(stats: Rc<RefCell<Vec<Value>>>, on: Rc<std::cell::Cell<bool>>, window: &mut Window) {
+fn count(
+    stats: Rc<RefCell<Vec<Value>>>,
+    on: Rc<std::cell::Cell<bool>>,
+    places: Rc<Places>,
+    window: &mut Window,
+    cx: &App,
+) {
+    places.note(cx);
     let layout = window.layout_stats();
     window.reset_layout_stats();
     stats.borrow_mut().push(json!([
@@ -104,12 +138,13 @@ fn count(stats: Rc<RefCell<Vec<Value>>>, on: Rc<std::cell::Cell<bool>>, window: 
         layout.views_built,
     ]));
     if on.get() {
-        window.on_next_frame(move |window, _: &mut App| count(stats, on, window));
+        window.on_next_frame(move |window, cx: &mut App| count(stats, on, places, window, cx));
     }
 }
 
 pub(super) async fn run(
     plan: &Pull,
+    stage: gpui::Entity<super::stage::IslandsStage>,
     window: AnyWindowHandle,
     cx: &mut AsyncApp,
 ) -> anyhow::Result<Value> {
@@ -134,15 +169,22 @@ pub(super) async fn run(
     let refresh = window.update(cx, |_, window, cx| window.refresh_interval(cx))?;
     let stats = Rc::new(RefCell::new(Vec::new()));
     let counting = Rc::new(std::cell::Cell::new(true));
+    let places = Rc::new(Places {
+        stage,
+        start: Instant::now(),
+        seen: RefCell::default(),
+    });
     window.update(cx, |_, window, _| {
         window.reset_layout_stats();
-        let (stats, counting) = (stats.clone(), counting.clone());
-        window.on_next_frame(move |window, _: &mut App| count(stats, counting, window));
+        let (stats, counting, places) = (stats.clone(), counting.clone(), places.clone());
+        window.on_next_frame(move |window, cx: &mut App| {
+            count(stats, counting, places, window, cx)
+        });
     })?;
 
     gpui::measure::views();
     gpui::measure::start();
-    let start = Instant::now();
+    let start = places.start;
     let clock = clock();
     let (sender, mut moves) = unbounded::<(Instant, (f32, f32))>();
     let hand = plan.clone();
@@ -232,6 +274,7 @@ pub(super) async fn run(
         "stats": stats.borrow().clone(),
         "note": gpui::measure::note(),
         "clock": clock,
+        "places": places.seen.borrow().clone(),
         "views": gpui::measure::views(),
     });
     Ok(answer)

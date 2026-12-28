@@ -540,7 +540,10 @@ async fn run(
             pause(60.0, cx).await;
             Ok(result())
         }
-        Command::Pull(plan) => super::control_pull::run(plan, window, cx).await,
+        Command::Pull(plan) => {
+            let stage = app.update(cx, |app, cx| app.islands_stage(cx))?;
+            super::control_pull::run(plan, stage, window, cx).await
+        }
         Command::Windows => cx.update(|cx| {
             Ok(json!(
                 cx.windows()

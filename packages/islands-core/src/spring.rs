@@ -15,6 +15,22 @@ pub const GEOM: Params = Params {
     response: 0.36,
     damping: 0.94,
 };
+/// Measuring only (W1292): how islands make room while something is dragged, and how much of the way
+/// they start with at once. TRY_RESP=0.28 TRY_DAMP=1 TRY_KICK=0.5
+pub fn making_room() -> (Params, f32) {
+    static HOW: std::sync::OnceLock<(Params, f32)> = std::sync::OnceLock::new();
+    *HOW.get_or_init(|| {
+        let of = |name: &str, or: f32| {
+            std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or)
+        };
+        let params = Params {
+            response: of("TRY_RESP", GEOM.response),
+            damping: of("TRY_DAMP", GEOM.damping),
+        };
+        (params, of("TRY_KICK", 0.0))
+    })
+}
+
 /// Lanes and the overview: longer travel, no overshoot.
 pub const TRAVEL: Params = Params {
     response: 0.44,
@@ -56,6 +72,13 @@ impl Spring {
     }
 
     pub fn to(&mut self, target: f32) {
+        self.target = target;
+    }
+
+    /// `to`, starting at once: the way to go is added to its speed.
+    pub fn off_to(&mut self, target: f32, kick: f32) {
+        let w0 = std::f32::consts::TAU / self.params.response;
+        self.velocity += (target - self.target) * kick * w0;
         self.target = target;
     }
 
