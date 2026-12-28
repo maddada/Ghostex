@@ -18,6 +18,7 @@ mod coordinator_panel_switches;
 mod draft_worktree_routes;
 mod easy_connect_addresses_routes;
 mod event_streams;
+mod executor_phone_approval;
 mod failure_episodes;
 mod file_link_routes;
 mod freefall_remote_routes;

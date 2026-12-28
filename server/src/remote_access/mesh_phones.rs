@@ -78,6 +78,7 @@ pub(crate) fn add(
         .context("Invalid phone details.")?;
     // A line left over from an earlier try would stay when this pairing goes.
     remove_authorized_key_without_prompt(id)?;
+    let approver_key = prepared_approver_key(id, card);
     let now = now_iso();
     repository.insert_device(&RemotePairedDeviceRecord {
         id: id.to_owned(),
@@ -96,7 +97,7 @@ pub(crate) fn add(
         }),
         // Over already, so only the phone's device key gets a working one.
         api_token_expires_at: Some(now),
-        approver_key_id: None,
+        approver_key_id: approver_key.as_ref().map(|k| k.key_id.clone()),
         legacy_key_line_removed: false,
     })?;
     if let Err(error) = append_authorized_key(&key, id, &card.name) {
@@ -104,7 +105,9 @@ pub(crate) fn add(
         return Err(error);
     }
     add_easy_key(tools, db, id, card)?;
-    add_approver_key(tools, id, card);
+    if let Some(approver_key) = approver_key {
+        add_approver_key(tools, approver_key);
+    }
     reload_device_api_tokens(db, &tools.tokens)?;
     // A phone keeps the door from now on, as after a pairing (`finish_pairing`).
     tools.security.note_owner_device(now_ms());
@@ -135,28 +138,34 @@ fn add_easy_key(tools: &Tools, db: &Connection, id: &str, card: &Card) -> Result
     })
 }
 
+/// Validates the phone's approver key from `card` and computes its canonical `key_id`, so both the
+/// SQLite row (`approver_key_id`) and `security.approver_keys` hold the same key.
+fn prepared_approver_key(id: &str, card: &Card) -> Option<ApproverKey> {
+    let with = card.approver_key.as_ref()?;
+    let algorithm = serde_json::from_value(serde_json::json!(with.algorithm)).ok()?;
+    crate::security::ApproverKeys::default()
+        .insert(ApproverKey {
+            key_id: String::new(),
+            device_id: id.to_owned(),
+            label: card.name.clone(),
+            platform: card.platform.clone(),
+            algorithm,
+            public_key: with.public_key.trim().to_string(),
+            presence: ApproverPresence::Biometric,
+            added_at_ms: 0,
+        })
+        .ok()
+}
+
 /// What the phone approves with, unless this computer knows that key from a pairing of its own.
-fn add_approver_key(tools: &Tools, id: &str, card: &Card) {
-    let Some(with) = &card.approver_key else {
-        return;
-    };
-    let Ok(algorithm) = serde_json::from_value(serde_json::json!(with.algorithm)) else {
-        return;
-    };
+fn add_approver_key(tools: &Tools, key: ApproverKey) {
     let known = tools.security.approver_keys.list();
-    if known.iter().any(|key| key.public_key == with.public_key) {
+    if known
+        .iter()
+        .any(|existing| existing.public_key == key.public_key)
+    {
         return;
     }
-    let key = ApproverKey {
-        key_id: String::new(),
-        device_id: id.to_owned(),
-        label: card.name.clone(),
-        platform: card.platform.clone(),
-        algorithm,
-        public_key: with.public_key.clone(),
-        presence: ApproverPresence::Biometric,
-        added_at_ms: 0,
-    };
     let _ = tools.security.add_approver_key(key, now_ms());
 }
 
