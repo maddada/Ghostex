@@ -24,9 +24,11 @@ const fn store(id: &'static str) -> RecordStore {
     }
 }
 
-/// What the user typed, and where a chat's key starts in each store's keys.
-const TYPED: [(RecordStore, &str); 2] = [
+/// What the user typed, and where a chat's key starts in each store's keys. `unsend` holds the
+/// messages that left the box and aren't delivered, also the ones marked not sent.
+const TYPED: [(RecordStore, &str); 3] = [
     (store("drafts"), "ghostex.sessionChat.draft."),
+    (store("unsend"), "ghostex.sessionChat.unsend."),
     (
         store("questionDrafts"),
         "ghostex.sessionChat.questionDraft.[\"",
@@ -40,13 +42,15 @@ fn saved_key(key: &str, start: &str, saved: &dyn Fn(&str) -> Option<String>) -> 
     Some(format!("{start}remote-{}:{chat}", saved(sid)?))
 }
 
-/// A draft record with no text in it, which is what a sent or cleared draft can leave.
+/// A record with nothing in it, which is what a sent or cleared draft can leave.
 fn is_blank(raw: &str) -> bool {
-    serde_json::from_str::<Value>(raw).is_ok_and(|draft| {
-        draft["text"]
+    match serde_json::from_str::<Value>(raw) {
+        Ok(Value::Array(messages)) => messages.is_empty(),
+        Ok(draft) => draft["text"]
             .as_str()
-            .is_some_and(|text| text.trim().is_empty())
-    })
+            .is_some_and(|text| text.trim().is_empty()),
+        Err(_) => false,
+    }
 }
 
 pub(super) fn move_to_saved_computers(now_ms: i64) {
@@ -94,7 +98,17 @@ mod tests {
             .as_deref(),
             Some("ghostex.sessionChat.draft.remote-remote-arch:P1:G1")
         );
-        let question = TYPED[1].1;
+        let unsent = TYPED[1].1;
+        assert_eq!(
+            saved_key(
+                &format!("{unsent}remote-remote-link-S1:P1:G1"),
+                unsent,
+                &saved
+            )
+            .as_deref(),
+            Some("ghostex.sessionChat.unsend.remote-remote-arch:P1:G1")
+        );
+        let question = TYPED[2].1;
         assert_eq!(
             saved_key(
                 &format!("{question}remote-remote-link-S1:P1:G1\",\"async\"]"),
@@ -112,5 +126,6 @@ mod tests {
             assert_eq!(saved_key(&format!("{draft}{other}"), draft, &saved), None);
         }
         assert!(is_blank(r#"{"text":" "}"#) && !is_blank(r#"{"text":"hi"}"#));
+        assert!(is_blank("[]") && !is_blank(r#"[{"text":"hi"}]"#));
     }
 }
