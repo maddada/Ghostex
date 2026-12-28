@@ -113,6 +113,9 @@ pub(crate) fn gpui_sidebar_create_project_agent_from_json(
             "projectId",
             "agentId",
             "accountId",
+            "agentModel",
+            "agentEffort",
+            "firstInputDraft",
             "preferredInterface",
             "requestId",
         ],
@@ -157,9 +160,44 @@ pub(crate) fn gpui_sidebar_create_project_agent_from_json(
                 .to_string(),
         ),
     };
+    let agent_model = match object.get("agentModel") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .map(str::trim)
+                .filter(|id| !id.is_empty() && id.len() <= 256)
+                .ok_or(GpuiGxserverPresentationFocusStateContractError::MalformedField)?
+                .to_string(),
+        ),
+    };
+    let agent_effort = match object.get("agentEffort") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .map(str::trim)
+                .filter(|id| !id.is_empty() && id.len() <= 128)
+                .ok_or(GpuiGxserverPresentationFocusStateContractError::MalformedField)?
+                .to_string(),
+        ),
+    };
+    let first_input_draft = match object.get("firstInputDraft") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .filter(|draft| !draft.trim().is_empty())
+                .ok_or(GpuiGxserverPresentationFocusStateContractError::MalformedField)?
+                .to_string(),
+        ),
+    };
     Ok(GpuiSidebarCreateProjectAgentMessage {
         account_id,
+        agent_effort,
         agent_id,
+        agent_model,
+        first_input_draft,
         preferred_interface,
         project_id,
         request_id: gpui_remote_request_id_from_command(object),
@@ -275,4 +313,39 @@ pub(crate) fn gpui_sidebar_workspace_terminal_rename_command_from_value(
         session_id,
         title,
     })
+}
+
+#[cfg(test)]
+mod create_project_agent_tests {
+    use super::*;
+
+    #[test]
+    fn create_project_agent_payload_preserves_first_input_draft_and_model_choice() {
+        let payload = serde_json::json!({
+            "version": 1,
+            "type": "ghostex.gpui.sidebar.createProjectAgent",
+            "projectId": "P1abc",
+            "agentId": "claude",
+            "accountId": "acct_1",
+            "agentModel": "claude-opus-5-6",
+            "agentEffort": "high",
+            "firstInputDraft": "Keep this text in the new chat",
+            "preferredInterface": "chat",
+        });
+        let parsed = gpui_sidebar_create_project_agent_from_json(&payload.to_string())
+            .expect("valid createProjectAgent payload");
+        assert_eq!(parsed.project_id, "P1abc");
+        assert_eq!(parsed.agent_id, "claude");
+        assert_eq!(parsed.account_id.as_deref(), Some("acct_1"));
+        assert_eq!(parsed.agent_model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(parsed.agent_effort.as_deref(), Some("high"));
+        assert_eq!(
+            parsed.first_input_draft.as_deref(),
+            Some("Keep this text in the new chat")
+        );
+        assert_eq!(
+            parsed.preferred_interface,
+            GpuiPreferredAgentInterface::Chat
+        );
+    }
 }

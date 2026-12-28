@@ -36,6 +36,9 @@ impl GpuiAgentsHubModalWindow {
         if let HubView::File(target) = &view {
             return self.render_file_view(target.clone(), window, cx);
         }
+        if let HubView::BuiltInSkill(target) = &view {
+            return self.render_built_in_skill(target.clone(), window, cx);
+        }
         let hp = self.hp;
         let body = match &view {
             HubView::Home => self.render_home(window, cx),
@@ -45,7 +48,7 @@ impl GpuiAgentsHubModalWindow {
             HubView::Hooks => self.render_hooks(cx),
             HubView::Commands => self.render_commands(cx),
             HubView::SettingsFiles => self.render_settings_files(cx),
-            HubView::File(_) | HubView::Sharing => unreachable!(),
+            HubView::File(_) | HubView::BuiltInSkill(_) | HubView::Sharing => unreachable!(),
         };
         page_frame(&hp)
             .child(
@@ -67,7 +70,13 @@ impl GpuiAgentsHubModalWindow {
             .len()
             .checked_sub(2)
             .and_then(|index| self.views.get(index))
-            .map_or_else(|| "Agents Hub".to_string(), HubView::back_label);
+            .map_or_else(
+                || "Agents Hub".to_string(),
+                |view| match (view, self.library.as_ref()) {
+                    (HubView::BuiltIn(agent), Some(library)) => built_into(library, agent),
+                    _ => view.back_label(),
+                },
+            );
         back_link(&self.hp, label, cx)
     }
 
@@ -271,8 +280,7 @@ impl GpuiAgentsHubModalWindow {
                 if let Some(age) = edited_ago(file.modified_ms) {
                     parts = parts.right(trailing(&hp, age));
                 }
-                rows.push(nav_row(
-                    &hp,
+                rows.push(self.nav_row(
                     SharedString::from(format!("agents-hub-instr-{}", file.name)),
                     parts,
                     move |this, window, cx| {
@@ -294,9 +302,7 @@ impl GpuiAgentsHubModalWindow {
                     instructions: true,
                     ..HubFileTarget::default()
                 };
-                rows.push(nav_row(
-                    &hp,
-                    "agents-hub-instr-new",
+                rows.push(self.nav_row("agents-hub-instr-new",
                     RowParts::new("AGENTS.md")
                         .lead(lead_icon(&hp, ICON_FILE_TEXT))
                         .sub(format!(
@@ -317,18 +323,19 @@ impl GpuiAgentsHubModalWindow {
                 } else {
                     format!("{} folder files", folders.len())
                 };
-                rows.push(nav_row(
-                    &hp,
-                    "agents-hub-instr-folders",
-                    RowParts::new(title)
-                        .lead(lead_icon(&hp, ICON_FOLDER))
-                        .sub(format!(
-                            "{} · each one applies only in its folder",
-                            some_names(&names, 3)
-                        )),
-                    |this, window, cx| this.open_view(HubView::Folders, window, cx),
-                    cx,
-                ));
+                rows.push(
+                    self.nav_row(
+                        "agents-hub-instr-folders",
+                        RowParts::new(title)
+                            .lead(lead_icon(&hp, ICON_FOLDER))
+                            .sub(format!(
+                                "{} · each one applies only in its folder",
+                                some_names(&names, 3)
+                            )),
+                        |this, window, cx| this.open_view(HubView::Folders, window, cx),
+                        cx,
+                    ),
+                );
             }
         }
         let every = &library.instructions.every_project;
@@ -358,8 +365,7 @@ impl GpuiAgentsHubModalWindow {
             if let Some(age) = edited_ago(every.modified_ms) {
                 parts = parts.right(trailing(&hp, age));
             }
-            rows.push(nav_row(
-                &hp,
+            rows.push(self.nav_row(
                 "agents-hub-instr-every",
                 parts,
                 move |this, window, cx| this.open_view(HubView::File(target.clone()), window, cx),
@@ -427,8 +433,7 @@ impl GpuiAgentsHubModalWindow {
         };
         parts = parts.right(trailing(&hp, audience));
         let name = skill.name.clone();
-        nav_row(
-            &hp,
+        self.nav_row(
             SharedString::from(format!("agents-hub-skill-{}", skill.name)),
             parts,
             move |this, window, cx| this.open_view(HubView::Skill(name.clone()), window, cx),
@@ -516,8 +521,7 @@ impl GpuiAgentsHubModalWindow {
                     .map(|skill| skill.name.clone())
                     .collect();
                 let id = built_in.agent_id.clone();
-                nav_row(
-                    &hp,
+                self.nav_row(
                     SharedString::from(format!("agents-hub-builtin-{id}")),
                     RowParts::new(agent.name.clone())
                         .lead(lead_logo(&hp, &agent.icon, &agent.name))
@@ -600,8 +604,7 @@ impl GpuiAgentsHubModalWindow {
             "Every agent shares the same skills and rules".to_string()
         };
         vec![
-            nav_row(
-                &hp,
+            self.nav_row(
                 "agents-hub-more-hooks",
                 RowParts::new("Hooks")
                     .lead(lead_icon(&hp, ICON_BOLT))
@@ -609,8 +612,7 @@ impl GpuiAgentsHubModalWindow {
                 |this, window, cx| this.open_view(HubView::Hooks, window, cx),
                 cx,
             ),
-            nav_row(
-                &hp,
+            self.nav_row(
                 "agents-hub-more-commands",
                 RowParts::new("Subagents and commands")
                     .lead(lead_icon(&hp, ICON_ROBOT))
@@ -618,8 +620,7 @@ impl GpuiAgentsHubModalWindow {
                 |this, window, cx| this.open_view(HubView::Commands, window, cx),
                 cx,
             ),
-            nav_row(
-                &hp,
+            self.nav_row(
                 "agents-hub-more-settings",
                 RowParts::new("Agent settings files")
                     .lead(lead_icon(&hp, ICON_SETTINGS))
@@ -627,8 +628,7 @@ impl GpuiAgentsHubModalWindow {
                 |this, window, cx| this.open_view(HubView::SettingsFiles, window, cx),
                 cx,
             ),
-            nav_row(
-                &hp,
+            self.nav_row(
                 "agents-hub-more-sharing",
                 RowParts::new("Sharing between agents")
                     .lead(icon(ICON_LINK, 18.0, hp.muted))
@@ -690,8 +690,7 @@ impl GpuiAgentsHubModalWindow {
                     instructions: true,
                     ..HubFileTarget::default()
                 };
-                nav_row(
-                    &hp,
+                self.nav_row(
                     SharedString::from(format!("agents-hub-folder-{}", file.path)),
                     RowParts::new(format!("{}/{}", file.folder, file.name))
                         .lead(lead_icon(&hp, ICON_FILE_TEXT))
@@ -731,14 +730,26 @@ impl GpuiAgentsHubModalWindow {
             .unwrap_or_default();
         let rows = skills
             .iter()
-            .map(|skill| {
+            .enumerate()
+            .map(|(index, skill)| {
                 let mut parts = RowParts::new(skill.name.clone())
                     .lead(lead_icon(&hp, ICON_BOOK))
                     .sub(skill.description.clone());
                 if let Some(plugin) = skill.plugin.clone() {
                     parts = parts.tag(tag(&hp, plugin));
                 }
-                plain_row(&hp, parts)
+                if let Some(owner) = skill.folder_of.as_ref() {
+                    parts = parts.tag(tag(&hp, format!("From {}", library.agent_name(owner))));
+                }
+                let target = HubReadTarget::new(&agent_id, skill);
+                self.nav_row(
+                    format!("agents-hub-builtin-skill-{agent_id}-{index}"),
+                    parts,
+                    move |this, window, cx| {
+                        this.open_view(HubView::BuiltInSkill(target.clone()), window, cx)
+                    },
+                    cx,
+                )
             })
             .collect();
         page_column()
@@ -746,13 +757,18 @@ impl GpuiAgentsHubModalWindow {
             .child(detail_head(
                 &hp,
                 Some(lead_logo(&hp, &agent.icon, &agent.name)),
-                &format!("Built into {}", agent.name),
-                &format!("They came with {} or from its own account, and work next to the shared skills. {} manages them itself.", agent.name, agent.name),
+                &built_into(&library, &agent_id),
+                "They came with an agent, a plugin or an account, and work next to the shared skills. Click one to read it.",
                 Vec::new(),
             ))
             .child(div().pt(px(10.0)).child(card(&hp, rows)))
             .into_any_element()
     }
+}
+
+/// "Built into Codex".
+pub(crate) fn built_into(library: &HubAnswer, agent_id: &str) -> String {
+    format!("Built into {}", library.agent_name(agent_id))
 }
 
 /// "1 agent", "3 agents".
