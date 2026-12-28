@@ -9,6 +9,8 @@
 - **Live pages remember how you left them.** Maximize one and the next opens maximized. Center it and the next opens centered over Ghostex, now a little wider and taller. Drag or resize a page and that is what the next one takes.
 - **You can type in a Live page in the Inbox's Catch up again.** With Windowless web views on, the text box lost the keyboard as soon as you clicked it. The first Esc in a text box now only leaves the box there too.
 - **Esc closes Catch up after you click in its Live page.** It did nothing until you clicked beside the page. While you type in the page, the first Esc only leaves the text box.
+- **Undo on every answer you send.** An answer, a reply or an approval from the Inbox, Catch up or a Live page now waits as long as Unsend in Settings > Chat before your agent gets it. Undo brings back the card with your words and picks. On the phone too.
+- **Catch up has no empty strip over its buttons any more.** The card fills it, and Undo stands at the bottom of the list on the left.
 - **Gx Air opens the chat you were in.** Coming from Ghostex Flow, it opened the chat Classic had last.
 - **A new chat tells you when its agent is slow to start.** After 15 seconds you can press Retry, and Ghostex stops waiting for Claude after 2 minutes. If an agent doesn't start, Try again or Use another agent sends the message you already wrote.
 - **Escape closes a Live page after you click in it.** It did nothing until you clicked the page's top edge. While you type in the page, the first Escape only leaves the text box.

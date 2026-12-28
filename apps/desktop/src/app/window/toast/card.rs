@@ -140,7 +140,10 @@ pub(super) fn behind_divider(word: impl IntoElement, colors: &GpuiAppToastColors
 /// (`floating_glass_active`).
 ///
 /// CDXC:AppModal 2026-12-26 DECISION:
-/// User, of the line over Catch up's buttons: "I really hate this toast that you have here. I want it to look like the one we have in the rest of the app, but it should be always there." So it is a toast's own card, without the × and the time that end one. `room` is kept for it before anything was done, so nothing moves when it comes.
+/// User, of the line over Catch up's buttons: "I really hate this toast that you have here. I want it to look like the one we have in the rest of the app, but it should be always there." So it is a toast's own card, without the × and the time that end one.
+///
+/// CDXC:AppModal 2026-12-28 DECISION:
+/// User, of the strip that was kept empty for it over Catch up's buttons: "I don't like how we have uh empty area here ... I think we can move the undo to be somewhere here instead", at the bottom of the list on the left. So in both Catch ups it floats there over the rows (`standing_toast_corner`), the card has the strip's room, and nothing moves when it comes.
 pub(crate) fn standing_toast(
     id: &'static str,
     title: &str,
@@ -167,7 +170,7 @@ pub(crate) fn standing_toast(
     let detail =
         (!detail.is_empty()).then(|| one_line(toast_detail_line(&colors)).child(words(detail)));
     toast_surface(&colors, light, frosted)
-        .min_h(px(TOAST_CARD_HEIGHT))
+        .when(detail.is_some(), |card| card.min_h(px(TOAST_CARD_HEIGHT)))
         .justify_center()
         .max_w(px(GPUI_APP_TOAST_WIDTH))
         .occlude()
@@ -186,7 +189,42 @@ pub(crate) struct StandingUndo {
     pub(crate) press: Box<dyn Fn(&mut Window, &mut gpui::App)>,
 }
 
-/// The room a [`standing_toast`] has over a bar, the same with nothing in it.
+/// A [`standing_toast`] at the bottom left of its parent, over what is there: `left` and `right`
+/// off its sides and `foot` off its bottom.
+pub(crate) fn standing_toast_corner(
+    left: f32,
+    right: f32,
+    foot: f32,
+    toast: AnyElement,
+) -> AnyElement {
+    div()
+        .absolute()
+        .left_0()
+        .bottom_0()
+        .w_full()
+        .max_w(px(left + GPUI_APP_TOAST_WIDTH + right))
+        .pl(px(left))
+        .pr(px(right))
+        .pb(px(foot))
+        .child(toast)
+        .into_any_element()
+}
+
+/// The scrolled `list` that fills its parent. With a [`standing_toast`] `foot` over its bottom its
+/// rows end behind that, so no half row is seen under it; none moves when it comes or goes.
+pub(crate) fn list_behind_toast(list: gpui::Stateful<gpui::Div>, foot: Option<f32>) -> gpui::Div {
+    let cut = px(foot.map_or(0.0, |foot| foot + 16.0));
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .bottom(cut)
+        .overflow_hidden()
+        .child(list.absolute().top_0().left_0().w_full().bottom(-cut))
+}
+
+/// The room a [`standing_toast`] has over a bar.
 pub(crate) fn standing_toast_room(side: f32, toast: Option<AnyElement>) -> gpui::Div {
     div()
         .flex_shrink_0()
