@@ -516,7 +516,9 @@ impl Render for GhostexGpuiApp {
                     cx.stop_propagation();
                     return;
                 }
+                // So is a page in the sessions column's place, such as the Agents Hub's search.
                 if panes_hear
+                    && this.takeover_page_on().is_none()
                     && this.wake_focused_sleeping_agents_placeholder_from_keystroke(
                         &event.keystroke,
                         cx,
