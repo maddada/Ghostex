@@ -23,7 +23,7 @@ pub use input::*;
 use overview::LaneMap;
 
 use crate::geom::*;
-use crate::layout::{LaneLayout, lane_layout, weight, weight_of};
+use crate::layout::{LaneLayout, lane_layout, weight};
 use crate::metrics::*;
 use crate::model::*;
 use crate::spring::{FADE, GEOM, GLIDE, MAKE_ROOM, Pace, Params, Spring, TRAVEL};
@@ -432,6 +432,10 @@ impl Scene {
             // Something opened in it.
             let empty = lane.tiles().next().is_none();
             lane.kept &= empty;
+            let columns = lane.columns.len();
+            for column in &mut lane.columns {
+                column.held = column.held.filter(|(_, with)| *with == columns);
+            }
             let skip = self.drag.as_ref().and_then(|d| d.lifted_tile());
             let drop = self.drag.as_ref().and_then(|d| match d.drop {
                 Some((id, drop)) if id == lane.id => Some(drop),

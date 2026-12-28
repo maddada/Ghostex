@@ -496,6 +496,14 @@ impl NativeChatView {
             .flatten()
     }
 
+    /// Whether words are on their way: it records or writes out what was said.
+    pub(super) fn dictation_on_its_way(&self, cx: &App) -> bool {
+        self.dictation.as_ref().is_some_and(|control| {
+            let dictate = control.dictate.read(cx);
+            dictate.recording() || dictate.transcribing()
+        })
+    }
+
     /// Whether the microphone is recording (the Stop glyph).
     pub(crate) fn dictating(&self, cx: &App) -> bool {
         self.dictation

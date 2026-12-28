@@ -441,8 +441,9 @@ impl Scene {
         true
     }
 
-    /// The island with `content` is as wide as one with a `kind`, or stays as wide as it is, whatever
-    /// takes its place there. When a column comes or goes the lane is laid out as usual again.
+    /// The island with `content` stays as wide as it is, whatever takes its place there. With `kind`
+    /// it is one that just opened, and as wide as one with that. When a column comes or goes the lane
+    /// is laid out as usual again.
     ///
     /// CDXC:Islands 2026-12-29 DECISION:
     /// User: "when I click on New Chat in the empty pane, it animates very weirdly. Please fix it". The empty pane turns into the chat where it is, at its size, and nothing beside it moves. An empty pane gets more of the view than a chat, so without this the panes changed their widths when the chat was there.
@@ -457,8 +458,12 @@ impl Scene {
         let Some(column) = at.and_then(|at| lane.columns.get_mut(at.col)) else {
             return;
         };
-        let now = weight_of(column, &column.tiles, columns);
-        column.held = Some((kind.map_or(now, weight), columns));
+        let weights = column.tiles.iter().map(|tile| {
+            let like = kind.filter(|_| tile.id == place.tile);
+            weight(like.unwrap_or(tile.content().kind))
+        });
+        let now = weights.fold(1.0, f32::max);
+        column.held.get_or_insert((now, columns));
         self.relayout(true);
     }
 

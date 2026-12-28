@@ -196,7 +196,7 @@ pub struct Column {
     pub width: Width,
     /// The width it goes back to when it no longer fills the view.
     pub unfilled: Width,
-    /// The share of the view it has while the lane has this many columns, whatever is in it
+    /// Its weight for as long as the lane has this many columns, whatever is in it
     /// (`Scene::as_wide_as`).
     pub(crate) held: Option<(f32, usize)>,
 }
