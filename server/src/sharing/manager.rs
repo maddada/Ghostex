@@ -197,6 +197,18 @@ impl ShareManager {
         true
     }
 
+    /// The pages the links here lead to, or `None` while a link is being made or stopped.
+    pub(crate) fn shared_page_ids(&self) -> Option<Vec<String>> {
+        let inner = self.inner.try_lock().ok()?;
+        Some(
+            inner
+                .shares
+                .values()
+                .filter_map(ActiveShare::page_id)
+                .collect(),
+        )
+    }
+
     /// A call that comes before the links from before the start are listed waits for them, so it
     /// neither misses them nor makes a second link for the same page.
     async fn wait_restored(&self) {

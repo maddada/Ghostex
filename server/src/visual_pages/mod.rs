@@ -4,6 +4,7 @@
 //! kit), `publish` is the authenticated route that stores it, `serve` answers the page itself.
 
 mod answer_changes;
+mod answer_notices;
 mod answers;
 mod assets;
 mod autofix;
@@ -39,6 +40,7 @@ mod names;
 mod notice;
 mod outside_carry;
 mod over;
+mod people;
 mod pick_markdown;
 mod picture_maker;
 mod prepare;
@@ -65,6 +67,10 @@ mod user_actions;
 mod version;
 mod videos;
 
+pub(crate) use answer_notices::{
+    bring_back_answers, close as close_answer_notices, local_page_url, note_answers_seen,
+    standing as answer_notices,
+};
 pub(crate) use answers::has_real_answers;
 pub(crate) use answers::{
     deliver_message as deliver_chat_message, is_answers_route, mark_flow_page_seen,
@@ -125,6 +131,7 @@ pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use over::{
     forget_over_reason, note_page_over, over_page_waits, page_asks, page_markup, PageAsks,
 };
+pub(crate) use people::{is_people_route, note_seen as note_people_seen, read as read_page_people};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{

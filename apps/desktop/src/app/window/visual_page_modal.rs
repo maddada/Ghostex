@@ -45,7 +45,8 @@ pub(crate) use glass::{
 };
 pub(crate) use more_menu_panel::page_theme_row;
 pub(crate) use page::{
-    READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme, with_theme_menu_query,
+    NEW_ANSWERS_FRAGMENT, READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme,
+    to_new_answers, with_theme_menu_query,
 };
 pub(crate) use page_submit::PAGE_SUBMIT_SCRIPT;
 
@@ -426,9 +427,10 @@ impl GpuiVisualPageModalWindow {
         let theme = if palette.light { "light" } else { "dark" };
         let controls = controls_side_attr(super::round_close_button::close_buttons_on_left());
         let page_url = format!(
-            "{}#gx-theme={theme}&gx-floating=1&gx-controls={controls}&gx-controls-inset={}",
+            "{}#gx-theme={theme}&gx-floating=1&gx-controls={controls}&gx-controls-inset={}{}",
             page::with_theme_menu_query(&url),
             CONTROL_INSET,
+            page::to_new_answers(&url),
         );
         // Creating the page's browser holds the app until Chromium has made it, so it waits for
         // the frame after the window's first one: the window is on screen first.

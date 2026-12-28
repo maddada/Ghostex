@@ -1006,10 +1006,8 @@ pub(crate) fn visual_page_reader_url(url: &str, light: bool) -> Option<String> {
     {
         url.query_pairs_mut().append_pair("gx-page-script", "1");
     }
-    url.set_fragment(Some(if light {
-        "gx-theme=light"
-    } else {
-        "gx-theme=dark"
-    }));
+    let answers = crate::app::window::visual_page_modal::to_new_answers(url.as_str());
+    let theme = if light { "light" } else { "dark" };
+    url.set_fragment(Some(&format!("gx-theme={theme}{answers}")));
     Some(url.into())
 }

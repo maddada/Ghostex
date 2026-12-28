@@ -197,7 +197,7 @@ pub(super) const THEME_STYLE: &str = concat!(
 /// keeps a reloaded page, whose address no longer has the fragment, on the app's theme; a page
 /// opened from a bare link takes the system's; either way
 /// `data-gx-theme` is always set, the one attribute `THEME_STYLE` keys every colour on), `gx-floating=1` when the page is in the floating window, which
-/// `PAGE_API` closes once answers are sent, and `gx-controls=left|right` + `gx-controls-inset=<px>` so floating chrome inside the page (such as the outside-responder pill) aligns with the window's own control buttons. It then drops that fragment so the page's own hash
+/// `PAGE_API` closes once answers are sent, `gx-answers=1` when it was opened from the notice about new answers to its share link, which it then goes to, and `gx-controls=left|right` + `gx-controls-inset=<px>` so floating chrome inside the page (such as the outside-responder pill) aligns with the window's own control buttons. It then drops that fragment so the page's own hash
 /// routing never sees it. A web link the reader clicks opens in a new window, which the floating
 /// window and the browser both send to the reader's browser, so the page itself is never navigated
 /// away. The exception is a link written relative to the page's file that names another HTML file
@@ -215,6 +215,7 @@ pub(super) const PAGE_BOOTSTRAP: &str = concat!(
     "if(typeof window.__ghostexHostBar===\"function\")d.setAttribute(\"data-gx-band\",\"42\");",
     "if(/[?&]gx-theme-menu=1(&|$)/.test(location.search))d.setAttribute(\"data-gx-theme-menu\",\"\");",
     "if(c)d.setAttribute(\"data-gx-controls\",c[1]);",
+    "if(/[#&]gx-answers=1/.test(h))window.__gxShowNew=true;",
     "if(ci)d.style.setProperty(\"--gx-controls-inset\",ci[1]+\"px\");",
     "if(/[#&]gx-/.test(h))history.replaceState(history.state,\"\",location.pathname+location.search);}catch(e){}",
     // Catch up on the web shows a page in a frame and hands it the picture behind its own window
@@ -342,6 +343,46 @@ var lastRefresh=0;function refresh(){if(previewing||ex||sh||(st&&st.answered)||D
 /* An answered page whose answers are taken back, and one put back, here or on another device, shows it by itself (take_back.rs): it can stand in the Inbox, a Catch up, the phone or a browser tab, and none of those has to know. `stored` is false while answers handed to the app are not at gxserver yet, unless they were taken back since the page went out (`backAt`). */
 var stored=false;function reopened(){if(previewing||sending||ex||sh||!st||document.visibilityState!=="visible"||!(st.answered||st.takenBack))return;fetch(base+"/draft").then(function(r){return r.ok?r.json():null;}).then(function(j){if(!j||previewing||sending||!st)return;var now=j.answered===true;if(st.answered?now||!(stored||j.takenBackAt>st.backAt):!now){stored=stored||now;return;}try{flush();if(document.documentElement.hasAttribute("data-gx-floating"))history.replaceState(history.state,"",location.pathname+location.search+"\x23gx-floating=1");}catch(e){}location.reload();}).catch(function(){});}
 setInterval(reopened,/[?&]gx-surface=(web_)?catch_up(&|$)/i.test(location.search)?1000:4000);
+/* People who answer the page's share link show on the open page by themselves (people.rs; kit/setup.js takes `gx-people`).
+   CDXC:Sharing 2026-12-29 DECISION: User: "issue with share link for live page is that when someone answers i have to close and open it to see that answers came". So the open page asks for new answers and takes them in where it stands: never a reload, which would lose the reader's place, a playing film and a half-typed note. It asks often only while it is on screen and shared or already answered by someone.
+   WHY asking and not one held request: a browser gives a computer's address six connections, and a few open pages would use them up.
+   `unseenSince` is when the first answer came that the user has not seen: the kit marks those (`data-gx-new`), and the notice in the app goes once one of them was on screen while the user was at the page: a pointer, wheel, key or touch after they showed. */
+var people={rev:"",asOf:0,told:0,at:0,since:0,timer:0,wait:0,busy:false,off:!!(ex||sh)||!/\/visual\/[0-9a-f]{32}$/.test(base),list:null,known:null,near:false,often:false,show:window.__gxShowNew?performance.now()+8000:0};
+function peopleLater(ms){clearTimeout(people.timer);if(!people.off)people.timer=setTimeout(askPeople,ms);}
+function askPeople(){
+  clearTimeout(people.timer);if(people.off||people.busy||document.visibilityState!=="visible")return;
+  people.busy=true;
+  var ctl=window.AbortController?new AbortController():null,hung=setTimeout(function(){if(ctl)ctl.abort();},15000);
+  fetch(base+"/people?after="+people.rev,ctl?{signal:ctl.signal}:{}).then(function(r){
+    if(r.status===404){people.off=true;return null;}
+    if(!r.ok)throw r;return r.json();
+  }).then(function(j){
+    clearTimeout(hung);people.busy=false;people.wait=0;if(!j||!j.ok)return;
+    if(people.known===null)people.known=JSON.stringify(st&&st.outsideAnswers||[]);
+    var fresh=Array.isArray(j.outsideAnswers)?j.outsideAnswers:null,text=fresh?JSON.stringify(fresh):people.known,since=j.unseenSince||0,news=text!==people.known;
+    people.rev=j.rev;people.asOf=j.asOf;people.often=j.shared||text!=="[]";
+    if(news||since&&since!==people.since){
+      if(!since)since=people.since;
+      people.known=text;people.since=since;people.at=performance.now();people.near=false;if(news)people.list=fresh;
+      document.dispatchEvent(new CustomEvent("gx-people",{detail:{since:since}}));
+    }
+    seePeople();peopleLater(people.often?1500:10000);
+  }).catch(function(){clearTimeout(hung);people.busy=false;people.wait=later(people.wait);peopleLater(people.wait);});
+}
+function peopleInView(){
+  var marks=document.querySelectorAll("[data-gx-new]");if(!marks.length)return true;
+  return Array.prototype.some.call(marks,function(m){var r=m.getBoundingClientRect();return r.height>0&&r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth;});
+}
+/* Told again only for answers that came later. */
+function seePeople(){
+  if(people.off||!people.since||people.told>=people.asOf||!people.near||document.visibilityState!=="visible"||!peopleInView())return;
+  var upTo=people.asOf;people.told=upTo;
+  fetch(base+"/people",{method:"POST",body:JSON.stringify({seenAsOf:upTo})}).then(function(r){if(!r.ok)throw r;people.since=0;document.dispatchEvent(new Event("gx-people-seen"));}).catch(function(){if(people.told===upTo)people.told=0;});
+}
+["pointermove","pointerdown","wheel","keydown","touchstart"].forEach(function(n){addEventListener(n,function(e){if(!e.isTrusted||performance.now()-people.at<250)return;people.near=true;seePeople();},{capture:true,passive:true});});
+addEventListener("scroll",function(){if(people.near)seePeople();},{capture:true,passive:true});
+addEventListener("focus",askPeople);document.addEventListener("visibilitychange",function(){people.near=false;if(document.visibilityState==="visible")askPeople();else clearTimeout(people.timer);});
+if(!people.off){if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",function(){setTimeout(askPeople,0);});else setTimeout(askPeople,0);}
 function newer(){if(previewing||ex||sh||changes||(st&&st.answered))return;fetch(base+"/draft").then(function(r){return r.ok?r.json():null;}).then(function(j){if(!j||previewing||changes||(st&&st.answered)||!(j.editedAt>servedAt))return;draft=j.draft&&typeof j.draft==="object"?j.draft:{};edited=servedAt=j.editedAt;restoreFields();document.dispatchEvent(new Event("gx-draft"));}).catch(function(){});}
 addEventListener("pagehide",function(){post(true);});
 document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")post();});
@@ -390,7 +431,9 @@ function sharedReceipt(){
 function frameOrigin(){var o="";try{o=location.ancestorOrigins&&location.ancestorOrigins[0]||new URL(document.referrer).origin;}catch(e){}return /^http:[/][/](127[.]0[.]0[.]1|localhost)(:[0-9]+)?$/.test(o)?o:location.origin;}
 /* Where the reader answers, for the answers log. */
 function pageMeta(){var m=/[?&]gx-surface=([a-z0-9_-]{1,32})(&|$)/i.exec(location.search),s=m?m[1].toLowerCase():"";if(s==="catch_up")return{sender:"desktop",surface:"catch_up"};if(s==="web_catch_up")return{sender:"web",surface:"catch_up"};if(s==="files_view")return{sender:"desktop",surface:"files_view"};if(s)return{sender:"desktop",surface:s};if(document.documentElement.hasAttribute("data-gx-floating"))return{sender:"desktop",surface:"visual_page_window"};if(window.parent!==window)return{sender:"web",surface:"web_frame"};return{sender:"browser",surface:"browser_tab"};}
-window.ghostex={get exported(){return ex;},get shared(){return sh;},get answered(){return!!(st&&st.answered);},get kept(){return st&&st.waitsHere?"Saved in this browser":st&&st.refused?"Not taken":"";},get awaitsSeen(){return!!(st&&st.awaitsSeen);},get answers(){return st&&st.answered?st.answers:null;},get outsideAnswers(){return st&&Array.isArray(st.outsideAnswers)?st.outsideAnswers:[];},
+window.ghostex={get exported(){return ex;},get shared(){return sh;},get answered(){return!!(st&&st.answered);},get kept(){return st&&st.waitsHere?"Saved in this browser":st&&st.refused?"Not taken":"";},get awaitsSeen(){return!!(st&&st.awaitsSeen);},get answers(){return st&&st.answered?st.answers:null;},get outsideAnswers(){return people.list||st&&Array.isArray(st.outsideAnswers)?st.outsideAnswers:[];},
+/* Opened from the notice about new answers: the kit goes to them (the app calls it, `gx-answers=1` in the address does). */
+__showNew:function(){people.show=performance.now()+8000;askPeople();document.dispatchEvent(new CustomEvent("gx-people",{detail:{since:people.since}}));},get __showsNew(){return performance.now()<people.show;},__shownNew:function(){people.show=0;},
 get changeRequest(){return st&&st.changeRequest||null;},get changePending(){return changeUnderWay();},get changeUnsent(){return st&&!st.answered&&st.changeUnsent||null;},get withdrawn(){return st&&st.withdrawn||null;},get takenBack(){return st&&!st.answered&&st.takenBack||null;},get target(){return st&&st.target||null;},
 /* A change request goes out without holding the page (CDXC:LivePages 2026-12-24 in kit/setup.js): a host that offers `__ghostexHostChange` takes `{path, body, title, changeId, note}` as JSON, posts the body to this page's /request-changes itself and closes the page on the press. It is a hook of its own because an app that knows only `__ghostexHostSubmit` posts what it takes to /answers. Elsewhere the page posts it and closes once gxserver has it, which is before the agent does; a lost connection is tried again for a minute, `waiting` hears why, and the same `changeId` goes along each time so it is sent once. */
 requestChanges:function(changeNote,kitDraft,pickedSoFar,pictures,waiting){

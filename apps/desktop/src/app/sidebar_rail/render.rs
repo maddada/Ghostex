@@ -363,6 +363,51 @@ impl GhostexGpuiApp {
         entries
     }
 
+    /// A button that stands at the rail's foot while there is something to tell, with the dot.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn sidebar_rail_notice_button(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        words: String,
+        appearance: &SidebarAppearance,
+        press: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hover = appearance.hover;
+        let words = crate::app::screenshot_mode::masked_string(words).to_string();
+        div()
+            .id(id)
+            .role(gpui::Role::Button)
+            .aria_label(words.clone())
+            .relative()
+            .flex_shrink_0()
+            .size(px(RAIL_BUTTON))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(RAIL_BUTTON_RADIUS))
+            .cursor_default()
+            .hover(move |button| button.bg(hover))
+            .child(titlebar_svg_icon(icon, RAIL_ICON, appearance.chrome_icon))
+            .child(rail_attention_dot())
+            .on_click(cx.listener(move |app, _, _, cx| {
+                cx.stop_propagation();
+                press(app, cx);
+            }))
+            .rail_tooltip(
+                move |window, cx| {
+                    crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
+                        words.clone(),
+                        window,
+                        cx,
+                    )
+                },
+                cx,
+            )
+            .into_any_element()
+    }
+
     /// The rail's foot, top to bottom, each in its slot: the Account usage switch and the Settings
     /// gear, always there (CDXC:Sidebar 2026-12-27 on gx-core `RAIL_FOOT_ITEM`).
     fn render_sidebar_rail_foot(
@@ -393,6 +438,10 @@ impl GhostexGpuiApp {
                     cx,
                 );
             foot.push(rail_drop_slot(ring.into_any_element(), None, cx));
+        }
+        #[cfg(not(ghostex_web))]
+        if let Some(button) = self.render_page_answers_rail_button(appearance, cx) {
+            foot.push(rail_drop_slot(button, None, cx));
         }
         let switch = self.render_sidebar_rail_usage_toggle(appearance, cx);
         foot.push(rail_drop_slot(switch, None, cx));

@@ -109,6 +109,17 @@ async fn route_http_unboxed(
         return crate::visual_pages::read_draft(state.clone(), path).await;
     }
 
+    // `/visual/<id>/people`: who answered the page's share link meanwhile, and that the user saw it.
+    if crate::visual_pages::is_people_route(&path) {
+        if method == Method::GET {
+            let query = parts.uri.query().map(str::to_string);
+            return crate::visual_pages::read_page_people(state.clone(), path, query).await;
+        }
+        if method == Method::POST {
+            return crate::visual_pages::note_people_seen(state.clone(), path, body).await;
+        }
+    }
+
     // `GET /visual/<id>/mentions` lists Boosts, agents and skills for `*`, `+`, `/` and `$` menus.
     if method == Method::GET && crate::visual_pages::is_mentions_route(&path) {
         return crate::visual_pages::read_page_mentions(state.clone(), path).await;

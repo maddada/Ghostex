@@ -760,6 +760,9 @@ impl Render for GhostexGpuiApp {
             .children(self.render_outside_notice(window, cx))
             // Toasts beside a sidebar row or above the chat's controls (window/toast/placement.rs).
             .children(self.render_in_window_app_toasts(cx))
+            // With the sidebar hidden, the notice that someone answered a shared page comes out
+            // beside the rail and then waits as a button there.
+            .children(self.render_page_answers_beside_rail(window, cx))
             // Freefall's panel while it is on (freefall/panel.rs), under the work area header.
             .children(self.render_freefall_panel(window, cx))
             // Last child, so a resize drag in progress sees each mouse move
