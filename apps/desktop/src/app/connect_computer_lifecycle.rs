@@ -296,7 +296,11 @@ impl GhostexGpuiApp {
         self.join_after_connecting(&id, cx);
     }
 
-    fn reconnect_saved_machine(&mut self, remote_machine_id: &str, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn reconnect_saved_machine(
+        &mut self,
+        remote_machine_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let mut command = serde_json::Map::new();
         command.insert("remoteMachineId".into(), json!(remote_machine_id));
         command.insert("type".into(), json!("reconnectRemoteMachine"));

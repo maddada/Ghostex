@@ -55,15 +55,15 @@ mod ssh_row;
 mod style;
 mod tailscale;
 mod your_computers;
+pub(crate) mod your_devices;
 
-use super::super::super::native_modal_kit::capture_child_bounds;
 use super::super::fields::{FieldStates, QrGrid, SettingsPage, static_note};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::should_show_section;
 use super::super::store::{
-    SettingsStore, SettingsStoreEvent, SmoothScroll, post_store_message, store_approve_request,
+    SettingsStore, SettingsStoreEvent, post_store_message, store_approve_request,
     store_copy_to_clipboard, store_gxserver_rpc,
 };
 use gpui::{
@@ -116,35 +116,13 @@ pub(super) enum PathCard {
     Tailscale,
 }
 
-impl PathCard {
-    fn from_section(section: &str) -> Option<Self> {
-        match section {
-            "easyConnect" => Some(Self::EasyConnect),
-            "tailscale" => Some(Self::Tailscale),
-            _ => None,
-        }
-    }
-}
-
-/// The sections under the cards, each with its header and its rows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RemoteFold {
-    ThisComputer,
-    Tailscale,
-    RemoteScreen,
-    Advanced,
-}
-
-/// The search section of the Overview's "Your computers" card, which the app draws.
+/// The search section of the lists on Your devices.
 pub(crate) const YOUR_COMPUTERS: &str = "yourComputers";
-/// The section name that opens This computer with its SSH access row highlighted.
+/// The section name that opens Ways to connect at its SSH row, highlighted.
 const CURRENT_MACHINE_SSH: &str = "currentMachineSsh";
-/// The browser has no such card, also when the page's own name is searched.
-const DRAWS_YOUR_COMPUTERS: bool = !cfg!(ghostex_web);
 
-/// The sections of the Devices pages (`SettingsTabId::devices_section`) a Settings search matches, in
-/// list order; `None` while nothing is searched. The Relay row is listed under Easy Connect but lives in
-/// Advanced, so it matches Advanced too, as the page draws it.
+/// The sections of the Devices pages (`ghostex_settings_catalog::DEVICES_PAGES`) a Settings search
+/// matches, in page order; `None` while nothing is searched.
 pub(crate) fn search_page_sections(store: &SettingsStore) -> Option<Vec<&'static str>> {
     if !store.is_searching() {
         return None;
@@ -153,44 +131,36 @@ pub(crate) fn search_page_sections(store: &SettingsStore) -> Option<Vec<&'static
     if !search.has_matches() {
         return Some(Vec::new());
     }
-    let shows = |anchor: &str| {
-        should_show_section(&search.section(anchor), None)
-            && (anchor != YOUR_COMPUTERS || DRAWS_YOUR_COMPUTERS)
-    };
-    let relay = search
-        .section("easyConnect")
-        .visible_keys
-        .contains("easyConnectRelay");
     Some(
         ghostex_settings_catalog::DEVICES_PAGES
             .into_iter()
             .map(|(section, _)| section)
-            .filter(|key| shows(key) || (*key == "remoteAdvanced" && relay))
+            .filter(|section| should_show_section(&search.section(section), None))
             .collect(),
     )
 }
 
-impl RemoteFold {
-    const ALL: [Self; 4] = [
-        Self::ThisComputer,
-        Self::Tailscale,
-        Self::RemoteScreen,
-        Self::Advanced,
-    ];
-
-    /// The row's Settings search section, also what an open row is remembered as.
-    fn anchor(self) -> &'static str {
-        match self {
-            Self::ThisComputer => "currentMachine",
-            Self::Tailscale => "tailscale",
-            Self::RemoteScreen => "remoteScreen",
-            Self::Advanced => "remoteAdvanced",
-        }
+/// The Devices pages a Settings search matches, each once, in list order.
+pub(crate) fn search_pages(store: &SettingsStore) -> Option<Vec<SettingsTabId>> {
+    let mut pages: Vec<SettingsTabId> = Vec::new();
+    for section in search_page_sections(store)? {
+        let page = SettingsTabId::devices_page_of(section);
+        pages.extend(page.filter(|page| !pages.contains(page)));
     }
-
-    fn from_anchor(anchor: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|fold| fold.anchor() == anchor)
+    if ssh_row_found(store) && !pages.contains(&SettingsTabId::DevicesPairing) {
+        pages.push(SettingsTabId::DevicesPairing);
     }
+    Some(pages)
+}
+
+/// Whether a search finds the SSH access row.
+fn ssh_row_found(store: &SettingsStore) -> bool {
+    store.is_searching()
+        && store
+            .tab_search(SettingsTabId::Remote)
+            .section("currentMachine")
+            .visible_keys
+            .contains("sshAccess")
 }
 
 /// The gxserver install state native reported for a saved machine (`RemoteGxserverInstallState`).
@@ -203,7 +173,7 @@ pub(super) struct GxserverInstall {
 }
 
 pub(crate) struct RemoteTab {
-    /// The Devices page this shows: one section, or every one a search matches on `Remote`.
+    /// The Devices page this shows, or every one a search matches on `Remote`.
     pub(super) page: SettingsTabId,
     store: Entity<SettingsStore>,
     fields: FieldStates,
@@ -254,14 +224,15 @@ pub(crate) struct RemoteTab {
     /// The machine dialog the last visit left open, kept closed by this open's deep link and
     /// carried to the next open until another machine dialog opens.
     pub(super) kept_machine_form: Option<Value>,
-    /// The saved computers' card and the bottom rows' bounds last frame, for the deep-link scrolls.
-    machines_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    folds_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// When a setup step's link last brought you to the Current machine card's SSH access row,
+    /// The window of the computer you're on is open (your_devices.rs).
+    this_computer_open: bool,
+    from_app: your_devices::FromApp,
+    /// The section and computer of a link followed since the page opened.
+    followed: Option<(Option<String>, Option<String>)>,
+    /// When a setup step's link last brought you to the SSH access row,
     /// which stays highlighted for `current_machine::SSH_HIGHLIGHT`.
     pub(super) ssh_highlight: Option<web_time::Instant>,
     ssh_highlight_task: Option<Task<()>>,
-    pending_scroll: Option<ScrollTarget>,
     pub(super) installs: HashMap<String, GxserverInstall>,
     /// Each connected machine's Ghostex version and update row (`remoteAppUpdateState`).
     pub(super) app_updates: HashMap<String, Value>,
@@ -461,11 +432,11 @@ impl RemoteTab {
             open_page: None,
             computer_icons: Default::default(),
             kept_machine_form: None,
-            machines_bounds: Rc::new(Cell::new(None)),
-            folds_bounds: Rc::new(Cell::new(None)),
+            this_computer_open: false,
+            from_app: Default::default(),
+            followed: None,
             ssh_highlight: None,
             ssh_highlight_task: None,
-            pending_scroll: None,
             installs: HashMap::new(),
             app_updates: HashMap::new(),
             connect_states: HashMap::new(),
@@ -1010,14 +981,9 @@ impl RemoteTab {
         cx.notify();
     }
 
-    /// A setup step's "turn it on in This computer": scroll to that section and highlight its
-    /// SSH access row for a moment.
+    /// A setup step's "turn it on": Ways to connect at its SSH access row, highlighted for a moment.
     pub(super) fn show_current_machine_ssh(&mut self, cx: &mut Context<Self>) {
-        // That section is a page of its own, unless this shows every section.
-        if !matches!(
-            self.page,
-            SettingsTabId::Remote | SettingsTabId::DevicesThisComputer
-        ) {
+        if self.page != SettingsTabId::DevicesPairing {
             self.post(
                 json!({
                     "type": "openRemoteGraph", "initialTab": "remote",
@@ -1027,7 +993,7 @@ impl RemoteTab {
             );
             return;
         }
-        self.pending_scroll = Some(ScrollTarget::Folds);
+        self.scroll_to(CURRENT_MACHINE_SSH, cx);
         self.ssh_highlight = Some(web_time::Instant::now());
         self.ssh_highlight_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -1157,20 +1123,19 @@ impl RemoteTab {
 
     // ---- deep links and preview states --------------------------------------------------------------
 
-    /// `initialRemoteSection` scrolls to the top card, opens Tailscale or the empty Add a computer
-    /// dialog, `initialRemoteMachineId` opens that
-    /// machine's edit dialog; each applies once per visit to the page.
+    /// `initialRemoteSection` scrolls to its group or opens a window (this computer's, the empty Add
+    /// a computer), `initialRemoteMachineId` opens that computer's; each applies once per visit.
     fn apply_deep_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_active(cx) {
             return;
         }
-        let (section, machine_id) = {
+        let (section, machine_id) = self.followed.clone().unwrap_or_else(|| {
             let request = self.store.read(cx).request();
             (
                 request.initial_remote_section.clone(),
                 request.initial_remote_machine_id.clone(),
             )
-        };
+        });
         // `addComputerSsh` (Connect a computer's Use SSH details) opens the empty Add a computer
         // dialog, which adds a computer over SSH; `addComputer` is its older name.
         if matches!(section.as_deref(), Some("addComputer" | "addComputerSsh"))
@@ -1187,34 +1152,21 @@ impl RemoteTab {
                 Some(form) => self.restore_machine_dialog(&form, window, cx),
                 None => self.open_machine_dialog(None, window, cx),
             }
-            self.pending_scroll = Some(ScrollTarget::Machines);
         }
-        if section
-            .as_deref()
-            .is_some_and(|s| s == "advancedRemote" || RemoteFold::from_anchor(s).is_some())
-            && self.targeted_section != section
+        if self.targeted_section != section
+            && let Some(name) = section.as_deref()
         {
+            match name {
+                CURRENT_MACHINE_SSH => self.show_current_machine_ssh(cx),
+                "currentMachine" => self.this_computer_open = true,
+                "advancedRemote" => self.scroll_to("remoteAdvanced", cx),
+                name if self.page == SettingsTabId::DevicesPairing => {
+                    let name = name.to_owned();
+                    self.scroll_to(&name, cx);
+                }
+                _ => {}
+            }
             self.targeted_section = section.clone();
-            // A page of its own shows the section from its top already.
-            self.pending_scroll =
-                (self.page == SettingsTabId::Remote).then_some(ScrollTarget::Folds);
-        }
-        if section.as_deref() == Some(CURRENT_MACHINE_SSH) && self.targeted_section != section {
-            self.targeted_section = section.clone();
-            self.show_current_machine_ssh(cx);
-        }
-        // `easyConnect` is the top of the page.
-        if let Some(section) = section
-            && self.targeted_section.as_deref() != Some(section.as_str())
-            && PathCard::from_section(&section).is_some()
-        {
-            self.pending_scroll =
-                (self.page == SettingsTabId::Remote).then_some(if section == "tailscale" {
-                    ScrollTarget::Folds
-                } else {
-                    ScrollTarget::Top
-                });
-            self.targeted_section = Some(section);
         }
         if let Some(machine_id) = machine_id
             && self.targeted_machine.as_deref() != Some(machine_id.as_str())
@@ -1225,7 +1177,6 @@ impl RemoteTab {
             if let Some(machine) = machine {
                 self.targeted_machine = Some(machine_id);
                 self.open_machine_dialog(Some(&machine), window, cx);
-                self.pending_scroll = Some(ScrollTarget::Machines);
             }
         }
         if !self.preview_applied {
@@ -1240,9 +1191,6 @@ impl RemoteTab {
     /// The preview binary's page states (dialogs, popovers and disclosures no open message reaches).
     fn apply_preview_state(&mut self, state: &str, window: &mut Window, cx: &mut Context<Self>) {
         match state {
-            s if s.starts_with("remote-screen") && !s.starts_with("remote-screen-machine") => {
-                self.pending_scroll = Some(ScrollTarget::Folds);
-            }
             "remote-tailscale-qr" => {
                 self.qr_preview = Some(PathCard::Tailscale);
                 self.qr_preview_focus.focus(window, cx);
@@ -1255,8 +1203,10 @@ impl RemoteTab {
             }
             "remote-ssh-link" => self.show_current_machine_ssh(cx),
             "remote-paired-confirm" => self.confirming_device = Some("dev-1".to_string()),
+            "remote-this-computer" => self.this_computer_open = true,
             "remote-advanced" => {
                 self.advanced.raw_open = true;
+                self.scroll_to("remoteAdvanced", cx);
             }
             "remote-add-machine" => self.open_machine_dialog(None, window, cx),
             "remote-edit-machine-advanced" => {
@@ -1283,31 +1233,20 @@ impl Render for RemoteTab {
         let t = self.tokens(cx);
         // What a search finds: each block under its page's name (CDXC:RemoteMachines 2026-12-15
         // in native_sidebar/device_checks/controls.rs).
-        let found = search_page_sections(self.store.read(cx));
-        let page_names = page == SettingsTabId::Remote
-            && found.as_ref().is_some_and(|sections| !sections.is_empty());
+        let found = search_pages(self.store.read(cx));
+        let searching = found.is_some();
         // A page picked during a search shows only its own matches.
-        let no_matches = found.as_ref().is_some_and(|sections| match page {
-            SettingsTabId::Remote => sections.is_empty(),
-            page => !page
-                .devices_section()
-                .is_some_and(|own| sections.contains(&own)),
-        });
-        let (search, searching, matching) = {
-            let store = self.store.read(cx);
-            let matching: Vec<SettingsTabId> = if store.is_searching() {
-                rail_pages(store).into_iter().map(|page| page.tab).collect()
-            } else {
-                Vec::new()
-            };
-            (
-                store.tab_search(SettingsTabId::Remote),
-                store.is_searching(),
-                matching,
-            )
+        let shown: Vec<SettingsTabId> = match &found {
+            None => vec![page],
+            Some(found) if page == SettingsTabId::Remote => found.clone(),
+            Some(found) => found.iter().copied().filter(|one| *one == page).collect(),
         };
         let mut blocks: Vec<PageBlock> = Vec::new();
-        if no_matches {
+        if shown.is_empty() {
+            let matching: Vec<SettingsTabId> = rail_pages(self.store.read(cx))
+                .into_iter()
+                .map(|page| page.tab)
+                .collect();
             let store = self.store.clone();
             let open_page = self.open_page.clone();
             blocks.push(PageBlock::plain(render_no_matches(
@@ -1319,113 +1258,43 @@ impl Render for RemoteTab {
                     None => store.update(cx, |store, cx| store.set_active_tab(tab, cx)),
                 },
             )));
-        } else {
-            let rpc = self.rpc_available(cx);
-            let shows = |anchor: &str| {
-                (page == SettingsTabId::Remote || page.devices_section() == Some(anchor))
-                    && should_show_section(&search.section(anchor), None)
-            };
-            let mut layout = v_flex().w_full().min_w_0().gap(px(SECTION_GAP));
-            // CDXC:RemoteMachines 2026-12-13: one main Remote destination.
-            // Keep exact search hits, the existing dialogs and advanced paths reachable.
-            let selected = match page {
-                SettingsTabId::Remote => "manage",
-                page => page.devices_section().unwrap_or("manage"),
-            };
-            let full = searching || selected == "manage";
-            {
-                if self.pair_again_waiting > 0 {
-                    layout =
-                        layout.child(pair_again::pair_again_line(&t, self.pair_again_waiting, cx));
+        }
+        let names = searching && page == SettingsTabId::Remote;
+        for one in shown {
+            if names {
+                blocks.push(PageBlock::plain(search_page_name(one.title())));
+            }
+            match one {
+                SettingsTabId::DevicesPairing => {
+                    reach::ways_to_connect(self, &t, &mut blocks, window, cx)
                 }
-                if searching && DRAWS_YOUR_COMPUTERS && shows(YOUR_COMPUTERS) {
-                    if page_names {
-                        layout = layout.child(search_page_name(SettingsTabId::Remote.title()));
-                    }
-                    layout = layout.child(your_computers::your_computers_line(&t, cx));
-                }
-                if (full || selected == "easyConnect") && (!searching || shows("easyConnect")) {
-                    if page_names {
-                        layout =
-                            layout.child(search_page_name(SettingsTabId::DevicesPairing.title()));
-                    }
-                    layout = layout.child(if rpc {
-                        reach::reach_sections(self, &t, rpc, cx)
-                    } else {
-                        no_server_line(&t)
-                    });
-                }
-                if (full || selected == "remoteMachines") && (!searching || shows("remoteMachines"))
-                {
-                    if cfg!(ghostex_web) {
-                        layout=layout.child(div().child("Saved connections belong to the desktop host. Add, edit or remove them there under Settings → Devices → Saved computers."));
-                    }
-                    if page_names {
-                        layout =
-                            layout.child(search_page_name(SettingsTabId::DevicesSaved.title()));
-                    }
-                    let card = machines::machines_section(self, &t, window, cx);
-                    layout = layout.child(
-                        div()
-                            .w_full()
-                            .on_children_prepainted(capture_child_bounds(
-                                self.machines_bounds.clone(),
-                                0,
-                            ))
-                            .child(card),
+                SettingsTabId::DevicesScreen => {
+                    let search = self
+                        .store
+                        .read(cx)
+                        .tab_search(SettingsTabId::Remote)
+                        .section("remoteScreen");
+                    let sections = remote_screen::remote_screen_sections(self, &t, &search, cx);
+                    blocks.extend(
+                        sections
+                            .into_iter()
+                            .map(|section| PageBlock::section("remoteScreen", section)),
                     );
                 }
-                // A search opens every row it matches (the Relay row is listed under Easy Connect
-                // and lives in Advanced) and hides the rest.
-                let relay_matches = searching
-                    && matches!(page, SettingsTabId::Remote | SettingsTabId::DevicesAdvanced)
-                    && search
-                        .section("easyConnect")
-                        .visible_keys
-                        .contains("easyConnectRelay");
-                // CDXC:Settings 2026-11-27: the Advanced row is the page's Power User Flags (Relay,
-                // ports, allowed keys, the pairing address, the binary, gxserver, raw status;
-                // packages/settings-catalog power_user_flags.rs).
-                let folds: Vec<RemoteFold> = RemoteFold::ALL
-                    .into_iter()
-                    .filter_map(|fold| {
-                        if !searching {
-                            return (full || fold.anchor() == selected).then_some(fold);
-                        }
-                        let matches =
-                            shows(fold.anchor()) || (fold == RemoteFold::Advanced && relay_matches);
-                        matches.then_some(fold)
-                    })
-                    .collect();
-                if !folds.is_empty() {
-                    let sections = self.folds_sections(&t, rpc, &folds, page_names, window, cx);
-                    layout = layout.child(
-                        div()
-                            .w_full()
-                            .on_children_prepainted(capture_child_bounds(
-                                self.folds_bounds.clone(),
-                                0,
-                            ))
-                            .child(sections),
-                    );
+                // The app draws this one itself, so among several pages' results it is a line.
+                _ if names && self.store.read(cx).request().drawn_by_app => {
+                    blocks.push(PageBlock::plain(your_computers::your_computers_line(
+                        &t, cx,
+                    )));
+                }
+                _ => {
+                    let rpc = self.rpc_available(cx);
+                    let whole = self.whole_page(&t, rpc, cx);
+                    blocks.push(PageBlock::section("remote", whole));
                 }
             }
-            blocks.push(PageBlock {
-                anchor: Some("remote".to_string()),
-                element: layout.into_any_element(),
-                margin_top: FIRST_BLOCK_MARGIN,
-            });
         }
-        self.apply_pending_scroll(window, cx);
-        let mut overlays = Vec::new();
-        if let Some(dialog) = machines::machine_dialog(self, &t, window, cx) {
-            overlays.push(dialog);
-        }
-        if let Some(dialog) = easy_connect::qr_preview_dialog(self, &t, window, cx) {
-            overlays.push(dialog);
-        }
-        #[cfg(not(ghostex_web))]
-        overlays.extend(remote_screen_keys::screen_keys_dialog(self, window, cx));
+        let overlays = self.dialogs(&t, window, cx);
         div()
             .size_full()
             .child(settings_page(&self.store, page, &t.p, blocks, cx))
@@ -1437,7 +1306,6 @@ impl Render for RemoteTab {
 fn search_page_name(name: &'static str) -> gpui::AnyElement {
     div()
         .px(px(4.))
-        .mb(px(12. - SECTION_GAP))
         .text_size(px(12.))
         .font_weight(gpui::FontWeight::MEDIUM)
         .opacity(0.65)
@@ -1446,122 +1314,17 @@ fn search_page_name(name: &'static str) -> gpui::AnyElement {
 }
 
 /// Between two sections, as on every Settings page (page.rs: 24px, and 12px over each section).
-const SECTION_GAP: f32 = 36.0;
-/// The space above the page's column (`.settings-tab-scroll`'s top padding).
-const FIRST_BLOCK_MARGIN: f32 = 12.0;
-
-/// Where a deep link scrolls once the page is laid out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ScrollTarget {
-    /// The top card (`initialRemoteSection: easyConnect`).
-    Top,
-    /// `scrollIntoView({ block: 'center' })` on the saved computers' card.
-    Machines,
-    /// The sections under the cards.
-    Folds,
-}
+pub(super) const SECTION_GAP: f32 = 36.0;
 
 impl RemoteTab {
-    /// How many saved machines are connected right now, and how many are saved.
-    pub(super) fn connected_machine_count(&self, cx: &App) -> (usize, usize) {
-        let machines = self.remote_machines(cx);
-        let connected = machines
-            .iter()
-            .filter_map(|machine| machine.get("id").and_then(Value::as_str))
-            .filter(|id| self.connect_states.get(*id).map(String::as_str) == Some("connected"))
-            .count();
-        (connected, machines.len())
-    }
-
-    /// This computer, Tailscale, Remote screen and Advanced: each page's sections, under its name
-    /// among search results.
-    fn folds_sections(
-        &mut self,
-        t: &RemoteTokens,
-        rpc: bool,
-        folds: &[RemoteFold],
-        page_names: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let search = self.store.read(cx).tab_search(SettingsTabId::Remote);
-        let mut sections: Vec<gpui::AnyElement> = Vec::new();
-        for fold in folds.iter().copied() {
-            if page_names {
-                let page = SettingsTabId::devices_page_of(fold.anchor());
-                sections.extend(page.map(|page| search_page_name(page.title())));
-            }
-            let found = search.section(fold.anchor());
-            match fold {
-                RemoteFold::ThisComputer => {
-                    let rows = current_machine::this_computer_rows(self, t, &found, window, cx);
-                    sections.extend(style::devices_section(t, "", None, None, rows));
-                }
-                RemoteFold::Tailscale => {
-                    sections.extend(tailscale::tailscale_sections(self, t, cx))
-                }
-                RemoteFold::RemoteScreen => {
-                    sections.extend(remote_screen::remote_screen_sections(self, t, &found, cx))
-                }
-                RemoteFold::Advanced if rpc => {
-                    let rows = advanced::advanced_rows(self, t, window, cx);
-                    sections.extend(style::devices_section(t, "", None, None, rows));
-                }
-                RemoteFold::Advanced => sections.push(no_server_line(t)),
-            }
-        }
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(px(SECTION_GAP))
-            .children(sections)
-            .into_any_element()
-    }
-
-    /// Scrolls to the bottom rows after the next layout (the bounds of this frame are stale).
-    pub(super) fn scroll_to_folds_after_layout(&mut self) {
-        self.folds_bounds.set(None);
-        self.pending_scroll = Some(ScrollTarget::Folds);
-    }
-
-    /// Scrolls a deep link's card or tiles into view once the page shows them, the way React ran
-    /// `scrollIntoView({ behavior: 'smooth' })` after a frame.
-    fn apply_pending_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(target) = self.pending_scroll else {
-            return;
-        };
+    /// Scrolls the page to its group `anchor` once it is laid out (page.rs), opening Power User Flags
+    /// for one that is in there.
+    pub(super) fn scroll_to(&self, anchor: &str, cx: &mut Context<Self>) {
         let page = self.page;
-        let (handle, tracker) = self.store.update(cx, |store, _| {
-            (store.scroll_handle(page), store.tracker(page))
+        self.store.update(cx, |store, _| {
+            store.tracker(page).borrow_mut().pending_scroll = Some(anchor.to_owned());
         });
-        let cell = match target {
-            ScrollTarget::Top => {
-                self.pending_scroll = None;
-                let offset = handle.offset();
-                tracker.borrow_mut().smooth = Some(SmoothScroll::new(-f32::from(offset.y), 0.0));
-                window.request_animation_frame();
-                return;
-            }
-            ScrollTarget::Machines => self.machines_bounds.clone(),
-            ScrollTarget::Folds => self.folds_bounds.clone(),
-        };
-        let Some(bounds) = cell.get() else {
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
-            return;
-        };
-        self.pending_scroll = None;
-        let viewport = handle.bounds();
-        let offset = handle.offset();
-        let content_top = bounds.origin.y - viewport.origin.y - offset.y;
-        let target_top = match target {
-            ScrollTarget::Machines => {
-                content_top - (viewport.size.height - bounds.size.height) / 2.0
-            }
-            ScrollTarget::Top | ScrollTarget::Folds => content_top,
-        };
-        let to = f32::from(target_top.max(px(0.0)).min(handle.max_offset().y));
-        tracker.borrow_mut().smooth = Some(SmoothScroll::new(-f32::from(offset.y), to));
-        window.request_animation_frame();
+        cx.notify();
     }
 }
 

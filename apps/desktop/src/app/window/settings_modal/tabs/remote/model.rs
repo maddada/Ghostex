@@ -286,6 +286,9 @@ pub(crate) struct PairedDevice {
     pub(super) out_everywhere: bool,
     /// On one of those it signs in with an SSH login of its own, which stays.
     pub(super) keeps_own_ssh: bool,
+    /// The server id pinned to a paired computer; `None` for a phone, and for a computer whose id
+    /// isn't known for sure.
+    pub(super) server_id: Option<String>,
 }
 
 /// `GxserverPendingDevice`: a phone that scanned the QR and waits for the owner's approval
@@ -423,6 +426,7 @@ pub(super) fn read_paired_devices_result(value: &Value) -> Result<Vec<PairedDevi
             all_computers: device.get("allComputers").and_then(Value::as_bool) == Some(true),
             out_everywhere: device.get("outEverywhere").and_then(Value::as_bool) == Some(true),
             keeps_own_ssh: device.get("keepsOwnSsh").and_then(Value::as_bool) == Some(true),
+            server_id: non_empty(device, "serverId"),
         })
         .collect())
 }

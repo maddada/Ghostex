@@ -41,7 +41,9 @@ impl GhostexGpuiApp {
             return Some(
                 panel
                     .child(self.card_title("Not saved on this computer".into(), None, cx))
-                    .child(card_line(muted("Its connections are in Pairing & access.")))
+                    .child(card_line(muted(
+                        "This one is known only to another of your computers.",
+                    )))
                     .into_any_element(),
             );
         };
@@ -55,8 +57,8 @@ impl GhostexGpuiApp {
                 .items_center()
                 .child(self.saved_computer_menu(c, &id, name, cx))
                 .child(
-                    action("Edit", 0)
-                        .aria_label(format!("Edit {name}"))
+                    action("Settings", 0)
+                        .aria_label(format!("Settings of {name}"))
                         .on_click(
                             cx.listener(move |app, _, _, cx| app.edit_remote_computer(&id, cx)),
                         ),
@@ -95,13 +97,15 @@ impl GhostexGpuiApp {
                     "A browser can’t show the screen. Use the desktop app or a paired phone.";
                 #[cfg(not(ghostex_web))]
                 let steps = format!(
-                    "On {name}, open Settings › Devices › Remote screen and turn on Allow remote screen. Then choose Open screen here again."
+                    "On {name}, open Settings › Devices and turn on “Show this screen on my other devices”. Then choose Open screen here again."
                 );
                 panel = panel.child(card_line(muted(steps)));
             }
         }
         if pc.len() < 2 {
-            panel = panel.child(card_line(muted("Add a computer to connect it.")));
+            panel = panel.child(card_line(muted(
+                "Connect a computer to see its connections here.",
+            )));
         }
         Some(
             panel
@@ -166,7 +170,7 @@ impl GhostexGpuiApp {
         rows.push(MenuRow::Line);
         let forget = id.to_owned();
         rows.push(
-            item("Remove saved computer…", move |app, _, cx| {
+            item("Remove…", move |app, _, cx| {
                 app.review_remote_removal(&forget, cx)
             })
             .danger(),

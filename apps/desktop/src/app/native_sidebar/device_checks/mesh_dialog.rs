@@ -88,7 +88,7 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
         },
         Ask::Remove(id) => {
             let shown = shown?;
-            let (mesh, me) = (shown.mesh.as_ref()?, shown.me()?);
+            let me = shown.me()?;
             if &me.id == id {
                 return Some(Words {
                     title: "Take this computer out?".into(),
@@ -98,44 +98,8 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
                     stay: "Stay",
                 });
             }
-            let away: Vec<String> = members()
-                .filter(|m| &m.id != id && m.id != me.id && shown.about(&m.id)["online"] != true)
-                .map(|m| m.member.end.name.clone())
-                .collect();
-            let mut line = match away.as_slice() {
-                [] => "All your computers cut it off.".to_owned(),
-                [one] => format!("{one} is offline and cuts it off when it’s back."),
-                more => format!(
-                    "{} are offline and cut it off when they’re back.",
-                    names(more)
-                ),
-            };
-            let (stay, along) = removal_effects(mesh, &me.id, id);
-            match along.as_slice() {
-                [] => {}
-                [one] => line += &format!(" {one} goes too."),
-                more => line += &format!(" {} go too.", names(more)),
-            }
-            match stay.as_slice() {
-                [] => {}
-                [one] => line += &format!(" {one}, which it added, stays."),
-                more => line += &format!(" {}, which it added, stay.", names(more)),
-            }
-            let phones = shown.phones_let_in_by(id);
-            if !phones.is_empty() {
-                line += " ";
-                line += &ghostex_i18n::tr_args(
-                    "{names} was let in there and goes too, except where it was paired by itself. Pair it with another computer again.",
-                    &[("names", &names(&phones))],
-                );
-            }
-            Words {
-                title: format!("Remove {}?", mesh.member(id)?.member.end.name),
-                line,
-                go: if busy { "Removing…" } else { "Remove" },
-                look: Look::Danger,
-                stay: "Keep",
-            }
+            // Any other is taken out with everything else between the two (removal.rs).
+            return None;
         }
         Ask::StartAgain => Words {
             title: "Start again?".into(),
@@ -151,6 +115,44 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
             stay: "Keep",
         },
     })
+}
+
+/// Who cuts computer `id` off, and what goes with it when it is taken out of the group.
+pub(super) fn who_cuts_it_off(shown: &Shown, id: &str) -> Option<String> {
+    let (mesh, me) = (shown.mesh.as_ref()?, shown.me()?);
+    let away: Vec<String> = mesh
+        .members()
+        .filter(|m| m.id != id && m.id != me.id && shown.about(&m.id)["online"] != true)
+        .map(|m| m.member.end.name.clone())
+        .collect();
+    let mut line = match away.as_slice() {
+        [] => "All your computers cut it off.".to_owned(),
+        [one] => format!("{one} is offline and cuts it off when it’s back."),
+        more => format!(
+            "{} are offline and cut it off when they’re back.",
+            names(more)
+        ),
+    };
+    let (stay, along) = removal_effects(mesh, &me.id, id);
+    match along.as_slice() {
+        [] => {}
+        [one] => line += &format!(" {one} goes too."),
+        more => line += &format!(" {} go too.", names(more)),
+    }
+    match stay.as_slice() {
+        [] => {}
+        [one] => line += &format!(" {one}, which it added, stays."),
+        more => line += &format!(" {}, which it added, stay.", names(more)),
+    }
+    let phones = shown.phones_let_in_by(id);
+    if !phones.is_empty() {
+        line += " ";
+        line += &ghostex_i18n::tr_args(
+            "{names} was let in there and goes too, except where it was paired by itself. Pair it with another computer again.",
+            &[("names", &names(&phones))],
+        );
+    }
+    Some(line)
 }
 
 impl GhostexGpuiApp {

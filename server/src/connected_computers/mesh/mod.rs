@@ -75,7 +75,7 @@ pub(super) enum Closed {
     OffThere,
     /// Its saved connection was removed on this computer.
     Here,
-    /// Saved computers, a server link or a damaged settings file says no on this computer.
+    /// The saved entry, a server link or a damaged settings file says no on this computer.
     Vetoed,
     /// Two computers in the mesh say they are this one, or there are too many to be the user's.
     Unsure,

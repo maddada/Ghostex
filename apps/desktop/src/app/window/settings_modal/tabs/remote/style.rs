@@ -616,7 +616,7 @@ pub(super) fn dialog_switch_row(
     label: &'static str,
     info: &'static str,
     value: bool,
-    toggle: impl Fn(&mut RemoteTab) + 'static,
+    toggle: impl Fn(&mut RemoteTab, &mut Context<RemoteTab>) + 'static,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     let p = t.p.nested_dialog();
@@ -632,7 +632,7 @@ pub(super) fn dialog_switch_row(
             false,
             RowToggle {
                 press: bind_press(cx, move |tab, _window, cx| {
-                    toggle(tab);
+                    toggle(tab, cx);
                     cx.notify();
                 }),
                 switch: Some(RowSwitchA11y {

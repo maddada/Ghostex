@@ -1,5 +1,5 @@
-//! A computer's dialog: its header, the Identity and Connection groups, Advanced and the
-//! footer (the rows are in machine_dialog_list.rs).
+//! A computer's window: what is wrong with it, what it can do, its name and icon, how it connects,
+//! the Power User Flags and the footer (the rows are in machine_dialog_list.rs).
 use super::*;
 
 pub(in super::super) fn machine_dialog(
@@ -76,8 +76,28 @@ pub(in super::super) fn machine_dialog(
     use super::super::machine_dialog_list::{
         list_group, list_row, list_switch_row, text_with_action,
     };
-    // Identity: icon, name, short name, Show in sidebar.
+    // Name and icon.
     let mut identity: Vec<AnyElement> = Vec::new();
+    identity.push(list_row(
+        t,
+        "Name",
+        None,
+        input(&name_input, window, cx),
+        None,
+    ));
+    if let Some(machine_id) = machine_id.as_deref() {
+        // CDXC:RemoteMachines 2026-12-05: its short name (gx-core computer_short_names.rs), kept
+        // on that computer like its icon.
+        identity.push(list_row(
+            t,
+            "Short name",
+            Some(
+                "What its Ghostex AI and Autopilot rows say, on every device. Leave it empty to use the name shown greyed.",
+            ),
+            super::super::computer_icon::computer_short_name_field(tab, t, machine_id, window, cx),
+            None,
+        ));
+    }
     // CDXC:RemoteMachines 2026-11-12: the computer's icon (gx-core computer_icons.rs), which
     // replaced its short name; a saved computer's, since it is kept on that computer.
     if let Some(machine_id) = machine_id.as_deref() {
@@ -101,35 +121,44 @@ pub(in super::super) fn machine_dialog(
             None,
         ));
     }
-    identity.push(list_row(
-        t,
-        "Name",
-        None,
-        input(&name_input, window, cx),
-        None,
-    ));
-    if let Some(machine_id) = machine_id.as_deref() {
-        // CDXC:RemoteMachines 2026-12-05: its short name (gx-core computer_short_names.rs), kept
-        // on that computer like its icon.
-        identity.push(list_row(
-            t,
-            "Short name",
-            Some(
-                "What its Ghostex AI and Autopilot rows say, on every device. Leave it empty to use the name shown greyed.",
-            ),
-            super::super::computer_icon::computer_short_name_field(tab, t, machine_id, window, cx),
-            None,
-        ));
+
+    // What it can do: agents, the sidebar.
+    let mut can_do: Vec<AnyElement> = Vec::new();
+    if let Some(machine_id) = machine_id
+        .as_deref()
+        .filter(|id| !tab.this_computer.contains(*id))
+    {
+        // One in the user's group of computers has the group's switch, which changes at once; for any
+        // other the saved entry says it.
+        can_do.push(match tab.agents_row(t, machine_id, cx) {
+            Some(row) => row,
+            None => {
+                let on = !draft.agent_access_off;
+                list_switch_row(dialog_switch_row(
+                    t,
+                    "remote-machine-dialog-agents",
+                    super::super::your_devices::AGENTS_TITLE,
+                    super::super::your_devices::AGENTS_INFO,
+                    on,
+                    move |tab, _| {
+                        if let Some(dialog) = tab.machine_dialog.as_mut() {
+                            dialog.draft.agent_access_off = on;
+                        }
+                    },
+                    cx,
+                ))
+            }
+        });
     }
     if !is_new {
         let visible = !draft.disabled;
-        identity.push(list_switch_row(dialog_switch_row(
+        can_do.push(list_switch_row(dialog_switch_row(
             t,
             "remote-machine-dialog-visible",
-            "Show in sidebar",
+            "Show in the sidebar",
             "Turn off to hide this machine from the sidebar without deleting it.",
             visible,
-            move |tab| {
+            move |tab, _| {
                 if let Some(dialog) = tab.machine_dialog.as_mut() {
                     dialog.draft.disabled = visible;
                 }
@@ -165,7 +194,7 @@ pub(in super::super) fn machine_dialog(
     if !easy_connect {
         connection.push(list_row(
             t,
-            "SSH host",
+            "Address",
             None,
             input(&host_input, window, cx),
             None,
@@ -173,7 +202,7 @@ pub(in super::super) fn machine_dialog(
     }
     connection.push(list_row(
         t,
-        "SSH username",
+        "User name",
         Some(words::USER_INFO),
         input(&user_input, window, cx),
         None,
@@ -220,7 +249,7 @@ pub(in super::super) fn machine_dialog(
     };
     connection.push(list_row(
         t,
-        "SSH password",
+        "Password",
         Some(words::password_info(is_new)),
         password_row,
         None,
@@ -379,20 +408,10 @@ pub(in super::super) fn machine_dialog(
             div()
                 .text_size(px(14.0))
                 .text_color(hsla(colors.foreground))
-                .child("Advanced"),
+                .child(ghostex_i18n::tr(
+                    ghostex_settings_catalog::power_user_flags::SECTION_TITLE,
+                )),
         )
-        .when(!advanced_open, |row| {
-            row.child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(px(12.0))
-                    .text_color(hsla(colors.muted))
-                    .child("Identity file, WSL"),
-            )
-        })
         .into_any_element();
     let mut advanced_rows: Vec<AnyElement> = Vec::new();
     if advanced_open {
@@ -438,7 +457,7 @@ pub(in super::super) fn machine_dialog(
                 words::REUSE_SSH_TITLE,
                 words::REUSE_SSH_INFO,
                 reuse,
-                move |tab| {
+                move |tab, _| {
                     if let Some(dialog) = tab.machine_dialog.as_mut() {
                         dialog.draft.reuse_ssh_connection = !reuse;
                     }
@@ -461,6 +480,24 @@ pub(in super::super) fn machine_dialog(
     {
         body = body.child(panel);
     }
+    // A new computer here is added over SSH; its Easy Connect code goes into the Connect a
+    // computer window (CDXC:RemotePairing 2026-11-14 in connect_device_modal/computer_way.rs).
+    body = body
+        .when(!can_do.is_empty(), |body| {
+            body.child(list_group(t, "What it can do", can_do))
+        })
+        .child(list_group(t, "Name and icon", identity))
+        .child(list_group(t, "How it connects", connection))
+        .child(
+            v_flex()
+                .w_full()
+                .gap(px(6.0))
+                .child(advanced_toggle)
+                .when(!advanced_rows.is_empty(), |this| {
+                    this.child(list_group(t, "", advanced_rows))
+                }),
+        );
+
     // The computers it keeps a server link with (server_links.rs).
     if let Some(machine_id) = machine_id.as_deref()
         && let Some(panel) = super::super::server_links::server_links_panel(
@@ -473,21 +510,6 @@ pub(in super::super) fn machine_dialog(
     {
         body = body.child(panel);
     }
-    // A new computer here is added over SSH; its Easy Connect code goes into the Connect a
-    // computer window (CDXC:RemotePairing 2026-11-14 in connect_device_modal/computer_way.rs).
-    body = body
-        .child(list_group(t, "Identity", identity))
-        .child(list_group(t, "Connection", connection))
-        .child(
-            v_flex()
-                .w_full()
-                .gap(px(6.0))
-                .child(advanced_toggle)
-                .when(!advanced_rows.is_empty(), |this| {
-                    this.child(list_group(t, "", advanced_rows))
-                }),
-        );
-
     if let Some(machine_id) = machine_id.as_deref()
         && let Some(section) =
             super::super::app_update::dialog_update_section(tab, t, machine_id, cx)
@@ -516,7 +538,7 @@ pub(in super::super) fn machine_dialog(
         footer = footer.child(div().mr_auto().child(settings_button_sized(
             &p,
             "remote-machine-remove",
-            "Remove computer",
+            "Remove…",
             Some(icon::TRASH),
             ButtonVariant::DestructiveDialog,
             ButtonSize::Default,
@@ -601,67 +623,7 @@ pub(in super::super) fn machine_dialog(
                 tab.close_machine_dialog(cx);
             }
         }))
-        .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .gap(px(12.0))
-                .items_center()
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .size(px(36.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(8.0))
-                        .border_1()
-                        .border_color(hsla(t.edge(0.92)))
-                        .bg(hsla(t.card(0.58)))
-                        .child(header_icon.element(20.0, 1.0, hsla(colors.foreground))),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(16.0))
-                                .line_height(px(20.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(hsla(colors.foreground))
-                                .child(title),
-                        )
-                        .child(
-                            h_flex()
-                                .min_w_0()
-                                .gap(px(6.0))
-                                .items_center()
-                                .when(connected, |line| {
-                                    line.child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .size(px(7.0))
-                                            .rounded_full()
-                                            .bg(hsla(t.success)),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .text_size(px(13.0))
-                                        .line_height(px(18.0))
-                                        .text_color(hsla(colors.muted))
-                                        .child(subtitle),
-                                ),
-                        ),
-                ),
-        )
+        .child(dialog_header(t, header_icon, title, subtitle, connected))
         .child(
             div()
                 .id("remote-machine-dialog-body")

@@ -129,10 +129,30 @@ pub(super) fn row_body(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::D
         .id(id)
         .mx(px(-8.))
         .px(px(8.))
-        .h(px(56.))
+        .min_h(px(52.))
         .gap(px(12.))
         .items_center()
         .rounded(px(8.))
+}
+
+/// The dot before a computer's line: green while it is connected, red while it can't be reached.
+pub(super) fn dot(color: gpui::Hsla) -> gpui::Div {
+    div().flex_none().size(px(7.)).rounded_full().bg(color)
+}
+
+/// The tile a computer's icon sits in.
+pub(super) fn icon_tile(icon: AnyElement) -> gpui::Div {
+    let ink = titlebar_active_text_color();
+    h_flex()
+        .flex_none()
+        .size(px(32.))
+        .justify_center()
+        .items_center()
+        .rounded(px(7.))
+        .border_1()
+        .border_color(titlebar_popup_menu_border_color())
+        .bg(ink.opacity(0.04))
+        .child(icon)
 }
 
 /// A computer's name with its status under it, the name `quiet` when it is no longer in use.

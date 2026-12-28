@@ -228,9 +228,9 @@ pub(crate) fn settings_page_pinned(
     }
     let (blocks, header) = if pinned.is_some() {
         (blocks, own_header(tab, p, intro, titled))
-    } else if tab.is_devices_page() && store.read(cx).request().preview_state.is_none() {
-        // Outside a preview the page is drawn under the app's Devices bar, and the list beside it
-        // names the page. A second title there repeated it.
+    } else if tab == SettingsTabId::Remote && store.read(cx).request().preview_state.is_none() {
+        // Outside a preview the app draws Your devices and its title, and the title over what a
+        // search of Devices found (native_sidebar/device_checks/controls.rs).
         (blocks, None)
     } else if matches!(tab, SettingsTabId::Accounts | SettingsTabId::MacPermissions)
         && !blocks.is_empty()

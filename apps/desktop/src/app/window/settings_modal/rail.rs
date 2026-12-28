@@ -184,8 +184,9 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
             SettingsTabId::Hotkeys => !sections.is_empty(),
             tab if tab.is_devices_page() => super::tabs::remote::search_page_sections(store)
                 .is_none_or(|found| {
-                    tab.devices_section()
-                        .is_some_and(|own| found.contains(&own))
+                    found
+                        .iter()
+                        .any(|section| SettingsTabId::devices_page_of(section) == Some(tab))
                 }),
             other => match other.general_group() {
                 Some(group) => general.group_visible(group),

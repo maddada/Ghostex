@@ -145,7 +145,7 @@ pub(crate) fn gpui_remote_machine_for_server_id(server_id: &str) -> Option<Strin
         .map(|(machine_id, _)| machine_id.clone())
 }
 
-/// The Agent access switch of a machine in Settings > Devices > Saved computers (on unless the
+/// The Agent access switch of a machine in Settings > Devices (on unless the
 /// user turned it off).
 pub(crate) fn gpui_remote_machine_agent_access(remote_machine_id: &str) -> bool {
     shared_settings::shared_sidebar_settings_snapshot()

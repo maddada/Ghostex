@@ -5,7 +5,7 @@
 //!
 //! CDXC:RemoteScreen 2026-12-06 DECISION:
 //! The user picked a section inside Settings > Devices for Remote screen's controls (Q664, option A
-//! of the controls page), with the rows as drawn there: Allow remote screen, Screen capture
+//! of the controls page), with the rows as drawn there: the switch, Screen capture
 //! permission, File transfers, Allow agents to use this screen and the always allowed devices with
 //! Remove. The rows under the switch hide while it is off (the Settings dependent-row rule). A
 //! connected computer's dialog shows "Remote screen" with Open screen while that computer has
@@ -154,7 +154,7 @@ impl RemoteTab {
                         .as_deref()
                         .is_some_and(|state| state.starts_with("remote-screen"))
                     {
-                        this.scroll_to_folds_after_layout();
+                        this.scroll_to("remoteScreen", cx);
                     }
                     cx.notify();
                 }
@@ -263,7 +263,7 @@ pub(super) fn remote_screen_sections(
 ) -> Vec<AnyElement> {
     let enabled = tab.remote_screen_switch(ENABLED, cx);
     // Always there, also when a search finds a row that hides while this is off.
-    let mut main = RowSpec::new("Allow remote screen").description(
+    let mut main = RowSpec::new(SCREEN_SWITCH).description(
         "Your other computers and phone can view and control this screen. Each new device asks first.",
     );
     if let Some(line) = in_use_line(tab).filter(|_| enabled) {
@@ -294,6 +294,28 @@ pub(super) fn remote_screen_sections(
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// The one name of the switch, on Your devices and on this page.
+const SCREEN_SWITCH: &str = "Show this screen on my other devices";
+
+/// The switch on Your devices, which turns the page above on and off.
+pub(super) fn screen_switch(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let line = match in_use_line(tab) {
+        _ if !tab.remote_screen_switch(ENABLED, cx) => {
+            "Once it’s on, its settings get a page of their own at the left.".to_owned()
+        }
+        Some(line) => on_screen(line),
+        None => "Its settings are under Remote screen at the left.".to_owned(),
+    };
+    let spec = RowSpec::new(SCREEN_SWITCH)
+        .description("Your other computers and phone can view and control this screen. Each new device asks first.")
+        .hint(line);
+    switch_row(tab, t, ENABLED, spec, cx)
 }
 
 /// The rows that count while this screen is shared.
@@ -423,7 +445,7 @@ fn shared_rows(
     rows
 }
 
-/// The rows about viewing another computer from this one. Allow remote screen is about sharing
+/// The rows about viewing another computer from this one. The switch is about sharing
 /// this one, so they show while it is off too (CDXC:RemoteScreen 2026-12-24 in
 /// app/window/remote_screen/scroll_direction.rs, 2026-12-27 in key_map.rs beside it).
 fn viewing_rows(

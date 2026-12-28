@@ -249,7 +249,7 @@ impl GhostexGpuiApp {
                 .collect();
             let line = match away.as_slice() {
                 [one] => format!(
-                    "This computer isn't connected to {one} right now, so it can't connect {} and {}. Reconnect {one} here (its row in the sidebar or Saved computers), then come back.",
+                    "This computer isn't connected to {one} right now, so it can't connect {} and {}. Reconnect {one} here (its row in the sidebar or on this page), then come back.",
                     a.name, b.name
                 ),
                 _ => format!(
