@@ -277,6 +277,10 @@ pub struct SidebarCollapseState {
     pub section_collapse: BTreeMap<String, SectionCollapse>,
     /// Keyed by section key (`local`, `remote:<machine>`).
     pub selected_space_by_section: BTreeMap<String, String>,
+    /// The Spaces of each section in the order they were last chosen, newest first, capped at
+    /// [`MAX_RECENT_SPACE_IDS`]: which ones the Spaces row holds when they don't all fit. Keyed by
+    /// section key.
+    pub recent_spaces_by_section: BTreeMap<String, Vec<String>>,
     /// The sessions each Space of each section was last focused into, newest first, capped at
     /// [`MAX_RECENT_SPACE_SESSION_IDS`]. Keyed by section key, then by Space id.
     ///
@@ -322,6 +326,9 @@ pub fn project_machine_key(group_id: &str, machine_id: &str) -> String {
 
 /// `MAX_RECENT_SIDEBAR_SPACE_SESSION_IDS`.
 pub const MAX_RECENT_SPACE_SESSION_IDS: usize = 20;
+
+/// How many of a section's last chosen Spaces are remembered: more than a row can hold.
+pub const MAX_RECENT_SPACE_IDS: usize = 24;
 
 /// Projects and collections the user hid from the list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

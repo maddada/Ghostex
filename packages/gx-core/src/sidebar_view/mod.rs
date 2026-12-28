@@ -112,7 +112,7 @@ pub use inputs::{
     SessionSortMode, SidebarCollapseState, SidebarHiddenItems, SidebarHostInputs, SidebarInputs,
     SidebarMode, SidebarSettings, SidebarUiState, UnavailableState, UnifiedSessionOrder,
     GROUP_WORKING_SESSIONS_SETTING_KEY, LOCAL_MACHINE_ID, MACHINE_STATE_CONNECTED,
-    MAX_RECENT_SPACE_SESSION_IDS, PINNED_SESSION_ORDER_SETTING_KEY,
+    MAX_RECENT_SPACE_IDS, MAX_RECENT_SPACE_SESSION_IDS, PINNED_SESSION_ORDER_SETTING_KEY,
     PROJECT_SESSION_ORDER_SETTING_KEY, UNIFIED_SESSION_ORDER_SETTING_KEY,
 };
 pub use lanes::LanePlan;

@@ -19,7 +19,7 @@ use serde_json::{json, Map, Value};
 use crate::keys::encode_uri_component;
 use crate::sidebar_view::{
     ExtensionDock, SectionCollapse, SidebarCollapseState, SidebarHiddenItems, SidebarMode,
-    LOCAL_MACHINE_ID, MAX_RECENT_SPACE_SESSION_IDS,
+    LOCAL_MACHINE_ID, MAX_RECENT_SPACE_IDS, MAX_RECENT_SPACE_SESSION_IDS,
 };
 
 /// The unscoped part of the collapse key; the window scope is appended.
@@ -136,6 +136,10 @@ pub fn collapse_into_storage(state: &SidebarCollapseState, existing: Option<&str
         ),
     );
     object.insert(
+        RECENT_SPACES_KEY.to_string(),
+        json!(state.recent_spaces_by_section),
+    );
+    object.insert(
         "recentSessionIdsBySpace".to_string(),
         recent_sessions_into_storage(&state.recent_sessions_by_space),
     );
@@ -237,6 +241,7 @@ fn normalize_collapse_state(state: Option<&Value>) -> SidebarCollapseState {
         selected_space_by_section: normalize_selected_spaces(
             state.get("selectedSpaceIdBySectionKey"),
         ),
+        recent_spaces_by_section: normalize_recent_spaces(state.get(RECENT_SPACES_KEY)),
         recent_sessions_by_space: normalize_recent_sessions(state.get("recentSessionIdsBySpace")),
         sidebar_mode: state
             .get(SIDEBAR_MODE_KEY)
@@ -246,6 +251,9 @@ fn normalize_collapse_state(state: Option<&Value>) -> SidebarCollapseState {
         extension_dock: read_extension_dock(state.get(EXTENSION_DOCK_KEY)),
     }
 }
+
+/// Where the collapse envelope keeps each section's last chosen Spaces.
+pub(super) const RECENT_SPACES_KEY: &str = "recentSpaceIdsBySectionKey";
 
 /// Where the collapse envelope keeps the panel below the Projects list ([`ExtensionDock`]).
 const EXTENSION_DOCK_KEY: &str = "extensionDock";
@@ -333,6 +341,26 @@ pub(super) fn write_sidebar_mode(object: &mut Map<String, Value>, mode: SidebarM
 /// unique non-empty ids cut to the cap. A section or a Space that normalizes to nothing is dropped
 /// rather than stored empty, which is what keeps the written object equal to the one the sidebar
 /// wrote before this port.
+fn normalize_recent_spaces(value: Option<&Value>) -> BTreeMap<String, Vec<String>> {
+    let Some(Value::Object(object)) = value else {
+        return BTreeMap::new();
+    };
+    object
+        .iter()
+        .filter(|(section_key, _)| !section_key.is_empty())
+        .filter_map(|(section_key, ids)| {
+            let mut unique: Vec<String> = Vec::new();
+            for id in ids.as_array()?.iter().filter_map(Value::as_str) {
+                if !id.is_empty() && !unique.iter().any(|seen| seen == id) {
+                    unique.push(id.to_string());
+                }
+            }
+            unique.truncate(MAX_RECENT_SPACE_IDS);
+            (!unique.is_empty()).then(|| (section_key.clone(), unique))
+        })
+        .collect()
+}
+
 fn normalize_recent_sessions(
     value: Option<&Value>,
 ) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
