@@ -214,7 +214,10 @@ fn base64_of(data: &str) -> Option<&str> {
 
 fn sound_block(found: Found, of: SoundsOf, written_at: Option<i64>) -> Option<SessionChatBlock> {
     match found {
-        Found::Kept(path) => path.is_file().then(|| kept_block(&path, None)),
+        // Also when the 60-day cleanup took the file (storage_cleanup/images.rs): Play then says so.
+        Found::Kept(path) => {
+            sound_file::is_sound_path(&path.to_string_lossy()).then(|| kept_block(&path, None))
+        }
         Found::Data { base64, name } => {
             keep_sound(base64, of).map(|path| kept_block(&path, name.as_deref()))
         }
@@ -431,40 +434,111 @@ enum Fetch {
     Ended,
 }
 
-/// Starts fetching the sound to `path`, once in this gxserver's life, and says how that stands.
+/// What a link that will never give the sound answers; any other failure passes.
+const LINK_ENDED: &str = "the link has ended";
+const LEADS_ELSEWHERE: &str = "the link leads elsewhere";
+const TOO_LARGE: &str = "it is too large";
+const NO_SOUND: &str = "it is no sound";
+
+fn is_final(reason: &str) -> bool {
+    [LINK_ENDED, LEADS_ELSEWHERE, TOO_LARGE, NO_SOUND].contains(&reason)
+}
+
+/// How long to wait before each further try, most of a link's hour in all: the network may only
+/// be away for a while.
+const TRY_AGAIN_AFTER: [Duration; 5] = [
+    Duration::from_secs(5),
+    Duration::from_secs(30),
+    Duration::from_secs(2 * 60),
+    Duration::from_secs(10 * 60),
+    Duration::from_secs(30 * 60),
+];
+
+/// The links to one sound: the same file gets a new signature each time Codex asks for it, and
+/// that link may work when an earlier one ended.
+#[derive(Default)]
+struct Links {
+    /// Not tried to the end yet, the newest last.
+    open: Vec<url::Url>,
+    ended: Vec<url::Url>,
+    running: bool,
+}
+
+fn links() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Links>> {
+    static LINKS: OnceLock<Mutex<HashMap<PathBuf, Links>>> = OnceLock::new();
+    LINKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+/// Sees to it that the sound is being fetched to `path`, and says how that stands for this link.
 fn fetch_once(address: &OpenAiAddress, path: &Path) -> Fetch {
-    static FETCHES: OnceLock<Mutex<HashMap<PathBuf, Fetch>>> = OnceLock::new();
-    static ROOM: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
     // A decoder that runs in a test or a command must not start a download.
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return Fetch::Coming;
     };
-    let fetches = FETCHES.get_or_init(Default::default);
     {
-        let mut fetches = fetches.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(state) = fetches.get(path) {
-            return *state;
+        let mut all = links();
+        let known = all.entry(path.to_path_buf()).or_default();
+        if known.ended.contains(&address.0) {
+            return Fetch::Ended;
         }
-        fetches.insert(path.to_path_buf(), Fetch::Coming);
+        if !known.open.contains(&address.0) {
+            known.open.push(address.0.clone());
+        }
+        if std::mem::replace(&mut known.running, true) {
+            return Fetch::Coming;
+        }
     }
-    let (address, path) = (address.0.clone(), path.to_path_buf());
-    runtime.spawn(async move {
-        let room = ROOM.get_or_init(|| tokio::sync::Semaphore::new(FETCHES_AT_ONCE));
-        let _room = room.acquire().await;
-        let to = path.clone();
-        let kept = tokio::task::spawn_blocking(move || fetch(address.as_str(), &to))
-            .await
-            .unwrap_or(Err("the download stopped"));
-        if let Err(reason) = kept {
-            // Never the address: whoever has it can read the sound.
-            log_failure(reason);
-            fetches
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(path, Fetch::Ended);
-        }
-    });
+    runtime.spawn(fetch_until_kept(path.to_path_buf()));
     Fetch::Coming
+}
+
+/// Tries the links to one sound, the newest first, until its file is there or none is left.
+async fn fetch_until_kept(path: PathBuf) {
+    static ROOM: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    let mut waits = TRY_AGAIN_AFTER.iter();
+    loop {
+        let address = {
+            let mut all = links();
+            let Some(known) = all.get_mut(&path) else {
+                return;
+            };
+            let Some(address) = known.open.last() else {
+                known.running = false;
+                return;
+            };
+            address.clone()
+        };
+        let kept = {
+            let room = ROOM.get_or_init(|| tokio::sync::Semaphore::new(FETCHES_AT_ONCE));
+            let _room = room.acquire().await;
+            let (from, to) = (address.clone(), path.clone());
+            tokio::task::spawn_blocking(move || fetch(from.as_str(), &to))
+                .await
+                .unwrap_or(Err("the download stopped"))
+        };
+        let Err(reason) = kept else {
+            links().remove(&path);
+            return;
+        };
+        // Never the address: whoever has it can read the sound.
+        log_failure(reason);
+        if is_final(reason) {
+            if let Some(known) = links().get_mut(&path) {
+                known.open.retain(|open| *open != address);
+                known.ended.push(address);
+            }
+            continue;
+        }
+        let Some(wait) = waits.next() else {
+            // The next time the chat is read asks again, while the link is young enough.
+            links().remove(&path);
+            return;
+        };
+        tokio::time::sleep(*wait).await;
+    }
 }
 
 fn log_failure(reason: &str) {
@@ -504,11 +578,11 @@ pub(crate) fn first_sound(value: &Value) -> Option<Result<Vec<u8>, &'static str>
             Found::Data { base64, .. }
                 if base64.len() as u64 > sound_file::MAX_SOUND_BYTES * 4 / 3 + 4 =>
             {
-                Some(Err("it is too large"))
+                Some(Err(TOO_LARGE))
             }
             Found::Data { base64, .. } => {
                 let bytes = base64::engine::general_purpose::STANDARD.decode(base64);
-                Some(bytes.map_err(|_| "it is no sound").and_then(checked))
+                Some(bytes.map_err(|_| NO_SOUND).and_then(checked))
             }
             Found::Link { uri, .. } => {
                 OpenAiAddress::parse(&uri).map(|address| download(address.0.as_str()))
@@ -522,10 +596,10 @@ pub(crate) fn first_sound(value: &Value) -> Option<Result<Vec<u8>, &'static str>
 /// The bytes when they are a sound of a size the player takes.
 fn checked(bytes: Vec<u8>) -> Result<Vec<u8>, &'static str> {
     if bytes.len() as u64 > sound_file::MAX_SOUND_BYTES {
-        return Err("it is too large");
+        return Err(TOO_LARGE);
     }
     if sound_file::sniff(&bytes).is_none() {
-        return Err("it is no sound");
+        return Err(NO_SOUND);
     }
     Ok(bytes)
 }
@@ -541,11 +615,13 @@ fn download(address: &str) -> Result<Vec<u8>, &'static str> {
             .build(),
     );
     let answer = agent.get(address).call().map_err(|error| match error {
-        ureq::Error::StatusCode(_) => "the link has ended",
+        // Busy or broken for the moment; any other refusal stays one.
+        ureq::Error::StatusCode(408 | 429 | 500..) => "the computer it is on is busy",
+        ureq::Error::StatusCode(_) => LINK_ENDED,
         _ => "the computer it is on did not answer",
     })?;
     if answer.status() != 200 {
-        return Err("the link leads elsewhere");
+        return Err(LEADS_ELSEWHERE);
     }
     let mut bytes = Vec::new();
     answer

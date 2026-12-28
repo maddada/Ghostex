@@ -77,6 +77,7 @@ impl GhostexGpuiApp {
                     wait = support_logs::RETENTION_INTERVAL;
                     support_logs::prune_gpui_support_logs();
                     support_logs::bound_open_ended_diagnostic_areas();
+                    crate::app::session_chat::sounds::remove_old_sound_copies();
                 }
             })
             .detach();
