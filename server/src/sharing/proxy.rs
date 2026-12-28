@@ -1014,7 +1014,7 @@ mod tests {
         };
         let before = link();
         let sent = json!({
-            "name": "Samantha", "answers": { "Which logo?": "loaf" },
+            "name": "Samantha", "answers": { "logo": "loaf" },
             "submissionId": uuid::Uuid::from_u128(7).to_string(),
         });
         let (status, reply) = ask(before.clone(), Method::POST, ANSWERS_PATH.into(), sent).await;
