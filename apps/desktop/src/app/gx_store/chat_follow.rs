@@ -388,8 +388,7 @@ impl GhostexGpuiApp {
                     let Some(chat) = this.open_chat_of(&session) else {
                         return false;
                     };
-                    chat.update(cx, |chat, cx| chat.return_to_inbox_item(&key, cx));
-                    true
+                    chat.update(cx, |chat, cx| chat.return_to_inbox_item(&key, cx))
                 });
                 if !matches!(shown, Ok(false)) || started.elapsed() >= MOMENT_WAIT {
                     return;
