@@ -726,16 +726,18 @@ impl InboxPage {
         } else {
             0.0
         });
+        // Without a list the card's line lies outside on the left too (`Edges` in look.rs).
+        let line = px(if layout.list { 1.0 } else { 0.0 });
         let (over, under) = match layout.alone {
             true => (px(0.0), px(0.0)),
             false => (self.top_height() + px(1.0), at(BAR_HEIGHT)),
         };
         Some(Place {
             size: size(
-                (layout.inbox.width - list - px(1.0)).floor(),
+                (layout.inbox.width - list - line).floor(),
                 (layout.inbox.height - over - under).floor(),
             ),
-            at: point(origin.x + list + px(1.0), (origin.y + over).round()),
+            at: point(origin.x + list + line, (origin.y + over).round()),
             seen: false,
         })
     }

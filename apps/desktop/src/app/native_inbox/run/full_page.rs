@@ -117,6 +117,9 @@ impl InboxPage {
     }
 
     /// The page alone, with the row `top` over it while the pointer asks for it.
+    ///
+    /// CDXC:Inbox 2026-12-29 WHY:
+    /// In the browser build the row stays over the page's room. The page is a frame there that keeps the pointer and, once it was clicked, the keys, so nothing would bring the row back and no key would leave: a reader without a way out.
     pub(in crate::app::native_inbox) fn render_full_page(
         &self,
         page: gpui::Stateful<gpui::Div>,
@@ -126,6 +129,9 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         use gpui::InteractiveElement as _;
+        if cfg!(ghostex_web) {
+            return page.child(top).child(body);
+        }
         let peek = self.run_view.peeks.then(|| {
             div()
                 .absolute()
