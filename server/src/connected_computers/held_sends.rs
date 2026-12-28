@@ -220,6 +220,15 @@ pub(crate) fn note_registered(server_id: &str, name: &str) {
     nudge_delivery();
 }
 
+/// The name of a computer this one has been connected to, also while it can't be reached.
+pub(crate) fn known_name(server_id: &str) -> Option<String> {
+    store()
+        .file
+        .known
+        .get(server_id)
+        .map(|known| known.name.clone())
+}
+
 /// A message was just held: look at the waiting messages now.
 pub(crate) fn nudge_delivery() {
     wake().notify_one();

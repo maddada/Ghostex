@@ -43,6 +43,7 @@ mod linux_x11_round_window;
 mod linux_x11_scale;
 mod navigation_history;
 mod notification_feed;
+mod opened_into_view;
 mod plugins_modal;
 mod profiling;
 #[cfg(any(not(target_os = "macos"), test))]

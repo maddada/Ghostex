@@ -69,8 +69,7 @@ fn reply_id(message: &Value) -> Option<String> {
 fn newest_reply(items: &[TranscriptItem]) -> Option<String> {
     match items.last()? {
         TranscriptItem::Message { message } => reply_id(message),
-        TranscriptItem::CompletedWork { final_message, .. }
-        | TranscriptItem::Summary { final_message, .. } => {
+        TranscriptItem::CompletedWork { final_message, .. } => {
             final_message.as_deref().and_then(reply_id)
         }
         _ => None,

@@ -225,6 +225,7 @@ mod permission_card;
 mod plan_card;
 mod reply_arrival;
 mod reply_attachments;
+mod reply_folds;
 mod reply_popover;
 mod rich_markdown;
 mod row_details;

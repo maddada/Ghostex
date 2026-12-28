@@ -82,6 +82,14 @@ impl Scene {
                 let at = self.lanes.index(id);
                 at.is_some_and(|at| self.go_lane(at as i32))
             }
+            DropLane(id) => {
+                if !self.lanes.all().any(|l| l.id == id && l.is_empty()) {
+                    return false;
+                }
+                self.lanes.remove(id);
+                self.relayout(true);
+                true
+            }
         }
     }
 
@@ -359,6 +367,7 @@ impl Scene {
         anim.go(
             Rect::new(r.x + r.w * 0.03, r.y + r.h * 0.03, r.w * 0.94, r.h * 0.94),
             Motion::Glide,
+            GLIDE,
         );
         anim.opacity.to(0.0);
         let map = self.lane_map(lane);
@@ -394,6 +403,7 @@ impl Scene {
             return false;
         };
         lane.columns[f.col].tiles.remove(f.tile);
+        lane.keep_if_empty();
         if lane.columns[f.col].tiles.is_empty() && focused == Some(id) {
             lane.columns.remove(f.col);
             lane.focus = Focus {
@@ -433,7 +443,7 @@ impl Scene {
 
     /// Drops empty columns and lanes with nothing open, and keeps each lane's focus where it was.
     ///
-    /// CDXC:Islands 2026-12-23 WHY: every project is a lane, about 40 of them, so a window has only those something is open in and the sidebar has all.
+    /// CDXC:Islands 2026-12-23 WHY: every project is a lane, about 40 of them, so a window has only those something is open in and the sidebar has all. Since 2026-12-28 also those the user emptied (`Lane::kept`).
     pub(crate) fn tidy(&mut self) {
         for lane in self.lanes.list_mut() {
             let focused = lane.columns.get(lane.focus.col).map(|c| c.id);
@@ -443,7 +453,7 @@ impl Scene {
             }
             lane.clamp_focus();
         }
-        let gone = |l: &&Lane| l.is_empty();
+        let gone = |l: &&Lane| l.is_over();
         while let Some(id) = self.lanes.list().iter().find(gone).map(|l| l.id) {
             self.lanes.remove(id);
         }

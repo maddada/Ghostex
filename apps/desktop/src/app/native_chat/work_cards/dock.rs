@@ -286,6 +286,10 @@ impl NativeChatView {
                 .max_h(px(list_height))
                 .overflow_y_scroll()
                 .track_scroll(&self.board.dock_scroll)
+                .on_scroll({
+                    let opened = self.board.dock_opened.clone();
+                    move |_, _, _| opened.scrolled_by_hand()
+                })
                 .flex()
                 .flex_col()
                 .p(px(DOCK_LIST_PAD * s));
@@ -467,6 +471,7 @@ impl NativeChatView {
                 let parts = self.work_dock_recent(&recent, above, &mut open_above, p, cx);
                 list = list.child(self.dock_sticky(parts, p));
             }
+            list = list.child(self.board.dock_opened.content_end(&self.board.dock_scroll));
             // What is kept is the height of what the list holds, so a low pane still cuts it.
             let kept = kept.map(|height| height.min(list_height) - 2.0 * DOCK_LIST_PAD * s);
             let list = list_frame
@@ -627,6 +632,7 @@ impl NativeChatView {
             )
             .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
+            .child(self.board.dock_opened.row())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.free_inbox_height();
                 if !this.expanded.remove(DOCK_SNOOZED_ROWS) {

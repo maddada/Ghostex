@@ -22,6 +22,7 @@ pub(crate) mod device_checks;
 mod disclosure;
 pub(crate) mod drag;
 mod drag_source;
+mod drop_lines;
 mod empty;
 pub(crate) mod extension_panel;
 #[cfg(not(ghostex_web))]
@@ -81,6 +82,7 @@ mod scroll;
 pub(crate) use scroll::{FLASH_SECONDS, paint_flash_ring};
 mod scroll_fade;
 mod section_move;
+mod section_rows;
 mod sections;
 mod selection_drag;
 pub(crate) mod selectors;

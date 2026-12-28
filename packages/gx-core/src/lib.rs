@@ -131,8 +131,8 @@ pub use crate::keys::{
     parse_workspace_subgroup_id, MachineId, ProjectKey, SessionKey,
 };
 pub use crate::notification_feed::{
-    notification_feed_jump_target, notification_feed_state_message, NotificationFeedCommand,
-    NOTIFICATION_FEED_READ_ENDPOINT, NOTIFICATION_FEED_STATE_MESSAGE_TYPE,
+    blocks_work, counts_in_bell, notification_feed_jump_target, notification_feed_state_message,
+    NotificationFeedCommand, NOTIFICATION_FEED_READ_ENDPOINT, NOTIFICATION_FEED_STATE_MESSAGE_TYPE,
     NOTIFICATION_FEED_UPDATE_ENDPOINT,
 };
 pub use crate::notification_feeds::{

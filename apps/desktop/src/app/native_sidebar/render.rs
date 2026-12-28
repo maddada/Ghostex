@@ -26,7 +26,7 @@ impl GhostexGpuiApp {
         IN_FLOATING_REVEAL.with(|flag| flag.set(true));
         let sidebar = self.render_native_sidebar(window, cx);
         IN_FLOATING_REVEAL.with(|flag| flag.set(false));
-        sidebar
+        self.under_native_drop_line(sidebar, cx)
     }
 
     /// Whether the docked sidebar slides open or shut in this frame.
@@ -119,6 +119,7 @@ impl GhostexGpuiApp {
         let header_hover = self.native_sidebar.header_hover.clone();
         let hint_rows = self.native_sidebar.hint_rows.clone();
         hint_rows.begin_frame();
+        self.native_sidebar.drop_lines.begin_frame();
         let list_scroll = self.native_sidebar.scroll.clone();
         let (space_offset, space_opacity) = self.native_sidebar.space_gesture.presentation();
         let appearance = SidebarAppearance::from_hud(&snapshot.hud, window);
@@ -424,6 +425,7 @@ impl GhostexGpuiApp {
                                 .track_scroll(&self.native_sidebar.scroll)
                                 .on_scroll(cx.listener(|app, _, _, cx| {
                                     app.native_sidebar.scroll_animation = None;
+                                    app.native_sidebar.opened.scrolled_by_hand();
                                     app.native_sidebar_scroll_wheel_moved(cx);
                                 }))
                                 .on_mouse_down(
@@ -435,6 +437,7 @@ impl GhostexGpuiApp {
                                 .child(
                                     v_flex()
                                         // Every block but the trailing ungroup drop zone, which is empty list space.
+                                        // (The end the list scrolls to for what was opened is a block of no height.)
                                         .on_children_prepainted(move |bounds, _, cx| {
                                             blocks_view.update(cx, |app, _| {
                                                 app.native_sidebar.space_gesture.set_list_blocks(
@@ -612,6 +615,11 @@ impl GhostexGpuiApp {
                                                 )
                                             },
                                         )
+                                        .child(
+                                            self.native_sidebar
+                                                .opened
+                                                .content_end(&self.native_sidebar.scroll),
+                                        )
                                         // The Unified list's cards drag only onto the panes: there
                                         // the zone would move a session into the classic list's last
                                         // project.
@@ -672,6 +680,15 @@ impl GhostexGpuiApp {
                         track_pointer_presence(presence_view, hitbox, window);
                         header_hover.track(header_view, window);
                         hint_rows.settle(list_scroll.bounds(), window, cx);
+                        wheel_view.update(cx, |app, _| app.aim_native_sidebar_drag_again(window));
+                        let view = wheel_view.clone();
+                        window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                            if phase == gpui::DispatchPhase::Capture && cx.has_active_drag() {
+                                view.update(cx, |app, cx| {
+                                    app.note_drag_over_native_sidebar(event.position, cx)
+                                });
+                            }
+                        });
                         let view = wheel_view.clone();
                         window.on_mouse_event(
                             move |event: &gpui::ScrollEvent, phase, window, cx| {

@@ -626,33 +626,6 @@ fn a_running_wake_up_turn_stays_open_below_the_folded_reply() {
     );
 }
 
-#[test]
-fn summary_mode_keeps_the_reply_before_an_omp_wake_up() {
-    let messages = vec![
-        row("u1", "user", "Add rate limiting to login", T0),
-        row(
-            "a1",
-            "assistant",
-            "Started the test run in the background.",
-            T0 + MINUTE,
-        ),
-        irc("w1", T0 + 5 * MINUTE),
-        row(
-            "a2",
-            "assistant",
-            "LoginScout found the SSO gap.",
-            T0 + 6 * MINUTE,
-        ),
-    ];
-    let turns = project_chat_transcript(&shared(&messages), false, &[], None, false).summary_turns;
-    assert_eq!(turns.len(), 1, "a wake-up opens no summary turn of its own");
-    assert_eq!(
-        turns[0].final_message.as_ref().map(|row| row.id.as_str()),
-        Some("a2")
-    );
-    assert_eq!(ids(&turns[0].earlier_replies), ["a1"]);
-}
-
 /// OMP's `/tan` dispatch notice is appended with `triggerTurn: false`
 /// (`modes/controllers/tan-command-controller.ts`): it never starts a turn.
 #[test]

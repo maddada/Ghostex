@@ -125,6 +125,26 @@ pub(crate) fn art_reading_panel_before_chat(p: &ChatAppearance) -> Option<gpui::
     Some(reading_panel(column, solid, p.scale))
 }
 
+/// What a chat lies on, without one: its colour in an opaque window, and its calm panel where an
+/// artwork is behind it. `zoom` times its size, as a chat in Flow's overview is.
+///
+/// CDXC:Islands 2026-12-28 DECISION:
+/// User, of a project in Flow with nothing open: "the actual background of it has to be just like the chat one. It can't be different from chat, please." So it is drawn here, with the chat's own colours and panel, and lies in the same card (`IslandsStage::card`).
+#[cfg(not(ghostex_web))]
+pub(crate) fn chat_ground(zoom: f32, window: &Window) -> gpui::Div {
+    let p = ChatAppearance::current(&serde_json::Value::Null);
+    let solid = crate::app::helpers::art_reading_wash();
+    let column = p.transcript_column_cap(window.viewport_size().width.as_f32());
+    let column = column + 2.0 * READING_MARGIN * p.scale;
+    div()
+        .absolute()
+        .size_full()
+        .when(!crate::app::helpers::window_glass_active_in(window), |it| {
+            it.bg(p.background)
+        })
+        .children(solid.map(|solid| reading_panel(column * zoom, solid, p.scale * zoom)))
+}
+
 fn reading_panel(column: f32, solid: gpui::Hsla, s: f32) -> gpui::AnyElement {
     const FADE: f32 = 160.0;
     let clear = solid.opacity(0.0);

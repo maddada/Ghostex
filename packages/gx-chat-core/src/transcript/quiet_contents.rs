@@ -172,6 +172,6 @@ pub(super) fn is_empty(line: &QuietStretch, items: &[&TranscriptItem]) -> bool {
                 let tail = line.tail.as_ref().filter(|tail| tail.row == row);
                 !turns_drawn(item, tail).contains(&true)
             }
-            TranscriptItem::Summary { .. } | TranscriptItem::Unknown(_) => false,
+            TranscriptItem::Unknown(_) => false,
         })
 }
