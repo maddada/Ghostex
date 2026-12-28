@@ -214,10 +214,11 @@ impl IslandsStage {
                     "Close tab",
                     "",
                 )
-                .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                .on_click(cx.listener(move |stage, event: &ClickEvent, _, cx| {
                     if second_of_two(event) {
                         return;
                     }
+                    stage.click_closed = true;
                     strip.closing(last);
                     cx.emit(CloseAsked(Action::CloseTab(island, id)));
                 }));

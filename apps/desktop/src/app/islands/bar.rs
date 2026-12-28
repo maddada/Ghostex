@@ -502,8 +502,9 @@ impl IslandsStage {
                             keys,
                         )
                         .on_click(cx.listener(
-                            move |_, event: &ClickEvent, _, cx| {
+                            move |stage, event: &ClickEvent, _, cx| {
                                 if !second_of_two(event) {
+                                    stage.click_closed = true;
                                     cx.emit(CloseAsked(Action::CloseTab(id, front)));
                                 }
                             },

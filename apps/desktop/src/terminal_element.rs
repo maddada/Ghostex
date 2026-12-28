@@ -5150,8 +5150,9 @@ fn build_row_layout(
     }
 }
 
-/// Alt+F4. A program in the terminal never gets it, as in Windows' own terminal.
-fn closes_window_on_windows(keystroke: &Keystroke) -> bool {
+/// Alt+F4. A program in the terminal never gets it, as in Windows' own terminal, and a web page
+/// drawn in the window (page_keys.rs) doesn't either, as in a browser.
+pub(crate) fn closes_window_on_windows(keystroke: &Keystroke) -> bool {
     cfg!(target_os = "windows")
         && keystroke.key == "f4"
         && keystroke.modifiers.alt
