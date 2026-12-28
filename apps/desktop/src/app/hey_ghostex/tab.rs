@@ -279,6 +279,7 @@ impl GhostexGpuiApp {
             let window = Floating::open(
                 Piece::Pill,
                 frame,
+                None,
                 WindowBackgroundAppearance::Transparent,
                 cx,
                 move |_, cx| cx.new(|cx| TabView::new(owner, cx)),

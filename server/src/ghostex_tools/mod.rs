@@ -1,5 +1,5 @@
 //! Ghostex's own tools for agents in Native chats: the `ghostex` MCP server a Native host starts
-//! with its agent (`ghostex tools mcp`, ghostex_cli/ghostex_tools_mcp.rs). A tool is a `ghostex`
+//! with its agent (`ghostex tools mcp`, server/agent-tools/src/tools.rs). A tool is a `ghostex`
 //! command under the same words, and one tool, `ghostex`, takes every other command. gxserver turns
 //! each call into its command line and decides from that alone whether it runs, asks the user with a
 //! card, or is refused; the MCP server then runs exactly that command. Split by concern.
@@ -13,7 +13,6 @@
 mod api;
 mod argv;
 mod card;
-mod catalog;
 mod decide;
 mod launch;
 mod quiet;
@@ -22,10 +21,10 @@ pub mod screenshot;
 
 pub(crate) use api::{call_ghostex_tool, cancel_ghostex_tool_call, ghostex_tool_rules};
 pub(crate) use card::command_on_card;
-pub use catalog::tool_list_for;
+use ghostex_agent_tools::catalog;
+pub use ghostex_agent_tools::catalog::{tool_list_for, MCP_SERVER_NAME, SERVER_ABOUT};
 pub(crate) use launch::{
     acp_ghostex_mcp_server, acp_ghostex_mcp_servers_bundled,
     ensure_antigravity_acp_cli_sandbox_read_allow, is_bundled_ghostex_mcp_permission,
     native_tool_args, ANTIGRAVITY_TOOLS_NOTE,
 };
-pub use launch::{MCP_SERVER_NAME, SERVER_ABOUT};

@@ -10,7 +10,7 @@ use std::{
     collections::{HashMap, HashSet},
     ops::Range,
     rc::Rc,
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
 
 use gpui::{App, AppContext as _, Entity, HighlightStyle, Hsla, RenderImage};
@@ -339,16 +339,6 @@ enum Landed {
     Image(String, Option<Arc<RenderImage>>),
 }
 
-fn fontdb() -> Arc<resvg::usvg::fontdb::Database> {
-    static DB: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
-    DB.get_or_init(|| {
-        let mut db = resvg::usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        Arc::new(db)
-    })
-    .clone()
-}
-
 async fn render_mermaid(source: &str, light: bool) -> Option<Rendered> {
     let svg = crate::app::drawings::diagram(source, light).await.ok()?;
     rasterize_svg(&svg, MAX_DIAGRAM_WIDTH)
@@ -366,11 +356,7 @@ async fn render_math(latex: &str, color: u32) -> Option<Rendered> {
 }
 
 pub(crate) fn svg_tree(svg: &str) -> Option<resvg::usvg::Tree> {
-    let options = resvg::usvg::Options {
-        fontdb: fontdb(),
-        ..Default::default()
-    };
-    resvg::usvg::Tree::from_str(svg, &options).ok()
+    resvg::usvg::Tree::from_str(svg, &crate::svg_fonts::options()).ok()
 }
 
 /// SVG to straight-alpha BGRA at 2x for crisp display, scaled down to fit `max_width` logical px.

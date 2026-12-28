@@ -19,8 +19,9 @@ pub enum Drop {
     Column { index: usize },
     /// In a column, before tile `index`.
     Stack { col: usize, index: usize },
-    /// As a tab of that island.
-    Tabs { tile: TileId },
+    /// As a tab of that island: before tab `index` of those it has now, or last when the pointer is
+    /// not on its tabs.
+    Tabs { tile: TileId, index: Option<usize> },
 }
 
 #[derive(Clone, Debug, Default)]

@@ -19,7 +19,7 @@ pub const SETTINGS_SCHEMA_VERSION_KEY: &str = "settingsSchemaVersion";
 
 /// Current startup settings migration schema version. Bump this whenever a new one-time startup
 /// migration is added in `main.rs`.
-pub const CURRENT_SETTINGS_SCHEMA_VERSION: u64 = 9;
+pub const CURRENT_SETTINGS_SCHEMA_VERSION: u64 = 10;
 
 /// Runs `run_migrations` only when the settings file is absent or its `settingsSchemaVersion` is
 /// older than [`CURRENT_SETTINGS_SCHEMA_VERSION`].
@@ -104,6 +104,7 @@ fn all_startup_migration_markers_present() -> bool {
         super::sidebar_rail_bell::sidebar_rail_hey_ghostex_marker_file(),
         super::sidebar_rail_bell::sidebar_rail_flow_marker_file(),
         super::sidebar_rail_bell::sidebar_rail_all_panes_marker_file(),
+        super::working_line_default::one_working_line_marker_file(),
         paths.default_theme_accent_marker_file(),
         paths.see_through_chat_fills_marker_file(),
         paths.theme_setups_split_marker_file(),

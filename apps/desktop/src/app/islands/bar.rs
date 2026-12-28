@@ -1,4 +1,4 @@
-//! An island's bar: which chat, terminal or page it shows and how that is doing, its tabs when it holds several, and
+//! An island's bar: which chat it shows and how that is doing, or its tabs, and
 //! New pane, its three dots and its close button. The one the user is in has the controls of Classic's header too (`bar_buttons`).
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
@@ -15,7 +15,7 @@ use gpui_component::ElementExt as _;
 use super::back_forward::BackForwardPlace;
 use super::bar_buttons::{self, SlotLook};
 use super::middle_click::BarButton;
-use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
+use super::page_bar::{ADDRESS_MORE, OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, FROM_EDGE, readable, second_of_two};
 use crate::GhostexGpuiApp;
@@ -37,11 +37,13 @@ pub(super) const RADIUS: f32 = 6.0;
 /// Between its parts, and right of its buttons.
 pub(super) const GAP: f32 = 2.0;
 const END: f32 = 6.0;
-/// How much of the bar a page's title has at least.
-const LEAST: f32 = 0.2;
 /// What a chat's title or an island's tabs keep beside the header's controls, and the tabs beside a
 /// page's Annotate.
 const NAME_LEAST: f32 = 120.0;
+/// How much of the bar the tab of a page on its own has at least.
+const ONE_LEAST: f32 = 0.2;
+/// How wide each tab stays when a page's address beside them needs room.
+const TAB_READABLE: f32 = 110.0;
 /// Kept free beside an island's tabs, to pick the island up by.
 const GRIP: f32 = 20.0;
 const BAR_GROUP: &str = "island-bar";
@@ -252,11 +254,9 @@ impl IslandsStage {
         let content = tile.content().id;
         let current = self.is_current(tile);
         let page = self.face(content).and_then(|face| face.page.as_ref());
-        let has_view = tile
-            .tabs
-            .iter()
-            .any(|tab| tab.content.kind == ContentKind::View);
-        let alone = tile.tabs.len() == 1;
+        let adds_tabs = self.adds_tabs(tile);
+        // Its title stands there instead of a tab.
+        let alone = tile.tabs.len() == 1 && !adds_tabs;
         let back_forward = self.bar_back_forward(tile, cx).and_then(|_| {
             let buttons = |app: &mut GhostexGpuiApp, cx: &mut Context<GhostexGpuiApp>| {
                 app.render_back_forward_buttons(scale, cx)
@@ -274,28 +274,28 @@ impl IslandsStage {
         } else {
             0.0
         };
-        let add_tab_room = if has_view { BUTTON + GAP } else { 0.0 };
+        let add_tab_room = if adds_tabs { BUTTON + GAP } else { 0.0 };
         let menu_open = self.open_menu_trigger.as_deref() == Some(menu_trigger(id).as_str());
         let picking = self.picks_new_pane(Some(id));
         let room = width - 2.0 - start - before - END;
         // In a narrow bar a page's address gets shorter first, then the header's controls go, then
-        // the default browser's button, then its title, and Annotate, which has its shortcut too,
-        // goes last.
+        // the default browser's button, and Annotate, which has its shortcut too, goes last. The +
+        // takes its room from the tabs, so none of the header's controls goes because of it.
         let heard = page.is_some_and(|page| page.sound.is_some());
         let marks = ICON + if heard { ICON_GAP + SPEAKER } else { 0.0 };
         let filled = self.fills_window(id);
         // The three dots, fill and the close button.
         let ends = 3.0 * BUTTON + 2.0 * GAP;
-        let free = room - ends - GAP - add_tab_room;
-        let name = match (page, alone) {
-            (Some(_), true) => page_controls_least(true) + GAP + room * LEAST,
-            (Some(_), false) => page_controls_least(true) + GAP + NAME_LEAST,
-            (None, _) => NAME_LEAST,
+        let free = room - ends - GAP;
+        let tabs_least = match tile.tabs.len() == 1 && page.is_some() {
+            true => (room * ONE_LEAST).min(NAME_LEAST),
+            false => NAME_LEAST,
         };
+        let name = tabs_least + page.map_or(0.0, |_| page_controls_least(true) + GAP);
         let spare = free - name;
         let opens =
             page.is_some_and(|page| page.web || self.typed_address(content, page, cx).is_some());
-        let outside = opens && spare >= OUTSIDE;
+        let outside = opens && spare - add_tab_room >= OUTSIDE;
         let outside_room = if outside { OUTSIDE } else { 0.0 };
         let (slots, named) =
             self.bar_slots_in(tile, width, spare - outside_room, free - marks, window, cx);
@@ -330,17 +330,22 @@ impl IslandsStage {
         let slots = self.render_bar_slots(tile, &slots, views, named, window, cx);
         let controls = page_controls_least(true) + outside_room;
         let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
-        let annotate = beside >= if alone { marks } else { NAME_LEAST };
-        let what_least = beside.min(room * LEAST).max(marks);
-        let add_tab_btn = has_view.then(|| {
-            button(
+        let annotate = beside >= tabs_least;
+        let add_tab_btn = adds_tabs.then(|| {
+            // The key adds it in the pane the user is in.
+            let tip = match current {
+                true => titlebar_tooltip_label("Add tab", "openBrowserPane"),
+                false => ghostex_i18n::tr("Add tab").to_string().into(),
+            };
+            button_that_says(
                 "add-tab",
                 "titlebar/plus.svg",
                 (13.5, BUTTON),
                 scale,
-                "Add tab",
-                "",
+                ghostex_i18n::tr("Add tab").to_string().into(),
+                tip,
             )
+            .hover(|this| this.bg(titlebar_button_hover_color()))
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(AddTabAsked(id));
             }))
@@ -352,10 +357,9 @@ impl IslandsStage {
         let what = div()
             .min_w_0()
             .h_full()
-            // A page's address is in the middle of the bar, or beside the tabs.
+            // A page's address is beside the tabs.
             .map(|what| match page {
-                Some(_) if !alone => what,
-                Some(_) => what.flex_1().min_w(at_scale(what_least)),
+                Some(_) => what,
                 None => what.flex_1(),
             })
             .flex()
@@ -366,29 +370,20 @@ impl IslandsStage {
                         return what;
                     };
                     let icon = tab_icon(face, ICON * scale);
-                    let shows = page.is_none_or(|page| {
-                        // It has the space left of a page's buttons and address, which are in the
-                        // middle, and a fifth of the bar at least.
-                        let controls = self.page_controls_width(content, page, annotate, window)
-                            + outside_room;
-                        let side = (room - controls) / 2.0 - GAP;
-                        let side = side.min(room - controls - buttons - 2.0 * GAP);
-                        let title = side.max(what_least) - ICON - ICON_GAP;
-                        readable(text_width(&face.title, TEXT, window), title)
-                    });
                     what.gap(at_scale(ICON_GAP))
                         .child(icon)
-                        .when(shows, |what| what.child(title(face, TEXT * scale)))
+                        .child(title(face, TEXT * scale))
                         .children(face.dot.map(|color| dot(color, scale)))
-                        .children(self.speaker(content, face, cx).map(|speaker| {
-                            let spare = spare_it(false);
-                            speaker.on_prepaint(move |at, _, _| spare(at))
-                        }))
-                        .children(add_tab_btn)
                 } else {
                     let page =
                         page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
                     let room = (room - buttons - GAP - page - add_tab_room - GRIP).max(0.0);
+                    // The address stays readable before the tabs get wider than they need.
+                    let readable_tabs = tile.tabs.len() as f32 * (TAB_READABLE + BETWEEN);
+                    let room = match page > 0.0 {
+                        true => room - (room - readable_tabs).clamp(0.0, ADDRESS_MORE),
+                        false => room,
+                    };
                     let spare = spare_it(false);
                     what.gap(at_scale(BETWEEN))
                         .on_children_prepainted(move |at, _, _| {
@@ -435,13 +430,13 @@ impl IslandsStage {
             .children(page.map(|page| {
                 let controls = self.page_controls(id, content, page, annotate, outside, cx);
                 let spare = spare_it(false);
-                let middle = div()
+                div()
                     .on_children_prepainted(move |at, _, _| at.into_iter().for_each(&spare))
                     .min_w_0()
+                    .flex_1()
                     .flex()
                     .justify_center()
-                    .child(controls);
-                middle.when(!alone, |middle| middle.flex_1())
+                    .child(controls)
             }))
             .on_prepaint(move |at, _, _| place.set(Some(at)))
             .child(
@@ -455,13 +450,7 @@ impl IslandsStage {
                             }
                         }
                     })
-                    .map(|buttons| {
-                        if page.is_some() && alone {
-                            buttons.flex_1().justify_end()
-                        } else {
-                            buttons.flex_none()
-                        }
-                    })
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(at_scale(GAP))
@@ -495,8 +484,9 @@ impl IslandsStage {
                     .child(self.fill_button(id, filled, current, cx))
                     .child({
                         // What the keys do too: of several tabs the one in front.
+                        let last = tile.tabs.len() == 1;
                         let (label, front) =
-                            (if alone { "Close" } else { "Close tab" }, tile.tab().id);
+                            (if last { "Close" } else { "Close tab" }, tile.tab().id);
                         // The keys close in the pane the user is in.
                         let keys = if current { "cmd+w" } else { "" };
                         button(
@@ -517,6 +507,25 @@ impl IslandsStage {
                         ))
                     }),
             )
+    }
+
+    /// Whether the pane shows its tabs also when there is only one, with the + behind the last. Not
+    /// one with chats only.
+    ///
+    /// CDXC:Islands 2026-12-28 DECISION:
+    /// User: "just open empty pane tab so he can open something else not just browser, for views we always show the first tab with the + but for chat we don't show + even if multiple chats (if at least 1 of the tabs is not a chat in a pane group then show the +". So web pages, views and plain terminals show it, and it opens the same empty start as an empty pane. An agent's session is a chat in its terminal too. Supersedes the + that only panes with a view had, behind a title that was no tab.
+    pub(super) fn adds_tabs(&self, tile: &Tile) -> bool {
+        tile.tabs.iter().any(|tab| match tab.content.kind {
+            ContentKind::Chat => false,
+            ContentKind::Page => true,
+            // One that waits for a chat or terminal has that one's face, and becomes it.
+            ContentKind::View => self.face(tab.content.id).is_none_or(|face| {
+                face.view_icon.is_some() || face.terminal && face.icon.is_none()
+            }),
+            ContentKind::Terminal => self
+                .face(tab.content.id)
+                .is_some_and(|face| face.icon.is_none()),
+        })
     }
 
     /// Whether the pane has the window to itself, or nothing when it is the only column of its

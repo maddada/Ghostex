@@ -27,6 +27,7 @@ pub(crate) const GPUI_APP_TOAST_WIDTH: f32 = 356.0;
 pub(crate) const GPUI_APP_TOAST_GAP: f32 = 10.0;
 pub(crate) const GPUI_APP_TOAST_BOTTOM_MARGIN: f32 = 47.0;
 pub(crate) const GPUI_APP_TOAST_MAX_VISIBLE: usize = 4;
+/// The time of a plain toast, which `popUpSeconds` in Settings replaces (`GpuiAppToast::shown_ms`).
 pub(crate) const GPUI_APP_TOAST_DEFAULT_DURATION_MS: u64 = 8_000;
 pub(crate) const GPUI_APP_TOAST_CLOSE_SIZE: f32 =
     super::round_close_button::ROUND_CLOSE_BUTTON_SIZE;
@@ -527,6 +528,27 @@ pub(crate) fn gpui_app_toast_without_repeats_at(
 }
 
 impl GpuiAppToast {
+    /// How long the toast stays: a plain one as long as Settings > Interface says (`popUpSeconds`),
+    /// one raised for a multiple of the default for that multiple of it. A toast with an action
+    /// (Undo, a switch request) or any other time keeps its own. Read when the toast is raised, so
+    /// a change counts from the next one.
+    pub(crate) fn shown_ms(&self) -> u64 {
+        let own = self.duration_ms;
+        if self.action.is_some() || !own.is_multiple_of(GPUI_APP_TOAST_DEFAULT_DURATION_MS) {
+            return own;
+        }
+        let seconds = crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get("popUpSeconds")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or(ghostex_settings_catalog::DEFAULT_POP_UP_SECONDS)
+            .clamp(
+                ghostex_settings_catalog::MIN_POP_UP_SECONDS,
+                ghostex_settings_catalog::MAX_POP_UP_SECONDS,
+            );
+        own / GPUI_APP_TOAST_DEFAULT_DURATION_MS * (seconds * 1000.0) as u64
+    }
+
     /// CDXC:AppModal 2026-10-20 DECISION:
     /// User: "make the blue dot here animate to show that it's working and add ... after commiting. do this for all similar ones please". A toast posted while work runs (an Info toast that stays until its result replaces it: Committing…, Pushing…, Creating worktree…, Loading sessions…) pulses its dot like the chat's working agents, and its title ends with "…" where the title is written. Finished, failed and plain info toasts keep a still dot and no ellipsis.
     pub(crate) fn in_progress(&self) -> bool {

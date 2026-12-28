@@ -17,6 +17,37 @@ How to use this file:
 
 - **Language** `language` (one of en | id | ru | zh-CN | ja | fr | de | pt-BR | es | pl | tr; default en): The language of Ghostex's own menus and settings. Chats and what agents write stay as they are. Default: English. Option labels: en = English, id = Bahasa Indonesia, ru = Русский, zh-CN = 简体中文, ja = 日本語, fr = Français, de = Deutsch, pt-BR = Português (Brasil), es = Español, pl = Polski, tr = Türkçe.
 - **How often do you use agents in the terminal?** `agentsInTerminal` (one of rarely | sometimes | daily; default (empty)): Daily shows everything about agents that run in a terminal: Copilot, Amp and others that only run there, Switch to Terminal-based, and their settings. Rarely and Sometimes hide it, and idle chats that run in a terminal become native chats. Terminals themselves always stay. Option labels: rarely = Rarely, sometimes = Sometimes, daily = Daily.
+### Text and size
+
+- **App font** `sessionChatFontFamily` (text, default (empty)): Pick one of the fonts installed on this computer for the whole app: sidebar, chat, menus, dialogs and Settings, then press Apply. App default keeps Ghostex's own fonts. Terminals and code use the Monospace font.
+- **Text strength** `sessionChatTextStrengthPercent` (number 0 to 100 step 10 default 0) [power user flag]: How strong agents' replies and your messages read in chat, on the computer and the phone. 0% is the standard colour; 100% is full white in dark mode and full black in light mode. Muted text, links, code blocks and status colours stay as they are.
+- **Show thinking in grey** `sessionChatMutedThinking` (boolean, default true) [power user flag]: Show the agent's thinking in grey, so it reads apart from the agent's replies.
+### Text and size
+
+- **Scale (%)** `interfaceScalePercent` (number 70 to 200 step 5 default 100): Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.
+- **Scale areas separately** `interfaceScaleAreasSeparately` (boolean, default false): Give the sidebar, chat, Files and terminal text their own sizes instead of one Scale. Cmd+= and Cmd+- then change only the area you are in. The terminal's own size is on the Terminal page. Default: off, or on when you had already changed one of those sizes.
+- **Sidebar zoom (%)** `agentManagerZoomPercent` (number 50 to 200 default 100): Scale the sidebar, from 50% to 200%, when Scale areas separately is on.
+- **Chat zoom (%)** `sessionChatZoomPercent` (number 70 to 200 step 5 default 100): Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. The top bar of Flow's panes and the notifications list follow it. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%.
+- **Files zoom (%)** `filesZoomPercent` (number 70 to 200 step 5 default 100): Scale the text of a file open in the Files view (Markdown, text and code, with its line numbers) and the Changes diff, from 70% to 200% in 5% steps, when Scale areas separately is on. Cmd+= and Cmd+- (Ctrl on Windows and Linux) in an open file change it too, and Cmd+0 sets 100%. Default: 100%.
+- **Sidebar width on double-click** `sidebarDefaultWidthPx` (number 150 to 520 default 275) [power user flag]: Width restored when double-clicking the sidebar resize handle.
+- **Display scale** `linuxDisplayScale` (one of auto | 100 | 125 | 150 | 175 | 200 | 250 | 300; default auto): Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). Scale applies on top. Default: Automatic. Option labels: auto = Automatic, 100 = 100%, 125 = 125%, 150 = 150%, 175 = 175%, 200 = 200%, 250 = 250%, 300 = 300%.
+### When your computer starts
+
+- **Start Ghostex's server when you log in** `startServerAtLogin` (boolean, default false): Runs Ghostex's server in the background from the moment you log in, so your other computers, your phone and coordinators keep working while the app is closed.
+- **Also open the Ghostex app** `openAppAtLogin` (boolean, default false): Opens the Ghostex window after the server starts at login. Needs Start Ghostex's server when you log in.
+- **Resume sessions after a restart or power loss** `resumeSessionsAfterRestart` (boolean, default false): Continues the agent sessions that were running when the computer shut down, restarted or lost power, each in its own chat. Sessions you closed, slept or that had already ended stay as they were. Needs Start Ghostex's server when you log in.
+### Window & Layout
+
+- **Close buttons** `closeButtonsOnRight` (boolean, default false) [power user flag]: Where the X that closes dialogs and pop-up messages sits: Left or Right. Left (the default) is where macOS puts a window's close button. Only on macOS.
+- **Scrollbars** `scrollbars` (one of system | always | scrolling; default system) [power user flag]: When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them. Option labels: system = System, always = Always, scrolling = While scrolling.
+- **Show active pane outline** `showActivePaneOutline` (boolean, default false) [power user flag]: Show an outline around the currently focused pane.
+- **Active pane outline colour** `workspaceActivePaneBorderColor` (text, default #5581a9) [power user flag]: Color of the outline around the currently focused pane.
+- **Active pane outline colour in light mode** `workspaceActivePaneBorderColorLight` (text, default #5581a9) [power user flag]: Color of the outline around the currently focused pane. Kept apart for the Light setup.
+- **Animations** `panelAnimationSpeed` (one of off | slow | normal | fast; default normal) [power user flag]: Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns it off. Option labels: off = Off, slow = Slow, normal = Normal, fast = Fast.
+- **Fold speed** `sidebarCollapseAnimationDurationMs` (number 0 to 1000 step 100 default 400) [power user flag]: How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too.
+- **Close side panel with its last tab** `closeSidePanelWithLastTab` (boolean, default true) [power user flag]: Close the side panel when you close its last tab, instead of showing the Open a view picker.
+- **Keep the page open in Ghostex too** `keepPageOpenWhenOpenedOutside` (boolean, default false) [power user flag]: When you open a page or document outside Ghostex, leave it open here as well. Off closes it here.
+- **Pane gap** `workspacePaneGap` (number default 6) [power user flag]: Gap in pixels between split panes in the Agents view.
 ## Chat (tab `chat`)
 
 ### Chat
@@ -70,7 +101,7 @@ How to use this file:
 - **Show file edit previews** `sessionChatFileEditPreviews` (boolean, default false) [power user flag]: Show the first seven code lines in each file edit. Turn off to show only the path and change counts.
 - **New chats open in** `sessionChatDetailedView` (boolean, default false): Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat.
 - **Other chats open in Quiet View** `chatQuietViewChats` (boolean, default true): Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.
-- **Expand the last turn in Quiet View** `chatQuietViewExpandLast` (boolean, default true): While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.
+- **Expand the last turn in Quiet View** `chatQuietViewExpandLast` (boolean, default false): While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops.
 - **Calm Quiet View** `chatQuietViewCalm` (boolean, default false) [power user flag]: Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it.
 - **Varied thinking words** `chatVariedWorkingWords` (boolean, default false) [power user flag]: While the agent works, show a different playful word each turn (Pondering, Brewing and the like) instead of Thinking.
 - **Copy on select** `chatCopyOnSelect` (boolean, default false) [power user flag]: Selecting text in a chat message copies it to the clipboard, as Copy on select does in the terminal. The chat box is not affected.
@@ -94,7 +125,7 @@ How to use this file:
 - **Session order (Project sidebar)** `projectSessionOrder` (one of manual | recent | alphabetical | created; default manual): Manual, the default, keeps the Project sidebar's Working and Sessions sections in the order you drag sessions into: a new session goes to the top when you send its first message, and after that only dragging moves it. Or order them by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Switching to Manual starts from the order the list shows at that moment. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu. Shown while the Project sidebar is selected. Option labels: manual = Manual (drag to rearrange), recent = Recent activity, alphabetical = Alphabetical, created = Created (newest first).
 - **Hide sessions and projects from computers that aren't connected** `sidebarHideDisconnectedMachines` (boolean, default false) [power user flag]: Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this. Shown while Computers is set to One list.
 - **Spaces** `sidebarSpacesEnabled` (boolean, fallback true for older profiles; reset and new installs: false): Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. Spaces starts off on new installs. Turning it off keeps your saved Spaces.
-- **Show the Active projects star in the Spaces bar** `sidebarActiveProjects` (boolean, default true) [power user flag]: Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.
+- **Show the Active projects star in the Spaces bar** `sidebarActiveProjects` (boolean, default true) [power user flag]: Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy session, one that started waiting for you in the last 24 hours, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.
 - **Tint the app with the Space's colour** `sidebarSpaceTint` (boolean, default true) [power user flag]: Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour. Shown while Spaces is on.
 - **New session button** `sidebarShowNewSessionButton` (boolean, default true) [power user flag]: Show the wide New session button at the top of the sidebar. It starts a chat in the project you have open. Turn off to start sessions from each project's header instead; Cmd+N (Ctrl+N on Windows and Linux) still starts one.
 - **Always show new session on headers** `sidebarHeaderNewSessionAlwaysShown` (boolean, default false) [power user flag]: Keep the new chat button and its menu on every project and group header, not only while you point at the header, so a new session starts where you click.
@@ -107,7 +138,7 @@ How to use this file:
 - **Highlight unanswered questions** `highlightPendingQuestions` (boolean, default false) [power user flag]: Give sessions with a detected unanswered question a soft pink background, including while the agent keeps working. Currently supports Codex asynchronous questions.
 - **Bold coordinator title** `sessionsBoldCoordinatorTitle` (boolean, default false) [power user flag]: Draw each coordinator's title in bold in the sidebar. Off, a coordinator stands apart from its threads by its crown, its brighter title and its threads' dimmer titles.
 - **Show links on coordinator sessions** `showCoordinatorLinks` (boolean, default false) [power user flag]: Show pull request badges, issues, the Links popover, chat pill and Link to menu on coordinators. Their worker threads keep their own links either way.
-- **Session links in the sidebar** `sidebarSessionLinks` (one of always | selected | badge | open | off; default badge) [power user flag]: How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: the number of one link on the card, with + and how many more there are, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing. Option labels: always = Always, selected = Selected session, badge = Badge, open = Open work only, off = Off.
+- **Session links in the sidebar** `sidebarSessionLinks` (one of always | selected | badge | open | openBadge | off; default off) [power user flag]: How a session card shows the pull requests, issues and Linear tickets it is linked to. Always: a line of them under every card that has any. Selected session: that line only under the session you have open. Badge: the number of one link on the card, with + and how many more there are, coloured by the most pressing one, grey once all are merged or closed. Open work only: a line of the ones still open, none once they are all merged or closed. Badge while open: the badge, gone once they are all merged or closed. Hovering a card with links shows them all in a card beside the sidebar, except with Off, which shows nothing: they are then under Links in the session's right-click menu and in its chat. Option labels: always = Always, selected = Selected session, badge = Badge, open = Open work only, openBadge = Badge while open, off = Off.
 - **Show computer icons only on hover** `hideComputerIconUntilHover` (boolean, default true) [power user flag]: Hide each computer's icon on sidebar project and session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.
 - **Mark the computer you're on** `markComputerYouAreOn` (boolean, default false) [power user flag]: Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.
 - **Allow subproject session groups** `allowSubprojectSessionGroups` (boolean, default false) [power user flag]: Let a session's menu put it in a group of sessions inside its project (Move to New Group, Move to Group). Off: those rows are gone; sessions already in a group stay there, and their menu offers Remove from Group.
@@ -154,7 +185,7 @@ How to use this file:
 ### Terminal
 
 - **Monospace font** `terminalFontFamily` (text, default JetBrains Mono): Font family for terminals, code in the Files view, diffs, code blocks and tool output in chat. Pick an installed monospace font, or type a Ghostty font-family name, then press Apply.
-- **Terminal font size** `terminalFontSize` (number default 13): The terminal text size in points. It follows Interface > Size & Zoom > Scale until you change it here, which turns on Scale areas separately and leaves the sidebar, chat and Files at the size they have. Cmd+= and Cmd+- in a terminal change it for that terminal only until it restarts. Default: 13.
+- **Terminal font size** `terminalFontSize` (number default 13): The terminal text size in points. It follows General > Scale until you change it here, which turns on Scale areas separately and leaves the sidebar, chat and Files at the size they have. Cmd+= and Cmd+- in a terminal change it for that terminal only until it restarts. Default: 13.
 - **Cursor style** `terminalCursorStyle` (one of bar | block | underline; default bar): Choose the cursor shape. Option labels: bar = Line, block = Block, underline = Underline.
 - **Windows Environment** `windowsTerminalBackend` (one of powershell | wsl; default powershell): Windows only. PowerShell (default) runs native Windows projects and agents. WSL runs Linux projects. Changing environments prompts you to restart Ghostex. Option labels: powershell = PowerShell (Native), wsl = WSL (Linux).
 - **WSL distribution** `windowsWslDistribution` (text, default (empty)): Windows only. Exact distro name from `wsl.exe --list --verbose`; blank uses automatic WSL2 discovery.
@@ -193,7 +224,7 @@ How to use this file:
 - **Paste protection** `terminalClipboardPasteProtection` (boolean, default true) [power user flag]: Ask before pasting text Ghostty considers unsafe.
 - **Paste images as preview links** `terminalPastePreviewableImages` (boolean, default true) [power user flag]: Paste clipboard images as previewable Markdown links with Cmd+V. Hold Cmd over the linked path to preview it in the terminal, and see the same image preview in the Control+G Rich Prompt Editor.
 - **Hide mouse while typing** `terminalMouseHideWhileTyping` (boolean, default false) [power user flag]: Hide the pointer while typing in the terminal.
-- **Scrollbar** `terminalScrollbar` (one of system | never; default system) [power user flag]: System shows the terminal's scrollbar the way Interface > Window & Layout > Scrollbars says; Never hides it. Option labels: system = System, never = Never.
+- **Scrollbar** `terminalScrollbar` (one of system | never; default system) [power user flag]: System shows the terminal's scrollbar the way General > Power User Flags > Scrollbars says; Never hides it. Option labels: system = System, never = Never.
 - **Keep sleeping tabs asleep until clicked** `clickToWakeSleepingSessions` (boolean, default true) [power user flag]: Select sleeping pane tabs without waking them until the empty pane is clicked.
 - **Model picker in terminal view** `showQuickModelPickerInTerminal` (boolean, default true) [power user flag]: Show a model button in the terminal bar and open the model picker with its shortcut (Option+P by default) in agent terminal sessions. Turn off to use terminal bindings.
 - **Show session id in terminal panes** `showSessionIdInTerminalPanes` (boolean, default false) [power user flag]: Show the provider session id in the top-right corner of terminal panes.
@@ -276,13 +307,12 @@ How to use this file:
 
 - **Browser sign-ins** `browserSignins` (Settings UI row without a settings key; use `ghostex settings open`): Sign this window's workspace's Browser out of every site. Each workspace's Browser keeps its own cookies; Settings > Workspaces has the same button for every workspace.
 - **Site permissions** `browserSitePermissions` (Settings UI row without a settings key; use `ghostex settings open`): Forget your Allow and Don't Allow answers to sites in this window's workspace's Browser, such as a site connecting to apps on this computer, so each site asks again.
+### Browser Profiles
+
+- **Browser profiles** `browserProfilesList` (Settings UI row without a settings key; use `ghostex settings open`): Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this group.
+- **Delete a profile** `browserProfileDelete` (Settings UI row without a settings key; use `ghostex settings open`): Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.
 ## Power & Sleep (tab `system`)
 
-### When your computer starts
-
-- **Start Ghostex's server when you log in** `startServerAtLogin` (boolean, default false): Runs Ghostex's server in the background from the moment you log in, so your other computers, your phone and coordinators keep working while the app is closed.
-- **Also open the Ghostex app** `openAppAtLogin` (boolean, default false): Opens the Ghostex window after the server starts at login. Needs Start Ghostex's server when you log in.
-- **Resume sessions after a restart or power loss** `resumeSessionsAfterRestart` (boolean, default false): Continues the agent sessions that were running when the computer shut down, restarted or lost power, each in its own chat. Sessions you closed, slept or that had already ended stay as they were. Needs Start Ghostex's server when you log in.
 ### Memory
 
 - **Stop sessions that run the computer out of memory** `memoryGuardEnabled` (boolean, default true): When this computer is about to run out of memory, Ghostex stops the build, test run or dev server an agent started that uses the most, restarts an agent that grew too big, and as a last step stops the session so you can resume it. Apps outside Ghostex are never touched.
@@ -375,48 +405,11 @@ How to use this file:
 - **Work area tint in light mode** `windowGlassWorkAreaTintLight` (number default 64): How much of the desktop the work area hides in light mode, set on its own so either area can be the darker one. Lower shows more of your desktop through it.
 - **Chat theme** `sessionChatTheme` (one of app | system | light | dark; default app): Follow the app theme by default, or override chat with Light, Dark, or System. Option labels: app = Follow app, system = System, light = Light, dark = Dark.
 - **Theme colours** `themeRoles` (structured value; change it in Settings, not with `ghostex settings set`) [power user flag]: Borders, dividers, text, grey text, the accent, links, cards, controls, menus, selected and hovered rows, the focus ring, your messages, the chat box, code blocks and the status colours, each set apart for dark and light mode as an opacity (4%), a step off the window colour (base+4% or base+4%/80%) or a colour (#7dd3fc), with a colour picker and an opacity slider. Your messages, the chat box, cards and the accent come first under More theme colours. Empty keeps the theme's own; Reset puts it back. Agents change them with `ghostex theme set`.
+- **Pop-ups stay for** `popUpSeconds` (number 1 to 60 step 1 default 8) [power user flag]: How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.
 - **Custom dark mode depth (set by Colourfulness)** `customSidebarTitlebarBackgroundDarknessPercent` (number 85 to 100 default 96): How deep the custom dark mode colour is. Colourfulness sets it whenever it moves; it has no control of its own.
 - **Custom light mode depth (set by Colourfulness)** `customSidebarTitlebarLightBackgroundLightnessPercent` (number default 97): How deep the custom light mode colour is. Colourfulness sets it whenever it moves; it has no control of its own.
 - **Sidebar foreground color (derived)** `customSidebarTitlebarForegroundColor` (text, default #d8d8d8) [not agent-writable]: Worked out from your theme; change its colours in Settings > Themes instead.
 - **Sidebar background color (derived)** `customSidebarTitlebarBackgroundColor` (text, default #0b0b0b) [not agent-writable]: Worked out from your theme; change its colours in Settings > Themes instead.
-## Text & Fonts (tab `textFonts`)
-
-### Interface
-
-#### Text & Fonts
-
-- **App font** `sessionChatFontFamily` (text, default (empty)): Pick one of the fonts installed on this computer for the whole app: sidebar, chat, menus, dialogs and Settings, then press Apply. App default keeps Ghostex's own fonts. Terminals and code use the Monospace font.
-- **Text strength** `sessionChatTextStrengthPercent` (number 0 to 100 step 10 default 0) [power user flag]: How strong agents' replies and your messages read in chat, on the computer and the phone. 0% is the standard colour; 100% is full white in dark mode and full black in light mode. Muted text, links, code blocks and status colours stay as they are.
-- **Show thinking in grey** `sessionChatMutedThinking` (boolean, default true) [power user flag]: Show the agent's thinking in grey, so it reads apart from the agent's replies.
-## Size & Zoom (tab `sizeZoom`)
-
-### Interface
-
-#### Size & Zoom
-
-- **Scale (%)** `interfaceScalePercent` (number 70 to 200 step 5 default 100): Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.
-- **Scale areas separately** `interfaceScaleAreasSeparately` (boolean, default false): Give the sidebar, chat, Files and terminal text their own sizes instead of one Scale. Cmd+= and Cmd+- then change only the area you are in. The terminal's own size is on the Terminal page. Default: off, or on when you had already changed one of those sizes.
-- **Sidebar zoom (%)** `agentManagerZoomPercent` (number 50 to 200 default 100): Scale the sidebar, from 50% to 200%, when Scale areas separately is on.
-- **Chat zoom (%)** `sessionChatZoomPercent` (number 70 to 200 step 5 default 100): Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. The top bar of Flow's panes and the notifications list follow it. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%.
-- **Files zoom (%)** `filesZoomPercent` (number 70 to 200 step 5 default 100): Scale the text of a file open in the Files view (Markdown, text and code, with its line numbers) and the Changes diff, from 70% to 200% in 5% steps, when Scale areas separately is on. Cmd+= and Cmd+- (Ctrl on Windows and Linux) in an open file change it too, and Cmd+0 sets 100%. Default: 100%.
-- **Sidebar width on double-click** `sidebarDefaultWidthPx` (number 150 to 520 default 275) [power user flag]: Width restored when double-clicking the sidebar resize handle.
-- **Display scale** `linuxDisplayScale` (one of auto | 100 | 125 | 150 | 175 | 200 | 250 | 300; default auto): Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). Scale applies on top. Default: Automatic. Option labels: auto = Automatic, 100 = 100%, 125 = 125%, 150 = 150%, 175 = 175%, 200 = 200%, 250 = 250%, 300 = 300%.
-## Window & Layout (tab `windowLayout`)
-
-### Interface
-
-#### Window & Layout
-
-- **Close buttons** `closeButtonsOnRight` (boolean, default false) [power user flag]: Where the X that closes dialogs and pop-up messages sits: Left or Right. Left (the default) is where macOS puts a window's close button. Only on macOS.
-- **Scrollbars** `scrollbars` (one of system | always | scrolling; default system) [power user flag]: When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them. Option labels: system = System, always = Always, scrolling = While scrolling.
-- **Show active pane outline** `showActivePaneOutline` (boolean, default false) [power user flag]: Show an outline around the currently focused pane.
-- **Active pane outline colour** `workspaceActivePaneBorderColor` (text, default #5581a9) [power user flag]: Color of the outline around the currently focused pane.
-- **Active pane outline colour in light mode** `workspaceActivePaneBorderColorLight` (text, default #5581a9) [power user flag]: Color of the outline around the currently focused pane. Kept apart for the Light setup.
-- **Animations** `panelAnimationSpeed` (one of off | slow | normal | fast; default normal) [power user flag]: Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns it off. Option labels: off = Off, slow = Slow, normal = Normal, fast = Fast.
-- **Fold speed** `sidebarCollapseAnimationDurationMs` (number 0 to 1000 step 100 default 400) [power user flag]: How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too.
-- **Close side panel with its last tab** `closeSidePanelWithLastTab` (boolean, default true) [power user flag]: Close the side panel when you close its last tab, instead of showing the Open a view picker.
-- **Keep the page open in Ghostex too** `keepPageOpenWhenOpenedOutside` (boolean, default false) [power user flag]: When you open a page or document outside Ghostex, leave it open here as well. Off closes it here.
-- **Pane gap** `workspacePaneGap` (number default 6) [power user flag]: Gap in pixels between split panes in the Agents view.
 ## Updates (tab `updates`)
 
 ### Updates
@@ -444,8 +437,8 @@ How to use this file:
 
 ### Debug controls
 
-- **Show debug UI controls** `debuggingMode` (boolean, default false) [power user flag]: Show diagnostic logs. From the next start, also opens Chromium's DevTools port (9334) for developer tools.
-- **Diagnostic logs** `diagnosticLogging` (structured value; change it in Settings, not with `ghostex settings set`) [power user flag]: Pick the areas to log while you reproduce an issue, and when logging turns off. Warnings, errors, and crashes are always captured.
+- **Show debug UI controls** `debuggingMode` (boolean, default false): Show diagnostic logs. From the next start, also opens Chromium's DevTools port (9334) for developer tools.
+- **Diagnostic logs** `diagnosticLogging` (structured value; change it in Settings, not with `ghostex settings set`): Pick the areas to log while you reproduce an issue, and when logging turns off. Warnings, errors, and crashes are always captured.
 ## About (tab `about`)
 
 ### About
@@ -797,12 +790,6 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 ### Notes
 
 - **Send to Grok Bot** `grokBotSends` (one of asks | asksAndBlockers | everything; default asksAndBlockers): Which of your agents' notes reach Grok Bot: Asks only (questions and approvals), Asks and blockers (also a blocker only you can clear; the default) or Everything (finished-work notes too). The rest stay in Ghostex: the agent's chat, Needs you and the Work panel. Notes sent within a minute of each other arrive as one summary. Option labels: asks = Asks only, asksAndBlockers = Asks and blockers, everything = Everything.
-## Browser Profiles (tab `browserProfiles`)
-
-### Profiles
-
-- **Browser profiles** `browserProfilesList` (Settings UI row without a settings key; use `ghostex settings open`): Each Browser profile keeps its own cookies, sign-ins and history, so you can be signed in to a site as two different accounts. Rename a profile or pick an icon for it; the icon shows on its pages' tabs and on the toolbar's Profile button. The toolbar's Profile menu switches a page's profile, and its Modify... row opens this page.
-- **Delete a profile** `browserProfileDelete` (Settings UI row without a settings key; use `ghostex settings open`): Removes a profile with its cookies, sign-ins and history. It asks first and names the projects and links still using it; their pages move to the Default profile. Default can't be deleted.
 ## Cloud Boxes (tab `cloudBoxes`)
 
 ### Providers

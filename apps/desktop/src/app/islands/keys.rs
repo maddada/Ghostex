@@ -298,7 +298,7 @@ impl GhostexGpuiApp {
         let root = on::<NewTerminalTab>(root, cx, Self::islands_new_terminal);
         let root = on::<SplitFocusedTerminalRight>(root, cx, Self::islands_new_terminal);
         let root = on::<SplitFocusedTerminalDown>(root, cx, Self::islands_new_terminal);
-        let root = on::<NewBrowserTab>(root, cx, |this, cx| this.islands_new_page(None, cx));
+        let root = on::<NewBrowserTab>(root, cx, Self::islands_new_tab);
         let root = on::<OpenCommandPane>(root, cx, Self::islands_terminal);
         let root = on::<MergeAllTabs>(root, cx, |this, cx| {
             this.islands_run_hotkey("mergeAllTabs", cx);
@@ -349,7 +349,7 @@ impl GhostexGpuiApp {
             (None, "createSession" | "splitMore" | "splitMoreDown" | "splitSessionRight") => {
                 self.islands_new_terminal(cx);
             }
-            (None, "openBrowserPane") => self.islands_new_page(None, cx),
+            (None, "openBrowserPane") => self.islands_new_tab(cx),
             (None, "openCommandsPanel" | "openCommandsPanelSecondKey") => {
                 self.islands_terminal(cx);
             }
@@ -470,6 +470,9 @@ impl GhostexGpuiApp {
         };
         if let Some(action) = action {
             self.islands_act(action, cx);
+            return true;
+        }
+        if free && !overview && self.island_types_ahead(event) {
             return true;
         }
         // Typing goes to the island that last had the focus.

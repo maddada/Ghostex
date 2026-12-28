@@ -400,6 +400,8 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             return Ok(());
         }
         "list" | "show" => {
+            let show_answers = switch(parsed, "answers", &mut words);
+            let redact_json = !show_answers && is_agent_caller();
             params.insert("op".into(), json!("list"));
             params.insert("all".into(), json!(all || !words.is_empty()));
             let work = call_gxserver_rpc("/api/coordinatorWork", &Value::Object(params), &flags)?;
@@ -415,14 +417,26 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     })
                     .ok_or_else(|| CliError::Other(format!("No item {reference}.")))?;
                 if json_out {
-                    print_json(item);
+                    if redact_json {
+                        let mut redacted = item.clone();
+                        redact_item_answers(&mut redacted);
+                        print_json(&redacted);
+                    } else {
+                        print_json(item);
+                    }
                 } else {
-                    print_item(item, true);
+                    print_item(item, true, show_answers);
                 }
             } else if json_out {
-                print_json(&work);
+                if redact_json {
+                    let mut redacted = work.clone();
+                    redact_work_answers(&mut redacted);
+                    print_json(&redacted);
+                } else {
+                    print_json(&work);
+                }
             } else {
-                print_list(&work, all);
+                print_list(&work, all, show_answers);
             }
             return Ok(());
         }
@@ -960,7 +974,128 @@ fn one_line(item: &Value) -> String {
     line
 }
 
-fn print_item(item: &Value, full: bool) {
+fn is_agent_caller() -> bool {
+    [
+        "GHOSTEX_GLOBAL_SESSION_REF",
+        "GHOSTEX_SESSION_ID",
+        "GHOSTEX_COORDINATOR_ROLE",
+    ]
+    .iter()
+    .any(|key| {
+        std::env::var(key)
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty())
+    })
+}
+
+/// Whether `answered` is one of `ask`'s own choice labels (or a comma list of them for
+/// `--multiple`), or one of Ghostex's built-in settlement labels on a choice-less task.
+fn is_choice_answer(ask: &Value, answered: &str) -> bool {
+    if answered.is_empty() {
+        return true;
+    }
+    let labels: Vec<&str> = ask["answers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|choice| choice["label"].as_str())
+        .filter(|label| !label.is_empty())
+        .collect();
+    if labels.contains(&answered) {
+        return true;
+    }
+    if ask["multiple"] == true && !labels.is_empty() {
+        let parts: Vec<&str> = answered
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect();
+        if !parts.is_empty() && parts.iter().all(|part| labels.contains(part)) {
+            return true;
+        }
+    }
+    labels.is_empty()
+        && matches!(
+            answered,
+            "Done" | "Skipped" | "Answered in the chat" | "Sent a picture"
+        )
+}
+
+fn redacted_answer_text(answered: &str) -> String {
+    format!(
+        "answered in the user's own words ({}; --answers shows them)",
+        ghostex_gx_protocol::plural(answered.chars().count(), "character", "characters")
+    )
+}
+
+fn redacted_ask_tags(item: &Value) -> std::collections::HashMap<String, String> {
+    let mut tags = std::collections::HashMap::new();
+    for ask in item["asks"].as_array().into_iter().flatten() {
+        if ask["open"] == true || ask["withdrawn"] == true {
+            continue;
+        }
+        let answered = agents::text(ask, "answered");
+        if !answered.is_empty() && !is_choice_answer(ask, answered) {
+            let tag = agents::text(ask, "tag");
+            if !tag.is_empty() {
+                tags.insert(tag.to_string(), redacted_answer_text(answered));
+            }
+        }
+    }
+    tags
+}
+
+fn redacted_history_text(
+    event: &Value,
+    redacted_tags: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let words = agents::text(event, "text");
+    if words.is_empty() {
+        return None;
+    }
+    match agents::text(event, "kind") {
+        "answer" => {
+            let (tag, _) = words.split_once(": ")?;
+            redacted_tags
+                .get(tag)
+                .map(|placeholder| format!("{tag}: {placeholder}"))
+        }
+        "reply" => Some(redacted_answer_text(words)),
+        _ => None,
+    }
+}
+
+fn redact_item_answers(item: &mut Value) {
+    let redacted_tags = redacted_ask_tags(item);
+    if let Some(asks) = item.get_mut("asks").and_then(Value::as_array_mut) {
+        for ask in asks {
+            if ask["open"] == true || ask["withdrawn"] == true {
+                continue;
+            }
+            let answered = agents::text(ask, "answered").to_string();
+            if !answered.is_empty() && !is_choice_answer(ask, &answered) {
+                ask["answered"] = json!(redacted_answer_text(&answered));
+            }
+        }
+    }
+    if let Some(history) = item.get_mut("history").and_then(Value::as_array_mut) {
+        for event in history {
+            if let Some(replacement) = redacted_history_text(event, &redacted_tags) {
+                event["text"] = json!(replacement);
+            }
+        }
+    }
+}
+
+fn redact_work_answers(work: &mut Value) {
+    if let Some(items) = work.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items {
+            redact_item_answers(item);
+        }
+    }
+}
+
+fn print_item(item: &Value, full: bool, show_answers: bool) {
     let mut head = format!(
         "  {}  {}",
         agents::text(item, "ref"),
@@ -1098,7 +1233,12 @@ fn print_item(item: &Value, full: bool) {
         } else if ask["withdrawn"] == true {
             "withdrawn".to_string()
         } else {
-            format!("answered: {}", agents::text(ask, "answered"))
+            let answered = agents::text(ask, "answered");
+            if show_answers || is_choice_answer(ask, answered) {
+                format!("answered: {answered}")
+            } else {
+                redacted_answer_text(answered)
+            }
         };
         println!(
             "      ? {} {}{}  ({state})",
@@ -1219,9 +1359,19 @@ fn print_item(item: &Value, full: bool) {
         }
         let history = item["history"].as_array().cloned().unwrap_or_default();
         if !history.is_empty() {
+            let redacted_tags = if show_answers {
+                std::collections::HashMap::new()
+            } else {
+                redacted_ask_tags(item)
+            };
             println!("      History:");
             for event in history {
-                let words = agents::text(&event, "text");
+                let words = if show_answers {
+                    agents::text(&event, "text").to_string()
+                } else {
+                    redacted_history_text(&event, &redacted_tags)
+                        .unwrap_or_else(|| agents::text(&event, "text").to_string())
+                };
                 println!(
                     "        {}  {}{}",
                     local_time(agents::text(&event, "at")),
@@ -1324,7 +1474,7 @@ fn print_search(res: &Value) {
     }
 }
 
-fn print_list(work: &Value, all: bool) {
+fn print_list(work: &Value, all: bool, show_answers: bool) {
     let items = work["items"].as_array().cloned().unwrap_or_default();
     let mut empty = true;
     for (status, _) in HEADINGS {
@@ -1359,7 +1509,7 @@ fn print_list(work: &Value, all: bool) {
         }
         println!("{title} ({})", listed.len());
         for item in listed {
-            print_item(item, false);
+            print_item(item, false, show_answers);
         }
     }
     if all {
@@ -1371,7 +1521,7 @@ fn print_list(work: &Value, all: bool) {
             empty = false;
             println!("Dropped ({})", dropped.len());
             for item in dropped {
-                print_item(item, false);
+                print_item(item, false, show_answers);
             }
         }
     }
@@ -1462,5 +1612,76 @@ fn print_check(work: &Value, problems: &[Problem]) {
             _ => fix.to_string(),
         };
         println!("    -> {fix}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choice_answers_stay_visible_and_typed_answers_are_redacted() {
+        let single_choice = json!({
+            "tag": "Q1",
+            "open": false,
+            "answers": [{ "label": "Yes" }, { "label": "No" }],
+            "answered": "Yes",
+        });
+        assert!(is_choice_answer(&single_choice, "Yes"));
+        assert!(!is_choice_answer(&single_choice, "custom typed reply"));
+
+        let multi_choice = json!({
+            "tag": "Q2",
+            "open": false,
+            "multiple": true,
+            "answers": [{ "label": "macOS" }, { "label": "Linux" }, { "label": "Windows" }],
+            "answered": "macOS, Linux",
+        });
+        assert!(is_choice_answer(&multi_choice, "macOS, Linux"));
+        assert!(!is_choice_answer(&multi_choice, "macOS, custom note"));
+
+        let task_done = json!({
+            "tag": "Q3",
+            "open": false,
+            "answers": [],
+            "answered": "Done",
+        });
+        assert!(is_choice_answer(&task_done, "Done"));
+        assert!(!is_choice_answer(&task_done, "my-typed-value-123"));
+
+        let mut item = json!({
+            "ref": "W7",
+            "asks": [
+                single_choice,
+                multi_choice,
+                {
+                    "tag": "Q4",
+                    "open": false,
+                    "answers": [{ "label": "Yes" }, { "label": "No" }],
+                    "answered": "my typed free-text answer",
+                },
+            ],
+            "history": [
+                { "kind": "answer", "text": "Q1: Yes", "at": "2026-12-28T10:00:00Z" },
+                { "kind": "answer", "text": "Q4: my typed free-text answer", "at": "2026-12-28T10:01:00Z" },
+                { "kind": "reply", "text": "another typed reply", "at": "2026-12-28T10:02:00Z" },
+            ],
+        });
+        redact_item_answers(&mut item);
+        assert_eq!(item["asks"][0]["answered"], "Yes");
+        assert_eq!(item["asks"][1]["answered"], "macOS, Linux");
+        assert_eq!(
+            item["asks"][2]["answered"],
+            "answered in the user's own words (25 characters; --answers shows them)"
+        );
+        assert_eq!(item["history"][0]["text"], "Q1: Yes");
+        assert_eq!(
+            item["history"][1]["text"],
+            "Q4: answered in the user's own words (25 characters; --answers shows them)"
+        );
+        assert_eq!(
+            item["history"][2]["text"],
+            "answered in the user's own words (19 characters; --answers shows them)"
+        );
     }
 }

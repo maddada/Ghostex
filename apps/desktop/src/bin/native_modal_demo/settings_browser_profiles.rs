@@ -1,4 +1,4 @@
-//! Preview fixtures for Settings > Browser Profiles: the app's `browserProfiles` answers from a
+//! Preview fixtures for Settings > Browser > Browser Profiles: the app's `browserProfiles` answers from a
 //! scripted list (Default, a renamed "Work" with an icon used by two projects, an unnamed
 //! Profile 3 used by nothing), which rename, icon and delete change like the app does.
 //!

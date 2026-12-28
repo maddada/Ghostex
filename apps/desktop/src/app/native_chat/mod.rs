@@ -21,6 +21,7 @@ mod api_error_card;
 mod approval;
 mod approval_text;
 mod ask_card;
+mod ask_piece;
 mod async_questions;
 mod attachment_previews;
 mod attachments;
@@ -205,6 +206,7 @@ pub(crate) mod markdown_style;
 // The preview half of the look is used by Settings' own include of this file.
 mod chat_extensions;
 mod hidden_work;
+mod last_picture;
 mod low_pane;
 #[allow(dead_code)]
 mod marked_look;
@@ -242,6 +244,7 @@ mod transcript_host;
 mod transcript_layout;
 mod transcript_menu;
 mod transcript_reveal;
+mod transcript_stage;
 mod visual;
 mod visual_popup;
 

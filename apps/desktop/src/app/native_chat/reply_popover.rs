@@ -2084,7 +2084,13 @@ impl ReplyPopover {
 
     /// The paperclip: pictures or files picked are saved into the field as pasted ones are.
     fn pick_files(&mut self, cx: &mut Context<Self>) {
+        use crate::app::helpers::file_dialog::*;
+
         self.picking = true;
+        let _ = self.chat.update(cx, |chat, cx| {
+            chat.reply_popover.attach_error = None;
+            cx.notify();
+        });
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -2092,29 +2098,47 @@ impl ReplyPopover {
             prompt: None,
         });
         let input = self.input.clone();
-        cx.spawn(async move |popover, cx| {
-            let picked = paths
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .flatten()
-                .unwrap_or_default();
-            let _ = popover.update(cx, |popover, cx| {
-                popover.picking = false;
-                let chat = popover.chat.clone();
-                cx.defer(move |cx| {
-                    let Some(main) = chat.upgrade().and_then(|chat| chat.read(cx).main_window)
-                    else {
-                        return;
-                    };
-                    let _ = main.update(cx, |_, window, cx| {
-                        let _ = chat.update(cx, |chat, cx| {
-                            chat.attach_reply_paths(picked, input, window, cx)
+        cx.spawn(
+            async move |popover, cx| match await_file_dialog(paths).await {
+                FileDialogOutcome::Picked(picked) => {
+                    let _ = popover.update(cx, |popover, cx| {
+                        popover.picking = false;
+                        let chat = popover.chat.clone();
+                        cx.defer(move |cx| {
+                            let Some(main) =
+                                chat.upgrade().and_then(|chat| chat.read(cx).main_window)
+                            else {
+                                return;
+                            };
+                            let _ = main.update(cx, |_, window, cx| {
+                                let _ = chat.update(cx, |chat, cx| {
+                                    chat.attach_reply_paths(picked, input, window, cx)
+                                });
+                            });
                         });
                     });
-                });
-            });
-        })
+                }
+                FileDialogOutcome::Cancelled => {
+                    let _ = popover.update(cx, |popover, _| {
+                        popover.picking = false;
+                    });
+                }
+                FileDialogOutcome::Unavailable(reason) => {
+                    log_file_dialog_unavailable("replyPopover.pickFiles", &reason);
+                    let _ = popover.update(cx, |popover, cx| {
+                        popover.picking = false;
+                        let _ = popover.chat.update(cx, |chat, cx| {
+                            chat.reply_popover.attach_error = Some(file_dialog_unavailable_line(
+                                FileDialogKind::File,
+                                Some("Paste a picture or file instead."),
+                            ));
+                            cx.notify();
+                        });
+                        cx.notify();
+                    });
+                }
+            },
+        )
         .detach();
     }
 

@@ -20,6 +20,7 @@ mod data;
 pub mod default_agent;
 pub mod download_proxy;
 pub mod file_opening;
+pub mod first_start;
 pub mod flow;
 pub mod folder_trust;
 mod general;
@@ -54,14 +55,16 @@ pub mod theme_colours;
 pub mod theme_roles;
 pub mod unsend;
 pub mod update_checks;
+pub mod windows_app;
 pub use search_keywords::{search_keywords, section_search_keywords};
 
 pub use data::{
     art_background_defaults, art_id_paints, artwork_by_id, artwork_file_name, clean_theme_fill,
     theme_gallery, your_image_key, Artwork, ARTWORKS, ARTWORK_RELEASE, BACKGROUNDS,
     BACKGROUND_KEYS, DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX, DEFAULT_LOOK_ID, DEFAULT_LOOK_NAME,
-    MAX_CHAT_STATUS_LINE_FONT_SIZE_PX, MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM,
-    MIN_CHAT_STATUS_LINE_FONT_SIZE_PX, NOTIFICATION_SOUND_VOLUME_KEY, YOUR_IMAGE_ART_ID,
+    DEFAULT_POP_UP_SECONDS, MAX_CHAT_STATUS_LINE_FONT_SIZE_PX, MAX_POP_UP_SECONDS,
+    MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM, MIN_CHAT_STATUS_LINE_FONT_SIZE_PX, MIN_POP_UP_SECONDS,
+    NOTIFICATION_SOUND_VOLUME_KEY, YOUR_IMAGE_ART_ID,
 };
 pub use hotkey_chords::{
     customized_normal_hotkey, hotkey_keystroke, platform_hotkey, terminal_hotkey,

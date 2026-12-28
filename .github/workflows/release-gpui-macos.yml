@@ -413,16 +413,19 @@ jobs:
         run: |
           chmod 755 \
             server/target/aarch64-apple-darwin/release/gxserver \
+            server/target/aarch64-apple-darwin/release/ghostex-mcp \
             .dependencies/zmx/zig-out/bin/zmx \
             apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray
           for output in \
             server/target/aarch64-apple-darwin/release/gxserver \
+            server/target/aarch64-apple-darwin/release/ghostex-mcp \
             .dependencies/zmx/zig-out/bin/zmx \
             apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray; do
             [[ -s "$output" ]] || { echo "::error::The macOS native runtime artifact is missing $output" >&2; exit 1; }
           done
           shasum -a 256 \
             server/target/aarch64-apple-darwin/release/gxserver \
+            server/target/aarch64-apple-darwin/release/ghostex-mcp \
             .dependencies/zmx/zig-out/bin/zmx \
             apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray
       - name: Await the first-use parts of this run (build-only)
@@ -699,6 +702,7 @@ jobs:
             echo '```'
             shasum -a 256 \
               server/target/aarch64-apple-darwin/release/gxserver \
+              server/target/aarch64-apple-darwin/release/ghostex-mcp \
               .dependencies/zmx/zig-out/bin/zmx \
               apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray
             echo '```'
@@ -710,6 +714,7 @@ jobs:
           name: release-macos-native-runtime-arm64
           path: |
             server/target/aarch64-apple-darwin/release/gxserver
+            server/target/aarch64-apple-darwin/release/ghostex-mcp
             .dependencies/zmx/zig-out/bin/zmx
             apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray
             build/release-symbols/helper-symbols/

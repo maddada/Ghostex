@@ -70,7 +70,7 @@ const GUIDE: [Lesson; 5] = [
     Lesson {
         title: "Answer on the page",
         prompt: Some("Search first, please."),
-        explanation: "Pick one, add a note and send. The coordinator passes it to the right agent.",
+        explanation: "Pick one, add a note and send. Your answer goes straight to the agent that made the page.",
         picture: Picture::Designs,
     },
     Lesson {
@@ -462,7 +462,7 @@ impl GpuiGhostexWayModalWindow {
             .text_size(px(16.))
             .line_height(px(24.))
             .child(tr_text(
-                "Open Ask Ghostex AI in the sidebar. Ask how something works or have it change a setting for you.",
+                "Open Ghostex AI in the sidebar. Ask how something works or have it change a setting for you.",
             ));
         div()
             .w_full()

@@ -79,6 +79,17 @@ pub fn true_from_a_copy(pill_id: &str) -> bool {
     )
 }
 
+/// The same for a document a renderer kept and shows again before the chat has one of its own (the
+/// desktop's `native_chat/last_picture.rs`): it is a copy too.
+pub fn leave_out_what_may_be_over(document: &mut serde_json::Value) {
+    if let Some(pills) = document["chatPills"].as_array_mut() {
+        pills.retain(|pill| pill["id"].as_str().is_some_and(true_from_a_copy));
+    }
+    if let Some(count) = document["openQuestions"].get_mut("pillCount") {
+        *count = 0.into();
+    }
+}
+
 /// Ghostex answered with the chat as it is now.
 pub fn confirmed(state: &mut ChatState) {
     if state.messages.saved_copy_since_ms.take().is_some() {

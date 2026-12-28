@@ -15,7 +15,7 @@ static DETECTED_SCALE: OnceLock<DetectedScale> = OnceLock::new();
 /// (`linux_display_scale_watch`).
 static LIVE_AUTOMATIC_SCALE: Mutex<Option<f32>> = Mutex::new(None);
 
-/// Where the scale the app runs at came from, for Settings > Interface > Display scale.
+/// Where the scale the app runs at came from, for Settings > General > Display scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScaleSource {
     /// `GPUI_X11_SCALE_FACTOR` was set before Ghostex started; it wins over Settings too.
@@ -154,7 +154,7 @@ pub(crate) fn automatic_scale_now(
     Some(server.xsettings_scale.unwrap_or(1.0))
 }
 
-/// Settings > Interface > Display scale when it is fixed, read straight from the settings file
+/// Settings > General > Display scale when it is fixed, read straight from the settings file
 /// because this runs before anything else has loaded it. Only read: a damaged file is left for
 /// the app's own settings load to repair, and counts as Automatic here.
 pub(crate) fn fixed_display_scale() -> Option<f32> {

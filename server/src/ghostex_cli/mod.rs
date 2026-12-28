@@ -56,7 +56,6 @@ mod gbots_team_cli;
 mod gbots_voice_cli;
 mod ghostex_app;
 mod ghostex_tools;
-mod ghostex_tools_mcp;
 mod grokbot_cli;
 pub mod guide;
 mod help_ask;

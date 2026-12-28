@@ -383,6 +383,7 @@ impl IslandsStage {
         let own = current == Some(carried.lane);
         let (open, lane) = (carried.open, carried.lane);
         let elsewhere = carried.elsewhere.clone();
+        self.note_tab_spots();
         let lands = (own || self.scene.in_overview()) && self.scene.carry(open, lane, at, boxed);
         self.wake(window, cx);
         match !lands && !boxed && (!own || self.scene.in_overview()) {

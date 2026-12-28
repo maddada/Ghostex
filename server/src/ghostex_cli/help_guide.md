@@ -86,8 +86,8 @@ they ask for one.
 
 4. To restyle Ghostex ("make it darker", "a blue theme", "more see-through",
    "a bigger font"), use `ghostex theme`. It changes the look settings of
-   the Settings > Interface pages (Themes, Text & Fonts, Size & Zoom, Window
-   & Layout) and the terminal's look (Settings > Terminal), several at once as
+   Settings > Themes, the font, size and window rows of Settings > General
+   and the terminal's look (Settings > Terminal), several at once as
    one change the user can undo:
 
    ```bash

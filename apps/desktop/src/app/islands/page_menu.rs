@@ -5,6 +5,7 @@ use gpui::{Context, Entity, Window, point, px};
 use serde_json::{Value, json};
 
 use super::page_bar::PageWish;
+use super::page_links::Near;
 use super::pages::PageKey;
 use crate::GhostexGpuiApp;
 use crate::app::browser_tab_sound::mute;
@@ -16,11 +17,19 @@ use crate::app::workspace_reconcile::browser_page_gpui_context_menu;
 use crate::cef;
 
 /// What an island's menu can do with its page, by what a picked row says.
-const HISTORY: (&str, &str, &str) = ("history", "History", "history");
+type PageRow = (&'static str, &'static str, &'static str);
+/// Only the pane's three dots have it: it is the project's, not that of one tab.
+///
+/// CDXC:Islands 2026-12-28 DECISION:
+/// User, of a tab's right-click menu: "why history in right click on tab? doesn't make sense keep it in 3 dots instead?"
+pub(super) const HISTORY: PageRow = ("history", "History", "history");
 pub(super) const OPEN_OUTSIDE: &str = "Open in default browser";
-const OUTSIDE: (&str, &str, &str) = ("openOutside", OPEN_OUTSIDE, "external-link");
+/// Only the menu of the page's own tab has it.
+pub(super) const DUPLICATE: PageRow = ("duplicate", "Duplicate", "copy-plus");
+const OUTSIDE: PageRow = ("openOutside", OPEN_OUTSIDE, "external-link");
 
-/// `outside`: the default browser can open the page, and no button in the bar does.
+/// `first`: the row that only this menu has. `outside`: the default browser can open the page, and no
+/// button in the bar does.
 ///
 /// CDXC:Islands 2026-12-25 DECISION:
 /// User, of these rows: "remove open in classic please and copy address and make open in default browser a button".
@@ -29,6 +38,7 @@ const OUTSIDE: (&str, &str, &str) = ("openOutside", OPEN_OUTSIDE, "external-link
 /// The button is right after the address, where Classic's toolbar has its own. Where none is drawn (a narrow bar, a tab in the background, the overview) this row is the only way, so it stays there.
 pub(super) fn page_rows(
     page: ContentId,
+    first: Option<PageRow>,
     muted: bool,
     outside: bool,
     row: impl Fn(&str, &str, Value) -> Value,
@@ -38,13 +48,14 @@ pub(super) fn page_rows(
         false => ("toggleMuted", "Mute tab", "volume-off"),
     };
     let outside = outside.then_some(OUTSIDE);
-    let rows = [HISTORY].into_iter().chain(outside).chain([mute]);
+    let rows = first.into_iter().chain(outside).chain([mute]);
     rows.map(|(does, label, icon)| row(label, icon, json!({ "do": does, "content": page.0 })))
         .collect()
 }
 
 pub(super) fn wish_of_row(does: &str) -> Option<PageWish> {
     Some(match does {
+        "duplicate" => PageWish::Duplicate,
         "history" => PageWish::History,
         "toggleMuted" => PageWish::ToggleMuted,
         "openOutside" => PageWish::OpenOutside {
@@ -79,6 +90,34 @@ impl GhostexGpuiApp {
         if self.titlebar_popup_menu_open(menu) {
             self.close_gpui_titlebar_popup(Some(menu), window, cx);
         }
+    }
+
+    pub(super) fn duplicate_island_page(
+        &mut self,
+        id: ContentId,
+        page: &PageKey,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.island_page_tab(page).filter(|tab| !tab.has_no_page()) else {
+            return;
+        };
+        let (machine, url, profile) = (
+            tab.remote_machine_id.clone(),
+            tab.url.clone(),
+            tab.profile_id,
+        );
+        let project = page.project.clone();
+        let Some(tab) = self.add_project_page(&project, machine, url) else {
+            return;
+        };
+        // With the sign-ins the page has.
+        if let Some(tabs) = self.browser_tabs_of_mut(&project)
+            && let Some(copy) = tabs.tabs.iter_mut().find(|copy| copy.id == tab)
+        {
+            copy.profile_id = profile;
+        }
+        self.islands_put_page(PageKey { project, tab }, Near::Tab(id), true, cx);
+        self.persist_shell_layout_state();
     }
 
     pub(super) fn toggle_island_page_muted(

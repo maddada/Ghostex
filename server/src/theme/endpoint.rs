@@ -653,6 +653,7 @@ const SAVED_THEME_EXCLUDED: &[&str] = &[
     "windowGlassVideoDark",
     "windowGlassVideoLight",
     "terminalBackgroundImage",
+    "popUpSeconds",
 ];
 
 /// Settings a look is made of that have no row of their own (matches `WITHOUT_ROWS` in

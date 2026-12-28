@@ -101,9 +101,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("grokWebLogins", J::Arr(&[])),
     // The sidebar ⋯ menu's links, each `{ "id", "name", "url" }` (packages/gx-core/src/custom_links.rs). In no Settings > Sync category: a localhost link points at the computer it was added on.
     ("customLinks", J::Arr(&[])),
-    // CDXC:SessionLinks 2026-10-27 SEE-ALSO: `SessionLinksDisplay` in packages/gx-core/src/sidebar_view/links.rs (what each value shows). The default is Badge (2026-10-27: "and also please make the sidebar show as badge by default"), which replaces the 2026-10-24 Always default.
+    // CDXC:SessionLinks 2026-10-27 SEE-ALSO: `SessionLinksDisplay` in packages/gx-core/src/sidebar_view/links.rs (what each value shows). The default is Off (2026-12-28), which replaces the 2026-10-27 Badge default.
     ("showCoordinatorLinks", J::Bool(false)),
-    ("sidebarSessionLinks", J::Str("badge")),
+    ("sidebarSessionLinks", J::Str("off")),
     // CDXC:SessionLinks 2026-10-24 SEE-ALSO: native_sidebar/links_list.rs; the links list's folded groups, kept app-wide (Merged or closed and Removed folded until opened).
     (
         "sessionLinksFoldedGroups",
@@ -600,6 +600,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("closeSidePanelWithLastTab", J::Bool(true)),
     // CDXC:Browser 2026-12-27 DECISION in the desktop's app/open_outside.rs: off by default.
     ("keepPageOpenWhenOpenedOutside", J::Bool(false)),
+    // CDXC:Settings 2026-12-28 DECISION in general/theme.rs.
+    ("popUpSeconds", J::Num(super::DEFAULT_POP_UP_SECONDS)),
     ("sidebarTooltipDelayMs", J::Num(600.0)),
     // CDXC:Sidebar 2026-06-05-04:40:
     // First-run reset target is 275px, but users can change this Settings
@@ -880,7 +882,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Coordinators 2026-12-10 SEE-ALSO: per-project Reply-length check and Coordinator reminders switches (GitHub #1534), `{ "<projectId>": { replyLengthCheck, replyMaxLines, replyMaxChars, reminders } }`; empty is the recommended setup (server/src/coordinators/project_checks.rs holds the decision).
     ("coordinatorChecksByProject", J::Obj(&[])),
     ("chatQuietViewChats", J::Bool(true)),
-    ("chatQuietViewExpandLast", J::Bool(true)),
+    ("chatQuietViewExpandLast", J::Bool(false)),
     // CDXC:Coordinators 2026-11-05 DECISION: the Board pill opens the side list until the user picks Columns (extras/coordinator_board/ in gx-chat-core).
     ("coordinatorBoardView", J::Str("list")),
     // CDXC:Coordinators 2026-11-10 DECISION: the board's columns view collapses any column to its strip; Finished today starts collapsed (apps/desktop/src/app/native_chat/coordinator_board/columns.rs `board_columns_body`).

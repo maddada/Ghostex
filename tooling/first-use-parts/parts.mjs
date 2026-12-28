@@ -28,7 +28,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { componentsGithubRepo } from '../release-gpui/components-repo.mjs';
@@ -149,7 +149,13 @@ function bundleInputs(entry) {
     for (const [, name] of readFileSync(join(root, path), 'utf8').matchAll(
       /(?:from|import)\s*\(?\s*['"]([^'"\n]+)['"]/g
     )) {
-      const local = name.startsWith('@/') ? name.slice(2) : name.startsWith('.') ? join(dirname(path), name) : null;
+      // With / on Windows too: its `join` writes \, and a file that is also imported as "@/…" counted
+      // twice there, so Windows named another version than Linux and macOS.
+      const local = name.startsWith('@/')
+        ? name.slice(2)
+        : name.startsWith('.')
+          ? posix.join(posix.dirname(path), name)
+          : null;
       if (local === null) {
         packages.add(
           name
@@ -314,13 +320,21 @@ function check(platform, manifestPath, carried) {
   }
 }
 
-function matrix(all) {
-  const include = parts.flatMap((part) => {
+export function matrix(all) {
+  const raw = parts.flatMap((part) => {
     const done = all ? [] : publishedAssets(part.name);
     return Object.entries(RUNNERS)
       .filter(([platform]) => (platform === 'any') === Boolean(part.holds.any) && platformOf(part, platform))
       .filter(([platform]) => !done.includes(`${archiveName(part.name, platform)}.sha256`))
-      .map(([platform, runner]) => ({ part: part.name, platform, runner }));
+      .map(([platform, runner]) => ({ part: part.name, platform, runner, version: versionOf(part.name) }));
+  });
+  const windowsTotal = raw.filter((entry) => entry.platform.startsWith('windows-')).length;
+  let windowsIndex = 0;
+  const include = raw.map((entry) => {
+    if (!entry.platform.startsWith('windows-')) return { ...entry, certumSlot: '' };
+    const certumSlot = `${windowsIndex}/${windowsTotal}`;
+    windowsIndex += 1;
+    return { ...entry, certumSlot };
   });
   return { include };
 }
