@@ -559,7 +559,7 @@ impl IslandsStage {
         self.announce(cx);
     }
 
-    /// The island of `id` is as wide as one with a `kind`, or as it is now (`Scene::as_wide_as`).
+    /// The island of `id` stays as wide as it is, or as one with a `kind` (`Scene::as_wide_as`).
     pub(super) fn as_wide_as(
         &mut self,
         id: ContentId,
