@@ -508,7 +508,11 @@ impl Render for GhostexGpuiApp {
                 // Ghostex Flow is in place of every pane: a session asleep in one behind it would wake
                 // and take the letter typed in an island.
                 let panes_hear = !this.islands_on();
+                // A field of a page in the sessions column's place, such as the Agents Hub's search,
+                // keeps its letters too.
                 if panes_hear
+                    && (this.takeover_page_on().is_none()
+                        || this.root_or_nothing_focused(window, cx))
                     && this.wake_focused_sleeping_command_placeholder_from_keystroke(
                         &event.keystroke,
                         cx,
@@ -518,7 +522,7 @@ impl Render for GhostexGpuiApp {
                     cx.stop_propagation();
                     return;
                 }
-                // So is a page in the sessions column's place, such as the Agents Hub's search.
+                // Such a page is in place of the chats as well.
                 if panes_hear
                     && this.takeover_page_on().is_none()
                     && this.wake_focused_sleeping_agents_placeholder_from_keystroke(

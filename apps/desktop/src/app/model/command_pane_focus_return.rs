@@ -141,33 +141,14 @@ pub(crate) fn gpui_app_modal_has_required_live_command_session(
 pub(crate) fn gpui_app_modal_command_return_focus_target(
     modal: GpuiAppModalKind,
     open_message: &serde_json::Value,
-    shell_focus: ShellFocusTarget,
     command_pane: &CommandPaneModel,
 ) -> Option<CommandPaneAppModalReturnFocusTarget> {
     /*
-    CDXC:FocusRouting 2026-06-25-22:13:
-    App-modal dismissal should remember only a command-pane terminal target. Rename Session and Delayed Send parse the requested external `G{u64}` bridge id into an internal numeric command session id and reject stale or malformed ids; unrelated app modals may return to the currently shell-focused expanded command group. Keep the target runtime-only and bounded to command group/session ids, with no titles, paths, command text, terminal output, URLs, or modal payload details.
+    CDXC:FocusRouting 2026-12-28 WHY:
+    Only a dialog about one command tab (Rename Session, Delayed Send) remembers a terminal to go back to: the tab it was asked for, which need not be the focused one. It parses the requested external `G{u64}` bridge id into an internal numeric command session id and rejects stale or malformed ids. Every other dialog goes back to what shell focus names when it closes. They used to remember the focused terminal as well, but most leave the main window usable, so closing Settings took the keyboard from the chat the user had moved to, or back to a command tab they had left (#3039). Supersedes the 2026-06-25 rule that any dialog may return to the command group focused when it opened.
     */
-    if matches!(
-        modal,
-        GpuiAppModalKind::RenameSession | GpuiAppModalKind::DelayedSend
-    ) {
-        let session_id =
-            gpui_app_modal_requested_live_command_session_id(modal, open_message, command_pane)?;
-        return gpui_app_modal_command_return_focus_target_for_session(command_pane, session_id);
-    }
-
-    // Settings and the Docs window leave the main window usable, so shell focus alone names what had
-    // the keyboard last, also after another command tab was picked meanwhile.
-    if modal.uses_settings_slot() {
-        return None;
-    }
-
-    if shell_focus != ShellFocusTarget::CommandPane || !command_pane.focused_group_dock_visible() {
-        return None;
-    }
-
-    let (_group_id, session_id) = command_pane.focused_group_active_session_id()?;
+    let session_id =
+        gpui_app_modal_requested_live_command_session_id(modal, open_message, command_pane)?;
     gpui_app_modal_command_return_focus_target_for_session(command_pane, session_id)
 }
 

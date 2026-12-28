@@ -413,12 +413,8 @@ impl GhostexGpuiApp {
         );
         let window_size = modal.window_size_for_open(&open_message);
         let window_title = self.gpui_app_modal_window_title(modal);
-        let return_focus_target = gpui_app_modal_command_return_focus_target(
-            modal,
-            &open_message,
-            self.shell_focus,
-            &self.command_pane,
-        );
+        let return_focus_target =
+            gpui_app_modal_command_return_focus_target(modal, &open_message, &self.command_pane);
         if let Some(handle) = self.app_modal_window {
             // The window loads one extension's page, so only the same extension reuses it.
             let same_modal = handle
@@ -665,7 +661,7 @@ impl GhostexGpuiApp {
     /// CDXC:FocusRouting 2026-09-26 DECISION:
     /// User: whenever a modal is shown on top of the app, the focus goes back to the last pane that had it when the modal goes away.
     /// A modal never changes shell focus, so shell focus still names that pane; the keyboard handoff re-focuses whatever it holds (terminal, chat composer, browser page, docs page), because the click that opened the modal (the sidebar, a header button) can have moved the physical focus elsewhere.
-    /// A command terminal captured at open time wins until shell focus moves off the command pane (`set_shell_focus_with_terminal_handoff`), which only a window that leaves the main one usable allows, and a handoff the modal's own action already requested (Quick Access opening a session, a picker launching an agent) is left to run instead of being replaced.
+    /// The command tab a dialog was asked for (Rename Session, Delayed Send) wins unless shell focus has left the command pane since (`set_shell_focus_with_terminal_handoff`), and a handoff the modal's own action already requested (Quick Access opening a session, a picker launching an agent) is left to run instead of being replaced.
     pub(crate) fn restore_keyboard_focus_after_app_modal(&mut self, cx: &mut gpui::Context<Self>) {
         // Schedule the next held modal before activating the main window so a drained modal opens
         // first and sets `native_app_modal` before `activate_main_window_after_app_modal` checks
@@ -681,6 +677,7 @@ impl GhostexGpuiApp {
             && restore_command_pane_app_modal_return_focus(&mut self.command_pane, target)
         {
             self.focus_command_pane(cx);
+            self.pending_keyboard_handoff_returns_from_modal = true;
             self.scroll_command_group_active_tab(target.group_id);
             self.scroll_focused_command_active_tab();
             self.persist_shell_layout_state();

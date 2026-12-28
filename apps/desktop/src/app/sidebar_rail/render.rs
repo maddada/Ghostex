@@ -1008,11 +1008,18 @@ impl GhostexGpuiApp {
             .when(key == "remote", |button| {
                 // Preserve Remote's keyboard focus stop and visible ring when moved.
                 let ring = appearance.ring;
-                button.focusable().tab_stop(true).focus_visible(move |v| {
-                    v.shadow(crate::app::native_sidebar::focus_order::sidebar_focus_ring(
-                        ring, 1., true,
-                    ))
-                })
+                button
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |v| {
+                        v.shadow(crate::app::native_sidebar::focus_order::sidebar_focus_ring(
+                            ring, 1., true,
+                        ))
+                    })
+                    // A press leaves the keyboard where it is, as `rail_plain_button` does.
+                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                        window.prevent_default();
+                    })
             })
             .relative()
             .flex_shrink_0()

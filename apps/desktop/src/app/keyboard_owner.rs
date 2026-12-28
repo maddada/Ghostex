@@ -68,6 +68,7 @@ impl GhostexGpuiApp {
         self.pending_keyboard_handoff = Some(request);
         self.keyboard_handoff_requested_at = Some(std::time::Instant::now());
         self.pending_keyboard_handoff_returns_from_modal = false;
+        self.pending_keyboard_handoff_over_dialog = self.dialog_open();
         self.pending_session_chat_typed_keys
             .retain(|session_id, _| request.session_id == Some(*session_id));
     }
@@ -400,6 +401,30 @@ impl GhostexGpuiApp {
                 .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
+    /// A dialog other than Settings and Docs, which live in a slot of their own, is open.
+    fn dialog_open(&self) -> bool {
+        self.native_app_modal.is_some() || self.app_modal_window.is_some()
+    }
+
+    /// Whether the keyboard is in a page in the sessions column's place (the Agents Hub, Media Gen)
+    /// while shell focus still names the command pane, which such a page never takes it from.
+    fn takeover_field_has_keyboard(&self, window: &Window, cx: &gpui::App) -> bool {
+        !self.islands_on()
+            && self.shell_focus == ShellFocusTarget::CommandPane
+            && self.takeover_page_on().is_some()
+            && !self.root_or_nothing_focused(window, cx)
+            && self
+                .focused_gpui_engine_terminal_view()
+                .is_none_or(|view| !view.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    /// Nothing in the window holds GPUI focus, or it is parked on the root.
+    pub(crate) fn root_or_nothing_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        window
+            .focused(cx)
+            .is_none_or(|focused| focused == self.root_action_focus_handle)
+    }
+
     /// Executes a pending keyboard handoff outside `GhostexGpuiApp::render` (for example on a
     /// click or hotkey). An unrendered `NativeChatView` stays parked on the root until render
     /// puts it in the dispatch tree.
@@ -434,7 +459,12 @@ impl GhostexGpuiApp {
         // whose page was still being created, a pane still mounting) used to land when its surface
         // arrived, focusing that surface under the dialog: typing into Add Worktree went nowhere
         // until the pane was hidden. It waits for the dialog to close, then lands as it would have.
-        if self.native_app_modal.is_some() || self.app_modal_window.is_some() {
+        // One asked for with the dialog already open lands once this window is the active one: the
+        // user went back to it past a dialog that leaves it usable (a pinned Live page), and what
+        // they type must not stay with the field that had the keyboard before.
+        if self.dialog_open()
+            && !(self.pending_keyboard_handoff_over_dialog && window.is_window_active())
+        {
             return;
         }
         // CDXC:FocusRouting 2026-12-28 WHY:
@@ -454,7 +484,8 @@ impl GhostexGpuiApp {
         Quick Access and the new-thread picker close when they lose activation, through the same path as Escape. A click into a main-window text field (sidebar rename, terminal search, browser find or address bar) dismisses them, and the modal's return handoff must not pull the keyboard back out of that field.
         */
         if std::mem::take(&mut self.pending_keyboard_handoff_returns_from_modal)
-            && self.main_window_text_field_owns_focus(window, cx)
+            && (self.main_window_text_field_owns_focus(window, cx)
+                || self.takeover_field_has_keyboard(window, cx))
         {
             self.pending_keyboard_handoff = None;
             return;
@@ -659,23 +690,18 @@ impl GhostexGpuiApp {
         window: &Window,
         cx: &gpui::App,
     ) -> bool {
-        let Some(focused) = window.focused(cx) else {
-            return true;
-        };
         // A focused terminal deliberately lets composition keys reach the platform text input
         // handler. Forwarding them again would commit the accent early.
-        if focused == terminal.read(cx).focus_handle(cx) {
+        if terminal.read(cx).focus_handle(cx).is_focused(window) {
             return self.island_terminal_hears_no_letters(cx);
         }
-        if focused == self.root_action_focus_handle {
-            return true;
-        }
-        let dialog_open = self.native_app_modal.is_some() || self.app_modal_window.is_some();
-        self.pending_keyboard_handoff
-            .is_some_and(|pending| pending.target == self.shell_focus)
-            && !dialog_open
-            && self.native_sidebar.menu.is_none()
-            && !self.main_window_text_field_owns_focus(window, cx)
+        self.root_or_nothing_focused(window, cx)
+            || (self
+                .pending_keyboard_handoff
+                .is_some_and(|pending| pending.target == self.shell_focus)
+                && !self.dialog_open()
+                && self.native_sidebar.menu.is_none()
+                && !self.main_window_text_field_owns_focus(window, cx))
     }
 
     /// CDXC:FocusRouting 2026-10-10 WHY:
