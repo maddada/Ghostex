@@ -348,6 +348,15 @@ fn list(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer<Value
     }))
 }
 
+/// Whether a request to delete means this box: one by its id, one by its name in the worktree, or all
+/// of the worktree.
+fn to_drop(row: &store::RunBox, worktree: &std::path::Path, request: &CloudRunsParams) -> bool {
+    let named = |wanted: &Option<String>, name: &str| wanted.as_ref().is_none_or(|it| it == name);
+    std::path::Path::new(&row.worktree) == worktree
+        && named(&request.box_id, &row.id)
+        && named(&request.box_name, &row.name)
+}
+
 /// Deletes the worktree's boxes, or the one named.
 fn drop_boxes(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer<Value> {
     let worktree = match &request.box_id {
@@ -361,13 +370,7 @@ fn drop_boxes(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer
     let open = store::open_runs(paths)?;
     let mut dropped = Vec::new();
     for row in store::live_boxes(paths)? {
-        if std::path::Path::new(&row.worktree) != worktree
-            || (request.box_id.as_ref()).is_some_and(|id| *id != row.id)
-            || request
-                .box_name
-                .as_ref()
-                .is_some_and(|name| *name != row.name)
-        {
+        if !to_drop(&row, &worktree, request) {
             continue;
         }
         if let Some(run) = open
@@ -424,4 +427,57 @@ fn projects(
         })
         .collect();
     Ok(json!({ "projects": rows }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ghostex_gx_protocol::cloud_box::CloudProviderId;
+
+    fn row(id: &str, name: &str, worktree: &str) -> store::RunBox {
+        store::RunBox {
+            id: id.into(),
+            project_key: String::new(),
+            project_name: "Cake shop".into(),
+            worktree: worktree.into(),
+            name: name.into(),
+            size: ghostex_gx_cloud::run_box::run_sizes(&CloudProviderId::Instabox, false)[0],
+            provider: CloudProviderId::Instabox,
+            provider_box_id: "m-1".into(),
+            root: String::new(),
+            have: Default::default(),
+            created_ms: 0,
+            deleted_ms: None,
+            uses: Vec::new(),
+            awake_since_ms: 0,
+            awake_until_ms: 0,
+        }
+    }
+
+    #[test]
+    fn one_box_of_a_project_is_deleted_by_its_id() {
+        let boxes = [
+            row("run-1", "main", "/shop"),
+            row("run-2", "tests", "/shop"),
+            row("run-3", "main", "/blog"),
+        ];
+        let dropped = |request: CloudRunsParams| {
+            let shop = std::path::Path::new("/shop");
+            (boxes.iter())
+                .filter(|row| to_drop(row, shop, &request))
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>()
+        };
+        let by_id = CloudRunsParams {
+            box_id: Some("run-2".into()),
+            ..CloudRunsParams::default()
+        };
+        assert_eq!(dropped(by_id), ["run-2"]);
+        let by_name = CloudRunsParams {
+            box_name: Some("main".into()),
+            ..CloudRunsParams::default()
+        };
+        assert_eq!(dropped(by_name), ["run-1"]);
+        assert_eq!(dropped(CloudRunsParams::default()), ["run-1", "run-2"]);
+    }
 }

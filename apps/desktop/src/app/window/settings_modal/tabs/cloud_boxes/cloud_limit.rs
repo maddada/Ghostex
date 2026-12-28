@@ -249,7 +249,9 @@ impl CloudBoxesTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut line = String::new();
+        let mut line =
+            ghostex_i18n::tr("Boxes agents start. At the limit, builds stop and agents ask you.")
+                .to_string();
         let mut controls = h_flex()
             .max_w_full()
             .flex_wrap()
@@ -265,7 +267,6 @@ impl CloudBoxesTab {
                 } else {
                     ghostex_i18n::tr_args("Lowered to ${limit} for today.", &args)
                 };
-                line.push(' ');
                 let kept = limit.kept_usd;
                 controls = controls.child(settings_button(
                     p,
@@ -299,9 +300,6 @@ impl CloudBoxesTab {
         } else {
             controls = controls.child(ghostex_i18n::tr("Reading…"));
         }
-        line.push_str(ghostex_i18n::tr(
-            "Boxes agents start. At the limit, builds stop and agents ask you.",
-        ));
         cost_row(
             p,
             "today",
