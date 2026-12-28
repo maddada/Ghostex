@@ -373,8 +373,7 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|key| self.session_popup_shell_session(key))
             .and_then(|id| self.agents_terminal_agent_icon(id));
-        // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
-        window.set_window_title(&crate::app::screenshot_mode::masked_string(title.clone()));
+        crate::app::window::window_name::name_window(window, &title, cx);
         // The selected session's Work panel, from the popup's own header.
         let work = active
             .as_ref()

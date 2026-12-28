@@ -244,6 +244,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// `title` came with the open (a page card); a page opened from a plain link to its address
     /// has none, so it takes the page's own title once the page reports it.
     title_known: bool,
+    /// The title the page itself last reported.
+    page_title: Option<String>,
     /// What the page is loaded from: `url` with the app's theme and `gx-floating=1`.
     page_url: String,
     surface: Option<Entity<CefSurface>>,
@@ -468,6 +470,7 @@ impl GpuiVisualPageModalWindow {
             palette,
             url,
             title_known: title.is_some(),
+            page_title: None,
             title: title.unwrap_or_else(|| "Live page".to_string()),
             page_url,
             surface: None,
@@ -1015,15 +1018,22 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// A page opened without a title (a plain link to its address) is named by its own title,
-    /// which its pill shows while it is hidden.
+    /// which its window and its pill while hidden show. So is any page once that title changes:
+    /// the window shows another page or a newer version of it.
     fn take_page_title(&mut self, title: String, cx: &mut Context<Self>) {
         let title = title.trim();
-        if self.title_known || title.is_empty() || title.starts_with("http") {
+        if title.is_empty() || title.starts_with("http") {
+            return;
+        }
+        let before = self.page_title.replace(title.to_string());
+        let changed = before.is_some_and(|before| before != title);
+        if self.title_known && !changed {
             return;
         }
         if self.title != title {
             self.title = title.to_string();
             (self.host)(VisualPageModalCommand::TabChanged, cx);
+            cx.notify();
         }
     }
 
@@ -1440,6 +1450,9 @@ impl Render for GpuiVisualPageModalWindow {
         if broadcast != self.broadcast_loaded {
             self.broadcast_loaded = broadcast;
             self.reload_page(cx);
+        }
+        if !self.beside() {
+            super::window_name::name_window(window, &self.title, cx);
         }
         let p = self.palette;
         let band = self.top_band(window, cx);

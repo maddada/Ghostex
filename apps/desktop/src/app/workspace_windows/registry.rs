@@ -467,27 +467,17 @@ pub(crate) fn release_all_popups_held_for_return(cx: &mut App) {
     }
 }
 
-/// Names the window after its project, so Mission Control, the Dock menu and the Window menu
-/// tell the windows apart. Called while the window draws, so the title is set on the next turn
-/// rather than inside the draw; costs a comparison when nothing changed.
+/// Names the window after its project, so the taskbar, Mission Control, the Dock menu and the Window
+/// menu tell the windows apart. Called while the window draws; costs a comparison when nothing
+/// changed.
 pub(crate) fn sync_workspace_window_title(window: &Window, project_name: &str, cx: &mut App) {
     // The system's window list shows on a stream too: Broadcast mode masks the project name, and
     // a change of the switch changes the title, so it is set again (CDXC:ScreenshotMode
     // 2026-12-16 in app/screenshot_mode.rs).
-    let masked_name = crate::app::screenshot_mode::masked_string(project_name);
-    let project_name = masked_name.as_str();
-    let (title, label) =
-        if project_name.is_empty() || project_name == TITLEBAR_PROJECT_LABEL_FALLBACK {
-            (
-                TITLEBAR_PROJECT_LABEL_FALLBACK.to_string(),
-                TITLEBAR_PROJECT_LABEL_FALLBACK.to_string(),
-            )
-        } else {
-            (
-                format!("{project_name} - {TITLEBAR_PROJECT_LABEL_FALLBACK}"),
-                project_name.to_string(),
-            )
-        };
+    let mut label = crate::app::screenshot_mode::masked_string(project_name);
+    if label.is_empty() {
+        label = TITLEBAR_PROJECT_LABEL_FALLBACK.to_string();
+    }
     let window_id = gpui::Window::window_handle(window).window_id();
     let changed = WORKSPACE_WINDOWS.with(|windows| {
         let mut windows = windows.borrow_mut();
@@ -497,19 +487,42 @@ pub(crate) fn sync_workspace_window_title(window: &Window, project_name: &str, c
         else {
             return false;
         };
-        if entry.title == title {
+        if entry.label == label && !entry.title.is_empty() {
             return false;
         }
-        entry.title = title.clone();
         entry.label = label;
         true
     });
     if changed {
-        window.defer(cx, move |window, cx| {
-            window.set_window_title(&title);
-            refresh_ghostex_gpui_main_menus(cx);
-        });
+        retitle_workspace_windows(cx);
     }
+}
+
+/// Gives every workspace window the title its project asks for: "acme - Ghostex", numbered as in the
+/// Window menu while several show the same project. Set on the next turn, never inside a draw.
+fn retitle_workspace_windows(cx: &mut App) {
+    let rows = workspace_window_menu_rows();
+    let retitled = WORKSPACE_WINDOWS.with(|windows| {
+        let mut retitled = Vec::new();
+        for (entry, row) in windows.borrow_mut().iter_mut().zip(rows) {
+            let title = if entry.label == TITLEBAR_PROJECT_LABEL_FALLBACK {
+                row.label
+            } else {
+                format!("{} - {TITLEBAR_PROJECT_LABEL_FALLBACK}", row.label)
+            };
+            if entry.title != title {
+                entry.title = title.clone();
+                retitled.push((entry.handle, title));
+            }
+        }
+        retitled
+    });
+    cx.defer(move |cx| {
+        for (handle, title) in retitled {
+            let _ = handle.update(cx, |_, window, _| window.set_window_title(&title));
+        }
+        refresh_ghostex_gpui_main_menus(cx);
+    });
 }
 
 /// A window closed. Forgets it when it was a workspace window: a window the user closed while
@@ -535,7 +548,7 @@ pub(crate) fn workspace_window_closed(window_id: WindowId, cx: &mut App) -> Work
     if ACTIVE_WINDOW_NUMBER.get() == Some(closed.number) {
         ACTIVE_WINDOW_NUMBER.set(None);
     }
-    cx.defer(refresh_ghostex_gpui_main_menus);
+    retitle_workspace_windows(cx);
     if remaining.is_empty() {
         persist_workspace_window_frame_now(closed.slot, closed.frame.as_ref());
         return WorkspaceWindowClosed::Last;
