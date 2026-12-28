@@ -10216,7 +10216,7 @@
     {
       "key": "interfaceScalePercent",
       "title": "Scale (%)",
-      "subtitle": "Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. The top bar of Flow's panes and the notifications list follow it. Other menus, dialogs and Classic's header keep their size. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.",
+      "subtitle": "Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.",
       "tab": "sizeZoom",
       "tabTitle": "Size & Zoom",
       "group": "appearance",
@@ -11115,8 +11115,8 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [
-        "allPanes",
         "flow",
+        "allPanes",
         "search",
         "heyGhostex",
         "allAutomations",
@@ -11142,8 +11142,8 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [
-        "allPanes",
         "flow",
+        "allPanes",
         "search",
         "settings"
       ],

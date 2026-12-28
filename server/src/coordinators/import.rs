@@ -28,7 +28,8 @@ use super::coming_pages::transfer_open_coming_pages;
 use super::digest::record_coordinator_digest;
 use super::handoff::{
     find_imported_item, find_orphaned_started_threads, handoff_item_fingerprint,
-    record_imported_item, transfer_supplementary_handoff_state, ReceiptEntry, TransferReceipt,
+    record_imported_item, record_skipped_pending_deliveries, transfer_scheduled_reminders,
+    transfer_supplementary_handoff_state, ReceiptEntry, TransferReceipt,
 };
 use super::panel::refresh_coordinator_panels;
 use super::read_grants::clear_read_grants;
@@ -1404,10 +1405,27 @@ pub(crate) fn run_coordinator_import_in_transaction(
         }
     }
 
-    // 7b. Transfer scheduled reminders, armed delayed sends, queued prompts, pending passive
-    //     digests, held `--with-next` notes, and explicitly selected owner-approved notes.
-    let extra = if options.transfer_pending {
-        transfer_supplementary_handoff_state(
+    // 7b. Transfer pending scheduled self-reminders, armed delayed sends, queued prompts, pending
+    //     passive digests, held `--with-next` notes, and explicitly selected owner-approved notes
+    //     when permitted (`options.transfer_pending`). When not permitted, keep pending reminders
+    //     and deliveries on the source coordinator and list every skipped item in `receipt.skipped`
+    //     so nothing is ever left behind silently (GitHub #2798).
+    let (moved_scheduled_reminders, skipped_scheduled_reminders, extra) = if options
+        .transfer_pending
+    {
+        let scheduled = transfer_scheduled_reminders(
+            db,
+            &dest_session,
+            source_key,
+            dest_key,
+            &dest_ref,
+            options,
+        )?;
+        receipt.moved.extend(scheduled.receipt_entries.moved);
+        receipt
+            .already_owned
+            .extend(scheduled.receipt_entries.already_owned);
+        let extra = transfer_supplementary_handoff_state(
             db,
             &source_coord,
             source_key,
@@ -1415,9 +1433,11 @@ pub(crate) fn run_coordinator_import_in_transaction(
             &source_ref,
             &dest_ref,
             options,
-        )?
+        )?;
+        (scheduled.moved_rows, Vec::new(), extra)
     } else {
-        Default::default()
+        let skipped = record_skipped_pending_deliveries(db, source_key, &source_ref, &mut receipt)?;
+        (Vec::new(), skipped, Default::default())
     };
     if extra.queued_suggestions_moved {
         let record = |key: &SessionKey| {
@@ -1658,7 +1678,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
         + moved_suggestions.len()
         + moved_reminders.len()
         + moved_statuses.len()
-        + extra.scheduled_reminders_moved
+        + moved_scheduled_reminders.len()
         + extra.delayed_sends_moved
         + extra.queued_prompts_moved
         + extra.digest_lines_moved
@@ -1677,7 +1697,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
         "suggestions": moved_suggestions.len(),
         "reminders": moved_reminders.len(),
         "statuses": moved_statuses.len(),
-        "scheduledReminders": extra.scheduled_reminders_moved,
+        "scheduledReminders": moved_scheduled_reminders.len(),
+        "skippedScheduledReminders": skipped_scheduled_reminders.len(),
         "delayedSends": extra.delayed_sends_moved,
         "queuedPrompts": extra.queued_prompts_moved,
         "digestLines": extra.digest_lines_moved,
@@ -1761,6 +1782,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
                             &moved_coming_pages,
                             &moved_suggestions,
                             &moved_reminders,
+                            &moved_scheduled_reminders,
+                            &skipped_scheduled_reminders,
                             &moved_statuses,
                             &skipped_sleeping_threads,
                             left_resolved_or_closed_count,
@@ -1840,9 +1863,9 @@ pub(crate) fn run_coordinator_import_in_transaction(
         if !moved_reminders.is_empty() {
             parts.push(plural(moved_reminders.len(), "reminder"));
         }
-        if extra.scheduled_reminders_moved > 0 {
+        if !moved_scheduled_reminders.is_empty() {
             parts.push(plural(
-                extra.scheduled_reminders_moved,
+                moved_scheduled_reminders.len(),
                 "scheduled reminder",
             ));
         }
@@ -1902,6 +1925,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
         "comingPages": moved_coming_pages,
         "suggestions": moved_suggestions,
         "reminders": moved_reminders,
+        "scheduledReminders": moved_scheduled_reminders,
+        "skippedScheduledReminders": skipped_scheduled_reminders,
         "statuses": moved_statuses,
         "skippedSleepingThreads": skipped_sleeping_threads,
         "skippedAlreadyShippedLater": skipped_shipped_later,

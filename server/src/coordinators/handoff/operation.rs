@@ -123,43 +123,20 @@ fn create_final_v2_successor(
     let mut req = Map::new();
     req.insert("projectId".into(), json!(source_key.0));
     req.insert("title".into(), json!(raw_title));
-    if let Some(agent_id) = source_session
-        .get("agentId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-    {
-        req.insert("agentId".into(), json!(agent_id));
-    }
-    if let Some(runtime) = source_session
-        .get("runtimeSettings")
-        .and_then(Value::as_object)
-    {
-        for key_name in ["agentModel", "agentEffort", "account", "agentSessionMode"] {
-            if let Some(val) = runtime.get(key_name) {
-                if !val.is_null() {
-                    req.insert(key_name.into(), val.clone());
-                }
-            }
-        }
-        let mut launch_settings = Map::new();
-        for key_name in ["agentCommand", "icon"] {
-            if let Some(val) = runtime.get(key_name).and_then(Value::as_str) {
-                if !val.trim().is_empty() {
-                    launch_settings.insert(key_name.into(), json!(val));
-                }
-            }
-        }
-        if !launch_settings.is_empty() {
-            req.insert("launchSettings".into(), Value::Object(launch_settings));
-        }
-    }
+    super::super::v2_rollout::populate_successor_session_create_params(
+        &mut req,
+        &project,
+        &source_session,
+        source_key,
+    );
     req.insert(
         "coordinator".into(),
         json!({ "goal": "", "instructions": "", "firstRequest": "" }),
     );
     let mut prepared_req = crate::server::prepare_coordinator_create_params(&req)?;
     crate::no_project::place_home_cwd(&project, &mut prepared_req);
-    let create_params = create_agent_session_params_for_project(db, &project, &prepared_req)?;
+    let create_params =
+        super::super::v2_rollout::create_successor_session_params(db, &project, &prepared_req)?;
     let created_session = repository.create_session(&create_params, false)?;
     let new_project_id = created_session
         .get("projectId")

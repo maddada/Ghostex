@@ -37,7 +37,7 @@ pub(crate) fn gpui_create_local_project_workspace_agent(
         GpuiLocalWorkspaceSessionKey,
         GpuiLocalWorkspaceAttachTerminalPlan,
     ),
-    String,
+    GpuiGxserverRpcError,
 > {
     let key = gpui_create_local_project_workspace_agent_record(
         project_id,
@@ -54,7 +54,7 @@ pub(crate) fn gpui_create_local_project_workspace_agent(
         Ok(plan) => Ok((key, plan)),
         Err(message) => {
             gpui_close_command_terminal_gxserver_session(&key);
-            Err(message)
+            Err(message.into())
         }
     }
 }
@@ -67,11 +67,13 @@ pub(crate) fn gpui_create_local_project_workspace_agent_record(
     first_input_draft: Option<&str>,
     agent_model: Option<&str>,
     agent_effort: Option<&str>,
-) -> Result<GpuiLocalWorkspaceSessionKey, String> {
+) -> Result<GpuiLocalWorkspaceSessionKey, GpuiGxserverRpcError> {
     if !gpui_remote_sidebar_project_id_allowed(project_id)
         || !gpui_remote_sidebar_agent_id_allowed(agent_id)
     {
-        return Err("The selected project agent is unavailable.".to_string());
+        return Err("The selected project agent is unavailable."
+            .to_string()
+            .into());
     }
     let mut runtime_settings = serde_json::Map::new();
     if let Some(id) = account_id {
@@ -102,7 +104,7 @@ pub(crate) fn gpui_create_local_project_workspace_agent_record(
     if let Some(effort) = agent_effort.filter(|value| !value.trim().is_empty()) {
         create_params["agentEffort"] = serde_json::json!(effort);
     }
-    let result = gpui_gxserver_rpc_result(
+    let result = gpui_gxserver_rpc_result_with_code(
         "/api/createAgentSession",
         &create_params,
         Duration::from_secs(15),
@@ -120,7 +122,9 @@ pub(crate) fn gpui_create_local_project_workspace_agent_record(
     if !gpui_remote_sidebar_project_id_allowed(created_project_id.as_str())
         || !gpui_remote_sidebar_session_id_allowed(session_id.as_str())
     {
-        return Err("gxserver returned an invalid agent session id.".to_string());
+        return Err("gxserver returned an invalid agent session id."
+            .to_string()
+            .into());
     }
     let key = GpuiLocalWorkspaceSessionKey {
         project_id: created_project_id,
