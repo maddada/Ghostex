@@ -158,12 +158,12 @@ impl SoundPlayerView {
     fn button(&self, phase: SoundPhase, cx: &mut Context<Self>) -> AnyElement {
         let (look, s) = (&self.look, self.look.scale);
         let (icon, label) = match phase {
-            SoundPhase::Still => ("titlebar/player-play.svg", "Play"),
-            SoundPhase::Paused => ("titlebar/player-play.svg", "Resume"),
-            SoundPhase::Playing => ("titlebar/player-pause.svg", "Pause"),
-            SoundPhase::Loading => ("titlebar/loader2.svg", "Cancel"),
+            SoundPhase::Still => ("titlebar/player-play.svg", ghostex_i18n::tr("Play")),
+            SoundPhase::Paused => ("titlebar/player-play.svg", ghostex_i18n::tr("Resume")),
+            SoundPhase::Playing => ("titlebar/player-pause.svg", ghostex_i18n::tr("Pause")),
+            SoundPhase::Loading => ("titlebar/loader2.svg", ghostex_i18n::tr("Cancel")),
         };
-        let label = ghostex_i18n::tr(label).to_string();
+        let label = label.to_string();
         let glyph = svg()
             .path(icon)
             .size(px(15.0 * s))

@@ -220,7 +220,8 @@ fn sound_block(found: Found, of: SoundsOf, written_at: Option<i64>) -> Option<Se
         }
         Found::Link { uri, name, mime } => {
             if let Some(path) = local_path(&uri) {
-                return Some(kept_block(&path, name.as_deref()));
+                let own = path.file_name().map(|name| name.to_string_lossy());
+                return Some(kept_block(&path, name.as_deref().or(own.as_deref())));
             }
             let address = OpenAiAddress::parse(&uri)?;
             let extension = mime
@@ -234,7 +235,7 @@ fn sound_block(found: Found, of: SoundsOf, written_at: Option<i64>) -> Option<Se
                 &digest(address.without_signature().as_bytes()),
             ));
             if path.is_file() {
-                return Some(kept_block(&path, name.as_deref()));
+                return Some(kept_block(&path, Some(shown)));
             }
             let fresh = written_at
                 .is_none_or(|at| chrono::Utc::now().timestamp_millis() - at < LINK_LIFE_MS);
@@ -273,14 +274,14 @@ fn local_path(uri: &str) -> Option<PathBuf> {
 }
 
 fn kept_block(path: &Path, name: Option<&str>) -> SessionChatBlock {
-    let shown = path.to_string_lossy();
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or("wav");
     SessionChatBlock::SoundRef {
-        path: Some(shown.clone().into_owned()),
-        name: Some(sound_file::clean_name(name.unwrap_or(&shown), extension)),
+        path: Some(path.to_string_lossy().into_owned()),
+        // A sound that came without a name has none: its file's says nothing to a person.
+        name: name.map(|name| sound_file::clean_name(name, extension)),
         length_ms: sound_length_ms(path),
         state: None,
         failure: None,
@@ -479,6 +480,55 @@ fn log_failure(reason: &str) {
 }
 
 fn fetch(address: &str, path: &Path) -> Result<(), &'static str> {
+    if write_whole(path, &download(address)?) {
+        Ok(())
+    } else {
+        Err("it could not be written")
+    }
+}
+
+/// The first sound in what an agent printed, as its bytes, for Media Gen; `None` when it holds
+/// none. Blocks while a link is read, and reads only the links [`OpenAiAddress`] allows.
+#[allow(dead_code)]
+pub(crate) fn first_sound(value: &Value) -> Option<Result<Vec<u8>, &'static str>> {
+    use base64::Engine as _;
+    let mut first = None;
+    collect(value, 0, &mut |found| {
+        if first.is_some() {
+            return;
+        }
+        first = match found {
+            Found::Data { base64, .. }
+                if base64.len() as u64 > sound_file::MAX_SOUND_BYTES * 4 / 3 + 4 =>
+            {
+                Some(Err("it is too large"))
+            }
+            Found::Data { base64, .. } => {
+                let bytes = base64::engine::general_purpose::STANDARD.decode(base64);
+                Some(bytes.map_err(|_| "it is no sound").and_then(checked))
+            }
+            Found::Link { uri, .. } => {
+                OpenAiAddress::parse(&uri).map(|address| download(address.0.as_str()))
+            }
+            Found::Kept(_) => None,
+        };
+    });
+    first
+}
+
+/// The bytes when they are a sound of a size the player takes.
+fn checked(bytes: Vec<u8>) -> Result<Vec<u8>, &'static str> {
+    if bytes.len() as u64 > sound_file::MAX_SOUND_BYTES {
+        return Err("it is too large");
+    }
+    if sound_file::sniff(&bytes).is_none() {
+        return Err("it is no sound");
+    }
+    Ok(bytes)
+}
+
+/// Reads the sound behind an [`OpenAiAddress`].
+fn download(address: &str) -> Result<Vec<u8>, &'static str> {
     let agent = crate::http_agent::build_agent(
         crate::http_agent::config()
             .https_only(true)
@@ -501,17 +551,7 @@ fn fetch(address: &str, path: &Path) -> Result<(), &'static str> {
         .take(sound_file::MAX_SOUND_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "the connection broke off")?;
-    if bytes.len() as u64 > sound_file::MAX_SOUND_BYTES {
-        return Err("it is too large");
-    }
-    if sound_file::sniff(&bytes).is_none() {
-        return Err("it is no sound");
-    }
-    if write_whole(path, &bytes) {
-        Ok(())
-    } else {
-        Err("it could not be written")
-    }
+    checked(bytes)
 }
 
 /// Whether an MCP call of Codex asks its sound plugin for a sound.

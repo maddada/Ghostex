@@ -29,13 +29,16 @@ pub(crate) use look::{SoundLook, sound_player};
 /// How often a playing sound's position is read.
 const TICK: Duration = Duration::from_millis(200);
 
-/// What a sound's bytes are, once they are here. The web page has no files and takes only bytes.
+/// What a sound's bytes are, once they are here. The web page has no files: it takes bytes, or an
+/// address its audio element may read where the page's own code may not (gxserver's file links).
 #[derive(Clone)]
 pub(crate) enum SoundData {
     #[cfg_attr(ghostex_web, allow(dead_code))]
     File(PathBuf),
     #[cfg_attr(not(ghostex_web), allow(dead_code))]
     Bytes(Arc<[u8]>),
+    #[cfg(ghostex_web)]
+    Address(String),
 }
 
 /// Why a sound does not play.
