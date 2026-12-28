@@ -414,3 +414,136 @@ async fn executor_setup_refuses_unsigned_wrong_domain_tampered_noprompt_unpaired
         .expect("still pending");
     assert_eq!(still.status, ApprovalStatus::Pending);
 }
+
+#[tokio::test]
+async fn mesh_phone_backfill_enables_older_paired_row_and_refuses_mismatches() {
+    use crate::remote_access::{mesh_phones, StoredDeviceKey};
+    use ghostex_pair_route::phones::{row_id, ApprovesWith, Card};
+
+    let (_temp, state) = temp_state();
+    let (device_keypair, device_pub_b64) = new_p256_key();
+    let (approver_keypair, approver_pub_b64) = new_p256_key();
+    let (other_keypair, other_pub_b64) = new_p256_key();
+    let _ = (device_keypair, other_keypair);
+
+    let mesh_id = row_id(&state.metadata.server_id, "phone-mesh-old");
+    let token = crate::auth::mint_device_api_token();
+    let tools = mesh_phones::Tools {
+        paths: state.paths.clone(),
+        tailcat: state.tailcat_runtime.clone(),
+        tokens: state.device_api_tokens.clone(),
+        security: state.security.clone(),
+    };
+    let card = Card {
+        name: "Older mesh phone".to_string(),
+        platform: "android".to_string(),
+        device_key: device_pub_b64.clone(),
+        ssh_key:
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII6H2ItzXhMok/wLl3qiXgbUEJTCLsoMO+I3XoVqHPV/ test"
+                .to_string(),
+        easy_key: None,
+        approver_key: Some(ApprovesWith {
+            algorithm: "ecdsaP256Sha256".to_string(),
+            public_key: approver_pub_b64.clone(),
+        }),
+        n: 0,
+    };
+
+    let db = crate::storage::open_gxserver_database(&state.paths).expect("db");
+    let repo = RemotePairingRepository::new(&db);
+
+    // Pre-#3038 mesh-paired row: status=Paired, matching device_key, approver_key_id=None.
+    let older_row = RemotePairedDeviceRecord {
+        id: mesh_id.clone(),
+        name: "Older mesh phone".to_string(),
+        platform: "android".to_string(),
+        ssh_key_fingerprint: "SHA256:mesh-old".to_string(),
+        api_token_hash: Some(crate::auth::hash_device_api_token(&token)),
+        paired_at: "2026-12-26T10:00:00.000Z".to_string(),
+        status: PairedDeviceStatus::Paired,
+        device_key: Some(StoredDeviceKey {
+            algorithm: "ecdsaP256Sha256".to_string(),
+            public_key: device_pub_b64.clone(),
+            key_id: "dk-old".to_string(),
+        }),
+        approver_key_id: None,
+        ..Default::default()
+    };
+    repo.insert_device(&older_row)
+        .expect("insert older mesh row");
+    crate::remote_access::reload_device_api_tokens(&db, &state.device_api_tokens)
+        .expect("reload tokens");
+
+    // 1. Mismatched device_key is refused and leaves approver_key_id None.
+    let mut foreign_card = card.clone();
+    foreign_card.device_key = other_pub_b64.clone();
+    assert!(!mesh_phones::backfill_approver_key(&tools, &db, &older_row, &foreign_card).unwrap());
+    assert!(repo
+        .find_device(&mesh_id)
+        .unwrap()
+        .unwrap()
+        .approver_key_id
+        .is_none());
+
+    // 2. Non-mesh row id is refused.
+    let mut non_mesh_row = older_row.clone();
+    non_mesh_row.id = "direct-phone-1".to_string();
+    assert!(!mesh_phones::backfill_approver_key(&tools, &db, &non_mesh_row, &card).unwrap());
+
+    // 3. Legacy row is refused.
+    let mut legacy_row = older_row.clone();
+    legacy_row.status = PairedDeviceStatus::Legacy;
+    assert!(!mesh_phones::backfill_approver_key(&tools, &db, &legacy_row, &card).unwrap());
+
+    // 4. Matching signed mesh card backfills approver_key_id and enables Executor approval.
+    assert!(mesh_phones::backfill_approver_key(&tools, &db, &older_row, &card).unwrap());
+    let updated = repo.find_device(&mesh_id).unwrap().unwrap();
+    let backfilled_key_id = updated
+        .approver_key_id
+        .clone()
+        .expect("approver_key_id backfilled");
+
+    // 5. A second backfill never overwrites an existing approver_key_id.
+    let mut different_approver_card = card.clone();
+    different_approver_card.approver_key = Some(ApprovesWith {
+        algorithm: "ecdsaP256Sha256".to_string(),
+        public_key: other_pub_b64,
+    });
+    assert!(
+        !mesh_phones::backfill_approver_key(&tools, &db, &updated, &different_approver_card)
+            .unwrap()
+    );
+    assert_eq!(
+        repo.find_device(&mesh_id)
+            .unwrap()
+            .unwrap()
+            .approver_key_id
+            .as_deref(),
+        Some(backfilled_key_id.as_str())
+    );
+    drop(db);
+
+    // 6. The backfilled older mesh-paired phone can now sign and approve UseLocalExecutor.
+    let (session, action_req, pending) =
+        create_executor_request(&state, SensitiveAction::UseLocalExecutor);
+    let payload = executor_setup_payload(&state.metadata.server_id, &pending).unwrap();
+    let (status, body) = approve(
+        &state,
+        &token,
+        &pending.id,
+        &sign_b64(&approver_keypair, &payload),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(body["result"]["request"]["status"], "approved");
+    state
+        .security
+        .approvals
+        .consume(
+            &pending.id,
+            &session,
+            &action_req,
+            crate::security::now_ms(),
+        )
+        .expect("consume approved request");
+}

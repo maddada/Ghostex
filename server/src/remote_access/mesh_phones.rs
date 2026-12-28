@@ -61,8 +61,9 @@ pub(crate) fn add(
 ) -> Result<Added> {
     let repository = RemotePairingRepository::new(db);
     let key = parse_ssh_public_key(&card.ssh_key)?;
-    if repository.find_device(id)?.is_some() {
+    if let Some(existing) = repository.find_device(id)? {
         add_easy_key(tools, db, id, card)?;
+        backfill_approver_key(tools, db, &existing, card)?;
         return Ok(Added::Ready);
     }
     if !prompt && keys_need_a_prompt()? {
@@ -155,6 +156,44 @@ fn prepared_approver_key(id: &str, card: &Card) -> Option<ApproverKey> {
             added_at_ms: 0,
         })
         .ok()
+}
+
+/// Backfills `approver_key_id` for a mesh-paired phone added before #3038 persisted it on the
+/// SQLite row. Only binds when the row is an active `Paired` mesh row (`is_row`) with no existing
+/// `approver_key_id` and the exact same proven `device_key.public_key` as the signed mesh `card`.
+pub(crate) fn backfill_approver_key(
+    tools: &Tools,
+    db: &Connection,
+    existing: &RemotePairedDeviceRecord,
+    card: &Card,
+) -> Result<bool> {
+    if !ghostex_pair_route::phones::is_row(&existing.id)
+        || existing.status != PairedDeviceStatus::Paired
+        || existing.approver_key_id.is_some()
+    {
+        return Ok(false);
+    }
+    let same_device_key = existing
+        .device_key
+        .as_ref()
+        .is_some_and(|stored| stored.public_key == card.device_key);
+    if !same_device_key {
+        return Ok(false);
+    }
+    let Some(approver_key) = prepared_approver_key(&existing.id, card) else {
+        return Ok(false);
+    };
+    if let Some(stored) = tools.security.approver_keys.get(&approver_key.key_id) {
+        if matches!(
+            stored.presence,
+            ApproverPresence::NoPrompt | ApproverPresence::Other(_)
+        ) {
+            return Ok(false);
+        }
+    } else {
+        add_approver_key(tools, approver_key.clone());
+    }
+    RemotePairingRepository::new(db).set_approver_key_id(&existing.id, &approver_key.key_id)
 }
 
 /// What the phone approves with, unless this computer knows that key from a pairing of its own.
