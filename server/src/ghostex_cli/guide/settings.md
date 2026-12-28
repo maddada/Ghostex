@@ -794,7 +794,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 
 ### What it costs
 
-- **Today** `cloudBoxesDailyLimit` (Settings UI row without a settings key; use `ghostex settings open`): What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start cost today, and the daily limit for them, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.
+- **Daily limit** `cloudBoxesDailyLimit` (Settings UI row without a settings key; use `ghostex settings open`): What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start cost today, and what they may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.
 - **This month** `cloudBoxesSpend` (Settings UI row without a settings key; use `ghostex settings open`): What your Cloud Boxes cost this month, per service and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.
 - **Monthly limit** `cloudBoxesMonthlyCapUsd` (number 0 to 10000 step 1 default 0): Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the limit off.
 ### Your boxes
