@@ -702,7 +702,7 @@ fn layer_element(window: AnyWindowHandle) -> Option<AnyElement> {
             // CDXC:ContextMenus 2026-12-28 WHY: Without this the press moved the keyboard off the
             // field or its caret elsewhere, and the selected text lost its highlight.
             if event.button == gpui::MouseButton::Left {
-                window.prevent_default();
+                super::menu_press::press_only_closes_menu(window, cx);
             }
             close_text_field_menu(cx)
         });

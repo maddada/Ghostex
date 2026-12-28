@@ -489,7 +489,7 @@ impl ChatOptionMenu {
     }
 
     /// Closes the menu the user clicked away from, leaving focus where the click put it.
-    fn dismiss(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app::native_chat) fn dismiss(&mut self, cx: &mut Context<Self>) {
         if self.closed {
             return;
         }

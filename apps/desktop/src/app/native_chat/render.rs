@@ -526,6 +526,7 @@ impl Render for NativeChatView {
             .role(gpui::Role::Group)
             .aria_label("Session chat")
             .child(crate::app::window::menu_press::watch_presses())
+            .child(self.watch_composer_menu_presses(cx))
             /*
             CDXC:SessionChat 2026-09-28 WHY:
             User: clicking the chat transcript and then typing must send the keys to the chat box (the 2026-09-22 background typing decision in edit_shortcuts.rs). A press on empty transcript space hit nothing focusable, so focus stayed wherever it was and the keys never passed this view's capture listener, which is what hands them to the composer. The view takes focus itself; GPUI gives a press to the innermost focusable element, so the composer, the answer fields and the transcript text keep their own clicks.
@@ -549,15 +550,7 @@ impl Render for NativeChatView {
                 p.background
             })
             .text_color(p.primary)
-            .capture_any_mouse_down(
-                cx.listener(|chat, event: &gpui::MouseDownEvent, window, _| {
-                    super::focus::reclaim_keyboard_focus(window);
-                    if event.button == gpui::MouseButton::Left && chat.press_closes_composer_menu()
-                    {
-                        window.prevent_default();
-                    }
-                }),
-            )
+            .capture_any_mouse_down(|_, window, _| super::focus::reclaim_keyboard_focus(window))
             .capture_action(cx.listener(Self::scroll_bottom_action))
             .capture_action(cx.listener(Self::tray_hotkey_action))
             .capture_action(cx.listener(Self::open_search_action))

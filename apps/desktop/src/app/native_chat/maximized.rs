@@ -47,6 +47,7 @@ impl Render for MaximizedComposer {
                 .justify_center()
                 .bg(scrim)
                 .child(crate::app::window::menu_press::watch_presses())
+                .child(chat.watch_composer_menu_presses(cx))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|chat, _, _, cx| chat.close_maximized(cx)),

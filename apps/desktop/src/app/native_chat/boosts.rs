@@ -1140,12 +1140,44 @@ impl NativeChatView {
         }
     }
 
-    /// Whether the press landing now is the one that closes the chat box's right-click menu.
+    /// Watches the chat's frame for the press that closes the chat box's right-click menu. Draw it
+    /// after `watch_presses`, which counts the presses.
     ///
-    /// CDXC:SessionChat 2026-12-28 WHY: The text selected in the chat box has to stay selected and highlighted after a click beside its menu, as with a system menu and in every other text field (`layer_element` in window/text_field_menu.rs). So such a press leaves the keyboard in the chat box (render.rs prevents its default), and the box ignores it. Buttons still take it: a click on another menu's button opens that menu at once.
-    pub(super) fn press_closes_composer_menu(&self) -> bool {
-        self.chat_menu_is_open(COMPOSER_MENU_TRIGGER)
-            || self.menu_toggle.just_dismissed(COMPOSER_MENU_TRIGGER)
+    /// CDXC:SessionChat 2026-12-29 WHY: The text selected in the chat box has to stay selected and highlighted after a click beside its menu, as with a system menu and in every other text field (`layer_element` in window/text_field_menu.rs). So such a press only closes the menu, while a click on another menu's button still opens that one at once. It listens on the window because the chat box hides the chat's root from the pointer. A session pop-up on Linux tells the menu of no press, so the menu is closed here.
+    pub(super) fn watch_composer_menu_presses(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::Styled as _;
+        let chat = cx.weak_entity();
+        gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
+                    if phase != gpui::DispatchPhase::Capture
+                        || event.button != gpui::MouseButton::Left
+                        || !bounds.contains(&event.position)
+                    {
+                        return;
+                    }
+                    let closes = chat.update(cx, |chat, cx| {
+                        if chat.chat_menu_is_open(COMPOSER_MENU_TRIGGER) {
+                            if let Some(menu) = chat.option_menu.clone() {
+                                // It tells the chat, which is busy here.
+                                cx.defer(move |cx| menu.update(cx, |menu, cx| menu.dismiss(cx)));
+                            }
+                            return true;
+                        }
+                        chat.menu_toggle.just_dismissed(COMPOSER_MENU_TRIGGER)
+                    });
+                    if closes.unwrap_or(false) {
+                        crate::app::window::menu_press::press_only_closes_menu(window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// A pick of Cut, Copy, Paste or Select All in the chat box's right-click menu: the field's
