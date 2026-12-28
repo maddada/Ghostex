@@ -595,6 +595,8 @@ fn dock_changes_at(
         || (state.extras.panels.taken_back_notice.as_ref())
             .is_some_and(|notice| notice.until_ms > now_ms)
         || state.extras.panels.inbox_dismiss_all.is_some()
+        || !state.extras.panels.inbox_catch_up.held.is_empty()
+        || !state.extras.panels.inbox_catch_up.pages.is_empty()
         || (state.extras.panels.inbox_snooze_all.as_ref())
             .is_some_and(|press| press.expires_at_ms > now_ms)
         || !state.questions.later.removing.is_empty()

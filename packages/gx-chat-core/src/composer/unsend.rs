@@ -18,6 +18,10 @@
 //! Windows and Linux) sends everything that waits only from an empty, focused chat box; anywhere
 //! else it stays what it was.
 //!
+//! CDXC:SessionChat 2026-12-28 DECISION:
+//! User: "The num, how I have it, should apply for both. If I have 5 seconds' undo, I should see a toast for 5 seconds so I can undo what I just did". The same setting holds every answer given outside the open chat (the Inbox, Catch up, Live pages, notices), behind a toast with Undo. Supersedes "Messages only" there; a question answered in its own chat still goes right away.
+//! SEE-ALSO: extras/inbox_undo.rs, apps/desktop/src/app/pending_actions.rs, apps/mobile/app/src/chat/native/cards/pageAnswers.ts.
+//!
 //! How it works:
 //! - The Send action carries `unsendMs` from a host that draws the countdown. A host that does not
 //!   (an older phone) sends at once as before, so nothing ever waits unseen.

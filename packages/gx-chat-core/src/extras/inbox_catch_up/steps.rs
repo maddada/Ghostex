@@ -12,9 +12,6 @@ use crate::state::{ChatContext, ChatState};
 use super::super::page_menu::{self, PageAnswer};
 use super::{Past, Took};
 
-/// How long gxserver holds an approval back (`UNDO_WAIT_MS`, server/src/session_needs_you/review.rs),
-/// less a moment for the call.
-const APPROVAL_MS: i64 = 9_000;
 const TIMER: &str = "extras.catchUpApproved";
 
 /// One step of the run.
@@ -92,7 +89,7 @@ pub(super) fn standing(state: &ChatState) -> &[Step] {
 /// Notes `step`, and has the notice drawn again when its Undo is over.
 pub(super) fn note(state: &mut ChatState, context: &ChatContext, mut step: Step) {
     if !step.approval.is_empty() {
-        step.until_ms = Some(context.now_millis() + APPROVAL_MS);
+        step.until_ms = Some(context.now_millis() + super::super::inbox_review::undo_ms(context));
     }
     let run = &state.extras.panels.inbox_catch_up;
     step.fresh = run.fresh.clone();
@@ -122,12 +119,15 @@ pub(super) fn tick(state: &mut ChatState) {
     }
 }
 
-/// The answer that waited out its Undo is on its way. A snoozed or dismissed item can still be
+/// The answer to `item` that waited out its Undo is on its way. A snoozed or dismissed item can still be
 /// brought back, as Restore on its row does (`looking`).
-pub(super) fn went_out(state: &mut ChatState) {
+pub(super) fn went_out(state: &mut ChatState, item: &str) {
     let run = &mut state.extras.panels.inbox_catch_up;
     for step in &mut run.steps {
-        if step.took == Took::Held && step.until_ms.is_some() {
+        if step.took == Took::Held
+            && step.until_ms.is_some()
+            && step.ids.iter().any(|id| id == item)
+        {
             let closed = step.ids.iter().all(|id| {
                 (run.settled.iter())
                     .any(|(known, how)| known == id && matches!(&**how, "snoozed" | "dismissed"))
@@ -158,14 +158,25 @@ pub(super) fn take(state: &mut ChatState, context: &ChatContext) -> Option<Step>
 
 /// `(undo, done)` of the run's document. `done` is the notice: `{what, title, undo}`, its `undo`
 /// `null` once the step went out. `undo` is `{label, command}` for a renderer that only draws what
-/// can be taken back.
-pub(super) fn values(steps: &[Step], past: &Past, now_ms: i64) -> (Value, Value) {
+/// can be taken back. `typed` is the row it answered and the words, which a renderer puts back in
+/// its Reply box.
+pub(super) fn values(
+    steps: &[Step],
+    typed: Option<(&str, String)>,
+    past: &Past,
+    now_ms: i64,
+) -> (Value, Value) {
     let Some(step) = steps.last() else {
         return (Value::Null, Value::Null);
     };
     let comes_back = !step.is_out() || step.ids.iter().all(|id| past.way_back(id).is_some());
     let command = if step.can_undo(now_ms) && comes_back {
-        json!({ "type": "inboxCatchUp", "op": "undo" })
+        let mut command = json!({ "type": "inboxCatchUp", "op": "undo" });
+        if let Some((row, words)) = typed {
+            command["row"] = json!(row);
+            command["typed"] = json!(words);
+        }
+        command
     } else {
         Value::Null
     };

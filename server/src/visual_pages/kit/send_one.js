@@ -1,8 +1,8 @@
 /* "Send this one": on a page with 5 or more questions, one card goes to the agent on its own and folds to a line that says how it is going; the rest of the page stays open. The user's decisions and the rules are on server/src/visual_pages/cards.rs, which keeps what was sent (`ghostex.sentCards`, by question key) and answers the page's `/card`.
    A press shows at once (the user's decision on kit/steady.js): the card folds on the click and Ghostex hears of it right after. `known` is what Ghostex said last, `going` the presses it has not answered yet, and `cards` the two together, which is all the page shows. A press that fails is taken back out: the card opens again with its answer and says why.
    `host` is what setup.js lends: `busy()` says why nothing can go yet (or ""), `redraw()` brings the page's other parts up to date (options, boxes, the count, the main button), `save()` keeps the draft, `saved()` promises whether it is with Ghostex, `say(text)` tells the reader what they can't see from here, `place` holds their place (kit/steady.js), and `done(answers)` closes a page whose last card went out. Returns null on a page that has no single cards. */
-/* ONE_HOLD: how long Ghostex holds a card for Unsend (UNSEND_WINDOW_MS in cards.rs), for the countdown until it says so itself. */
-var ONE_MIN=5,ONE_HOLD=5000,ONE_STATES={held:"Sent",sending:"Sending\u2026",sent:"Sent",working:"Working",finished:"Finished",left:"Left open",failed:"Not sent yet"};
+/* ONE_HOLD: how long Ghostex holds a card for Unsend (Settings > Chat, `unsendMs` of /draft), for the countdown until it says so itself. */
+var ONE_MIN=5,ONE_HOLD=5000,holdKnown=false,ONE_STATES={held:"Sent",sending:"Sending\u2026",sent:"Sent",working:"Working",finished:"Finished",left:"Left open",failed:"Not sent yet"};
 function sendOne(questions,host){
   var api=window.ghostex;
   if(!api||api.exported||api.shared)return null;
@@ -183,7 +183,7 @@ function sendOne(questions,host){
     clearTimeout(timer);timer=0;if(looking||previewing)return;
     looking=true;var at=asked;wait=Math.min(30000,(wait||4000)*1.4);
     api.__cards().then(function(j){
-      looking=false;
+      looking=false;if(j&&typeof j.unsendMs==="number"){ONE_HOLD=j.unsendMs;holdKnown=true;}
       if(j&&at===asked&&!going.length&&!units.some(function(u){return u.busy;})){
         take(j.sentCards);
         if(j.answered&&!closed&&!previewing&&questions.every(function(q){return !!cards[q.key];})){var all={};questions.forEach(function(q){Object.assign(all,cards[q.key].answers);});host.done(all);}
@@ -301,7 +301,9 @@ function sendOne(questions,host){
     start:function(){
       var kept=api.__draft("reopened");reopened={};
       if(!closed&&Array.isArray(kept))kept.forEach(function(k){if(cards[k])reopened[k]=true;});
-      settle(true,{still:true});if(Object.keys(cards).length)look();
+      settle(true,{still:true});
+      /* The first look also says how long a card waits. */
+      if(Object.keys(cards).length||(folds.length&&!holdKnown))look();
     },
     preview:function(on){previewing=on;place.keep(draw,{still:true});if(!on)plan();},
     /* Submit sends what is left, once Ghostex answered every press, or it would send that card a second time. A card open for a change goes first, or its edit would be lost: the rest leaves it out. */

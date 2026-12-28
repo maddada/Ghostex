@@ -174,6 +174,15 @@ pub(crate) struct GpuiChatUndoToast {
 }
 
 impl GpuiChatUndoToast {
+    /// Whether what it takes back goes out by itself when the toast is over: it is then too late, so
+    /// the toast doesn't wait for the pointer.
+    pub(crate) fn ends_on_time(&self) -> bool {
+        ["undoPageSend", "undoCaptureSend"]
+            .iter()
+            .any(|own| self.command[own].is_string())
+            || matches!(self.command["op"].as_str(), Some("undoHeld" | "undoPage"))
+    }
+
     pub(crate) fn run(&self, cx: &mut gpui::App) {
         if let Some(run) = &self.run {
             run(cx);
