@@ -771,35 +771,36 @@ struct MacosCodeSignatureInfo {
     enforces_library_validation: bool,
 }
 
+/// Reads what `codesign -d --verbose=4` printed. It prints exactly one `TeamIdentifier=` line
+/// ("not set" without a team); none means the output cannot be read, and more than one means a
+/// line break in a file name or identifier added a line, so both are refused.
 #[cfg(any(target_os = "macos", test))]
-fn parse_macos_code_signature_info(diagnostics: &str) -> MacosCodeSignatureInfo {
+fn parse_macos_code_signature_info(diagnostics: &str) -> Result<MacosCodeSignatureInfo, String> {
     const CS_ADHOC: u32 = 0x0000_0002;
     const CS_REQUIRE_LV: u32 = 0x0000_2000;
     const CS_RUNTIME: u32 = 0x0001_0000;
 
-    let team_identifier = diagnostics.lines().find_map(|line| {
-        line.trim()
-            .strip_prefix("TeamIdentifier=")
-            .map(str::trim)
-            .filter(|value| !value.is_empty() && *value != "not set")
-            .map(str::to_string)
-    });
-
-    let has_adhoc_signature = diagnostics
+    let mut team_lines = diagnostics
         .lines()
-        .any(|line| line.trim() == "Signature=adhoc");
+        .filter_map(|line| line.strip_prefix("TeamIdentifier="));
+    let team_identifier = match (team_lines.next(), team_lines.next()) {
+        (Some("not set"), None) => None,
+        (Some(team), None) if !team.trim().is_empty() => Some(team.to_string()),
+        _ => return Err("codesign did not report one clear signing team.".to_string()),
+    };
+
+    let has_adhoc_signature = diagnostics.lines().any(|line| line == "Signature=adhoc");
 
     let mut saw_code_directory = false;
     let mut all_adhoc_flag = true;
     let mut enforces_library_validation = false;
 
     for line in diagnostics.lines() {
-        let trimmed = line.trim();
-        if !trimmed.starts_with("CodeDirectory ") {
+        if !line.starts_with("CodeDirectory ") {
             continue;
         }
         saw_code_directory = true;
-        let parsed_flags = trimmed.split_whitespace().find_map(|token| {
+        let parsed_flags = line.split_whitespace().find_map(|token| {
             let value = token.strip_prefix("flags=")?;
             let hex = value
                 .strip_prefix("0x")
@@ -829,11 +830,11 @@ fn parse_macos_code_signature_info(diagnostics: &str) -> MacosCodeSignatureInfo 
         enforces_library_validation = true;
     }
 
-    MacosCodeSignatureInfo {
+    Ok(MacosCodeSignatureInfo {
         team_identifier,
         is_adhoc: has_adhoc_signature && all_adhoc_flag,
         enforces_library_validation,
-    }
+    })
 }
 
 /// Checks that the running app can load a CEF framework that already passed
@@ -910,7 +911,12 @@ fn code_signature_info(path: &Path) -> Result<MacosCodeSignatureInfo, String> {
         ));
     }
     let diagnostics = String::from_utf8_lossy(&output.stderr);
-    Ok(parse_macos_code_signature_info(&diagnostics))
+    parse_macos_code_signature_info(&diagnostics).map_err(|error| {
+        format!(
+            "Could not inspect code signature for {}: {error}",
+            path.display()
+        )
+    })
 }
 
 fn expected_cef_component_version() -> String {
@@ -1099,46 +1105,76 @@ Signature=adhoc
 TeamIdentifier=not set
 ";
 
+    fn parsed_signature(diagnostics: &str) -> MacosCodeSignatureInfo {
+        parse_macos_code_signature_info(diagnostics).expect("readable codesign output")
+    }
+
+    #[test]
+    fn unreadable_or_ambiguous_codesign_output_is_refused() {
+        for diagnostics in [
+            "",
+            "Signature=adhoc\n",
+            "CodeDirectory v=20400 size=1 flags=0x2(adhoc) hashes=1+0\nSignature=adhoc\n",
+            "TeamIdentifier=\n",
+            " TeamIdentifier=KTKP595G3B\n",
+        ] {
+            assert!(
+                parse_macos_code_signature_info(diagnostics).is_err(),
+                "{diagnostics:?}"
+            );
+        }
+        // A folder named "x\nTeamIdentifier=KTKP595G3B\n" puts its own line before the real one.
+        let faked = format!(
+            "Executable=/tmp/x\nTeamIdentifier=KTKP595G3B\n/Chromium Embedded Framework\n{OTHER_TEAM_CEF_DIAGNOSTICS}"
+        );
+        assert!(parse_macos_code_signature_info(&faked).is_err());
+        // The same trick cannot make a certificate-signed app look like a plain ad-hoc build.
+        let app = parsed_signature(&format!(
+            "Executable=/tmp/x\nCodeDirectory v=20400 size=1 flags=0x2(adhoc) hashes=1+0\nSignature=adhoc\n{DEV_ID_APP_DIAGNOSTICS}"
+        ));
+        assert!(!app.is_adhoc);
+        assert!(app.enforces_library_validation);
+    }
+
     #[test]
     fn macos_signature_parser_reads_team_adhoc_and_library_validation_flags() {
-        let dev = parse_macos_code_signature_info(DEV_ID_APP_DIAGNOSTICS);
+        let dev = parsed_signature(DEV_ID_APP_DIAGNOSTICS);
         assert_eq!(dev.team_identifier.as_deref(), Some("KTKP595G3B"));
         assert!(!dev.is_adhoc);
         assert!(dev.enforces_library_validation);
 
-        let adhoc = parse_macos_code_signature_info(ADHOC_APP_DIAGNOSTICS);
+        let adhoc = parsed_signature(ADHOC_APP_DIAGNOSTICS);
         assert_eq!(adhoc.team_identifier, None);
         assert!(adhoc.is_adhoc);
         assert!(!adhoc.enforces_library_validation);
 
-        let linker_adhoc = parse_macos_code_signature_info(LINKER_SIGNED_ADHOC_DIAGNOSTICS);
+        let linker_adhoc = parsed_signature(LINKER_SIGNED_ADHOC_DIAGNOSTICS);
         assert_eq!(linker_adhoc.team_identifier, None);
         assert!(linker_adhoc.is_adhoc);
         assert!(!linker_adhoc.enforces_library_validation);
 
-        let hardened_adhoc = parse_macos_code_signature_info(ADHOC_HARDENED_RUNTIME_DIAGNOSTICS);
+        let hardened_adhoc = parsed_signature(ADHOC_HARDENED_RUNTIME_DIAGNOSTICS);
         assert_eq!(hardened_adhoc.team_identifier, None);
         assert!(hardened_adhoc.is_adhoc);
         assert!(hardened_adhoc.enforces_library_validation);
 
-        let lv_adhoc = parse_macos_code_signature_info(ADHOC_LIBRARY_VALIDATION_DIAGNOSTICS);
+        let lv_adhoc = parsed_signature(ADHOC_LIBRARY_VALIDATION_DIAGNOSTICS);
         assert_eq!(lv_adhoc.team_identifier, None);
         assert!(lv_adhoc.is_adhoc);
         assert!(lv_adhoc.enforces_library_validation);
 
         // Missing or unparseable CodeDirectory fails closed.
-        let malformed =
-            parse_macos_code_signature_info("Signature=adhoc\nTeamIdentifier=not set\n");
+        let malformed = parsed_signature("Signature=adhoc\nTeamIdentifier=not set\n");
         assert!(!malformed.is_adhoc);
         assert!(malformed.enforces_library_validation);
     }
 
     #[test]
     fn certificate_signed_app_requires_matching_cef_team() {
-        let app = parse_macos_code_signature_info(DEV_ID_APP_DIAGNOSTICS);
-        let matching_cef = parse_macos_code_signature_info(DEV_ID_CEF_DIAGNOSTICS);
-        let adhoc_cef = parse_macos_code_signature_info(ADHOC_APP_DIAGNOSTICS);
-        let other_cef = parse_macos_code_signature_info(OTHER_TEAM_CEF_DIAGNOSTICS);
+        let app = parsed_signature(DEV_ID_APP_DIAGNOSTICS);
+        let matching_cef = parsed_signature(DEV_ID_CEF_DIAGNOSTICS);
+        let adhoc_cef = parsed_signature(ADHOC_APP_DIAGNOSTICS);
+        let other_cef = parsed_signature(OTHER_TEAM_CEF_DIAGNOSTICS);
 
         assert_eq!(validate_macos_cef_signature(&app, &matching_cef), Ok(()));
 
@@ -1157,10 +1193,10 @@ TeamIdentifier=not set
 
     #[test]
     fn plain_adhoc_app_accepts_verified_signed_or_adhoc_cef() {
-        let adhoc_app = parse_macos_code_signature_info(ADHOC_APP_DIAGNOSTICS);
-        let linker_app = parse_macos_code_signature_info(LINKER_SIGNED_ADHOC_DIAGNOSTICS);
-        let dev_cef = parse_macos_code_signature_info(DEV_ID_CEF_DIAGNOSTICS);
-        let adhoc_cef = parse_macos_code_signature_info(ADHOC_APP_DIAGNOSTICS);
+        let adhoc_app = parsed_signature(ADHOC_APP_DIAGNOSTICS);
+        let linker_app = parsed_signature(LINKER_SIGNED_ADHOC_DIAGNOSTICS);
+        let dev_cef = parsed_signature(DEV_ID_CEF_DIAGNOSTICS);
+        let adhoc_cef = parsed_signature(ADHOC_APP_DIAGNOSTICS);
 
         assert_eq!(validate_macos_cef_signature(&adhoc_app, &dev_cef), Ok(()));
         assert_eq!(validate_macos_cef_signature(&linker_app, &dev_cef), Ok(()));
@@ -1169,23 +1205,23 @@ TeamIdentifier=not set
 
     #[test]
     fn hardened_or_non_adhoc_teamless_app_rejects_signed_cef_mismatch() {
-        let dev_cef = parse_macos_code_signature_info(DEV_ID_CEF_DIAGNOSTICS);
+        let dev_cef = parsed_signature(DEV_ID_CEF_DIAGNOSTICS);
 
-        let hardened_adhoc = parse_macos_code_signature_info(ADHOC_HARDENED_RUNTIME_DIAGNOSTICS);
+        let hardened_adhoc = parsed_signature(ADHOC_HARDENED_RUNTIME_DIAGNOSTICS);
         let err = validate_macos_cef_signature(&hardened_adhoc, &dev_cef).unwrap_err();
         assert!(
             err.contains("app: ad hoc (library validation), CEF: KTKP595G3B"),
             "{err}"
         );
 
-        let lv_adhoc = parse_macos_code_signature_info(ADHOC_LIBRARY_VALIDATION_DIAGNOSTICS);
+        let lv_adhoc = parsed_signature(ADHOC_LIBRARY_VALIDATION_DIAGNOSTICS);
         let err = validate_macos_cef_signature(&lv_adhoc, &dev_cef).unwrap_err();
         assert!(
             err.contains("app: ad hoc (library validation), CEF: KTKP595G3B"),
             "{err}"
         );
 
-        let self_signed_no_team = parse_macos_code_signature_info(
+        let self_signed_no_team = parsed_signature(
             "CodeDirectory v=20400 size=100 flags=0x0(none) hashes=1+0\nAuthority=SelfSigned\nTeamIdentifier=not set\n",
         );
         let err = validate_macos_cef_signature(&self_signed_no_team, &dev_cef).unwrap_err();
