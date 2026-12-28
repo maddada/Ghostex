@@ -378,9 +378,12 @@ pub(crate) fn looks_like_auth_error(message: &str) -> bool {
         || lower.contains("missing api key")
         || lower.contains("no api key")
         || lower.contains("has no stored credentials")
-        // Claude Swap's words for a saved login that is signed out or rejected on refresh (1.8.0+).
+        // Claude Swap's words for a saved login that is signed out, rejected on refresh (1.8.0+),
+        // foreign-lineage (1.9.0+ #405), or missing a saved API key (1.9.0+ #713).
         || lower.contains("failed validation. log in with that account")
         || lower.contains("refused the stored login")
+        || lower.contains("the stored login is another account's")
+        || lower.contains("has no stored api key")
         // Pi and OMP with no provider signed in ("No API key found for the selected model. Use
         // /login to log into a provider", "No model selected. Use /login, set an API key…").
         || lower.contains("use /login")
@@ -887,5 +890,16 @@ mod tests {
             antigravity_too_old(&json!({ "agentInfo": { "version": "1.5.1" } })),
             None
         );
+    }
+
+    #[test]
+    fn claude_swap_invalid_login_messages_are_auth_errors() {
+        for message in [
+            "Error: Account-3 (alice@example.com): the token endpoint refused the stored login (invalid_grant), so no session can start from it.",
+            "Error: Account-4 (alice@example.com): the stored login is another account's, so no session can start from it. Log in as alice@example.com and run: cswap add --slot 4",
+            "Error: Account-6 has no stored API key. Re-add with: cswap add-token --slot 6",
+        ] {
+            assert!(looks_like_auth_error(message), "{message}");
+        }
     }
 }
