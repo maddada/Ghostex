@@ -1,5 +1,5 @@
 Usage:
-  ghostex work list [<W7>] [--all] [--search "<words>"] [--json] [--session <ref>]
+  ghostex work list [<W7>] [--all] [--answers] [--search "<words>"] [--json] [--session <ref>]
   ghostex work item ready [--json] [--session <ref>]
   ghostex work item add "<line of work>" [--from <R12|last>]... [--now "<line>"] [--later next|held|parked|backlog]
                         [--thread <session-ref>]... [--link <url|path>]... [--parent <W10>] [--release <name>] [--json]
@@ -46,7 +46,9 @@ Who has them:
   from the user before them.
 
 The commands act on the session you run them in; --session <ref> names
-another one (from your own terminal, for example).
+another one (from your own terminal, for example). Typed answers on settled
+asks show a short placeholder in list/show; pass --answers to print them in
+full.
 
 add starts an item: Later until something moves it, In progress with --now or --thread (pass --later to keep it Later).
 Worker threads may omit <W7> on now, step, ask, wait and done (they act on their own attached item).

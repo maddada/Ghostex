@@ -13,7 +13,7 @@ set -euo pipefail
 # Needs a Mac with the Developer ID certificate and notarytool credentials (GHOSTEX_CODE_SIGN_IDENTITY,
 # GHOSTEX_NOTARY_PROFILE), gh signed in, about 4.5 GB of free memory and 2 GB of disk.
 #
-# CDXC:Release 2026-12-28 DECISION: the user wants the Mac download packed tightly behind a small installer ("Yes, build and test it"), offers it from 14.4.0 on only once its test has passed, and leaves that test to agents ("do test on mac14 please i dont want to test aything manually im tired u handle it"). So it is made after a release is out, by a workflow no release waits for (release-mac-installer.yml), and a second start of that workflow puts the tested file on the page. This replaces the opt-in release phase of 2026-12-26.
+# CDXC:Release 2026-12-28 DECISION: the user wants the Mac download packed tightly behind a small installer ("Yes, build and test it"), offers it from 15.0.0 on only once its test has passed, and leaves that test to agents ("do test on mac14 please i dont want to test aything manually im tired u handle it"). So it is made after a release is out, by a workflow no release waits for (release-mac-installer.yml), and a second start of that workflow puts the tested file on the page. This replaces the opt-in release phase of 2026-12-26.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"

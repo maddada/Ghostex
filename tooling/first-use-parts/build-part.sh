@@ -70,7 +70,9 @@ tar_mode=()
 "$root/tooling/release-gpui/create-deterministic-tar.sh" "$stage" "$out/$archive" ${tar_mode[@]+"${tar_mode[@]}"} >&2
 (
 	cd "$out"
-	if command -v sha256sum >/dev/null 2>&1; then sha256sum "$archive"; else shasum -a 256 "$archive"; fi |
-		awk '{ print $1 "  " $2 }' >"$archive.sha256"
+	# From stdin, and the name written here: Git's sha256sum on Windows writes "*name", which the
+	# publishing step and the app both refuse as another file's checksum.
+	if command -v sha256sum >/dev/null 2>&1; then sha="$(sha256sum <"$archive")"; else sha="$(shasum -a 256 <"$archive")"; fi
+	printf '%s  %s\n' "${sha%% *}" "$archive" >"$archive.sha256"
 )
 echo "$out/$archive"

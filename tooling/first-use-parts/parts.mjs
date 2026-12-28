@@ -326,7 +326,7 @@ export function matrix(all) {
     return Object.entries(RUNNERS)
       .filter(([platform]) => (platform === 'any') === Boolean(part.holds.any) && platformOf(part, platform))
       .filter(([platform]) => !done.includes(`${archiveName(part.name, platform)}.sha256`))
-      .map(([platform, runner]) => ({ part: part.name, platform, runner }));
+      .map(([platform, runner]) => ({ part: part.name, platform, runner, version: versionOf(part.name) }));
   });
   const windowsTotal = raw.filter((entry) => entry.platform.startsWith('windows-')).length;
   let windowsIndex = 0;
