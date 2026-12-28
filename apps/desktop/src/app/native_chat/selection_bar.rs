@@ -456,7 +456,7 @@ impl NativeChatView {
             .input
             .as_ref()
             .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window));
-        if composing || !self.secret_request_open() {
+        if composing || !(self.secret_request_open() || self.floating_secret().is_some()) {
             return false;
         }
         self.selection_bar.typing_reply = true;

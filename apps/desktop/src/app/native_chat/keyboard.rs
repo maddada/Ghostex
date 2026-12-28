@@ -174,7 +174,9 @@ impl NativeChatView {
     /// User: "Show the numbers only when they work. No number stands there while the box has the keyboard. Nothing can be answered by accident." The question card and a terminal question's numbered rows share it; the place of the number stays free, so no row moves when it comes back.
     pub(super) fn number_keys_answer(&self, window: &Window, cx: &gpui::App) -> bool {
         // While a secret request waits, a digit goes to its private field (`secret_card_key`).
-        !self.secret_request_open() && !self.chat_text_field_focused(window, cx)
+        !self.secret_request_open()
+            && !self.secret_floats_over_box()
+            && !self.chat_text_field_focused(window, cx)
     }
 
     pub(super) fn composer_bound_key(
@@ -305,8 +307,6 @@ impl NativeChatView {
                 && self
                     .secret_fields()
                     .any(|input| input.focus_handle(cx).is_focused(window));
-        // A notice opened from its row has the keys, whatever waits in the chat box behind it.
-        let draft_typed = draft_typed && self.inbox_catch_up()["solo"] != true;
         if !draft_typed && !other_field_focused && self.inbox_catch_up_key_down(event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();

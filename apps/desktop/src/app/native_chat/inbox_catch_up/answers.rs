@@ -36,7 +36,7 @@ pub(super) fn of(value: &Value) -> &Value {
 }
 
 /// The answer the pressed number key stands for.
-pub(super) fn by_hotkey(answers: &Value, hotkey: &str) -> Option<Value> {
+pub(in crate::app::native_chat) fn by_hotkey(answers: &Value, hotkey: &str) -> Option<Value> {
     let place = HOTKEYS.iter().position(|id| *id == hotkey)?;
     answers
         .get(place)
@@ -44,14 +44,27 @@ pub(super) fn by_hotkey(answers: &Value, hotkey: &str) -> Option<Value> {
         .cloned()
 }
 
+/// The key that gives the answer at `index`, as Settings > Hotkeys binds it.
+pub(in crate::app::native_chat) fn key_of(index: usize) -> String {
+    HOTKEYS
+        .get(index)
+        .map(|id| bound_key(id))
+        .unwrap_or_default()
+}
+
 /// An approval's title in the card, its hidden characters marked as its card in the chat marks them.
-pub(super) fn approval_head(card: &Value, p: &ChatAppearance) -> Option<gpui::Div> {
+pub(in crate::app::native_chat) fn approval_head(
+    card: &Value,
+    size: f32,
+    line: f32,
+    p: &ChatAppearance,
+) -> Option<gpui::Div> {
     let s = p.scale;
     card.is_object().then(|| {
         div()
             .pb(px(6.0 * s))
-            .text_size(px(super::super::dock_row_card::CATCH_UP_TITLE_SIZE * s))
-            .line_height(px(super::super::dock_row_card::CATCH_UP_TITLE_LINE * s))
+            .text_size(px(size * s))
+            .line_height(px(line * s))
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.foreground)
             .child(super::super::approval_text::render_inline(
@@ -65,7 +78,7 @@ pub(super) fn approval_head(card: &Value, p: &ChatAppearance) -> Option<gpui::Di
 impl NativeChatView {
     /// What a thread asks to be allowed, as its card in the chat draws it: the path, the command
     /// with Show all, the reason and a refusal's words. Its answers are the numbered list.
-    pub(super) fn catch_up_approval(
+    pub(in crate::app::native_chat) fn catch_up_approval(
         &self,
         card: &Value,
         p: &ChatAppearance,

@@ -92,6 +92,10 @@ pub(crate) struct CoordinatorBoardView {
     /// What the row said it was replied to when the panel showed it: a change means a Reply from
     /// the panel was taken, which closes it.
     pub(in crate::app::native_chat) dock_modal_replied: String,
+    /// The notice that panel shows, when it is one (notice_card.rs).
+    pub(in crate::app::native_chat) notice: super::super::notice_card::OpenNotice,
+    /// The keyboard's place in the panel's window.
+    pub(in crate::app::native_chat) dock_modal_focus: Option<gpui::FocusHandle>,
     /// Whether the open panel shows its text for agents (`detailsBody`, dock_row_card.rs).
     pub(in crate::app::native_chat) dock_modal_for_agents: bool,
     /// Queue it moved the open card on to the next suggestion: the card no longer shrinks, so the
@@ -373,7 +377,7 @@ impl NativeChatView {
     }
 
     /// Opens the columns over the chat, a margin in from its edges: upward from a trigger as wide
-    /// as the overlay along the chat's bottom, as the Chat Resources modal opens (the variant that
+    /// as the overlay along the chat's bottom (the variant that
     /// opens at a point fits its width to text rows, which a panel has none of).
     fn open_board_columns(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.board_value().is_none() {
