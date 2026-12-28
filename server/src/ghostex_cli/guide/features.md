@@ -765,7 +765,7 @@ Hides emails, API keys, tokens, IPs, SSH hosts, pairing codes, account names, an
 
 ### Memory guard (when the computer runs out of memory)
 
-**Settings > Power & Sleep > Memory** (`memoryGuardEnabled`, on by default): After 10s of critical memory pressure (macOS/Linux), stops the largest child build/test/dev-server of the heaviest agent session (>2 GB), restarts the agent if it is the culprit, or stops the session 30s later with a **Resume** card. Never touches sessions under 2 GB or apps outside Ghostex. Syncs across all computers. (Not on Windows yet.)
+**Settings > Power & Sleep > Memory** (`memoryGuardEnabled`, on by default): After 10s of critical memory pressure (macOS/Linux), stops the largest child build/test/dev-server of the heaviest agent session (>2 GB), restarts the agent if it is the culprit, or stops the session 30s later with a **Resume** card. Never touches sessions under 2 GB or apps outside Ghostex. On Linux, when memory is gone faster than that, Linux itself ends an agent before your desktop, browser or Ghostex; the chat says **ran out of memory**, and a Native chat starts again where it left off (this order holds even with the setting off). Syncs across all computers. (Not on Windows yet.)
 
 ---
 
