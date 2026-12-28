@@ -530,7 +530,7 @@ impl NativeChatView {
                     .h(px(PROSE_LINE_HEIGHT * s))
                     .flex()
                     .items_center()
-                    .gap(px(crate::app::native_chat::MARK_GAP * s))
+                    .gap(px(DOCK_GAP * s))
                     .whitespace_nowrap()
                     .text_color(p.muted)
                     .children(mark.map(|words| {

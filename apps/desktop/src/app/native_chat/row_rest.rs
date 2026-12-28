@@ -20,7 +20,7 @@ pub(crate) fn rest_mark(row: &Value) -> Option<String> {
     })
 }
 
-/// The space between a row's mark and its time, and at each side of the mark's words.
+/// The space at each side of a mark's words.
 pub(crate) const MARK_GAP: f32 = 8.0;
 
 /// A row's time takes at least this much ("59m"), so the marks before it stand under each other.
