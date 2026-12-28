@@ -35,6 +35,14 @@ fn named(row: &Value) -> (&str, &str) {
     }
 }
 
+/// The logo's own colour; a white one is dark on light, as in the chat (`agent_accent`).
+fn agent_color(agent: &str, light: bool) -> gpui::Rgba {
+    match crate::app::helpers::workspace_tab_agent_icon_accent_color(agent) {
+        0xffffff | 0xedecec if light => gpui::rgb(0x27272a),
+        color => gpui::rgb(color),
+    }
+}
+
 impl InboxPage {
     pub(super) fn sender(
         &self,
@@ -52,8 +60,10 @@ impl InboxPage {
         let (name, agent) = named(row);
         let name = masked_string(name);
         let tip = format!("Open the chat: {name}");
-        let icon = crate::app::helpers::workspace_tab_agent_icon_path(agent)
-            .unwrap_or("titlebar/message.svg");
+        let (icon, color) = match crate::app::helpers::workspace_tab_agent_icon_path(agent) {
+            Some(logo) => (logo, agent_color(agent, p.light)),
+            None => ("titlebar/message.svg", p.muted),
+        };
         let wash = ui_hover_wash(p.foreground);
         let (session, key) = (session.clone(), key.to_string());
         Some(
@@ -76,7 +86,7 @@ impl InboxPage {
                 .tooltip(move |window, cx| {
                     crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                 })
-                .child(icon_at(icon, 14.0, p.muted))
+                .child(icon_at(icon, 14.0, color))
                 .child(div().max_w(at(NAME_MAX)).truncate().child(name))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                     cx.stop_propagation();

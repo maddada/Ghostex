@@ -298,7 +298,7 @@ impl NativeChatView {
                     cx.stop_propagation();
                     this.set_way_back(None, cx);
                     cx.emit(super::state::NativeChatEvent::Host(json!({
-                        "type": "backToInboxItem",
+                        "action": "backToInboxItem",
                         "chat": back.chat,
                         "key": back.key,
                     })));

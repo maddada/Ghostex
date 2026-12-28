@@ -221,14 +221,6 @@ impl NativeChatView {
             0.0
         };
         let reply_width = reply_width + details_width;
-        // Who sent it stands before the buttons (item_sender.rs), by name while there is room for it.
-        let sent_by = !settled && super::super::item_sender::has_sender(row);
-        let answers_width = reply_width;
-        let reply_width = if sent_by {
-            reply_width + super::super::item_sender::sender_width(row, false, p, cx) + 6.0
-        } else {
-            reply_width
-        };
         let all_width = buttons_width(&widths) + reply_width;
         // The answers and Reply are one line, never wrapped: when they do not all fit beside the
         // title, the answers fold into one Choose an answer dropdown in their place. Measured, with
@@ -259,16 +251,22 @@ impl NativeChatView {
             && !settled
             && !self.row_pointed_at(&rest_name)
             && !self.row_menu_open(&key);
+        // Who sent it stands before the buttons (item_sender.rs); it never folds the answers.
+        let sent_by = !settled && super::super::item_sender::has_sender(row);
         let mut buttons: Vec<AnyElement> = Vec::new();
         if sent_by {
-            let taken = if fold {
+            let answers = if fold {
                 choose_width
             } else {
                 buttons_width(&widths)
-            } + answers_width;
-            let named = wrap
-                || taken + super::super::item_sender::sender_width(row, true, p, cx) + 6.0
-                    <= beside_room;
+            };
+            // The whole title stays readable beside the name; a longer one leaves the logo alone.
+            let title = dock_text_width(&text(row, "title"), PROSE_SIZE, p, cx)
+                + dock_text_width(&text(row, "count"), PROSE_SIZE, p, cx)
+                + 2.0 * DOCK_GAP;
+            let room = beside_room.max(row_width - DOCK_LEAD - age_width - title);
+            let name = super::super::item_sender::sender_width(row, true, p, cx) + 6.0;
+            let named = wrap || answers + reply_width + name <= room;
             buttons.extend(self.row_sender(&key, row, named, p, cx));
         }
         buttons.extend(match &action {
