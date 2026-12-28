@@ -124,6 +124,7 @@ mod questions_list;
 pub(crate) mod queue;
 mod queued_prompt_panel;
 mod quiet_view;
+mod quiet_view_hold;
 mod quiet_work;
 mod quote_pill_drag;
 mod read_pictures;
