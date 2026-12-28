@@ -161,8 +161,6 @@ impl GhostexGpuiApp {
             );
         }
         if session.has_composer_draft || session.queued_prompt_count > 0 {
-            // CDXC:Sessions 2026-09-21 DECISION:
-            // User: the composer-draft dot is #B9D8FA in both themes (was white on dark, near-black on light).
             decorations.push(composer_draft_dot(scale).into_any_element());
         }
         decorations
@@ -171,6 +169,9 @@ impl GhostexGpuiApp {
 
 /// The dot at the top of a row's icon that says something is typed in it and not sent, or sent and
 /// still waiting for the agent (`unsent_messages_line`).
+///
+/// CDXC:Sessions 2026-12-28 DECISION:
+/// User, shown the dot in both looks: #0C74A6 on light, where the pale blue is hard to see, and #B9D8FA on dark as before (2026-09-21, which had #B9D8FA in both).
 pub(super) fn composer_draft_dot(scale: f32) -> gpui::Div {
     div()
         .absolute()
@@ -178,7 +179,7 @@ pub(super) fn composer_draft_dot(scale: f32) -> gpui::Div {
         .top(px(8.5 * scale))
         .size(px(6.0 * scale))
         .rounded_full()
-        .bg(rgb(0xb9d8fa))
+        .bg(chrome_color(0xb9d8fa, 0x0c74a6))
 }
 
 /// The user's own messages the row's agent does not have yet, as the tooltip and a screen reader
