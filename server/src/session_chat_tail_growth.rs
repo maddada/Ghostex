@@ -226,7 +226,7 @@ pub(crate) fn page_bytes(page: &SessionChatTailPage) -> u64 {
 mod tests {
     use super::*;
     use crate::session_chat_tail::{
-        read_session_chat_tail_page, read_session_chat_transcript_tail_file_for_agent,
+        read_session_chat_tail_page, read_session_chat_transcript_tail_file,
     };
     use serde_json::json;
     use std::io::Write;
@@ -272,14 +272,14 @@ mod tests {
             write_turn(&mut f, "u2", Some("a1"), "a2", "td2", "turn two");
         }
         let agent = SessionChatTranscriptAgent::Claude;
-        let initial = read_session_chat_transcript_tail_file_for_agent(
-            agent,
+        let initial = read_session_chat_transcript_tail_file(
             &path,
             2,
             session_chat_line_decoder(agent),
             true,
             None,
             session_chat_lifecycle_decoder(agent),
+            session_chat_lineage_extractor(agent),
         )
         .unwrap();
         let growth1 = initial.growth.expect("initial TailGrowth");
