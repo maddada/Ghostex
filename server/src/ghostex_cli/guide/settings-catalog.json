@@ -7220,7 +7220,7 @@
     {
       "key": "showAppIconUnreadBadge",
       "title": "Unread count on app icon",
-      "subtitle": "Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).",
+      "subtitle": "Show the number of notifications that need you on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -15036,7 +15036,7 @@
     {
       "key": "notifications",
       "title": "Notifications",
-      "subtitle": "A bell in the sidebar's top row that lists what your agents finished or need from you, with its unread count on the app icon. Off by default.",
+      "subtitle": "A bell in the sidebar's top row that lists what your agents finished or need from you. Its number, also on the app icon, counts only what needs you. Off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
