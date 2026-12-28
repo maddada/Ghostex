@@ -16369,7 +16369,7 @@
     {
       "key": "worktreeCommand",
       "title": "Run in new worktrees",
-      "subtitle": "Pick a project to give it its own. Runs in the folder of every new worktree before an agent starts in it, for example to install what the project needs or copy its .env file.",
+      "subtitle": "Runs in the folder of every new worktree of this project before an agent starts in it, for example to install what the project needs or copy its .env file.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "projectSettings",
@@ -16380,7 +16380,7 @@
     {
       "key": "docsDirectory",
       "title": "Extra docs folder",
-      "subtitle": "Pick a project to give it its own. One more folder the Files view shows for that project, beside its own docs.",
+      "subtitle": "One more folder the Files view shows for this project, beside the project's own docs. It can be anywhere on this computer.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "projectSettings",
@@ -16391,7 +16391,7 @@
     {
       "key": "projectLinearApiKey",
       "title": "Linear key",
-      "subtitle": "Pick a project to give it its own. Without one it uses its workspace's key, else the one every project shares. Linear tickets show once a key applies to the project.",
+      "subtitle": "Lets Ghostex show and update this project's Linear tickets. You make one in Linear, under Settings → Security & access → Personal API keys. A project without its own uses its workspace's key, else the one every project shares.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "projectSettings",
@@ -16402,7 +16402,7 @@
     {
       "key": "ticketKey",
       "title": "Ticket key",
-      "subtitle": "Pick a project to give it its own: the three letters in front of its ticket numbers on the board.",
+      "subtitle": "The three letters in front of this project's ticket numbers on the board.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "projectSettings",
@@ -16413,7 +16413,7 @@
     {
       "key": "beadsDirectory",
       "title": "Beads folder",
-      "subtitle": "Pick a project to give it its own: where its tickets are kept (its .beads folder).",
+      "subtitle": "Where this project's tickets are kept (its .beads folder). With none, it is the project's own folder.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "projectSettings",
@@ -16424,7 +16424,7 @@
     {
       "key": "projectCloudBoxDefaults",
       "title": "New boxes start on",
-      "subtitle": "Pick a project: the service and machine size its new cloud boxes start with.",
+      "subtitle": "The service and machine size a new cloud box of this project starts with. You connect services in Settings › Cloud Boxes.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "projectCloudBox",
@@ -16435,7 +16435,7 @@
     {
       "key": "projectCloudBoxSnapshots",
       "title": "Snapshots",
-      "subtitle": "Pick a project: its saved boxes. New boxes start as a copy of the one in use. Use another one, update it from a box that is running, or delete one.",
+      "subtitle": "A saved box of this project. New boxes start as a copy of the one in use, so nothing has to be installed again.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "projectCloudBox",
@@ -16446,7 +16446,7 @@
     {
       "key": "projectCloudBoxSecrets",
       "title": "Files and keys it gets",
-      "subtitle": "Pick a project: the .env files and keys a cloud box gets each time one starts. They are read from this computer and never saved in a snapshot.",
+      "subtitle": "The .env files and keys a cloud box of this project gets each time one starts, with the values on this computer. They are never saved in a snapshot.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "projectCloudBox",
@@ -16457,7 +16457,7 @@
     {
       "key": "globalWorktreeCommand",
       "title": "Run in new worktrees",
-      "subtitle": "Runs in the folder of every new worktree before an agent starts in it. A project with its own command, or its own setup file you trusted, runs that one.",
+      "subtitle": "Runs in the folder of every new worktree before an agent starts in it, for example to install what the project needs. A project with its own command, or its own setup file you trusted, runs that one.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "everyProject",
@@ -16469,7 +16469,7 @@
     {
       "key": "globalDocsDirectory",
       "title": "Extra docs folder",
-      "subtitle": "One more folder the Files view shows in every project, beside the project's own docs.",
+      "subtitle": "One more folder the Files view shows in every project, beside the project's own docs. A project with its own folder shows that one.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "everyProject",
@@ -16481,7 +16481,7 @@
     {
       "key": "globalWorktreesFolder",
       "title": "New worktrees go in",
-      "subtitle": "Each project gets its own folder in it. With none, new worktrees are made beside the project.",
+      "subtitle": "Each project gets its own folder in it, for example to keep worktrees on a second disk. With none, new worktrees are made beside the project. The ones you have stay where they are.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "everyProject",
@@ -16493,7 +16493,7 @@
     {
       "key": "defaultProjectsFolder",
       "title": "New projects go in",
-      "subtitle": "Add Project opens here, and new projects are made here, like ~/dev. With none, it suggests the folder your current project is in, and remembers where you make your first new project.",
+      "subtitle": "Add Project opens here, and new projects are made here. With none, it suggests the folder your current project is in, and remembers where you make your first new project.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "everyProject",
@@ -16505,7 +16505,7 @@
     {
       "key": "noProjectChatsFolder",
       "title": "Chats without a project start in",
-      "subtitle": "Keeps the files these chats make together, like ~/Scratch. Made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.",
+      "subtitle": "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "everyProject",
@@ -16517,7 +16517,7 @@
     {
       "key": "docsFolders",
       "title": "Folders Files looks for docs in",
-      "subtitle": "More folders of your projects the Files view looks in, with commas between them, on top of docs, artifacts, ai and tmp.",
+      "subtitle": "The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them.",
       "tab": "projects",
       "tabTitle": "Projects",
       "section": "everyProject",
