@@ -16,6 +16,7 @@ mod lists_bridge;
 mod own_report;
 mod primary;
 mod runner;
+mod settings_file_owner;
 mod sidebar_tags;
 mod spaces_bridge;
 mod store;

@@ -80,6 +80,9 @@ pub(crate) struct SyncStore {
     pub(crate) untold: usize,
     /// This computer's own settings-file values from before it followed the main computer.
     pub(crate) follow_backup: Option<FollowBackup>,
+    /// The Windows app the settings file last came from, on a WSL gxserver
+    /// (settings_file_owner.rs).
+    pub(crate) settings_file_from: Option<String>,
 }
 
 /// This computer's own values that following the main computer replaced, so Settings > Sync can
