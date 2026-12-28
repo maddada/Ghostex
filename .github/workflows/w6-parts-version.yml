@@ -1,0 +1,24 @@
+name: First-use parts, version on every system
+# TEST ONLY, never merge. Prints the six parts' version numbers on real computers of every system. No secret, nothing built, nothing published.
+on:
+  push:
+    branches: ['test/first-use-parts-version']
+permissions:
+  contents: read
+jobs:
+  version:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2025, windows-11-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with: { submodules: false, persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: for p in diagrams-maths code-grammars-common sounds screen-helper prompt-editor video-converter; do echo "W6 ${{ matrix.runner }} $p $(node tooling/first-use-parts/parts.mjs version $p)"; done
