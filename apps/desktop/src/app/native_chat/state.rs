@@ -1928,6 +1928,15 @@ impl NativeChatView {
         self.focus_requested = focus_requested;
     }
 
+    /// Puts what was typed for this chat before it had a box in front of what was typed since. It
+    /// is one text: the box took the keys in the middle of it.
+    pub(crate) fn put_typed_ahead(&mut self, typed: &str, focus: bool, cx: &mut Context<Self>) {
+        let focus_requested = self.focus_requested || focus;
+        let next = format!("{typed}{}", self.draft);
+        self.replace_draft(&next, false, false, cx);
+        self.focus_requested = focus_requested;
+    }
+
     pub(super) fn replace_draft(
         &mut self,
         content: &str,

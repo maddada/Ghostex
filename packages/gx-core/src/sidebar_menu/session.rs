@@ -1170,6 +1170,24 @@ impl Places<'_, '_> {
                     .into_iter()
                     .collect()
             }
+            // Only while the row itself shows none: with a badge or a line, hovering the row opens
+            // the same list.
+            "links"
+                if input.settings.session_links_off
+                    && row
+                        .links
+                        .as_ref()
+                        .is_some_and(|links| !links.items.is_empty()) =>
+            {
+                vec![layout_row(
+                    "links",
+                    false,
+                    MenuCommand::host(serde_json::json!({
+                        "type": "showSessionLinks",
+                        "sessionId": id,
+                    })),
+                )]
+            }
             "makeCoordinator" => make_coordinator_rows(id, row, group, caps, in_box),
             "postponeBy" => postpone_rows(id, row, caps, input.settings.delayed_send_enabled),
             "moveToProject" | "moveToOtherProject" => {

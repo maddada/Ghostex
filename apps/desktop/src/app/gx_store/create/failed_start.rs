@@ -182,7 +182,8 @@ impl GhostexGpuiApp {
             project_id: start.project.project_id.clone(),
             session_id: String::new(),
         });
-        let awaited = self.gx_store_still_where_asked(&asked, &place);
+        let awaited = self.gx_store_still_where_asked(&asked, &place)
+            || self.islands_user_waits_for(&place, cx);
         let key = pending.or_else(|| self.gx_store_stage_start(&start, awaited, cx));
         let Some(key) = key else {
             // There is no such project any more, and so no place for a card.
@@ -201,6 +202,7 @@ impl GhostexGpuiApp {
             self.hand_over_staged_tabs();
             self.islands_show_failed_start(&key, awaited, cx);
         } else {
+            self.islands_pick_ended(Some(&key), cx);
             self.show_failed_start_tab(&key, awaited, cx);
         }
         self.watch_box_of_failed_start(&key, cx);
@@ -497,7 +499,16 @@ impl GhostexGpuiApp {
     /// What was typed for `made` goes into its message box once that is there.
     pub(crate) fn box_opens_with(&mut self, made: &SessionKey, typed: &str) {
         if !typed.trim().is_empty() {
-            self.hold_for_chat_composer_of(crate::app::islands::workspace_key(made), typed);
+            let chat = crate::app::islands::workspace_key(made);
+            self.session_chats_typed_ahead.insert(chat.clone());
+            self.hold_for_chat_composer_of(chat, typed);
+        }
+    }
+
+    /// What was typed for it before it failed waits with it.
+    pub(crate) fn failed_start_has_typed(&mut self, key: &SessionKey, typed: String) {
+        if let Some(failed) = self.failed_start_mut(key) {
+            failed.typed.push_str(&typed);
         }
     }
 
@@ -549,6 +560,9 @@ impl GhostexGpuiApp {
     ) -> bool {
         if let Some(failed) = pending.and_then(|pending| self.failed_start(pending)) {
             return failed.unsent();
+        }
+        if pending.is_some_and(|pending| self.island_typed_for(pending)) {
+            return true;
         }
         let chat = self.box_of_launch(pending, &start.project);
         chat.is_some_and(|chat| !chat.read(cx).is_untouched_draft())
