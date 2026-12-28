@@ -547,12 +547,17 @@ impl InboxPage {
         }
     }
 
-    /// Find in page in the open item's ⋯ menu, under More.
-    pub(in crate::app::native_inbox) fn find_in_live_page(&mut self, cx: &mut Context<Self>) {
-        if self.live_page_on_screen().is_some() {
-            self.run_view.live.find.open();
-            cx.notify();
+    /// Find in page in the open item's ⋯ menu, under More, and its key. Answers whether a page is open.
+    pub(in crate::app::native_inbox) fn find_in_live_page(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.live_page_on_screen().is_none() {
+            return false;
         }
+        self.run_view.live.find.open();
+        cx.notify();
+        true
     }
 
     pub(super) fn live_page_failed(&self) -> bool {
@@ -571,7 +576,7 @@ impl InboxPage {
         self.put_page_away(left, cx);
     }
 
-    /// The find bar's and the change box's own keys, and Cmd+F. `Some(true)` when a key was used
+    /// The find bar's and the change box's own keys. `Some(true)` when a key was used
     /// here, `Some(false)` when it belongs to the field that has the keyboard.
     pub(super) fn live_page_key(
         &mut self,
@@ -596,11 +601,6 @@ impl InboxPage {
                 _ => return Some(false),
             };
             self.live_find(command, window, cx);
-            return Some(true);
-        }
-        if keys.key == "f" && keys.modifiers == gpui::Modifiers::secondary_key(cx) {
-            live.find.open();
-            cx.notify();
             return Some(true);
         }
         None

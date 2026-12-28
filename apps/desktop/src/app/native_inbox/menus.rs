@@ -766,7 +766,9 @@ impl GhostexGpuiApp {
             "findInPage" => {
                 let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
                 if let Some(inbox) = inbox.cloned() {
-                    inbox.update(cx, |inbox, cx| inbox.find_in_live_page(cx));
+                    inbox.update(cx, |inbox, cx| {
+                        inbox.find_in_live_page(cx);
+                    });
                 }
             }
             #[cfg(not(ghostex_web))]
