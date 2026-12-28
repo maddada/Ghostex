@@ -122,7 +122,7 @@ fn side(light: bool) -> &'static str {
     if light { "light" } else { "dark" }
 }
 
-/// How many of the colours and other marks a theme sets in the `light` or dark setup the look has,
+/// How many of the colours and other marks a theme really sets in the `light` or dark setup the look has,
 /// and how many there are.
 fn likeness(wanted: &Map<String, Value>, look: &SettingsValues, light: bool) -> (usize, usize) {
     let (mut same, mut all) = (0, 0);
@@ -144,7 +144,8 @@ fn likeness(wanted: &Map<String, Value>, look: &SettingsValues, light: bool) -> 
         .and_then(|roles| roles.get(side(light)))
         .and_then(Value::as_object)
     {
-        for (role, value) in wanted {
+        // A colour a theme leaves at its default says nothing: an untouched look has those too.
+        for (role, value) in wanted.iter().filter(|(_, value)| *value != "default") {
             let saved = roles
                 .get(side(light))
                 .and_then(|roles| roles.get(role))
