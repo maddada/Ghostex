@@ -163,7 +163,7 @@ async fn send_text(
 /// threads under a coordinator so we lower token usage? (enabled by default)". When a coordinator's
 /// message reaches one of its own threads (`ghostex agents send`, a follow-up, a reopened done
 /// thread) and that worker has sat idle longer than its prompt cache lives, with a last known
-/// context at or above Compact chats above, on an agent with a compact command, Ghostex types the
+/// context at or above Compact idle chats above, on an agent with a compact command, Ghostex types the
 /// compact command first and holds the coordinator's message in the worker's queue, which types it
 /// once the compaction's turn ends. The send's answer says so (`compactedFirst`), and the CLI
 /// prints it, so the coordinator does not take the wait for a lost message; the worker's chat shows

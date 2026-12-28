@@ -775,7 +775,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 /*
                 CDXC:SessionSleep 2026-11-22 DECISION:
                 User (Q4395, "sleep waits"): a Claude Code session that qualifies for built-in
-                idle compaction (at or above Compact chats above on a warm 1-hour cache) waits
+                idle compaction (at or above Compact idle chats above on a warm 1-hour cache) waits
                 until idle compaction finishes or the 1-hour cache window expires before automatic
                 sleep puts it down. An explicit Sleep from the user still goes through.
                 */

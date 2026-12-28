@@ -212,7 +212,7 @@ fn setting_title(setting: &str) -> &'static str {
         WORKERS => "Compact workers before giving them more work",
         OFFER => "Offer to compact before sending",
         QUICK => "Quick Compact",
-        ABOVE => "Compact chats above",
+        ABOVE => "Compact idle chats above",
         ANTIGRAVITY_IDLE => "Compact idle Antigravity chats automatically",
         OPENCODE_IDLE => "Compact idle OpenCode chats automatically",
         GROK_IDLE => "Compact idle Grok Build chats automatically",

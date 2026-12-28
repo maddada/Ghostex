@@ -98,32 +98,6 @@ pub fn record_compaction_observed(
     next_count
 }
 
-/// Persists `lastCompactedAt` when supervisor-driven compaction finishes without changing
-/// `compactionCount` or `lastCompactionId` (transcript boundary tracking still owns the monotonic
-/// count, while `CoordinatorCompactionTracker` reads `lastCompactedAt` across server restarts so
-/// cooldown guards never reset; CDXC:Coordinators 2026-12-27 Q1135 RT-2).
-pub fn touch_last_compacted_at(db: &Connection, key: &SessionKey) {
-    let existing = read_compaction_counter(db, key);
-    let now = now_iso();
-    let _ = db.execute(
-        "INSERT INTO role_compaction_counters \
-            (projectId, sessionId, compactionCount, lastCompactionId, lastCompactedAt, maxCompactionsPolicy, suggestedAt, updatedAt) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?5) \
-         ON CONFLICT(projectId, sessionId) DO UPDATE SET \
-            lastCompactedAt = excluded.lastCompactedAt, \
-            updatedAt = excluded.updatedAt",
-        params![
-            key.0,
-            key.1,
-            existing.compaction_count as i64,
-            existing.last_compaction_id,
-            now,
-            existing.max_compactions_policy.map(|v| v as i64),
-            existing.suggested_at,
-        ],
-    );
-}
-
 /// Sets or clears the per-session compaction handoff threshold (`None` clears it).
 pub fn set_compaction_policy(
     db: &Connection,

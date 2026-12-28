@@ -8,6 +8,7 @@
 //! CDXC:AgentProviders 2026-11-30 WHY:
 //! A send to an agent's terminal app clears whatever sits on its input line first (session_chat_queue_runtime/send.rs), which is right for a message the user sends and wrong for a command nobody asked for: text typed in the terminal and left there would be gone when the user comes back. So a Terminal-based chat is compacted only when its input box reads empty on a styled capture; a box that cannot be read counts as holding text. OpenCode takes sends through its own service and a Native chat through its channel, so neither has an input line to lose.
 //! Each pass also lists the chats it would compact once they are due, which is what an automatic sleep waits for (`idle_compaction::set_waiting`), and a chat is judged again right before its command goes out: a pass reads every chat first and sends afterwards, one at a time, so text typed or a message sent in between must still stop it.
+//! CDXC:Coordinators 2026-12-28 WHY: a coordinator or lead is judged by the same rules as any other chat (the user's decision in coordinator_compaction.rs). Only its command goes out through the supervisor, so no thread's report is on its way to it at that moment and later ones wait until the compaction is done.
 //! SEE-ALSO: server/src/agents/idle_compaction.rs, server/src/server/session_native_release_sweep.rs and session_auto_sleep_sweep.rs (the stops that wait for this pass).
 
 use super::*;
@@ -26,14 +27,23 @@ const STARTUP_GRACE: Duration = Duration::from_secs(60);
 const SEND_PACING: Duration = Duration::from_millis(350);
 
 /// A chat the pass would compact.
-struct Candidate {
+pub(super) struct IdleCompaction {
     project_id: String,
     session_id: String,
     agent: IdleCompactAgent,
-    tokens: u64,
+    pub(super) tokens: u64,
     threshold: u64,
     /// The stored session the verdict was read from, for the compaction turn's mark.
     session: Value,
+    /// A coordinator or lead: threads report to it, so the supervisor sends its command
+    /// (coordinator_compaction.rs).
+    has_threads: bool,
+}
+
+impl IdleCompaction {
+    pub(super) fn key(&self) -> (String, String) {
+        (self.project_id.clone(), self.session_id.clone())
+    }
 }
 
 pub(crate) fn start_session_idle_compaction_sweep(state: Arc<AppState>) {
@@ -92,30 +102,41 @@ async fn run_sweep(state: &Arc<AppState>) {
         else {
             continue;
         };
-        // The marks go on first, so an automatic sleep that looks while the command is on its way
-        // leaves the agent running, and the turn the command starts is known as Ghostex's own.
-        if !set_marks(state, &target, true) {
-            continue;
+        if target.has_threads {
+            coordinator_compaction::ask_idle_compaction(target);
+        } else {
+            send(state, &target).await;
         }
-        let sent = crate::carry_on_compaction::send_compaction(
-            state,
-            &target.project_id,
-            &target.session_id,
-            target.agent.command(),
-            crate::chat_compactions::idle_cause(target.agent.agent_id()),
-        )
-        .await;
-        if sent.is_err() {
-            // Nothing was compacted: the next pass may try again while the chat is still due.
-            set_marks(state, &target, false);
-        }
-        log_send(state, &target, sent.err());
     }
+}
+
+/// Sends the compact command to an idle chat; whether it went out.
+pub(super) async fn send(state: &Arc<AppState>, target: &IdleCompaction) -> bool {
+    // The marks go on first, so an automatic sleep that looks while the command is on its way
+    // leaves the agent running, and the turn the command starts is known as Ghostex's own.
+    if !set_marks(state, target, true) {
+        return false;
+    }
+    let sent = crate::carry_on_compaction::send_compaction(
+        state,
+        &target.project_id,
+        &target.session_id,
+        target.agent.command(),
+        crate::chat_compactions::idle_cause(target.agent.agent_id()),
+    )
+    .await;
+    let went_out = sent.is_ok();
+    if !went_out {
+        // Nothing was compacted: the next pass may try again while the chat is still due.
+        set_marks(state, target, false);
+    }
+    log_send(state, target, sent.err());
+    went_out
 }
 
 /// Puts the sent mark and the compaction turn's mark on the session, or takes both off. `false`
 /// when the sent mark could not be written.
-fn set_marks(state: &AppState, target: &Candidate, sent: bool) -> bool {
+fn set_marks(state: &AppState, target: &IdleCompaction, sent: bool) -> bool {
     let now = crate::domain::now_iso();
     let turn = sent.then(|| turn_mark(&target.session, &now));
     write_turn_mark(
@@ -132,7 +153,7 @@ fn set_marks(state: &AppState, target: &Candidate, sent: bool) -> bool {
     )
 }
 
-fn log_send(state: &AppState, target: &Candidate, error: Option<String>) {
+fn log_send(state: &AppState, target: &IdleCompaction, error: Option<String>) {
     let _ = state.logger.log_routine(
         DiagnosticLogScenario::ServerLifecycle,
         GxserverLogInput {
@@ -279,19 +300,6 @@ fn chat_qualifies(
     }) {
         return None;
     }
-    // Any coordinator or active lead whose agent supports `/compact` is compacted by its own pass
-    // (coordinator_compaction.rs) so incoming reports are held cleanly and Antigravity/Claude
-    // coordinators never run two overlapping idle-compaction loops (CDXC:Coordinators 2026-12-27 Q1135 RT-2).
-    if crate::carry_on_compaction::compact_command(session).is_some()
-        && (crate::coordinators::read_coordinator(db, project_id, session_id)
-            .ok()
-            .flatten()
-            .is_some()
-            || crate::agents::lead_links::is_lead(db, project_id, session_id)
-            || crate::agents::lead_links::has_remote_links_of_lead(db, project_id, session_id))
-    {
-        return None;
-    }
     let tokens = context_tokens(&state.paths, repository, session, agent)
         .filter(|tokens| *tokens >= settings.min_tokens(agent))?;
     // Claude compacts an idle chat only on a 1-hour cache: on the 5-minute one the cache is long
@@ -310,11 +318,21 @@ fn chat_qualifies(
     Some(tokens)
 }
 
+/// Whether threads report to this session: a coordinator, or a lead of local or remote threads.
+fn has_threads(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> bool {
+    crate::coordinators::read_coordinator(db, project_id, session_id)
+        .ok()
+        .flatten()
+        .is_some()
+        || crate::agents::lead_links::is_lead(db, project_id, session_id)
+        || crate::agents::lead_links::has_remote_links_of_lead(db, project_id, session_id)
+}
+
 /// BLOCKING. Reads the chats from the same presentation snapshot every client reads and returns
 /// the ones to compact now. With `only`, it judges that one chat again and changes nothing else;
 /// without, it looks at every chat, keeps the marks in order and renews the list of chats an
 /// automatic sleep waits for.
-fn read_chats(state: &AppState, only: Option<&(String, String)>) -> Vec<Candidate> {
+fn read_chats(state: &AppState, only: Option<&(String, String)>) -> Vec<IdleCompaction> {
     let settings = IdleCompactionSettings::read(&state.paths);
     let whole_pass = only.is_none();
     let mut waiting = std::collections::HashSet::new();
@@ -393,7 +411,8 @@ fn read_chats(state: &AppState, only: Option<&(String, String)>) -> Vec<Candidat
             };
             waiting.insert((project_id.clone(), session_id.clone()));
             if timing == IdleTiming::Due {
-                due.push(Candidate {
+                due.push(IdleCompaction {
+                    has_threads: has_threads(&db, &project_id, &session_id),
                     project_id,
                     session_id,
                     agent,

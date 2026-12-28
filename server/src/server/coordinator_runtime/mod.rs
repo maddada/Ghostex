@@ -20,13 +20,14 @@ use super::coordinator_active_sends::{
     deliver_active_send, enqueue_active_send, take_due_active_sends, PendingActiveSend,
 };
 use super::coordinator_compaction::{
-    enqueue_note_if_holding, run_coordinator_compaction, CompactionStart,
-    CoordinatorCompactionTracker, NoteHold, QueuedCoordinatorNote, QueuedNoteThread,
+    enqueue_note_if_holding, run_coordinator_compaction, CoordinatorCompactionTracker, NoteHold,
+    QueuedCoordinatorNote, QueuedNoteThread,
 };
 use super::coordinator_report_retry::{
     announce_round, clear_retry, init_report_retry, pause_for_outage, pause_for_usage_limit,
     record_failed_round, waits_for_retry, FailureStreak,
 };
+use super::session_idle_compaction_sweep::IdleCompaction;
 use super::{
     after_approval, coordinator_compaction, coordinator_held_cards, coordinator_remote_note,
     coordinator_remote_runtime, coordinator_upkeep, session_stall_runtime, side_chat_http,

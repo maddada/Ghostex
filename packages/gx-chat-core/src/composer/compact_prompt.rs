@@ -17,7 +17,7 @@
 //! 80% for every agent) "I like B but please make claude compact at the actual number they do not
 //! 294k". So what counts as long is [`automatic_above`]: the size the agent compacts at by itself
 //! in that window ([`agent_compacts_at`]), all of it for Claude and 80% of it for the others,
-//! never under 100K, where compacting costs more than it saves, nor over 500K. The setting `compactBeforeSendingAbove` can name a size instead. Supersedes Compact chats above (200K for every agent) deciding
+//! never under 100K, where compacting costs more than it saves, nor over 500K. The setting `compactBeforeSendingAbove` can name a size instead. Supersedes Compact idle chats above (200K for every agent) deciding
 //! this card; that size still decides idle chats and workers.
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:

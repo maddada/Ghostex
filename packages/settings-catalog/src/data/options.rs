@@ -674,7 +674,7 @@ pub const COMPACT_BEFORE_SENDING_ABOVE_OPTIONS: &[Opt] = &[
     opt("500K", "500000"),
 ];
 
-/// An agent's own Compact chats above for its idle compaction: the page's size (Inherit) or one of
+/// An agent's own Compact idle chats above for its idle compaction: the page's size (Inherit) or one of
 /// its own (server/src/agents/idle_compaction.rs). Settings shows the first as "Inherit (200K)".
 pub const AGENT_IDLE_COMPACT_ABOVE_OPTIONS: &[Opt] = &[
     opt("Inherit", "inherit"),

@@ -44,6 +44,7 @@ const USER: &str = "user";
 const FULL: &str = "full";
 pub(crate) const QUICK: &str = "quick";
 pub(crate) const IDLE_CLAUDE: &str = "idle:claude";
+/// Kept for the rows of older compactions: a coordinator now compacts as any chat does.
 pub(crate) const COORDINATOR: &str = "coordinator";
 pub(crate) const WORKER: &str = "worker";
 pub(crate) const RESTART: &str = "restart";

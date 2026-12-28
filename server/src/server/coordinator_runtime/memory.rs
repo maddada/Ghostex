@@ -181,7 +181,7 @@ pub(super) struct Delivery {
 #[derive(Default)]
 pub(super) struct TickOutput {
     pub(super) deliveries: Vec<Delivery>,
-    pub(super) compactions: Vec<CompactionStart>,
+    pub(super) compactions: Vec<IdleCompaction>,
     pub(super) version_notes: Vec<coordinators::VersionNote>,
     pub(super) conversion_followups: Vec<coordinators::ConversionFollowup>,
     pub(super) active_sends: Vec<PendingActiveSend>,

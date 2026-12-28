@@ -1,13 +1,12 @@
-//! Automatic compaction for busy coordinators over the user's Compact chats threshold, holding
-//! incoming thread reports and notes in arrival order while the coordinator compacts and releasing
-//! them once compaction finishes and the coordinator is idle.
+//! Holds what a coordinator's threads send while the coordinator compacts, and hands it over in
+//! arrival order once the compaction finished and the coordinator is idle.
 //!
 //! CDXC:Coordinators 2026-11-29 DECISION:
 //! GitHub #810 (12.5.1 triage Q212): User: "actually we can just queue incoming threads while the coordinator is compacting then send them after the compaction is done when the agent is idle".
-//! Busy coordinators woke every few minutes on thread reports and never reached Claude's 54-minute idle compaction, climbing past 300K context.
-//! When Compact idle chats (`claudeIdleCompaction`) is on and a running coordinator's context is at or above Compact chats above (`claudeIdleCompactAbove`), Ghostex compacts it once it is idle between reports, queues non-urgent thread reports and notes that arrive while compaction is running, and delivers them in true arrival order once compaction finishes and the coordinator is idle (capped by COMPACT_MAX_WAIT_MS so a stuck marker never holds reports forever).
-//! Turning `claudeIdleCompaction` off disables automatic coordinator compaction completely, and urgent reports (Needs you, questions, Blocked) always bypass the compaction queue.
-//! SEE-ALSO: server/src/carry_on_compaction.rs (compact command and context size), server/src/agents/claude_idle_compaction.rs (ClaudeCompaction settings), server/src/server/coordinator_runtime/ (supervisor tick and delivery), server/src/server/coordinator_remote_runtime.rs (defers remote thread reports while compacting).
+//! Non-urgent thread reports and notes that arrive while a compaction runs wait here, whoever started it, and go out in true arrival order (capped by COMPACT_MAX_WAIT_MS so a stuck marker never holds reports forever). Urgent reports (Needs you, questions, Blocked) always bypass the queue.
+//! CDXC:Coordinators 2026-12-28 DECISION:
+//! User, on coordinators compacting at 175K: "no we need to change this i dont know why we have different compaction for coordinator vs regualr please make them work the same". So a coordinator (v1, v2 or a lead) has no size or pause of its own: it compacts when any chat of its agent does, by the agent itself or by the idle pass (session_idle_compaction_sweep.rs). This replaces the sizes and short pauses of #810 and Q1116; only the queue above stays. The idle pass asks here first ([`ask_idle_compaction`]) for a session that has threads, so its command never goes out in the middle of a report's delivery and the queue is on before it does.
+//! SEE-ALSO: server/src/server/session_idle_compaction_sweep.rs (when an idle chat compacts), server/src/server/coordinator_runtime/ (supervisor tick and delivery), server/src/server/coordinator_remote_runtime.rs (defers remote thread reports while compacting).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,47 +14,21 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
 
-use super::coordinator_report_retry::FailureStreak;
 use super::coordinator_runtime::{now_ms, SupervisorMemory};
+use super::session_idle_compaction_sweep::IdleCompaction;
 use super::*;
 use crate::coordinators::{self, SessionKey};
 use crate::presentation::effective_lifecycle_state;
 use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 
-/// How long an over-threshold coordinator must stay idle before Ghostex sends its compact command
-/// (also the hard-cap idle wait for Coordinator v2).
-const COORDINATOR_COMPACT_IDLE_MS: i64 = 4_000;
-/// CDXC:Coordinators 2026-12-13 DECISION (Q1116 `idle-opportunistic`):
-/// Between the soft threshold (~175K at the 200K default) and hard cap (~210K), wait for a
-/// natural ~50s quiet pause before compacting a Coordinator v2 so active back-and-forth bursts
-/// are not interrupted mid-conversation.
-const COORDINATOR_COMPACT_OPPORTUNISTIC_IDLE_MS: i64 = 50_000;
 /// How long a compacting coordinator must stay idle after compaction before queued reports go out.
 const COMPACT_FINISH_STABILITY_MS: i64 = 4_000;
 /// Grace period after sending `/compact` when no active/compacting state was observed yet.
 const COMPACT_START_GRACE_MS: i64 = 10_000;
-/// Minimum interval before re-compacting the same coordinator when context stays above threshold.
-const COORDINATOR_COMPACT_COOLDOWN_MS: i64 = 10 * 60_000;
+/// How long an idle compaction waits for the coordinator to be free; the idle pass asks again.
+const ASK_LIFE_MS: i64 = 30_000;
 /// Hard safety cap on holding reports while waiting for a compaction to finish.
 const COMPACT_MAX_WAIT_MS: i64 = 5 * 60_000;
-
-fn compact_idle_ms() -> i64 {
-    coordinators::test_scaled(COORDINATOR_COMPACT_IDLE_MS).max(200)
-}
-
-fn opportunistic_idle_ms() -> i64 {
-    coordinators::test_scaled(COORDINATOR_COMPACT_OPPORTUNISTIC_IDLE_MS).max(400)
-}
-
-/// Soft (opportunistic quiet-pause) and hard (short-pause cap) token thresholds for Coordinator v2.
-/// At the default `min_tokens = 200_000`, this yields `(175_000, 210_000)`.
-pub(crate) fn v2_compaction_thresholds(min_tokens: u64) -> (u64, u64) {
-    let soft = (min_tokens.saturating_mul(7) / 8)
-        .max(100_000)
-        .min(min_tokens);
-    let hard = min_tokens.saturating_add(10_000);
-    (soft, hard)
-}
 
 fn finish_stability_ms() -> i64 {
     coordinators::test_scaled(COMPACT_FINISH_STABILITY_MS).max(200)
@@ -63,19 +36,6 @@ fn finish_stability_ms() -> i64 {
 
 fn start_grace_ms() -> i64 {
     coordinators::test_scaled(COMPACT_START_GRACE_MS).max(500)
-}
-
-fn compact_cooldown_ms() -> i64 {
-    coordinators::test_scaled(COORDINATOR_COMPACT_COOLDOWN_MS).max(1_000)
-}
-
-/// Reads the persisted `lastCompactedAt` timestamp (epoch ms) from `role_compaction_counters` so
-/// cooldown guards survive `gxserver` restarts and transient phase resets (Q1135 RT-2).
-fn persisted_last_compacted_ms(db: &rusqlite::Connection, key: &SessionKey) -> Option<i64> {
-    let raw = coordinators::read_compaction_counter(db, key).last_compacted_at?;
-    chrono::DateTime::parse_from_rfc3339(raw.trim())
-        .ok()
-        .map(|dt| dt.timestamp_millis())
 }
 
 fn max_wait_ms() -> i64 {
@@ -209,12 +169,27 @@ pub(super) fn take_recovered_notes(coordinator: &SessionKey) -> Vec<QueuedCoordi
 #[derive(Default)]
 struct CompactionGate {
     holding: HashSet<SessionKey>,
+    /// Idle compactions the idle pass wants, until the supervisor's next tick starts them.
+    asked: HashMap<SessionKey, (IdleCompaction, i64)>,
     queued_notes: HashMap<SessionKey, Vec<QueuedCoordinatorNote>>,
 }
 
 fn compaction_gate() -> &'static Mutex<CompactionGate> {
     static GATE: OnceLock<Mutex<CompactionGate>> = OnceLock::new();
     GATE.get_or_init(|| Mutex::new(CompactionGate::default()))
+}
+
+/// The idle pass wants this coordinator's or lead's idle chat compacted. The supervisor starts it
+/// on its next tick, once nothing is on its way to the chat and with the queue already on.
+pub(super) fn ask_idle_compaction(compaction: IdleCompaction) {
+    if let Ok(mut gate) = compaction_gate().lock() {
+        gate.asked.insert(compaction.key(), (compaction, now_ms()));
+    }
+}
+
+fn take_asked(coordinator: &SessionKey, now: i64) -> Option<IdleCompaction> {
+    let (compaction, asked_at) = compaction_gate().lock().ok()?.asked.remove(coordinator)?;
+    (now - asked_at < ASK_LIFE_MS).then_some(compaction)
 }
 
 /// Whether `coordinator` is currently holding incoming thread reports because compaction is running.
@@ -291,6 +266,8 @@ fn set_gate_holding(coordinator: &SessionKey, holding: bool) -> Vec<QueuedCoordi
 fn sync_gate_pruned(active_coordinators: &HashSet<SessionKey>) {
     if let Ok(mut gate) = compaction_gate().lock() {
         gate.holding.retain(|key| active_coordinators.contains(key));
+        gate.asked
+            .retain(|key, _| active_coordinators.contains(key));
         let before = gate.queued_notes.len();
         gate.queued_notes
             .retain(|key, _| active_coordinators.contains(key));
@@ -304,14 +281,9 @@ fn sync_gate_pruned(active_coordinators: &HashSet<SessionKey>) {
 #[derive(Debug)]
 enum CompactPhase {
     Idle {
-        idle_since: Option<i64>,
-        last_compacted_at: Option<i64>,
-        worked_since_compaction: bool,
-        dropped_below_threshold: bool,
-        failed_until: Option<i64>,
-        /// Set when an external compaction hit `max_wait_ms()` while its compacting marker was
-        /// still stuck on screen; clears once the marker disappears so it does not re-enter at once.
-        ignore_external_until_cleared: bool,
+        /// Set when a compaction hit `max_wait_ms()` while its compacting marker was still stuck on
+        /// screen; clears once the marker disappears so it does not re-enter at once.
+        ignore_marker_until_cleared: bool,
     },
     Starting {
         started_at: i64,
@@ -326,16 +298,15 @@ enum CompactPhase {
     },
 }
 
+impl CompactPhase {
+    const IDLE: Self = Self::Idle {
+        ignore_marker_until_cleared: false,
+    };
+}
+
 impl Default for CompactPhase {
     fn default() -> Self {
-        Self::Idle {
-            idle_since: None,
-            last_compacted_at: None,
-            worked_since_compaction: false,
-            dropped_below_threshold: false,
-            failed_until: None,
-            ignore_external_until_cleared: false,
-        }
+        Self::IDLE
     }
 }
 
@@ -358,18 +329,10 @@ pub(super) struct CoordinatorCompactionTracker {
     entries: HashMap<SessionKey, CoordinatorCompactEntry>,
 }
 
-/// A compaction command the supervisor tick decided to launch asynchronously.
-pub(super) struct CompactionStart {
-    pub(super) coordinator: SessionKey,
-    pub(super) command: &'static str,
-    pub(super) tokens: u64,
-    pub(super) threshold: u64,
-}
-
 impl CoordinatorCompactionTracker {
-    /// Evaluates every coordinator on this tick, updating compaction phases, launching compactions
-    /// for idle coordinators over threshold, and releasing queued reports once compaction is done
-    /// and the coordinator is idle.
+    /// Evaluates every coordinator on this tick: starts the idle compactions the idle pass asked
+    /// for, notices the ones the agent or the user started, and releases the queued reports once a
+    /// compaction is done and the coordinator is idle.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn tick(
         &mut self,
@@ -380,18 +343,16 @@ impl CoordinatorCompactionTracker {
         sessions: &mut coordinators::TickSessionCache<'_>,
         transcript_gates: &mut HashMap<SessionKey, SessionChatTranscriptGate>,
         in_flight: &HashSet<SessionKey>,
-        retry: &HashMap<SessionKey, FailureStreak>,
         offline: bool,
         now: i64,
         now_iso: &str,
-    ) -> Vec<CompactionStart> {
+    ) -> Vec<IdleCompaction> {
         let mut tracked: Vec<coordinators::CoordinatorKeyLifecycle> = coordinators.to_vec();
         let mut active_keys: HashSet<SessionKey> = tracked
             .iter()
             .map(|coordinator| coordinator.key.clone())
             .collect();
-        // Active leads (local or remote workers) share the same idle compaction and report-holding
-        // gate so busy Claude leads compact cleanly between worker reports.
+        // Active leads (local or remote workers) share the same report-holding gate.
         for lead_key in crate::agents::lead_links::list_active_lead_keys(db) {
             if active_keys.insert(lead_key.clone()) {
                 let lifecycle_state = sessions
@@ -409,14 +370,6 @@ impl CoordinatorCompactionTracker {
             return Vec::new();
         }
 
-        let shared_settings = crate::shared_settings_file::read_shared_settings(&state.paths);
-        let settings = crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(
-            shared_settings.as_ref(),
-        );
-        let agent_idle_settings =
-            crate::agents::idle_compaction::IdleCompactionSettings::from_settings(
-                shared_settings.as_ref(),
-            );
         let mut starts = Vec::new();
 
         for record in &tracked {
@@ -431,36 +384,6 @@ impl CoordinatorCompactionTracker {
             };
             if effective_lifecycle_state(&session) != "running" {
                 self.release_without_compact(key);
-                continue;
-            }
-
-            let (session_idle_enabled, session_min_tokens) =
-                match crate::agents::idle_compaction::IdleCompactAgent::of_session(&session) {
-                    Some(agent) => (
-                        agent_idle_settings.enabled(agent),
-                        agent_idle_settings.min_tokens(agent),
-                    ),
-                    None => (settings.idle_compaction, settings.min_tokens),
-                };
-
-            // Fast path when idle compaction is off: skip disk/statusline/transcript reads unless
-            // an outside compaction is active or this coordinator is already tracked as compacting.
-            let compacting_before_refresh = coordinator_is_compacting(&session);
-            let active_entry = self.entries.get(key).is_some_and(|entry| {
-                entry.holding || !matches!(entry.phase, CompactPhase::Idle { .. })
-            });
-            if !session_idle_enabled && !compacting_before_refresh && !active_entry {
-                if let Some(entry) = self.entries.get_mut(key) {
-                    if let CompactPhase::Idle {
-                        ignore_external_until_cleared,
-                        idle_since,
-                        ..
-                    } = &mut entry.phase
-                    {
-                        *ignore_external_until_cleared = false;
-                        *idle_since = None;
-                    }
-                }
                 continue;
             }
 
@@ -495,12 +418,7 @@ impl CoordinatorCompactionTracker {
                     // Safety valve if the spawned task somehow never called back.
                     if now - *started_at >= max_wait_ms() {
                         entry.phase = CompactPhase::Idle {
-                            idle_since: None,
-                            last_compacted_at: Some(now),
-                            worked_since_compaction: false,
-                            dropped_below_threshold: false,
-                            failed_until: Some(now + compact_cooldown_ms()),
-                            ignore_external_until_cleared: compacting_now,
+                            ignore_marker_until_cleared: compacting_now,
                         };
                         finish_release(key, entry);
                     } else {
@@ -527,12 +445,7 @@ impl CoordinatorCompactionTracker {
                         let before = *before_tokens;
                         let queued_count = entry.queued_thread_seqs.len();
                         entry.phase = CompactPhase::Idle {
-                            idle_since: None,
-                            last_compacted_at: Some(now),
-                            worked_since_compaction: false,
-                            dropped_below_threshold: tokens.is_some_and(|t| t < session_min_tokens),
-                            failed_until: Some(now + compact_cooldown_ms()),
-                            ignore_external_until_cleared: compacting_now,
+                            ignore_marker_until_cleared: compacting_now,
                         };
                         finish_release(key, entry);
                         if !coordinators::is_coordinator_v2(db, &key) {
@@ -571,22 +484,7 @@ impl CoordinatorCompactionTracker {
                             let before = *before_tokens;
                             let queued_count = entry.queued_thread_seqs.len();
                             let is_v2 = coordinators::is_coordinator_v2(db, &key);
-                            let soft_floor = if is_v2 {
-                                v2_compaction_thresholds(session_min_tokens).0
-                            } else {
-                                session_min_tokens
-                            };
-                            entry.phase = CompactPhase::Idle {
-                                idle_since: None,
-                                last_compacted_at: Some(now),
-                                worked_since_compaction: false,
-                                dropped_below_threshold: tokens.is_some_and(|t| t < soft_floor),
-                                failed_until: None,
-                                ignore_external_until_cleared: false,
-                            };
-                            // Persist `lastCompactedAt` so a server restart or transient session
-                            // reset cannot bypass the 10-minute cooldown (Q1135 RT-2).
-                            coordinators::touch_last_compacted_at(db, key);
+                            entry.phase = CompactPhase::IDLE;
                             // Q1115: guarantee non-hook agents (Codex) receive the live
                             // SQLite coordinator work summary on their very next turn.
                             let _ = coordinators::mark_compaction_needs_summary(db, key);
@@ -608,17 +506,13 @@ impl CoordinatorCompactionTracker {
                     }
                 }
                 CompactPhase::Idle {
-                    idle_since,
-                    last_compacted_at,
-                    worked_since_compaction,
-                    dropped_below_threshold,
-                    failed_until,
-                    ignore_external_until_cleared,
+                    ignore_marker_until_cleared,
                 } => {
-                    // External compaction (manual /compact or Claude's own auto-compact): hold
+                    let asked = take_asked(key, now);
+                    // A compaction the idle pass did not start (the agent's own or a /compact): hold
                     // incoming non-urgent reports until it finishes and the coordinator is idle.
                     if compacting_now {
-                        if !*ignore_external_until_cleared {
+                        if !*ignore_marker_until_cleared {
                             let tokens = crate::carry_on_compaction::context_tokens_in(
                                 &state.paths,
                                 repository,
@@ -636,110 +530,26 @@ impl CoordinatorCompactionTracker {
                         }
                         continue;
                     }
-                    *ignore_external_until_cleared = false;
+                    *ignore_marker_until_cleared = false;
 
-                    if !session_idle_enabled {
-                        *idle_since = None;
+                    let Some(compaction) = asked else {
                         continue;
-                    }
-
-                    let idle_now =
-                        coordinator_is_idle(db, transcript_gates, key, &session, now_iso);
-                    if !idle_now {
-                        *idle_since = None;
-                        *worked_since_compaction = true;
-                        continue;
-                    }
-
-                    // Cheap checks before reading context tokens from disk/statusline.
-                    let retry_waiting = retry.get(key).is_some();
-                    let command = crate::carry_on_compaction::compact_command(&session);
+                    };
+                    // Something is on its way to the chat, or it works again: it is not idle any
+                    // more, and the idle pass asks again if it still is.
                     if offline
-                        || command.is_none()
                         || in_flight.contains(key)
-                        || retry_waiting
-                        || failed_until.is_some_and(|until| now < until)
-                        || crate::session_self_heal::daemon_lost(&key.0, &key.1)
-                        || crate::network_status::session_offline(&session)
-                        || crate::accounts::reset_used::waits_at_usage_limit(state, &session)
+                        || !coordinator_is_idle(db, transcript_gates, key, &session, now_iso)
                     {
-                        *idle_since = None;
                         continue;
                     }
-
-                    let tokens = crate::carry_on_compaction::context_tokens_in(
-                        &state.paths,
-                        repository,
-                        &session,
-                    );
-                    let is_v2 = coordinators::is_coordinator_v2(db, &key);
-                    let (soft_threshold, hard_threshold) = if is_v2 {
-                        v2_compaction_thresholds(session_min_tokens)
-                    } else {
-                        (session_min_tokens, session_min_tokens)
+                    entry.phase = CompactPhase::Starting {
+                        started_at: now,
+                        tokens: compaction.tokens,
                     };
-                    if tokens.is_some_and(|t| t < soft_threshold) {
-                        *dropped_below_threshold = true;
-                    }
-                    let persisted_at = persisted_last_compacted_ms(db, key);
-                    let effective_last = match (*last_compacted_at, persisted_at) {
-                        (Some(a), Some(b)) => Some(a.max(b)),
-                        (a, b) => a.or(b),
-                    };
-                    let cooldown_ok = match effective_last {
-                        None => true,
-                        Some(at) => {
-                            let within_persisted_cooldown =
-                                persisted_at.is_some_and(|p| now - p < compact_cooldown_ms());
-                            let in_memory_ok = match *last_compacted_at {
-                                None => true,
-                                Some(mem_at) => {
-                                    *worked_since_compaction
-                                        && (*dropped_below_threshold
-                                            || now - mem_at >= compact_cooldown_ms())
-                                }
-                            };
-                            !within_persisted_cooldown
-                                && in_memory_ok
-                                && (*dropped_below_threshold || now - at >= compact_cooldown_ms())
-                        }
-                    };
-                    let (Some(command), Some(current_tokens)) =
-                        (command, tokens.filter(|t| *t >= soft_threshold))
-                    else {
-                        *idle_since = None;
-                        continue;
-                    };
-                    if !cooldown_ok {
-                        *idle_since = None;
-                        continue;
-                    }
-
-                    let required_idle_ms = if is_v2 && current_tokens < hard_threshold {
-                        opportunistic_idle_ms()
-                    } else {
-                        compact_idle_ms()
-                    };
-                    let since = *idle_since.get_or_insert(now);
-                    if now - since >= required_idle_ms {
-                        let effective_threshold = if current_tokens >= hard_threshold {
-                            hard_threshold
-                        } else {
-                            soft_threshold
-                        };
-                        entry.phase = CompactPhase::Starting {
-                            started_at: now,
-                            tokens: current_tokens,
-                        };
-                        entry.holding = true;
-                        set_gate_holding(key, true);
-                        starts.push(CompactionStart {
-                            coordinator: key.clone(),
-                            command,
-                            tokens: current_tokens,
-                            threshold: effective_threshold,
-                        });
-                    }
+                    entry.holding = true;
+                    set_gate_holding(key, true);
+                    starts.push(compaction);
                 }
             }
         }
@@ -749,22 +559,7 @@ impl CoordinatorCompactionTracker {
 
     fn release_without_compact(&mut self, key: &SessionKey) {
         if let Some(entry) = self.entries.get_mut(key) {
-            let (prev_last, prev_worked) = match entry.phase {
-                CompactPhase::Idle {
-                    last_compacted_at,
-                    worked_since_compaction,
-                    ..
-                } => (last_compacted_at, worked_since_compaction),
-                _ => (None, false),
-            };
-            entry.phase = CompactPhase::Idle {
-                idle_since: None,
-                last_compacted_at: prev_last,
-                worked_since_compaction: prev_worked,
-                dropped_below_threshold: false,
-                failed_until: None,
-                ignore_external_until_cleared: false,
-            };
+            entry.phase = CompactPhase::IDLE;
             if entry.holding {
                 finish_release(key, entry);
             }
@@ -873,12 +668,7 @@ impl CoordinatorCompactionTracker {
     }
 
     /// Records the result of sending the compact command asynchronously.
-    pub(super) fn note_start_result(
-        &mut self,
-        coordinator: &SessionKey,
-        result: Result<(), ()>,
-        now: i64,
-    ) {
+    pub(super) fn note_start_result(&mut self, coordinator: &SessionKey, sent: bool, now: i64) {
         let Some(entry) = self.entries.get_mut(coordinator) else {
             let _ = set_gate_holding(coordinator, false);
             return;
@@ -887,29 +677,19 @@ impl CoordinatorCompactionTracker {
             CompactPhase::Starting { tokens, .. } => Some(tokens),
             _ => return,
         };
-        match result {
-            Ok(()) => {
-                entry.phase = CompactPhase::Compacting {
-                    initiated_by_ghostex: true,
-                    started_at: now,
-                    before_tokens: tokens,
-                    saw_active: false,
-                    settled_idle_since: None,
-                };
-                entry.holding = true;
-                set_gate_holding(coordinator, true);
-            }
-            Err(()) => {
-                entry.phase = CompactPhase::Idle {
-                    idle_since: None,
-                    last_compacted_at: None,
-                    worked_since_compaction: false,
-                    dropped_below_threshold: false,
-                    failed_until: Some(now + compact_cooldown_ms()),
-                    ignore_external_until_cleared: false,
-                };
-                finish_release(coordinator, entry);
-            }
+        if sent {
+            entry.phase = CompactPhase::Compacting {
+                initiated_by_ghostex: true,
+                started_at: now,
+                before_tokens: tokens,
+                saw_active: false,
+                settled_idle_since: None,
+            };
+            entry.holding = true;
+            set_gate_holding(coordinator, true);
+        } else {
+            entry.phase = CompactPhase::IDLE;
+            finish_release(coordinator, entry);
         }
     }
 }
@@ -940,7 +720,7 @@ fn log_compact_finished(
         DiagnosticLogScenario::ServerLifecycle,
         GxserverLogInput {
             level: LogLevel::Info,
-            event: "coordinatorAutoCompactFinished".to_string(),
+            event: "coordinatorCompactFinished".to_string(),
             server_id: Some(state.metadata.server_id.clone()),
             request_id: None,
             client: None,
@@ -958,74 +738,18 @@ fn log_compact_finished(
     );
 }
 
-/// Sends the compact command and records what came of it.
+/// Sends the idle pass's compact command to a coordinator and records what came of it.
 pub(super) async fn run_coordinator_compaction(
     state: Arc<AppState>,
     memory: Arc<Mutex<SupervisorMemory>>,
-    start: CompactionStart,
+    start: IdleCompaction,
 ) {
-    let CompactionStart {
-        coordinator,
-        command,
-        tokens,
-        threshold,
-    } = start;
-    let sent = crate::carry_on_compaction::send_compaction(
-        &state,
-        &coordinator.0,
-        &coordinator.1,
-        command,
-        crate::chat_compactions::COORDINATOR,
-    )
-    .await;
-    let now = now_ms();
-    match &sent {
-        Ok(()) => {
-            let _ = state.logger.log_routine(
-                DiagnosticLogScenario::ServerLifecycle,
-                GxserverLogInput {
-                    level: LogLevel::Info,
-                    event: "coordinatorAutoCompactStarted".to_string(),
-                    server_id: Some(state.metadata.server_id.clone()),
-                    request_id: None,
-                    client: None,
-                    duration_ms: None,
-                    error: None,
-                    details: Some(json!({
-                        "coordinatorProjectId": coordinator.0,
-                        "coordinatorSessionId": coordinator.1,
-                        "command": command,
-                        "tokens": tokens,
-                        "threshold": threshold,
-                    })),
-                },
-            );
-        }
-        Err(error) => {
-            let _ = state.logger.log_routine(
-                DiagnosticLogScenario::ServerLifecycle,
-                GxserverLogInput {
-                    level: LogLevel::Warn,
-                    event: "coordinatorAutoCompactFailed".to_string(),
-                    server_id: Some(state.metadata.server_id.clone()),
-                    request_id: None,
-                    client: None,
-                    duration_ms: None,
-                    error: Some(error.chars().take(300).collect()),
-                    details: Some(json!({
-                        "coordinatorProjectId": coordinator.0,
-                        "coordinatorSessionId": coordinator.1,
-                        "command": command,
-                        "tokens": tokens,
-                    })),
-                },
-            );
-        }
-    }
+    let coordinator = start.key();
+    let sent = super::session_idle_compaction_sweep::send(&state, &start).await;
     if let Ok(mut memory) = memory.lock() {
         memory
             .compactions
-            .note_start_result(&coordinator, sent.map_err(|_| ()), now);
+            .note_start_result(&coordinator, sent, now_ms());
     }
 }
 

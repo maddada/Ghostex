@@ -10,6 +10,7 @@
 - **A new chat tells you when its agent is slow to start.** After 15 seconds you can press Retry, and Ghostex stops waiting for Claude after 2 minutes. If an agent doesn't start, Try again or Use another agent sends the message you already wrote.
 - **Escape closes a Live page after you click in it.** It did nothing until you clicked the page's top edge. While you type in the page, the first Escape only leaves the text box.
 - **No more white flash when a Live page opens on Linux.** The page now shows once it is drawn.
+- **Coordinators compact like every other chat.** They used to compact from 175K after a short pause. Now a coordinator goes on until its agent compacts it by itself, or until it sits idle, like any chat. What its threads send meanwhile still waits and comes in order. The setting is now called Compact idle chats above.
 
 ## 14.3.0 - 2026-12-27
 
