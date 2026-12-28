@@ -130,17 +130,26 @@ fn existing(own: Value) -> Value {
     settings
 }
 
+/// `other`, in use for a while too, meets a main computer that was picked before.
+async fn follow_too(main: &mut Computer, other: &mut Computer) {
+    decided_long_ago(other);
+    meet(main, other).await;
+}
+
+fn decided_long_ago(computer: &Computer) {
+    let db = crate::storage::open_gxserver_database(&computer.state.paths).expect("database");
+    db.execute(
+        "INSERT OR REPLACE INTO metadata (key, value, updatedAt) VALUES ('settingsSync', ?1, '')",
+        [json!({ "defaultsDecided": true }).to_string()],
+    )
+    .expect("an earlier Ghostex's sync state");
+}
+
 /// `main` picked as the main computer and met by `other`, with Everything else still undecided, as
 /// on an install from before it existed.
 async fn follow(main: &mut Computer, other: &mut Computer) {
-    for computer in [&*main, &*other] {
-        let db = crate::storage::open_gxserver_database(&computer.state.paths).expect("database");
-        db.execute(
-            "INSERT OR REPLACE INTO metadata (key, value, updatedAt) VALUES ('settingsSync', ?1, '')",
-            [json!({ "defaultsDecided": true }).to_string()],
-        )
-        .expect("an earlier Ghostex's sync state");
-    }
+    decided_long_ago(main);
+    decided_long_ago(other);
     meet(main, other).await;
     main.call(
         "/api/setSettingsSyncPrimary",
@@ -331,4 +340,113 @@ async fn going_back_waits_for_a_closed_app() {
     meet(&mut main, &mut laptop).await;
     assert_eq!(laptop.settings()["chatCopyOnSelect"], json!(false));
     assert_eq!(main.settings()["chatCopyOnSelect"], json!(true));
+}
+
+/// The rows an older Ghostex leaves after it saved its state once: only the fields it knows.
+fn saved_by_an_older_version(computer: &Computer) {
+    let db = crate::storage::open_gxserver_database(&computer.state.paths).expect("database");
+    let text: String = db
+        .query_row(
+            "SELECT value FROM metadata WHERE key = 'settingsSync'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("sync state");
+    for new in [
+        "goingBack",
+        "everythingElseDecided",
+        "\"items",
+        "\"applied",
+        "\"starting",
+        "\"closed",
+    ] {
+        assert!(
+            !text.contains(new),
+            "{new} is in the row an older Ghostex rewrites"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_switch_off_and_on_again_keeps_each_computers_own_copy() {
+    let mut main = Computer::new("S1a", existing(json!({ "chatCopyOnSelect": true }))).await;
+    let mut laptop = Computer::new("S2b", existing(json!({ "chatCopyOnSelect": false }))).await;
+    let mut desk = Computer::new(
+        "S3c",
+        existing(json!({ "chatCopyOnSelect": false, "chatTypeToReply": false })),
+    )
+    .await;
+    follow(&mut main, &mut laptop).await;
+    follow_too(&mut main, &mut desk).await;
+    let on = json!({ "switches": ["syncEverythingElse"] });
+    main.call("/api/turnOnSettingsSync", on.clone()).await;
+    meet(&mut main, &mut laptop).await;
+    meet(&mut main, &mut desk).await;
+    assert_ne!(desk.settings()["chatTypeToReply"], json!(false));
+    saved_by_an_older_version(&desk);
+
+    // Go back on the laptop turns the switch off for all; the desk keeps the main one's settings.
+    laptop
+        .call("/api/restoreSettingsSyncBackup", json!({}))
+        .await;
+    laptop.app_saves().await;
+    meet(&mut main, &mut laptop).await;
+    meet(&mut main, &mut desk).await;
+    assert_eq!(desk.settings()["syncEverythingElse"], json!(false));
+    // Meanwhile the desk's user changes one of the two themselves.
+    let mut own = desk.settings();
+    own["chatInboxReplyArrow"] = json!(false);
+    desk.write(own);
+
+    main.call("/api/turnOnSettingsSync", on).await;
+    meet(&mut main, &mut desk).await;
+    desk.call("/api/restoreSettingsSyncBackup", json!({})).await;
+    desk.app_saves().await;
+    assert_eq!(desk.settings()["chatTypeToReply"], json!(false));
+    assert_eq!(desk.settings()["chatCopyOnSelect"], json!(false));
+    assert_eq!(desk.settings()["chatInboxReplyArrow"], json!(false));
+}
+
+#[tokio::test]
+async fn a_computer_nobody_heard_from_stops_everything_else_from_turning_on_by_itself() {
+    let mut main = Computer::new("S1a", existing(json!({ "chatCopyOnSelect": true }))).await;
+    let mut laptop = Computer::new("S2b", existing(json!({ "chatCopyOnSelect": true }))).await;
+    // An older Ghostex the main computer never met: the laptop names it.
+    let member = json!([{
+        "key": "group/member/S3c", "value": { "name": "Old desk" },
+        "hlc": "1700000000000-000000-S2b", "parent": null, "origin": "S2b", "originName": "S2b",
+    }]);
+    decided_long_ago(&main);
+    decided_long_ago(&laptop);
+    exchange(&main, &laptop, member).await;
+    meet(&mut main, &mut laptop).await;
+    main.call("/api/setSettingsSyncPrimary", json!({ "serverId": "S1a" }))
+        .await;
+    meet(&mut main, &mut laptop).await;
+    assert_ne!(main.settings()["syncEverythingElse"], json!(true));
+    assert_eq!(main.status().await["offerEverythingElse"], json!(true));
+    let preview = main
+        .call(
+            "/api/previewSettingsSync",
+            json!({ "switches": ["syncEverythingElse"] }),
+        )
+        .await;
+    let old = preview["categories"][0]["computers"]
+        .as_array()
+        .expect("computers")
+        .iter()
+        .find(|computer| computer["serverId"] == json!("S3c"))
+        .expect("the old desk is listed")
+        .clone();
+    assert_eq!(old["known"], json!(false));
+}
+
+#[tokio::test]
+async fn without_a_main_computer_everything_else_stays_on_each_computer() {
+    let on = |copy: bool| existing(json!({ "chatCopyOnSelect": copy, "syncEverythingElse": true }));
+    let mut one = Computer::new("S1a", on(true)).await;
+    let mut other = Computer::new("S2b", on(false)).await;
+    meet(&mut one, &mut other).await;
+    assert_eq!(one.settings()["chatCopyOnSelect"], json!(true));
+    assert_eq!(other.settings()["chatCopyOnSelect"], json!(false));
 }

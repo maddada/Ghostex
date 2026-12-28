@@ -7,6 +7,7 @@
 //! A picked computer that disconnects stays picked and the page is locked until it is back; it no longer falls back to this computer (2026-11-10, Q2108), which put a button meant for the other computer under the pointer for this one. The list still shows only connected computers.
 //! SEE-ALSO: tabs/machine_picker.rs, apps/mobile/app/src/settings/settingsComputer.ts.
 use super::super::native_modal_kit::*;
+use super::fields::primary_line::main_computer;
 use super::fields::{
     ComputerDropdownLook, SizedButtonSize, SizedButtonVariant, computer_dropdown, settings_icon,
     settings_list_item, settings_section, settings_sized_button, title_badge,
@@ -20,7 +21,9 @@ use super::store::SettingsStore;
 use super::tabs::machine_picker::{
     MachineChoice, THIS_COMPUTER, machine_status, states_known, store_choices,
 };
-use ghostex_gx_core::settings_sync::{ALWAYS_CATEGORY, SYNC_CATEGORIES, category_setting_keys};
+use ghostex_gx_core::settings_sync::{
+    ALWAYS_CATEGORY, EVERYTHING_ELSE_CATEGORY, SYNC_CATEGORIES, category_setting_keys,
+};
 use ghostex_settings_catalog::{
     Platform, defaults, extra_pages, general_sections, layout::general_group,
 };
@@ -73,6 +76,26 @@ fn reach(store: &SettingsStore, tab: SettingsTabId) -> Reach {
         | "sidebarLook" | "terminal" | "tools" => synced("syncEverythingElse"),
         _ => Reach::ThisComputer,
     }
+}
+
+/// [`reach`], with Everything else on only while a main computer is set.
+fn reach_now(store: &SettingsStore, tab: SettingsTabId, has_main: bool) -> Reach {
+    let everything_else = matches!(
+        tab.id(),
+        "browser"
+            | "chat"
+            | "chatBox"
+            | "chatTranscript"
+            | "experience"
+            | "sessions"
+            | "sidebarLook"
+            | "terminal"
+            | "tools"
+    );
+    if everything_else && !has_main {
+        return Reach::ThisComputer;
+    }
+    reach(store, tab)
 }
 
 /// Whether the window draws `tab`'s title, with its computer, so the page leaves its own out.
@@ -167,13 +190,18 @@ fn own_page_settings(tab: SettingsTabId) -> Vec<&'static str> {
 }
 
 fn read_rows_elsewhere(store: &Entity<SettingsStore>, tab: SettingsTabId, cx: &mut App) {
+    let has_main = main_computer(cx).is_some();
     let (reach, switches) = {
         let store = store.read(cx);
         (
-            draws_title(store, tab).then(|| reach(store, tab)),
+            draws_title(store, tab).then(|| reach_now(store, tab, has_main)),
             SYNC_CATEGORIES
                 .iter()
-                .map(|category| category.available && store.bool(category.setting_key))
+                .map(|category| {
+                    category.available
+                        && store.bool(category.setting_key)
+                        && (has_main || category.prefix != EVERYTHING_ELSE_CATEGORY)
+                })
                 .collect::<Vec<bool>>(),
         )
     };
@@ -385,7 +413,7 @@ impl GpuiSettingsModalWindow {
                 return None;
             }
             (
-                reach(store, tab),
+                reach_now(store, tab, main_computer(cx).is_some()),
                 store.picked_machine().map(str::to_string),
             )
         };

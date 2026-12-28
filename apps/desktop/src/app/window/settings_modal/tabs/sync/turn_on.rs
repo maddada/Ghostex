@@ -12,6 +12,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::{READ_TIMEOUT, SyncTab, flag, list, primary_name, text};
+use ghostex_i18n::{tr, tr_args, tr_sent};
 use gpui::{
     AnyElement, Context, Div, FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -20,6 +21,8 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+
+const THIS: &str = "this computer";
 
 /// What the confirm would do.
 #[derive(Clone, PartialEq)]
@@ -54,35 +57,33 @@ impl TurnOnState {
 
 pub(super) fn count_settings(count: usize) -> String {
     match count {
-        1 => "1 setting".to_string(),
-        count => format!("{count} settings"),
+        1 => tr("1 setting").to_string(),
+        count => tr_args("{count} settings", &[("count", &count.to_string())]).to_string(),
     }
 }
 
-/// "a", "a and b", "a, b and c".
-fn joined(parts: &[String]) -> String {
-    match parts {
-        [] => String::new(),
-        [one] => one.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    }
-}
-
-/// The lines of a list of changes: a setting's name over "before → after".
+/// The lines of a list of changes: a setting's name, and "before → after" at the right.
 pub(super) fn change_rows(p: &SettingsPalette, changes: &[Value]) -> Vec<AnyElement> {
     changes
         .iter()
         .map(|change| {
-            v_flex()
+            h_flex()
                 .w_full()
-                .py(px(4.0))
-                .child(div().text_color(Hsla::from(p.foreground)).child(
-                    crate::app::screenshot_mode::masked_string(text(change, "title")),
-                ))
+                .gap(px(16.0))
+                .py(px(3.0))
+                .items_start()
                 .child(
                     div()
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(Hsla::from(p.foreground))
+                        .child(crate::app::screenshot_mode::masked_string(text(
+                            change, "title",
+                        ))),
+                )
+                .child(
+                    div()
+                        .max_w(gpui::relative(0.6))
                         .text_color(Hsla::from(p.muted))
                         .child(crate::app::screenshot_mode::masked_string(format!(
                             "{} → {}",
@@ -122,7 +123,7 @@ impl Pending {
                         id,
                         ComputerChanges {
                             name: if flag(&computer, "thisComputer") {
-                                "this computer".to_string()
+                                tr(THIS).to_string()
                             } else {
                                 super::short_id(&name)
                             },
@@ -284,7 +285,10 @@ impl SyncTab {
         settings_section(
             p,
             "New: Everything else",
-            Some(format!("How chats look, the sidebar, the terminal, the browser and more were set on each computer by hand. Your other computers can use {main}'s now.").into()),
+            Some(tr_args(
+                "How chats look, the sidebar, the terminal, the browser and more were set on each computer by hand. Your other computers can use {computer}'s now.",
+                &[("computer", &main)],
+            ).to_string().into()),
             None,
             vec![row],
         )
@@ -304,33 +308,53 @@ impl SyncTab {
         let picks_main = pending.picks_main();
 
         let title = match (&pending.ask, categories.as_slice()) {
-            (Ask::Main(_), _) => format!("Make {main} your main computer?"),
-            (_, [one]) => format!("Use {main}'s settings for {}?", text(one, "label")),
-            _ => format!("Use {main}'s settings on all your computers?"),
+            (Ask::Main(_), _) => tr_args("Make {name} your main computer?", &[("name", &main)]),
+            (_, [one]) => tr_args(
+                "Use {computer}'s settings for {category}?",
+                &[
+                    ("computer", &main),
+                    ("category", &tr_sent(&text(one, "label"))),
+                ],
+            ),
+            _ => tr_args(
+                "Use {computer}'s settings on all your computers?",
+                &[("computer", &main)],
+            ),
         };
         let changing: Vec<String> = computers
             .iter()
             .filter(|computer| !computer.changes.is_empty())
-            .map(|computer| {
-                let count = count_settings(computer.changes.len());
-                format!("{count} on {}", computer.name)
-            })
+            .map(|computer| computer.name.clone())
             .collect();
+        let changing = changing.join(", ");
         let count: usize = computers
             .iter()
             .map(|computer| computer.changes.len())
             .sum();
         let main_known = flag(&pending.answer["main"], "known");
         let first = if !main_known {
-            format!("Your other computers and phones will use {main}'s settings for what syncs.")
-        } else if changing.is_empty() {
-            "Nothing changes on the computers Ghostex knows about.".to_string()
+            tr_args(
+                "Your other computers and phones will use {computer}'s settings for what syncs.",
+                &[("computer", &main)],
+            )
         } else {
-            let verb = if count == 1 { "changes" } else { "change" };
-            format!("{} {verb}.", capital(&joined(&changing)))
+            match count {
+                0 => tr("Nothing changes on the computers Ghostex knows about.").into(),
+                1 => tr_args(
+                    "1 setting on {computer} changes.",
+                    &[("computer", &changing)],
+                ),
+                count => tr_args(
+                    "{count} settings on {computers} change.",
+                    &[("count", &count.to_string()), ("computers", &changing)],
+                ),
+            }
         };
         let description = format!(
-            "{first} Each computer keeps a copy of its own first, and Go back in Settings > Sync brings it back."
+            "{first} {}",
+            tr(
+                "Each computer keeps a copy of its own first, and Go back in Settings > Sync brings it back."
+            )
         );
         let unknown: Vec<String> = computers
             .iter()
@@ -348,21 +372,23 @@ impl SyncTab {
                 .into_any_element()
         };
         if !main_known {
-            body.push(muted(format!(
-                "{main} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it."
-            )));
+            body.push(muted(tr_args(
+                "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.",
+                &[("computer", &main)],
+            ).to_string()));
         } else if !unknown.is_empty() {
-            body.push(muted(format!(
-                "Not known yet for {}: an older Ghostex, or not on lately. Update Ghostex there first to see what changes.",
-                joined(&unknown)
-            )));
+            body.push(muted(tr_args(
+                "Not known yet for {computers}: an older Ghostex, or not on lately. Update Ghostex there first to see what changes.",
+                &[("computers", &unknown.join(", "))],
+            ).to_string()));
         }
         // Several switches at once: each can be left off.
         if !picks_main && categories.len() > 1 {
             let rows = categories.iter().map(|category| {
                 let key = text(category, "settingKey");
                 let label = text(category, "label");
-                let count: usize = list(category, "computers")
+                let there = list(category, "computers");
+                let count: usize = there
                     .iter()
                     .map(|computer| list(computer, "changes").len())
                     .sum();
@@ -378,14 +404,19 @@ impl SyncTab {
                             .flex_1()
                             .min_w_0()
                             .text_color(Hsla::from(p.foreground))
-                            .child(ghostex_i18n::tr_sent(&label)),
+                            .child(tr_sent(&label)),
                     )
                     .child(
                         div()
                             .text_size(px(13.0))
                             .text_color(Hsla::from(p.muted))
                             .child(match count {
-                                0 => "the same".to_string(),
+                                0 if there.is_empty() => tr("nothing is replaced").to_string(),
+                                // A computer that hasn't said what it has.
+                                0 if !there.iter().all(|computer| flag(computer, "known")) => {
+                                    tr("not known yet").to_string()
+                                }
+                                0 => tr("the same").to_string(),
                                 count => count_settings(count),
                             }),
                     )
@@ -422,7 +453,14 @@ impl SyncTab {
                         if show_list {
                             "Hide the list".to_string()
                         } else {
-                            format!("Show the {}", count_settings(count))
+                            match count {
+                                1 => tr("Show the setting").to_string(),
+                                count => tr_args(
+                                    "Show the {count} settings",
+                                    &[("count", &count.to_string())],
+                                )
+                                .to_string(),
+                            }
                         },
                         None,
                         ButtonVariant::Outline,
@@ -451,9 +489,14 @@ impl SyncTab {
                                     .pt(px(4.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(Hsla::from(p.foreground))
-                                    .child(crate::app::screenshot_mode::masked_string(capital(
-                                        &computer.name,
-                                    ))),
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        // Only "this computer" is ours to write with a capital.
+                                        if computer.name == tr(THIS) {
+                                            capital(&computer.name)
+                                        } else {
+                                            computer.name.clone()
+                                        },
+                                    )),
                             )
                             .children(change_rows(p, &computer.changes))
                     });
@@ -484,7 +527,7 @@ impl SyncTab {
             p,
             "sync-turn-on-confirm",
             if picks_main {
-                format!("Use {main}")
+                tr_args("Use {computer}", &[("computer", &main)]).to_string()
             } else {
                 "Turn on".to_string()
             },

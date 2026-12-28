@@ -19,7 +19,7 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, SettingsStoreEvent, store_gxserver_rpc};
-use ghostex_gx_core::settings_sync::SYNC_CATEGORIES;
+use ghostex_gx_core::settings_sync::{EVERYTHING_ELSE_CATEGORY, SYNC_CATEGORIES};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
@@ -151,8 +151,11 @@ impl SyncTab {
 
     fn what_syncs(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
         let values = self.store.read(cx).values();
+        let has_main = self.has_main();
         let rows: Vec<AnyElement> = SYNC_CATEGORIES
             .iter()
+            // The main computer's settings only (gx-core settings_sync everything_else.rs).
+            .filter(|category| has_main || category.prefix != EVERYTHING_ELSE_CATEGORY)
             .map(|category| {
                 let key = category.setting_key;
                 let spec = RowSpec::new(category.label).description(describe(category.prefix));
@@ -162,10 +165,10 @@ impl SyncTab {
                         key,
                         spec.modified(values.is_modified(key)),
                         values.bool(key),
-                        Some(reset_key::<Self>(key)),
+                        (!has_main).then(|| reset_key::<Self>(key)),
                         move |page: &mut Self, next, _window, cx| {
-                            // Without a main computer nothing is replaced: only what no
-                            // computer chose yet is filled in.
+                            // Without a main computer each computer has its own switches, and
+                            // the settings of the one that synced first win, as before.
                             if next && page.has_main() && page.rpc_available(cx) {
                                 page.ask_first(turn_on::Ask::Switches(vec![key]), cx);
                                 return;
@@ -574,6 +577,11 @@ impl Render for SyncTab {
         {
             blocks.push(PageBlock::section("syncPrimary", section));
         }
+        if !search.tab.is_searching
+            && let Some(section) = self.follow_backup(&p, cx)
+        {
+            blocks.push(PageBlock::plain(section.into_any_element()));
+        }
         if shown("whatSyncs")
             && let Some(section) = self.what_syncs(&p, cx)
         {
@@ -588,11 +596,6 @@ impl Render for SyncTab {
             && let Some(section) = self.changes(&p, cx)
         {
             blocks.push(PageBlock::section("syncChanges", section));
-        }
-        if !search.tab.is_searching
-            && let Some(section) = self.follow_backup(&p, cx)
-        {
-            blocks.push(PageBlock::plain(section.into_any_element()));
         }
         if shown("settingsTransfer")
             && let Some(section) = self.transfer_section(&p, cx)

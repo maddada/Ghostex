@@ -34,8 +34,7 @@ pub use lists::{
     MAX_SAVED_ACCOUNTS, MAX_SKILLS_BYTES, MAX_SKILL_BYTES, MAX_SKILL_FILES, OWN_SKILL_KEY_PREFIX,
 };
 pub use own_report::{
-    changes_for, item_by_item, own_report_key, own_setting_title, own_title, told_apart, OwnChange,
-    OwnReport,
+    changes_for, item_by_item, own_report_key, own_title, setting_change, OwnChange, OwnReport,
 };
 pub use primary::{
     category_follows, followed_settings, primary_of, primary_value, shared_switch_is_current,

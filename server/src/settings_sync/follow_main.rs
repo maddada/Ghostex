@@ -10,13 +10,12 @@
 //! Go back puts this computer's own settings back and turns the switches that brought the others off, on every computer. Before, Restore saved them while this computer still followed the main one, so one click replaced the settings of the main and every other computer, which kept no copy of theirs. Turning off for one computer alone isn't offered: "no per-computer overrides" (2026-12-05 in gx-core settings_sync/mod.rs), and with a main computer picked its switches hold everywhere.
 //! SEE-ALSO: packages/gx-core/src/settings_sync/mod.rs (SYNC_CATEGORIES), apps/desktop/src/app/window/settings_modal/tabs/sync.rs (the card and Restore), apps/mobile/app/src/settingsSync/primary.ts.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_core::settings_sync::{
-    category_setting_keys, is_seed_hlc, item_by_item, key_category, own_setting_title, own_title,
-    shared_switch_key, told_apart, SyncCategory, EVERYTHING_ELSE_CATEGORY, SYNC_CATEGORIES,
+    category_setting_keys, is_seed_hlc, item_by_item, key_category, own_title, setting_change,
+    shared_switch_key, SyncCategory, EVERYTHING_ELSE_CATEGORY, SYNC_CATEGORIES,
 };
-use ghostex_gx_core::settings_transfer::describe_transfer_value;
 use serde_json::{json, Map, Value};
 
 use crate::domain::DomainStateError;
@@ -118,9 +117,10 @@ impl Engine<'_> {
         self.import()
     }
 
-    /// Category `prefix` starts syncing here: what an earlier time kept of it is replaced by what
-    /// this computer has now.
-    pub(super) fn start_copy_over(&mut self, prefix: &str) {
+    /// Category `prefix` starts syncing here, with `current` in it: what an earlier time kept of it
+    /// stays while this computer still has what the main computer put there (the switch was off
+    /// and on again), and is dropped where the user has changed it since: that is their own now.
+    pub(super) fn start_copy_over(&mut self, prefix: &str, current: &BTreeMap<String, Value>) {
         let Some(primary) = self.primary() else {
             return;
         };
@@ -132,10 +132,18 @@ impl Engine<'_> {
             return;
         }
         let settings = category_setting_keys(prefix);
+        let file = self.settings.clone();
         let copy = self.follow_copy(&primary.name);
-        copy.values
-            .retain(|key, _| !settings.contains(&key.as_str()));
-        copy.items.retain(|key, _| key_category(key) != prefix);
+        let applied = std::mem::take(&mut copy.applied);
+        let still_there =
+            |key: &str, now: Option<&Value>| applied.get(key).is_none_or(|put| *put == print(now));
+        copy.values.retain(|key, _| {
+            !settings.contains(&key.as_str())
+                || still_there(key, file.as_ref().and_then(|file| file.get(key)))
+        });
+        copy.items
+            .retain(|key, _| key_category(key) != prefix || still_there(key, current.get(key)));
+        copy.applied = applied;
         copy.starting.insert(prefix.to_string());
     }
 
@@ -172,10 +180,10 @@ impl Engine<'_> {
         &mut self,
         prefix: &str,
         wanted: &[(String, Option<Value>, String)],
-        current: &std::collections::BTreeMap<String, Value>,
-    ) {
+        current: &BTreeMap<String, Value>,
+    ) -> Result<(), DomainStateError> {
         let Some(primary) = self.primary() else {
-            return;
+            return Ok(());
         };
         if primary.server_id == self.server_id
             || prefix == "spaces"
@@ -183,30 +191,33 @@ impl Engine<'_> {
                 .iter()
                 .any(|category| category.prefix == prefix)
         {
-            return;
+            return Ok(());
         }
-        let items: Vec<(&String, Option<&Value>)> = wanted
+        let items: Vec<(&String, Option<&Value>, Option<&Value>)> = wanted
             .iter()
             .filter(|(key, _, _)| {
                 ghostex_gx_core::settings_sync::setting_of_sync_key(key).is_none()
             })
-            .map(|(key, _, _)| (key, current.get(key)))
+            .map(|(key, value, _)| (key, value.as_ref(), current.get(key)))
             .collect();
         if items.is_empty() {
-            return;
+            return Ok(());
         }
         let copy = self.follow_copy(&primary.name);
         let mut replaced = 0;
-        for (key, own) in items {
+        for (key, value, own) in items {
+            if own.is_some() && copy.starting.contains(prefix) {
+                replaced += 1;
+            }
+            copy.applied.insert(key.clone(), print(value));
             if !copy.items.contains_key(key) {
                 copy.items
                     .insert(key.clone(), own.cloned().unwrap_or(Value::Null));
-                if own.is_some() && copy.starting.contains(prefix) {
-                    replaced += 1;
-                }
             }
         }
-        self.replaced += replaced;
+        self.store.untold += replaced;
+        // Kept before they are written over: a step that fails halfway saves nothing at its end.
+        self.store.save(self.db)
     }
 
     /// Before values from the main computer replace this computer's own settings, keeps each one
@@ -235,8 +246,14 @@ impl Engine<'_> {
                     || SYNC_CATEGORIES
                         .iter()
                         .any(|category| category.setting_key == key)
-                    || copy.values.contains_key(key)
                 {
+                    continue;
+                }
+                if starting.contains(key.as_str()) {
+                    replaced += 1;
+                }
+                copy.applied.insert(key.clone(), print(patch.get(key)));
+                if copy.values.contains_key(key) {
                     continue;
                 }
                 let own = current
@@ -245,11 +262,8 @@ impl Engine<'_> {
                     .cloned()
                     .unwrap_or(Value::Null);
                 copy.values.insert(key.clone(), own);
-                if starting.contains(key.as_str()) {
-                    replaced += 1;
-                }
             }
-            self.replaced += replaced;
+            self.store.untold += replaced;
         }
         // The main computer's own values of a category are here: it has started.
         let main_id = primary.server_id;
@@ -265,22 +279,20 @@ impl Engine<'_> {
         }
     }
 
-    /// Tells this computer's app that it now uses the main computer's settings, with how many of
-    /// its own that replaced, so it never happens without a word.
-    pub(super) fn tell_what_was_replaced(&self) {
-        let Some(primary) = self.primary().filter(|_| self.replaced > 0) else {
-            return;
-        };
-        self.state.event_hub.broadcast(json!({
+    /// What to tell this computer's app once the step is saved: it now uses the main computer's
+    /// settings, and how many of its own that replaced. Waits for an open app.
+    pub(super) fn what_to_tell(&mut self) -> Option<Value> {
+        if self.store.untold == 0 || !self.state.event_hub.has_open_app() {
+            return None;
+        }
+        let count = std::mem::take(&mut self.store.untold);
+        let main = self.primary()?;
+        Some(json!({
             "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
             "serverId": self.server_id.clone(),
             "type": "settingsSyncNote",
-            "note": {
-                "kind": "followsMainComputer",
-                "mainName": primary.name,
-                "count": self.replaced,
-            },
-        }));
+            "note": { "kind": "followsMainComputer", "mainName": main.name, "count": count },
+        }))
     }
 
     /// Go back: turns off the switches that brought the main computer's settings, for every
@@ -308,6 +320,11 @@ impl Engine<'_> {
             if !kept {
                 continue;
             }
+            if !self.category_ready(prefix)? {
+                return Err(DomainStateError::bad_request(
+                    "Ghostex can't read everything it has to put back on this computer yet. Try again in a moment.",
+                ));
+            }
             if self.enabled(&format!("{prefix}/")) {
                 if self.primary().is_some() {
                     self.edit(&shared_switch_key(category), Some(Value::Bool(false)));
@@ -321,7 +338,13 @@ impl Engine<'_> {
                 // An agent or skill that came along stays: nothing here is deleted.
                 .filter(|(key, own)| !own.is_null() || !item_by_item(key))
                 .map(|(key, own)| {
-                    let own = (!own.is_null()).then(|| own.clone());
+                    let mut own = (!own.is_null()).then(|| own.clone());
+                    // Without its own sections, the main computer's would stay.
+                    if key == "coordinator/playbook/overrides" {
+                        if let Some(Value::Object(own)) = &mut own {
+                            own.entry("sectionOverrides").or_insert_with(|| json!({}));
+                        }
+                    }
                     (key.clone(), own, self.name.clone())
                 })
                 .collect();
@@ -346,6 +369,7 @@ impl Engine<'_> {
         if let Some(copy) = &mut self.store.follow_backup {
             copy.restored_at_ms = Some(now_ms());
         }
+        self.store.untold = 0;
         Ok(true)
     }
 
@@ -357,8 +381,9 @@ impl Engine<'_> {
             .and_then(|settings| settings.get(key))
             .cloned()
             .unwrap_or(Value::Null);
-        self.settings_patch.remove(key);
         if was == to {
+            // The app may still be about to save what an earlier round handed it.
+            self.settings_patch.insert(key.to_string(), to);
             return;
         }
         self.settings_patch.insert(key.to_string(), to.clone());
@@ -442,11 +467,8 @@ impl Engine<'_> {
                 .cloned()
                 .or_else(|| default(key));
             (own != now).then(|| {
-                let (from, to) = told_apart(
-                    describe_transfer_value(key, own.as_ref()),
-                    describe_transfer_value(key, now.as_ref()),
-                );
-                json!({ "title": own_setting_title(key), "from": from, "to": to })
+                let (title, from, to) = setting_change(key, own.as_ref(), now.as_ref());
+                json!({ "title": title, "from": from, "to": to })
             })
         });
         let items = copy
@@ -462,4 +484,15 @@ impl Engine<'_> {
             });
         settings.chain(items).collect()
     }
+}
+
+/// A fingerprint of one value (`None`: nothing there). The app may save 5 where 5.0 came in.
+fn print(value: Option<&Value>) -> String {
+    use sha2::{Digest, Sha256};
+    let text = match value {
+        None => String::new(),
+        Some(Value::Number(number)) => format!("{:?}", number.as_f64()),
+        Some(value) => value.to_string(),
+    };
+    hex::encode(&Sha256::digest(text.as_bytes())[..8])
 }

@@ -14,16 +14,15 @@ use serde_json::{json, Value};
 
 use crate::domain::DomainStateError;
 
-use super::engine::{now_ms, Engine};
+use super::engine::Engine;
 
 /// Sidebar organization merges documents of its own rules, with its own copy (spaces_bridge.rs).
-const NOT_REPORTED: &str = "spaces";
+/// Accounts are only added to each other's lists, and their keys come from who signed in.
+const NOT_REPORTED: [&str; 2] = ["spaces", "accounts"];
 /// How often a round reads again what isn't in the settings file (accounts, playbooks, Boosts), and
 /// every skill's files. A step that shows the report reads them all.
 const LISTS_EVERY: Duration = Duration::from_secs(60);
 const SKILLS_EVERY: Duration = Duration::from_secs(10 * 60);
-/// A computer not met for this long is not waited for.
-const STILL_USED_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 /// One of the user's other computers.
 pub(super) struct OtherComputer {
@@ -34,7 +33,7 @@ pub(super) struct OtherComputer {
 fn reported() -> impl Iterator<Item = &'static SyncCategory> {
     SYNC_CATEGORIES
         .iter()
-        .filter(|category| category.available && category.prefix != NOT_REPORTED)
+        .filter(|category| category.available && !NOT_REPORTED.contains(&category.prefix))
 }
 
 impl Engine<'_> {
@@ -79,9 +78,9 @@ impl Engine<'_> {
         Ok(())
     }
 
-    /// The user's other computers still in use: met lately, or known here by their report.
+    /// The user's other computers, until one is removed in Settings > Sync: also those this one
+    /// never met itself, or not lately. One without a report has settings nobody here knows.
     pub(super) fn other_computers(&self) -> Vec<OtherComputer> {
-        let now = now_ms();
         self.store
             .entries
             .range("group/member/".to_string()..)
@@ -91,10 +90,6 @@ impl Engine<'_> {
                     && *id != self.server_id
                     && !is_phone_member(id)
                     && !self.removed(id)
-            })
-            .filter(|(id, _)| match self.store.peers.get(*id) {
-                Some(peer) => now.saturating_sub(peer.last_sync_ms) < STILL_USED_MS,
-                None => OwnReport::of(&self.store.entries, id).is_some(),
             })
             .map(|(id, _)| OtherComputer {
                 server_id: id.to_string(),
@@ -183,7 +178,9 @@ impl Engine<'_> {
         let followed = |category: &SyncCategory| {
             picking && self.primary().is_some() && self.enabled(&format!("{}/", category.prefix))
         };
-        let categories: Vec<Value> = reported()
+        let categories: Vec<Value> = SYNC_CATEGORIES
+            .iter()
+            .filter(|category| category.available)
             .filter(|category| !followed(category))
             .filter(|category| match (&main_report, picking) {
                 (Some(report), true) => report.switches.iter().any(|on| on == category.prefix),
@@ -199,6 +196,8 @@ impl Engine<'_> {
                         name: self.name.clone(),
                     }))
                     .filter(|other| other.server_id != main_id)
+                    // Merged, never replaced: nothing to say about any computer.
+                    .filter(|_| !NOT_REPORTED.contains(&category.prefix))
                     .map(|other| {
                         let changes = main_report.as_ref().and_then(|main| {
                             let theirs = OwnReport::of(&self.store.entries, &other.server_id)?;
@@ -246,9 +245,7 @@ impl Engine<'_> {
 fn due(prefix: &'static str) -> bool {
     let every = match prefix {
         "skills" => SKILLS_EVERY,
-        "agents" | "agentRoster" | "accounts" | "boosts" | "coordinator" | "autopilot" => {
-            LISTS_EVERY
-        }
+        "agents" | "agentRoster" | "boosts" | "coordinator" | "autopilot" => LISTS_EVERY,
         _ => return true,
     };
     static LAST: Mutex<BTreeMap<&'static str, Instant>> = Mutex::new(BTreeMap::new());

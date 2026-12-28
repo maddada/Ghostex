@@ -56,26 +56,34 @@ impl GhostexGpuiApp {
         // The main computer's settings replaced this computer's own, or could
         // (CDXC:SettingsSync 2026-12-28 in server/src/settings_sync/follow_main.rs).
         let main = text("mainName");
+        use ghostex_i18n::{tr, tr_args};
         let shown = match note.get("kind").and_then(Value::as_str) {
             Some("followsMainComputer") => {
                 let count = note.get("count").and_then(Value::as_u64).unwrap_or(0);
-                let settings = match count {
-                    1 => "1 setting".to_string(),
-                    count => format!("{count} settings"),
+                let changed = match count {
+                    1 => tr("1 setting changed on this computer.").to_string(),
+                    count => tr_args(
+                        "{count} settings changed on this computer.",
+                        &[("count", &count.to_string())],
+                    )
+                    .to_string(),
                 };
                 Some((
-                    format!("Now using {main}'s settings"),
+                    tr_args("Now using {computer}'s settings", &[("computer", main)]).to_string(),
                     format!(
-                        "{settings} changed on this computer. It kept a copy of its own: Settings > Sync shows what changed and can go back."
+                        "{changed} {}",
+                        tr("It kept a copy of its own: Settings > Sync shows what changed and can go back.")
                     ),
                     "See what changed",
                 ))
             }
             Some("offerEverythingElse") => Some((
-                "Set more settings once".to_string(),
-                format!(
-                    "Your other computers can now use {main}'s settings for chats, the sidebar, the terminal and more. Nothing changes until you say yes."
-                ),
+                tr("Set more settings once").to_string(),
+                tr_args(
+                    "Your other computers can now use {computer}'s settings for chats, the sidebar, the terminal and more. Nothing changes until you say yes.",
+                    &[("computer", main)],
+                )
+                .to_string(),
                 "See what changes",
             )),
             _ => None,

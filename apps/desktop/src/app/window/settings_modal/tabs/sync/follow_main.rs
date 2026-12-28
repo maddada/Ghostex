@@ -7,6 +7,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::{SyncTab, ago};
 use ghostex_gx_core::settings_sync::SYNC_CATEGORIES;
+use ghostex_i18n::{tr_args, tr_sent};
 use gpui::{AnyElement, Context, Div, IntoElement as _, ParentElement as _, Styled as _, div, px};
 use gpui_component::h_flex;
 use serde_json::{Value, json};
@@ -160,10 +161,17 @@ impl SyncTab {
         let row: AnyElement = setting_row(
             p,
             "syncFollowBackup",
-            RowSpec::new(format!("Your settings from before {main}")).hint(format!(
-                "{} kept {}",
+            RowSpec::new(
+                tr_args(
+                    "Your settings from before {computer}",
+                    &[("computer", &main)],
+                )
+                .to_string(),
+            )
+            .hint(format!(
+                "{} · {}",
                 super::turn_on::count_settings(count as usize),
-                ago(now, at)
+                tr_sent(&ago(now, at))
             )),
             None,
             h_flex()
@@ -184,20 +192,19 @@ impl SyncTab {
                     .into_any_element(),
             );
         }
-        let off = match switches.as_slice() {
-            [] => String::new(),
-            [one] => format!(" and turns {one} off for all your computers"),
-            [first @ .., last] => format!(
-                " and turns {} and {last} off for all your computers",
-                first.join(", ")
-            ),
-        };
-        settings_section(
-            p,
-            "Go back",
-            Some(format!("This computer uses {main}'s settings and kept a copy of its own. Go back puts them back here{off}.").into()),
-            None,
-            rows,
+        let mut description = tr_args(
+            "This computer uses {computer}'s settings and kept a copy of its own. Go back puts them back here.",
+            &[("computer", &main)],
         )
+        .to_string();
+        if !switches.is_empty() {
+            let switches: Vec<String> = switches.iter().map(|label| tr_sent(label)).collect();
+            description.push(' ');
+            description.push_str(&tr_args(
+                "It also turns these off for all your computers: {switches}.",
+                &[("switches", &switches.join(", "))],
+            ));
+        }
+        settings_section(p, "Go back", Some(description.into()), None, rows)
     }
 }

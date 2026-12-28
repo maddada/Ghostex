@@ -47,7 +47,7 @@ impl OwnReport {
         self.categories.push(prefix.to_string());
         for (key, value) in values {
             if !defaults.contains(key) {
-                self.values.insert(key.clone(), compact(key, value));
+                self.values.insert(reported_key(key), compact(key, value));
             }
         }
     }
@@ -99,6 +99,18 @@ impl OwnReport {
 
     pub fn covers(&self, prefix: &str) -> bool {
         self.categories.iter().any(|known| known == prefix)
+    }
+}
+
+/// The key a report names a value by: a project's playbook is keyed by where the project is (a
+/// folder of that computer, for one without a hosted repository), so it goes as a fingerprint.
+fn reported_key(key: &str) -> String {
+    const PLAYBOOK: &str = "coordinator/playbook/";
+    match key.strip_prefix(PLAYBOOK) {
+        Some(project) if project.contains('/') => {
+            format!("{PLAYBOOK}{}", fingerprint(&json!(project)))
+        }
+        _ => key.to_string(),
     }
 }
 
@@ -170,13 +182,14 @@ pub fn changes_for(main: &OwnReport, theirs: &OwnReport, prefix: &str) -> Option
         if to == from {
             continue;
         }
-        let (from, to) = match setting_of_sync_key(key) {
+        let (title, from, to) = match setting_of_sync_key(key) {
             // A setting this version doesn't share.
             Some(setting) if !settings.contains(&setting) => continue,
-            Some(setting) => told_apart(shown(setting, from), shown(setting, to)),
+            Some(setting) => setting_change(setting, from, to),
             // Agents and skills are kept item by item: only one both have is replaced.
             None if to.is_none() && item_by_item(key) => continue,
             None => (
+                own_title(key, from.or(to)),
                 if from.is_some() { "its own" } else { "none" }.to_string(),
                 if to.is_some() {
                     "the main computer's"
@@ -188,7 +201,7 @@ pub fn changes_for(main: &OwnReport, theirs: &OwnReport, prefix: &str) -> Option
         };
         changes.push(OwnChange {
             category: prefix.to_string(),
-            title: own_title(key, theirs.values.get(key).or(main.values.get(key))),
+            title,
             key: key.clone(),
             from,
             to,
@@ -203,12 +216,37 @@ fn shown(setting: &str, value: Option<&Value>) -> String {
     describe_transfer_value(setting, value.or(default.as_ref()))
 }
 
-/// Two values as words, where a list or a set of shortcuts reads the same for both.
-pub fn told_apart(from: String, to: String) -> (String, String) {
-    if from == to {
-        return ("its own".to_string(), "the main computer's".to_string());
+/// A changed setting as a person reads it: its title, what it is and what it becomes. A setting
+/// that hides something is told by what it hides ("VS Code view: off → on"), and a list or a set
+/// of shortcuts, which reads the same for both, by whose it is.
+pub fn setting_change(
+    setting: &str,
+    from: Option<&Value>,
+    to: Option<&Value>,
+) -> (String, String, String) {
+    let (title, from, to) = (
+        own_setting_title(setting),
+        shown(setting, from),
+        shown(setting, to),
+    );
+    let hides = title
+        .strip_prefix("Hide ")
+        .or_else(|| title.strip_prefix("Turn off the "))
+        .or_else(|| title.strip_prefix("Turn off "))
+        .filter(|_| setting.ends_with("Hidden"));
+    if let Some(what) = hides {
+        let mut letters = what.chars();
+        let what = letters
+            .next()
+            .map(|first| first.to_uppercase().chain(letters).collect())
+            .unwrap_or_default();
+        return (what, to, from);
     }
-    (from, to)
+    if from == to {
+        let (own, main) = ("its own".to_string(), "the main computer's".to_string());
+        return (title, own, main);
+    }
+    (title, from, to)
 }
 
 /// Whether the computers keep each other's items under this key's list.
@@ -221,7 +259,7 @@ pub fn item_by_item(key: &str) -> bool {
 }
 
 /// What a setting is called in Settings; the shortcuts are a page, not a row.
-pub fn own_setting_title(setting: &str) -> String {
+fn own_setting_title(setting: &str) -> String {
     match setting {
         "hotkeys" => "Keyboard shortcuts".to_string(),
         setting => setting_title(setting),

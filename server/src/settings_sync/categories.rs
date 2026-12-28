@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_core::settings_sync::{
     category_setting_values, hlc_wall_ms, key_category, seed_hlc, setting_of_sync_key,
-    SyncConflict, SyncEntry, ALWAYS_CATEGORY, PRIMARY_KEY,
+    shared_switch_is_current, SyncConflict, SyncEntry, ALWAYS_CATEGORY, PRIMARY_CATEGORY,
+    PRIMARY_KEY,
 };
 use serde_json::{Map, Value};
 
@@ -509,7 +510,7 @@ impl Engine<'_> {
                 && self.keep_status_entries_exported(&current))
             .then(super::sidebar_tags::tag_list_key);
             if !self.store.value_baselines.contains_key(prefix) {
-                self.start_copy_over(prefix);
+                self.start_copy_over(prefix, &current);
             }
             match self.store.value_baselines.get(prefix).cloned() {
                 None if self.takes_over(prefix) => {
@@ -524,7 +525,7 @@ impl Engine<'_> {
                 }
                 // The shared Sync switches are the primary's to seed (it takes them over); another
                 // computer only writes one when its own switch is changed after this.
-                None if prefix == ghostex_gx_core::settings_sync::PRIMARY_CATEGORY => {}
+                None if prefix == PRIMARY_CATEGORY => {}
                 None => {
                     for (key, value) in &current {
                         if !defaults.contains(key) {
@@ -533,6 +534,18 @@ impl Engine<'_> {
                     }
                 }
                 Some(baseline) => {
+                    // A switch that came with an update after this computer was picked: the others
+                    // follow the main computer's, so it says it, on or off.
+                    if prefix == PRIMARY_CATEGORY && self.is_primary() {
+                        for (key, value) in &current {
+                            let said = self.store.entries.get(key).is_some_and(|entry| {
+                                shared_switch_is_current(&self.store.entries, entry)
+                            });
+                            if !said {
+                                self.take_over(key, Some(value.clone()));
+                            }
+                        }
+                    }
                     for (key, value) in &current {
                         if repaired_key.as_ref() == Some(key) {
                             continue;
@@ -629,7 +642,7 @@ impl Engine<'_> {
                 continue;
             }
             log_incoming_instructions(&wanted);
-            self.keep_items_before_following(prefix, &wanted, &current);
+            self.keep_items_before_following(prefix, &wanted, &current)?;
             self.write_category(prefix, &wanted, &mut patch)?;
         }
         Ok(patch)
