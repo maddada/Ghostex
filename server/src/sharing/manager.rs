@@ -28,7 +28,7 @@ use super::{
     links::{LinkFiles, SavedShare, SavedTarget},
     online::{NewCopy, OnlineCopies, SavedCopy},
     port_program::{port_problem, program_on, PortGuard},
-    provider::{AddedRoute, TunnelProvider},
+    provider::{AddedRoute, OpenTunnelProvider, TunnelProvider},
     proxy::{spawn_share_proxy, AnswerKey, RunningShareProxy, ShareProxyTarget, ANSWERS_PATH},
 };
 
