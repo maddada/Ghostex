@@ -584,6 +584,7 @@ impl GhostexGpuiApp {
                 titlebar_popup_in_window: None,
                 outside_ask: None,
                 outside_asks: 0,
+                outside_looks: Vec::new(),
                 link_outside_ask: None,
                 browser_outside_buttons: Rc::default(),
                 notifications_dropdown_fitted: None,

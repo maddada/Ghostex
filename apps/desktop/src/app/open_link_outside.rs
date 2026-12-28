@@ -15,7 +15,6 @@ use gpui::{
 use crate::GhostexGpuiApp;
 use crate::app::helpers::normalize_address;
 use crate::app::helpers::remote::machine_urls::is_visual_page_path;
-use crate::app::helpers::remote::outside_address::address_from_here;
 use crate::app::open_outside::Leaving;
 use crate::app::open_outside_notice::{
     GAP, MARGIN, OutsideAddress, STAYS, WIDTH, outside_notice_card,
@@ -34,23 +33,15 @@ pub(crate) enum LinkIn {
     PagePopup,
 }
 
-enum Step {
-    /// Whether it answers over the computer's connection.
-    Looking,
-    Asked {
-        /// `false` once a press elsewhere put the card away. The link's own next press does that too.
-        shown: bool,
-        _leaves: Task<()>,
-        _escape: Subscription,
-    },
-}
-
 pub(crate) struct LinkOutsideAsk {
     number: u64,
     address: String,
     computer: String,
     pointer: Point<Pixels>,
-    step: Step,
+    /// `false` once a press elsewhere put the card away. The link's own next press does that too.
+    shown: bool,
+    _leaves: Task<()>,
+    _escape: Subscription,
 }
 
 impl GhostexGpuiApp {
@@ -93,37 +84,15 @@ impl GhostexGpuiApp {
             return;
         }
         let asked = self.link_outside_ask.as_ref();
-        match asked
-            .filter(|ask| ask.address == address)
-            .map(|ask| &ask.step)
-        {
-            Some(Step::Looking) => return,
-            Some(Step::Asked { .. }) => return self.open_address_outside(address, cx),
-            None => {}
+        if asked.is_some_and(|ask| ask.address == address) {
+            return self.open_address_outside(address, cx);
         }
-        self.end_outside_ask(cx);
-        self.outside_asks += 1;
-        let number = self.outside_asks;
-        self.link_outside_ask = Some(LinkOutsideAsk {
-            number,
-            address: address.clone(),
-            computer,
-            pointer: Point::default(),
-            step: Step::Looking,
+        self.look_for_address_from_here(address.clone(), machine_id, cx, move |app, found, cx| {
+            match found {
+                Some(url) => app.open_address_outside(url, cx),
+                None => app.ask_before_link_opens(from, address, computer, cx),
+            }
         });
-        cx.spawn(async move |this, cx| {
-            let answers = address_from_here(this.clone(), address, machine_id, cx).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.link_outside_ask_number() != Some(number) {
-                    return;
-                }
-                match answers {
-                    Some(url) => this.open_address_outside(url, cx),
-                    None => this.ask_before_link_opens(from, number, cx),
-                }
-            });
-        })
-        .detach();
     }
 
     fn open_address_outside(&mut self, url: String, cx: &mut Context<Self>) {
@@ -147,11 +116,17 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn ask_before_link_opens(&mut self, from: LinkIn, number: u64, cx: &mut Context<Self>) {
+    fn ask_before_link_opens(
+        &mut self,
+        from: LinkIn,
+        address: String,
+        computer: String,
+        cx: &mut Context<Self>,
+    ) {
         self.defer_in_main_window(cx, move |this, window, cx| {
-            if this.link_outside_ask_number() != Some(number) {
-                return;
-            }
+            this.end_outside_ask(cx);
+            this.outside_asks += 1;
+            let number = this.outside_asks;
             let leaves = cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(STAYS).await;
                 let _ = this.update(cx, |this, cx| {
@@ -181,30 +156,29 @@ impl GhostexGpuiApp {
                     let view = modal.view.clone();
                     view.downcast::<GpuiVisualPageModalWindow>().ok()
                 });
-            let Some(ask) = &mut this.link_outside_ask else {
-                return;
-            };
-            ask.pointer = window.mouse_position();
-            ask.step = Step::Asked {
-                shown: popup.is_none(),
-                _leaves: leaves,
-                _escape: escape,
-            };
+            let shown = popup.is_none();
             if let Some(popup) = popup {
                 let words = ghostex_i18n::tr_args(
                     "This page runs on {computer}. Choose it again to open it anyway.",
-                    &[("computer", &ask.computer)],
+                    &[("computer", &computer)],
                 );
                 popup.update(cx, |popup, cx| popup.show_notice(words, cx));
             }
+            this.link_outside_ask = Some(LinkOutsideAsk {
+                number,
+                address,
+                computer,
+                pointer: window.mouse_position(),
+                shown,
+                _leaves: leaves,
+                _escape: escape,
+            });
             cx.notify();
         });
     }
 
     fn link_outside_card_shown(&self) -> bool {
-        self.link_outside_ask
-            .as_ref()
-            .is_some_and(|ask| matches!(ask.step, Step::Asked { shown: true, .. }))
+        self.link_outside_ask.as_ref().is_some_and(|ask| ask.shown)
     }
 
     pub(crate) fn render_link_outside_notice(
@@ -251,12 +225,8 @@ impl GhostexGpuiApp {
         let card = outside_notice_card(title, words, at, width)
             .child(div().pt(px(6.0)).flex().justify_end().child(open))
             .on_mouse_down_out(cx.listener(|app, _: &MouseDownEvent, _, cx| {
-                if let Some(LinkOutsideAsk {
-                    step: Step::Asked { shown, .. },
-                    ..
-                }) = &mut app.link_outside_ask
-                {
-                    *shown = false;
+                if let Some(ask) = &mut app.link_outside_ask {
+                    ask.shown = false;
                     cx.notify();
                 }
             }));

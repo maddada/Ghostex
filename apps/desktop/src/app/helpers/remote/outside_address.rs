@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use gpui::{AsyncApp, WeakEntity, http_client::Url};
+use gpui::{AsyncApp, Context, WeakEntity, http_client::Url};
 
 use crate::GhostexGpuiApp;
 
@@ -17,8 +17,35 @@ const LOOKS_EVERY: Duration = Duration::from_millis(100);
 /// How long a server may take to say anything.
 const PATIENCE: Duration = Duration::from_secs(3);
 
+impl GhostexGpuiApp {
+    /// Hands `then` the address `url` has from here, `None` when nothing answers. Asked for the
+    /// same page again meanwhile, the first look goes on.
+    pub(crate) fn look_for_address_from_here(
+        &mut self,
+        url: String,
+        machine_id: String,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Option<String>, &mut Context<Self>) + 'static,
+    ) {
+        let page = (machine_id, url);
+        if self.outside_looks.contains(&page) {
+            return;
+        }
+        self.outside_looks.push(page.clone());
+        cx.spawn(async move |this, cx| {
+            let (machine_id, url) = page.clone();
+            let found = address_from_here(this.clone(), url, machine_id, cx).await;
+            let _ = this.update(cx, |this, cx| {
+                this.outside_looks.retain(|look| *look != page);
+                then(this, found, cx);
+            });
+        })
+        .detach();
+    }
+}
+
 /// `url` as this computer's browser reaches it, when something answers there.
-pub(crate) async fn address_from_here(
+async fn address_from_here(
     app: WeakEntity<GhostexGpuiApp>,
     url: String,
     machine_id: String,

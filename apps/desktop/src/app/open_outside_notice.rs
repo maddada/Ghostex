@@ -9,7 +9,6 @@
 //!
 //! CDXC:Browser 2026-12-28 WHY:
 //! The notice never takes the keyboard. Taking it would close an address that is being typed in Flow, and the button would move away from under the pointer before the second click.
-//! SEE-ALSO: helpers/remote/outside_address.rs (where such a page answers).
 
 use std::time::Duration;
 
@@ -23,7 +22,6 @@ use gpui::{
 use crate::GhostexGpuiApp;
 use crate::app::element::CefSurface;
 use crate::app::helpers::chrome_palette::*;
-use crate::app::helpers::remote::outside_address::address_from_here;
 use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::model::{BrowserTab, BrowserTabId};
 use crate::app::open_outside::{Closed, Leaving};
@@ -59,8 +57,6 @@ pub(crate) struct OutsidePage {
 }
 
 enum Step {
-    /// Whether it answers over the computer's connection.
-    Looking,
     Shown {
         _leaves: Task<()>,
         _escape: Subscription,
@@ -112,7 +108,6 @@ impl GhostexGpuiApp {
             .as_ref()
             .filter(|ask| ask.page == page && ask.address == address);
         match asked.map(|ask| &ask.step) {
-            Some(Step::Looking) => return,
             Some(Step::Shown { .. }) => {
                 self.end_outside_ask(cx);
                 self.open_outside(Leaving::web(address, surface, close), cx);
@@ -126,34 +121,16 @@ impl GhostexGpuiApp {
             _ => {}
         }
         self.end_link_outside_ask(cx);
-        self.outside_asks += 1;
-        let number = self.outside_asks;
-        self.outside_ask = Some(OutsideAsk {
-            number,
-            page,
-            address: address.clone(),
-            computer,
-            from,
-            pointer: Point::default(),
-            step: Step::Looking,
-        });
         let surface = surface.map(gpui::Entity::downgrade);
-        cx.spawn(async move |this, cx| {
-            let answers = address_from_here(this.clone(), address, machine_id, cx).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.outside_ask_number() != Some(number) {
-                    return;
-                }
-                let Some(url) = answers else {
-                    this.show_outside_notice(number, cx);
-                    return;
-                };
-                this.end_outside_ask(cx);
-                let surface = surface.and_then(|surface| surface.upgrade());
-                this.open_outside(Leaving::web(url, surface.as_ref(), close), cx);
-            });
-        })
-        .detach();
+        self.look_for_address_from_here(address.clone(), machine_id, cx, move |app, found, cx| {
+            let Some(url) = found else {
+                app.show_outside_notice(page, address, computer, from, cx);
+                return;
+            };
+            app.end_outside_ask(cx);
+            let surface = surface.and_then(|surface| surface.upgrade());
+            app.open_outside(Leaving::web(url, surface.as_ref(), close), cx);
+        });
     }
 
     fn outside_page_is_open(&self, page: &OutsidePage) -> bool {
@@ -167,12 +144,21 @@ impl GhostexGpuiApp {
         self.outside_ask.as_ref().map(|ask| ask.number)
     }
 
-    fn show_outside_notice(&mut self, number: u64, cx: &mut Context<Self>) {
+    fn show_outside_notice(
+        &mut self,
+        page: OutsidePage,
+        address: String,
+        computer: String,
+        from: OutsideFrom,
+        cx: &mut Context<Self>,
+    ) {
         self.defer_in_main_window(cx, move |this, window, cx| {
-            let ask = this.outside_ask.as_ref().filter(|ask| ask.number == number);
-            if !ask.is_some_and(|ask| this.outside_page_is_open(&ask.page)) {
+            if !this.outside_page_is_open(&page) {
+                this.end_outside_ask(cx);
                 return;
             }
+            this.outside_asks += 1;
+            let number = this.outside_asks;
             let leaves = cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(STAYS).await;
                 let _ = this.update(cx, |this, cx| {
@@ -191,14 +177,19 @@ impl GhostexGpuiApp {
                     cx.stop_propagation();
                 }
             });
-            if let Some(ask) = &mut this.outside_ask {
-                ask.pointer = window.mouse_position();
-                ask.step = Step::Shown {
+            this.outside_ask = Some(OutsideAsk {
+                number,
+                page,
+                address,
+                computer,
+                from,
+                pointer: window.mouse_position(),
+                step: Step::Shown {
                     _leaves: leaves,
                     _escape: escape,
-                };
-                cx.notify();
-            }
+                },
+            });
+            cx.notify();
         });
     }
 
@@ -227,7 +218,7 @@ impl GhostexGpuiApp {
         match ask.step {
             Step::Pressed(at) if Some(at) == press => ask.step = Step::InMenu,
             Step::Pressed(_) | Step::InMenu => self.outside_ask = None,
-            Step::Looking | Step::Shown { .. } => {}
+            Step::Shown { .. } => {}
         }
     }
 

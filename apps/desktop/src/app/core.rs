@@ -1093,6 +1093,8 @@ pub struct GhostexGpuiApp {
     /// The page of another computer that was asked to open outside (open_outside_notice.rs).
     pub(crate) outside_ask: Option<crate::app::open_outside_notice::OutsideAsk>,
     pub(crate) outside_asks: u64,
+    /// Pages being looked for from here (helpers/remote/outside_address.rs), with their computer.
+    pub(crate) outside_looks: Vec<(String, String)>,
     /// The link of another computer that was asked to open outside (open_link_outside.rs).
     pub(crate) link_outside_ask: Option<crate::app::open_link_outside::LinkOutsideAsk>,
     /// Where each Browser pane's Open Externally is, and in which window.
