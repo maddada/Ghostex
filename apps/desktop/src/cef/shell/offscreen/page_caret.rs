@@ -1,7 +1,7 @@
-//! Where a windowless page's text caret is, for the input method's suggestion list.
+//! Where a windowless page's text caret is, for input methods, Press-and-Hold and the Emoji picker.
 //!
 //! CDXC:Browser 2026-12-25 WHY:
-//! Chromium tells a windowless page's host where the text is only while the host itself composes (`on_ime_composition_range_changed`). On Linux the input method usually composes in its own window and hands over finished text only (fcitx5's X input method, unless its "on the spot" style is turned on), so nothing was ever composed in the page and the list of Chinese, Japanese or Korean words opened in the window's top-left corner. The page is asked where its caret is after what can move it; the answer is only a rectangle, and nothing is added to the page. macOS and Windows compose in the page, so they never ask.
+//! Chromium tells a windowless page's host where the text is only while a composition is active (`on_ime_composition_range_changed`). Before a composition starts (macOS Press-and-Hold, Emoji & Symbols and the initial Japanese/Chinese candidate window; Windows `WM_IME_STARTCOMPOSITION` and `Win+.`; Linux fcitx5/ibus on X11 and Wayland `text-input-v3`), no boxes have arrived yet and the candidate or accent popup opened at the window's origin. The page is asked where its caret is after clicks, keys and focus changes; the answer is only a rectangle (no text is ever read or logged), and nothing is added to the page.
 //! SEE-ALSO: app/element/page_frame.rs (`bounds_for_range`, and when it asks), gpui_linux x11/client.rs (`update_xim_spot`, which reads the caret before each key goes to the input method).
 use super::*;
 use cef::{
@@ -68,22 +68,6 @@ const CARET_SCRIPT: &str = r#"(() => {
   return caret && [...caret, innerWidth];
 })()"#;
 
-/// Whether this computer's input method can need the caret (the module comment).
-fn input_method_needs_caret() -> bool {
-    static NEEDED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *NEEDED.get_or_init(|| {
-        cfg!(target_os = "linux")
-            && std::env::var("XMODIFIERS")
-                .ok()
-                .and_then(|modifiers| {
-                    modifiers
-                        .split_once("@im=")
-                        .map(|(_, name)| !name.is_empty() && name != "none")
-                })
-                .unwrap_or(false)
-    })
-}
-
 /// One page's caret requests.
 #[derive(Default)]
 pub(crate) struct PageCaret {
@@ -96,7 +80,8 @@ impl PageCaret {
     /// Asks `browser`'s page where its caret is now; the answer lands in `view`
     /// (`OffscreenView::caret`). A newer request replaces one that has not been answered.
     pub(crate) fn ask(&self, browser: &cef::Browser, view: &Arc<OffscreenView>) {
-        if !input_method_needs_caret() {
+        // Chromium already supplies exact per-character boxes during an active composition.
+        if view.has_composition_bounds() {
             return;
         }
         let Some(host) = browser.host() else {
