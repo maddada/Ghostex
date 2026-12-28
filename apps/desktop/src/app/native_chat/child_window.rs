@@ -488,7 +488,7 @@ pub(super) fn pane_dialog_blur_region(glass: bool, radius: Pixels) -> Option<gpu
 /// Gives a pane dialog's blurred window the frosted menus' blur (see `pane_dialog_window_background`).
 pub(super) fn prepare_pane_dialog_window(window: &gpui::Window, glass: bool) {
     if glass {
-        crate::app::helpers::apply_frosted_dialog_blur(window);
+        crate::app::helpers::apply_frosted_menu_blur(window);
     }
 }
 
