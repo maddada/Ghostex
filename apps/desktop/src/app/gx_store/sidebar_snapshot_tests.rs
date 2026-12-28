@@ -198,7 +198,7 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
     let mut cache = SnapshotCache::default();
     let remote = MachineId::Remote("rem1".into());
 
-    // Seed local lastSeen + collection + remote live.
+    // Seed local lastSeen + collection.
     let snap0 = make_snapshot_json(
         1,
         "idle",
@@ -209,14 +209,9 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
         false,
     );
     let parsed: PresentationSnapshot = serde_json::from_value(snap0).unwrap();
-    let mut ch = core
+    let ch = core
         .seed_last_seen_presentation(&MachineId::Local, parsed)
         .changes;
-    ch.merge(
-        core.handle_raw_frame(remote.clone(), &remote_snapshot_frame(1, false), T0)
-            .unwrap()
-            .changes,
-    );
     let tab = |id: &str, state: &str| MachineTabInput {
         machine_id: id.into(),
         label: id.into(),
@@ -255,11 +250,11 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
         "initial", &core, &mut model, &inputs, &host, &ch, T0, &mut cache,
     );
 
-    // 1. Connect (lastSeen -> live, serverId arrives): row cache key stays intact,
-    // untouched remote row is reused, and a subsequent live frame adding serverId rebuilds 0 rows.
+    // 1. Local connects (lastSeen -> live, serverId arrives): row and group cache keys stay intact.
     let live1 = json!({
         "type": "presentationSnapshot",
         "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+        "serverId": "Sloc1",
         "revision": 2,
         "snapshot": make_snapshot_json(2, "idle", false, false, None, Some("2026-12-27T02:10:00.000Z"), false),
     })
@@ -279,24 +274,17 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
         &mut cache,
     );
     assert!(
-        p.key_reused && p.rows_reused >= 1,
-        "lastSeen -> live must keep row cache key and reuse untouched remote rows"
+        p.key_reused,
+        "local connect / serverId arrival must keep row and group cache keys intact"
     );
 
-    let live1_server_id = json!({
-        "type": "presentationSnapshot",
-        "protocolVersion": GXSERVER_PROTOCOL_VERSION,
-        "serverId": "Sloc1",
-        "revision": 2,
-        "snapshot": make_snapshot_json(2, "idle", false, false, None, Some("2026-12-27T02:10:00.000Z"), false),
-    })
-    .to_string();
+    // 2. Remote machine connects with its own serverId: all local rows and group menus stay cached.
     let ch = core
-        .handle_raw_frame(MachineId::Local, &live1_server_id, T0)
+        .handle_raw_frame(remote.clone(), &remote_snapshot_frame(1, false), T0)
         .unwrap()
         .changes;
     let p = assert_parity(
-        "server-id-arrival",
+        "remote-connect",
         &core,
         &mut model,
         &inputs,
@@ -305,12 +293,15 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
         T0,
         &mut cache,
     );
-    assert_eq!(
-        p.rows_built, 0,
-        "serverId arrival must not evict cached rows"
+    assert!(p.key_reused, "remote serverId must not evict cache keys");
+    assert!(
+        p.rows_reused >= 2 && p.groups_reused >= 2,
+        "local rows and group menus must stay cached when a remote machine connects (got rows_reused={}, groups_reused={})",
+        p.rows_reused,
+        p.groups_reused,
     );
 
-    // 2. Remote launcher HUD arrives: 0 rows rebuilt, local groups reused.
+    // 3. Remote launcher HUD arrives: 0 rows rebuilt, local groups reused.
     host.remote_launchers.insert(
         "rem1".into(),
         MachineLauncher {
@@ -338,17 +329,29 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
         "local groups must stay cached when remote HUD arrives"
     );
 
-    // 3. Idle -> working on p1: untouched p2 + rem1 groups and rows stay cached.
-    let work_frame = json!({
-        "type": "presentationSnapshot",
+    // 4. Live delta idle -> working on s1: untouched p2 + rem1 groups and rows stay cached.
+    let work_delta = json!({
+        "type": "presentationDelta",
         "protocolVersion": GXSERVER_PROTOCOL_VERSION,
         "serverId": "Sloc1",
         "revision": 3,
-        "snapshot": make_snapshot_json(3, "working", false, false, None, Some("2026-12-27T02:10:00.000Z"), false),
+        "delta": {
+            "type": "sessionPresentationChanged",
+            "session": {
+                "sessionId": "s1", "projectId": "p1", "groupId": "p1:active",
+                "kind": "agent", "surface": "workspace", "title": "S1",
+                "activity": "working", "lifecycleState": "running",
+                "isPinned": false, "sessionTag": null,
+                "snoozedUntil": "2026-12-27T02:10:00.000Z", "sortKey": "s1",
+                "visibleInSidebarByDefault": true,
+                "createdAt": "2026-12-27T01:00:00.000Z", "updatedAt": "2026-12-27T02:00:00.000Z",
+                "lastInteractionAt": "2026-12-27T02:00:00.000Z",
+            },
+        },
     })
     .to_string();
     let ch = core
-        .handle_raw_frame(MachineId::Local, &work_frame, T0)
+        .handle_raw_frame(MachineId::Local, &work_delta, T0)
         .unwrap()
         .changes;
     let p = assert_parity(
@@ -361,7 +364,12 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
         T0,
         &mut cache,
     );
-    assert!(p.groups_reused >= 2 && p.rows_reused >= 2);
+    assert!(
+        p.groups_reused >= 2 && p.rows_reused >= 2,
+        "untouched groups and rows must stay cached on single-session delta (got groups_reused={}, rows_reused={})",
+        p.groups_reused,
+        p.rows_reused,
+    );
 
     // 4. Pin, tag, mute, sleep, and remote capabilities.mutes toggle.
     let mutated = json!({
