@@ -263,9 +263,7 @@ pub(super) fn remote_screen_sections(
 ) -> Vec<AnyElement> {
     let enabled = tab.remote_screen_switch(ENABLED, cx);
     // Always there, also when a search finds a row that hides while this is off.
-    let mut main = RowSpec::new(SCREEN_SWITCH).description(
-        "Your other computers and phone can view and control this screen. Each new device asks first.",
-    );
+    let mut main = RowSpec::new(SCREEN_SWITCH).description(SCREEN_SWITCH_INFO);
     if let Some(line) = in_use_line(tab).filter(|_| enabled) {
         main = main.hint(on_screen(line));
     }
@@ -298,6 +296,7 @@ pub(super) fn remote_screen_sections(
 
 /// The one name of the switch, on Your devices and on this page.
 const SCREEN_SWITCH: &str = "Show this screen on my other devices";
+const SCREEN_SWITCH_INFO: &str = "Your other computers and phone can view and control this screen. It turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.";
 
 /// The switch on Your devices, which turns the page above on and off.
 pub(super) fn screen_switch(
@@ -313,7 +312,7 @@ pub(super) fn screen_switch(
         None => "Its settings are under Remote screen at the left.".to_owned(),
     };
     let spec = RowSpec::new(SCREEN_SWITCH)
-        .description("Your other computers and phone can view and control this screen. Each new device asks first.")
+        .description(SCREEN_SWITCH_INFO)
         .hint(line);
     switch_row(tab, t, ENABLED, spec, cx)
 }
