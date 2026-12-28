@@ -171,7 +171,7 @@ pub(crate) fn wait_for_switch() {
 }
 
 /// The launchers uv wrote for the tool in `venv`, from the receipt it keeps there.
-fn receipt_launchers(venv: &Path) -> Vec<PathBuf> {
+pub(super) fn receipt_launchers(venv: &Path) -> Vec<PathBuf> {
     std::fs::read_to_string(venv.join("uv-receipt.toml"))
         .ok()
         .and_then(|raw| raw.parse::<toml_edit::DocumentMut>().ok())
