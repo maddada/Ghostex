@@ -30,6 +30,7 @@ use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::editor::export::arrow_head;
 use crate::app::ghostex_capture::grab;
 use crate::app::ghostex_capture::placement::Screen;
+use crate::app::ghostex_capture::platform::{self, LeftOut};
 
 /// How long the desktop needs to take our own windows off the screen (Ghostex Capture's).
 const SETTLE: Duration = Duration::from_millis(140);
@@ -57,10 +58,11 @@ pub(super) struct Shot {
     windows: Arc<Vec<AppWindow>>,
 }
 
-/// The pictures of `screens`; none when the computer doesn't allow it.
+/// The pictures of `screens`, taken as if the card (`without`) weren't there; none when the computer doesn't allow it.
 pub(super) async fn pictures(
     screens: Vec<Screen>,
     scale: f32,
+    without: Option<LeftOut>,
     executor: &BackgroundExecutor,
 ) -> Vec<Shot> {
     if !grab::screen_access(false) {
@@ -70,7 +72,7 @@ pub(super) async fn pictures(
     let windows = executor.spawn(async move { app_windows::read(&places, scale) });
     let shots = screens.into_iter().map(|screen| {
         executor.spawn(async move {
-            let picture = grab::grab_area(screen.bounds, scale)?;
+            let picture = grab::grab_area_without(screen.bounds, scale, without)?;
             let render = render_image(&picture);
             Some((screen, picture, render))
         })
@@ -97,6 +99,8 @@ impl GhostexGpuiApp {
     }
 
     /// Takes a picture of every screen and lays it over it.
+    ///
+    /// CDXC:HeyGhostex 2026-12-28 DECISION: User: "when I start click on the A or to select the arrow it like collapses and shows the card again like at the bottom of the screen. Let's please fix this too". So the card stays where and as it is whatever tool is chosen, and the pictures are taken without it while it shows. Linux can't leave a window out of a picture: there the card is gone for that moment, and back at once in its place, without moving.
     pub(super) fn hey_ghostex_pen(&mut self, cx: &mut Context<Self>) {
         let scale = self.hey_ghostex_scale();
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
@@ -107,11 +111,18 @@ impl GhostexGpuiApp {
         }
         talk.opening_pen = true;
         // The card doesn't belong in the picture.
-        self.hide_hey_ghostex_card(cx);
+        let card = self.hey_ghostex.card.native();
+        let left_out = card.and_then(platform::leave_out_of_pictures);
+        if left_out.is_some() {
+            self.redraw_hey_ghostex(cx);
+        } else {
+            self.hide_hey_ghostex_card(cx);
+        }
         let screens = screens::all(scale, cx);
         cx.spawn(async move |this, cx| {
             let began = Instant::now();
-            while began.elapsed() < CARD_GOES
+            while left_out.is_none()
+                && began.elapsed() < CARD_GOES
                 && this
                     .update(cx, |app, _| !app.hey_ghostex.card.unseen())
                     .unwrap_or(false)
@@ -119,8 +130,14 @@ impl GhostexGpuiApp {
                 let soon = cx.background_executor().timer(Duration::from_millis(10));
                 soon.await;
             }
-            cx.background_executor().timer(SETTLE).await;
-            let shots = pictures(screens, scale, cx.background_executor()).await;
+            // macOS is told with the picture itself, so nothing has to happen on the screen first.
+            if !cfg!(target_os = "macos") || left_out.is_none() {
+                cx.background_executor().timer(SETTLE).await;
+            }
+            let shots = pictures(screens, scale, left_out, cx.background_executor()).await;
+            if let Some(card) = card {
+                platform::back_in_pictures(card);
+            }
             let _ = this.update(cx, |app, cx| app.open_hey_ghostex_screens(shots, cx));
         })
         .detach();
@@ -154,6 +171,7 @@ impl GhostexGpuiApp {
             })
             .collect();
         let round = talk.pen_round;
+        let card = self.hey_ghostex.card.native();
         let app = cx.weak_entity();
         let ink = self.hey_ghostex.ink.clone();
         cx.defer(move |cx| {
@@ -162,6 +180,7 @@ impl GhostexGpuiApp {
                 let window = Floating::open(
                     Piece::Picture,
                     screen.bounds,
+                    card,
                     WindowBackgroundAppearance::Opaque,
                     cx,
                     move |window, cx| {

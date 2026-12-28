@@ -101,9 +101,12 @@ pub(super) struct Floating<V> {
 }
 
 impl<V: Render + 'static> Floating<V> {
+    /// `under` is a window it must not cover, not even for a moment. macOS sees to that by the level
+    /// of the `piece`, and X11 has nothing for it.
     pub(super) fn open(
         piece: Piece,
         frame: Bounds<Pixels>,
+        under: Option<NativeWindow>,
         background: WindowBackgroundAppearance,
         cx: &mut App,
         build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
@@ -124,7 +127,7 @@ impl<V: Render + 'static> Floating<V> {
                         ..Default::default()
                     }),
                     focus: false,
-                    show: true,
+                    show: !(cfg!(target_os = "windows") && under.is_some()),
                     kind: WindowKind::PopUp,
                     is_movable: false,
                     is_resizable: false,
@@ -150,7 +153,11 @@ impl<V: Render + 'static> Floating<V> {
             return None;
         };
         platform::prepare_floating_window(native, false);
-        platform::set_window_frame(native, frame, scale);
+        match under {
+            #[cfg(target_os = "windows")]
+            Some(over) => platform::show_window_under(native, over, frame, scale),
+            _ => platform::set_window_frame(native, frame, scale),
+        }
         if piece == Piece::Picture {
             platform::cover_screen(native, frame);
         }
