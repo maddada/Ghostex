@@ -85,9 +85,19 @@ async fn dispatch_op(
     match op {
         "readState" => {
             let paths = state.paths.clone();
-            tokio::task::spawn_blocking(move || Ok(runner::local_read_state(&paths)))
-                .await
-                .map_err(|_| bad("Media Gen state read failed."))?
+            // An older Ghostex can't read a list that names a kind it doesn't know.
+            let knows_audio = params.get("audio").and_then(Value::as_bool) == Some(true);
+            tokio::task::spawn_blocking(move || {
+                let mut state = runner::local_read_state_for(&paths, &params);
+                if !knows_audio {
+                    if let Some(models) = state["models"].as_array_mut() {
+                        models.retain(|model| model.get("sound").is_none());
+                    }
+                }
+                Ok(state)
+            })
+            .await
+            .map_err(|_| bad("Media Gen state read failed."))?
         }
         "setKey" => {
             let paths = state.paths.clone();

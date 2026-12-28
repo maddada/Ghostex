@@ -566,7 +566,6 @@ fn fetch(address: &str, path: &Path) -> Result<(), &'static str> {
 
 /// The first sound in what an agent printed, as its bytes, for Media Gen; `None` when it holds
 /// none. Blocks while a link is read, and reads only the links [`OpenAiAddress`] allows.
-#[allow(dead_code)]
 pub(crate) fn first_sound(value: &Value) -> Option<Result<Vec<u8>, &'static str>> {
     use base64::Engine as _;
     let mut first = None;

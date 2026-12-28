@@ -140,12 +140,22 @@ pub struct CloudPrices {
     pub url: String,
 }
 
-/// What a person choosing a service wants to know about it, a few short lines.
+/// What a person choosing a service wants to know about it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceAbout {
     pub provider: CloudProviderId,
+    /// A few short lines, behind its (i).
     pub lines: Vec<String>,
+    /// What is free to try and what it takes after that, for someone who hasn't connected it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub offer: String,
+    /// "$0.034 an hour", for the box all services are compared by.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub price: String,
+    /// Which box that is: "4 CPU · 8 GB".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub price_of: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

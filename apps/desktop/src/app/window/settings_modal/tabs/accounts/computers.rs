@@ -1,14 +1,14 @@
-//! An account's Computers list (Settings > Accounts > the account): how it stands on each
-//! computer, with "Use here again" for a computer it was marked "Not used" on and "Don't use
-//! there" for one it is signed out on.
+//! How an account stands on each computer, as rows of its Sign-ins (Settings > Accounts > the
+//! account, sign_ins.rs): "Use here again" on a computer it was marked "Not used" on, "Don't use
+//! there" on one it is signed out on, and Sign in again on the one the page shows.
 //!
 //! CDXC:AgentProviders 2026-12-13 DECISION:
 //! User, of the usage pop-up's "Not used on <computer> · Undo" rows: "i hate how these stay here all the time". Built the recommended answer from the design page (Q1482 E): a "Not used" computer leaves the pop-up once it closes, and its Undo lives here, as "Use here again" on that computer's row. The page reads the account on every connected computer (each computer keeps its own "Not used" flag, `SavedAccount::sign_in_ignored`), and the shown computer's from the page's own read.
 //! 2026-12-14: the pop-up's "Don't use" x was removed at the user's word (CDXC:AgentProviders 2026-12-14 in the pop-up's computers.rs), so "Don't use there" lives here too, on a signed-out computer's row.
 //! SEE-ALSO: apps/desktop/src/app/window/account_usage/computers.rs (the pop-up's Computers card).
+use super::super::super::super::native_modal_kit::tr_text;
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, settings_icon, settings_list_item, settings_section,
-    settings_sized_button,
+    SizedButtonSize, SizedButtonVariant, settings_list_item, settings_sized_button,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{store_host_message, store_machine_gxserver_rpc};
@@ -58,8 +58,8 @@ impl Standing {
         match self {
             Standing::SignedIn => "Signed in",
             Standing::SignedOut => "Signed out",
-            Standing::NotUsed => "Not used",
-            Standing::TurnedOff => "Turned off",
+            Standing::NotUsed => "Not used, so nothing asks you to sign in",
+            Standing::TurnedOff => "Paused",
             Standing::CantReach => "Can't reach it right now",
             Standing::Checking => "Checking…",
         }
@@ -80,14 +80,13 @@ pub(super) fn device_icon(name: &str) -> &'static str {
 }
 
 impl AccountsTab {
-    /// The account's Computers section: shown once it is saved on more than one computer, or
-    /// while it is "Not used" on one.
-    pub(super) fn render_computers_section(
+    /// A row for the shown computer, then one for each other computer the account is saved on.
+    pub(super) fn computer_rows(
         &mut self,
         p: &SettingsPalette,
         account: &Account,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Vec<AnyElement> {
         let id = account.id();
         let shown = self.client.read(cx).machine().map(str::to_string);
         let mut rows: Vec<(Option<String>, String, Standing)> = Vec::new();
@@ -97,7 +96,7 @@ impl AccountsTab {
                 Some(_) => choice.name.clone(),
             };
             if choice.machine_id == shown {
-                rows.push((choice.machine_id, name, Standing::of(account)));
+                rows.insert(0, (choice.machine_id, name, Standing::of(account)));
                 continue;
             }
             // Only connected computers, as the page's machine picker lists them (CDXC:RemoteMachines
@@ -122,6 +121,13 @@ impl AccountsTab {
             };
             rows.push((choice.machine_id, name, standing));
         }
+        // Whatever the list of computers says, the one shown has its row.
+        if !rows.iter().any(|(machine, _, _)| *machine == shown) {
+            let name = self
+                .shown_machine_name(cx)
+                .unwrap_or_else(|| "This computer".to_string());
+            rows.insert(0, (shown.clone(), name, Standing::of(account)));
+        }
         // A computer still being read, or whose read failed, says nothing unless the account is
         // known on another.
         let saved = rows
@@ -134,18 +140,29 @@ impl AccountsTab {
             .iter()
             .any(|(_, _, standing)| *standing == Standing::NotUsed);
         if saved < 2 && !not_used {
-            return None;
+            rows.retain(|(machine, _, _)| *machine == shown);
+        }
+        // Paused, the page says so already.
+        if account.user_disabled() && rows.len() == 1 {
+            return Vec::new();
         }
         let busy = self.client.read(cx).busy;
-        let items = rows
-            .into_iter()
+        rows.into_iter()
             .map(|(machine, name, standing)| {
                 let key = machine.clone().unwrap_or_else(|| "local".into());
+                let here = machine == shown;
                 // "Use here again" on a Not used computer, "Don't use there" on a signed-out one.
                 let flag = match standing {
                     Standing::NotUsed => Some(("use-again", "Use here again", false)),
+                    Standing::SignedOut if here && machine.is_none() => {
+                        Some(("not-used", "Don't use here", true))
+                    }
                     Standing::SignedOut => Some(("not-used", "Don't use there", true)),
                     _ => None,
+                };
+                let words = match account.sign_in_ends().filter(|_| here) {
+                    Some(ends) => format!("{}. {ends}.", tr_text(standing.words())),
+                    None => tr_text(standing.words()).to_string(),
                 };
                 let button = flag.map(|(name, words, ignored)| {
                     let (id, machine) = (id.clone(), machine.clone());
@@ -165,24 +182,20 @@ impl AccountsTab {
                         cx,
                     )
                 });
+                let button = button.or_else(|| {
+                    here.then(|| self.sign_in_again_button(p, account, cx))
+                        .flatten()
+                });
                 settings_list_item(
                     p,
                     None,
-                    Some(settings_icon(device_icon(&name), 16.0, p.muted).into_any_element()),
+                    None,
                     name,
-                    Some(div().child(standing.words()).into_any_element()),
+                    Some(div().child(words).into_any_element()),
                     button,
                 )
             })
-            .collect();
-        settings_section(
-            p,
-            "Computers",
-            Some("A computer marked Not used doesn't warn you when this account is signed out there.".into()),
-            None,
-            items,
-        )
-        .map(IntoElement::into_any_element)
+            .collect()
     }
 
     /// `machine`'s accounts as last read, starting a read when there is none or it is old.

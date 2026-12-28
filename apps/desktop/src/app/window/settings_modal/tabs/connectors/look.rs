@@ -2,7 +2,7 @@
 //! reaches an app (from `/api/readConnectorsMap`'s cells), and the row that opens another view.
 //! SEE-ALSO: server/src/connectors/map/build.rs (the map), phone ConnectorsPage.tsx (the same words).
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::{ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, settings_icon};
+use super::super::super::fields::{OpenRow, settings_icon, settings_open_row};
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
 use super::data::{flag, list, text};
@@ -194,60 +194,18 @@ pub(super) fn nav_row(
     open: impl Fn(&mut ConnectorsTab, &mut Window, &mut Context<ConnectorsTab>) + 'static,
     cx: &mut Context<ConnectorsTab>,
 ) -> AnyElement {
-    let title = title.into();
-    let hover = hsla(p.raised_hover);
-    h_flex()
-        .id(id.into())
-        .w_full()
-        .min_h(px(ROW_MIN_HEIGHT))
-        .px(px(ROW_PADDING_X))
-        .py(px(ROW_PADDING_Y))
-        .gap(px(12.0))
-        .items_center()
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .role(gpui::Role::Button)
-        .aria_label(title.clone())
-        .on_press(cx, move |page: &mut ConnectorsTab, window, cx| {
-            open(page, window, cx)
-        })
-        .children(icon.map(|icon| {
-            div()
-                .flex_shrink_0()
-                .size(px(24.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon)
-        }))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(18.9))
-                        .text_color(hsla(p.foreground))
-                        .child(crate::app::screenshot_mode::masked_string(title)),
-                )
-                .children(detail.filter(|d| !d.is_empty()).map(|detail| {
-                    div()
-                        .min_w_0()
-                        .text_size(px(13.0))
-                        .line_height(px(18.2))
-                        .text_color(hsla(p.muted))
-                        .child(crate::app::screenshot_mode::masked_string(detail))
-                })),
-        )
-        .children(value.map(|value| trailing(p, value)))
-        .child(settings_icon(
-            "modals/settings/chevron-right.svg",
-            16.0,
-            p.muted,
-        ))
-        .into_any_element()
+    settings_open_row(
+        p,
+        id,
+        OpenRow {
+            icon,
+            title: title.into(),
+            detail,
+            value,
+        },
+        open,
+        cx,
+    )
 }
 
 /// A drill-in view's header: "‹ Connectors", then the icon, name and one line under it.

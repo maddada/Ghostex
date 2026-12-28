@@ -9,19 +9,20 @@
 //! SEE-ALSO: server/src/accounts/usage_only/signin.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    FieldStates, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row, settings_sized_button,
-    settings_text_input, switch_control,
+    FieldStates, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
+    settings_note_row, settings_section, settings_sized_button, settings_text_input,
+    switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_copy_to_clipboard};
 use super::client::ACCOUNT_SETUP_OWNER;
 use super::connect::spinner;
 use super::data::{Account, provider_label};
-use super::editor::{DETAIL_CONTROL_WIDTH, DETAIL_INSET};
+use super::details_usage::usage_rows;
+use super::editor::DETAIL_CONTROL_WIDTH;
 use super::menus::MenuRow;
-use super::widgets::{TagTone, account_logo, account_text, status_tag, usage_lines};
+use super::widgets::{TagTone, account_logo, account_text, status_tag};
 use super::{AccountsTab, Pane};
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Styled as _, Task, Window, div, px,
@@ -722,20 +723,13 @@ impl AccountsTab {
                 .map(|plan| status_tag(p, plan, TagTone::Plain))
         };
         let email = account.email();
-        let subtitle = if email.is_empty() || email.eq_ignore_ascii_case(&account.name()) {
-            format!(
-                "{} · limited to 1 account per machine",
-                provider_label(&provider)
-            )
-        } else {
-            format!(
-                "{} · limited to 1 account per machine",
-                account_text(&email, hide)
-            )
-        };
+        let mut subtitle = vec![provider_label(&provider).to_string()];
+        if !email.is_empty() && !email.eq_ignore_ascii_case(&account.name()) {
+            subtitle.push(account_text(&email, hide));
+        }
+        subtitle.push(tr_text("One account per computer").to_string());
         let mut blocks: Vec<AnyElement> = vec![
             h_flex()
-                .px(px(DETAIL_INSET))
                 .gap(px(12.0))
                 .items_center()
                 .child(
@@ -760,8 +754,8 @@ impl AccountsTab {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(16.0))
-                                .line_height(px(22.0))
+                                .text_size(px(21.0))
+                                .line_height(px(26.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
                                 .child(account_text(&account.shown_name(), hide)),
@@ -773,7 +767,7 @@ impl AccountsTab {
                                 .text_ellipsis()
                                 .text_size(px(12.5))
                                 .text_color(hsla(p.muted))
-                                .child(subtitle),
+                                .child(subtitle.join(" · ")),
                         ),
                 )
                 .children(tag)
@@ -784,10 +778,10 @@ impl AccountsTab {
             .then(|| self.render_antigravity_sign_in(p, &id, &email, hide, window, cx))
             .flatten();
         if let Some(flow) = antigravity_flow {
-            blocks.push(div().px(px(DETAIL_INSET)).child(flow).into_any_element());
+            blocks.push(flow);
         } else if signing_in {
             let flow = self.render_usage_sign_in(p, &provider, Some(&id), window, cx);
-            blocks.push(div().px(px(DETAIL_INSET)).child(flow).into_any_element());
+            blocks.push(flow);
         } else if account.status() == "loginRequired" {
             let (again_provider, again_id) = (provider.clone(), id.clone());
             let (card_text, button) = if antigravity {
@@ -809,9 +803,9 @@ impl AccountsTab {
             // The same neutral card as a signed-out account's (CDXC:Accounts 2026-11-18 in editor.rs).
             blocks.push(
                 h_flex()
-                    .mx(px(DETAIL_INSET))
                     .gap(px(12.0))
-                    .p(px(12.0))
+                    .px(px(ROW_PADDING_X))
+                    .py(px(12.0))
                     .items_center()
                     .rounded(px(MODAL_RADIUS_CONTROL))
                     .border_1()
@@ -861,53 +855,50 @@ impl AccountsTab {
         // to show, no box is drawn (an empty one sat under the card).
         let shows_error = account.usage_error().is_some() && account.status() != "loginRequired";
         if !account.user_disabled() && (!bars.is_empty() || !details.is_empty() || shows_error) {
-            blocks.push(
-                v_flex()
-                    .mx(px(DETAIL_INSET))
-                    .gap(px(8.0))
-                    .p(px(12.0))
-                    .rounded(px(MODAL_RADIUS_CONTROL))
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .bg(hsla(p.foreground_alpha(0.025)))
-                    .children(usage_lines(p, &bars, window))
-                    .children(details.into_iter().map(|(label, value)| {
-                        h_flex()
-                            .gap(px(8.0))
-                            .text_size(px(12.5))
-                            .child(div().flex_1().text_color(hsla(p.muted)).child(label))
-                            .child(
-                                div()
-                                    .font_family(MODAL_MONO_FONT)
-                                    .text_color(hsla(p.foreground))
-                                    .child(value),
-                            )
-                    }))
-                    .children(
-                        account
-                            .usage_error()
-                            .filter(|_| account.status() != "loginRequired")
-                            .map(|error| {
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(hsla(p.muted))
-                                    .child(crate::app::screenshot_mode::masked_string(error))
-                            }),
+            let mut rows = usage_rows(p, &bars, window);
+            rows.extend(details.into_iter().map(|(label, value)| {
+                h_flex()
+                    .w_full()
+                    .min_h(px(40.0))
+                    .px(px(ROW_PADDING_X))
+                    .gap(px(12.0))
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(14.0))
+                            .text_color(hsla(p.foreground))
+                            .child(label),
                     )
-                    .children(
-                        account
-                            .usage_error_detail()
-                            .filter(|_| account.status() != "loginRequired")
-                            .map(|said| {
-                                super::super::super::fields::notice::raw_details(
-                                    p,
-                                    format!("account-{id}-usage-error"),
-                                    said,
-                                    &self.store,
-                                )
-                            }),
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .text_color(hsla(p.muted))
+                            .child(value),
                     )
-                    .into_any_element(),
+                    .into_any_element()
+            }));
+            if shows_error {
+                rows.extend(
+                    account
+                        .usage_error()
+                        .map(|error| settings_note_row(p, error)),
+                );
+                rows.extend(account.usage_error_detail().map(|said| {
+                    div()
+                        .px(px(ROW_PADDING_X))
+                        .py(px(10.0))
+                        .child(super::super::super::fields::notice::raw_details(
+                            p,
+                            format!("account-{id}-usage-error"),
+                            said,
+                            &self.store,
+                        ))
+                        .into_any_element()
+                }));
+            }
+            blocks.extend(
+                settings_section(p, "Usage", None, None, rows).map(IntoElement::into_any_element),
             );
         }
         // Name and Show usage in the sidebar, as on a Claude or Codex account.
@@ -940,9 +931,7 @@ impl AccountsTab {
         let mut rows = vec![setting_row(
             p,
             SharedString::from(format!("account-editor-{id}-name-row")),
-            RowSpec::new("Name")
-                .description("Saves when you press Enter or click away.")
-                .inset_x(0.0),
+            RowSpec::new("Name").description("Saves when you press Enter or click away."),
             None,
             settings_text_input(
                 p,
@@ -959,14 +948,13 @@ impl AccountsTab {
             rows.push(setting_row(
                 p,
                 SharedString::from(format!("account-editor-{id}-sidebar")),
-                RowSpec::new("Show usage in the sidebar")
-                    .description("Keeps this account's usage at the bottom of the sidebar.")
-                    .inset_x(0.0),
+                RowSpec::new("Show its usage in the sidebar")
+                    .description("Keeps this account's usage at the bottom of the sidebar."),
                 None,
                 switch_control(
                     p,
                     SharedString::from(format!("account-editor-{id}-sidebar-switch")),
-                    "Show usage in the sidebar",
+                    "Show its usage in the sidebar",
                     account.show_in_titlebar(),
                     busy,
                     Some("Accounts are being updated.".into()),
@@ -978,22 +966,11 @@ impl AccountsTab {
                 cx,
             ));
         }
-        let hairline = hsla(p.hairline);
-        blocks.push(
-            v_flex()
-                .mx(px(DETAIL_INSET))
-                .children(rows.into_iter().enumerate().map(|(index, row)| {
-                    div()
-                        .w_full()
-                        .when(index > 0, |this| this.border_t_1().border_color(hairline))
-                        .child(row)
-                }))
-                .into_any_element(),
-        );
+        blocks.extend(settings_section(p, "", None, None, rows).map(IntoElement::into_any_element));
         if antigravity {
             blocks.push(
                 div()
-                    .mx(px(DETAIL_INSET))
+                    .px(px(2.0))
                     .child(antigravity_one_account_note(p))
                     .into_any_element(),
             );
@@ -1004,8 +981,8 @@ impl AccountsTab {
         v_flex()
             .id(SharedString::from(format!("account-{id}-detail")))
             .w_full()
-            .py(px(DETAIL_INSET))
-            .gap(px(14.0))
+            .pt(px(4.0))
+            .gap(px(24.0))
             .children(blocks)
             .into_any_element()
     }

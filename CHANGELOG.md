@@ -96,6 +96,7 @@
 
 ### 🖥️ Computers, accounts and settings
 
+- **Agent Permissions is easier to read.** Settings > Agent Permissions now goes from what agents may do, through what they did, to what always asks you. Each level says with a ✓ or a ? what runs and what asks, and its switches are behind one row, Fine-tune this level. Exceptions lists only the projects, GBots and agents with a level of their own: Add exception gives a project or GBot its own level, and the first choice in its menu takes it off again. An agent's own mode is still changed in Settings > Agents. Nothing about your permissions changes.
 - **Sign in to Claude once a year, on every computer.** Settings > Accounts takes you through it: pick accounts and computers, and approve each account once in the browser. You can go back at any time, and take the sign-in off a computer you lost.
 - **Settings can follow your main computer.** Turn on Everything else in Settings > Sync. It first lists what would change, and Go back restores a computer's own settings. What agents may do on a computer never travels.
 - **Every Settings page says which computer it changes.** Pick another one right in the title.

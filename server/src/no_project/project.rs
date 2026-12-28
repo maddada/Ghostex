@@ -162,7 +162,8 @@ fn is_home_create(
             })
 }
 
-/// The setting that names the folder No project chats start in (Settings > Projects > No project).
+/// The setting that names the folder No project chats start in (Settings > Projects > For every
+/// project > Chats without a project start in).
 pub(crate) const NO_PROJECT_CHATS_FOLDER_SETTING: &str = "noProjectChatsFolder";
 
 /// A create in No project without a folder of its own starts in the folder Settings names, else

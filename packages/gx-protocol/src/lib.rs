@@ -51,6 +51,8 @@ pub mod git_provider;
 pub mod long_token;
 /// Remote screen's status and its `remoteScreenStateChanged` frame; used module-qualified.
 pub mod mac_permissions;
+/// Sound in Media Gen: what a model offers and what a sound costs; used module-qualified.
+pub mod media_sound;
 /// What gxserver says to an answer for an agent's approval that is already over; used module-qualified.
 pub mod over_approval;
 /// Pairing v2 (GitHub #495): device keys, Pending and the three match words; used module-qualified.

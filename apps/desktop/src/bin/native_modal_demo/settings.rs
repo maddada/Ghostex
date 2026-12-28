@@ -49,6 +49,9 @@ mod settings_grok_bot;
 mod settings_mac_permissions;
 #[path = "settings_machines.rs"]
 mod settings_machines;
+mod settings_media_gen;
+#[path = "settings_projects.rs"]
+mod settings_projects;
 mod settings_secrets;
 #[path = "settings_sync.rs"]
 mod settings_sync;
@@ -142,6 +145,7 @@ fn story_settings(state: &str) -> serde_json::Map<String, Value> {
     settings_mac_permissions::story_settings(state, &mut settings);
     settings_updates::story_settings(state, &mut settings);
     settings_cloud_boxes::story_settings(state, &mut settings);
+    settings_projects::story_settings(state, &mut settings);
     if let Ok(Value::Object(extra)) = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS")
         .map_err(|_| ())
         .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|_| ()))
@@ -486,6 +490,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     cx.defer(move |cx| reply(result, cx));
                     return;
                 }
+                if settings_media_gen::owns(&host_state)
+                    && let Some(result) = settings_media_gen::rpc(&host_state, &path, &params)
+                {
+                    cx.defer(move |cx| reply(result, cx));
+                    return;
+                }
                 if settings_grok_bot::owns(&host_state)
                     && let Some(result) = settings_grok_bot::rpc(&host_state, &path, &params)
                 {
@@ -495,6 +505,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 if settings_workspaces::owns(&host_state)
                     && let Some(result) = settings_workspaces::rpc(&host_state, &path, &params)
                 {
+                    cx.defer(move |cx| reply(result, cx));
+                    return;
+                }
+                if let Some(result) = settings_projects::rpc(&host_state, &path, &params) {
                     cx.defer(move |cx| reply(result, cx));
                     return;
                 }
@@ -570,6 +584,26 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     .detach();
                     return;
                 }
+                // Another computer's Agent Permissions, read from the same gxserver as this one's.
+                // A save would change that server under another computer's name, so it is refused.
+                if host_state.starts_with("machines-which-permissions")
+                    && settings_sync::gxserver_rpc_available()
+                {
+                    if params["op"] != "read" {
+                        let refused = "This preview only reads another computer's settings.";
+                        cx.defer(move |cx| reply(Err(refused.to_string()), cx));
+                        return;
+                    }
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result = background
+                            .spawn(async move { settings_sync::rpc(&path, &params) })
+                            .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
                 let result = settings_mac_permissions::remote_rpc(&host_state, &path, &params)
                     .unwrap_or_else(|| settings_machines::remote_rpc(&host_state, &path, &params));
                 cx.defer(move |cx| reply(result, cx));
@@ -639,10 +673,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         "pick-color" | "theme-terminal-colours" => {
             json!({ "initialTab": "theme", "initialSection": "terminalColours" })
         }
-        // Settings > Permissions scrolled to its security log, unfolded (the bell's deep link).
+        // Settings > Permissions with its activity log open (the bell's deep link).
         "security-log" => json!({ "initialTab": "permissions", "initialSection": "log" }),
         "sounds-downloading" | "sounds-failed" => json!({ "initialTab": "notifications" }),
-        // Settings > Permissions scrolled to Approvals for this computer (the merged Security rows).
+        // Settings > Permissions scrolled to What always asks you, by its old section name.
         "permissions-approvals" => {
             json!({ "initialTab": "permissions", "initialSection": "approvals" })
         }
@@ -700,10 +734,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .or_else(|| settings_f1::open_message(&state))
             .or_else(|| settings_sync::open_message(&state))
             .or_else(|| settings_cloud_boxes::open_message(&state))
+            .or_else(|| settings_projects::open_message(&state))
             .or_else(|| settings_secrets::open_message(&state))
             .or_else(|| settings_browser_profiles::open_message(&state))
             .or_else(|| settings_web_runtime::open_message(&state))
             .or_else(|| settings_grok_bot::open_message(&state))
+            .or_else(|| settings_media_gen::open_message(&state))
             .or_else(|| settings_voice::open_message(&state))
             .or_else(|| settings_f2::open_message(&state))
             .or_else(|| settings_e::open_message(&state))
@@ -748,6 +784,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         true
     } else if settings_cloud_boxes::owns(&state) {
         settings_cloud_boxes::gxserver_rpc_available(&state)
+    } else if settings_media_gen::owns(&state) {
+        settings_media_gen::gxserver_rpc_available(&state)
+    } else if settings_projects::owns(&state) {
+        settings_projects::gxserver_rpc_available(&state)
     } else {
         settings_f2::gxserver_rpc_available(&state) || settings_f1::gxserver_rpc_available(&state)
     };

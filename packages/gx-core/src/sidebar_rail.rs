@@ -209,7 +209,7 @@ pub const EXTENSION_PLACES: &[ExtensionPlace] = &[
     place(
         "mediaGen",
         "mediaGen",
-        "generate images pictures video gallery",
+        "generate images pictures video sound audio voice music gallery",
     ),
     place(
         "achievements",

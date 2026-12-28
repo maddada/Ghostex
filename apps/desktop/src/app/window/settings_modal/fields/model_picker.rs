@@ -120,6 +120,7 @@ pub(crate) struct ModelPickerField {
     icon: Option<String>,
     show_extra: bool,
     no_agent_hint: Option<&'static str>,
+    width: f32,
     palette: Option<SettingsPalette>,
     trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
     open: Option<OpenPicker>,
@@ -226,6 +227,7 @@ impl ModelPickerField {
             icon: None,
             show_extra: true,
             no_agent_hint: None,
+            width: MODEL_PICKER_BUTTON_WIDTH,
             palette: None,
             trigger: Rc::new(Cell::new(None)),
             open: None,
@@ -236,6 +238,11 @@ impl ModelPickerField {
     pub(crate) fn with_no_agent_hint(mut self, hint: &'static str) -> Self {
         self.no_agent_hint = Some(hint);
         self
+    }
+
+    /// How wide the button is where it shares a row with other controls (Settings > Agents).
+    pub(crate) fn set_width(&mut self, width: f32) {
+        self.width = width;
     }
 
     /// What the button shows and what every call carries, set by the page each time it draws.
@@ -1589,7 +1596,7 @@ impl Render for ModelPickerField {
             .role(gpui::Role::ComboBox)
             .aria_value(label.clone())
             .aria_expanded(open)
-            .w(px(MODEL_PICKER_BUTTON_WIDTH))
+            .w(px(self.width))
             .max_w_full()
             .min_w_0()
             .h(px(CONTROL_HEIGHT))
@@ -1632,7 +1639,7 @@ impl Render for ModelPickerField {
             .map(|bounds| self.render_picker(&p, bounds, window, cx));
         div()
             .flex_shrink_0()
-            .w(px(MODEL_PICKER_BUTTON_WIDTH))
+            .w(px(self.width))
             .max_w_full()
             .min_w_0()
             .on_children_prepainted(capture_child_bounds(self.trigger.clone(), 0))

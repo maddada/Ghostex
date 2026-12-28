@@ -18,6 +18,7 @@ pub fn generate(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provider
     match call.kind {
         MediaKind::Image | MediaKind::Edit => generate_image(api_key, call),
         MediaKind::Video => generate_video(api_key, call),
+        MediaKind::Audio => Err(super::NOT_A_PICTURE.to_string()),
     }
 }
 

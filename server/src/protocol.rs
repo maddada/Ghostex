@@ -1229,6 +1229,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::media::LIST_MEDIA_HISTORY_ENDPOINT
         | crate::media::DELETE_MEDIA_ITEM_ENDPOINT
         | crate::media::READ_MEDIA_FILE_ENDPOINT
+        | crate::media::READ_MEDIA_VOICE_SAMPLE_ENDPOINT
         | crate::media::MEDIA_REMOTE_ENDPOINT => remote_allowed(path),
         crate::media::SET_MEDIA_GEN_KEY_ENDPOINT => full_local(path),
         // Freefall (freefall/): local install/start/keys/state reporting stay FullLocal; remote
