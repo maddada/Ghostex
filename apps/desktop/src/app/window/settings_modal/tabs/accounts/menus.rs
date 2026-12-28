@@ -1,5 +1,5 @@
-//! The page's ⋯ menus (the page menu in the Accounts header, each account's menu in its pane), on
-//! the shared ⋯ menu of Settings (fields/more_menu.rs).
+//! The page's ⋯ menus (a usage-only account's and a hub's, each in its pane), on the shared ⋯ menu
+//! of Settings (fields/more_menu.rs).
 use super::super::super::fields::{HasMoreMenu, MoreMenu, OpenMenu, settings_more_menu};
 use super::super::super::palette::SettingsPalette;
 use super::AccountsTab;
