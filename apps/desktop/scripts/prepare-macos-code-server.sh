@@ -588,7 +588,7 @@ published_code_server_component_asset() {
 	local component_version component_tag asset_name sidecar_name published_asset_names
 	component_version="$(code_server_component_version)"
 	component_tag="code-server-$component_version"
-	asset_name="$1"
+	asset_name="$(code_server_component_asset_name "$component_version")"
 	sidecar_name="$asset_name.sha256"
 	if ! command -v gh >/dev/null 2>&1; then
 		return 1
@@ -650,7 +650,7 @@ stage_code_server_component_asset() {
 		cp "$linux_archive" "$linux_asset"
 		cp "$linux_archive.sha256" "$linux_asset.sha256"
 	done
-	if published_code_server_component_asset "$(basename "$asset_path")"; then
+	if published_code_server_component_asset; then
 		reused_published_component=1
 		gh release download "$component_tag" \
 			--repo "$(node "$REPO_ROOT/tooling/release-gpui/components-repo.mjs")" \
