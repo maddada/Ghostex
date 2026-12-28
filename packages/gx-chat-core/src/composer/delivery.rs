@@ -636,7 +636,6 @@ pub fn rows_reading_as(items: &[TranscriptItem], key: &str) -> usize {
         .iter()
         .filter(|item| match item {
             TranscriptItem::Message { message } => user_model_reads_as(message, key),
-            TranscriptItem::Summary { user, .. } => user_model_reads_as(user, key),
             _ => false,
         })
         .count()

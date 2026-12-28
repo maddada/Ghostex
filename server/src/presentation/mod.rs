@@ -12,7 +12,7 @@ pub mod fork_family;
 mod fork_family_cache;
 pub(crate) mod handover_asks;
 pub mod payload_inserts;
-mod reply_preview;
+pub(crate) mod reply_preview;
 pub mod search;
 pub mod session_attributes;
 pub mod session_projection;

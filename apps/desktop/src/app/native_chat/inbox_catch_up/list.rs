@@ -1,14 +1,19 @@
 //! The narrow Inbox beside the current Catch up card.
 use super::super::inbox_pings::dock_header_all;
-use super::super::work_cards::{dock_group_label, dock_row_mark, status_look};
+use super::super::work_cards::{CATCH_UP, dock_group_label, dock_row_mark, status_look};
 use super::*;
+use crate::app::element::{RowKinds, rows_on_screen};
 use crate::app::window::toast::{TOAST_CARD_HEIGHT, list_behind_toast};
 use ghostex_gx_chat_core::extras::inbox_hints;
+use gpui::SharedString;
+use std::rc::Rc;
 
 pub(super) const LIST_WIDTH: f32 = 252.0;
 /// What is free at the sides of its rows.
 pub(super) const ROWS_LEFT: f32 = 12.0;
 pub(super) const ROWS_RIGHT: f32 = 8.0;
+/// The room between two rows.
+const ROW_GAP: f32 = 1.0;
 /// What is free under the notice over their bottom.
 pub(super) const NOTICE_FOOT: f32 = 8.0;
 
@@ -26,18 +31,12 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let dock = &self.snapshot["workDock"];
-        let rows: std::collections::HashMap<_, _> =
-            [&dock["rows"], &dock["statuses"]["rows"], &dock["recent"]]
-                .into_iter()
-                .filter_map(Value::as_array)
-                .flatten()
-                .filter_map(|row| Some((row["key"].as_str()?, row)))
-                .collect();
         let view = &value["listView"];
         let done = &view["done"];
+        let lists = self.dock_lists();
+        let names = lists.catch_up_names(view, |item| row_name(&text(item, "id")));
         let mut children: Vec<AnyElement> = Vec::new();
-        for section in view["sections"].as_array().into_iter().flatten() {
+        for (at, section) in (view["sections"].as_array().into_iter().flatten()).enumerate() {
             let Some(items) = section["items"].as_array() else {
                 continue;
             };
@@ -80,31 +79,39 @@ impl NativeChatView {
                     })
                     .into_any_element(),
             );
-            for item in items {
-                // A page retired while open stays visible even though it has left the dock.
-                let row = item["rowKey"]
-                    .as_str()
-                    .and_then(|key| rows.get(key).copied())
-                    .unwrap_or_else(|| {
+            children.extend(self.catch_up_list_lines(&names[at], p, cx, {
+                let lists = lists.clone();
+                move |chat, snapshot, index, p, cx| {
+                    let value = &snapshot["workDock"]["catchUp"];
+                    let item = &value["listView"]["sections"][at]["items"][index];
+                    let row = (item["rowKey"].as_str()).and_then(|key| lists.named(snapshot, key));
+                    let menu = row.map_or_else(Vec::new, Self::row_menu);
+                    // A page retired while open stays visible even though it has left the dock.
+                    let row = row.unwrap_or_else(|| {
                         if item["kind"] == "status" {
                             item
                         } else {
                             &value["ask"]["row"]
                         }
                     });
-                let menu = item["rowKey"].as_str().and_then(|key| rows.get(key));
-                let menu = menu.map_or_else(Vec::new, |row| Self::row_menu(row));
-                children.push(self.catch_up_list_card(item, row, menu, p, cx));
-            }
+                    chat.catch_up_list_card(item, row, menu, p, cx)
+                }
+            }));
         }
         // The Done row stays pinned under the scrolling cards, so it is always in reach; the rows
         // it opens go at the end of the cards above it.
         let footer = done.is_object().then(|| {
-            for item in done["items"].as_array().into_iter().flatten() {
-                let recent = item["recentKey"].as_str().and_then(|key| rows.get(key));
-                let menu = done_menu(item, recent.copied());
-                children.push(self.catch_up_list_card(item, &Value::Null, menu, p, cx));
-            }
+            children.extend(names.last().and_then(|names| {
+                let lists = lists.clone();
+                self.catch_up_list_lines(names, p, cx, move |chat, snapshot, index, p, cx| {
+                    let done = &snapshot["workDock"]["catchUp"]["listView"]["done"];
+                    let item = &done["items"][index];
+                    let recent =
+                        (item["recentKey"].as_str()).and_then(|key| lists.named(snapshot, key));
+                    let menu = done_menu(item, recent);
+                    chat.catch_up_list_card(item, &Value::Null, menu, p, cx)
+                })
+            }));
             let command = done["command"].clone();
             div()
                 .flex_shrink_0()
@@ -128,6 +135,7 @@ impl NativeChatView {
                         .hover(|style| style.bg(p.foreground.opacity(0.05)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
+                            this.board.catch_up_list_opened.pressed_for_end();
                             this.invoke(command.clone(), cx);
                         }))
                         .child(div().flex_1().child(format!(
@@ -159,6 +167,10 @@ impl NativeChatView {
                             .id("inbox-catch-up-list")
                             .overflow_y_scroll()
                             .track_scroll(&self.board.catch_up_list_scroll)
+                            .on_scroll({
+                                let opened = self.board.catch_up_list_opened.clone();
+                                move |_, _, _| opened.scrolled_by_hand()
+                            })
                             .child(
                                 self.board.catch_up_list.content(
                                     &self.board.catch_up_list_scroll,
@@ -167,12 +179,17 @@ impl NativeChatView {
                                         .w_full()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(1.0 * s))
+                                        .gap(px(ROW_GAP * s))
                                         .pl(px(ROWS_LEFT * s))
                                         .pr(px(ROWS_RIGHT * s))
                                         .pb(px(12.0 * s
                                             + if notices { TOAST_CARD_HEIGHT } else { 0.0 }))
                                         .children(children)
+                                        .child(
+                                            self.board
+                                                .catch_up_list_opened
+                                                .content_end(&self.board.catch_up_list_scroll),
+                                        )
                                         .into_any_element(),
                                 ),
                             ),
@@ -182,6 +199,45 @@ impl NativeChatView {
             )
             .children(footer)
             .into_any_element()
+    }
+
+    /// The list's rows of these `names`, each drawn by `row` while it is on screen.
+    fn catch_up_list_lines(
+        &self,
+        names: &Rc<[SharedString]>,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+        row: impl Fn(&Self, &Value, usize, &ChatAppearance, &mut Context<Self>) -> AnyElement + 'static,
+    ) -> Option<AnyElement> {
+        if names.is_empty() {
+            return None;
+        }
+        let pointed = (self.board.done_hovered.as_ref()).and_then(|id| {
+            let name = row_name(id);
+            names.iter().position(|row| *row == name)
+        });
+        let chat = cx.weak_entity();
+        let (steady, names) = (self.board.catch_up_list.clone(), names.clone());
+        let look = p.clone();
+        Some(
+            rows_on_screen(
+                RowKinds::alike(CATCH_UP, names.len()),
+                &self.board.dock_lists.heights,
+                p.scale,
+                move |index, _, cx| {
+                    chat.update(cx, |chat, cx| {
+                        row(chat, &chat.snapshot.clone(), index, &look, cx)
+                    })
+                    .unwrap_or_else(|_| div().into_any_element())
+                },
+            )
+            .gap(px(ROW_GAP * p.scale))
+            .always(pointed)
+            .placed(move |_, layout, height, step| {
+                steady.lines(names.clone(), layout, height, step);
+            })
+            .into_any_element(),
+        )
     }
 
     /// Keep the time visible. The title gives up space first and stays readable in the tip.
@@ -226,8 +282,7 @@ impl NativeChatView {
             "" => tip,
             why => format!("{tip}. {why}"),
         };
-        let name =
-            gpui::SharedString::from(format!("inbox-catch-up-list-row:{}", text(item, "id")));
+        let name = row_name(&id);
         let row = div()
             .id(name.clone())
             .aria_label(title.clone())
@@ -353,7 +408,7 @@ impl NativeChatView {
                 )
             });
         // Around the row: its tip listens for the pointer on the row itself.
-        let row = div()
+        div()
             .id(gpui::SharedString::from(format!("{name}:over")))
             .w_full()
             .flex_shrink_0()
@@ -366,9 +421,14 @@ impl NativeChatView {
                         cx.notify();
                     }
                 }))
-            });
-        self.board.catch_up_list.row(name, row.into_any_element())
+            })
+            .into_any_element()
     }
+}
+
+/// A row's name in the list, by its item's id.
+fn row_name(id: &str) -> SharedString {
+    format!("inbox-catch-up-list-row:{id}").into()
 }
 
 /// The right-click menu of a done item: Restore, or for a page all its Recent row has, where Take

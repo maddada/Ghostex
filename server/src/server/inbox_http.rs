@@ -464,6 +464,7 @@ async fn restore(
 /// Keeps an answered row out of the list until its chat no longer offers what was answered: an
 /// approval stays open there until its agent has taken the answer, and the row would come back for
 /// that moment.
+#[crate::one_copy]
 async fn let_go(state: Arc<AppState>, answer: Answer, mark: Answering) {
     for wait in SETTLES_MS {
         if checked_chat(&state, &answer).await.is_err() {
@@ -548,6 +549,7 @@ async fn run_on(
 }
 
 /// Makes the calls a command asked for, and the ones their answers ask for.
+#[crate::one_copy]
 async fn carry_on(
     mut chat: Box<headless::HeadlessChat>,
     calls: Vec<headless::Call>,

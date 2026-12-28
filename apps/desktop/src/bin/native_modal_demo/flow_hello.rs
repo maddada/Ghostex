@@ -1,6 +1,7 @@
 //! "Say hello to Ghostex Flow" preview. Run with `GHOSTEX_NATIVE_MODAL_DEMO=flow-hello` and
 //! `GHOSTEX_NATIVE_MODAL_DEMO_THEME=dark|light`. States, joined by commas: `still` (as under Reduce
-//! Motion), `switched` (the words for someone who is in Flow already), `at-<seconds>` (one moment).
+//! Motion), `new` (what a new user sees), `spaces` (with Spaces on), `step-<n>` (go
+//! to a step), `at-<seconds>` (one moment).
 use super::flow_hello_modal::*;
 use gpui::{App, AppContext as _};
 use std::rc::Rc;
@@ -11,7 +12,6 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             "flow-hello: {}",
             match command {
                 FlowHelloCommand::Flow => "flow",
-                FlowHelloCommand::Classic => "classic",
                 FlowHelloCommand::Close => "close",
             }
         );
@@ -23,10 +23,11 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         .find_map(|state| state.strip_prefix("at-")?.parse::<f32>().ok());
     let config = FlowHelloModalConfig {
         palette: demo.palette,
-        kind: match states.contains(&"switched") {
-            true => FlowHelloKind::Switched,
+        kind: match states.contains(&"new") {
+            true => FlowHelloKind::NewUser,
             false => FlowHelloKind::Offer,
         },
+        spaces: states.contains(&"spaces"),
         motion: !states.contains(&"still") && !cx.reduce_motion(),
     };
     let (_, view) = super::open_modal_window(
@@ -35,6 +36,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         move |window, cx| cx.new(|cx| GpuiFlowHelloModalWindow::new(config, host, window, cx)),
         cx,
     );
+    let step = states
+        .iter()
+        .find_map(|state| state.strip_prefix("step-")?.parse::<usize>().ok());
+    if let Some(step) = step {
+        view.update(cx, |view, cx| view.go_to(step, cx));
+    }
     if let Some(seconds) = held {
         view.update(cx, |view, cx| view.hold_at(seconds, cx));
     }

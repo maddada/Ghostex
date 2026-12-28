@@ -43,9 +43,9 @@ impl Drop for BrowserSystemPlayerRequest {
     }
 }
 
-/// CDXC:Browser 2026-12-11 DECISION:
-/// User picked on issue #1563: clicking an MP4 in the Browser opens it in the system's default video player instead of a player stuck at 0:00. Ghostex's CEF is the standard build without licensed codecs, so H.264 and AAC never play in it (WebM, VP9, AV1 and Opus do). Any page navigation to a file Files also hands to the system app (`.mp4`, `.mov`, `.m4v`, `.m4a`, `.aac` and the like) is cancelled and given to the app, on macOS, Windows and Linux; a `<video>` inside a page is not a navigation and stays as it is.
-/// SEE-ALSO: `DocsFileKind::SystemApp` in app/native_docs/state.rs (the same formats), app/browser_system_player.rs (the opening).
+/// CDXC:Browser 2026-12-27 DECISION:
+/// User: "Please do the MP4. I need the MP4 to be working". Ghostex's CEF now has the H.264 and AAC decoders, so a link to an `.mp4`, `.m4v`, `.m4a` or `.aac` plays in the Browser. A navigation to a file it still can't play (`.avi`, `.mkv`, `.wmv` and the like) is cancelled and given to the system's default player, as the user picked on issue #1563, on macOS, Windows and Linux; a `<video>` inside a page is not a navigation and stays as it is. `.mov` goes to the player too: Chromium plays one inside a page but downloads one it is sent to.
+/// SEE-ALSO: `DocsFileKind::SystemApp` in app/native_docs/state.rs (the formats), app/browser_system_player.rs (the opening), stuck_video.rs (an `.mp4` whose format this computer can't play).
 /// CDXC:Browser 2026-12-12 WHY:
 /// Two marks in the link's fragment override the file name: `#gx-browser` (a Live page's thumbnail for a video behind a sign-in, server/src/visual_pages/videos/tile.rs) keeps the link out of the player so it opens in the reader's browser, where they are signed in, and `#gx-player` (a stuck video's tile on a website, stuck_video.rs) sends an address without a video file name to the player.
 pub(crate) fn system_player_media_url(url: &str) -> bool {
@@ -64,7 +64,8 @@ pub(crate) fn system_player_media_url(url: &str) -> bool {
         .path_segments()
         .and_then(|mut segments| segments.next_back())
         .unwrap_or_default();
-    crate::app::native_docs::state::plays_only_in_system_player(name)
+    crate::app::native_docs::state::file_extension(name) == "mov"
+        || crate::app::native_docs::state::plays_only_in_system_player(name)
 }
 
 /// Hands a navigation `system_player_media_url` matched to the app. True when it was one and the

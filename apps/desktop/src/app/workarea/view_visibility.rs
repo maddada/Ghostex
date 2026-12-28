@@ -43,6 +43,15 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether the app works for a pane of Ghostex Flow that is this view. For that pane the view
+    /// counts as on.
+    ///
+    /// CDXC:Workarea 2026-12-28 WHY:
+    /// A pane that is open stays as it is when its view is turned off (the DECISION in view_switch.rs). A website, Canvas, Storybook, a view of the user's own or an extension's said it was unavailable instead, and a drawing was gone from sight.
+    pub(crate) fn in_own_pane(&self, mode: TitlebarMode) -> bool {
+        self.view_scope().is_some_and(|scope| scope.mode() == mode)
+    }
+
     pub(crate) fn titlebar_mode_available(&self, mode: TitlebarMode) -> bool {
         /*
         CDXC:Extensions 2026-08-23:
@@ -57,18 +66,20 @@ impl GhostexGpuiApp {
         and say why); this predicate is the backstop that keeps the rest from
         silently parking the user on a view they turned off.
         */
+        let own_pane = self.in_own_pane(mode);
         let available = match mode {
             // A sidebar extension's side panel view is drawn natively and needs no project.
             TitlebarMode::Extension(id) if self.extension_side_panel_offered(id) => true,
             // Canvas keeps its drawings in the project, so it needs one on this computer.
             mode if mode.is_canvas() => {
-                crate::app::canvas::canvas_view().is_some_and(|view| view.enabled)
+                crate::app::canvas::canvas_view().is_some_and(|view| view.enabled || own_pane)
                     && self.canvas_available()
             }
             TitlebarMode::Extension(id) => {
-                if gpui_custom_view(id).is_some() {
-                    gpui_enabled_custom_view(id)
-                        .is_some_and(|view| self.custom_project_view_visible(&view))
+                if let Some(view) = gpui_custom_view(id) {
+                    self.custom_project_view_visible(&view)
+                } else if own_pane && self.page_of_extension_turned_off(id).is_some() {
+                    true
                 } else {
                     self.project_scoped_workarea_availability()
                         .titlebar_mode_available(mode)
@@ -84,7 +95,7 @@ impl GhostexGpuiApp {
                 .titlebar_mode_available(mode),
         };
         available
-            && !gpui_titlebar_mode_hidden_from_settings(mode)
+            && (own_pane || !gpui_titlebar_mode_hidden_from_settings(mode))
             && !self.titlebar_mode_hidden_without_built_in_browser(mode)
             && self.titlebar_mode_view_scope_allows(mode)
     }
@@ -224,6 +235,14 @@ impl GhostexGpuiApp {
                 .unwrap_or(usize::MAX)
             });
         }
+        // An extension leaves as it is turned off here, before gxserver has answered.
+        let installed = &self.extensions_snapshot.installed;
+        items.retain(|item| match item.mode {
+            TitlebarMode::Extension(id) if installed.contains_key(id.as_str()) => {
+                self.rail_extension_on(id.as_str(), true)
+            }
+            _ => true,
+        });
         items.retain(|item| !self.titlebar_mode_hidden_without_built_in_browser(item.mode));
         if items.len() == 1 && items[0].mode == TitlebarMode::Agents {
             items.clear();

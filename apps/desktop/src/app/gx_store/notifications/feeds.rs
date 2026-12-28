@@ -409,8 +409,10 @@ impl NotificationFeedsHost {
             }
             if changed {
                 let unread = |item: &&Value| item.get("read") != Some(&Value::Bool(true));
-                let unseen =
-                    |item: &&Value| unread(item) && item.get("seen") != Some(&Value::Bool(true));
+                let unseen = |item: &&Value| {
+                    ghostex_gx_core::counts_in_bell(item)
+                        && item.get("seen") != Some(&Value::Bool(true))
+                };
                 let unread_count = items.iter().filter(unread).count() as u64;
                 let unseen_count = items.iter().filter(unseen).count() as u64;
                 let next_still_unread = next_unread_id.as_deref().is_some_and(|next| {

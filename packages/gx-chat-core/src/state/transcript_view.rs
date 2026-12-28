@@ -293,7 +293,6 @@ pub struct ProjectionInputs {
     /// [`crate::session::working::quiet_finished_before`], which a new run's lifecycle can move with
     /// no row changing.
     pub quiet_finished_before: Option<i64>,
-    pub summary: bool,
     pub detail_revision: u64,
     pub backfill_revision: u64,
     /// The prompt queue, which is a dependency of the composition memo

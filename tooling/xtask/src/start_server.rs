@@ -19,8 +19,8 @@ const LAUNCHD_LABEL: &str = "com.madda.ghostex.gxserver";
 /// zmx (its bundle and its link) is left as installed: a changed zmx needs the full start.
 /// The bundled skills are left as installed too: build-macos-app.sh stages them into the package
 /// (`Web/gxserver/skills`, which `CLI/skills` links to), and the gxserver-only build has none.
-/// The tray and screen helpers' bundles are left as installed too: only GhostexServer.app is signed here.
-const INSTALL_RSYNC_ARGS: [&str; 12] = [
+/// The tray and screen helpers' bundles and the video converter are left as installed too: only GhostexServer.app is signed here.
+const INSTALL_RSYNC_ARGS: [&str; 14] = [
     "-a",
     "--delete",
     "--exclude",
@@ -31,6 +31,8 @@ const INSTALL_RSYNC_ARGS: [&str; 12] = [
     "/GhostexTray.app",
     "--exclude",
     "/GhostexScreen.app",
+    "--exclude",
+    "/bin/ghostex-video-convert",
     "--exclude",
     "/skills",
 ];

@@ -8,7 +8,7 @@ COMPONENT="${1:-}"
 OUTPUT="${2:-}"
 
 if [[ -z "$COMPONENT" || -z "$OUTPUT" ]]; then
-	echo "Usage: macos-prerequisite.sh ghosttykit|runtime|rust <output.tar>" >&2
+	echo "Usage: macos-prerequisite.sh runtime|rust <output.tar>" >&2
 	exit 2
 fi
 
@@ -16,32 +16,6 @@ mkdir -p "$(dirname "$OUTPUT")"
 rm -f "$OUTPUT"
 
 case "$COMPONENT" in
-ghosttykit)
-	GHOSTTY_ROOT="$REPO_ROOT/.dependencies/ghostty"
-	GHOSTTY_ZIG="${GHOSTEX_ZIG:-${ZIG:-}}"
-	[[ -x "$GHOSTTY_ZIG" ]] || {
-		echo "Zig 0.17.1 is required to build GhosttyKit" >&2
-		exit 1
-	}
-	[[ "$("$GHOSTTY_ZIG" version)" == "0.17.1" ]] || {
-		echo "GhosttyKit requires Zig 0.17.1" >&2
-		exit 1
-	}
-	DEVELOPER_DIR="$(xcode-select -p)"
-	SDKROOT="$(DEVELOPER_DIR="$DEVELOPER_DIR" xcrun --sdk macosx --show-sdk-path)"
-	(
-		cd "$GHOSTTY_ROOT"
-		env DEVELOPER_DIR="$DEVELOPER_DIR" SDKROOT="$SDKROOT" \
-			GHOSTTY_METAL_DEVELOPER_DIR="$DEVELOPER_DIR" \
-			"$GHOSTTY_ZIG" build -Demit-xcframework -Dxcframework-target=universal -Demit-macos-app=false -Doptimize=ReleaseSafe
-	)
-	SLICE=".dependencies/ghostty/macos/GhosttyKit.xcframework/macos-arm64_x86_64"
-	[[ -f "$REPO_ROOT/$SLICE/ghostty-internal.a" && -f "$REPO_ROOT/$SLICE/Headers/ghostty.h" ]] || {
-		echo "GhosttyKit macOS slice is incomplete" >&2
-		exit 1
-	}
-	tar -cf "$OUTPUT" -C "$REPO_ROOT" "$SLICE"
-	;;
 runtime)
 	VERSION="${GHOSTEX_RELEASE_VERSION:-}"
 	release_gpui_require_version "$VERSION"
@@ -88,18 +62,12 @@ runtime)
 		build/on-demand-components
 	;;
 rust)
-	export CEF_PATH="$REPO_ROOT/apps/desktop/build/cef-cache"
-	# cef-dll-sys uses CEF_PATH/<CEF build>/ only when that folder exists (see
-	# apps/desktop/scripts/cef-distribution.sh); stage from exactly that build.
-	CEF_BUILD="$(sed -n 's/^version = "[^"+]*+\([^"]*\)"$/\1/p' "$REPO_ROOT/.dependencies/cef-rs/Cargo.toml" | head -n 1)"
-	[[ -n "$CEF_BUILD" ]] || {
-		echo "Could not read the pinned CEF build from .dependencies/cef-rs/Cargo.toml" >&2
-		exit 1
-	}
-	mkdir -p "$CEF_PATH/$CEF_BUILD"
+	# shellcheck source=../../apps/desktop/scripts/cef-distribution.sh
+	source "$REPO_ROOT/apps/desktop/scripts/cef-distribution.sh"
+	ghostex_prepare_cef "$REPO_ROOT/apps/desktop/build/cef-cache" aarch64-apple-darwin
 	(
 		cd "$REPO_ROOT/apps/desktop"
-		cargo build --release --bins
+		cargo build --release --bins --config release-size.toml
 	)
 	for binary_path in apps/desktop/target/release/ghostex-gpui apps/desktop/target/release/ghostex-gpui-cef-helper; do
 		[[ -x "$REPO_ROOT/$binary_path" ]] || {
@@ -111,7 +79,7 @@ rust)
 			exit 1
 		}
 	done
-	CEF_FRAMEWORK="$CEF_PATH/$CEF_BUILD/cef_macos_aarch64/Chromium Embedded Framework.framework"
+	CEF_FRAMEWORK="$CEF_DISTRIBUTION_DIR/Chromium Embedded Framework.framework"
 	[[ -d "$CEF_FRAMEWORK" ]] || {
 		echo "Rust build did not produce the CEF framework" >&2
 		exit 1
@@ -121,12 +89,15 @@ rust)
 		echo "Rust build did not produce $CEF_VERSION_HEADER" >&2
 		exit 1
 	}
+	# fetch-cef.mjs takes a cached copy only with this record, so the packaging job needs it too.
+	CEF_ARCHIVE_RECORD="$CEF_DISTRIBUTION_DIR/archive.json"
 	CEF_RELATIVE="${CEF_FRAMEWORK#"$REPO_ROOT/"}"
 	CEF_VERSION_HEADER_RELATIVE="${CEF_VERSION_HEADER#"$REPO_ROOT/"}"
 	tar -cf "$OUTPUT" -C "$REPO_ROOT" \
 		apps/desktop/target/release/ghostex-gpui \
 		apps/desktop/target/release/ghostex-gpui-cef-helper \
 		"$CEF_RELATIVE" \
+		"${CEF_ARCHIVE_RECORD#"$REPO_ROOT/"}" \
 		"$CEF_VERSION_HEADER_RELATIVE"
 	;;
 *)

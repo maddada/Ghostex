@@ -318,9 +318,10 @@ MATH_EOF
 
 build_zmx_if_needed() {
 	local output_path="$ZMX_ROOT/zig-out/bin/zmx"
+	local symbols_dir="$REPO_ROOT/build/release-symbols/helper-symbols/zmx-$GHOSTEX_MACOS_ARCH"
 	local build_digest
 	build_digest="$(fingerprint_inputs \
-		--value "zmx-build-v1" \
+		--value "zmx-build-v2-stripped" \
 		--value "target=$ZMX_TARGET" \
 		--value "zig=$ZIG_VERSION" \
 		--path "$ZMX_ROOT/src" \
@@ -378,6 +379,12 @@ XCRUN_EOF
 		fi
 		"${ZMX_BUILD_ENV[@]}" "$ZIG_BIN" build -Doptimize=ReleaseSafe -Dtarget="$ZMX_TARGET"
 	)
+	# Keep debug symbol names outside the app bundle (for crash reports / phase_symbols) before stripping.
+	rm -rf "$symbols_dir"
+	mkdir -p "$symbols_dir"
+	/usr/bin/dsymutil "$output_path" -o "$symbols_dir/zmx.dSYM" >/dev/null 2>&1 || true
+	/usr/bin/nm -n "$output_path" >"$symbols_dir/zmx.symbols.txt" 2>/dev/null || true
+	/usr/bin/strip -S -x "$output_path"
 	write_cache_stamp "zmx-$GHOSTEX_MACOS_ARCH" "$build_digest"
 }
 
@@ -459,7 +466,7 @@ EOF
 	# server/ paid a full non-incremental release compile (~27s). The per-package
 	# overrides in server/local-start/ enable incremental codegen for the server's crates only;
 	# dependencies keep their profile hash and stay served by kache, and
-	# release builds (no GHOSTEX_LOCAL_START) keep the plain release profile.
+	# release builds (no GHOSTEX_LOCAL_START) read server/release-size.toml instead.
 	# SEE-ALSO: apps/desktop/scripts/build-macos-rust.sh does the same for the desktop crate.
 	local -a cargo_profile_args=()
 	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
@@ -472,6 +479,8 @@ EOF
 		if [[ "${GHOSTEX_START_OPTIMIZED:-0}" != "1" ]]; then
 			cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/local-start/opt0.toml")
 		fi
+	else
+		cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/release-size.toml")
 	fi
 	case "$(printf '%s' "${GHOSTEX_CARGO_TIMINGS:-0}" | tr '[:upper:]' '[:lower:]')" in
 	1 | true | yes | on)
@@ -525,26 +534,16 @@ build_tray_helper() {
 
 # Builds the remote screen helper (apps/screen-helper, GPL, its own program) with x264 and Opus
 # linked statically, and stages it with its licence texts for the package's GhostexScreen.app
-# (CDXC:RemoteScreen 2026-12-16 in package-macos-gxserver-bundles.sh). Releases require it; a local
-# start without x264 and Opus from pkg-config skips it and says how to add it.
+# (CDXC:RemoteScreen 2026-12-16 in package-macos-gxserver-bundles.sh). A release leaves it out and
+# seals it as a first-use part (tooling/first-use-parts); a local start without x264 and Opus from
+# pkg-config skips it and says how to add it.
 build_screen_helper() {
-	local cargo_target stage_dir licence
+	local cargo_target stage_dir
 	cargo_target="$(gxserver_rust_cargo_target)"
 	stage_dir="$BUILD_CACHE_DIR/screen-helper"
 	SCREEN_HELPER_BIN=""
-	if [[ "$GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS" == "1" ]]; then
-		if [[ ! -x "$stage_dir/ghostex-screen" ]] || ! binary_supports_macos_arch "$stage_dir/ghostex-screen" "$GHOSTEX_MACOS_ARCH"; then
-			echo "Prebuilt screen helper binary is missing or wrong arch ($GHOSTEX_MACOS_ARCH): $stage_dir/ghostex-screen" >&2
-			exit 1
-		fi
-		for licence in LICENSE.ghostex-screen SOURCES.ghostex-screen LICENSE.voxl LICENSE.opus; do
-			if [[ ! -s "$stage_dir/$licence" ]]; then
-				echo "Prebuilt screen helper is missing $stage_dir/$licence" >&2
-				exit 1
-			fi
-		done
-		echo "Using prebuilt screen helper at $stage_dir/ghostex-screen"
-		SCREEN_HELPER_BIN="$stage_dir/ghostex-screen"
+	if node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out screen-helper "darwin-$GHOSTEX_MACOS_ARCH"; then
+		rm -rf "$stage_dir"
 		return 0
 	fi
 	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]] && ! pkg-config --exists x264 opus 2>/dev/null; then
@@ -562,6 +561,25 @@ build_screen_helper() {
 		exit 1
 	fi
 	SCREEN_HELPER_BIN="$stage_dir/ghostex-screen"
+}
+
+# Builds the converter for a Live page's videos (packages/video-convert, with libvpx and libopus from
+# source) for the package's bin/. A release leaves it out and seals it as a first-use part
+# (tooling/first-use-parts/recipes/video-converter.sh).
+build_video_converter() {
+	local stage_dir="$BUILD_CACHE_DIR/video-converter"
+	VIDEO_CONVERTER_BIN=""
+	if node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out video-converter "darwin-$GHOSTEX_MACOS_ARCH"; then
+		rm -rf "$stage_dir"
+		return 0
+	fi
+	mkdir -p "$stage_dir"
+	(
+		unset GHOSTEX_COMPONENT_SIGNING_KEY
+		CARGO="$(resolve_gxserver_rust_cargo)" \
+			"$REPO_ROOT/tooling/first-use-parts/recipes/video-converter.sh" "darwin-$GHOSTEX_MACOS_ARCH" "$stage_dir"
+	)
+	VIDEO_CONVERTER_BIN="$stage_dir/ghostex-video-convert"
 }
 
 gxserver_rust_package_supports_macos_arch() {
@@ -659,6 +677,7 @@ package_gxserver_rust_package() {
 	local package_version="$3"
 	local tray_bin="$4"
 	local screen_bin="$5"
+	local converter_bin="$6"
 	# CDXC:Release 2026-06-22-16:17: Local and release macOS builds no longer keep the deleted gxserver/ TypeScript source tree. Assemble the Rust daemon package directly from server and app-owned tool binaries so `cargo xtask start` never cds into gxserver/ for the default packaged daemon.
 	# CDXC:Build 2026-06-22-23:23: zmx remains required.
 	# CDXC:Release 2026-10-22 WHY: the package no longer ships the TypeScript-era npm package.json, README.md and dist/protocol exports (about 0.2 MB of the download). Nothing reads them: the app, the CLI, `cargo xtask start` and the remote install use only bin/ and build-identity.json, and the Linux remote package dropped the same files on 2026-07-13 (server/package-remote-linux.mjs).
@@ -666,6 +685,9 @@ package_gxserver_rust_package() {
 	rm -rf "$package_dir"
 	mkdir -p "$package_dir"
 	"$SCRIPT_DIR/package-macos-gxserver-bundles.sh" "$package_dir" "$rust_bin" "$WEB_DIR/bin/zmx" "$package_version" "$tray_bin" "$screen_bin"
+	if [[ -n "$converter_bin" ]]; then
+		install -m 755 "$converter_bin" "$package_dir/bin/ghostex-video-convert"
+	fi
 	write_gxserver_package_build_identity "$package_dir" "$package_version"
 }
 
@@ -894,14 +916,16 @@ package_gxserver_if_needed() {
 	fi
 	build_tray_helper
 	build_screen_helper
+	build_video_converter
 	package_version="$(gxserver_rust_package_version)"
 	package_digest="$(fingerprint_inputs \
-		--value "gxserver-package-v12-screen-helper" \
+		--value "gxserver-package-v13-video-converter" \
 		--value "arch=$GHOSTEX_MACOS_ARCH" \
 		--value "version=$package_version" \
 		--value "rust=$(path_identity "$rust_bin")" \
 		--value "tray=$(path_identity "$TRAY_HELPER_BIN")" \
 		--value "screen=$(path_identity "$SCREEN_HELPER_BIN")" \
+		--value "converter=$(path_identity "$VIDEO_CONVERTER_BIN")" \
 		--path "$SCRIPT_DIR/prepare-macos-runtime.sh" \
 		--path "$SCRIPT_DIR/package-macos-gxserver-bundles.sh" \
 		--path "$SCRIPT_DIR/write-macos-icns.py" \
@@ -920,7 +944,7 @@ package_gxserver_if_needed() {
 	fi
 
 	echo "Packaging Rust gxserver with $rust_bin"
-	package_gxserver_rust_package "$package_dir" "$rust_bin" "$package_version" "$TRAY_HELPER_BIN" "$SCREEN_HELPER_BIN"
+	package_gxserver_rust_package "$package_dir" "$rust_bin" "$package_version" "$TRAY_HELPER_BIN" "$SCREEN_HELPER_BIN" "$VIDEO_CONVERTER_BIN"
 	rm -rf "$target_dir"
 	cp -R "$package_dir" "$target_dir"
 	write_cache_stamp "gxserver-package-$GHOSTEX_MACOS_ARCH" "$package_digest"
@@ -1056,7 +1080,7 @@ fi
 
 # CDXC:Release 2026-12-27 WHY:
 # release-gpui-macos.yml compiles the native macOS runtime (gxserver, zmx,
-# ghostex-tray, ghostex-screen) in a parallel jobs.runtime runner while
+# ghostex-tray) in a parallel jobs.runtime runner while
 # jobs.build compiles ghostex-gpui, mirroring release-gpui-windows.yml's
 # jobs.runtime split (saves ~48 minutes of serial compile on the macOS critical
 # path: 38m36s gxserver + 9m49s zmx/tray/screen in 14.3.0 run 52082677066).
@@ -1067,9 +1091,8 @@ if [[ "$GHOSTEX_MACOS_BUILD_NATIVE_BINS_ONLY" == "1" ]]; then
 	build_bundled_zmx
 	build_gxserver_rust_if_needed
 	build_tray_helper
-	build_screen_helper
-	printf 'Built macOS native runtime binaries: zmx=%s gxserver=%s tray=%s screen=%s\n' \
-		"$ZMX_ROOT/zig-out/bin/zmx" "$GXSERVER_RUST_BIN" "$TRAY_HELPER_BIN" "$SCREEN_HELPER_BIN"
+	printf 'Built macOS native runtime binaries: zmx=%s gxserver=%s tray=%s\n' \
+		"$ZMX_ROOT/zig-out/bin/zmx" "$GXSERVER_RUST_BIN" "$TRAY_HELPER_BIN"
 	exit 0
 fi
 

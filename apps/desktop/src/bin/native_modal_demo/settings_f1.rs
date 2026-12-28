@@ -61,7 +61,7 @@ fn extensions() -> Value {
     serde_json::from_str(EXTENSIONS).unwrap_or(Value::Null)
 }
 
-fn accounts() -> Value {
+pub(super) fn fixture_accounts() -> Value {
     ACCOUNT_STATE.with(|state| {
         state
             .borrow_mut()
@@ -291,7 +291,7 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
 
 /// The other computer's accounts in the `machines-which-*` previews.
 pub(super) fn studio_accounts() -> Value {
-    let mut data = accounts();
+    let mut data = fixture_accounts();
     let names = [
         ("Studio", "sam.studio@example.com"),
         ("Render farm", "render@example.com"),
@@ -316,7 +316,7 @@ pub(super) fn computers_remote_accounts(params: &Value) -> Value {
     if params["operation"] == "setSignInIgnored" {
         NOT_USED.store(params["ignored"] == true, Ordering::SeqCst);
     }
-    let mut data = accounts();
+    let mut data = fixture_accounts();
     if let Some(accounts) = data["accounts"].as_array_mut() {
         for account in accounts.iter_mut().filter(|a| a["id"] == "claude-1") {
             account["status"] = json!("loginRequired");
@@ -387,13 +387,30 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
     {
         return Answer::Reply(Ok(long_tokens(state)));
     }
-    let mut data = accounts();
-    if state == "accounts-token-held"
+    if state.starts_with("accounts-year")
+        && params["operation"]
+            .as_str()
+            .is_some_and(|operation| operation.starts_with("longToken"))
+    {
+        return Answer::Reply(Ok(super::settings_year::answer(state)));
+    }
+    let mut data = fixture_accounts();
+    if state.starts_with("accounts-token-held")
         && let Some(accounts) = data["accounts"].as_array_mut()
     {
         for account in accounts.iter_mut().filter(|a| a["id"] == "claude-1") {
             account["longToken"] =
                 json!({ "endsAt": "2027-12-27T09:00:00Z", "endsSoon": false, "from": "Desk" });
+            // The computer that reads its usage is off (gxserver's long_token/usage.rs).
+            if state == "accounts-token-held-old" {
+                let read_at = (chrono::Utc::now() - chrono::Duration::hours(3)).to_rfc3339();
+                account["usageStale"] = json!(true);
+                account["usageUpdatedAt"] = json!(read_at);
+                account["usageFrom"] = json!({ "computer": "MacBook Pro 16", "readAt": read_at });
+                account["usageError"] = json!(
+                    "Usage is from 3 hours ago, read on MacBook Pro 16. It updates when a chat uses this account or MacBook Pro 16 is on."
+                );
+            }
         }
     }
     // The sign-in ended at night and the token took over (gxserver's `longToken.nightCover`).
@@ -406,6 +423,9 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
                 "nightCover": { "since": "2026-12-27T01:12:00Z", "signInEndedAt": "2026-12-27T01:10:00Z" },
             });
         }
+    }
+    if state.starts_with("accounts-year") {
+        super::settings_year::add_to_accounts(state, &mut data);
     }
     if state == "accounts-empty" || state == "theme-no-codex" {
         data["accounts"] = json!([]);

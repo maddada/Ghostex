@@ -1232,6 +1232,7 @@ impl TerminalDialog {
     }
 }
 
+#[crate::one_copy]
 pub(crate) async fn answer_codex_dialog(
     state: &crate::server::AppState,
     target: &SessionChatSendTarget,

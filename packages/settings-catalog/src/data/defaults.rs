@@ -176,6 +176,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("docsViewTabHidden", J::Bool(false)),
     ("changesViewTabHidden", J::Bool(false)),
     ("terminalViewTabHidden", J::Bool(false)),
+    ("issuesViewTabHidden", J::Bool(false)),
     ("storybookViewTabHidden", J::Bool(false)),
     ("canvasViewTabHidden", J::Bool(false)),
     // Saved on for a new install only, with Storybook, Jira and Canvas off (new_views.rs).
@@ -835,9 +836,11 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default" and "make it an advanced setting". Picking an answer sends a one-question card only while this is on.
     ("chatSendOnPick", J::Bool(false)),
     ("chatAnswersWaitForIdle", J::Bool(false)),
-    // CDXC:SessionChat 2026-12-24 DECISION: User: "looks great make it 5s by default", replacing the 3 seconds of 2026-12-23; on by default as before (packages/gx-chat-core/src/composer/unsend.rs).
-    ("chatUnsend", J::Bool(true)),
+    // CDXC:SessionChat 2026-12-24 DECISION: User: "looks great make it 5s by default", replacing the 3 seconds of 2026-12-23; on by default as before (packages/gx-chat-core/src/composer/unsend.rs). A new install saves it off at its first start (unsend.rs).
+    (crate::unsend::SWITCH_KEY, J::Bool(true)),
     ("chatUnsendSeconds", J::Num(5.0)),
+    (crate::unsend::ASKED_KEY, J::Bool(false)),
+    (crate::unsend::STARTED_OFF_KEY, J::Bool(false)),
     ("chatQueueWhileWorking", J::Bool(false)),
     ("chatCopyOnSelect", J::Bool(false)),
     ("chatTypeToReply", J::Bool(true)),
@@ -1033,14 +1036,14 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // precision/discrete mouse scrolling.
     ("terminalCursorStyle", J::Str("bar")),
     ("terminalCursorStyleBlink", J::Bool(true)),
-    // macOS Metal terminal effect; ordinary rendering remains the default.
-    ("terminalShadersEnabled", J::Bool(false)),
     // Ghostex Flow (`READY_ON` in flow.rs). A new install there saves it on: flow.rs, which says why this stays off.
     (crate::flow::SWITCH_KEY, J::Bool(false)),
     (crate::flow::OPENS_WINDOWS_KEY, J::Bool(false)),
     (crate::flow::WAY_BACK_SHOWN_KEY, J::Bool(false)),
     // Flow's Back and Forward buttons (pages/flow.rs).
     (crate::pages::FLOW_BACK_FORWARD, J::Bool(false)),
+    // The X in the window's corner asks first (pages/flow.rs).
+    (crate::pages::FLOW_ASK_BEFORE_WINDOW_CLOSE, J::Bool(true)),
     ("gxAirEnabled", J::Bool(false)),
     ("gxAirShowBig", J::Str("ghost")),
     ("gxAirOpenPages", J::Str("popup")),

@@ -9,6 +9,7 @@
 
 use super::{appearance::ChatAppearance, fonts::CHAT_MONO, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::native_modal_kit::{PartMark, part_mark};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -65,6 +66,8 @@ pub(crate) struct ChatMermaidCache {
     entries: RefCell<HashMap<(String, bool), Entry>>,
     /// The blocks the reader switched to their source.
     showing_source: HashSet<String>,
+    /// `mermaid_render::drawing_generation()` as the rows were last measured with.
+    drawings_seen: u64,
 }
 
 impl ChatMermaidCache {
@@ -208,6 +211,16 @@ pub(super) fn button(
 }
 
 impl NativeChatView {
+    /// Measures the rows again once diagrams and formulas can be drawn (or their download failed):
+    /// a formula has no task of its own that would, and a waiting diagram's note changes.
+    pub(super) fn sync_drawings(&mut self) {
+        let generation = super::mermaid_render::drawing_generation();
+        if self.mermaid.drawings_seen != generation {
+            self.mermaid.drawings_seen = generation;
+            self.list.remeasure();
+        }
+    }
+
     /// The drawing for `source`, starting it the first time it is asked for.
     fn mermaid_entry<R>(
         &self,
@@ -230,7 +243,7 @@ impl NativeChatView {
         let text = key.0.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { super::mermaid_render::svg(&text, light) });
+            .spawn(async move { super::mermaid_render::svg(&text, light).await });
         cx.spawn(async move |this, cx| {
             let drawn = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -469,7 +482,19 @@ impl NativeChatView {
                 .child(text)
         };
         let content: AnyElement = match body {
-            Body::Pending => status("Drawing diagram…".to_string()).into_any_element(),
+            Body::Pending => div()
+                .flex()
+                .justify_center()
+                .p(px(PADDING * s))
+                .child(part_mark(
+                    format!("mermaid-part:{key}"),
+                    &super::mermaid_render::waiting_mark().unwrap_or_else(PartMark::drawing),
+                    16.0 * s,
+                    p.muted,
+                    p.error(),
+                    |_, _| super::mermaid_render::try_again(),
+                ))
+                .into_any_element(),
             Body::Picture(image, display, ratio) => self.nested_scroll(
                 format!("mermaid-diagram:{key}"),
                 div()

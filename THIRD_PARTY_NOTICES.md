@@ -4,7 +4,7 @@ Ghostex includes the third-party software below. Each part keeps its own licence
 
 ## Ghostty
 
-The terminal engine (on macOS through GhosttyKit) and its zsh shell integration, vendored in `.dependencies/ghostty/` from <https://github.com/ghostty-org/ghostty> at the commit in `.dependencies/ghostty-patches/UPSTREAM`, MIT:
+The terminal engine and its zsh shell integration, vendored in `.dependencies/ghostty/` from <https://github.com/ghostty-org/ghostty> at the commit in `.dependencies/ghostty-patches/UPSTREAM`, MIT:
 
 ```
 MIT License
@@ -314,11 +314,7 @@ SOFTWARE.
 
 ## voxl, x264, Opus and libyuv (the remote screen helper only)
 
-`ghostex-screen` (apps/screen-helper), the separate program that streams a computer's screen for Remote screen, is built on voxl and links x264, so it is under the GPL. It is started by gxserver as its own process and is not part of gxserver or the app, which stay under the MIT licence. Release packages link the libraries below into it. It ships in:
-
-- macOS: GhostexScreen.app, inside the gxserver package (Contents/Resources/Web/gxserver), with its licence files in GhostexScreen.app/Contents/Resources.
-- Linux: gxserver/bin in the app's folder, with its licence files beside it.
-- Windows: resources/native in the app's folder, with its licence files beside it.
+`ghostex-screen` (apps/screen-helper), the separate program that streams a computer's screen for Remote screen, is built on voxl and links x264, so it is under the GPL. It is started by gxserver as its own process and is not part of gxserver or the app, which stay under the MIT licence. The copies Ghostex publishes link the libraries below into it. It is not in the app's packages: Ghostex downloads it, with its licence files, the first time a computer shares its screen, as the `screen-helper` component of <https://github.com/maddada/ghostex-components/releases>. On macOS it is GhostexScreen.app, with the licence files in its Contents/Resources; on Linux and Windows they sit beside the program. (Packages through 14.3.0 carried it beside gxserver.)
 
 The licence files are LICENSE.ghostex-screen (the GPL, versions 2 and 3, and where to get the source), SOURCES.ghostex-screen (the exact versions in that copy and links to their source), LICENSE.voxl, LICENSE.opus and, on Windows, LICENSE.libyuv.
 
@@ -327,6 +323,25 @@ The licence files are LICENSE.ghostex-screen (the GPL, versions 2 and 3, and whe
 - x264, <https://code.videolan.org/videolan/x264>, GPL-2.0-or-later, Copyright (C) 2003-2025 x264 project. Because the helper links x264, the helper binary as a whole is distributed under the GPL; the binaries are under version 3, because they also contain Apache-2.0 libraries that version 2 does not allow. x264 comes from Homebrew on macOS, Ubuntu's libx264-dev on Linux and vcpkg on Windows.
 - Opus, <https://opus-codec.org>, BSD-3-Clause, Copyright (c) the Xiph.Org Foundation and the Opus contributors. It comes from the same places as x264. The Linux app also contains it (the copy in the opusic-sys crate), to play the sound of the computer it views; LICENSE.opus covers both.
 - libyuv, <https://chromium.googlesource.com/libyuv/libyuv>, BSD-3-Clause, Copyright 2011 The LibYuv Project Authors. Windows only, from vcpkg.
+
+## mermaid-rs-renderer, RaTeX and the KaTeX fonts (diagrams and maths)
+
+The library that draws Mermaid diagrams and maths formulas is not in the app's packages: Ghostex downloads it the first time it shows one, as the `diagrams-maths` component of <https://github.com/maddada/ghostex-components/releases>. Its licence texts are in the component's NOTICE.md (tooling/diagrams-maths/NOTICE.md).
+
+- mermaid-rs-renderer, <https://github.com/1jehuang/mermaid-rs-renderer>, MIT.
+- RaTeX, <https://github.com/erweixin/RaTeX>, MIT.
+- The KaTeX fonts, <https://github.com/KaTeX/katex-fonts>, SIL Open Font License 1.1.
+
+## libvpx and Opus (the Mac's video converter only)
+
+`ghostex-video-convert` (packages/video-convert) makes the videos of a page playable on a Mac without ffmpeg. It is not in the app's packages: Ghostex downloads it the first time a video needs it, as the `video-converter` component of <https://github.com/maddada/ghostex-components/releases>. Its licence texts are in the component's NOTICE.md (packages/video-convert/NOTICE.md).
+
+- libvpx, <https://chromium.googlesource.com/webm/libvpx>, BSD-3-Clause, Copyright (c) 2010 The WebM Project authors.
+- Opus, <https://opus-codec.org>, BSD-3-Clause, Copyright (c) the Xiph.Org Foundation and the Opus contributors.
+
+## Chromium Embedded Framework (the built-in browser)
+
+The browser component Ghostex downloads is the Chromium Embedded Framework, <https://github.com/chromiumembedded/cef>, BSD-3-Clause, with Chromium, <https://www.chromium.org>, BSD-3-Clause and the licences listed at `chrome://credits`. The exact version and the archives it is packed from are in `apps/desktop/cef-distribution.json`. The build is made by <https://github.com/anomalyco/cef-builds> from the unchanged sources of that version, with the H.264 and AAC decoders of Chromium's FFmpeg turned on. FFmpeg, <https://ffmpeg.org>, is under the LGPL, version 2.1 or later; its source is the `third_party/ffmpeg` of that Chromium version, and the build settings are the `.args.gn` files beside the archives.
 
 ## Ghostex terminal palettes
 
