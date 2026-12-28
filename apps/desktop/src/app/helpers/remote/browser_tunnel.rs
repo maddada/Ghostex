@@ -1,4 +1,5 @@
 //! Machine-scoped browser networking over the saved authenticated connection.
+mod passed_on_port;
 mod tcp_proxy;
 use crate::app::helpers::remote::browser_route::*;
 use crate::app::helpers::remote::ssh_connection_share::*;
@@ -27,6 +28,8 @@ pub(crate) struct RemoteBrowserTunnel {
     pub(crate) port: u16,
     proxy: tcp_proxy::BrowserTcpProxy,
     transport: BrowserTransport,
+    /// This computer's ports that lead to the machine's, by the port there.
+    passed_on: Mutex<HashMap<u16, passed_on_port::PassedOnPort>>,
 }
 
 enum BrowserTransport {
@@ -44,7 +47,36 @@ enum BrowserTransport {
 }
 
 impl RemoteBrowserTunnel {
+    /// This computer's port that leads to the machine's port `there`: the one that does already, or
+    /// a new one `at` that number (0 for any). `None` when `at` is taken here. Blocks for a moment.
+    pub(crate) fn pass_on(&self, there: u16, at: u16) -> Option<PassedOn> {
+        let mut passed_on = self.passed_on.lock().ok()?;
+        if let Some(open) = passed_on.get(&there) {
+            let here = open.port;
+            return Some(PassedOn {
+                there,
+                here,
+                new: false,
+            });
+        }
+        let opened = passed_on_port::PassedOnPort::open(at, there, self.port).ok()?;
+        let here = opened.port;
+        passed_on.insert(there, opened);
+        Some(PassedOn {
+            there,
+            here,
+            new: true,
+        })
+    }
+    pub(crate) fn end_passed_on(&self, there: u16) {
+        if let Ok(mut passed_on) = self.passed_on.lock() {
+            passed_on.remove(&there);
+        }
+    }
     pub(crate) fn stop(&self) {
+        if let Ok(mut passed_on) = self.passed_on.lock() {
+            passed_on.clear();
+        }
         self.proxy.stop();
         self.transport.stop();
     }
@@ -67,6 +99,16 @@ impl RemoteBrowserTunnel {
         }
     }
 }
+
+/// The machine's port `there` as this computer's port `here`.
+#[derive(Clone, Copy)]
+pub(crate) struct PassedOn {
+    pub(crate) there: u16,
+    pub(crate) here: u16,
+    /// Opened by this call.
+    pub(crate) new: bool,
+}
+
 impl Drop for RemoteBrowserTunnel {
     fn drop(&mut self) {
         self.stop();
@@ -144,6 +186,7 @@ pub(crate) fn start_remote_browser_tunnel(
             port,
             proxy,
             transport,
+            passed_on: Mutex::default(),
         })
     };
     if target.execution_target == GpuiRemoteExecutionTarget::WindowsPowerShell {

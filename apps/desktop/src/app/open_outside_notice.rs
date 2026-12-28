@@ -2,7 +2,7 @@
 //! the button that says it might not work there.
 //!
 //! CDXC:Browser 2026-12-28 DECISION:
-//! User, of the button that refused such a page with a message far away from it: "pls make it still open but it should require clicking twice, first click it shows notice below this saying that the page might not work cuz it's from the remote machine 2nd click on the button it opens fine". So the second click always opens it. A page that answers at that computer's own address opens there with the first click, without the notice. Supersedes the refusal "This page runs on <computer>, which only Ghostex's Browser reaches".
+//! User, of the button that refused such a page with a message far away from it: "pls make it still open but it should require clicking twice, first click it shows notice below this saying that the page might not work cuz it's from the remote machine 2nd click on the button it opens fine". So the second click always opens it. A page that answers over that computer's connection opens with the first click, without the notice (CDXC:Browser 2026-12-28 in browser_tunnel/passed_on_port.rs). Supersedes the refusal "This page runs on <computer>, which only Ghostex's Browser reaches".
 //!
 //! CDXC:Browser 2026-12-28 DECISION:
 //! User, of the notice's words "It might not work in your browser": "It might not work in the external browser". The menus say "Open in External Browser" too.
@@ -23,7 +23,7 @@ use gpui::{
 use crate::GhostexGpuiApp;
 use crate::app::element::CefSurface;
 use crate::app::helpers::chrome_palette::*;
-use crate::app::helpers::remote::outside_address::answering_address;
+use crate::app::helpers::remote::outside_address::address_from_here;
 use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::model::{BrowserTab, BrowserTabId};
 use crate::app::open_outside::{Closed, Leaving};
@@ -59,7 +59,7 @@ pub(crate) struct OutsidePage {
 }
 
 enum Step {
-    /// Whether it answers at the computer's own address.
+    /// Whether it answers over the computer's connection.
     Looking,
     Shown {
         _leaves: Task<()>,
@@ -139,8 +139,7 @@ impl GhostexGpuiApp {
         });
         let surface = surface.map(gpui::Entity::downgrade);
         cx.spawn(async move |this, cx| {
-            let look = async move { answering_address(&address, &machine_id) };
-            let answers = cx.background_executor().spawn(look).await;
+            let answers = address_from_here(this.clone(), address, machine_id, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if this.outside_ask_number() != Some(number) {
                     return;

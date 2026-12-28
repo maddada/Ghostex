@@ -34,6 +34,9 @@ pub(crate) struct RemoteBrowserRuntime {
 struct SharedRemoteBrowserTunnel {
     tunnel: std::sync::Weak<RemoteBrowserTunnel>,
     port: u16,
+    /// Its ports that were opened for the default browser (`browser_tunnel/passed_on_port.rs`),
+    /// for the computer's next tunnel.
+    passed_on: Vec<PassedOn>,
 }
 
 thread_local! {
@@ -63,14 +66,39 @@ fn shared_remote_browser_tunnel(machine_id: &str) -> Option<Arc<RemoteBrowserTun
 
 fn remember_shared_remote_browser_tunnel(machine_id: &str, tunnel: &Arc<RemoteBrowserTunnel>) {
     SHARED_REMOTE_BROWSER_TUNNELS.with(|shared| {
-        shared.borrow_mut().insert(
+        let mut shared = shared.borrow_mut();
+        let passed_on = shared
+            .remove(machine_id)
+            .map(|last| last.passed_on)
+            .unwrap_or_default();
+        shared.insert(
             machine_id.to_string(),
             SharedRemoteBrowserTunnel {
                 tunnel: Arc::downgrade(tunnel),
                 port: tunnel.port,
+                passed_on,
             },
         )
     });
+}
+
+pub(crate) fn remember_passed_on_port(machine_id: &str, port: PassedOn) {
+    SHARED_REMOTE_BROWSER_TUNNELS.with(|shared| {
+        if let Some(entry) = shared.borrow_mut().get_mut(machine_id) {
+            entry.passed_on.retain(|known| known.there != port.there);
+            entry.passed_on.push(port);
+        }
+    });
+}
+
+fn passed_on_ports(machine_id: &str) -> Vec<PassedOn> {
+    SHARED_REMOTE_BROWSER_TUNNELS.with(|shared| {
+        shared
+            .borrow()
+            .get(machine_id)
+            .map(|entry| entry.passed_on.clone())
+            .unwrap_or_default()
+    })
 }
 
 fn last_remote_browser_tunnel_port(machine_id: &str) -> Option<u16> {
@@ -515,6 +543,15 @@ impl GhostexGpuiApp {
                             }
                             None => {
                                 remember_shared_remote_browser_tunnel(&machine_id, &tunnel);
+                                let ports = passed_on_ports(&machine_id);
+                                let opens = tunnel.clone();
+                                // Only at the number the browser's tab has.
+                                let open = async move {
+                                    for port in ports {
+                                        opens.pass_on(port.there, port.here);
+                                    }
+                                };
+                                cx.background_executor().spawn(open).detach();
                                 tunnel
                             }
                         };
@@ -546,6 +583,21 @@ impl GhostexGpuiApp {
         })
         .detach();
         None
+    }
+
+    pub(crate) fn remote_browser_tunnel_starts(&self, machine_id: &str) -> bool {
+        self.remote_browser.pending.contains(machine_id)
+    }
+
+    /// Starts the tunnels again that ended while a page of theirs is open in the default browser,
+    /// so its tab goes on working. Nothing else asks for a tunnel then.
+    pub(crate) fn keep_passed_on_ports(&mut self, cx: &mut gpui::Context<Self>) {
+        let connected: Vec<String> = self.remote_gxserver_connections.keys().cloned().collect();
+        for machine_id in connected {
+            if !passed_on_ports(&machine_id).is_empty() {
+                self.ensure_remote_browser_tunnel(&machine_id, true, cx);
+            }
+        }
     }
 
     pub(crate) fn stop_remote_browser_tunnel(&mut self, machine_id: &str) {

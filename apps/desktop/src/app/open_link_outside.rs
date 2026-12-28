@@ -1,7 +1,7 @@
 //! A link that goes to the computer's default browser, from wherever it was clicked or chosen.
 //!
 //! CDXC:Browser 2026-12-28 DECISION:
-//! User, of a link in the Inbox to a page on another computer: "i right lcicked on a link and picked "open on external browser" and it just openeded it in embedded one... please man this is wrong behavior ... not just siltently go and open it in the embedded browser". So a link that is asked for in the default browser (a menu's row, Shift+click, an Action's external link, or the setting "Open links in") never opens in Ghostex's Browser instead. Another computer's own localhost may not work outside, so it gets the notice of CDXC:Browser 2026-12-28 in open_outside_notice.rs first, and asking for it again opens it. Supersedes the exception of 2026-09-24 that sent such links to the embedded Browser whatever was chosen.
+//! User, of a link in the Inbox to a page on another computer: "i right lcicked on a link and picked "open on external browser" and it just openeded it in embedded one... please man this is wrong behavior ... not just siltently go and open it in the embedded browser". So a link that is asked for in the default browser (a menu's row, Shift+click, an Action's external link, or the setting "Open links in") never opens in Ghostex's Browser instead. Another computer's own localhost opens over that computer's connection (CDXC:Browser 2026-12-28 in browser_tunnel/passed_on_port.rs). When nothing answers there it gets the notice of CDXC:Browser 2026-12-28 in open_outside_notice.rs first, and asking for it again opens it. Supersedes the exception of 2026-09-24 that sent such links to the embedded Browser whatever was chosen.
 //!
 //! CDXC:Browser 2026-12-28 WHY:
 //! A link has no button that stays under the pointer: its menu is gone after the choice, and an Action would run its command again. So this notice has Open anyway in it.
@@ -15,7 +15,7 @@ use gpui::{
 use crate::GhostexGpuiApp;
 use crate::app::helpers::normalize_address;
 use crate::app::helpers::remote::machine_urls::is_visual_page_path;
-use crate::app::helpers::remote::outside_address::answering_address;
+use crate::app::helpers::remote::outside_address::address_from_here;
 use crate::app::open_outside::Leaving;
 use crate::app::open_outside_notice::{
     GAP, MARGIN, OutsideAddress, STAYS, WIDTH, outside_notice_card,
@@ -35,7 +35,7 @@ pub(crate) enum LinkIn {
 }
 
 enum Step {
-    /// Whether it answers at the computer's own address.
+    /// Whether it answers over the computer's connection.
     Looking,
     Asked {
         /// `false` once a press elsewhere put the card away. The link's own next press does that too.
@@ -112,8 +112,7 @@ impl GhostexGpuiApp {
             step: Step::Looking,
         });
         cx.spawn(async move |this, cx| {
-            let look = async move { answering_address(&address, &machine_id) };
-            let answers = cx.background_executor().spawn(look).await;
+            let answers = address_from_here(this.clone(), address, machine_id, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if this.link_outside_ask_number() != Some(number) {
                     return;
