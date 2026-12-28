@@ -309,7 +309,9 @@ fn go_on(state: &AppState, plan: &Plan) -> Result<(), DomainStateError> {
         running().on = false;
         return Ok(());
     };
-    tokens::make(&Arc::new(state.clone()), &id)
+    let made = tokens::make(&Arc::new(state.clone()), &id);
+    running().on = made.is_ok();
+    made
 }
 
 /// The account's approval ended, whichever way: the next page opens when it is saved. Every other
@@ -334,7 +336,6 @@ pub(super) fn settled(state: &AppState, id: &str) {
     }
     spread(state, &plan, id);
     if let Err(error) = go_on(state, &plan) {
-        running().on = false;
         eprintln!("Could not open the next account's page: {}", error.message);
     }
 }

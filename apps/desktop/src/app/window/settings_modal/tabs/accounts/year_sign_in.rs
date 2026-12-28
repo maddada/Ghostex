@@ -783,8 +783,14 @@ impl AccountsTab {
         );
         if computers.len() > 1 {
             parts.extend(
-                settings_section(p, "Computers", None, None, computer_rows)
-                    .map(IntoElement::into_any_element),
+                settings_section(
+                    p,
+                    "Computers",
+                    Some("A one-year sign-in works like a password, so pick only computers that are yours.".into()),
+                    None,
+                    computer_rows,
+                )
+                .map(IntoElement::into_any_element),
             );
         }
         parts.extend(

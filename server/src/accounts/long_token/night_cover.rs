@@ -126,6 +126,8 @@ struct Cover {
     token_ends_at: Option<DateTime<Utc>>,
     /// The token itself was refused: the account needs a sign-in again.
     failed: bool,
+    /// Claude was asked to renew the computer's own login, once per check.
+    asked_claude: bool,
     chats: Vec<Chat>,
 }
 
@@ -733,11 +735,25 @@ fn check(
     if login_expired::proven_since(&account, since) {
         return renewed(state, db, id);
     }
+    if !cover.asked_claude && runs_on_default_login(&state.paths.home_dir, &account) {
+        change_cover(db, id, |cover| cover.asked_claude = true)?;
+        if default_login::claude_renews(&state.paths.home_dir) {
+            return renewed(state, db, id);
+        }
+    }
     match put_token(state, &account, &token)? {
         Some(fingerprint) => take_over(state, db, &account, &token, fingerprint),
         None if too_long => give_up(state, db, id),
         None => Ok(()),
     }
+}
+
+/// The computer's own login names this account and isn't signed out. Plain `claude` runs on it then,
+/// also through Claude Swap, so a token in the slot would never be used.
+fn runs_on_default_login(home: &std::path::Path, account: &SavedAccount) -> bool {
+    let (email, organization) = account.identity.split_once(':').unwrap_or_default();
+    claude_resets::default_login_matches(home, email, organization)
+        && !default_login::default_login_signed_out(home)
 }
 
 /// Puts the token into the account's slot unless the sign-in there could still renew: its SHA-256
@@ -766,11 +782,7 @@ fn put_token(
     if holds == Login::Token(fingerprint.clone()) {
         return Ok(Some(fingerprint));
     }
-    // `cswap run` starts plain `claude` on the computer's own login while it names this account, so
-    // a token in the slot would never be used as long as that login isn't signed out as well.
-    if claude_resets::default_login_matches(home, &row.email, &row.organization)
-        && !default_login::default_login_signed_out(home)
-    {
+    if runs_on_default_login(home, account) {
         return Ok(None);
     }
     // Only a sign-in can be worth keeping.
@@ -1115,15 +1127,13 @@ fn keep(
     let holds = {
         let _changing = receive::changing();
         match receive::swap_row(home, &account.identity) {
-            Some(row) => Some((receive::login(home, &row)?, row)),
+            Some(row) => Some(receive::login(home, &row)?),
             None => None,
         }
     };
     match holds {
-        Some((Login::Token(sha), row)) if sha == cover.token_sha256 => {
-            if claude_resets::default_login_matches(home, &row.email, &row.organization)
-                && !default_login::default_login_signed_out(home)
-            {
+        Some(Login::Token(sha)) if sha == cover.token_sha256 => {
+            if runs_on_default_login(home, &account) {
                 return leave_for_sign_in(state, db, id);
             }
             let Some(token) = newer else {
@@ -1143,9 +1153,9 @@ fn keep(
             }
             Ok(())
         }
-        Some((Login::SignIn, _)) => leave_for_sign_in(state, db, id),
+        Some(Login::SignIn) => leave_for_sign_in(state, db, id),
         // The account was removed or got another login here.
-        Some((Login::Token(_) | Login::Nothing | Login::SignedOut, _)) | None => {
+        Some(Login::Token(_) | Login::Nothing | Login::SignedOut) | None => {
             change(db, |saved| saved.covers.remove(id))?;
             state.accounts.invalidate();
             Ok(())

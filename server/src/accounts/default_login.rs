@@ -269,6 +269,42 @@ fn claude_reports_signed_out(home: &Path) -> bool {
     signed_out
 }
 
+/// Has Claude try the default login with one short message, and says whether it still works.
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// A sign-in whose 30 days are over stays on disk looking whole until Claude tries to renew it, and
+/// `cswap run` goes on starting Claude there. When the renewal is refused, Claude signs the default
+/// login out itself (Claude Code 2.1.358, tried against a stand-in: no message is sent then), so
+/// Ghostex never has to touch it, and a one-year token can take over before a chat has failed.
+/// Without hooks, MCP servers or a saved session: nothing of the user's runs for this. BLOCKING.
+pub(super) fn claude_renews(home: &Path) -> bool {
+    let Some(claude) = super::helpers::probe_executable(home, "claude") else {
+        return false;
+    };
+    let Ok(folder) = tempfile::tempdir() else {
+        return false;
+    };
+    let mut command = crate::platform::process::background_command(claude);
+    command
+        .args(["-p", "Reply with the single word OK.", "--model", "haiku"])
+        .args(["--output-format", "json", "--max-turns", "1"])
+        .args(["--no-session-persistence", "--strict-mcp-config"])
+        .args(["--settings", r#"{"disableAllHooks":true}"#])
+        .current_dir(folder.path())
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+        .env_remove("CLAUDE_CODE_OAUTH_TOKEN")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN")
+        .env("CLAUDE_CODE_MAX_RETRIES", "0")
+        .env("DISABLE_AUTOUPDATER", "1");
+    let answer = output_within(command, Duration::from_secs(45));
+    *AUTH_STATUS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    answer
+        .and_then(|said| serde_json::from_str::<serde_json::Value>(said.trim()).ok())
+        .is_some_and(|said| said["is_error"] == false)
+}
+
 /// What `command` printed, if it finished within `limit`.
 fn output_within(mut command: std::process::Command, limit: Duration) -> Option<String> {
     use std::{io::Read, process::Stdio};

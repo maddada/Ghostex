@@ -460,37 +460,45 @@ pub(crate) fn keep_sent(
         .unwrap_or_default();
     let mut new = false;
     update_store(paths, |store| {
-        // One approved here since is newer, and this computer tells the others about it.
-        if store.long_tokens.get(account_id).is_some_and(|long| {
-            long.from.is_none()
-                && long.sealed_token.is_some()
-                && made(&long.made_at) > made(token.made_at)
-        }) {
-            return;
-        }
-        new = store.long_tokens.get(account_id).is_none_or(|long| {
-            long.from.as_ref().map(|from| &from.server_id) != Some(&from.server_id)
-                || long.made_at != token.made_at
-                || long.sealed_token.is_none()
-        });
-        if new {
-            store.put_token(
-                account_id,
-                &Token {
-                    made_at: token.made_at.to_string(),
-                    made_on: Some(made_on),
-                    sealed,
-                },
-                Uses::COMPUTERS,
-            );
-        }
-        if let Some(long) = store.long_tokens.get_mut(account_id) {
-            long.from = Some(from);
-            long.night_cover = true;
-            long.here = Some(uses);
-        }
+        let token = Token {
+            made_at: token.made_at.to_string(),
+            made_on: Some(made_on),
+            sealed,
+        };
+        new = keep_in(store, account_id, from, token, uses);
     })?;
     Ok(new)
+}
+
+fn keep_in(
+    store: &mut Store,
+    account_id: &str,
+    from: TokenFrom,
+    token: Token,
+    uses: TokenUse,
+) -> bool {
+    // One approved here since is newer, and this computer tells the others about it.
+    if store.long_tokens.get(account_id).is_some_and(|long| {
+        long.from.is_none()
+            && long.sealed_token.is_some()
+            && made(&long.made_at) > made(&token.made_at)
+    }) {
+        return false;
+    }
+    let new = store.long_tokens.get(account_id).is_none_or(|long| {
+        long.from.as_ref().map(|from| &from.server_id) != Some(&from.server_id)
+            || long.made_at != token.made_at
+            || long.sealed_token.is_none()
+    });
+    if new {
+        store.put_token(account_id, &token, Uses::COMPUTERS);
+    }
+    if let Some(long) = store.long_tokens.get_mut(account_id) {
+        long.from = Some(from);
+        long.night_cover = true;
+        long.here = Some(uses);
+    }
+    new
 }
 
 pub(crate) struct SentToken<'a> {
@@ -652,7 +660,6 @@ pub(crate) struct TokenView {
     pub(crate) ends_at: Option<DateTime<Utc>>,
     pub(crate) boxes: bool,
     pub(crate) night_cover: bool,
-    pub(crate) here: Option<TokenUse>,
     pub(crate) from: Option<TokenFrom>,
     pub(crate) computers: BTreeMap<String, TokenComputer>,
 }
@@ -688,7 +695,6 @@ pub(crate) fn views(paths: &GxserverPaths) -> BTreeMap<String, TokenView> {
                 added_at,
                 boxes: store.logins.contains_key(account_id),
                 night_cover: long.is_some_and(|long| long.night_cover),
-                here: long.and_then(|long| long.here.clone()),
                 from: long.and_then(|long| long.from.clone()),
                 computers,
                 ..TokenView::default()
@@ -749,4 +755,79 @@ pub(crate) struct TokenEnd {
     pub(crate) ends_at: DateTime<Utc>,
     pub(crate) boxes: bool,
     pub(crate) on_computers: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: &str = "claude-mara";
+
+    fn token(made_at: &str) -> Token {
+        Token {
+            made_at: made_at.to_string(),
+            made_on: Some(String::new()),
+            sealed: format!("sealed {made_at}"),
+        }
+    }
+
+    fn from(server_id: &str) -> TokenFrom {
+        TokenFrom {
+            server_id: server_id.to_string(),
+            name: server_id.to_string(),
+        }
+    }
+
+    /// Two computers that both approved an account must agree on the newest one, and only the
+    /// computer that made it hands it on.
+    #[test]
+    fn the_newest_sign_in_wins_and_only_its_computer_sends_it() {
+        let mut store = Store::default();
+        let (old, new) = ("2026-12-01T10:00:00Z", "2026-12-20T10:00:00Z");
+        assert!(keep_in(
+            &mut store,
+            ID,
+            from("pc"),
+            token(old),
+            TokenUse::Keep
+        ));
+        // Sent again after an answer got lost.
+        assert!(!keep_in(
+            &mut store,
+            ID,
+            from("pc"),
+            token(old),
+            TokenUse::AtTheEnd
+        ));
+        let long = store.long_tokens.get_mut(ID).unwrap();
+        assert_eq!(long.here, Some(TokenUse::AtTheEnd));
+        long.computers.insert(
+            "macbook".to_string(),
+            TokenComputer {
+                allowed: true,
+                ..TokenComputer::default()
+            },
+        );
+        assert!(errand(&store, ID, "macbook").is_none());
+
+        // Approved here afterwards: this computer's own now, and the older one doesn't come back.
+        store.put_token(ID, &token(new), Uses::COMPUTERS);
+        assert!(!keep_in(
+            &mut store,
+            ID,
+            from("pc"),
+            token(old),
+            TokenUse::Keep
+        ));
+        assert_eq!(store.token(ID).unwrap().sealed, format!("sealed {new}"));
+        assert!(matches!(
+            errand(&store, ID, "macbook"),
+            Some(Errand::Send { made_at, .. }) if made_at == new
+        ));
+
+        // Taken back: the computer is told, whoever made the newest one.
+        let computer = store.long_tokens.get_mut(ID).unwrap();
+        computer.computers.get_mut("macbook").unwrap().allowed = false;
+        assert!(matches!(errand(&store, ID, "macbook"), Some(Errand::Drop)));
+    }
 }

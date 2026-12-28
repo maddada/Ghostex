@@ -77,6 +77,16 @@ export interface AgentAccount {
     /** Its sign-in ended and the token took over on this computer. A sign-in ends it. */
     nightCover?: AccountLongTokenCover | null;
   } | null;
+  /**
+   * The one-year sign-in this account has on this computer, set up under "Sign in to Claude once a year".
+   * It takes over when the normal sign-in ends. `inUse`: it has.
+   */
+  oneYear?: {
+    endsAt: string | null;
+    endsSoon: boolean;
+    use: 'atTheEnd' | 'keep';
+    inUse: boolean;
+  } | null;
   sessionCount: number;
 }
 export interface AccountHelper {

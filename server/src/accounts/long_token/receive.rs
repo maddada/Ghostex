@@ -144,7 +144,7 @@ pub(super) enum Login {
     SignedOut,
     /// A one-year token, by its SHA-256.
     Token(String),
-    /// A sign-in Claude renews.
+    /// A sign-in Claude renews, or might.
     SignIn,
 }
 
@@ -167,9 +167,13 @@ pub(super) fn login(home: &Path, row: &SwapRow) -> Result<Login, DomainStateErro
     let only_inference = oauth["scopes"]
         .as_array()
         .is_some_and(|scopes| scopes.len() == 1 && scopes[0] == "user:inference");
+    let now = chrono::Utc::now().timestamp_millis();
+    let over = |key: &str| oauth[key].as_i64().is_some_and(|at| at <= now);
     Ok(match (filled("accessToken"), filled("refreshToken")) {
         (Some(token), None) if only_inference => Login::Token(held::fingerprint(token)),
         (None, None) if oauth.is_object() => Login::SignedOut,
+        // Its own last day has passed: Claude can't renew it any more.
+        _ if over("expiresAt") && over("refreshTokenExpiresAt") => Login::SignedOut,
         _ => Login::SignIn,
     })
 }
