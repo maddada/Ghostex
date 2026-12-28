@@ -911,6 +911,7 @@ pub const SIDEBAR_SESSION_LINKS_OPTIONS: &[Opt] = &[
     opt("Selected session", "selected"),
     opt("Badge", "badge"),
     opt("Open work only", "open"),
+    opt("Badge while open", "openBadge"),
     opt("Off", "off"),
 ];
 

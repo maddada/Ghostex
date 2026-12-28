@@ -180,14 +180,12 @@ pub(crate) fn mobile_session_list_with_preview(
     {
         map.insert("sessionLinkOpenTarget".to_string(), json!("external"));
     }
-    // CDXC:SessionLinks 2026-10-27 SEE-ALSO: `SessionLinksDisplay` in packages/gx-core/src/sidebar_view/links.rs; the phone's session list draws its rows by the computer's "Session links in the sidebar" (apps/mobile/app/src/chat/native/sessionLinks.ts). Sent only when it is not the default (`badge`, since 2026-10-27).
-    if let Some(display) = settings
+    // CDXC:SessionLinks 2026-10-27 SEE-ALSO: `SessionLinksDisplay` in packages/gx-core/src/sidebar_view/links.rs; the phone's session list draws its rows by the computer's "Session links in the sidebar" (apps/mobile/app/src/chat/native/sessionLinks.ts). Always sent, also when nobody chose: a phone reads a missing value as `badge`, the default until 2026-12-28.
+    let session_links = settings
         .get("sidebarSessionLinks")
         .and_then(Value::as_str)
-        .filter(|display| *display != "badge")
-    {
-        map.insert("sidebarSessionLinks".to_string(), json!(display));
-    }
+        .unwrap_or("off");
+    map.insert("sidebarSessionLinks".to_string(), json!(session_links));
     // Like sidebarSessionLinks, this is the computer's choice. Older phones ignore it.
     if settings
         .get("showCoordinatorLinks")
