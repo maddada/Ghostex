@@ -20,7 +20,9 @@ pub(super) fn open_of(row: &Value) -> Value {
     if row["openThread"].is_object() {
         return row["openThread"].clone();
     }
-    if text(row, "chat").is_empty() || row["approvalRequest"].is_object() {
+    // A worker that was deleted can't be opened, and the chat that lists its item isn't it.
+    let gone = row["sender"]["own"] == false;
+    if gone || text(row, "chat").is_empty() || row["approvalRequest"].is_object() {
         return Value::Null;
     }
     json!({ "at": row["sentAt"] })

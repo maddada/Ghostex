@@ -990,8 +990,9 @@ impl NativeChatView {
             "inboxSnooze",
             "inboxReply",
             "inboxOpenLink",
-            "inboxOpenChat",
             "inboxMarkRead",
+            // Last: a key someone gave another of these before it came keeps its job.
+            "inboxOpenChat",
         ] {
             if matches_configured_inbox_hotkey(action_id, &event.keystroke) {
                 return self.run_inbox_action(action_id, window, cx);

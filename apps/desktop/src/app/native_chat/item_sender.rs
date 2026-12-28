@@ -165,23 +165,39 @@ impl NativeChatView {
     }
 
     /// Back from the chat an item opened: its card opens again, or its row is highlighted when it has
-    /// none (a Live page). Nothing when it left the Inbox meanwhile.
-    pub(crate) fn return_to_inbox_item(&mut self, key: &str, cx: &mut Context<Self>) {
+    /// none (a Live page). Nothing when it left the Inbox meanwhile. False while the chat has not
+    /// read its Inbox yet.
+    pub(crate) fn return_to_inbox_item(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !self.snapshot["workDock"].is_object() {
+            return false;
+        }
         let rows = self.inbox_rows_shown();
         let at = (0..rows.len()).find(|at| {
             let row = rows.get(&self.snapshot, *at);
             row["key"] == key && row["open"].is_object() && !row["notice"].is_object()
         });
-        if at.is_some() {
-            self.board.inbox_focus = at;
+        if let Some(at) = at {
+            // The row can be in a folded Inbox or under "Show N more".
+            if self.effective_dock_hidden() {
+                self.set_optimistic_dock_hidden(false, cx);
+            }
+            if at >= super::work_cards::dock_limit(&self.snapshot["workDock"]) {
+                self.expanded
+                    .insert(super::work_cards::DOCK_ALL_ROWS.to_string());
+            }
+            self.board.inbox_focus = Some(at);
             cx.notify();
-            return;
+            return true;
         }
         if self.dock_row_of(key).is_some_and(|row| {
-            row["note"] == true || row["readOnly"].is_object() || !row["open"].is_object()
+            row["note"] == true
+                || row["readOnly"].is_object()
+                || row["notice"].is_object()
+                || !row["open"].is_object()
         }) {
             self.open_dock_ask_modal_cx(key, cx);
         }
+        true
     }
 
     /// "Back to" the Inbox item, as the first pill over the chat box.

@@ -391,7 +391,8 @@ impl NativeChatView {
                 }
             }
             ("status" | "ask", Some("inboxOpenChat")) => {
-                let row = row.cloned().unwrap_or_default();
+                // A page status has no row: its card names the sender itself.
+                let row = row.cloned().unwrap_or_else(|| card.clone());
                 self.open_sender_chat(&row, false, window, cx);
                 return true;
             }

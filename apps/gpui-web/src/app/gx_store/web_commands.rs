@@ -231,6 +231,10 @@ impl GhostexGpuiApp {
         terminal: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        // The chat first, or a sleeping session's terminal would be woken before it is left.
+        if !terminal && self.show_terminal {
+            self.web_show_terminal(false, cx);
+        }
         self.web_open_session(session, cx);
         if terminal != self.show_terminal {
             self.web_show_terminal(terminal, cx);

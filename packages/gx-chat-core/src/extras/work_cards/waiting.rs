@@ -713,7 +713,8 @@ pub(super) fn thread_wait_dock_row(wait: &ThreadWait, turns: &[Turn], now_ms: i6
         "reference": mention_of(item),
         "needs": true,
         "asker": thread,
-        "askedAt": at,
+        // Where its chat asked, which can be long after its line of work began to wait.
+        "askedAt": at_ms(text(&wait.card, "askedAt")).unwrap_or(at),
     });
     if text(item, "kind") == "item" && !reference.is_empty() {
         row["itemRef"] = json!(reference);
