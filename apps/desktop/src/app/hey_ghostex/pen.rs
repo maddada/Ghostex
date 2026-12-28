@@ -21,15 +21,15 @@ use image::RgbaImage;
 use super::app_windows::{self, AppWindow};
 use super::card;
 use super::drawing::{Shape, Stroke, Tool};
-use super::floating::{Floating, TITLE, watch_only};
+use super::floating::{Floating, Piece, watch_only};
 use super::flow::render_image;
 use super::picture::{ARROW_HEAD, CORNER, INK, NUMBER, NUMBER_TEXT, PEN};
 use super::screens;
 use super::state::{Stage, Talk};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::editor::export::arrow_head;
+use crate::app::ghostex_capture::grab;
 use crate::app::ghostex_capture::placement::Screen;
-use crate::app::ghostex_capture::{grab, platform};
 
 /// How long the desktop needs to take our own windows off the screen (Ghostex Capture's).
 const SETTLE: Duration = Duration::from_millis(140);
@@ -155,7 +155,7 @@ impl GhostexGpuiApp {
             for (index, screen) in places.into_iter().enumerate() {
                 let (owner, ink) = (app.clone(), ink.clone());
                 let window = Floating::open(
-                    TITLE,
+                    Piece::Picture,
                     screen.bounds,
                     WindowBackgroundAppearance::Opaque,
                     cx,
@@ -172,7 +172,6 @@ impl GhostexGpuiApp {
                 let Some(window) = window else {
                     continue;
                 };
-                platform::cover_screen(window.native, screen.bounds);
                 let Some(app) = app.upgrade() else {
                     return window.close(cx);
                 };

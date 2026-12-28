@@ -12,7 +12,7 @@ use gpui::{
     WindowBackgroundAppearance, WindowTextSystem, point, px, size,
 };
 
-use super::floating::{Floating, TITLE};
+use super::floating::{Floating, Piece};
 use super::screens;
 use super::tab_look::{self, TabView};
 use crate::GhostexGpuiApp;
@@ -270,7 +270,7 @@ impl GhostexGpuiApp {
         cx.defer(move |cx| {
             let owner = app.clone();
             let window = Floating::open(
-                TITLE,
+                Piece::Pill,
                 frame,
                 WindowBackgroundAppearance::Transparent,
                 cx,

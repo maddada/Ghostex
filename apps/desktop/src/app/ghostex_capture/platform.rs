@@ -50,7 +50,6 @@ unsafe extern "C" {
         width: f64,
         height: f64,
     );
-    fn GhostexGpuiCaptureRaiseWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiCaptureSetClickAreas(
         native_view: *mut std::ffi::c_void,
         areas: *const f64,
@@ -212,12 +211,11 @@ pub(crate) fn give_keyboard_back(native: NativeWindow) {
     }
 }
 
-/// Puts a prepared window over the ones `cover_screen` laid on the screens.
+/// Puts a prepared window over the ones `cover_screen` laid on the screens. On macOS its level does
+/// that (`Piece` in hey_ghostex/floating.rs).
 pub(crate) fn raise_window(native: NativeWindow) {
     #[cfg(target_os = "macos")]
-    unsafe {
-        GhostexGpuiCaptureRaiseWindow(native as *mut std::ffi::c_void)
-    };
+    let _ = native;
     #[cfg(target_os = "windows")]
     windows::set_stays_on_top(native, true);
     #[cfg(target_os = "linux")]

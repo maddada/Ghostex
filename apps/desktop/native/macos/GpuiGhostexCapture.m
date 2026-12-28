@@ -48,10 +48,18 @@ static void GhostexGpuiCaptureHideWindowButtons(NSWindow *window) {
 /// borderless so the drawn card's corner is the only one. The shared
 /// `GhostexGpuiStripPopupWindowFrame` is not used: it drops the non-activating panel bit, and these
 /// windows take the keyboard over other apps without activating Ghostex.
-static void GhostexGpuiCaptureMakeBorderless(NSWindow *window) {
+///
+/// CDXC:GhostexCapture 2026-12-28 WHY:
+/// A window whose frame was stripped before it came here had lost that bit, and macOS then left it
+/// out of the desktop of another app in full screen, whatever its level and collection behaviour:
+/// Hey Ghostex's pill and card were missing there. So a `panel` gets it back.
+static void GhostexGpuiCaptureMakeBorderless(NSWindow *window, bool panel) {
   NSWindowStyleMask mask =
       NSWindowStyleMaskBorderless |
       (window.styleMask & (NSWindowStyleMaskNonactivatingPanel | NSWindowStyleMaskResizable));
+  if (panel && [window isKindOfClass:[NSPanel class]]) {
+    mask |= NSWindowStyleMaskNonactivatingPanel;
+  }
   if (window.styleMask == mask) {
     return;
   }
@@ -80,7 +88,7 @@ void GhostexGpuiCapturePrepareFloatingWindow(void *native_view, bool keyable) {
                               NSWindowCollectionBehaviorIgnoresCycle;
   window.hidesOnDeactivate = NO;
   window.hasShadow = NO;
-  GhostexGpuiCaptureMakeBorderless(window);
+  GhostexGpuiCaptureMakeBorderless(window, !keyable);
   GhostexGpuiCaptureHideWindowButtons(window);
   if ([window isKindOfClass:[NSPanel class]]) {
     ((NSPanel *)window).becomesKeyOnlyIfNeeded = !keyable;
@@ -125,13 +133,6 @@ void GhostexGpuiCaptureCoverScreen(void *native_view, double x, double y, double
   }
   window.level = NSScreenSaverWindowLevel;
   GhostexGpuiCaptureSetWindowFrame(native_view, x, y, width, height);
-}
-
-/// Puts a window over the ones `GhostexGpuiCaptureCoverScreen` laid over the screens.
-void GhostexGpuiCaptureRaiseWindow(void *native_view) {
-  NSWindow *window = GhostexGpuiCaptureWindowOfView(native_view);
-  window.level = NSScreenSaverWindowLevel;
-  [window orderFrontRegardless];
 }
 
 /// Gives a see-through window the mouse only while the pointer is over the part that takes clicks.

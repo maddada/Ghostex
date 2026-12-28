@@ -1320,6 +1320,15 @@ fn main() {
         .file(gpui_ghostex_capture)
         .compile("ghostex_gpui_ghostex_capture");
 
+    let gpui_hey_ghostex_levels = manifest_dir.join("native/macos/GpuiHeyGhostexLevels.m");
+    println!(
+        "cargo:rerun-if-changed={}",
+        gpui_hey_ghostex_levels.display()
+    );
+    gpui_macos_objc_build()
+        .file(gpui_hey_ghostex_levels)
+        .compile("ghostex_gpui_hey_ghostex_levels");
+
     // The floating permission bar beside System Settings (see the file's CDXC:OsIntegration note).
     let gpui_permission_guide = manifest_dir.join("native/macos/GpuiPermissionGuide.m");
     println!("cargo:rerun-if-changed={}", gpui_permission_guide.display());
