@@ -10078,5 +10078,17 @@
  "Please shorten {file}. {agent} reads only the first {limit} of its {size} bytes, so the rules from “{heading}” on never reach it. Bring it under {limit} bytes.": "请精简 {file}。{agent} 只读 {size} 字节中的前 {limit} 字节，因此从“{heading}”开始的规则它都看不到。请压缩到 {limit} 字节以内。",
  "Please shorten {file}. {agent} reads only the first {limit} of its {size} bytes, so the end never reaches it. Bring it under {limit} bytes.": "请精简 {file}。{agent} 只读 {size} 字节中的前 {limit} 字节，因此它看不到结尾部分。请压缩到 {limit} 字节以内。",
  "Please shorten {file}. {agent} reads only {limit} bytes of rules files in all, and {others} count too, so part of {file} never reaches it. Bring them under {limit} bytes together.": "请精简 {file}。{agent} 总共只读 {limit} 字节的规则文件，{others} 也计算在内，因此 {file} 有一部分它看不到。请把它们合计压缩到 {limit} 字节以内。",
- "Keep what every task needs, with the most important rules first. Move rules for one area into files of their own, and say in {file} when to read each one. Don't drop a rule or change what it means without asking me: show me first what you want to cut.": "保留每项任务都需要的内容，最重要的规则放在最前面。把只针对某个领域的规则移到单独的文件中，并在 {file} 里写明何时阅读每个文件。未经我同意，不要删除规则或改变其含义：先给我看你想删减的内容。"
+ "Keep what every task needs, with the most important rules first. Move rules for one area into files of their own, and say in {file} when to read each one. Don't drop a rule or change what it means without asking me: show me first what you want to cut.": "保留每项任务都需要的内容，最重要的规则放在最前面。把只针对某个领域的规则移到单独的文件中，并在 {file} 里写明何时阅读每个文件。未经我同意，不要删除规则或改变其含义：先给我看你想删减的内容。",
+ "All your computers": "你的所有电脑",
+ "Back to this computer": "返回这台电脑",
+ "Changes all your computers": "更改你的所有电脑",
+ "Changes only this computer": "仅更改这台电脑",
+ "Nothing here can be changed until it's connected again.": "在它重新连接之前，这里无法更改任何内容。",
+ "Copy another computer's setup": "复制另一台电脑的设置",
+ "Every connected computer is up to date.": "每台已连接的电脑都是最新的。",
+ "Update all computers": "更新所有电脑",
+ "Updates every computer that is connected right now, not only the one in the title.": "更新当前已连接的每台电脑，而不只是标题中的那台。",
+ "A coordinator uses the setup of the computer it runs on. This takes over another computer's, and shows what changes first.": "协调器使用其所在电脑的设置。此操作会采用另一台电脑的设置，并先显示将有哪些更改。",
+ "The hotkey, microphone and spacing are each computer's own. Go back to this computer to change them.": "快捷键、麦克风和空格设置属于各台电脑自己。返回这台电脑即可更改。",
+ "Updates everything the shown machine lists that has an update (Update all computers, at the top, updates every connected computer): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.": "更新所显示机器上列出的所有有更新的内容（顶部的“更新所有电脑”会更新每台已连接的电脑）：你使用的智能体、Claude Swap 和 Codex Swap、Fast Computer Use、SpaceO、Ghostex 安装的工具、扩展、远程机器、VS Code 视图和 Chromium 运行时。Ghostex 本身最后更新并只重启一次；你的智能体保持运行，每个 CLI 有变化的智能体会在完成当前轮次后重启，并回到同一个聊天。"
 }
