@@ -85,7 +85,7 @@ pub(crate) async fn handle_media_http(
         SET_MEDIA_GEN_KEY_ENDPOINT => handle_set_key(&state, params, caller).await,
         SET_MEDIA_GEN_CONFIG_ENDPOINT => handle_set_config(&state, params, caller).await,
         super::main_computer::SET_MEDIA_MAIN_COMPUTER_ENDPOINT => {
-            if matches!(caller, Principal::Session { .. }) {
+            if !caller.is_users_own_caller() {
                 Err(DomainStateError {
                     code: "forbidden",
                     message: "Only the user can change the main computer for Media Gen."
@@ -162,7 +162,7 @@ async fn handle_set_key(
     caller: &Principal,
 ) -> Result<Value, DomainStateError> {
     // Agents can never save or delete provider API keys.
-    if matches!(caller, Principal::Session { .. }) {
+    if !caller.is_users_own_caller() {
         return Err(DomainStateError {
             code: "forbidden",
             message: "Agents can't change Media Gen API keys. Add keys in Settings > Media Gen."
@@ -207,7 +207,7 @@ async fn handle_set_config(
     params: Map<String, Value>,
     caller: &Principal,
 ) -> Result<Value, DomainStateError> {
-    if matches!(caller, Principal::Session { .. }) {
+    if !caller.is_users_own_caller() {
         return Err(DomainStateError {
             code: "forbidden",
             message: "Agents can't change Media Gen settings. The user changes models and limits in Settings > Media Gen."
@@ -296,9 +296,9 @@ async fn handle_generate(
     {
         input.project_id = Some(project_id.clone());
         input.session_id = Some(session_id.clone());
-        // Agents can never bypass spend approval cards with `spendApproved: true`.
-        input.spend_approved = false;
     }
+    // Agents can never bypass spend approval cards with `spendApproved: true`.
+    input.spend_approved &= caller.is_users_own_caller();
 
     runner::run_generate(state, input).await
 }
@@ -355,7 +355,7 @@ async fn handle_delete_item(
     params: Map<String, Value>,
     caller: &Principal,
 ) -> Result<Value, DomainStateError> {
-    if matches!(caller, Principal::Session { .. }) {
+    if !caller.is_users_own_caller() {
         return Err(DomainStateError {
             code: "forbidden",
             message: "Agents can't delete items from your Media Gen gallery.".to_string(),
@@ -534,5 +534,46 @@ pub(crate) async fn serve_media_file(
                 .body(Body::from(err.message))
                 .unwrap(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit::{with_caller, Caller};
+
+    #[tokio::test]
+    async fn only_the_user_changes_the_limits() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let state = crate::server::tests::helpers::test_app_state(
+            crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf())),
+        );
+        let raise = |claimed_session: Option<&str>| {
+            let caller = Caller::SharedToken {
+                claimed_session: claimed_session.map(str::to_string),
+            };
+            let state = state.clone();
+            async move {
+                with_caller(
+                    caller,
+                    handle_media_http(
+                        state,
+                        SET_MEDIA_GEN_CONFIG_ENDPOINT,
+                        json!({ "params": { "dailyCapUsd": 80.0 } }),
+                        "raise".to_string(),
+                        &Principal::LocalAgent,
+                    ),
+                )
+                .await
+                .response
+                .status()
+            }
+        };
+        let limit = || store::load_config(&state.paths).daily_cap_usd;
+        let before = limit();
+        assert_eq!(raise(Some("S7k:P1:G1")).await, StatusCode::FORBIDDEN);
+        assert_eq!(limit(), before);
+        assert_eq!(raise(None).await, StatusCode::OK);
+        assert_eq!(limit(), 80.0);
     }
 }

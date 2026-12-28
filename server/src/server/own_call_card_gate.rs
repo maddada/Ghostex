@@ -1,11 +1,29 @@
 //! Who may approve the card an agent's own tool call waits on: a call of Ghostex's tools
-//! (crate::ghostex_tools) or of the connector tools.
+//! (crate::ghostex_tools) or of the connector tools. Media Gen's cards about a price have the same
+//! rule where they are answered (crate::media::cards).
 
 use serde_json::{Map, Value};
 
 use crate::security::Principal;
 
 const NOT_YOUR_OWN: &str = "Only the user can approve this card: it asks whether your own call may run. You may decline it or wait. Tell the user it is there; never approve it yourself.";
+
+/// Whether the caller is this session: with its own token, or with the token file from inside it.
+pub(crate) fn is_session_itself(caller: &Principal, project: &str, session: &str) -> bool {
+    match caller {
+        Principal::Session {
+            project_id,
+            session_id,
+            ..
+        } => project_id == project && session_id == session,
+        // `server:project:session`, or the zmx name `server-project-session`.
+        Principal::LocalAgent => crate::audit::claimed_session().is_some_and(|claimed| {
+            let mut parts = claimed.split([':', '-']).skip(1);
+            parts.next() == Some(project) && parts.next() == Some(session)
+        }),
+        _ => false,
+    }
+}
 
 /// Why this caller may not send this answer, or `None`.
 ///
@@ -21,19 +39,7 @@ pub(super) fn refusal(
     }
     let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
     let (project, session) = (text("projectId"), text("sessionId"));
-    let own = match caller {
-        Principal::Session {
-            project_id,
-            session_id,
-            ..
-        } => project_id == project && session_id == session,
-        // `server:project:session`, or the zmx name `server-project-session`.
-        Principal::LocalAgent => crate::audit::claimed_session().is_some_and(|claimed| {
-            let mut parts = claimed.split([':', '-']).skip(1);
-            parts.next() == Some(project) && parts.next() == Some(session)
-        }),
-        _ => false,
-    };
+    let own = is_session_itself(caller, project, session);
     // Its buttons are answered by position, and only Deny is an agent's to press.
     let approves = params
         .get("selections")
