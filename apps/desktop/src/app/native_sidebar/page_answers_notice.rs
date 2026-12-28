@@ -72,18 +72,28 @@ impl GhostexGpuiApp {
         let notices = self.open_page_answer_notices();
         let first = notices.first()?.clone();
         let line = first.line();
-        let more = match notices.len() - 1 {
-            0 => None,
-            1 => Some("1 more page has new answers".to_string()),
-            count => Some(format!("{count} more pages have new answers")),
+        // Two short lines like every other toast, so neither is cut in a narrow sidebar.
+        let (title, page) = match first.title.is_empty() {
+            true => (line.clone(), String::new()),
+            false => (format!("{} answered", first.who), first.title.clone()),
         };
+        let more = match notices.len() - 1 {
+            0 => String::new(),
+            1 => "1 more page".to_string(),
+            count => format!("{count} more pages"),
+        };
+        let detail = [page, more]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" + ");
         let press = cx.listener(move |app, _: &(), _, cx| app.open_page_answers(&first, cx));
         let on_close = cx.listener(move |app, _: &(), _, cx| app.close_page_answers(&notices, cx));
         Some(pressable_toast(PressableToast {
             id,
             tooltip: format!("{line}\n\nOpen the answers"),
-            title: line,
-            detail: more,
+            title,
+            detail: Some(detail).filter(|detail| !detail.is_empty()),
             close: "Close",
             frosted: floating_glass_active(window),
             press: Box::new(move |window, cx| press(&(), window, cx)),
