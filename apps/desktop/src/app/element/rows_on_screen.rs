@@ -13,11 +13,11 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Display, Element, ElementId, FlexDirection,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Style, Window, point, px,
-    relative, size,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, ScrollHandle, Style,
+    Window, point, px, relative, size,
 };
 
-use super::on_screen::PAST;
+use super::on_screen::{FollowsFocus, PAST, follow_focus};
 
 /// Rows of one kind are equally tall at every width and in every state.
 pub(crate) type RowKind = u8;
@@ -84,6 +84,8 @@ pub(crate) fn rows_on_screen(
         zoom,
         gap: px(0.0),
         always: None,
+        tall: None,
+        follows: None,
         placed: None,
         build: Box::new(build),
     }
@@ -95,6 +97,8 @@ pub(crate) struct RowsOnScreen {
     zoom: f32,
     gap: Pixels,
     always: Option<usize>,
+    tall: Option<Pixels>,
+    follows: Option<(ScrollHandle, FollowsFocus)>,
     placed: Option<Placed>,
     build: Build,
 }
@@ -122,6 +126,18 @@ impl RowsOnScreen {
         self
     }
 
+    /// How tall every row is, for a list that says it.
+    pub(crate) fn tall(mut self, height: Pixels) -> Self {
+        self.tall = Some(height);
+        self
+    }
+
+    /// Scrolls the list to a row when the keyboard goes into it.
+    pub(crate) fn follows_focus(mut self, scroll: &ScrollHandle, follows: &FollowsFocus) -> Self {
+        self.follows = Some((scroll.clone(), follows.clone()));
+        self
+    }
+
     pub(crate) fn placed(
         mut self,
         placed: impl FnMut(Range<usize>, LayoutId, Pixels, Pixels) + 'static,
@@ -132,6 +148,9 @@ impl RowsOnScreen {
 
     /// How tall a row of `kind` is, from the one at `row` the first time.
     fn height(&mut self, kind: RowKind, row: usize, window: &mut Window, cx: &mut App) -> Pixels {
+        if let Some(height) = self.tall {
+            return window.pixel_snap(height);
+        }
         let key = (kind, [window.scale_factor(), self.zoom].map(f32::to_bits));
         if let Some(height) = self.heights.0.borrow().get(&key) {
             return *height;
@@ -268,12 +287,20 @@ impl Element for RowsOnScreen {
             let always = (self.always)
                 .and_then(|row| row.checked_sub(rows.start))
                 .filter(|row| *row < rows.len() && !near.contains(row));
-            let room = size(lines.size.width.into(), AvailableSpace::MinContent);
+            let tall = match self.tall {
+                Some(_) => height.into(),
+                None => AvailableSpace::MinContent,
+            };
+            let room = size(lines.size.width.into(), tall);
             for row in near.chain(always) {
                 let at = point(lines.left(), lines.top() + step * row as f32);
                 let mut row = (self.build)(rows.start + row, window, cx);
                 row.layout_as_root(room, window, cx);
-                row.prepaint_at(at, window, cx);
+                let focus = row.prepaint_at(at, window, cx);
+                if let (Some(focus), Some((scroll, follows))) = (focus, &self.follows) {
+                    let row = Bounds::new(at, size(lines.size.width, height));
+                    follow_focus(scroll, follows, &focus, row, window);
+                }
                 built.push(row);
             }
         }
