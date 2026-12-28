@@ -1195,6 +1195,8 @@ fn main() {
             .join("installer.exe.manifest");
         println!("cargo:rerun-if-changed={}", installer_manifest.display());
         println!("cargo:rustc-link-arg-bin=ghostex-windows-installer=/MANIFEST:EMBED");
+        // As for the helper above: without it an installer linked by LLD 19 doesn't start.
+        println!("cargo:rustc-link-arg-bin=ghostex-windows-installer=/MANIFESTUAC:NO");
         println!(
             "cargo:rustc-link-arg-bin=ghostex-windows-installer=/MANIFESTINPUT:{}",
             installer_manifest.display()
