@@ -69,11 +69,15 @@ impl StandInHost {
         .unwrap();
         let instance = format!("test-inst-{}", uuid::Uuid::new_v4());
 
+        let (reconcile_done_tx, reconcile_done_rx) = tokio::sync::oneshot::channel::<()>();
+        let startup_reconcile = Arc::new(Mutex::new(Some(reconcile_done_tx)));
+
         let app = state.clone();
         let state_ref = state_json.clone();
         let delay_ref = state_delay.clone();
         let count_ref = state_ipc_count.clone();
         let gate_ref = state_gate.clone();
+        let reconcile_ref = startup_reconcile.clone();
         let sref = session_ref.clone();
         let tok = session_token.clone();
         let secret = channel_secret.clone();
@@ -122,10 +126,43 @@ impl StandInHost {
                     let delay_ref = delay_ref.clone();
                     let count_ref = count_ref.clone();
                     let gate_ref = gate_ref.clone();
+                    let reconcile_ref = reconcile_ref.clone();
                     let sref_ack = sref.clone();
                     let tok_ack = tok.clone();
                     let secret_ack = secret.clone();
                     tokio::spawn(async move {
+                        if kind == "state" {
+                            let reconcile_tx = reconcile_ref.lock().unwrap().take();
+                            if let Some(reconcile_tx) = reconcile_tx {
+                                // Absorb the single startup `reconcile_live_host_activity` probe
+                                // spawned on `pi_chat_channel::poll` (`newly_registered`). Returning
+                                // `ok: false` makes `reconcile_live_host_activity` exit immediately
+                                // without spawning the detached `[0, 150, 1850, 4000]ms`
+                                // `schedule_session_chat_option_redetect` loop, so exact IPC count
+                                // assertions and gated probes never race background timers.
+                                let _ = route_http(
+                                    app_ack,
+                                    rpc_request(
+                                        "/api/agentChatChannel",
+                                        &tok_ack,
+                                        json!({
+                                            "params": {
+                                                "action": "ack",
+                                                "sessionRef": sref_ack,
+                                                "id": cmd_id,
+                                                "ok": false,
+                                                "error": "stand-in harness absorbed startup reconcile probe",
+                                                "channelSecret": secret_ack,
+                                            }
+                                        }),
+                                    ),
+                                    "standin-ack-reconcile".to_string(),
+                                )
+                                .await;
+                                let _ = reconcile_tx.send(());
+                                return;
+                            }
+                        }
                         let result = match kind.as_str() {
                             "state" => {
                                 count_ref.fetch_add(1, Ordering::SeqCst);
@@ -196,10 +233,18 @@ impl StandInHost {
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        // Let the one-shot `reconcile_live_host_activity` (150ms delay) finish cleanly.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        state_ipc_count.store(0, Ordering::SeqCst);
+        // Deterministically synchronize on the one-shot startup `reconcile_live_host_activity`
+        // probe (150ms delay) instead of using a blind sleep. Because the harness absorbs it with
+        // `ok: false`, `reconcile_live_host_activity` returns early without spawning the detached
+        // `schedule_session_chat_option_redetect` probe loop.
+        tokio::time::timeout(Duration::from_secs(10), reconcile_done_rx)
+            .await
+            .expect("startup reconcile_live_host_activity probe did not arrive")
+            .expect("startup reconcile channel dropped");
+        // Clear any `in_flight` slot owned by the absorbed reconcile probe before its blocking
+        // worker finishes unwinding so the test starts with a quiescent cache and zero IPCs.
         crate::acp::channel::invalidate_channel_state(project_id, session_id);
+        state_ipc_count.store(0, Ordering::SeqCst);
 
         Self {
             state_json,
@@ -642,6 +687,19 @@ async fn channel_state_invalidation_during_in_flight_probe_never_caches_stale_sn
     )
     .await;
 
+    // Prime `SESSION_TITLE_CACHE` once and clear `channel_state` so `post_hook`'s title warm-up
+    // hits the title cache and leaves `channel_state` empty when `stale_probe` finishes below.
+    let (pid_prime, sid_prime) = (project_id.clone(), session_id.clone());
+    let primed = tokio::task::spawn_blocking(move || {
+        crate::acp::channel::channel_state(&pid_prime, &sid_prime)
+    })
+    .await
+    .unwrap()
+    .expect("expected initial state snapshot");
+    assert_eq!(primed["working"], false);
+    crate::acp::channel::invalidate_channel_state(&project_id, &session_id);
+    host.reset_ipc_count();
+
     // Gate the first `"state"` probe inside the host so it stays in-flight holding `working: false`.
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
@@ -692,6 +750,10 @@ async fn channel_state_invalidation_during_in_flight_probe_never_caches_stale_sn
     assert_eq!(
         fresh_result["working"], true,
         "stale in-flight probe must not poison cache after invalidation"
+    );
+    assert!(
+        host.ipc_count() >= 2,
+        "post-invalidation read must issue a fresh probe after stale in-flight completes"
     );
 }
 
@@ -894,9 +956,8 @@ async fn native_acp_fleet_status_reports_subagent_working_waiting_and_question_s
     let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
     let (project_id, session_id, transcript) = create_acp_session(&state, &temp, "claude", true);
 
-    // Open the stand-in host BEFORE writing the subagent launch so any initial channel-open
-    // `reconcile_live_host_activity` redetect cannot race a stale working subagent into the
-    // option cache after we mark the subagent completed below.
+    // Open the stand-in host first; `StandInHost::open` absorbs startup reconcile so no detached
+    // option-redetect timer runs in the background while we drive fleet status transitions below.
     let host = StandInHost::open(
         &state,
         &project_id,
