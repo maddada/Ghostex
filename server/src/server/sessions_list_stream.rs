@@ -23,10 +23,7 @@ use crate::ghostex_cli::sessions::{
     assemble_mobile_summary_map, compact_mobile_sidebar_hud, swap_chosen_icons_for_refs,
     swap_icons_for_refs,
 };
-use crate::presentation::{
-    presentation_db_write_track, presentation_revision_write_generation, DbFileStamp,
-    PresentationSnapshotOverlays,
-};
+use crate::presentation::{presentation_db_write_track, DbFileStamp, PresentationSnapshotOverlays};
 use crate::server::{
     all_snapshot_sessions_fresh, has_fresh_full_repair,
     read_cached_full_presentation_snapshot_in_sequence_with_prefetched, read_db_data_version,
@@ -85,6 +82,8 @@ pub(crate) struct SessionsListCache {
     resolved_db_path: OnceLock<String>,
     #[cfg(test)]
     cursor_config_path_override: std::sync::Mutex<Option<std::path::PathBuf>>,
+    #[cfg(test)]
+    keyed_fallbacks: std::sync::atomic::AtomicU64,
 }
 
 /// One socket's list stream; dropping it stops the task.
@@ -276,8 +275,8 @@ fn capture_stamp_blocking(state: &AppState, db_path: &str, shape: SummaryShape) 
     // Read presentation_changes BEFORE write generations and overlays so any change landing
     // mid-capture leaves a pre-change stamp rather than stamping older data as newer.
     let presentation_changes = state.event_hub.presentation_change_count();
-    let presentation_revision_gen = presentation_revision_write_generation();
     let track = presentation_db_write_track(db_path);
+    let presentation_revision_gen = track.revision_write_gen();
     let active_before = track.active_writers();
     let cmd_active_before = track.global_sidebar_commands_active_writers();
     let presentation_db_write_gen = track.presentation_write_gen();
@@ -670,6 +669,11 @@ fn build_in_process_blocking(
                 && !snapshot_has_session(&base_snapshot, session)
         });
         if missing_capped {
+            #[cfg(test)]
+            state
+                .sessions_list_cache
+                .keyed_fallbacks
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let keys: Vec<(String, String)> = sessions
                 .iter()
                 .filter_map(|session| {
@@ -811,6 +815,14 @@ pub(crate) async fn build_summary_for_test(
         .await
         .flatten()
         .map(|b| b.summary)
+}
+
+#[cfg(test)]
+pub(crate) fn keyed_fallbacks_for_test(state: &AppState) -> u64 {
+    state
+        .sessions_list_cache
+        .keyed_fallbacks
+        .load(std::sync::atomic::Ordering::Relaxed)
 }
 
 #[cfg(test)]

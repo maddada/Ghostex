@@ -113,23 +113,12 @@ if ($BuildPhase -notin @("all", "compile", "compile-app", "compile-runtime", "st
 $BuildApp = $BuildPhase -in @("all", "compile", "compile-app")
 $BuildRuntime = $BuildPhase -in @("all", "compile", "compile-runtime")
 
-# Same CEF cache location contract as build-macos-app.sh: cef-dll-sys's build
-# script downloads the CEF binary distribution into CEF_PATH.
-$CefCacheDir = Join-Path $GpuiDir "build/cef-cache"
-$env:CEF_PATH = $CefCacheDir
-# cef-dll-sys uses CEF_PATH/<CEF build>/ only when that folder exists and
-# otherwise accepts an older distribution sitting in CEF_PATH, so create the
-# pinned build's folder first and stage only from it (see cef-distribution.sh).
-# The runtime half links no CEF and runs without the cef-rs reference checkout.
+# The CEF build cargo links and the stage packages, fetched before both (see cef-distribution.sh).
+# The runtime half links no CEF and runs without it.
 if ($BuildPhase -ne "compile-runtime") {
-    $CefRsManifest = Join-Path $RepoRoot ".dependencies/cef-rs/Cargo.toml"
-    $CefBuildMatch = Select-String -Path $CefRsManifest -Pattern '^version = "[^"+]*\+([^"]+)"$' |
-        Select-Object -First 1
-    if (-not $CefBuildMatch) {
-        throw "Could not read the pinned CEF build from $CefRsManifest"
-    }
-    $CefVersionedDir = Join-Path $CefCacheDir $CefBuildMatch.Matches[0].Groups[1].Value
-    New-Item -ItemType Directory -Force -Path $CefVersionedDir | Out-Null
+    $env:CEF_PATH = Join-Path $GpuiDir "build/cef-cache/codecs"
+    $CefDistributionDir = & node (Join-Path $ScriptDir "fetch-cef.mjs") --cache $env:CEF_PATH --target $(if ($ReleaseArch -eq "arm64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" })
+    if ($LASTEXITCODE -ne 0 -or -not $CefDistributionDir) { throw "Could not fetch the pinned CEF build" }
 }
 $env:ZIG_GLOBAL_CACHE_DIR = Join-Path $RepoRoot "build/zig-global-cache"
 New-Item -ItemType Directory -Force -Path $env:ZIG_GLOBAL_CACHE_DIR | Out-Null
@@ -219,36 +208,14 @@ if (-not $NativeCodeOnDemand) {
     & (Join-Path $ScriptDir "build-windows-code-server.ps1")
 }
 
-# 3) Locate the extracted CEF distribution. cef-dll-sys may export either a
-# flat Windows payload or the upstream Release/ + Resources/ layout.
-$LibCef = Get-ChildItem -Path $CefVersionedDir -Recurse -File -Filter "libcef.dll" |
-    Select-Object -First 1
-if (-not $LibCef) {
-    throw "cef-rs did not produce libcef.dll under $CefVersionedDir"
+# 3) The CEF distribution is flat: DLLs, .pak/.dat/.bin resources and locales/ sit together.
+foreach ($Required in @("libcef.dll", "icudtl.dat")) {
+    if (-not (Test-Path (Join-Path $CefDistributionDir $Required))) { throw "The CEF build at $CefDistributionDir has no $Required" }
 }
-$CefRelease = $LibCef.Directory
+$CefRelease = Get-Item -LiteralPath $CefDistributionDir
 $CefResources = $CefRelease.FullName
-if (-not (Test-Path (Join-Path $CefResources "icudtl.dat"))) {
-    $CefResources = Join-Path (Split-Path -Parent $CefRelease.FullName) "Resources"
-    if (-not (Test-Path (Join-Path $CefResources "icudtl.dat"))) {
-        throw "CEF resources with icudtl.dat were not found beside libcef.dll or at $CefResources"
-    }
-}
-$CefDistributionRoot = if (Test-Path (Join-Path $CefRelease.FullName "include/cef_version.h")) {
-    $CefRelease.FullName
-} else {
-    Split-Path -Parent $CefRelease.FullName
-}
-$CefVersionHeader = Join-Path $CefDistributionRoot "include/cef_version.h"
-if (-not (Test-Path $CefVersionHeader)) {
-    throw "Could not locate cef_version.h for $($CefRelease.FullName)"
-}
-$CefVersionMatch = Select-String -Path $CefVersionHeader -Pattern '^#define CEF_VERSION "([^"]+)"$' |
-    Select-Object -First 1
-if (-not $CefVersionMatch) {
-    throw "Could not resolve the CEF component version from $CefVersionHeader"
-}
-$CefComponentVersion = $CefVersionMatch.Matches[0].Groups[1].Value -replace '[^A-Za-z0-9._-]', '-'
+$CefPin = Get-Content -Raw (Join-Path $GpuiDir "cef-distribution.json") | ConvertFrom-Json
+$CefComponentVersion = ($CefPin.cefVersion -replace '[^A-Za-z0-9._-]', '-') + $CefPin.componentSuffix
 
 # CDXC:PlatformSupport 2026-09-14 WHY:
 # Native session hosts outlive the app and keep their executable mapped.

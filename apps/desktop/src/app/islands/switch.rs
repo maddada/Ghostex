@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use ghostex_gx_core::sidebar_rail::{RAIL_CLASSIC_ITEM, RAIL_FLOW_ITEM, rail_kept, rail_layout};
 use ghostex_gx_core::{ProjectKey, SessionKey};
-use ghostex_islands_core::{ContentId, LaneId};
+use ghostex_islands_core::{ContentId, LaneId, TileId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
 use ghostex_settings_catalog::flow;
 use gpui::{
@@ -109,6 +109,8 @@ pub(crate) struct Islands {
     /// What the views show (`view_project_snapshot`); `None` while Classic shows.
     pub(super) project: Option<GpuiProjectSnapshot>,
     pub(super) asked_slot: Option<AskedSlot>,
+    /// Whose menu of New pane was opened last.
+    pub(super) new_pane_menu: Option<Option<TileId>>,
     /// Classic came back and the keyboard is still with what the strip last drew.
     keyboard_left_behind: bool,
 }
@@ -161,6 +163,7 @@ impl Islands {
             chat_in_front: None,
             project: None,
             asked_slot: None,
+            new_pane_menu: None,
             keyboard_left_behind: false,
         }
     }
@@ -616,13 +619,15 @@ impl GhostexGpuiApp {
         {
             let news = self.islands_news(cx);
             let faces = self.island_faces();
+            // What a project offers is asked for the strip's.
+            let views = self.in_view_scope(Some(&Default::default()), |app| app.pinned_views());
             let chat_comes = self.islands_chat_comes();
             let empty = self.empty_projects(&stage, cx);
             stage.update(cx, |stage, cx| {
                 stage.show_empty(empty, cx);
                 stage.chat_comes = chat_comes;
                 stage.open_menu_trigger = open_menu_trigger;
-                stage.show(faces, place);
+                stage.show(faces, views, place);
             });
             window.render_view_this_frame(stage.entity_id());
             let news = (first || !news.is_empty()).then_some(news);

@@ -20,9 +20,50 @@ pub(crate) struct SteadyList(Rc<RefCell<Kept>>);
 #[derive(Default)]
 struct Kept {
     /// The rows of this frame, from the top.
-    rows: Vec<(SharedString, LayoutId)>,
+    rows: Vec<Rows>,
     /// The first row on screen in the last frame and its distance from the top of the list.
     first: Option<(SharedString, Pixels)>,
+}
+
+/// One row, or equally tall ones under one layout node.
+struct Rows {
+    names: Rc<[SharedString]>,
+    layout: LayoutId,
+    /// How tall each is and how far apart their tops are, `None` for one row alone.
+    lines: Option<(Pixels, Pixels)>,
+}
+
+impl Rows {
+    /// Where `name` is from the top of the list, whose own top is `list`.
+    fn top_of(&self, name: &SharedString, list: Pixels, window: &mut Window) -> Option<Pixels> {
+        let at = self.names.iter().position(|row| row == name)?;
+        let step = self.lines.map_or(px(0.0), |(_, step)| step);
+        Some(window.layout_bounds(self.layout).top() - list + step * at)
+    }
+
+    /// The first row that ends below `edge`, and its top, both from the top of the list.
+    fn first_below(
+        &self,
+        edge: Pixels,
+        list: Pixels,
+        window: &mut Window,
+    ) -> Option<(SharedString, Pixels)> {
+        let rows = window.layout_bounds(self.layout);
+        let top = rows.top() - list;
+        if top + rows.size.height <= edge {
+            return None;
+        }
+        let at = match self.lines {
+            // The row at an index ends at `index * step + height`.
+            Some((height, step)) => {
+                (((edge - top - height) / step).floor() + 1.0).max(0.0) as usize
+            }
+            None => 0,
+        };
+        let name = self.names.get(at)?.clone();
+        let step = self.lines.map_or(px(0.0), |(_, step)| step);
+        Some((name, top + step * at))
+    }
 }
 
 impl SteadyList {
@@ -34,6 +75,21 @@ impl SteadyList {
             child,
         }
         .into_any_element()
+    }
+
+    /// Equally tall rows of the list under one layout node, told while they are laid out.
+    pub(crate) fn lines(
+        &self,
+        names: Rc<[SharedString]>,
+        layout: LayoutId,
+        height: Pixels,
+        step: Pixels,
+    ) {
+        self.0.borrow_mut().rows.push(Rows {
+            names,
+            layout,
+            lines: Some((height, step)),
+        });
     }
 
     /// Everything in the list's scroll. `holds` is false while the list itself is on the move.
@@ -73,27 +129,19 @@ impl SteadyContent {
         let view = self.scroll.bounds();
         let mut offset = self.scroll.offset();
         let rows = std::mem::take(&mut kept.rows);
-        // A row's distance from the top of the list, and its height.
-        let mut from_top = |id: LayoutId| {
-            let row = window.layout_bounds(id);
-            (row.top() - content.top(), row.size.height)
-        };
+        let list = content.top();
         let mut shift = px(0.0);
         if self.holds
             && offset.y < px(-1.0)
             && let Some((name, before)) = &kept.first
-            && let Some((_, id)) = rows.iter().find(|(row, _)| row == name)
+            && let Some(now) = rows.iter().find_map(|rows| rows.top_of(name, list, window))
         {
             let most = (content.size.height - view.size.height).max(px(0.0));
-            let now = from_top(*id).0;
             let held = (offset.y + *before - now).clamp(-most, px(0.0));
             shift = held - offset.y;
             offset.y = held;
         }
-        kept.first = rows.into_iter().find_map(|(name, id)| {
-            let (top, height) = from_top(id);
-            (top + height + offset.y > px(0.0)).then_some((name, top))
-        });
+        kept.first = (rows.iter()).find_map(|rows| rows.first_below(-offset.y, list, window));
         if shift != px(0.0) {
             self.scroll.set_offset(offset);
             window.refresh();
@@ -138,7 +186,11 @@ impl Element for SteadyRow {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         let id = self.child.request_layout(window, cx);
-        (self.list.0.borrow_mut().rows).push((self.name.clone(), id));
+        (self.list.0.borrow_mut().rows).push(Rows {
+            names: Rc::new([self.name.clone()]),
+            layout: id,
+            lines: None,
+        });
         (id, ())
     }
 

@@ -173,8 +173,11 @@ impl GhostexGpuiApp {
         if cfg!(ghostex_web) || chats >= NEW_USER_CHATS {
             return None;
         }
-        // One card at a time (CDXC:Sidebar 2026-12-27 in usage.rs): these two come first.
-        if super::agents_in_terminal_card::pending() || self.phone_notice_due(cx) {
+        // One card at a time (CDXC:Sidebar 2026-12-27 in usage.rs): these three come first.
+        if super::agents_in_terminal_card::pending()
+            || super::unsend_card::asking()
+            || self.phone_notice_due(cx)
+        {
             return None;
         }
         let scan = with_state(|state| {

@@ -1,6 +1,7 @@
 //! The Agents Hub window entity: its state, the commands it hands the app, the answers the app
 //! delivers back, and the keyboard contract.
 use super::editor::new_editor_state;
+use super::library_columns::Columns;
 use super::library_read::HubReading;
 use super::model::*;
 use super::palette::HubPalette;
@@ -259,6 +260,7 @@ pub(crate) struct HubEditor {
 }
 
 /// How far a view was scrolled when another opened over it, and what had the keyboard.
+#[derive(Clone, Default)]
 pub(crate) struct LeftAt {
     pub(crate) scroll: Point<Pixels>,
     pub(crate) focus: Option<FocusHandle>,
@@ -347,7 +349,7 @@ impl HubAddDialog {
 
 /// The Hub's text fields besides the editor.
 pub(crate) struct HubInputs {
-    /// Home's filter over skills.
+    /// The search over everything the Hub holds, on Home and over a part's list.
     pub(crate) search: gpui::Entity<InputState>,
     /// Add skill: the skills.sh search, a GitHub link, and a new skill's name and description.
     pub(crate) add_query: gpui::Entity<InputState>,
@@ -366,6 +368,9 @@ pub(crate) struct GpuiAgentsHubModalWindow {
     pub(crate) views: Vec<HubView>,
     /// Where each view under the shown one was left, for Back.
     pub(crate) left_at: Vec<LeftAt>,
+    /// Where the person was going when an edited file asked about its changes; `None` for Back.
+    pub(crate) leaving_for: Option<(HubView, Option<HubView>)>,
+    pub(crate) columns: Columns,
     /// The rows Back can give the keyboard to again, by their id.
     pub(crate) row_focus: RefCell<HashMap<SharedString, FocusHandle>>,
     pub(crate) follows_focus: FollowsFocus,
@@ -432,7 +437,7 @@ impl GpuiAgentsHubModalWindow {
         };
         let muted = hsla(hp.muted);
         let inputs = HubInputs {
-            search: new_input("Search skills", muted, window, cx),
+            search: new_input("Search everything here", muted, window, cx),
             add_query: new_input("Search skills.sh", muted, window, cx),
             add_link: new_input("https://github.com/owner/repo", muted, window, cx),
             new_name: new_input("my-skill", muted, window, cx),
@@ -529,13 +534,16 @@ impl GpuiAgentsHubModalWindow {
                 views.push(first);
             }
         }
+        let left_at = vec![LeftAt::default(); views.len() - 1];
         let mut this = Self {
             host,
             hp,
             embedded,
             focus_handle,
             views,
-            left_at: Vec::new(),
+            left_at,
+            leaving_for: None,
+            columns: Columns::default(),
             row_focus: RefCell::default(),
             follows_focus: FollowsFocus::default(),
             library: None,
@@ -727,6 +735,7 @@ impl GpuiAgentsHubModalWindow {
                         this.library = Some(answer);
                         this.library_error = None;
                         this.open_pending_skill(window, cx);
+                        this.pick_first(window, cx);
                     }
                     Err(error) => this.library_error = Some(error),
                 }
@@ -759,7 +768,6 @@ impl GpuiAgentsHubModalWindow {
             .filter(|_| by_path.is_none())
             .and_then(|path| library.built_in_at(path));
         if let Some(target) = built_in {
-            self.open_view(HubView::BuiltIn(target.agent_id.clone()), window, cx);
             self.open_view(HubView::BuiltInSkill(target), window, cx);
         } else if let Some(name) = found {
             self.open_view(HubView::Skill(name), window, cx);
@@ -1182,6 +1190,9 @@ impl GpuiAgentsHubModalWindow {
     /// Escape closes a dialog, then goes back a view, then closes the Hub.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key != "escape" {
+            if self.walk_columns(event, window, cx) {
+                cx.stop_propagation();
+            }
             return;
         }
         cx.stop_propagation();

@@ -545,22 +545,21 @@ pub(crate) struct NativeChatView {
     /// The Files and links menu is about to open, or its close has been sent to the core and the
     /// document still says open: either way the next render must not open it again.
     pub(super) files_links_menu_pending: bool,
-    /// The Resources modal's text boxes, made in the modal's own window (`resource_modal.rs`).
+    /// The text boxes of a form's floating card, made in the card's window (`resource_modal.rs`).
     pub(super) modal_form_inputs:
         std::collections::HashMap<String, super::question_form::FormInput>,
     /// The modal is being drawn, so a form's boxes are looked up in `modal_form_inputs`.
     pub(super) form_in_modal: std::cell::Cell<bool>,
+    /// The box of `modal_form_inputs` that has the keyboard in the card being drawn.
+    pub(super) modal_form_focused: std::cell::RefCell<Option<String>>,
     /// Dictations the core wrote into a form box's draft, by the box (modal's copy or not, and
     /// its key), until that box's next draw shows them (`show_dictated` in dictation.rs).
     pub(super) dictated_boxes:
         std::collections::HashMap<(bool, String), super::dictation::Dictated>,
-    /// The modal's window was asked for and not yet open, or the reader closed it and the core has
-    /// not yet been told.
-    pub(super) resource_modal_pending: bool,
-    pub(super) resource_modal_closing: bool,
-    /// The modal's form the reader sent (Send) and whether its call was seen in
-    /// flight: the modal fades out and closes once the send settles OK (`resource_modal.rs`).
-    pub(super) resource_modal_sent: Option<(String, bool)>,
+    /// The form whose card the reader closed while the core still says it is open, and the one
+    /// they sent from its card, which closes as it goes out (`resource_modal.rs`).
+    pub(super) resource_modal_closing: Option<String>,
+    pub(super) resource_modal_sent: Option<String>,
     /// The Session details panel: wanted, docked or floating (session_details/).
     pub(crate) session_details: super::session_details::SessionDetailsView,
     /// A coordinator's board: open, docked or floating (coordinator_board/).
@@ -591,8 +590,8 @@ pub(crate) struct NativeChatView {
     pub(super) question_flash: Option<super::open_questions::QuestionFlash>,
     /// The form question (and answer) the question keys have in focus (question_steps.rs).
     pub(super) question_step: Option<super::question_steps::FormStep>,
-    /// The form popup's scroll area, and whether a question key has moved the focus since the
-    /// popup last scrolled to it (question_steps.rs `StepScroll`).
+    /// The form card's scroll area, and whether a question key has moved the focus since the
+    /// card last scrolled to it (question_steps.rs `StepScroll`).
     pub(super) modal_form_scroll: gpui::ScrollHandle,
     pub(super) step_scroll_pending: std::rc::Rc<std::cell::Cell<bool>>,
     /// The ? pill's question list: its hover and folded sections (questions_list.rs).
@@ -1175,9 +1174,9 @@ impl NativeChatView {
             files_links_menu_pending: false,
             modal_form_inputs: Default::default(),
             form_in_modal: Default::default(),
+            modal_form_focused: Default::default(),
             dictated_boxes: Default::default(),
-            resource_modal_pending: false,
-            resource_modal_closing: false,
+            resource_modal_closing: None,
             resource_modal_sent: None,
             session_details: Default::default(),
             board: Default::default(),
@@ -1502,6 +1501,10 @@ impl NativeChatView {
             {
                 let field = secret.read(cx).focus_handle(cx);
                 self.focus_private_field(field, window, cx);
+            } else if self.secret_floats_over_box() {
+                // Its card is a window of its own (secret_panel.rs): this one's keyboard waits
+                // beside the box, so nothing meant for the card is written into it.
+                self.surface_focus.clone().focus(window, cx);
             }
         }
         // Catch up covers the chat box, which gets the keyboard once it closes.
@@ -1514,8 +1517,10 @@ impl NativeChatView {
                 let mut focused_secret = false;
                 // An open secret request card takes a chat box focus the user did not click into
                 // the box for (#648, CDXC:Secrets 2026-11-19 in secret_request.rs).
+                let floats = self.secret_floats_over_box();
                 let chosen = was_focused
-                    && (self.secret_request_inputs.composer_chosen || !self.secret_request_open());
+                    && (self.secret_request_inputs.composer_chosen
+                        || !(self.secret_request_open() || floats));
                 if chosen {
                     composer.focus(window, cx);
                     focused_composer = true;
@@ -1524,6 +1529,10 @@ impl NativeChatView {
                         Some(secret) => {
                             let field = secret.read(cx).focus_handle(cx);
                             self.focus_private_field(field, window, cx);
+                            focused_secret = true;
+                        }
+                        None if floats => {
+                            self.surface_focus.clone().focus(window, cx);
                             focused_secret = true;
                         }
                         None => {
@@ -1573,7 +1582,7 @@ impl NativeChatView {
         if keys.is_empty() {
             return;
         }
-        let secret_open = self.open_secret_field().is_some();
+        let secret_open = self.open_secret_field().is_some() || self.secret_floats_over_box();
         if secret_open || self.other_chat_text_field_focused(window, cx) {
             // Typing that never reaches the chat box is the loss #1116 is about, so it is kept
             // without the Diagnostic logs switches (a "warning" level always writes). Counts only.

@@ -25,12 +25,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GPUI_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # cef-dll-sys resolves its CEF distribution from CEF_PATH. The bundle packager
-# stages the framework from this same cache, so the two must agree: both use
-# the pinned build's versioned folder (see cef-distribution.sh).
-export CEF_PATH="$GPUI_DIR/build/cef-cache"
+# stages the framework from this same cache, so the two must agree (see
+# cef-distribution.sh).
 # shellcheck source=cef-distribution.sh
 source "$SCRIPT_DIR/cef-distribution.sh"
-ghostex_prepare_versioned_cef_path "$CEF_PATH" >/dev/null
+case "${GHOSTEX_MACOS_ARCH:-$(uname -m)}" in
+x86_64 | x64 | amd64) CEF_RUST_TARGET=x86_64-apple-darwin ;;
+*) CEF_RUST_TARGET=aarch64-apple-darwin ;;
+esac
+ghostex_prepare_cef "$GPUI_DIR/build/cef-cache" "$CEF_RUST_TARGET"
 
 # CDXC:Build 2026-09-04 WHY:
 # `--bins` also compiled the three smoke/demo binaries and the Windows

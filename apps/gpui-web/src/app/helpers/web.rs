@@ -129,9 +129,6 @@ pub(crate) const WINDOW_GLASS_MENU_ALPHA: f32 = 0.78;
 /// A menu's frosted blur samples the desktop behind its native window; a canvas menu has none.
 pub(crate) fn apply_frosted_menu_blur(_window: &gpui::Window) {}
 
-/// A dialog in the page has no window to blur behind either.
-pub(crate) fn apply_frosted_dialog_blur(_window: &gpui::Window) {}
-
 /// The page window's ⋯ menu's stronger blur; the page draws no page window.
 pub(crate) fn apply_raised_menu_blur(_window: &gpui::Window) {}
 
@@ -382,10 +379,4 @@ pub(crate) fn workspace_background_color() -> gpui::Hsla {
 /// Whether a remote machine's SSH tunnel is waiting for its password (desktop `helpers/remote/ssh_connection_share.rs`). The page opens no tunnels.
 pub(crate) fn gpui_remote_ssh_sign_in_needed(_remote_machine_id: &str) -> bool {
     false
-}
-
-/// The page draws only a few views, so its picker never folds any under More views
-/// (helpers/titlebar/mode_switcher.rs on the desktop).
-pub(crate) fn view_shown_at_once(_mode: crate::app::model::TitlebarMode) -> bool {
-    true
 }

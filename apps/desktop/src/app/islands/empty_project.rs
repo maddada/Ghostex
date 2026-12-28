@@ -17,10 +17,9 @@ use ghostex_islands_core::{
     geom::{lerp, smoothstep},
 };
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Entity, EventEmitter, FontWeight,
-    InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::bar::tab_icon;
@@ -383,7 +382,7 @@ impl IslandsStage {
                 rect: place,
                 ..*row
             };
-            let whole = (whole > 0.0).then(|| self.empty_whole(&inside, whole * free, cx));
+            let whole = (whole > 0.0).then(|| self.empty_whole(&inside, whole * free, window, cx));
             let small = (small > 0.0).then(|| self.empty_tile(&inside, small * free));
             Some(self.card(("islands-empty", row.lane.0), card, |card| {
                 card.child(chat_ground(zoom, window))
@@ -399,6 +398,7 @@ impl IslandsStage {
         &self,
         row: &RowFrame,
         opacity: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let project = self.empty.all.get(&row.lane)?;
@@ -455,7 +455,7 @@ impl IslandsStage {
             .items_center()
             .justify_center()
             .overflow_hidden()
-            .opacity(opacity)
+            .opacity(opacity * self.come_in(row.lane, window))
             .child(
                 div()
                     .max_w_full()
@@ -476,18 +476,19 @@ impl IslandsStage {
             )
             .child(cards.w(px(room.0 * scale)))
             .child(self.empty_foot(row.lane, project, scale, cx));
-        let new = self.empty.since.get(&row.lane);
-        let new = new.is_some_and(|since| since.elapsed() < COMES_IN * 2);
-        Some(match new {
-            true => area
-                .with_animation(
-                    ("islands-emptied", row.lane.0),
-                    Animation::new(COMES_IN),
-                    move |area, t| area.opacity(opacity * smoothstep(0.5, 1.0, t)),
-                )
-                .into_any_element(),
-            false => area.into_any_element(),
-        })
+        Some(area.into_any_element())
+    }
+
+    /// How far what `lane` has to show has come in since its last pane closed.
+    ///
+    /// CDXC:Islands 2026-12-28 WHY: worked out here and not with `with_animation`, which stood around the cards and buttons only while they were new. Taking it away gave them other ids, and with the pointer at rest that was drawn first by the press itself: the release then found another button, and the first click did nothing.
+    fn come_in(&self, lane: LaneId, window: &Window) -> f32 {
+        let since = self.empty.since.get(&lane).map(Instant::elapsed);
+        let Some(since) = since.filter(|since| *since < COMES_IN) else {
+            return 1.0;
+        };
+        window.request_animation_frame();
+        smoothstep(0.5, 1.0, since.as_secs_f32() / COMES_IN.as_secs_f32())
     }
 
     fn empty_foot(

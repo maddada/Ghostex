@@ -416,7 +416,7 @@ fn main() {
         // The steps below are for rails saved before them, not for one gxserver has just started new.
         shared_settings::sidebar_rail_bell::skip_rail_steps_on_a_new_rail();
         // Who used Ghostex before is told about Flow once (shared_settings/flow_hello.rs).
-        shared_settings::flow_hello::queue_for_existing_install_once();
+        shared_settings::flow_hello::queue_once_for_this_install();
         // With the rail on, the bell is in the sidebar's top bar; the bell 11.12.0 saved with the
         // rail's pins comes off them once (shared_settings/sidebar_rail_bell.rs).
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_bell_once();

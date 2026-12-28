@@ -183,7 +183,7 @@
     {
       "key": "chatUnsend",
       "title": "Unsend",
-      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers from your Inbox, Catch up and Live pages wait too, with an Undo button. A question you answer in its own chat goes right away. Your phone follows this switch.",
+      "subtitle": "Every message you send waits a few seconds before the agent gets it, so you can unsend it. Press Esc or Ctrl+Z (Cmd+Z on a Mac), or the arrow beside the message, to get it back in the chat box. Answers from your Inbox, Catch up and Live pages wait too, with an Undo button, and 5 seconds also when this is off. A question you answer in its own chat goes right away. Your phone follows this switch.",
       "tab": "chat",
       "tabTitle": "Chat",
       "section": "chat",
@@ -7811,7 +7811,7 @@
     {
       "key": "videoFileOpenTarget",
       "title": "Videos",
-      "subtitle": "Choose whether videos linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .mp4 and .mov, always open in the system app.",
+      "subtitle": "Choose whether videos linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .avi and .mkv, always open in the system app.",
       "tab": "tools",
       "tabTitle": "Files & Links",
       "section": "fileOpening",
@@ -7870,7 +7870,7 @@
     {
       "key": "audioFileOpenTarget",
       "title": "Audio",
-      "subtitle": "Choose whether audio files linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .m4a, always open in the system app.",
+      "subtitle": "Choose whether audio files linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .aiff, always open in the system app.",
       "tab": "tools",
       "tabTitle": "Files & Links",
       "section": "fileOpening",
@@ -11220,6 +11220,30 @@
       "agentWritable": false
     },
     {
+      "key": "chatUnsendAsked",
+      "title": "chatUnsendAsked",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "chatUnsendStartedOff",
+      "title": "chatUnsendStartedOff",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
       "key": "chatPageKeepOpen",
       "title": "chatPageKeepOpen",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -11650,6 +11674,19 @@
       "type": "boolean",
       "default": false,
       "agentWritable": true
+    },
+    {
+      "key": "flowAskBeforeWindowClose",
+      "title": "Ask before closing the window",
+      "subtitle": "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.",
+      "tab": "flow",
+      "tabTitle": "Flow",
+      "section": "flow",
+      "sectionTitle": "Flow",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true,
+      "availability": "Only on Windows and Linux."
     },
     {
       "key": "flowBackForwardButtons",
@@ -13164,7 +13201,7 @@
     {
       "key": "claudeIdleCompactAbove",
       "title": "Compact chats above",
-      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
+      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one. A coordinator this big is compacted at its next quiet moment, without a long idle wait.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
@@ -14548,6 +14585,18 @@
       "agentWritable": true
     },
     {
+      "key": "issuesViewTabHidden",
+      "title": "Hide Issues view",
+      "subtitle": "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "viewOrder",
+      "sectionTitle": "Views",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "docsViewTabHidden",
       "title": "Hide Files view",
       "subtitle": "Stop offering the Files view, so it is missing from the view panel tab strip, its + menu and the view picker.",
@@ -15177,6 +15226,17 @@
       "key": "canvas",
       "title": "Canvas",
       "subtitle": "Hide the built-in drawing board. Its drawings stay in each project's .ghostex/drawings folder.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "issues",
+      "title": "Issues",
+      "subtitle": "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

@@ -262,7 +262,7 @@ phase_stage_runtime() {
 # the exact cargo arguments and every rerun-if-env-changed input, making the
 # later build inside assemble a no-op.
 # CDXC:Release 2026-10-19 WHY: the pre-warm built `--bins`, which also compiled and linked the smoke and demo binaries and the Windows installer that the bundle never ships (build-macos-rust.sh dropped them on 2026-09-04).
-# CDXC:Release 2026-12-27 WHY: duplicating `cargo build` here dropped build-macos-app.sh's MACOSX_DEPLOYMENT_TARGET=15.0 (and ghostex_prepare_versioned_cef_path), invalidating cef-dll-sys, cef, apps/desktop/build.rs and ghostex-gpui in assemble (26m50s lost in 14.2.0 run 51663951225; 28m51s lost in 14.3.0 run 52082677066). Delegating to build-macos-rust.sh removes the duplication at the source.
+# CDXC:Release 2026-12-27 WHY: duplicating `cargo build` here dropped build-macos-app.sh's MACOSX_DEPLOYMENT_TARGET=15.0 (and the CEF_PATH its CEF helper sets), invalidating cef-dll-sys, cef, apps/desktop/build.rs and ghostex-gpui in assemble (26m50s lost in 14.2.0 run 51663951225; 28m51s lost in 14.3.0 run 52082677066). Delegating to build-macos-rust.sh removes the duplication at the source.
 phase_build_desktop() {
 	if [[ "$USE_PREBUILT_RUST" == "1" ]]; then
 		echo "Prebuilt GPUI Rust binaries are in use; nothing to pre-build for ghostex-gpui."

@@ -108,8 +108,7 @@ pub(crate) struct GhostexGpuiApp {
     /// Whether the side panel's picker has the keyboard, under the desktop's name so its picker file compiles unchanged.
     pub(crate) shell_focus: crate::app::model::ShellFocusTarget,
     pub(crate) view_picker_focus_pending: bool,
-    pub(crate) view_picker_scroll: gpui::ScrollHandle,
-    pub(crate) view_picker_more_open: bool,
+    pub(crate) view_picker_cards: std::rc::Rc<crate::app::render::view_picker::ViewPickerCards>,
     /// Extensions are installed on the computer's disk, so the page offers none of their views.
     pub(crate) extensions_snapshot: crate::app::model::WebExtensionsSnapshot,
     /// The Inbox (the desktop's `app/native_inbox/`), drawn in the work area while `inbox_open`
@@ -210,8 +209,7 @@ impl GhostexGpuiApp {
             side_panels: Default::default(),
             shell_focus: Default::default(),
             view_picker_focus_pending: false,
-            view_picker_scroll: Default::default(),
-            view_picker_more_open: false,
+            view_picker_cards: Default::default(),
             extensions_snapshot: Default::default(),
             inbox_takeover: None,
             inbox_open: false,

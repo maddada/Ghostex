@@ -522,12 +522,15 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
                 super::drag_rest::drag_rests(&this, super::drag_rest::LONGEST, cx).await;
+                super::pump_yield::wait_for_turn(cx).await;
                 while wakes.try_recv().is_ok() {}
+                let started = Instant::now();
                 let alive = this.update(cx, |this, cx| {
                     if this.gx_store_pump(cx) {
                         this.gx_store_client_thread_ended(generation, cx);
                     }
                 });
+                super::pump_yield::finish_turn(started.elapsed(), cx);
                 if alive.is_err() {
                     return;
                 }

@@ -116,6 +116,14 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Browser")),
     ]),
     J::Obj(&[
+        ("description", J::Str("Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.")),
+        ("category", J::Str("planning")),
+        ("id", J::Str("issues")),
+        ("placement", J::Str("view")),
+        ("settingsKey", J::Str("issuesViewTabHidden")),
+        ("title", J::Str("Issues")),
+    ]),
+    J::Obj(&[
         ("description", J::Str("Plan upcoming work and track task progress at a glance.")),
         ("category", J::Str("planning")),
         ("id", J::Str("kanban")),
@@ -657,7 +665,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("id", J::Str("islands")),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("islandsEnabled")),
-        ("settingKeys", J::Arr(&[J::Str("flowSwipeKeys"), J::Str("flowSidewaysWheelKeys"), J::Str(crate::pages::FLOW_BACK_FORWARD)])),
+        ("settingKeys", J::Arr(&[J::Str("flowSwipeKeys"), J::Str("flowSidewaysWheelKeys"), J::Str(crate::pages::FLOW_ASK_BEFORE_WINDOW_CLOSE), J::Str(crate::pages::FLOW_BACK_FORWARD)])),
         // A page of its own has its switch too (pages/flow.rs).
         ("switchPage", J::Str(crate::pages::FLOW_PAGE)),
         ("settingsKeyEnables", J::Bool(true)),

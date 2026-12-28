@@ -173,7 +173,6 @@ fn trigger_id(id: &str) -> &'static str {
         super::coordinator_board::BOARD_MENU => super::coordinator_board::BOARD_TRIGGER,
         // The Resources pill opens the question list.
         super::questions_list::QUESTIONS_MENU => super::questions_list::QUESTIONS_TRIGGER,
-        super::resource_modal::RESOURCE_MODAL_MENU => super::resource_modal::RESOURCE_MODAL_TRIGGER,
         super::strip_overflow::OVERFLOW_MENU => super::strip_overflow::OVERFLOW_TRIGGER,
         super::saved_draft_pill::SAVED_DRAFT_MENU => super::saved_draft_pill::SAVED_DRAFT_TRIGGER,
         super::relayed_approval::APPROVALS_MENU => super::relayed_approval::APPROVALS_TRIGGER,
@@ -220,7 +219,6 @@ fn menu_width(id: &str) -> f32 {
         super::coordinator_board::BOARD_MENU => super::coordinator_board::BOARD_WIDTH,
         super::strip_overflow::OVERFLOW_MENU => super::strip_overflow::OVERFLOW_MENU_WIDTH,
         super::questions_list::QUESTIONS_MENU => super::questions_list::QUESTIONS_MENU_WIDTH,
-        super::resource_modal::RESOURCE_MODAL_MENU => super::resource_modal::RESOURCE_MODAL_WIDTH,
         super::saved_draft_pill::SAVED_DRAFT_MENU => {
             super::saved_draft_pill::SAVED_DRAFT_MENU_WIDTH
         }
@@ -858,9 +856,6 @@ impl NativeChatView {
         if id == super::coordinator_board::BOARD_COLUMNS_MENU {
             return self.board_columns_height();
         }
-        if id == super::resource_modal::RESOURCE_MODAL_MENU {
-            return self.resource_modal_height();
-        }
         if id == super::strip_overflow::OVERFLOW_MENU {
             return self.strip_overflow_height();
         }
@@ -910,7 +905,6 @@ impl NativeChatView {
             "background" => self.background_menu_body(p, cx),
             SIDE_CHATS_PILL => self.side_chats_menu_body(p, cx),
             super::questions_list::QUESTIONS_MENU => self.questions_menu_body(p, window, cx),
-            super::resource_modal::RESOURCE_MODAL_MENU => self.resource_modal_body(p, window, cx),
             super::strip_overflow::OVERFLOW_MENU => self.strip_overflow_body(p, cx),
             super::saved_draft_pill::SAVED_DRAFT_MENU => self.saved_draft_menu_body(p, cx),
             super::relayed_approval::APPROVALS_MENU => self.approvals_menu_body(p, cx),
@@ -955,9 +949,6 @@ impl NativeChatView {
         }
         if trigger == super::questions_list::QUESTIONS_TRIGGER {
             self.questions_menu_closed(cx);
-        }
-        if trigger == super::resource_modal::RESOURCE_MODAL_TRIGGER {
-            self.resource_modal_closed(cx);
         }
         if trigger == super::boosts::BOOST_TRIGGER {
             self.boost_menu_closed();
