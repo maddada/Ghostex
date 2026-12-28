@@ -6323,6 +6323,7 @@
  "Reach this computer over your tailnet: Tailscale running, SSH access on, the app on your phone.",
  "Reach this machine from anywhere; only the devices in the list get in. Connect a Phone or Connect a Computer turns it on by itself.",
  "Reached",
+ "Reaching {computer}…",
  "React",
  "Read Grok Build's usage",
  "Read Last Reply Aloud",

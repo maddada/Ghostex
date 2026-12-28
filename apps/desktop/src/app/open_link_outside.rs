@@ -1,7 +1,7 @@
 //! A link that goes to the computer's default browser, from wherever it was clicked or chosen.
 //!
 //! CDXC:Browser 2026-12-28 DECISION:
-//! User, of a link in the Inbox to a page on another computer: "i right lcicked on a link and picked "open on external browser" and it just openeded it in embedded one... please man this is wrong behavior ... not just siltently go and open it in the embedded browser". So a link that is asked for in the default browser (a menu's row, Shift+click, an Action's external link, or the setting "Open links in") never opens in Ghostex's Browser instead. Another computer's own localhost may not work outside, so it gets the notice of CDXC:Browser 2026-12-28 in open_outside_notice.rs first, and asking for it again opens it. Supersedes the exception of 2026-09-24 that sent such links to the embedded Browser whatever was chosen.
+//! User, of a link in the Inbox to a page on another computer: "i right lcicked on a link and picked "open on external browser" and it just openeded it in embedded one... please man this is wrong behavior ... not just siltently go and open it in the embedded browser". So a link that is asked for in the default browser (a menu's row, Shift+click, an Action's external link, or the setting "Open links in") never opens in Ghostex's Browser instead. Another computer's own localhost opens over that computer's connection (CDXC:Browser 2026-12-28 in browser_tunnel/passed_on_port.rs). When nothing answers there it gets the notice of CDXC:Browser 2026-12-28 in open_outside_notice.rs first, and asking for it again opens it. Supersedes the exception of 2026-09-24 that sent such links to the embedded Browser whatever was chosen.
 //!
 //! CDXC:Browser 2026-12-28 WHY:
 //! A link has no button that stays under the pointer: its menu is gone after the choice, and an Action would run its command again. So this notice has Open anyway in it.
@@ -66,9 +66,9 @@ impl GhostexGpuiApp {
         let Some(address) = normalize_address(url) else {
             return;
         };
-        let computer = match self.browser_tab_outside_address(&address, machine_id) {
+        let (machine_id, computer) = match self.browser_tab_outside_address(&address, machine_id) {
             OutsideAddress::Opens(url) => return self.open_address_outside(url, cx),
-            OutsideAddress::OnComputer { name } => name,
+            OutsideAddress::OnComputer { machine_id, name } => (machine_id, name),
         };
         // A Live page reaches this computer over its connection to the other one, so without that
         // there is nothing to open.
@@ -87,7 +87,16 @@ impl GhostexGpuiApp {
         if asked.is_some_and(|ask| ask.address == address) {
             return self.open_address_outside(address, cx);
         }
-        self.ask_before_link_opens(from, address, computer, cx);
+        self.look_for_address_from_here(
+            address.clone(),
+            machine_id,
+            computer.clone(),
+            cx,
+            move |app, found, cx| match found {
+                Some(url) => app.open_address_outside(url, cx),
+                None => app.ask_before_link_opens(from, address, computer, cx),
+            },
+        );
     }
 
     fn open_address_outside(&mut self, url: String, cx: &mut Context<Self>) {
