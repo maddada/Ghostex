@@ -7,6 +7,7 @@ use crate::app::core::*;
 use crate::app::helpers::agents_hub::sync::*;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::remote::attach::gpui_remote_project_reference_from_project_id;
 use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::helpers::settings_backdrop::*;
 use crate::app::model::app_modal_kind::*;
@@ -381,7 +382,8 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let asked = self
-            .active_gpui_remote_project_reference()
+            .view_project_id()
+            .and_then(gpui_remote_project_reference_from_project_id)
             .and_then(|project| {
                 let connection =
                     self.gpui_remote_gxserver_request_target(&project.remote_machine_id)?;
@@ -476,8 +478,16 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// The active project's folder on this computer, when there is one.
+    /// The active project's folder on this computer, when there is one. A project of another
+    /// computer has none, also when a folder of the same path exists here.
     fn agents_hub_project_path(&self) -> Option<String> {
+        if self
+            .view_project_id()
+            .and_then(gpui_remote_project_reference_from_project_id)
+            .is_some()
+        {
+            return None;
+        }
         self.view_project_snapshot()
             .filter(|snapshot| !snapshot.is_quick_projectless)
             .and_then(|snapshot| snapshot.in_memory_project_path.clone())
