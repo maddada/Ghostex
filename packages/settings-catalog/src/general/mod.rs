@@ -21,6 +21,7 @@ pub fn sections(platform: Platform) -> Vec<Section> {
         browser::pages(),
         browser::web_runtime(),
         browser::sign_ins(),
+        browser::profiles(),
         tools::editor(),
         system::computer_startup(),
         system::memory_guard(),

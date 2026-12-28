@@ -1,5 +1,5 @@
-//! The stdio framing shared by Ghostex's MCP servers (`ghostex connectors mcp`, `ghostex browser
-//! mcp`).
+//! The stdio framing shared by Ghostex's MCP servers (the connector tools, Ghostex's commands as
+//! tools, and `ghostex browser mcp`).
 //!
 //! CDXC:Cli 2026-10-27 WHY:
 //! Claude Code and Codex speak newline-delimited JSON-RPC over stdio while other clients use LSP-style `Content-Length` frames. A server that reads only one of them never answers the other kind of client (`ghostex browser mcp` read only `Content-Length` and was silent for Claude and Codex). Both servers share this reader and writer: it learns the framing from each incoming message and answers in the same one.
@@ -9,30 +9,30 @@ use std::sync::{Mutex, PoisonError};
 
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Framing {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Framing {
     ContentLength,
+    #[default]
     Lines,
 }
 
 /// The framing the client used last (lines until it says otherwise), shared by the reader and
 /// every thread that writes a reply.
+#[derive(Default)]
 pub struct McpStdio {
     framing: Mutex<Framing>,
 }
 
 impl McpStdio {
     pub fn new() -> Self {
-        McpStdio {
-            framing: Mutex::new(Framing::Lines),
-        }
+        McpStdio::default()
     }
 
     fn set(&self, framing: Framing) {
         *self.framing.lock().unwrap_or_else(PoisonError::into_inner) = framing;
     }
 
-    pub(super) fn current(&self) -> Framing {
+    fn current(&self) -> Framing {
         *self.framing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -44,7 +44,7 @@ impl McpStdio {
         let _ = stdout.flush();
     }
 
-    pub(super) fn write_to(&self, out: &mut impl Write, message: &Value) -> std::io::Result<()> {
+    fn write_to(&self, out: &mut impl Write, message: &Value) -> std::io::Result<()> {
         let body = serde_json::to_string(message).unwrap_or_else(|_| "null".to_string());
         match self.current() {
             Framing::ContentLength => {

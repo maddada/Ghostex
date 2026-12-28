@@ -155,6 +155,32 @@ impl Engine<'_> {
         Ok(())
     }
 
+    /// Another app's settings file is here (settings_file_owner.rs): the settings in the copy were
+    /// the app's before it, so Go back must not put them into this one. What the main computer
+    /// replaces next is copied anew, and told. Agents, skills and the like are this gxserver's own.
+    pub(super) fn start_settings_copy_over(&mut self, following: &[&str]) {
+        if let Some(copy) = &mut self.store.follow_backup {
+            for key in std::mem::take(&mut copy.values).keys() {
+                copy.applied.remove(key);
+            }
+        }
+        // A Go back the app before it never saved is not for this one either.
+        self.store.going_back = Default::default();
+        let Some(primary) = self.primary().filter(|_| !following.is_empty()) else {
+            return;
+        };
+        let copy = self.follow_copy(&primary.name);
+        if copy.items.is_empty() {
+            copy.at_ms = now_ms();
+        }
+        copy.starting.extend(
+            following
+                .iter()
+                .filter(|prefix| !category_setting_keys(prefix).is_empty())
+                .map(|prefix| prefix.to_string()),
+        );
+    }
+
     /// This computer was the main one for a while and follows again: what it still has as sync
     /// left it keeps its older copy, what the user changed meanwhile is copied anew.
     fn reopen_copy(&mut self) -> Result<(), DomainStateError> {
