@@ -60,7 +60,7 @@ fn text_box(hp: &HubPalette, id: impl Into<SharedString>, text: &str, height: f3
 }
 
 /// A SKILL.md without its front matter: the review already shows the name and what it's for.
-fn skill_body(content: &str) -> &str {
+pub(crate) fn skill_body(content: &str) -> &str {
     let Some(rest) = content.strip_prefix("---") else {
         return content;
     };
@@ -549,8 +549,7 @@ impl GpuiAgentsHubModalWindow {
                 } else {
                     format!("{} installs", result.installs)
                 };
-                nav_row(
-                    &hp,
+                self.nav_row(
                     SharedString::from(format!("agents-hub-add-result-{}", result.id)),
                     RowParts::new(result.name.clone())
                         .lead(lead_icon(&hp, ICON_BOOK))

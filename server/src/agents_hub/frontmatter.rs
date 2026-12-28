@@ -14,24 +14,41 @@ fn front_matter(text: &str) -> Option<Vec<&str>> {
     Some(body)
 }
 
-/// The value of `key:` in the front matter, with a folded (`>-`, `|`) value joined into one line.
+/// The value of `key:` in the front matter. One that runs over several lines, folded (`>-`, `|`) or
+/// not, is joined into one.
 pub(crate) fn value(text: &str, key: &str) -> Option<String> {
     let lines = front_matter(text)?;
     let prefix = format!("{key}:");
     let index = lines.iter().position(|line| line.starts_with(&prefix))?;
     let first = lines[index][prefix.len()..].trim();
-    let value = if matches!(first, ">" | ">-" | "|" | "|-" | ">+" | "|+") {
-        lines[index + 1..]
-            .iter()
-            .take_while(|line| line.starts_with(' ') || line.starts_with('\t') || line.is_empty())
-            .map(|line| line.trim())
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
-    } else {
-        first.trim_matches(['"', '\'']).to_string()
-    };
+    let folded = matches!(first, ">" | ">-" | "|" | "|-" | ">+" | "|+");
+    let value = lines[index + 1..]
+        .iter()
+        .take_while(|line| line.starts_with(' ') || line.starts_with('\t') || line.is_empty())
+        .map(|line| line.trim());
+    let value = std::iter::once(if folded { "" } else { first })
+        .chain(value)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let value = if folded { value } else { unquoted(value) };
     (!value.is_empty()).then_some(value)
+}
+
+/// `value` without the quotes around it.
+fn unquoted(value: String) -> String {
+    let inside = |quote: char| {
+        value
+            .strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+    };
+    if let Some(inside) = inside('"') {
+        return inside.replace("\\\"", "\"");
+    }
+    if let Some(inside) = inside('\'') {
+        return inside.replace("''", "'");
+    }
+    value
 }
 
 /// A skill's `name:` and `description:`, read from its SKILL.md.
