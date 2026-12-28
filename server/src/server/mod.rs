@@ -173,11 +173,14 @@ pub(crate) use coordinator_runtime::send_handover_notice_to_running_source;
 mod empty_session_cleanup_runtime;
 mod flagged_card_gate;
 pub(crate) use flagged_card_gate::native_answer_refusal;
+mod blocking_pool;
 pub(crate) mod delete_check;
 mod finished_worker_backlog;
 mod finished_worker_runtime;
 mod foreground;
 mod fork_bring_back_http;
+pub(crate) use blocking_pool::blocking_background;
+pub use blocking_pool::{set_blocking_pool_thread_hooks, BlockingPoolThreadHooks};
 mod http_dispatch;
 pub mod http_endpoints;
 pub mod http_infra;
@@ -237,7 +240,7 @@ pub(crate) use coordinator_runtime::handle_coordinator_http;
 pub(crate) use coordinator_work_menu::{
     handle_coordinator_work_menu, COORDINATOR_WORK_MENU_ENDPOINT,
 };
-pub(crate) use http_dispatch::{blocking_section, request_client_address};
+pub(crate) use http_dispatch::{blocking_section, mark_off_worker, request_client_address};
 pub(crate) use security_http::approvals_require_presence;
 pub(crate) use security_http::approved_on;
 pub(crate) use security_http::require_owner_presence;

@@ -132,8 +132,8 @@ pub use customize::*;
 pub use delivery::*;
 pub use digest::*;
 pub(crate) use dismissed_cards::{
-    dismissed_remote_card, dismissed_wait, refuse_dismissal, set_dismissed, take_quiet_changes,
-    DISMISSED_CARD_PARAM, DISMISS_CARD_KIND,
+    dismissed_cards_generation, dismissed_remote_card, dismissed_wait, refuse_dismissal,
+    set_dismissed, take_quiet_changes, DISMISSED_CARD_PARAM, DISMISS_CARD_KIND,
 };
 pub(crate) use done_guard::*;
 pub use drift::*;
@@ -157,6 +157,7 @@ pub use import::{
 };
 #[cfg(test)]
 pub(crate) use import::{is_summary_reservation_in_flight, run_coordinator_import_in_transaction};
+pub(crate) use last_line::gx_air_on;
 pub use later_hygiene::*;
 pub use launch_env::*;
 pub use left_over_points::*;
@@ -240,12 +241,13 @@ pub use v2_rollout::*;
 pub use version_upgrades::*;
 pub use versions::*;
 pub(crate) use waiting_asks::*;
-#[cfg(test)]
-pub(crate) use work::write_work_item;
 pub use work::*;
 pub(crate) use work::{
-    clear_window_target_for_coordinator, open_window_targets, work_items_active_writers,
+    clear_window_target_for_coordinator, is_unique_constraint_error, open_window_targets,
+    work_items_active_writers,
 };
+#[cfg(test)]
+pub(crate) use work::{insert_new_work_item, insert_work_item_strict, write_work_item};
 pub use work_prune::prune;
 pub(crate) use work_reports::report_on_item;
 pub use work_requests::*;

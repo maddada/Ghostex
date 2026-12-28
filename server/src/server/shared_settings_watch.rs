@@ -233,8 +233,8 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
         );
         let mut watch = SettingsWatch::default();
         let paths = state.paths.clone();
-        if let Ok((identity, offs, read, epoch)) =
-            tokio::task::spawn_blocking(move || read_now(&paths)).await
+        if let Some((identity, offs, read, epoch)) =
+            crate::server::blocking_background(move || read_now(&paths)).await
         {
             // What the clients read when they connect; nothing to tell them yet.
             watch.read_done_with_epoch(identity, offs, read, epoch);
@@ -245,7 +245,7 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
         // The Language's file downloads at start when it is not here yet (an app update brought
         // new words, or the last try failed); CDXC:Languages 2026-12-03 in server/src/languages.rs.
         let settings = watch.published.clone();
-        let _ = tokio::task::spawn_blocking(move || {
+        let _ = crate::server::blocking_background(move || {
             crate::components::proxy::settings_read(settings.as_ref());
             crate::languages::settings_read(settings.as_ref(), false);
         })
@@ -257,16 +257,17 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
                 _ = check.tick() => {}
             }
             let paths = state.paths.clone();
-            let (identity, offs) =
-                tokio::task::spawn_blocking(move || (file_identity(&paths), offs_identity(&paths)))
-                    .await
-                    .unwrap_or((None, None));
+            let (identity, offs) = crate::server::blocking_background(move || {
+                (file_identity(&paths), offs_identity(&paths))
+            })
+            .await
+            .unwrap_or((None, None));
             if !watch.wants_read_with_offs(identity, offs) {
                 continue;
             }
             let paths = state.paths.clone();
-            let Ok((identity, offs, read, epoch)) =
-                tokio::task::spawn_blocking(move || read_now(&paths)).await
+            let Some((identity, offs, read, epoch)) =
+                crate::server::blocking_background(move || read_now(&paths)).await
             else {
                 continue;
             };

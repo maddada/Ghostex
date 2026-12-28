@@ -7,7 +7,7 @@
 //! CDXC:Extensions 2026-12-09 WHY:
 //! The menu opens over the chat box inside the chat's window (`deferred(anchored)`, as Send's
 //! popup in send_popup.rs) rather than as a menu window: floating pieces draw inside their window
-//! (CDXC 2026-11-29 in AGENTS.md), and the slots above the chat box are windowless pages the menu
+//! (CDXC 2026-11-29 in ai/ui-rules.md), and the slots above the chat box are windowless pages the menu
 //! can draw over.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/chat_extensions.rs,
 //! apps/mobile/app/src/chat/native/extensions/ (the phone's sheet).

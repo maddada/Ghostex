@@ -163,9 +163,9 @@ pub(super) fn at(r: Rect) -> Div {
 }
 
 /// What a chat or a terminal is laid out for: its island but for the bar.
-fn body_size(island: &IslandFrame) -> gpui::Size<Pixels> {
+fn body_size(island: &IslandFrame, header: f32) -> gpui::Size<Pixels> {
     let Size { w, h } = island.content;
-    size(px(w), px((h - HEADER_H).max(0.0)))
+    size(px(w), px((h - header).max(0.0)))
 }
 
 /// The focused island's border, stronger in the overview, where the islands are small.
@@ -242,7 +242,7 @@ impl IslandsStage {
             let body = self.face(id)?.body.as_ref()?;
             Some(Coming {
                 id,
-                size: body_size(island),
+                size: body_size(island, self.scene.header),
                 opacity: island.opacity,
                 keyboard: undrawn_keyboard(body, window, cx).is_some(),
             })
@@ -273,7 +273,7 @@ impl IslandsStage {
             .gap(px(12.0))
             .items_center()
             .justify_center()
-            .text_size(px(14.0))
+            .text_size(px(14.0 * self.scale))
             .text_color(titlebar_text_color().opacity(0.6))
             .child(ghostex_i18n::tr(says).to_string())
             .children((!self.chat_comes).then(|| self.first_pane_button(cx)))
@@ -307,6 +307,7 @@ impl IslandsStage {
             scale,
             ..
         } = *island;
+        let header = self.scene.header;
         let radius = (RADIUS * scale).max(6.0).min(visible.w * 0.5);
         let step = self.place.lights.and_then(|(right, bottom)| {
             let (width, height) = (right - visible.x, bottom - visible.y);
@@ -317,7 +318,7 @@ impl IslandsStage {
         let turned = smoothstep(BAR_TURNS.0, BAR_TURNS.1, frame.overview);
         let bar_picture = (scale != 1.0 && turned < 1.0)
             .then(|| {
-                let whole = size(px(content.w), px(HEADER_H));
+                let whole = size(px(content.w), px(header));
                 let look = self.bar_look(tile, cx);
                 let bar = || {
                     let bar = div().w(whole.width).h(whole.height);
@@ -329,15 +330,15 @@ impl IslandsStage {
             })
             .flatten();
         let turned = if bar_picture.is_some() { turned } else { 1.0 };
-        let shrunk = HEADER_H * scale;
-        let bar_height = lerp(shrunk, shrunk.max(BAR_LEAST), turned);
+        let shrunk = header * scale;
+        let bar_height = lerp(shrunk, shrunk.max(BAR_LEAST * self.scale), turned);
         // Children are placed from inside the border.
         let slid = rect.x - visible.x - 1.0;
         let id = tile.content().id;
         let body = self.face(id).and_then(|face| face.body.as_ref());
         let view = body.map(|body| {
             let x = (rect.w - content.w * scale) * 0.5;
-            let room = body_size(island);
+            let room = body_size(island, header);
             let (w, h) = (room.width.as_f32(), room.height.as_f32());
             // The message box stays whole and at the end of the island: it is the top, under the bar,
             // that goes, in the overview, where a stack's islands get a little less than their scaled
@@ -381,7 +382,7 @@ impl IslandsStage {
         let small = self.face(id).filter(|_| PICTURED && scale != 1.0);
         let stand_in = small.and_then(|face| {
             let drawn = self.pictures.borrow().has(id);
-            let mut stands = stand_in(face, drawn, rect.w, window, cx)?;
+            let mut stands = stand_in(face, drawn, rect.w, self.scale, window, cx)?;
             let place = Rect::new(slid, bar_height, rect.w, rect.h - bar_height);
             stands.card = at(place).opacity(frame.overview).child(stands.card);
             Some(stands)
@@ -507,6 +508,7 @@ impl IslandsStage {
         );
         let ink = Hsla::from(chrome_ink());
         let face = self.face(ghost.content.id);
+        let scale = self.scale;
         floating(at(r), GHOST_RADIUS, window)
             .border_color(ink.opacity(if ghost.lands { 0.22 } else { 0.08 }))
             .opacity(shown)
@@ -519,13 +521,13 @@ impl IslandsStage {
                     .items_center()
                     .gap(px(12.0))
                     .opacity(if ghost.lands { 1.0 } else { 0.6 })
-                    .children(face.and_then(|face| super::bar::face_icon(face, 16.5)))
+                    .children(face.and_then(|face| super::bar::face_icon(face, 16.5 * scale)))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(14.3))
+                            .text_size(px(14.3 * scale))
                             .text_color(titlebar_active_text_color())
                             .children(face.map(|face| face.title.clone())),
                     )
@@ -533,7 +535,7 @@ impl IslandsStage {
                         row.child(
                             div()
                                 .flex_none()
-                                .text_size(px(12.0))
+                                .text_size(px(12.0 * scale))
                                 .text_color(titlebar_text_color())
                                 .child(format!("+{}", ghost.more)),
                         )

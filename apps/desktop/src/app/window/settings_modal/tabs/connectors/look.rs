@@ -27,6 +27,12 @@ pub(super) fn cell<'a>(row: &'a Value, agent: &Value) -> &'a Value {
     &row["cells"][text(agent, "id").as_str()]
 }
 
+/// Whether the agent brings the app itself: claude.ai's connector, or its own Slack sign-in
+/// (claude_slack.rs).
+pub(super) fn brings(cell: &Value) -> bool {
+    has_way(cell, "claudeAi") || has_way(cell, "signedIn")
+}
+
 pub(super) fn has_way(cell: &Value, way: &str) -> bool {
     cell["ways"]
         .as_array()
@@ -62,6 +68,9 @@ pub(super) fn how(row: &Value, agent: &Value) -> Option<String> {
     }
     if has_way(c, "own") {
         parts.push("its own settings".into());
+    }
+    if has_way(c, "signedIn") {
+        parts.push("signed in for this workspace".into());
     }
     let mut line = parts.join(" · ");
     if let Some(first) = line.get_mut(0..1) {

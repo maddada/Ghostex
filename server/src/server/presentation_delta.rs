@@ -496,6 +496,7 @@ struct FullSnapshotInputs {
     auto_settle_after_days: Option<f64>,
     sidebar_v2_selected: bool,
     sidebar_spaces_enabled: bool,
+    any_pooled_write_gen: u64,
     cache_key: Option<crate::presentation::PresentationSnapshotCacheKey>,
 }
 
@@ -510,32 +511,34 @@ impl FullSnapshotInputs {
         let sidebar_v2_selected = session_lifecycle::read_sidebar_v2_selected(&state.paths);
         let sidebar_spaces_enabled =
             crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths);
-        // Before the revision and the file stamp: a change that lands between these reads then
-        // leaves a key nobody asks for again, never a current key on an older list.
+        // Before the revision and the write generations: a change that lands between these reads
+        // then leaves a key nobody asks for again, never a current key on an older list.
         let presentation_changes = state.event_hub.presentation_change_count();
         let revision = crate::presentation::read_presentation_revision(db)?;
-        let cache_key = crate::presentation::presentation_snapshot_cache_key(
-            db,
-            server_id,
-            revision,
-            auto_settle_after_days,
-            sidebar_v2_selected,
-            sidebar_spaces_enabled,
-            presentation_changes,
-        );
+        let (cache_key, any_pooled_write_gen) =
+            crate::presentation::presentation_snapshot_cache_key(
+                db,
+                server_id,
+                revision,
+                auto_settle_after_days,
+                sidebar_v2_selected,
+                sidebar_spaces_enabled,
+                presentation_changes,
+            );
         Ok(Self {
             revision,
             auto_settle_after_days,
             sidebar_v2_selected,
             sidebar_spaces_enabled,
+            any_pooled_write_gen,
             cache_key,
         })
     }
 
     fn cached(&self) -> Option<Arc<crate::presentation::CachedPresentationSnapshot>> {
-        self.cache_key
-            .as_ref()
-            .and_then(crate::presentation::get_cached_presentation_snapshot)
+        self.cache_key.as_ref().and_then(|key| {
+            crate::presentation::get_cached_presentation_snapshot(key, self.any_pooled_write_gen)
+        })
     }
 }
 
@@ -583,6 +586,10 @@ pub(crate) fn read_cached_full_presentation_snapshot_in_sequence_with_prefetched
         },
         None => None,
     };
+    let db_stamp = inputs
+        .cache_key
+        .as_ref()
+        .map(|key| crate::presentation::DbFileStamp::read(key.db_path()));
     let sessions = match prefetched {
         Some((rev_before, Some(dv_before), changes_before, sessions))
             if rev_before == inputs.revision
@@ -603,9 +610,15 @@ pub(crate) fn read_cached_full_presentation_snapshot_in_sequence_with_prefetched
         inputs.sidebar_spaces_enabled,
     )?;
     snapshot["revision"] = json!(inputs.revision);
-    Ok(match (inputs.cache_key, &turn) {
-        (Some(key), Some(turn)) => {
-            crate::presentation::put_cached_presentation_snapshot(turn, key, snapshot)
+    Ok(match (inputs.cache_key, db_stamp, &turn) {
+        (Some(key), Some(db_stamp), Some(turn)) => {
+            crate::presentation::put_cached_presentation_snapshot(
+                turn,
+                key,
+                inputs.any_pooled_write_gen,
+                db_stamp,
+                snapshot,
+            )
         }
         _ => Arc::new(crate::presentation::CachedPresentationSnapshot::new(
             snapshot,
@@ -833,9 +846,14 @@ async fn handle_zmx_title_observation(
     title: &str,
 ) {
     crate::hookless_activity::observe_opencode_terminal_title(project_id, session_id, title);
-    let should_probe_identity =
-        blocking_section(|| ingest_zmx_title_observation(state, project_id, session_id, title))
-            .await;
+    let obs_state = state.clone();
+    let obs_project_id = project_id.to_string();
+    let obs_session_id = session_id.to_string();
+    let obs_title = title.to_string();
+    let should_probe_identity = blocking_section(move || {
+        ingest_zmx_title_observation(&obs_state, &obs_project_id, &obs_session_id, &obs_title)
+    })
+    .await;
     if should_probe_identity {
         /*
         CDXC:SessionIdentity 2026-08-16:

@@ -1292,7 +1292,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // that computer's relay: like machineExtensions, remote_screen/switch.rs checks the caller
         // (CDXC:RemoteScreen 2026-12-14 there).
         crate::remote_screen::REMOTE_SCREEN_SWITCH_ENDPOINT => remote_allowed(path),
-        // Settings > macOS Permissions with this Mac picked on another computer, and the phone's
+        // Settings > System > Permissions with this Mac picked on another computer, and the phone's
         // read-only list; mac_permissions.rs checks who may do more than read.
         ghostex_gx_protocol::mac_permissions::MAC_PERMISSIONS_ENDPOINT => remote_allowed(path),
         // CDXC:AgentProviders 2026-12-03 WHY: Settings > Agents' Memory group with this computer
@@ -1387,6 +1387,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // The Claude logins helper (connectors/claude_logins/): runs this computer's Claude logins.
         | "/api/checkClaudeLoginConnectors"
         | "/api/addServerToClaudeLogin"
+        // Slack for this computer's Claude accounts (connectors/claude_slack/).
+        | "/api/signInClaudeSlack"
+        | "/api/finishClaudeSlackSignIn"
+        | "/api/cancelClaudeSlackSignIn"
+        | "/api/signOutClaudeSlack"
         // Ghostex's own tools (crate::ghostex_tools): a chat's agent runs on this computer.
         | "/api/callGhostexTool"
         | "/api/cancelGhostexToolCall"

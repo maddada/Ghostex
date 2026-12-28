@@ -105,6 +105,43 @@ pub(crate) fn register(cx: &App) {
     });
 }
 
+/// Gets the fonts text is drawn in ready on a background thread, after the first frame: Inter and
+/// `families`.
+///
+/// CDXC:DesignSystem 2026-12-27 WHY: on Linux the first text in another weight or style of a family
+/// opens every font file on the computer to compare them, 10 ms with 800 fonts. Left to the first
+/// italic comment of a code block, that held up the scroll which brought it into view. Each takes the
+/// text system's lock, so they are done one at a time with room in between.
+#[cfg(target_os = "linux")]
+pub(crate) fn warm_text_fonts(families: &[&'static str], cx: &App) {
+    use gpui::{FontStyle, FontWeight};
+
+    let families = [families, &[UI_FONT]].concat();
+    let text_system = cx.text_system().clone();
+    let executor = cx.background_executor().clone();
+    cx.background_executor()
+        .spawn(async move {
+            for family in families {
+                for style in [FontStyle::Normal, FontStyle::Italic] {
+                    for weight in [
+                        FontWeight::NORMAL,
+                        FontWeight::MEDIUM,
+                        FontWeight::SEMIBOLD,
+                        FontWeight::BOLD,
+                    ] {
+                        executor.timer(std::time::Duration::from_millis(50)).await;
+                        text_system.prewarm_fonts(&[gpui::Font {
+                            weight,
+                            style,
+                            ..gpui::font(family)
+                        }]);
+                    }
+                }
+            }
+        })
+        .detach();
+}
+
 /// Draws the key icons of hotkeys in the key font, whatever font the text around them is in, and
 /// reads them out as words. The font must be registered.
 pub(crate) fn use_key_font(cx: &App) {

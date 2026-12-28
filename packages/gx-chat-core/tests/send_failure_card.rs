@@ -134,6 +134,7 @@ fn a_failed_row_is_not_a_send_on_its_way() {
                 state: "failed".into(),
                 error_message: Some("why".into()),
                 wait_reason: None,
+                slow_start: None,
             }),
             ..Default::default()
         });
@@ -236,6 +237,7 @@ fn an_unconfirmed_card_is_neither_working_nor_a_failed_send() {
                 state: "unconfirmed".into(),
                 error_message: None,
                 wait_reason: None,
+                slow_start: None,
             }),
             ..Default::default()
         });

@@ -50,8 +50,8 @@ fn param<'a>(params: &'a Map<String, Value>, key: &str) -> Result<&'a str, Domai
 }
 
 /// `projectId`/`sessionId` name the coordinator (the chat that asks), `threadProjectId`/
-/// `threadSessionId` the thread. Answers `{projectId, sessionId, resumed}` for the thread. With `read` (added 2026-12-28) no agent is
-/// started.
+/// `threadSessionId` the thread. Answers `{projectId, sessionId, resumed}` for the thread. With
+/// `read` (added 2026-12-28) no agent is started.
 fn open_thread(
     state: &AppState,
     repository: &DomainRepository<'_>,
@@ -63,7 +63,7 @@ fn open_thread(
         param(params, "projectId")?.to_string(),
         param(params, "sessionId")?.to_string(),
     );
-    // The jump from an Inbox item to its sender (gx-chat-core extras/inbox_sender.rs): a closed one
+    // The jump from an Inbox item or a Live page to its sender: a closed one
     // comes back asleep, to be read; the next message sent to it starts its agent.
     let read = params.get("read") == Some(&Value::Bool(true));
     let project_id = param(params, "threadProjectId")?;

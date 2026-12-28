@@ -68,7 +68,7 @@ impl InboxPage {
                 (body, approves.then(|| self.run_answers(entry, p, cx)))
             }
             false => {
-                let words = self.run_words(entry, p, cx);
+                let words = self.run_words(run, entry, p, cx);
                 let card = v_flex()
                     .w_full()
                     .child(
@@ -347,11 +347,16 @@ impl InboxPage {
     /// The item's title and words, which its card scrolls when they are long.
     pub(super) fn run_words(
         &self,
+        run: &InboxRun,
         entry: &InboxRunEntry,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row = &entry.row;
+        let computer = run
+            .project(&entry.project)
+            .and_then(|project| project.machine.remote_id())
+            .map(str::to_string);
         let small = |words: String| {
             div()
                 .text_size(at(ROW_TEXT))
@@ -418,6 +423,7 @@ impl InboxPage {
                         body.to_string(),
                         p,
                     )
+                    .on_computer(computer.clone())
                     .text_size(ROW_TEXT * chat_scale()),
                 )
             })
@@ -463,6 +469,7 @@ impl InboxPage {
                                 words.to_string(),
                                 p,
                             )
+                            .on_computer(computer)
                             .text_size(ROW_TEXT * chat_scale()),
                         ),
                 )

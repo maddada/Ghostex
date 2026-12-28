@@ -18,7 +18,7 @@
 //! apps/desktop/src/app/titlebar/help_menu.rs.
 
 use ghostex_gx_core::{
-    AgentRecordOptions, ProjectKey, SidebarAgent, agent_record_params,
+    AgentRecordOptions, ProjectKey, SessionKey, SidebarAgent, agent_record_params,
     check_startup_prompt_receipt, created_session, first_prompt_title_runtime_settings,
     normalize_project_path, os_integration_command_params, project_name_from_path,
     queue_startup_prompt_params, resolve_sidebar_agent, start_provider_params,
@@ -134,9 +134,12 @@ impl GhostexGpuiApp {
             }) else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| {
-                this.gx_store_focus_project_group(&project_id, cx)
-            });
+            let Ok(asked) = this.update(cx, |this, cx| {
+                this.gx_store_focus_project_group(&project_id, cx);
+                this.gx_store_asked_from()
+            }) else {
+                return;
+            };
             let title = title
                 .or_else(|| Some(name.clone()).filter(|name| !name.trim().is_empty()))
                 .unwrap_or_else(|| ghostex_gx_core::DEFAULT_TERMINAL_SESSION_TITLE.to_string());
@@ -166,9 +169,10 @@ impl GhostexGpuiApp {
                     if let Some((created_project, session_id)) =
                         created_session(&response, Some(&project_id))
                     {
-                        this.gx_store_focus_created_session(
-                            created_project.as_deref().unwrap_or(&project_id),
-                            &session_id,
+                        let project_id = created_project.as_deref().unwrap_or(&project_id);
+                        this.gx_store_open_created_session(
+                            &asked,
+                            &SessionKey::local(project_id, &session_id),
                             false,
                             view,
                             cx,
@@ -332,6 +336,7 @@ impl GhostexGpuiApp {
         // The config folder's project follows the home project's workspace (gxserver
         // `is_config_folder_project`), so it is not placed in this window's.
         let add_params = json!({ "name": "Ghostex", "path": project_path.clone() });
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             let project_id = match known_project {
                 Some(project_id) => Some(project_id),
@@ -385,13 +390,15 @@ impl GhostexGpuiApp {
                     return;
                 };
                 this.help_chat_timing_created(&project_id, &session_id);
-                this.gx_store_focus_created_session(
-                    &project_id,
-                    &session_id,
+                if !this.gx_store_open_created_session(
+                    &asked,
+                    &SessionKey::local(&project_id, &session_id),
                     false,
                     (preferred_interface == "chat").then_some("chat"),
                     cx,
-                );
+                ) {
+                    return;
+                }
                 this.help_chat_timing_session_step(
                     &project_id,
                     &session_id,
@@ -465,6 +472,7 @@ impl GhostexGpuiApp {
         // The config folder's project follows the home project's workspace (gxserver
         // `is_config_folder_project`), so it is not placed in this window's.
         let add_params = json!({ "name": "Ghostex", "path": project_path.clone() });
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             let project_id = match known_project {
                 Some(project_id) => Some(project_id),
@@ -510,9 +518,9 @@ impl GhostexGpuiApp {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                this.gx_store_focus_created_session(
-                    &project_id,
-                    &session_id,
+                this.gx_store_open_created_session(
+                    &asked,
+                    &SessionKey::local(&project_id, &session_id),
                     false,
                     (preferred_interface == "chat").then_some("chat"),
                     cx,

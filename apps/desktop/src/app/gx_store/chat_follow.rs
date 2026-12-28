@@ -74,181 +74,38 @@ impl GhostexGpuiApp {
                 .gpui_remote_gxserver_request_target(machine_id)
                 .map(Some),
         });
-        let (Some(machine), Some(target)) = (machine, target) else {
-            self.gx_store_create_toast(
-                "warning",
-                "Couldn't open the project",
-                Some(
-                    "Ghostex here isn't connected to its computer. Connect to it, then try again.",
-                ),
-                cx,
-            );
-            return;
-        };
-        let project = ProjectKey {
-            machine: machine.clone(),
-            project_id: project_id.to_string(),
-        };
-        if self.show_linked_project(&project, cx) {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            let params = json!({ "projectId": project.project_id });
-            let opened = gx_rpc(target, "/api/restoreRecentProject", params).await;
-            // Its row arrives with that computer's next update.
-            for _ in 0..OPENED_POLLS {
-                if opened.is_err() {
-                    break;
-                }
-                cx.background_executor().timer(OPENED_POLL).await;
-                match this.update(cx, |this, cx| this.show_linked_project(&project, cx)) {
-                    Ok(false) => {}
-                    Ok(true) | Err(_) => return,
-                }
-            }
-            let _ = this.update(cx, |this, cx| {
-                this.gx_store_create_toast(
-                    "warning",
-                    "Couldn't open the project",
-                    Some("It isn't in Ghostex on that computer any more."),
-                    cx,
-                );
+        // A closed chat is listed again first, asleep.
+        let (opened, endpoint, params) = if thread.is_empty() {
+            let params = json!({
+                "projectId": session.project_id,
+                "sessionId": session.session_id,
+                "asleep": true,
             });
-        })
-        .detach();
-    }
-
-    /// `false` while its computer doesn't list it.
-    fn show_linked_project(&mut self, project: &ProjectKey, cx: &mut gpui::Context<Self>) -> bool {
-        let loaded = self.gx_store.core.presentation().loaded(&project.machine);
-        if loaded.is_none_or(|loaded| loaded.project(&project.project_id).is_none()) {
-            return false;
-        }
-        let machine_id = match project.machine.remote_id() {
-            Some(machine_id) => machine_id.to_string(),
-            None => ghostex_gx_core::LOCAL_MACHINE_ID.to_string(),
-        };
-        self.gx_store_apply_sidebar_ui_intent(SidebarUiIntent::SelectMachine { machine_id }, cx);
-        self.dispatch_gpui_menu_bar_project_activation(&project.to_workspace_project_id(), cx)
-    }
-}
-
-/// How long a chat that is being opened may take to show before the moment it was opened for is
-/// given up.
-const MOMENT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-
-impl GhostexGpuiApp {
-    /// Scrolls the chat of `session`, which was just opened, to what was going on at `at` (epoch
-    /// ms) and marks it for a moment, and gives it the way back to the Inbox item it was opened from.
-    /// The chat's core waits for its messages and loads older ones by itself.
-    pub(crate) fn show_moment_once_open(
-        &mut self,
-        session: ghostex_gx_core::SessionKey,
-        at: Option<i64>,
-        back: Option<crate::app::native_chat::item_sender::WayBack>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if at.is_none() && back.is_none() {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            let started = web_time::Instant::now();
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(100))
-                    .await;
-                let shown = this.update(cx, |this, cx| {
-                    let Some(chat) = this.open_chat_of(&session) else {
-                        return false;
-                    };
-                    chat.update(cx, |chat, cx| {
-                        if back.is_some() {
-                            chat.set_way_back(back.clone(), cx);
-                        }
-                        if let Some(at) = at {
-                            chat.invoke(
-                                serde_json::json!({
-                                    "type": "sentHistoryJump",
-                                    "messageId": "",
-                                    "timestamp": at,
-                                    "mark": true,
-                                }),
-                                cx,
-                            );
-                        }
-                    });
-                    true
-                });
-                if !matches!(shown, Ok(false)) || started.elapsed() >= MOMENT_WAIT {
-                    return;
-                }
-            }
-        })
-        .detach();
-    }
-
-    /// The chat that sent a Live page, from the page window's bar: where the page was sent, without
-    /// waking it.
-    #[cfg(not(ghostex_web))]
-    pub(crate) fn open_page_sender(
-        &mut self,
-        remote: Option<crate::app::helpers::GpuiRemoteProjectReference>,
-        (project_id, session_id): (String, String),
-        open: serde_json::Value,
-        beside: bool,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let session = SessionKey {
-            machine: match remote {
-                Some(remote) => MachineId::Remote(remote.remote_machine_id),
-                None => MachineId::Local,
-            },
-            project_id,
-            session_id,
-        };
-        self.open_inbox_sender(session, open, None, beside, cx);
-    }
-
-    /// The chat that sent an item of the Inbox of every project, where it was sent, without waking
-    /// it. `session` lists the item; `open` is the item's `openThread`, or only its time when that
-    /// chat sent it itself. `key` is the item to come back to.
-    pub(crate) fn open_inbox_sender(
-        &mut self,
-        session: SessionKey,
-        open: serde_json::Value,
-        key: Option<String>,
-        beside: bool,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let field = |name: &str| open[name].as_str().unwrap_or_default().to_string();
-        let (server_id, thread) = (field("serverId"), field("sessionId"));
-        let at = open["at"].as_i64();
-        let back = key.map(|key| crate::app::native_chat::item_sender::WayBack {
-            chat: String::new(),
-            key,
-            title: open["back"]["title"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-        });
-        if thread.is_empty() {
-            return self.open_chat_to_read(session, at, back, beside, cx);
-        }
-        let project_id = field("projectId");
-        let machine = if server_id.is_empty() {
-            Some(session.machine.clone())
+            (Some(session), "/api/wakeSession", params)
         } else {
-            let store = self.gx_store.core.presentation();
-            store.machine_for_server_session(&server_id, &project_id, &thread)
+            let project_id = field("projectId");
+            let machine = if server_id.is_empty() {
+                Some(session.machine.clone())
+            } else {
+                let store = self.gx_store.core.presentation();
+                store.machine_for_server_session(&server_id, &project_id, &thread)
+            };
+            let params = json!({
+                "projectId": session.project_id,
+                "sessionId": session.session_id,
+                "threadServerId": server_id,
+                "threadProjectId": project_id,
+                "threadSessionId": thread,
+                "read": true,
+            });
+            let opened = machine.map(|machine| SessionKey {
+                machine,
+                project_id,
+                session_id: thread,
+            });
+            (opened, "/api/openCoordinatorThread", params)
         };
-        // `None` inside is this computer.
-        let target = match session.machine.remote_id() {
-            None => Some(None),
-            Some(machine_id) => self
-                .gpui_remote_gxserver_request_target(machine_id)
-                .map(Some),
-        };
-        let (Some(machine), Some(target)) = (machine, target) else {
+        let (Some(opened), Some(target)) = (opened, target) else {
             self.gx_store_create_toast(
                 "warning",
                 "Couldn't open the chat",
@@ -259,24 +116,20 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        let params = json!({
-            "projectId": session.project_id,
-            "sessionId": session.session_id,
-            "threadServerId": server_id,
-            "threadProjectId": project_id,
-            "threadSessionId": thread,
-            "read": true,
-        });
-        let opened = SessionKey {
-            machine,
-            project_id,
-            session_id: thread,
-        };
         cx.spawn(async move |this, cx| {
-            // A closed one is listed again first, asleep.
-            let answer = gx_rpc(target, "/api/openCoordinatorThread", params).await;
+            let answer = gx_rpc(target, endpoint, params).await;
             let _ = this.update(cx, |this, cx| match answer {
-                Ok(_) => this.open_chat_to_read(opened, at, back, beside, cx),
+                Ok(_) => {
+                    let row_id = opened.to_sidebar_session_id();
+                    this.show_moment_once_open(opened.clone(), at, back, cx);
+                    #[cfg(ghostex_web)]
+                    {
+                        this.note_row_click(&row_id, beside);
+                        this.web_open_session_in_work_area(opened, false, cx);
+                    }
+                    #[cfg(not(ghostex_web))]
+                    this.open_chat_to_read(row_id, beside, cx);
+                }
                 Err(_) => this.gx_store_create_toast(
                     "warning",
                     "Couldn't open the chat",
@@ -288,21 +141,53 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    fn open_chat_to_read(
+    /// Opens a chat to be read, as a click on its row would, once its row is here: one that was
+    /// closed was only just listed again.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn open_chat_to_read(
         &mut self,
-        session: SessionKey,
-        at: Option<i64>,
-        back: Option<crate::app::native_chat::item_sender::WayBack>,
+        row_id: String,
         beside: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let row_id = session.to_sidebar_session_id();
-        self.show_moment_once_open(session.clone(), at, back, cx);
-        self.note_row_click(&row_id, beside);
-        #[cfg(ghostex_web)]
-        self.web_open_session_in_work_area(session, false, cx);
-        #[cfg(not(ghostex_web))]
-        self.open_listed_chat_to_read(row_id, cx);
+        let session = SessionKey::parse_sidebar_session_id(&row_id);
+        cx.spawn(async move |this, cx| {
+            let started = web_time::Instant::now();
+            loop {
+                let opened = this.update(cx, |this, cx| {
+                    let rows = this.gx_store.core.presentation();
+                    let coming = session.as_ref().is_some_and(|session| {
+                        rows.loaded_live(&session.machine).is_some()
+                            && rows.session(session).is_none()
+                    });
+                    if coming && started.elapsed() < ROW_WAIT {
+                        return false;
+                    }
+                    this.note_row_click(&row_id, beside);
+                    if this.focus_session_to_read(&row_id, cx) {
+                        let row = row_id.clone();
+                        this.run_in_session_window(&row_id, cx, move |app, cx| {
+                            app.reveal_sidebar_session(&row, cx);
+                        });
+                    } else {
+                        this.gx_store_create_toast(
+                            "warning",
+                            "Couldn't open the chat",
+                            Some("It may have been deleted."),
+                            cx,
+                        );
+                    }
+                    true
+                });
+                if !matches!(opened, Ok(false)) {
+                    return;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+            }
+        })
+        .detach();
     }
 
     /// The way back from a chat opened from an Inbox item: the chat that lists the item, with the
