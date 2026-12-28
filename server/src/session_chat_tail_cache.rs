@@ -266,7 +266,9 @@ pub(crate) fn tail_page(
                 && can_satisfy_limit(agent, entry, limit)
         }) {
             Some((key.clone(), false))
-        } else if before_offset == Some(version.size) && agent != SessionChatTranscriptAgent::Codex
+        } else if before_offset == Some(version.size)
+            && agent != SessionChatTranscriptAgent::Codex
+            && !(agent == SessionChatTranscriptAgent::Pi && omp_sidecar_len > 0)
         {
             // A `read_history(..., before = file_len)` request (e.g. `session_links` incremental
             // tail scan) asks for the newest rows ending at EOF with live fields omitted; reuse
@@ -310,7 +312,10 @@ pub(crate) fn tail_page(
     if let Some(page) = grow(agent, limit, &key, &version, rewinds) {
         return Ok(page);
     }
-    if before_offset == Some(version.size) && agent != SessionChatTranscriptAgent::Codex {
+    if before_offset == Some(version.size)
+        && agent != SessionChatTranscriptAgent::Codex
+        && !(agent == SessionChatTranscriptAgent::Pi && omp_sidecar_len > 0)
+    {
         let live_key = Key {
             before_offset: None,
             ..key.clone()

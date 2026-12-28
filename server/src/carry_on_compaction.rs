@@ -268,7 +268,7 @@ fn claude_last_cache_life_ms(path: &std::path::Path) -> Option<i64> {
         }
     }
     let mut file = std::fs::File::open(path).ok()?;
-    let length = version.size;
+    let length = file.metadata().ok()?.len();
     let start = length.saturating_sub(TRANSCRIPT_TAIL_BYTES);
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut tail = Vec::with_capacity((length - start) as usize);
@@ -291,8 +291,15 @@ fn claude_last_cache_life_ms(path: &std::path::Path) -> Option<i64> {
             }
         }
     }
-    if let Ok(mut cache) = cache.lock() {
-        cache.insert(path.to_path_buf(), (version, last));
+    if crate::session_chat::read_transcript_file_version(path)
+        .ok()
+        .as_ref()
+        == Some(&version)
+        && length == version.size
+    {
+        if let Ok(mut cache) = cache.lock() {
+            cache.insert(path.to_path_buf(), (version, last));
+        }
     }
     last
 }

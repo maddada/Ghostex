@@ -679,7 +679,7 @@ fn queued_harness_rows(session: &Value, path: &mut super::delivery::ThreadTransc
     let Ok(mut file) = std::fs::File::open(path) else {
         return 0;
     };
-    let length = version.size;
+    let length = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
     let start = length.saturating_sub(RAW_TAIL_BYTES);
     if file.seek(SeekFrom::Start(start)).is_err() {
         return 0;
@@ -713,8 +713,15 @@ fn queued_harness_rows(session: &Value, path: &mut super::delivery::ThreadTransc
             _ => {}
         }
     }
-    if let Ok(mut cache) = cache.lock() {
-        cache.insert(path.to_path_buf(), (version, pending));
+    if crate::session_chat::read_transcript_file_version(path)
+        .ok()
+        .as_ref()
+        == Some(&version)
+        && length == version.size
+    {
+        if let Ok(mut cache) = cache.lock() {
+            cache.insert(path.to_path_buf(), (version, pending));
+        }
     }
     pending
 }

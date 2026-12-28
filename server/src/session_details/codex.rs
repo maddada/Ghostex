@@ -257,6 +257,7 @@ impl RolloutFacts {
     }
 }
 
+#[derive(Clone)]
 struct CacheEntry {
     version: TranscriptFileVersion,
     consumed_to: u64,
@@ -294,7 +295,7 @@ pub(super) fn scan_rollout(path: &Path) -> std::io::Result<Arc<RolloutFacts>> {
             && entry.seam.matches(&file, entry.consumed_to)
     });
     let mut entry = if can_resume {
-        guard.take().expect("checked above")
+        guard.as_ref().expect("checked above").clone()
     } else {
         CacheEntry {
             version: version.clone(),

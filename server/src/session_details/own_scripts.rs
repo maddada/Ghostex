@@ -288,26 +288,31 @@ mod processes {
                 .entry(needle)
                 .or_insert_with_key(|needle| names(&tail, needle));
         }
-        if let Ok(mut cache) = tail_query_cache().lock() {
-            if let Some(entry) = cache.get_mut(path).filter(|e| e.version == version) {
-                entry.opens_terminals = opens_terminals;
-                if entry.named.len() + resolved.len() > MAX_CACHED_NEEDLES_PER_TRANSCRIPT {
-                    entry.named.clear();
+        if read_transcript_file_version(path).ok().as_ref() == Some(&version) {
+            if let Ok(mut cache) = tail_query_cache().lock() {
+                if let Some(entry) = cache.get_mut(path).filter(|e| e.version == version) {
+                    entry.opens_terminals = opens_terminals;
+                    if entry.named.len() + resolved.len() > MAX_CACHED_NEEDLES_PER_TRANSCRIPT {
+                        entry.named.clear();
+                    }
+                    if resolved.len() <= MAX_CACHED_NEEDLES_PER_TRANSCRIPT {
+                        entry.named.extend(resolved.clone());
+                    }
+                } else {
+                    let named = if resolved.len() <= MAX_CACHED_NEEDLES_PER_TRANSCRIPT {
+                        resolved.clone()
+                    } else {
+                        HashMap::new()
+                    };
+                    cache.insert(
+                        path.to_path_buf(),
+                        TailQueryCacheEntry {
+                            version,
+                            opens_terminals,
+                            named,
+                        },
+                    );
                 }
-                entry.named.extend(resolved.clone());
-            } else {
-                let mut named = resolved.clone();
-                if named.len() > MAX_CACHED_NEEDLES_PER_TRANSCRIPT {
-                    named.clear();
-                }
-                cache.insert(
-                    path.to_path_buf(),
-                    TailQueryCacheEntry {
-                        version,
-                        opens_terminals,
-                        named,
-                    },
-                );
             }
         }
         Some((opens_terminals, resolved))

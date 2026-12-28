@@ -90,6 +90,7 @@ impl TaskEvidence {
     }
 }
 
+#[derive(Clone)]
 struct Replay {
     version: TranscriptFileVersion,
     len_seen: u64,
@@ -131,7 +132,7 @@ pub(crate) fn read_task_evidence(transcript_path: &str) -> Option<TaskEvidence> 
             && replay.seam.matches(&file, replay.len_seen)
     });
     let mut replay = if can_resume {
-        guard.take().expect("checked above")
+        guard.as_ref().expect("checked above").clone()
     } else {
         Replay {
             version: version.clone(),
