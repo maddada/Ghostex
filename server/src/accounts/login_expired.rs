@@ -691,7 +691,7 @@ pub(crate) fn recover(
         })
     };
     let pname = provider_name(provider);
-    // The account's own long-lasting token, once no other account can take the chat.
+    // The account's own one-year sign-in, once no other account can take the chat.
     let covered = |session: &Value| -> Result<bool, DomainStateError> {
         let Some(account) = registry.accounts.iter().find(|a| a.id == current) else {
             return Ok(false);
@@ -707,6 +707,10 @@ pub(crate) fn recover(
         )?;
         Ok(true)
     };
+    // The user set the account up to go on with it, so its chats stay.
+    if super::long_token::steps_in(&current) && covered(&session)? {
+        return Ok(true);
+    }
     // An account set to Manual (rigid) keeps its sessions (`SavedAccount::keeps_its_sessions`).
     if registry
         .accounts
@@ -842,7 +846,7 @@ pub(crate) fn signed_in(
     store::write(db, &registry)?;
     for id in &accounts {
         super::epoch::bump(id);
-        super::long_token::night_cover::signed_in(db, id);
+        super::long_token::night_cover::signed_in(state, db, id);
     }
     state.accounts.invalidate();
     restart_given_up(state, db, &accounts);

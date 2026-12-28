@@ -129,9 +129,6 @@ pub(crate) const WINDOW_GLASS_MENU_ALPHA: f32 = 0.78;
 /// A menu's frosted blur samples the desktop behind its native window; a canvas menu has none.
 pub(crate) fn apply_frosted_menu_blur(_window: &gpui::Window) {}
 
-/// A dialog in the page has no window to blur behind either.
-pub(crate) fn apply_frosted_dialog_blur(_window: &gpui::Window) {}
-
 /// The page window's ⋯ menu's stronger blur; the page draws no page window.
 pub(crate) fn apply_raised_menu_blur(_window: &gpui::Window) {}
 

@@ -867,7 +867,7 @@ impl NativeChatView {
 
     /// A soft-fill button (`ask_soft_button`'s look) that opens the chat's dropdown at the press
     /// with `rows` (`{label, command}`), in whichever window the button is drawn: the chat's, or a
-    /// form's popup (resource_modal.rs). The dock's Snooze opens its lengths the same way
+    /// form's floating card (resource_modal.rs). The dock's Snooze opens its lengths the same way
     /// (work_actions.rs).
     pub(super) fn ask_soft_menu_button(
         &self,

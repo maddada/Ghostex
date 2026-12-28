@@ -1367,6 +1367,11 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                         if let Some(sign_in) = sign_in_of(card, choice) {
                             shown["signIn"] = sign_in;
                         }
+                        // The wait goes on after it (a screen that takes two keys), so a card of
+                        // its own stays open for the next one.
+                        if non_final(&choice.answer) {
+                            shown["staysOpen"] = json!(true);
+                        }
                         shown
                     })
                     .collect::<Vec<_>>(),

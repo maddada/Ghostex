@@ -1109,6 +1109,7 @@ fn list_item(
                     let color = match status {
                         ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
                         ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
+                        ListItemStatus::Neutral if p.light => modal_rgba(0x000000, 0.2),
                         ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
                     };
                     div()
