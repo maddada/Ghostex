@@ -1379,8 +1379,7 @@ fn prepare_folder(server: &Server, debug: &Path, linked: bool) -> Res {
     prepare_loose_programs(&bin, debug, linked)
 }
 
-/// The small program chats run for Ghostex's own tools (server/agent-tools).
-#[cfg(not(target_os = "macos"))]
+/// What `ghostex connectors mcp` and `ghostex tools mcp` turn into (server/agent-tools).
 const AGENT_TOOLS: &str = "ghostex-mcp";
 
 /// Linux and Windows: copies (or, `linked`, links) of the programs beside a `zmx` link. On Linux
@@ -1388,7 +1387,7 @@ const AGENT_TOOLS: &str = "ghostex-mcp";
 #[cfg(not(target_os = "macos"))]
 fn prepare_loose_programs(bin: &Path, debug: &Path, linked: bool) -> Res {
     for binary in ["gxserver", "ghostex", AGENT_TOOLS] {
-        // An older build has no small tools program: its chats start `ghostex` for them.
+        // An older build has none.
         if binary == AGENT_TOOLS && !debug.join(AGENT_TOOLS).is_file() {
             let _ = fs::remove_file(bin.join(AGENT_TOOLS));
             continue;
@@ -1510,6 +1509,12 @@ mod test_bundles {
             let staged = bin.join(".ghostex.new");
             fs::copy(&ghostex, &staged)?;
             fs::rename(&staged, bin.join("ghostex"))?;
+        }
+        // A program of its own, not a bundle's, so a copy keeps its signature. An older build has none.
+        let agent_tools = bin.join(super::AGENT_TOOLS);
+        let _ = fs::remove_file(&agent_tools);
+        if debug.join(super::AGENT_TOOLS).is_file() {
+            fs::copy(debug.join(super::AGENT_TOOLS), &agent_tools)?;
         }
         // An older release's gxserver reported the build identity of the package it ran from;
         // its copy runs from this one now, so the identity comes along.
