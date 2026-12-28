@@ -593,10 +593,23 @@ impl InboxPage {
         None
     }
 
-    /// Whether a field of the page's bar or box has the keyboard.
+    /// Whether the page, or a field of its bar or box, has the window's keyboard.
+    ///
+    /// CDXC:FocusRouting 2026-12-28 WHY:
+    /// User: "i can't type in it my input goes away from it instantly when i focus it", of a box in a Live page in Catch up. With Windowless web views on, the page is drawn in the window and a click gives it GPUI's own focus, and the run took the keyboard back on every mouse-up in the Inbox. A page in a browser view of its own keeps the mouse to itself, so there nothing was wrong.
     pub(super) fn live_page_types(&self, window: &Window, cx: &gpui::App) -> bool {
         let live = &self.run_view.live;
-        live.change_box.has_keyboard(window, cx) || live.find.input_focused(window, cx)
+        live.change_box.has_keyboard(window, cx)
+            || live.find.input_focused(window, cx)
+            || (live.view.surface.as_ref())
+                .is_some_and(|surface| surface.read(cx).focus_handle.contains_focused(window, cx))
+    }
+
+    /// Whether the reader is in the page itself, which can hold the keyboard natively.
+    pub(crate) fn live_page_has_keyboard(&self, cx: &gpui::App) -> bool {
+        let live = &self.run_view.live;
+        !live.hidden
+            && (live.view.surface.as_ref()).is_some_and(|surface| surface.read(cx).has_keyboard())
     }
 
     fn live_find(&mut self, command: PageFindCommand, window: &mut Window, cx: &mut Context<Self>) {
