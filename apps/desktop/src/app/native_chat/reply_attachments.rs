@@ -111,7 +111,7 @@ impl NativeChatView {
         let (original, start, end) = if open {
             (original, start, end)
         } else {
-            let kept = self.kept_field_reply();
+            let kept = self.kept_field_reply(self.reply_field_row(&input).as_deref());
             let len = kept.encode_utf16().count();
             (kept, len, len)
         };
@@ -135,7 +135,10 @@ impl NativeChatView {
                 ))
             }) {
                 Some((text, caret)) if open => self.set_reply_text(&input, text, caret, cx),
-                Some((text, _)) => self.keep_field_reply(&text, cx),
+                Some((text, _)) => {
+                    let row = self.reply_field_row(&input);
+                    self.keep_field_reply(row, &text, cx)
+                }
                 None => {
                     error =
                         Some("The picture could not be added. Please paste it again.".to_string())
@@ -156,7 +159,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) {
         // Kept at once, whatever happens to the card next.
-        self.keep_field_reply(&text, cx);
+        self.keep_field_reply(None, &text, cx);
         let Some(handle) = self.reply_popover.handle else {
             return;
         };
@@ -224,13 +227,13 @@ impl NativeChatView {
             .and_then(|input| input.upgrade())
             .filter(|_| self.reply_popover.handle.is_some())
         else {
-            let kept = self.kept_field_reply();
+            let kept = self.kept_field_reply(None);
             let next = if kept.trim().is_empty() {
                 text.trim().to_string()
             } else {
                 format!("{} {}", kept.trim_end(), text.trim())
             };
-            self.keep_field_reply(&next, cx);
+            self.keep_field_reply(None, &next, cx);
             return true;
         };
         let (shown, selected) = {
