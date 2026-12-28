@@ -30,6 +30,9 @@ pub const DRAFT_PUSH_TIMER: &str = "composer.draftPush";
 /// React pushed after every rendered edit. The phone reaches gxserver through one SSH exec per
 /// call, so a short pause stands in for "every edit" without an exec per keystroke; a blur still
 /// pushes at once.
+///
+/// CDXC:SessionSleep 2026-12-28 WHY:
+/// The first character of a message is pushed without the pause: gxserver starts a sleeping chat's agent when its draft is saved (server/src/session_draft_start.rs), and someone who types a short message without pausing would otherwise send it before that start had begun.
 pub const DRAFT_PUSH_IDLE_MS: f64 = 1_000.0;
 
 /// What the cross-device draft rules remember between events.
@@ -88,11 +91,14 @@ pub fn edited(state: &mut ChatState, text: &str, version: Option<&Value>, contex
         cancel_pending_push(state);
         return;
     }
+    // The first character goes at once: gxserver starts a sleeping chat on it.
+    let begins = state.composer.text.trim().is_empty() && !text.trim().is_empty();
     state.composer.draft_sync.pending_push = Some((text.to_string(), version.clone()));
-    state
-        .core
-        .timers
-        .arm(DRAFT_PUSH_TIMER, context.now_ms, DRAFT_PUSH_IDLE_MS);
+    state.core.timers.arm(
+        DRAFT_PUSH_TIMER,
+        context.now_ms,
+        if begins { 0.0 } else { DRAFT_PUSH_IDLE_MS },
+    );
 }
 
 /// Whether `text` stays out of the draft gxserver keeps (for other devices and its Recovered list,

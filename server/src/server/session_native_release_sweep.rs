@@ -146,6 +146,9 @@ fn codex_still_idle(state: &AppState, project: &str, id: &str) -> bool {
         || host["pendingPermissionCount"] != 0
         || !host["lastEventAtMs"]
             .as_i64()
+            .map(|last| {
+                last.max(crate::session_draft_start::last_edit_ms(project, id).unwrap_or(last))
+            })
             .is_some_and(|last| codex_writer_due(last, chrono::Utc::now().timestamp_millis()))
     {
         return false;
@@ -243,6 +246,7 @@ fn select_targets(state: &AppState) -> Vec<(String, String, bool, PickedState)> 
             row,
             activity_changed_at,
             thread_activity.and_then(|activity| activity.last_thread_activity_ms),
+            crate::session_draft_start::last_edit_ms(&project_id, &session_id),
         ) else {
             continue;
         };

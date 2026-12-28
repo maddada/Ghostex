@@ -507,6 +507,8 @@ pub(super) async fn route_chat_http(
         | "/api/acknowledgeSessionChatDraftHandoff" => {
             // A queued prompt is a send too: a repeated `sendRequestId` must not queue it twice.
             let mut body_json = body_json;
+            let saves_own_draft = endpoint.path == "/api/setSessionChatDraft"
+                && matches!(caller, Principal::Owner { .. } | Principal::Device { .. });
             let as_user_log = if matches!(
                 endpoint.path.as_str(),
                 "/api/queueSessionChatPrompt" | "/api/updateSessionChatQueuedPrompt"
@@ -622,6 +624,9 @@ pub(super) async fn route_chat_http(
             crate::session_chat_send::sender_mark::record_as_user_log(as_user_log, &response);
             if response.response.status().is_success() {
                 log_chat_form_send_if_answers(&state, &caller, &body_json);
+                if saves_own_draft {
+                    crate::session_draft_start::draft_saved(&state, &body_json);
+                }
             }
             crate::session_chat_send_diagnostics::record_response(
                 &state,
