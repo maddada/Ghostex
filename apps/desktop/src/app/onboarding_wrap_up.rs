@@ -27,6 +27,11 @@ pub(crate) fn queue_onboarding_wrap_up() {
     WAY_PAGE_PENDING.store(true, Ordering::Relaxed);
 }
 
+/// The page is still to open: something holds it back, or Ghostex isn't in front.
+pub(crate) fn onboarding_wrap_up_pending() -> bool {
+    WAY_PAGE_PENDING.load(Ordering::Relaxed)
+}
+
 pub(crate) fn note_onboarding_hidden_for_settings() {
     ONBOARDING_HIDDEN_FOR_SETTINGS.store(true, Ordering::Relaxed);
 }
