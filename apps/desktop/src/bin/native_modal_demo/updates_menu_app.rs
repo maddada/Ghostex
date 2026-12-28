@@ -2,8 +2,14 @@
 //! (app/titlebar/updates_menu_rows.rs) and the Start menu's rows use
 //! (app/titlebar/actions_menu_rows.rs), so the demo draws those rows from the app's own files.
 //! Colours are the app's dark-theme values.
+pub(crate) mod element {
+    pub(crate) use super::count_badge::*;
+    pub(crate) use super::on_screen::*;
+}
 #[path = "../../app/element/count_badge.rs"]
-pub(crate) mod element;
+mod count_badge;
+#[path = "../../app/element/on_screen.rs"]
+mod on_screen;
 #[allow(dead_code)]
 #[path = "../../app/native_storage/format.rs"]
 pub(crate) mod storage_format;
