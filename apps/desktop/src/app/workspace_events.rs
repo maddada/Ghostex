@@ -955,6 +955,15 @@ impl GhostexGpuiApp {
         payload: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.receive_sidebar_create_project_agent_payload_with_draft_move(payload, None, cx);
+    }
+
+    pub(crate) fn receive_sidebar_create_project_agent_payload_with_draft_move(
+        &mut self,
+        payload: &str,
+        draft_move: Option<crate::app::gx_store::unified_new_session::PendingDraftMove>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let _profile = crate::profiling::span(crate::profiling::Metric::AgentCreate);
         let Ok(message) = gpui_sidebar_create_project_agent_from_json(payload) else {
             return;
@@ -962,12 +971,12 @@ impl GhostexGpuiApp {
         // Only the Windows arm below drives a workspace agent from this payload.
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (message, cx);
+            let _ = (message, draft_move, cx);
         }
         #[cfg(target_os = "windows")]
         {
             if message.preferred_interface == GpuiPreferredAgentInterface::Chat {
-                self.request_windows_agent_chat_launch(message, cx);
+                self.request_windows_agent_chat_launch(message, draft_move, cx);
                 return;
             }
             /*
@@ -980,7 +989,10 @@ impl GhostexGpuiApp {
             and attach metadata.
             */
             let account_id = message.account_id;
+            let agent_effort = message.agent_effort;
             let agent_id = message.agent_id;
+            let agent_model = message.agent_model;
+            let first_input_draft = message.first_input_draft;
             let preferred_interface = message.preferred_interface;
             let project_id = message.project_id;
             let request_id = message.request_id;
@@ -993,6 +1005,9 @@ impl GhostexGpuiApp {
                             project_id.as_str(),
                             agent_id.as_str(),
                             account_id.as_deref(),
+                            first_input_draft.as_deref(),
+                            agent_model.as_deref(),
+                            agent_effort.as_deref(),
                         )
                     })
                     .await;
@@ -1008,6 +1023,7 @@ impl GhostexGpuiApp {
                             return;
                         }
                         this.gx_store_take_created_session(&key, cx);
+                        this.gx_store_finish_draft_move(draft_move, cx);
                         let requested_pane_id = this.agents_workspace.focused_pane;
                         this.local_workspace_latest_focus_key = Some(key.clone());
                         let cleanup_key = key.clone();
