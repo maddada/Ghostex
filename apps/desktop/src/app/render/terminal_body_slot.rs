@@ -74,6 +74,15 @@ impl GhostexGpuiApp {
             if self.session_popup_shows(session_id) {
                 return self.render_session_popup_placeholder(leaf.pane_id, session_id, cx);
             }
+            if let Some(pane) = self.start_failure_in_tab(session_id) {
+                let card = pane.card.clone().into_any_element();
+                return self.render_agents_session_chat_body_frame(
+                    leaf.pane_id,
+                    session_id,
+                    card,
+                    cx,
+                );
+            }
             /*
             CDXC:SessionChat 2026-07-31:
             Chat mode swaps this tab's body for its chat CEF page in the same slot.
