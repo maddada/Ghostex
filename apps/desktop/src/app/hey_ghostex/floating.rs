@@ -102,7 +102,7 @@ pub(super) struct Floating<V> {
 
 impl<V: Render + 'static> Floating<V> {
     /// `under` is a window it must not cover, not even for a moment. macOS sees to that by the level
-    /// of the `piece`, and X11 has nothing for it.
+    /// of the `piece`.
     pub(super) fn open(
         piece: Piece,
         frame: Bounds<Pixels>,
@@ -127,7 +127,7 @@ impl<V: Render + 'static> Floating<V> {
                         ..Default::default()
                     }),
                     focus: false,
-                    show: !(cfg!(target_os = "windows") && under.is_some()),
+                    show: cfg!(target_os = "macos") || under.is_none(),
                     kind: WindowKind::PopUp,
                     is_movable: false,
                     is_resizable: false,
@@ -154,7 +154,7 @@ impl<V: Render + 'static> Floating<V> {
         };
         platform::prepare_floating_window(native, false);
         match under {
-            #[cfg(target_os = "windows")]
+            #[cfg(not(target_os = "macos"))]
             Some(over) => platform::show_window_under(native, over, frame, scale),
             _ => platform::set_window_frame(native, frame, scale),
         }

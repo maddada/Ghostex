@@ -282,14 +282,17 @@ pub(crate) fn back_in_pictures(native: NativeWindow) {
 }
 
 /// Shows a prepared window that opened hidden at `frame`, right under `over`, which it never covers.
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn show_window_under(
     native: NativeWindow,
     over: NativeWindow,
     frame: Bounds<Pixels>,
     scale: f32,
 ) {
+    #[cfg(target_os = "windows")]
     windows::show_under(native, over, frame, scale);
+    #[cfg(target_os = "linux")]
+    x11::show_under(native, over, frame, scale);
 }
 
 /// Lets a window be resized from its edges, no smaller than `min`. GPUI gives a window with no
@@ -948,6 +951,20 @@ mod x11 {
         };
         let aux = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
         let _ = connection.configure_window(native as u32, &aux);
+        let _ = connection.flush();
+    }
+
+    pub(super) fn show_under(native: usize, over: usize, frame: Bounds<Pixels>, scale: f32) {
+        use x11rb::protocol::xproto::StackMode;
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        set_frame(native, frame, scale);
+        let aux = ConfigureWindowAux::new()
+            .sibling(over as u32)
+            .stack_mode(StackMode::BELOW);
+        let _ = connection.configure_window(native as u32, &aux);
+        let _ = connection.map_window(native as u32);
         let _ = connection.flush();
     }
 

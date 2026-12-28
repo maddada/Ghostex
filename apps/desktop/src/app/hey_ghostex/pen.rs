@@ -58,30 +58,43 @@ pub(super) struct Shot {
     windows: Arc<Vec<AppWindow>>,
 }
 
-/// The pictures of `screens`, taken as if the card (`without`) weren't there; none when the computer doesn't allow it.
-pub(super) async fn pictures(
+/// The pictures of `screens`, taken as if the window `without` weren't there; none when the computer
+/// doesn't allow it.
+async fn pictures(
     screens: Vec<Screen>,
     scale: f32,
     without: Option<LeftOut>,
     executor: &BackgroundExecutor,
-) -> Vec<Shot> {
+) -> Vec<(Screen, RgbaImage)> {
     if !grab::screen_access(false) {
         return Vec::new();
     }
-    let places = screens.clone();
-    let windows = executor.spawn(async move { app_windows::read(&places, scale) });
     let shots = screens.into_iter().map(|screen| {
         executor.spawn(async move {
             let picture = grab::grab_area_without(screen.bounds, scale, without)?;
+            Some((screen, picture))
+        })
+    });
+    let shots = futures::future::join_all(shots).await;
+    shots.into_iter().flatten().collect()
+}
+
+/// What takes its time once the pictures are there.
+async fn drawable(
+    pictures: Vec<(Screen, RgbaImage)>,
+    windows: gpui::Task<Vec<AppWindow>>,
+    executor: &BackgroundExecutor,
+) -> Vec<Shot> {
+    let shots = pictures.into_iter().map(|(screen, picture)| {
+        executor.spawn(async move {
             let render = render_image(&picture);
-            Some((screen, picture, render))
+            (screen, picture, render)
         })
     });
     let (windows, shots) = futures::join!(windows, futures::future::join_all(shots));
     let windows = Arc::new(windows);
     shots
         .into_iter()
-        .flatten()
         .map(|(screen, picture, render)| Shot {
             screen,
             picture,
@@ -134,10 +147,18 @@ impl GhostexGpuiApp {
             if !cfg!(target_os = "macos") || left_out.is_none() {
                 cx.background_executor().timer(SETTLE).await;
             }
-            let shots = pictures(screens, scale, left_out, cx.background_executor()).await;
-            if let Some(card) = card {
-                platform::back_in_pictures(card);
+            let executor = cx.background_executor().clone();
+            let places = screens.clone();
+            let windows = executor.spawn(async move { app_windows::read(&places, scale) });
+            let shots = pictures(screens, scale, left_out, &executor).await;
+            match card {
+                Some(card) if left_out.is_some() => platform::back_in_pictures(card),
+                // At once: the rest takes as long again.
+                _ => {
+                    let _ = this.update(cx, |app, cx| app.unhide_hey_ghostex_card(cx));
+                }
             }
+            let shots = drawable(shots, windows, &executor).await;
             let _ = this.update(cx, |app, cx| app.open_hey_ghostex_screens(shots, cx));
         })
         .detach();
@@ -150,13 +171,11 @@ impl GhostexGpuiApp {
         // The cursor may have been chosen meanwhile.
         let wanted = std::mem::replace(&mut talk.opening_pen, false);
         if !wanted || !matches!(talk.stage, Stage::Talking) {
-            self.unhide_hey_ghostex_card(cx);
             return self.show_hey_ghostex_card(cx);
         }
         let places: Vec<Screen> = shots.iter().map(|shot| shot.screen.clone()).collect();
         if places.is_empty() {
             talk.no_pen = true;
-            self.unhide_hey_ghostex_card(cx);
             return self.show_hey_ghostex_card(cx);
         }
         talk.pen_round += 1;
@@ -218,7 +237,6 @@ impl GhostexGpuiApp {
             }
             let _ = app.update(cx, |app, cx| {
                 // Over the pictures, in the place it had.
-                app.unhide_hey_ghostex_card(cx);
                 app.hey_ghostex.card.raise();
                 app.show_hey_ghostex_card(cx);
                 app.hey_ghostex_tools_take_keys(cx);
