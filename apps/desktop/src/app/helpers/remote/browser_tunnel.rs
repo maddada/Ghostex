@@ -51,7 +51,7 @@ impl RemoteBrowserTunnel {
     /// a new one `at` that number (0 for any). `None` when `at` is taken here. Blocks for a moment.
     pub(crate) fn pass_on(&self, there: u16, at: u16) -> Option<PassedOn> {
         let open = |passed_on: &HashMap<u16, passed_on_port::PassedOnPort>| {
-            let here = passed_on.get(&there)?.port;
+            let here = passed_on.get(&there).filter(|port| port.is_open())?.port;
             Some(PassedOn {
                 there,
                 here,
@@ -83,6 +83,12 @@ impl RemoteBrowserTunnel {
         if let Ok(mut passed_on) = self.passed_on.lock() {
             passed_on.remove(&there);
         }
+    }
+    /// A server of this computer got the number that led to the machine's port `there`.
+    pub(crate) fn gave_up_passed_on(&self, there: u16) -> bool {
+        self.passed_on
+            .lock()
+            .is_ok_and(|passed_on| passed_on.get(&there).is_some_and(|port| !port.is_open()))
     }
     pub(crate) fn end_all_passed_on(&self) {
         if let Ok(mut passed_on) = self.passed_on.lock() {

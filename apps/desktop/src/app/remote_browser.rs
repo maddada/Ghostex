@@ -91,6 +91,14 @@ pub(crate) fn remember_passed_on_port(machine_id: &str, port: PassedOn) {
     });
 }
 
+fn forget_passed_on_port(machine_id: &str, there: u16) {
+    SHARED_REMOTE_BROWSER_TUNNELS.with(|shared| {
+        if let Some(entry) = shared.borrow_mut().get_mut(machine_id) {
+            entry.passed_on.retain(|known| known.there != there);
+        }
+    });
+}
+
 /// Whether a tab of the default browser may still show `machine_id`'s page at another computer's
 /// number `here`.
 pub(crate) fn another_computer_had_port(machine_id: &str, here: u16) -> bool {
@@ -141,7 +149,13 @@ fn last_remote_browser_tunnel_port(machine_id: &str) -> Option<u16> {
 
 /// Opens the computer's ports again, each only at the number the browser's tab has.
 fn open_passed_on_ports(machine_id: &str, tunnel: &Arc<RemoteBrowserTunnel>, cx: &gpui::App) {
-    let ports = passed_on_ports(machine_id);
+    let (given_up, ports): (Vec<_>, Vec<_>) = passed_on_ports(machine_id)
+        .into_iter()
+        .partition(|port| tunnel.gave_up_passed_on(port.there));
+    for port in given_up {
+        forget_passed_on_port(machine_id, port.there);
+        tunnel.end_passed_on(port.there);
+    }
     let tunnel = tunnel.clone();
     let open = async move {
         for port in ports {

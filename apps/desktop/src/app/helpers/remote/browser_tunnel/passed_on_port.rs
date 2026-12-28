@@ -6,15 +6,21 @@
 //!
 //! CDXC:Browser 2026-12-28 WHY:
 //! It listens on loopback only, like most dev servers that run here, and what reaches those reaches it: every program and account of this computer, and a computer of the user's that is connected to this one. So one is opened only for a port the user asked to see outside, and kept only when a server answers there. A Share Link never shows what is behind it (CDXC:Sharing 2026-12-28 in server/src/sharing/port_program.rs). The other computer's gxserver still asks for its token behind such a port.
+//!
+//! CDXC:Browser 2026-12-28 WHY:
+//! A server of this computer that starts later on the same number gets it. On macOS and Windows one that listens on every address starts beside this port without an error, and `localhost` would go on showing the other computer's page. So each visit looks for one first (`local_server_wants`), and the port then closes for good. On Linux such a server says itself that the port is in use.
 
 use std::{
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener},
+    sync::Arc,
     time::Duration,
 };
 
 use anyhow::{Result, bail};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(not(target_os = "linux"))]
+use tokio::net::TcpSocket;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 
@@ -25,7 +31,7 @@ const ACCEPTS_WITHIN: Duration = Duration::from_millis(200);
 
 pub(super) struct PassedOnPort {
     pub(super) port: u16,
-    shutdown: watch::Sender<bool>,
+    shutdown: Arc<watch::Sender<bool>>,
 }
 
 impl PassedOnPort {
@@ -38,24 +44,37 @@ impl PassedOnPort {
             .enable_all()
             .build()?;
         let (shutdown, canceled) = watch::channel(false);
+        let shutdown = Arc::new(shutdown);
+        let ends = shutdown.clone();
         std::thread::Builder::new()
             .name("remote-passed-on-port".into())
             .spawn(move || {
                 runtime.block_on(async move {
                     let mut all = tokio::task::JoinSet::new();
                     for listener in listeners {
-                        all.spawn(serve(listener, there, proxy_port, canceled.clone()));
+                        all.spawn(serve(
+                            listener,
+                            there,
+                            proxy_port,
+                            ends.clone(),
+                            canceled.clone(),
+                        ));
                     }
                     while all.join_next().await.is_some() {}
                 });
             })?;
         Ok(Self { port, shutdown })
     }
+
+    /// `false` once a server of this computer got the number.
+    pub(super) fn is_open(&self) -> bool {
+        !*self.shutdown.borrow()
+    }
 }
 
 impl Drop for PassedOnPort {
     fn drop(&mut self) {
-        let _ = self.shutdown.send(true);
+        self.shutdown.send_replace(true);
     }
 }
 
@@ -93,8 +112,10 @@ async fn serve(
     listener: TcpListener,
     there: u16,
     proxy_port: u16,
+    ends: Arc<watch::Sender<bool>>,
     mut canceled: watch::Receiver<bool>,
 ) {
+    let port = listener.local_addr().map_or(0, |address| address.port());
     let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
         return;
     };
@@ -105,6 +126,12 @@ async fn serve(
             _ = canceled.changed() => break,
             _ = connections.join_next(), if !connections.is_empty() => {},
             accepted = listener.accept() => match accepted {
+                Ok((stream, _)) if local_server_wants(port) => {
+                    ends.send_replace(true);
+                    drop(listener);
+                    let _ = hand_over(stream, port).await;
+                    return;
+                }
                 Ok((stream, _)) if connections.len() < CONNECTION_LIMIT => {
                     connections.spawn(async move {
                         let _ = pass_on(stream, there, proxy_port).await;
@@ -116,6 +143,43 @@ async fn serve(
             },
         }
     }
+}
+
+/// Whether a server of this computer listens on every address at `port`, beside this one. Only
+/// binds, never listens, so nothing can connect to it.
+#[cfg(not(target_os = "linux"))]
+fn local_server_wants(port: u16) -> bool {
+    let taken = |socket: io::Result<TcpSocket>, address: IpAddr| {
+        let Ok(socket) = socket else {
+            return false;
+        };
+        // Otherwise a visit that just ended would count. On Windows the option means something else.
+        #[cfg(unix)]
+        let _ = socket.set_reuseaddr(true);
+        socket
+            .bind((address, port).into())
+            .is_err_and(|error| error.kind() == io::ErrorKind::AddrInUse)
+    };
+    taken(TcpSocket::new_v4(), Ipv4Addr::UNSPECIFIED.into())
+        || taken(TcpSocket::new_v6(), Ipv6Addr::UNSPECIFIED.into())
+}
+
+/// Linux refuses such a server its start.
+#[cfg(target_os = "linux")]
+fn local_server_wants(_: u16) -> bool {
+    false
+}
+
+/// The visit that found the server gets its page. By now both listeners here are closed, or close
+/// within a moment.
+async fn hand_over(mut browser: TcpStream, port: u16) -> Result<()> {
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut server = match connect_loopback(port).await {
+        Ok(server) => server,
+        Err(_) => TcpStream::connect((Ipv6Addr::LOCALHOST, port)).await?,
+    };
+    tokio::io::copy_bidirectional(&mut browser, &mut server).await?;
+    Ok(())
 }
 
 async fn pass_on(mut browser: TcpStream, there: u16, proxy_port: u16) -> Result<()> {
