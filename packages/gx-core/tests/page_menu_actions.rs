@@ -17,6 +17,7 @@ fn action(kind: PendingActionKind, failure: Option<&str>) -> PendingAction {
         created_at_ms: 0,
         attempts: 0,
         failure: failure.map(str::to_string),
+        waits: None,
     }
 }
 

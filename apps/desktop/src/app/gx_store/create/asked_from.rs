@@ -231,6 +231,18 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The pane they were on at `asked` made room for what they picked in it (an empty pane of
+    /// Flow), which is still on its way: they did not leave.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn gx_store_pane_made_room(&mut self, asked: &AskedFrom) {
+        let now = self.users_stop();
+        for entry in &mut self.gx_store.create.pending_creates {
+            if entry.asked.stops.iter().any(|at| asked.stops.contains(at)) {
+                entry.asked.stops.push(now.clone());
+            }
+        }
+    }
+
     fn users_stop(&self) -> Option<String> {
         #[cfg(not(ghostex_web))]
         if self.islands_on() {

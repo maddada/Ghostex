@@ -243,6 +243,15 @@ pub(super) fn keep_refused(gxserver_state_dir: &Path, id: &str, note: &str, reas
     });
 }
 
+/// Keeps the words of a request the reader took back before it went out, for the page's box. No
+/// `reason`: nothing went wrong.
+pub(super) fn keep_undone(gxserver_state_dir: &Path, id: &str, note: &str) {
+    let note = note.trim();
+    if !note.is_empty() && note.chars().count() <= CHANGE_NOTE_MAX_CHARS {
+        keep_refused(gxserver_state_dir, id, note, "");
+    }
+}
+
 /// The page that has these words in its box: the one the reader finds next, if it took them.
 pub(super) fn page_with_unsent(
     gxserver_state_dir: &Path,

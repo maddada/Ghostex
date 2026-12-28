@@ -27,6 +27,10 @@ struct ContextJson {
     /// The phone's date order and 24-hour switch; an older phone that sends none keeps the old look.
     #[serde(default)]
     clock_format: ClockFormat,
+    /// How long an answer waits behind its Undo; a phone from before 2026-12-28 sends none, and
+    /// nothing waits there.
+    #[serde(default)]
+    undo_ms: Option<f64>,
 }
 
 pub(crate) fn parse(json: &str) -> Result<ChatContext, String> {
@@ -45,13 +49,17 @@ pub(crate) fn parse(json: &str) -> Result<ChatContext, String> {
             u128::from_be_bytes(entropy::<16>()?),
         ],
     };
-    Ok(ChatContext::at(parsed.now_ms)
+    let context = ChatContext::at(parsed.now_ms)
         .with_utc_offset_minutes(parsed.utc_offset_minutes)
         .with_random_units(random_units)
         .with_random_ids(random_ids)
         .with_formatted_times(parsed.formatted_times)
         .with_clock_reads(parsed.clock_reads)
-        .with_clock_format(parsed.clock_format))
+        .with_clock_format(parsed.clock_format);
+    Ok(match parsed.undo_ms {
+        Some(ms) => context.with_undo_ms(ms.max(0.0) as u64),
+        None => context,
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

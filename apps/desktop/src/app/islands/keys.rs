@@ -79,6 +79,12 @@ fn with_command_and_option(key: &str, shift: bool) -> Option<Action> {
     })
 }
 
+/// The overview's own keys, as a tooltip names them.
+pub(crate) fn overview_chord_label() -> String {
+    let keys = if MAC_KEYS { "cmd+alt+o" } else { "alt+shift+o" };
+    crate::hotkey_label::terminal_overlay_hotkey_chord_label(keys)
+}
+
 /// With Alt and Shift held, on Windows and Linux.
 ///
 /// CDXC:Islands 2026-12-27 WHY:
@@ -211,10 +217,14 @@ pub(crate) fn overview_key_over_the_strip(
 impl GhostexGpuiApp {
     pub(super) fn islands_act(&mut self, action: Action, cx: &mut Context<Self>) {
         // From the Inbox a key that names a place goes there; any other only brings the strip back,
-        // for nobody sees what it would do there.
-        if self.islands_leave_full_page(cx)
-            && !matches!(action, Action::Lane(_) | Action::ToggleOverview)
-        {
+        // for nobody sees what it would do there. So does the overview's while it is behind it.
+        let behind = self.islands_in_overview(cx);
+        let there = match action {
+            Action::Lane(_) => true,
+            Action::ToggleOverview => !behind,
+            _ => false,
+        };
+        if self.islands_leave_full_page(cx) && !there {
             return;
         }
         let stage = self.islands_stage(cx);

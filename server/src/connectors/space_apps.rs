@@ -494,6 +494,7 @@ pub(crate) fn refused_in_space(
 fn cli_app(variable: &str) -> &'static str {
     match variable {
         "GH_CONFIG_DIR" => "github",
+        super::CLAUDE_SLACK_ENV => "slack",
         _ => "googleworkspace",
     }
 }
