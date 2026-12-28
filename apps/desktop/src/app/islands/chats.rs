@@ -826,7 +826,12 @@ impl GhostexGpuiApp {
         };
         // The order the sidebar's row draws them in (native_sidebar/rows.rs).
         let activity = row.activity.as_str();
-        let state: Option<(Hsla, &str)> = if row.awaiting_approval {
+        // A muted project's panes and tabs say nothing of what waits (server/src/inbox_list/mutes.rs).
+        let muted = (self.gx_store.core.presentation().machine(&key.machine))
+            .is_some_and(|machine| machine.project_is_muted(&key.project_id));
+        let state: Option<(Hsla, &str)> = if muted {
+            None
+        } else if row.awaiting_approval {
             Some((rgb(APPROVAL_COLOR).into(), "Waiting for approval"))
         } else if row.has_question() {
             Some((rgb(QUESTION_COLOR).into(), "Question"))
