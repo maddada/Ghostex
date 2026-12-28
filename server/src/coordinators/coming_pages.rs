@@ -6,7 +6,7 @@
 //! CDXC:Coordinators 2026-12-07 WHY:
 //! A thread's page stayed on Being built as "Almost ready" for 5 hours after the coordinator showed it (`ghostex show page.html`) and resolved the thread: its `<title>` differed from the thread title, `coordinator_threads.lastReport` is a 600-char excerpt (`COORDINATOR_THREAD_REPORT_EXCERPT_MAX_CHARS`) that can cut off file paths, `ghostex show` did not clean `.`/`..` or send a remote path, reports often name `page.json` (`ghostex visual build`) or use `file://`/`$HOME`/URL-encoded spellings, and `page_state` mapped a resolved (`done`) thread with a report to `almost` forever. `shown_page` now cleans and canonicalizes `source`, checks the thread's full recent transcript replies, `lastReport`, `lastNote`, brief (`task`) and handed read-grant folders against both the HTML path and its sibling `.json` spec in any path spelling, and falls back to matching the thread's specific job folder (including after `coordinator resolve`); `page_state` now renders any resolved (`done`) thread whose page was never shown as `stopped` (with Drop and Restart) rather than `almost` forever.
 //! CDXC:Coordinators 2026-12-28 WHY:
-//! Two `source = "updating"` rows ("Gx Air prototype: round 1", "Capy against Agent 37, Instabox and Boat") stayed in Inbox > In progress for two days as `[building] by you` after both were replaced or answered under another title: pages without question tags had no `replyToSessionRef`, so Ask for changes targeted the coordinator (`builder == coordinator`); replacing under a new title (`--replaces`), clearing stale `changeRequest` on turn end, answering, withdrawing, or retiring cleared `changeRequest` without settling the `coming_pages` row; and `by_coordinator()` rows were skipped by `shown_page` and `prune_finished_coming_pages` while `page_state` returned `"building"` forever. `note_page_shown_with_replaced` now also matches replaced page titles and disambiguates multi-page threads by path/keyword overlap; every `changeRequest` exit path drops its `updating` row; `prune_finished_coming_pages` self-heals orphaned `updating` rows and already-shown thread pages; `page_state` never reports closed, crashed, sleeping, or finished-without-report threads as `building` or `almost`; and coordinator-held rows idle for 24h leave the user's Inbox and surface in `work_problems_note` for the coordinator instead.
+//! Two `source = "updating"` rows ("Gx Air prototype: round 1", "Capy against Agent 37, Instabox and Boat") stayed in Inbox > In progress for two days as `[building] by you` after both were replaced or answered under another title: pages without question tags had no `replyToSessionRef`, so Ask for changes targeted the coordinator (`builder == coordinator`); replacing under a new title (`--replaces`), clearing stale `changeRequest` on turn end, answering, withdrawing, or retiring cleared `changeRequest` without settling the `coming_pages` row; and `by_coordinator()` rows were skipped by `shown_page` and `prune_finished_coming_pages` while `page_state` returned `"building"` forever. `note_page_shown_with_replaced` now also matches replaced page titles and disambiguates multi-page threads by path/keyword overlap; every `changeRequest` exit path drops its `updating` row; `prune_finished_coming_pages` self-heals orphaned `updating` rows and already-shown thread pages (preserving 2026-12-10: pages without a source file never settle by position); `page_state` renders closed, crashed, or sleeping-without-report threads as `stopped` while sleeping threads that already reported stay `almost`; and coordinator-held `own` rows idle for 24h leave the user's Inbox and surface in `work_problems_note` for the coordinator instead.
 //! SEE-ALSO: server/src/coordinators/panel.rs (rides as `work.beingBuilt`), server/src/visual_pages/publish.rs (`note_page_shown`), server/src/visual_pages/user_actions.rs (`active_change_request_titles_for_coordinator`), packages/gx-chat-core/src/extras/being_built.rs (the Inbox row and list), apps/desktop/src/app/native_chat/being_built.rs and apps/mobile/app/src/chat/native/cards/BeingBuilt.tsx (drawn).
 
 use std::collections::{HashMap, HashSet};
@@ -68,9 +68,9 @@ fn parse_asked_at(asked_at: &str) -> Option<DateTime<Utc>> {
 }
 
 /// When a coordinator-held coming page crosses the 24-hour stale threshold (`None` for thread-owned
-/// pages or unparseable timestamps).
+/// pages, active `source = "updating"` Ask-for-changes pages, or unparseable timestamps).
 pub fn coordinator_page_stale_at(page: &ComingPage) -> Option<DateTime<Utc>> {
-    if !page.by_coordinator() {
+    if !page.by_coordinator() || page.source == "updating" {
         return None;
     }
     Some(parse_asked_at(&page.asked_at)? + Duration::hours(COORDINATOR_OWN_PAGE_STALE_HOURS))
@@ -122,6 +122,13 @@ fn clip(text: &str, max: usize) -> String {
     clipped = clipped.trim_end().to_string();
     clipped.push('\u{2026}');
     clipped
+}
+
+/// A title clipped to [`TITLE_MAX_CHARS`] and normalized the same way stored coming-page rows are
+/// compared (`add_coming_page` clips before storing, so disk page titles over 120 chars must be
+/// clipped identically before comparison).
+pub(crate) fn normalized_clipped_title(title: &str) -> String {
+    normalized(&clip(title, TITLE_MAX_CHARS))
 }
 
 /// A title as compared: lower case, letters and digits only, single spaces.
@@ -1173,7 +1180,7 @@ fn match_keywords(text: &str) -> HashSet<String> {
         "was", "were", "have", "has", "will", "about", "more", "most", "how", "what", "when",
         "where", "why", "which", "who", "live", "page", "pages", "html", "htm", "json", "index",
         "round", "draft", "new", "update", "updated", "updating", "report", "preview", "final",
-        "tmp", "var", "data", "home", "users", "madda", "local", "share", "agent", "work",
+        "tmp", "var", "data", "home", "local", "share", "agent", "work",
     ];
     normalized(text)
         .split_whitespace()
@@ -1279,10 +1286,10 @@ fn shown_page(
     source: Option<&Path>,
     replaced_titles: &[String],
 ) -> Option<i64> {
-    let norm_title = normalized(title);
+    let norm_title = normalized_clipped_title(title);
     let norm_replaced: Vec<String> = replaced_titles
         .iter()
-        .map(|t| normalized(t))
+        .map(|t| normalized_clipped_title(t))
         .filter(|t| !t.is_empty())
         .collect();
     let all = list_open_coming_pages(db);
@@ -1448,7 +1455,7 @@ pub fn settle_replaced_coming_pages(
 ) -> bool {
     let norm_replaced: Vec<String> = replaced_titles
         .iter()
-        .map(|t| normalized(t))
+        .map(|t| normalized_clipped_title(t))
         .filter(|t| !t.is_empty())
         .collect();
     if norm_replaced.is_empty() {
@@ -1460,17 +1467,15 @@ pub fn settle_replaced_coming_pages(
         if page.source == "updating"
             && norm_replaced
                 .iter()
-                .any(|title| normalized(&page.title) == *title)
-        {
-            if db
+                .any(|title| normalized_clipped_title(&page.title) == *title)
+            && db
                 .execute(
                     "UPDATE coordinator_coming_pages SET shownAt = ?2, shownPageId = ?3 WHERE id = ?1 AND shownAt IS NULL AND droppedAt IS NULL",
                     params![page.id, now, page_id],
                 )
                 .is_ok_and(|changed| changed > 0)
-            {
-                settled = true;
-            }
+        {
+            settled = true;
         }
     }
     if settled {
@@ -1600,7 +1605,7 @@ pub(crate) fn prune_settled_coming_pages(
                 let past_grace = parse_asked_at(&page.asked_at).is_some_and(|at| {
                     now.signed_duration_since(at) >= Duration::seconds(UPDATING_ORPHAN_GRACE_SECS)
                 });
-                if past_grace && !active_titles.contains(&normalized(&page.title)) {
+                if past_grace && !active_titles.contains(&normalized_clipped_title(&page.title)) {
                     let _ = db.execute(
                         "UPDATE coordinator_coming_pages SET droppedAt = ?4
                          WHERE id = ?1 AND coordinatorProjectId = ?2 AND coordinatorSessionId = ?3
@@ -1716,19 +1721,28 @@ pub(crate) fn prune_settled_coming_pages(
                 if matching_candidates.is_empty() {
                     continue;
                 }
-                let norm_entry_title = normalized(&entry.title);
-                let source_path = entry.source.as_deref().map(Path::new);
+                let norm_entry_title = normalized_clipped_title(&entry.title);
+                let source_path = entry
+                    .source
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(Path::new);
+                // CDXC:Coordinators 2026-12-10 DECISION: a page with no source file never settles
+                // a thread's coming page by position or guesswork — only by exact title match.
                 let picked = matching_candidates
                     .iter()
                     .copied()
-                    .find(|page| normalized(&page.title) == norm_entry_title)
+                    .find(|page| normalized_clipped_title(&page.title) == norm_entry_title)
                     .or_else(|| {
-                        pick_best_matching_page(
-                            &matching_candidates,
-                            &entry.title,
-                            source_path,
-                            true,
-                        )
+                        source_path.and_then(|src| {
+                            pick_best_matching_page(
+                                &matching_candidates,
+                                &entry.title,
+                                Some(src),
+                                true,
+                            )
+                        })
                     });
                 if let Some(page) = picked {
                     let _ = db.execute(
@@ -1823,6 +1837,7 @@ fn page_state(
         "closed" => ("stopped", "The thread ended, and no page was shown."),
         "done" if !reported_since => ("stopped", "The thread ended before the page was done."),
         "done" => ("stopped", "The thread finished, and no page was shown."),
+        "sleeping" if reported_since => ("almost", ""),
         "sleeping" if remote_offline => ("building", ""),
         "sleeping" if unfinished => ("building", ""),
         "sleeping" => (
@@ -1831,10 +1846,6 @@ fn page_state(
         ),
         _ if reported_since => ("almost", ""),
         _ if unfinished => ("building", ""),
-        "finished" => (
-            "stopped",
-            "The thread ended its turn before the page was done.",
-        ),
         _ if row["stuck"] == true => ("stopped", "The thread stopped before the page was done."),
         _ => ("building", ""),
     }

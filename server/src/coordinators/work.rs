@@ -2071,37 +2071,6 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
             }
             return ("idle", nobody());
         }
-        // If every attached thread has already finished/resolved or gone to sleep (not an offline
-        // remote computer) and the coordinator has not updated the item since it ended, drop to
-        // Not being worked on instead of lingering in In progress.
-        let thread_ended_quietly = |row: &Value| {
-            let state = row["state"].as_str().unwrap_or_default();
-            let remote_offline = row.get("serverId").is_some()
-                && row["detail"].as_str() == Some("Its computer isn't connected");
-            state == "done" || (state == "sleeping" && !remote_offline)
-        };
-        if !threads.is_empty() && threads.iter().all(|row| thread_ended_quietly(row)) {
-            let ended_at = threads
-                .iter()
-                .filter_map(|row| {
-                    row["resolvedAt"]
-                        .as_str()
-                        .or_else(|| row["activeAt"].as_str())
-                        .and_then(parse_time)
-                })
-                .max();
-            let changed_at = parse_time(coordinator_changed_at(item));
-            let coord_updated_after = match (changed_at, ended_at) {
-                (Some(changed), Some(ended)) => changed > ended,
-                _ => false,
-            };
-            if !coord_updated_after {
-                if item.asks.iter().any(WorkAsk::is_open) {
-                    return ("needs", you());
-                }
-                return ("idle", nobody());
-            }
-        }
         return context.coordinator_on(item);
     }
     if item.asks.iter().any(WorkAsk::is_open) {

@@ -195,6 +195,7 @@ fn scan_visual_pages_for_index(
             }
         }
         let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
+            complete = false;
             continue;
         };
         if let Some(cr) = record.get("changeRequest").and_then(Value::as_object) {
@@ -288,8 +289,10 @@ pub(crate) fn active_change_request_titles_for_coordinator(
     };
     let mut titles = std::collections::HashSet::new();
     for (page_id, _) in candidates {
-        let RecordRead::Found(record) = read_record_shared_checked(state_dir, &page_id) else {
-            continue;
+        let record = match read_record_shared_checked(state_dir, &page_id) {
+            RecordRead::Found(record) => record,
+            RecordRead::Missing => continue,
+            RecordRead::ReadFailed => return None,
         };
         if !record["changeRequest"].is_object()
             || record.get("answeredAt").is_some_and(|at| !at.is_null())
@@ -309,19 +312,7 @@ pub(crate) fn active_change_request_titles_for_coordinator(
                 .get("title")
                 .and_then(Value::as_str)
                 .unwrap_or("Live page");
-            let norm = raw
-                .chars()
-                .map(|c| {
-                    if c.is_alphanumeric() {
-                        c.to_ascii_lowercase()
-                    } else {
-                        ' '
-                    }
-                })
-                .collect::<String>()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
+            let norm = crate::coordinators::normalized_clipped_title(raw);
             if !norm.is_empty() {
                 titles.insert(norm);
             }
