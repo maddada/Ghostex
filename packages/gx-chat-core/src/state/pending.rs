@@ -31,6 +31,9 @@ pub struct PendingState {
     /// The counter behind a pending send's id. Monotonic, never reused, so the ids are
     /// deterministic and the core needs no random source.
     pub send_counter: u64,
+    /// The bubbles of the answer that leaves its Undo right now, for the send it makes to take
+    /// over (`session/sends.rs` `release_cards`). Empty between turns.
+    pub leaving_cards: Vec<String>,
     /// Since when the agent has been idle with an accepted send still not in the transcript
     /// (`session/unrecorded.rs`).
     pub unrecorded_idle_since_ms: Option<i64>,
@@ -68,6 +71,18 @@ pub struct PendingSend {
     /// The send has not left yet: it waits for pictures still on their way into the chat box, so
     /// no transcript row can be it (`crate::composer::attaching`).
     pub awaiting_attachments: bool,
+    /// Set while this is an answer from a card that gxserver has not taken yet.
+    pub card: Option<CardSend>,
+}
+
+/// How far an answer from a card is, whose bubble stands in the chat from the press on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardSend {
+    /// It waits behind its Undo: no agent has it, so it is no turn that runs.
+    Undoable,
+    /// It is on its way. A queue row with its words is its own, also when the queue's broadcast
+    /// gets here before the answer that names the row.
+    OnItsWay,
 }
 
 /// A command Ghostex typed into the agent, shown as its own row until the transcript covers it.

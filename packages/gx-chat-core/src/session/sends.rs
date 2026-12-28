@@ -13,12 +13,12 @@
 use crate::session::app_commands::local_command_identities;
 use crate::session::composition::compaction_records;
 use crate::session::constants::{
-    INTERRUPT_MARKER_COMMAND, INTERRUPT_MARKER_LABEL, PENDING_SEND_LIMIT,
+    INTERRUPT_MARKER_COMMAND, INTERRUPT_MARKER_LABEL, PENDING_ID_PREFIX, PENDING_SEND_LIMIT,
 };
 use crate::session::markers::append_marker;
 use crate::session::pending::assign_occurrence;
 use crate::session::working::is_working;
-use crate::state::{ChatContext, ChatState, CommandMarker, PendingSend};
+use crate::state::{CardSend, ChatContext, ChatState, CommandMarker, PendingSend};
 
 /// `nextSessionChatPendingSendId(now)`: `${now}-${counter}`.
 ///
@@ -40,6 +40,9 @@ pub fn begin_send(
     text: &str,
     image_paths: &[String],
 ) -> String {
+    if let Some(id) = take_leaving_card(state, text) {
+        return id;
+    }
     let working = is_working(state);
     let now = context.now_millis();
     let after_message_id = state.messages.list.last().map(|message| message.id.clone());
@@ -64,6 +67,7 @@ pub fn begin_send(
         shell_command: false,
         left_queue_at_ms: None,
         awaiting_attachments: false,
+        card: None,
     };
     let entry = assign_occurrence(&state.pending.sends, entry);
     state.pending.sends.push(entry);
@@ -93,8 +97,77 @@ pub fn begin_card_reply(
         return None;
     }
     let id = begin_send(state, context, text, &[]);
-    state.messages.new_composition_identity();
+    set_card(state, &id, Some(CardSend::OnItsWay));
     state.core.request_publish();
+    Some(id)
+}
+
+fn set_card(state: &mut ChatState, pending_id: &str, card: Option<CardSend>) {
+    let sends = &mut state.pending.sends;
+    if let Some(entry) = sends.iter_mut().find(|entry| entry.id == pending_id) {
+        entry.card = card;
+    }
+    state.messages.new_composition_identity();
+}
+
+/// gxserver put an answer into other words than its bubble has: the chat will record those.
+fn reword_card(state: &mut ChatState, pending_id: &str, text: &str) {
+    let sends = &mut state.pending.sends;
+    if let Some(entry) = sends.iter_mut().find(|entry| entry.id == pending_id) {
+        if entry.text != text {
+            entry.text = text.to_string();
+            state.messages.new_composition_identity();
+        }
+    }
+}
+
+/// The bubble of an answer that waits behind its Undo (`extras/inbox_catch_up/held.rs`), drawn at
+/// the press like any other.
+///
+/// CDXC:Inbox 2026-12-28 WHY: since every answer from the Inbox waits as long as Unsend is set to,
+/// its bubble was drawn when the wait was over: five seconds after the press for this user, on any
+/// connection. It is the same bubble all the way, so nothing moves when the answer leaves.
+pub fn hold_card(state: &mut ChatState, context: &ChatContext, text: &str) -> Option<String> {
+    let id = begin_card_reply(state, context, text)?;
+    hold_send(state, &id);
+    set_card(state, &id, Some(CardSend::Undoable));
+    Some(id)
+}
+
+/// Runs `send`, the sending of an answer whose Undo is over, with its bubbles there for it to take
+/// over. Also returns the ones it did not take: nothing was sent for those.
+pub fn release_cards<T>(
+    state: &mut ChatState,
+    bubbles: &[String],
+    send: impl FnOnce(&mut ChatState) -> T,
+) -> (T, Vec<String>) {
+    state.pending.leaving_cards = bubbles.to_vec();
+    let sent = send(state);
+    (sent, std::mem::take(&mut state.pending.leaving_cards))
+}
+
+/// A waiting bubble whose answer went out as gxserver's copy of it: an echo like any other now.
+pub fn card_went(state: &mut ChatState, pending_id: &str) {
+    let sends = &state.pending.sends;
+    let Some(entry) = sends.iter().find(|entry| entry.id == pending_id) else {
+        return;
+    };
+    let text = entry.text.clone();
+    set_card(state, pending_id, None);
+    update_attaching_send(state, pending_id, &text, true);
+    state.core.request_publish();
+}
+
+/// The waiting bubble that says `text`, which has now left.
+fn take_leaving_card(state: &mut ChatState, text: &str) -> Option<String> {
+    let sends = &state.pending.sends;
+    let at = state
+        .pending
+        .leaving_cards
+        .iter()
+        .position(|id| (sends.iter()).any(|entry| entry.id == *id && entry.text == text))?;
+    let id = state.pending.leaving_cards.remove(at);
+    card_went(state, &id);
     Some(id)
 }
 
@@ -106,18 +179,29 @@ pub fn chat_shows(state: &ChatState, text: &str) -> bool {
         .messages
         .composed
         .iter()
+        .filter(|message| {
+            // The bubble the send is about to take over is not the message itself.
+            let echo = message.id.strip_prefix(PENDING_ID_PREFIX);
+            !echo.is_some_and(|id| {
+                state
+                    .pending
+                    .leaving_cards
+                    .iter()
+                    .any(|leaving| leaving == id)
+            })
+        })
         .filter(|message| matches!(message.role, ghostex_gx_protocol::ChatRole::User));
     let said = composed.flat_map(|message| message.blocks.iter()).any(|block| {
         matches!(block, ghostex_gx_protocol::ChatBlock::Text { text } if normalize_pending_text(text) == words)
     });
-    let sends = &state.pending.sends;
-    said || sends
-        .iter()
+    let pending = &state.pending;
+    said || (pending.sends.iter())
+        .filter(|entry| !pending.leaving_cards.contains(&entry.id))
         .any(|entry| normalize_pending_text(&entry.text) == words)
 }
 
 /// gxserver answered the message `begin_card_reply` drew: a delivered one stays until the
-/// transcript carries it, a refused one goes.
+/// transcript carries it, in the words gxserver gave it (`message`), a refused one goes.
 pub fn settle_card_reply(
     state: &mut ChatState,
     pending_id: &str,
@@ -125,7 +209,12 @@ pub fn settle_card_reply(
 ) {
     match answer {
         Ok(result) => {
+            if let Some(words) = result["message"].as_str().filter(|words| !words.is_empty()) {
+                reword_card(state, pending_id, words);
+            }
+            // Without its row's id, the row is still found by the words.
             if let Some(queued) = result["queuedPromptId"].as_str() {
+                set_card(state, pending_id, None);
                 adopt_queued_prompt_id(state, pending_id, queued);
             }
         }
@@ -331,7 +420,8 @@ pub fn begin_interrupt(state: &mut ChatState, context: &ChatContext) -> bool {
     state.transcript_view.quiet_card = crate::session::working::stopped_at(state);
     // Native Antigravity has already taken the follow-up even if its transcript is late.
     let mut sends = std::mem::take(&mut state.pending.sends);
-    sends.retain(|send| native_antigravity_follow_up(state, send));
+    // An answer from a card is no Enter that may never fire: it goes out, or waits behind its Undo.
+    sends.retain(|send| send.card.is_some() || native_antigravity_follow_up(state, send));
     state.pending.sends = sends;
     state.messages.new_composition_identity();
     let sent_at_ms = context.now_millis();

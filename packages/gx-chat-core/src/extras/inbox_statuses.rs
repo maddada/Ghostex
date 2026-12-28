@@ -36,7 +36,7 @@
 //! apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx (the phone),
 //! server/src/session_chat_open_questions/ (statuses leave the pink dot and never notify).
 
-use ghostex_gx_protocol::suggestion_types;
+use ghostex_gx_protocol::{card_words, suggestion_types};
 use serde_json::{json, Value};
 
 use crate::state::{ChatContext, ChatState};
@@ -329,15 +329,18 @@ fn note_call_runs(state: &ChatState, id_lower: &str, queues: bool, at: Option<us
     let answering = note_key(id_lower);
     let calls = &panels.status_note_calls;
     let behind = &calls[at.unwrap_or(calls.len())..];
-    (panels.board_change_requests.iter())
+    let running = (panels.board_change_requests.iter())
         .filter(|(request_id, _)| !behind.iter().any(|(_, behind, _)| behind == *request_id))
-        .any(|(_, request)| match request {
-            crate::state::PendingBoardChange::MarkNoteSeen { id_lower: own, .. } => own == id_lower,
-            crate::state::PendingBoardChange::AnswerSuggestion { key, queued, .. } => {
-                (queues && *queued) || key.eq_ignore_ascii_case(&answering)
-            }
-            _ => false,
-        })
+        .map(|(_, request)| request);
+    // One without an answer goes again (`coordinator_board::answers`), and still counts as before.
+    let again = (panels.board_changes_waiting.iter()).map(|(request, ..)| request);
+    running.chain(again).any(|request| match request {
+        crate::state::PendingBoardChange::MarkNoteSeen { id_lower: own, .. } => own == id_lower,
+        crate::state::PendingBoardChange::AnswerSuggestion { key, queued, .. } => {
+            (queues && *queued) || key.eq_ignore_ascii_case(&answering)
+        }
+        _ => false,
+    })
 }
 
 fn note_call(request_id: u64, params: Value) -> crate::effect::Effect {
@@ -824,6 +827,7 @@ fn reply_of(id: &str, key: &str, title: &str) -> Value {
 /// suggestion_answers.rs), retrying on its own; a refusal comes back as a toast.
 pub(super) fn answer_suggestion(
     state: &mut ChatState,
+    context: &ChatContext,
     params: &serde_json::Map<String, Value>,
     request_id: u64,
 ) -> Option<crate::effect::Effect> {
@@ -881,6 +885,12 @@ pub(super) fn answer_suggestion(
             .board_answer_versions
             .insert(key.clone(), sent_at);
     }
+    let bubble = (op == "reply")
+        .then(|| {
+            let message = reply_message(&note, &id, &words);
+            crate::session::sends::begin_card_reply(state, context, &message)
+        })
+        .flatten();
     state.core.request_publish();
     let mut call = json!({
         "projectId": state.identity.project_id,
@@ -901,18 +911,33 @@ pub(super) fn answer_suggestion(
     if waits {
         (state.extras.panels.status_note_calls).push((id_lower, request_id, params.clone()));
     }
+    // Kept so that a call gxserver never answered goes again as it was.
+    let calls = &mut state.extras.panels.board_answer_calls;
+    calls.insert(request_id, params.clone());
     state.extras.panels.board_change_requests.insert(
         request_id,
         crate::state::PendingBoardChange::AnswerSuggestion {
             key,
             previous_answer,
             previous_version,
+            bubble,
             // A comment goes back in the box it was written in.
             reply_text: (op != "do" || !words.is_empty()).then(|| words.clone()),
             queued: op == "do",
         },
     );
     (!waits).then(|| note_call(request_id, params))
+}
+
+/// What a Reply on `note` sends (server/src/session_needs_you/suggestion_answers.rs `answer`).
+fn reply_message(note: &Value, id: &str, words: &str) -> String {
+    let (kind, thread) = (text(note, "suggestionType"), text(note, "thread"));
+    let title = suggestion_types::plain_title(text(note, "title"), kind);
+    if kind_of_note(note) == "suggestion" {
+        return card_words::suggestion(title, kind, thread, words);
+    }
+    let id = id.to_ascii_uppercase();
+    card_words::status(title, &id, text(note, "item"), thread, words)
 }
 
 /// An opened or read status as a Recent row, as an answered page's row reads
@@ -1440,12 +1465,13 @@ pub fn section_toggle(id: &str, folded: bool) -> Value {
 /// (`suggestion_reports`).
 pub fn handle(
     state: &mut ChatState,
+    context: &ChatContext,
     params: &serde_json::Map<String, Value>,
     next_request_id: &mut impl FnMut() -> u64,
 ) -> Vec<crate::effect::Effect> {
     let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
     if op == "answer" {
-        return answer_suggestion(state, params, next_request_id())
+        return answer_suggestion(state, context, params, next_request_id())
             .into_iter()
             .collect();
     }
