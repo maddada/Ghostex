@@ -1,6 +1,7 @@
 use super::drag::SidebarDrag;
 use super::drag::SidebarDropTarget;
 use super::drag_source::SidebarDragSource;
+use super::drop_lines::LineRow;
 use super::session_list::{SESSION_HEIGHT, SESSION_INSET_X, SESSION_SPACING, session_card_height};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -105,7 +106,6 @@ impl GhostexGpuiApp {
             .get("isMultiSelected")
             .and_then(Value::as_bool)
             == Some(true);
-        let drop_position = self.native_sidebar_session_drop_line(&session_id);
         let scale = appearance.scale;
         let card_height = session_card_height(session, self.native_session_extra_lines(session));
         // Main Hub's per-computer fold (gx-core `MachineFold`, CDXC:Chief 2026-11-24): this
@@ -585,7 +585,7 @@ impl GhostexGpuiApp {
                 .when(visible || highlighted, |row| row.text_color(chrome_color(0xd8d8d8, 0x292929)))
                 .when(selected, |row| row.child(super::decorations::multi_selected_outline(scale)))
                 // CDXC:Sidebar 2026-09-24 DECISION: User: the drop line between session cards is a straight line, not a top or bottom border that bends into the card's rounded corners; it is the same line project and collection rows use, drawn in the gap beside the card.
-                .when_some(drop_position, |row, position| row.child(super::drag::drop_line(position, scale)))
+                .when(cx.has_active_drag(), |row| row.child(self.native_sidebar.drop_lines.note(LineRow::Session(session_id.clone()), scale, 0.0, 0.0)))
                 .when(!highlighted, |row| row.hover(|row| row.bg(appearance.session_hover)))
                 .when(highlighted, |row| row.child(super::decorations::session_outline(appearance)))
                 .when_some(question_fill, |row, fill| row.bg(fill).hover(move |row| row.bg(fill)))

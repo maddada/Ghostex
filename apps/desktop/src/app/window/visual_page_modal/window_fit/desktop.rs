@@ -138,15 +138,21 @@ mod os {
         frame: Bounds<Pixels>,
         _: bool,
         _: bool,
+        pressed: bool,
         cx: &mut AsyncWindowContext,
     ) {
         let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
             return;
         };
         // Outside any update, as `frame::keep_moved_frame` moves it: AppKit reports the frame at once.
-        platform::set_window_frame(native, frame, 1.0);
+        let on_its_way = if pressed {
+            platform::glide_window_to_frame(native, frame)
+        } else {
+            platform::set_window_frame(native, frame, 1.0);
+            std::time::Duration::ZERO
+        };
         cx.background_executor()
-            .timer(std::time::Duration::from_millis(30))
+            .timer(on_its_way + std::time::Duration::from_millis(30))
             .await;
         // Closed meanwhile, its view is gone.
         if cx.update(|_, _| ()).is_ok() {
@@ -275,6 +281,7 @@ mod os {
 
     pub(in super::super) async fn place(
         frame: Bounds<Pixels>,
+        _: bool,
         _: bool,
         _: bool,
         cx: &mut AsyncWindowContext,
@@ -415,6 +422,7 @@ mod os {
         frame: Bounds<Pixels>,
         was_maximized: bool,
         light: bool,
+        _: bool,
         cx: &mut AsyncWindowContext,
     ) {
         if was_maximized {

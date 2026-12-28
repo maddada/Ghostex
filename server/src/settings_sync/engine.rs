@@ -38,6 +38,8 @@ pub(super) struct Engine<'a> {
     /// The keys of `settings_patch` that only retry a held value (`held_settings::undelivered`),
     /// with no new value from this step.
     pub(super) retry_keys: std::collections::BTreeSet<String>,
+    /// This step shows the report (own_report.rs), so it reads everything again.
+    pub(super) fresh_report: bool,
 }
 
 /// Runs `step` on this computer's entries, one step at a time, and saves them after it.
@@ -72,7 +74,7 @@ pub(super) fn with_engine<T>(
         })?;
     let existed = SyncStore::exists(&db)?;
     let mut loaded = SyncStore::load(&db)?;
-    let loaded_text = serde_json::to_string(&loaded).ok();
+    let loaded_text = loaded.saved_text().ok();
     // Forget old values and undo actions together. Leaving a baseline would export a deletion.
     use super::categories::is_permission_setting;
     loaded.entries.retain(|key, _| !is_permission_setting(key));
@@ -92,11 +94,14 @@ pub(super) fn with_engine<T>(
         spaces_named_apart: false,
         settings_patch: serde_json::Map::new(),
         retry_keys: std::collections::BTreeSet::new(),
+        fresh_report: false,
     };
+    engine.keep_going_back();
     engine.decide_starting_switches(existed);
     let result = step(&mut engine)?;
     // Skills make the stored row a few megabytes; a step that changed nothing doesn't rewrite it.
-    if serde_json::to_string(&engine.store).ok() != loaded_text {
+    let told = engine.what_to_tell();
+    if engine.store.saved_text().ok() != loaded_text {
         engine.store.save(&db)?;
     }
     send_settings_patch(
@@ -104,6 +109,9 @@ pub(super) fn with_engine<T>(
         std::mem::take(&mut engine.settings_patch),
         &engine.retry_keys,
     );
+    if let Some(note) = told {
+        state.event_hub.broadcast(note);
+    }
     Ok(result)
 }
 
@@ -346,6 +354,8 @@ impl Engine<'_> {
         self.welcome(&server_id, &name);
         self.take_over_when_picked();
         self.export_values()?;
+        self.report_own_values()?;
+        self.offer_everything_else();
         self.sync_flow_lanes()?;
         if !self.enabled("spaces/") {
             return Ok(());
@@ -591,10 +601,11 @@ impl Engine<'_> {
     pub(super) fn import(&mut self) -> Result<(), DomainStateError> {
         self.export()?;
         let patch = self.import_values()?;
-        self.back_up_before_following(&patch);
+        self.back_up_before_following(&patch)?;
         // A new value from this step is no retry.
         for key in patch.keys() {
             self.retry_keys.remove(key);
+            self.stop_going_back(key);
         }
         self.settings_patch.extend(patch);
         self.apply_spaces()

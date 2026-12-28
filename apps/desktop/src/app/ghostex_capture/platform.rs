@@ -43,6 +43,13 @@ unsafe extern "C" {
         width: f64,
         height: f64,
     );
+    fn GhostexGpuiCaptureGlideWindowToFrame(
+        native_view: *mut std::ffi::c_void,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    ) -> f64;
     fn GhostexGpuiCaptureCoverScreen(
         native_view: *mut std::ffi::c_void,
         x: f64,
@@ -119,6 +126,26 @@ pub(crate) fn set_window_frame(native: NativeWindow, frame: Bounds<Pixels>, scal
     windows::set_frame(native, frame, scale);
     #[cfg(target_os = "linux")]
     x11::set_frame(native, frame, scale);
+}
+
+/// `set_window_frame` with the motion macOS fills the screen with. Returns how long the window is on
+/// its way.
+#[cfg(target_os = "macos")]
+pub(crate) fn glide_window_to_frame(
+    native: NativeWindow,
+    frame: Bounds<Pixels>,
+) -> std::time::Duration {
+    let points = |side: Pixels| crate::app::app_zoom::system_points(f32::from(side));
+    let seconds = unsafe {
+        GhostexGpuiCaptureGlideWindowToFrame(
+            native as *mut std::ffi::c_void,
+            points(frame.origin.x),
+            points(frame.origin.y),
+            points(frame.size.width),
+            points(frame.size.height),
+        )
+    };
+    std::time::Duration::from_secs_f64(seconds)
 }
 
 /// Lays a prepared window over the whole of `screen` (GPUI's global space), above the menu bar and
