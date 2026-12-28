@@ -363,7 +363,7 @@ impl Scene {
     }
 
     /// CDXC:Islands 2026-12-28 DECISION:
-    /// At the right side of an island the others make room as soon as the card touches the edge, not when the pointer gets there: the card hangs to the right of the pointer, so it was over the edge 0.18 s earlier. The user chose this on a page with both shown, knowing that the middle, where a drop makes a tab, gets narrower for it.
+    /// At the right side of an island the others make room as soon as the card touches the edge, not when the pointer gets there: the card hangs to the right of the pointer, so it was over the edge 0.18 s earlier. The user chose this on a page with both shown, knowing that the middle, where a drop makes a tab, gets narrower for it. The bars were not on that page, so there the pointer still decides.
     fn drop_at(&self, pos: Point) -> Option<(LaneId, Drop)> {
         if !self.in_reach(pos) || self.drag.as_ref().is_some_and(|d| d.aside) {
             return None;
@@ -392,13 +392,8 @@ impl Scene {
             Some(DragSource::Tab(id, _)) => Some(id),
             _ => None,
         };
-        // A tab that has hardly left its place in the bar must not open a column beside it. The
-        // topmost bar goes on above the island: in a maximized window that is the screen's edge.
-        let in_own_bar = own_tab.and_then(|id| base.rect(id)).is_some_and(|r| {
-            (r.x..=r.x + r.w).contains(&p.x) && p.y < r.y + self.header && (p.y >= r.y || r.y < 1.0)
-        });
         // The sidebar draws the card of its own rows, and in the overview islands are small.
-        let by_card = !over && !self.carrying() && !in_own_bar;
+        let by_card = !over && !self.carrying();
         let apart = if over { OVERVIEW_GAP } else { 0.0 };
         let columns: Vec<(usize, f32, f32)> = base
             .columns
@@ -421,7 +416,12 @@ impl Scene {
             }
             let rel = (p.x - x) / w;
             let side = (110.0 / w).min(0.24);
-            let right = match by_card {
+            // A bar takes tabs for as much of its width as before. The topmost one goes on above the
+            // island: in a maximized window that is the screen's edge.
+            let in_bar = |r: Rect| p.y < r.y + self.header && (p.y >= r.y || r.y < 1.0);
+            let tiles = &l.columns[index].tiles;
+            let on_bar = tiles.iter().filter_map(|t| base.rect(t.id)).any(in_bar);
+            let right = match by_card && !on_bar {
                 true => ((GHOST.w - CARD_LEFT) / w).min(0.4),
                 false => side,
             };
@@ -431,7 +431,6 @@ impl Scene {
             if rel > 1.0 - right {
                 return at(Drop::Column { index: index + 1 });
             }
-            let tiles = &l.columns[index].tiles;
             for (i, t) in tiles.iter().enumerate() {
                 let Some(r) = base.rect(t.id) else { continue };
                 if p.y >= r.bottom() && i + 1 < tiles.len() {
