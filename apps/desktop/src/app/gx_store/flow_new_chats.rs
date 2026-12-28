@@ -150,6 +150,7 @@ impl GhostexGpuiApp {
         let presentation = self.gx_store.core.presentation();
         let empty = self.islands_open_sessions().find(|session| {
             session.project_key() == project
+                && !self.gx_store_did_not_start(session)
                 && presentation
                     .session(session)
                     .is_some_and(|row| presentation_draft_is_untouched(row.as_ref()))
@@ -237,12 +238,25 @@ impl GhostexGpuiApp {
     pub(crate) fn gx_store_flow_chat_comes(&self) -> bool {
         let asked = self.gx_store.flow_lanes.asked;
         let presentation = self.gx_store.core.presentation();
-        // The row that stands for it goes when it could not be made.
         let being_made = |session: &SessionKey| {
-            is_pending_session_id(&session.session_id) && presentation.session(session).is_some()
+            is_pending_session_id(&session.session_id)
+                && presentation.session(session).is_some()
+                && !self.gx_store_did_not_start(session)
         };
         asked.is_some_and(|asked| asked.elapsed() <= MAKING)
             || self.islands_open_sessions().any(being_made)
+    }
+
+    /// Whether the row stands for one that could not be made (create/failed_start.rs).
+    #[cfg(not(ghostex_web))]
+    fn gx_store_did_not_start(&self, session: &SessionKey) -> bool {
+        self.failed_start(session)
+            .is_some_and(|failed| !failed.trying)
+    }
+
+    #[cfg(ghostex_web)]
+    fn gx_store_did_not_start(&self, _: &SessionKey) -> bool {
+        false
     }
 
     /// This window made a chat: the row that stands for it until gxserver answers, or the session.

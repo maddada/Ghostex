@@ -2,7 +2,10 @@
 //! one there.
 //!
 //! CDXC:Sharing 2026-12-26 WHY:
-//! A port link now outlives restarts, and after one another project's dev server may have taken the port: the old link would show it to strangers. So a link that came back serves its port only while the program there has the name and the folder it had when the user shared it; until then visitors get the "Back in a moment" page and Share Links says why. A link made in this run is not checked, as before: the user has just looked at what is on the port.
+//! A port link now outlives restarts, and after one another project's dev server may have taken the port: the old link would show it to strangers. So a link that came back serves its port only while the program there has the name and the folder it had when the user shared it; until then visitors get the "Back in a moment" page and Share Links says why. A link made in this run is not held to its program, as before: the user has just looked at what is on the port.
+//!
+//! CDXC:Sharing 2026-12-28 WHY:
+//! Such a link closes too while a program that can never be shared has its port. Ghostex itself opens a port of this computer that leads to a dev server of another computer, for the default browser (`browser_tunnel/passed_on_port.rs`), at the same number when that is free. A link made here for port 3000 whose server had stopped would have shown the other computer's to strangers. Ghostex never takes a number that has a link in the first place (`outside_address.rs`): a look here may be `LOOK_FRESH` old.
 
 use std::time::{Duration, Instant};
 
@@ -80,10 +83,12 @@ pub(super) async fn port_problem(port: u16) -> Option<String> {
     }
 }
 
-/// Keeps a link that came back on the program it was made for.
+/// Keeps a link off a program that can never be shared, and one that came back on the program it
+/// was made for.
 pub(super) struct PortGuard {
     port: u16,
     gxserver_port: u16,
+    came_back: bool,
     shared: Option<PortProgram>,
     last: Mutex<Option<(Instant, Option<String>)>>,
 }
@@ -93,8 +98,17 @@ impl PortGuard {
         Self {
             port,
             gxserver_port,
+            came_back: true,
             shared,
             last: Mutex::new(None),
+        }
+    }
+
+    /// For a link made in this run.
+    pub(super) fn of_new_link(port: u16, gxserver_port: u16) -> Self {
+        Self {
+            came_back: false,
+            ..Self::new(port, gxserver_port, None)
         }
     }
 
@@ -107,10 +121,20 @@ impl PortGuard {
             }
         }
         let (port, gxserver_port, shared) = (self.port, self.gxserver_port, self.shared.clone());
-        let problem =
-            tokio::task::spawn_blocking(move || look(port, gxserver_port, shared.as_ref()))
-                .await
-                .unwrap_or_else(|_| Some(cannot_tell(port)));
+        let came_back = self.came_back;
+        let look = move || {
+            let listeners = read_all_tcp_listeners().ok();
+            look(
+                listeners.as_deref(),
+                port,
+                gxserver_port,
+                came_back,
+                shared.as_ref(),
+            )
+        };
+        let problem = tokio::task::spawn_blocking(look)
+            .await
+            .unwrap_or_else(|_| came_back.then(|| cannot_tell(port)));
         *last = Some((Instant::now(), problem.clone()));
         problem
     }
@@ -120,13 +144,20 @@ fn cannot_tell(port: u16) -> String {
     format!("Ghostex can't tell what is running on port {port}, so the link stays closed.")
 }
 
-fn look(port: u16, gxserver_port: u16, shared: Option<&PortProgram>) -> Option<String> {
-    let Ok(listeners) = read_all_tcp_listeners() else {
-        return Some(cannot_tell(port));
+/// `listeners` is `None` when the system doesn't say. A link made in this run then stays open.
+fn look(
+    listeners: Option<&[TcpListenerDetail]>,
+    port: u16,
+    gxserver_port: u16,
+    came_back: bool,
+    shared: Option<&PortProgram>,
+) -> Option<String> {
+    let Some(listeners) = listeners else {
+        return came_back.then(|| cannot_tell(port));
     };
-    let programs = programs_on(&listeners, port);
+    let programs = programs_on(listeners, port);
     if programs.is_empty() {
-        return Some(nothing_runs(port));
+        return came_back.then(|| nothing_runs(port));
     }
     for program in &programs {
         if check_port_allowed(
@@ -144,4 +175,35 @@ fn look(port: u16, gxserver_port: u16, shared: Option<&PortProgram>) -> Option<S
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn on_3000(command: &str) -> Vec<TcpListenerDetail> {
+        vec![TcpListenerDetail {
+            address: "127.0.0.1".into(),
+            command: Some(command.into()),
+            pid: None,
+            port: 3000,
+        }]
+    }
+
+    #[test]
+    fn a_new_link_closes_when_ghostex_takes_its_port() {
+        let new_link =
+            |listeners: Option<&[TcpListenerDetail]>| look(listeners, 3000, 1, false, None);
+        assert!(new_link(Some(&on_3000("node"))).is_none());
+        assert!(new_link(Some(&on_3000("Ghostex"))).is_some());
+        assert!(new_link(Some(&on_3000("ghostex-gpui.exe"))).is_some());
+        assert!(new_link(Some(&[])).is_none());
+        assert!(new_link(None).is_none());
+    }
+
+    #[test]
+    fn a_link_that_came_back_stays_closed_when_the_system_does_not_say() {
+        assert!(look(None, 3000, 1, true, None).is_some());
+        assert!(look(Some(&[]), 3000, 1, true, None).is_some());
+    }
 }

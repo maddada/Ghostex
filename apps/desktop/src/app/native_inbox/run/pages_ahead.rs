@@ -726,7 +726,7 @@ impl InboxPage {
         Some(Place {
             size: size(
                 (layout.inbox.width - list - at(20.0)).floor(),
-                (layout.inbox.height - at(223.0)).floor(),
+                (layout.inbox.height - at(164.0)).floor(),
             ),
             at: point(origin.x + list + at(8.0), (origin.y + at(97.0)).round()),
             seen: false,

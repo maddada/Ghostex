@@ -32,6 +32,8 @@ mod page_submit;
 mod place;
 mod question_steps;
 mod send_bar;
+mod sender;
+use sender::PageSender;
 mod snooze_popover;
 mod source;
 pub(crate) mod window_fit;
@@ -157,6 +159,14 @@ pub(crate) enum VisualPageModalCommand {
     TryWebRuntimeDownloadAgain,
     /// Closes the window and opens the page in the reader's browser.
     OpenInBrowser { url: String },
+    /// Who sent it was pressed in the bar: the page is put aside and that chat opens where it was
+    /// sent (`at`, epoch ms), in a pane of its own with Option or Alt (`beside`).
+    OpenSender {
+        project_id: String,
+        session_id: String,
+        open: serde_json::Value,
+        beside: bool,
+    },
     /// Saves the page's exported file, built by this computer's gxserver from the page at `url`
     /// (app/visual_page_modal_lifecycle.rs `export_visual_page_to_file`), and keeps the window open.
     ExportPage { url: String },
@@ -203,6 +213,11 @@ pub(crate) struct GpuiVisualPageModalWindow {
     owner_chat: Option<PageOwnerChat>,
     /// gxserver says a question on the page has no answer yet (`source.rs`).
     questions_left: bool,
+    /// Who sent the page: the agent, the chat's name and when (`sender` and `createdAtMs` of
+    /// `readVisualPageSource`; an older gxserver leaves them out).
+    sender: Option<PageSender>,
+    /// How wide the bar's part that holds the sender was painted.
+    sender_room: Rc<std::cell::Cell<Option<f32>>>,
     /// gxserver says the user can ask the agent for changes to this page (`source.rs`).
     can_ask_for_changes: bool,
     /// gxserver says the user can withdraw this page (`source.rs`).
@@ -229,6 +244,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// `title` came with the open (a page card); a page opened from a plain link to its address
     /// has none, so it takes the page's own title once the page reports it.
     title_known: bool,
+    /// The title the page itself last reported.
+    page_title: Option<String>,
     /// What the page is loaded from: `url` with the app's theme and `gx-floating=1`.
     page_url: String,
     surface: Option<Entity<CefSurface>>,
@@ -437,6 +454,8 @@ impl GpuiVisualPageModalWindow {
             key,
             owner_chat,
             questions_left: false,
+            sender: None,
+            sender_room: Rc::default(),
             can_ask_for_changes: false,
             change_box: Default::default(),
             keys_back: false,
@@ -451,6 +470,7 @@ impl GpuiVisualPageModalWindow {
             palette,
             url,
             title_known: title.is_some(),
+            page_title: None,
             title: title.unwrap_or_else(|| "Live page".to_string()),
             page_url,
             surface: None,
@@ -675,10 +695,7 @@ impl GpuiVisualPageModalWindow {
                                     else {
                                         return;
                                     };
-                                    let position = gpui::point(
-                                        origin.x + gpui::px(menu.x),
-                                        origin.y + gpui::px(menu.y),
-                                    );
+                                    let position = origin + menu.place();
                                     let menu = this.open_page_context_menu(menu);
                                     (this.host)(
                                         VisualPageModalCommand::ContextMenu {
@@ -998,15 +1015,22 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// A page opened without a title (a plain link to its address) is named by its own title,
-    /// which its pill shows while it is hidden.
+    /// which its window and its pill while hidden show. So is any page once that title changes:
+    /// the window shows another page or a newer version of it.
     fn take_page_title(&mut self, title: String, cx: &mut Context<Self>) {
         let title = title.trim();
-        if self.title_known || title.is_empty() || title.starts_with("http") {
+        if title.is_empty() || title.starts_with("http") {
+            return;
+        }
+        let before = self.page_title.replace(title.to_string());
+        let changed = before.is_some_and(|before| before != title);
+        if self.title_known && !changed {
             return;
         }
         if self.title != title {
             self.title = title.to_string();
             (self.host)(VisualPageModalCommand::TabChanged, cx);
+            cx.notify();
         }
     }
 
@@ -1238,6 +1262,7 @@ impl GpuiVisualPageModalWindow {
         let on_left = super::round_close_button::close_buttons_on_left();
         let refresh = self.source_changed || self.refreshing;
         let beside = self.beside();
+        let sender = self.sender_button(glass, window, cx);
         // The round buttons with their gaps and inset, and the Refresh pill at its widest.
         let buttons = if beside { 2.0 } else { 5.0 } + if self.place.can_move { 1.0 } else { 0.0 };
         let taken = CONTROL_INSET
@@ -1256,14 +1281,18 @@ impl GpuiVisualPageModalWindow {
             !self.loaded && self.error.is_none() && web_runtime_download_failure().is_none(),
             |this| this.child(modal_spinner(glass.icon)),
         );
-        let status = status.children(self.notice.clone().map(|notice| {
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(px(13.0))
-                .text_color(glass.text)
-                .child(notice)
-        }));
+        let status = status
+            .relative()
+            .child(self.sender_room_probe(cx))
+            .children(sender)
+            .children(self.notice.clone().map(|notice| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.0))
+                    .text_color(glass.text)
+                    .child(notice)
+            }));
         let close = control_button("visual-page-close", ICON_CLOSE, "Close", glass).on_click(
             cx.listener(|this, _, _, cx| {
                 this.close_more_menu(cx);
@@ -1418,6 +1447,9 @@ impl Render for GpuiVisualPageModalWindow {
         if broadcast != self.broadcast_loaded {
             self.broadcast_loaded = broadcast;
             self.reload_page(cx);
+        }
+        if !self.beside() {
+            super::window_name::name_window(window, &self.title, cx);
         }
         let p = self.palette;
         let band = self.top_band(window, cx);

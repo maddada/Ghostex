@@ -468,6 +468,8 @@ pub(super) fn snapshot_from_view(
                     approval_count: space.approval_count,
                     failed_count: space.failed_count,
                     hidden: space.hidden,
+                    muted: space.muted,
+                    muted_waiting: space.muted_waiting,
                     joined_workspace: space.joined_workspace.clone(),
                     logo: space.logo.clone(),
                     logo_is_project: space
@@ -598,6 +600,7 @@ pub(super) fn group_element(
             "approvalCount": core.summary.approval_count,
             "awakeCount": core.summary.awake_count,
             "inactive": core.summary.inactive,
+            "muted": core.project_context.as_ref().is_some_and(|project| project.muted || project.muted_by_space),
         }),
         collapsed: core.collapsed,
         hover_actions_expanded: core.hover_actions_expanded,

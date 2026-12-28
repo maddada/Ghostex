@@ -1163,7 +1163,7 @@ impl GhostexGpuiApp {
                         chief["projectId"].as_str().zip(chief["sessionId"].as_str())
                     else {
                         if let Some(group_id) = staged_group_id.as_deref() {
-                            app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                            app.cancel_agent_launch_placeholder_for_group(None, Some(group_id), cx);
                         }
                         return;
                     };
@@ -1176,19 +1176,19 @@ impl GhostexGpuiApp {
                     let created = matches!(result["status"].as_str(), Some("created" | "replaced"));
                     if !created {
                         if let Some(group_id) = staged_group_id.as_deref() {
-                            app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                            app.cancel_agent_launch_placeholder_for_group(None, Some(group_id), cx);
                         }
                         let row_id =
                             Self::native_sidebar_chief_row_id(&machine, project_id, session_id);
                         app.focus_native_sidebar_chief(&row_id, cx);
                     } else if machine.is_empty() || machine == ghostex_gx_core::LOCAL_MACHINE_ID {
                         if app.discard_created_session_if_placeholder_closed_by_user(
-                            None, project_id, session_id, cx,
+                            None, project_id, session_id, None, cx,
                         ) {
                             return;
                         }
                         let session = ghostex_gx_core::SessionKey::local(project_id, session_id);
-                        app.claim_agent_launch_placeholder(&session, cx);
+                        app.claim_agent_launch_placeholder(&session, None, cx);
                         app.gx_store_open_created_session(
                             &asked,
                             &session,
@@ -1201,6 +1201,7 @@ impl GhostexGpuiApp {
                             Some(&machine),
                             project_id,
                             session_id,
+                            None,
                             cx,
                         ) {
                             return;
@@ -1210,7 +1211,7 @@ impl GhostexGpuiApp {
                             project_id.to_string(),
                             session_id.to_string(),
                         );
-                        app.claim_agent_launch_placeholder(&session, cx);
+                        app.claim_agent_launch_placeholder(&session, None, cx);
                         app.gx_store_open_created_session(
                             &asked,
                             &session,
@@ -1222,7 +1223,7 @@ impl GhostexGpuiApp {
                 }
                 Err(error) => {
                     if let Some(group_id) = staged_group_id.as_deref() {
-                        app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                        app.cancel_agent_launch_placeholder_for_group(None, Some(group_id), cx);
                     }
                     if app.ask_after_native_sidebar_chief_refusal(
                         &machine,

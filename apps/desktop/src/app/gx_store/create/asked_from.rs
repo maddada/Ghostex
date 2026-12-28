@@ -85,7 +85,7 @@ impl GhostexGpuiApp {
             return asked;
         };
         let mut from = entry.asked.clone();
-        from.typing_stays = asked.typing_stays;
+        from.typing_stays &= asked.typing_stays;
         // Classic goes to the row in the click, so the user is on it until they go elsewhere. A row
         // that waited too long is gone by itself.
         if entry.selected

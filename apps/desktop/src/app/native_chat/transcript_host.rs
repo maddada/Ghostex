@@ -69,6 +69,7 @@ impl NativeChatView {
                 .child(self.render_empty_transcript_region(&state, &p, window, cx))
                 .into_any_element()
         } else {
+            self.release_read_quiet_lines();
             let transcript = list(
                 self.list.clone(),
                 cx.processor(|this, index, window, cx| this.transcript_row(index, window, cx)),

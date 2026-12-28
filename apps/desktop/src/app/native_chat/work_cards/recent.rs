@@ -222,7 +222,7 @@ impl NativeChatView {
                             el.child(
                                 div()
                                     .flex_shrink_0()
-                                    .max_w(px(180.0 * s))
+                                    .max_w(px(140.0 * s))
                                     .truncate()
                                     .text_size(px(PROSE_SIZE * 0.93 * s))
                                     .text_color(p.muted)

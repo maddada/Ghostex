@@ -73,6 +73,7 @@ pub mod sidebar_rail;
 pub mod sidebar_rail_off;
 mod sidebar_ui;
 mod sidebar_view;
+mod start_failure;
 pub mod test_files;
 pub mod text_search;
 pub mod unified_sidebar;
@@ -118,7 +119,8 @@ pub use crate::focus::{
     ExternalFocusUpdate, FocusField, FocusOutcome, FocusState,
 };
 pub use crate::inbox_list::{
-    joined_inbox, InboxList, InboxProject, MachineInbox, INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT,
+    joined_inbox, InboxList, InboxProject, MachineInbox, MutedSpace, INBOX_READ_ENDPOINT,
+    INBOX_UPDATE_ENDPOINT,
 };
 pub use crate::inbox_run::{
     InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunGroup, InboxRunKind, InboxRunPhase,
@@ -139,7 +141,7 @@ pub use crate::notification_feeds::{
 };
 pub use crate::overlay::{
     build_pending_presentation_session, is_pending_session_id, PendingSession, SessionPatch,
-    PENDING_SESSION_ID_PREFIX, RENAME_PATCH_TTL_MS,
+    PENDING_SESSION_ID_PREFIX, PENDING_SESSION_KEPT, RENAME_PATCH_TTL_MS,
 };
 pub use crate::presentation_store::{
     json_stringify, snapshot_storage_json, LoadedPresentation, MachinePresentation,
@@ -153,7 +155,7 @@ pub use crate::project_docs::{
     apply_space_row_reorder, can_drop_project_with_worktrees, create_collection,
     keep_spaces_across_collection_edit, move_members_to_space, move_projects_to_collection,
     move_projects_with_worktrees, order_projects_with_worktrees, owns_collection_menu_command,
-    plan_collection_menu_edit, plan_space_editor_result, plan_space_hidden,
+    plan_collection_menu_edit, plan_space_editor_result, plan_space_hidden, plan_space_muted,
     reorder_collection_projects, reorder_spaces, toggle_space_member, CollectionsDocument,
     DropPosition, ProjectOrderItem, SpaceEditorMode, SpaceEditorResult, SpaceMemberKind,
     SpacesDocument, COLLECTIONS_SYNC_DELAY_MS, COLLECTIONS_SYNC_RETRY_DELAY_MS,
@@ -300,6 +302,7 @@ pub use crate::sidebar_ui::{
     COLLAPSE_STORAGE_VERSION, HIDDEN_ITEMS_STORAGE_KEY, MACHINE_TAB_STORAGE_KEY,
     PROJECT_COLLECTIONS_STORAGE_KEY, SIDEBAR_WINDOW_SCOPE_ID,
 };
+pub use crate::sidebar_view::copies_on_other_computers;
 pub use crate::sidebar_view::extension_panel;
 pub use crate::sidebar_view::MergedProjectRow;
 pub use crate::sidebar_view::{
@@ -358,6 +361,10 @@ pub use crate::sidebar_view::{project_sidebar_icon_data_url, project_sidebar_ico
 pub use crate::sidebar_view::{tag_choice, tag_choices, TagChoice};
 pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView};
 pub use crate::sidebar_view::{FolderProblemCause, FolderProblemPath, FolderProblemView};
+pub use crate::start_failure::{
+    agent_short_name, start_failure_words, StartFailure, StartFailureWords, Starting,
+    PROJECT_FOLDER_MISSING,
+};
 pub use crate::workspace_groups::{
     owns_group_command, plan_group_command, CustomTagsPush, CustomTagsPushEffect, GroupCommandPlan,
 };

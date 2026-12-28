@@ -168,6 +168,12 @@ impl GhostexGpuiApp {
         self.island_chat(shell).map(|chat| chat.view.clone())
     }
 
+    /// The chat of `key` in a column of the strip, or in a popup that has it from there.
+    pub(crate) fn island_chat_view_of(&self, key: &SessionKey) -> Option<Entity<NativeChatView>> {
+        let id = self.islands.contents.id_of(key)?;
+        self.islands.chats.get(&id).map(|chat| chat.view.clone())
+    }
+
     pub(crate) fn island_chat_views(&self) -> impl Iterator<Item = &Entity<NativeChatView>> {
         let finishing = self.islands.finishing.iter().map(|(_, chat)| chat);
         let chats = self.islands.chats.values().chain(finishing);
@@ -383,7 +389,7 @@ impl GhostexGpuiApp {
                 true => self.islands.seen_at_rest = Some(key.clone()),
                 false => self.gx_store_acknowledge_attention(key.clone(), cx),
             }
-            if self.gx_store.core.focus().focused_session.as_ref() != Some(&key) {
+            if self.gx_store.session_in_front() != Some(&key) {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);
             }
@@ -452,6 +458,9 @@ impl GhostexGpuiApp {
     }
 
     fn ensure_island_chat(&mut self, id: ContentId, cx: &mut Context<Self>) {
+        if self.island_is_failed_start(id) {
+            return;
+        }
         if let Some(chat) = self.islands.finishing.take(id) {
             self.islands.chats.insert(id, chat);
         }
@@ -692,6 +701,10 @@ impl GhostexGpuiApp {
             let Some(key) = self.islands.contents.key(id).cloned() else {
                 continue;
             };
+            // No list has it. It stays until its card is closed.
+            if self.failed_start(&key).is_some() {
+                continue;
+            }
             // A computer that is not connected says nothing about its sessions.
             let Some(loaded) = store.loaded_live(&key.machine) else {
                 continue;
@@ -789,9 +802,13 @@ impl GhostexGpuiApp {
                     return Some((id, self.island_view_face(id, view)));
                 }
                 let key = self.islands.contents.key(id)?;
+                let failed = self.failed_start(key);
+                let failed = failed.map(|failed| Body::Failed(failed.card().clone()));
                 let chat = self.islands.chats.get(&id);
                 let chat = chat.map(|chat| Body::Chat(chat.view.clone()));
-                let body = chat.or_else(|| self.island_terminal_pane(id).map(Body::Terminal));
+                let body = failed
+                    .or(chat)
+                    .or_else(|| self.island_terminal_pane(id).map(Body::Terminal));
                 // The popup draws it, also while its island still fades.
                 let body = body.filter(|_| !self.is_popped_out(id));
                 Some((id, self.island_face(key, body)))
@@ -830,7 +847,12 @@ impl GhostexGpuiApp {
         };
         // The order the sidebar's row draws them in (native_sidebar/rows.rs).
         let activity = row.activity.as_str();
-        let state: Option<(Hsla, &str)> = if row.awaiting_approval {
+        // A muted project's panes and tabs say nothing of what waits (server/src/inbox_list/mutes.rs).
+        let muted = (self.gx_store.core.presentation().machine(&key.machine))
+            .is_some_and(|machine| machine.project_is_muted(&key.project_id));
+        let state: Option<(Hsla, &str)> = if muted {
+            None
+        } else if row.awaiting_approval {
             Some((rgb(APPROVAL_COLOR).into(), "Waiting for approval"))
         } else if row.has_question() {
             Some((rgb(QUESTION_COLOR).into(), "Question"))
@@ -852,11 +874,15 @@ impl GhostexGpuiApp {
             },
             view_icon: None,
             view_rows: Vec::new(),
-            terminal: matches!(body, Some(Body::Terminal(_))),
+            terminal: matches!(body, Some(Body::Terminal(_)))
+                || self
+                    .failed_start(key)
+                    .is_some_and(|failed| failed.is_terminal()),
             page: None,
             dot: state.map(|(color, _)| color),
             doing: state.map(|(_, doing)| doing),
             both: !row.is_draft
+                && !matches!(body, Some(Body::Failed(_)))
                 && self.session_chat_agent(key).is_some()
                 && (!row.non_cli_mode
                     || agents_in_terminal::shown(

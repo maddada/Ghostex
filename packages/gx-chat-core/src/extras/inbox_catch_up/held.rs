@@ -171,6 +171,7 @@ fn said(state: &ChatState, action: &UserAction, how: &str) -> String {
             ActionKind::InboxStatuses if field("answer") == Some("do") => {
                 crate::extras::suggestion_queue::said(state).to_string()
             }
+            ActionKind::RecentReply if field("undoLabel").is_none() => "Replied".to_string(),
             ActionKind::QuestionsReply
             | ActionKind::InlineAnswerText
             | ActionKind::InboxStatuses => "Replied".to_string(),
@@ -207,6 +208,7 @@ fn typed(action: &UserAction) -> Option<&str> {
         ActionKind::InlineAnswerText | ActionKind::RequestPageChanges => field("text"),
         ActionKind::InboxStatuses if field("answer") == Some("reply") => field("text"),
         ActionKind::CoordinatorBoardAnswer if field("op") == Some("reply") => field("label"),
+        ActionKind::RecentReply if field("op") == Some("reply") => field("text"),
         _ => None,
     }
     .filter(|words| !words.trim().is_empty())

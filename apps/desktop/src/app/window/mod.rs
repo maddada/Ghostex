@@ -93,6 +93,7 @@ pub(crate) mod update_available_modal;
 pub(crate) mod usage_window;
 pub(crate) mod visual_page_modal;
 pub(crate) mod web_runtime_prompt_modal;
+pub(crate) mod window_name;
 pub(crate) mod work_link_picker_modal;
 
 pub(crate) use add_project_modal::*;

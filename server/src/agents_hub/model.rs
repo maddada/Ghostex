@@ -157,6 +157,9 @@ pub(crate) struct HubBuiltInSkill {
     /// The plugin it comes from, or `None` for one the agent ships.
     pub plugin: Option<String>,
     pub skill_file: String,
+    /// For one in another agent's folder (Antigravity reads Claude's), that agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_of: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -171,6 +171,7 @@ pub fn run() -> Result<(), JsValue> {
         app::helpers::apply_settings_theme_colours();
     }
     app.with_assets(assets::GhostexAssets).run(|cx: &mut App| {
+        shared_settings::sync_app_zoom(cx);
         // A Mac browser gets the Mac text editing keys in every text input (the chat composer's Cmd+Backspace and friends).
         cx.set_global(gpui_component::input::MacTextKeys(
             terminal_element::uses_macos_text_editing(),

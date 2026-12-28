@@ -721,7 +721,7 @@
     {
       "key": "chatQuietViewExpandLast",
       "title": "Expand the last turn in Quiet View",
-      "subtitle": "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.",
+      "subtitle": "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
       "section": "chatTranscript",
@@ -10216,7 +10216,7 @@
     {
       "key": "interfaceScalePercent",
       "title": "Scale (%)",
-      "subtitle": "Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. The top bar of Flow's panes and the notifications list follow it. Other menus, dialogs and Classic's header keep their size. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.",
+      "subtitle": "Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.",
       "tab": "sizeZoom",
       "tabTitle": "Size & Zoom",
       "group": "appearance",
@@ -10548,7 +10548,7 @@
     {
       "key": "updatesUpdateAll",
       "title": "Update all",
-      "subtitle": "Updates everything the shown machine lists that has an update (Update all machines, beside the machine picker, updates every connected machine): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.",
+      "subtitle": "Updates everything the shown machine lists that has an update (Update all computers, at the top, updates every connected computer): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.",
       "tab": "updates",
       "tabTitle": "Updates",
       "section": "updates",
@@ -11115,8 +11115,8 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [
-        "allPanes",
         "flow",
+        "allPanes",
         "search",
         "heyGhostex",
         "allAutomations",
@@ -11142,8 +11142,8 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [
-        "allPanes",
         "flow",
+        "allPanes",
         "search",
         "settings"
       ],
