@@ -331,6 +331,9 @@ pub(crate) fn outside_notice_card(
         .w(width)
         .occlude()
         .cursor_default()
+        // The chat follows a press anywhere in the window for its text selection.
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .rounded(radius)
         .border_1()
         .border_color(titlebar_popup_menu_border_color())

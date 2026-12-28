@@ -193,7 +193,7 @@ impl GhostexGpuiApp {
             };
             if let Some(popup) = popup {
                 let words = ghostex_i18n::tr_args(
-                    "This link's page runs on {computer} and might not work in your browser. Click the link again to open it anyway.",
+                    "This page runs on {computer}. Choose it again to open it anyway.",
                     &[("computer", &ask.computer)],
                 );
                 popup.update(cx, |popup, cx| popup.show_notice(words, cx));
