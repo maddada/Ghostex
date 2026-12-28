@@ -42,6 +42,7 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::progress_indicators::*;
 use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::model::titlebar_mode::*;
+use crate::app::window::settings_modal::fields::short_version;
 use crate::app::window::titlebar_panels::*;
 use crate::prelude::*;
 
@@ -390,12 +391,12 @@ fn ghostex_update_icon_face(
 /// The tooltip of the agent and tool updates' face: what waits, by name, since the face shows only
 /// a count ("OpenCode 2.6.6-1", "OpenCode and Claude Code", "OpenCode, Claude Code and 2 more").
 fn updates_waiting_tooltip(items: &[serde_json::Value]) -> String {
-    let named: Vec<(String, Option<&str>)> = items
+    let named: Vec<(String, Option<String>)> = items
         .iter()
         .map(|item| {
             (
                 super::updates_menu_rows::item_label(item),
-                item["latest"].as_str().filter(|latest| !latest.is_empty()),
+                item["latest"].as_str().and_then(short_version),
             )
         })
         .filter(|(name, _)| !name.is_empty())
