@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 use ghostex_gx_chat_core::transcript::message_time::{age_label, age_label_changes_at};
 use ghostex_gx_core::ProjectKey;
 use ghostex_islands_core::metrics::RADIUS;
-use ghostex_islands_core::{Action, Frame, Lane, LaneId, Rect, RowFrame, geom::smoothstep};
+use ghostex_islands_core::{
+    Action, ContentId, Frame, Lane, LaneId, Rect, RowFrame, geom::smoothstep,
+};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, Entity, EventEmitter, FontWeight, Hsla,
     InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
@@ -139,6 +141,7 @@ impl GhostexGpuiApp {
         stage: &Entity<IslandsStage>,
         cx: &mut Context<Self>,
     ) {
+        self.message_boxes_used();
         let Some(list) = self.gx_store_flow_list() else {
             return;
         };
@@ -177,6 +180,32 @@ impl GhostexGpuiApp {
                 _ => stage.update(cx, |stage, cx| _ = stage.act(Action::DropLane(lane), cx)),
             }
         }
+    }
+
+    /// The strips that a message box among `gone` is in. It was put away unused, so nobody opened
+    /// anything there, and with nothing else in it the strip goes along.
+    pub(super) fn message_boxes_of(
+        &mut self,
+        gone: &[ContentId],
+        stage: &Entity<IslandsStage>,
+        cx: &Context<Self>,
+    ) -> Vec<LaneId> {
+        let boxes = &mut self.islands.lanes.message_boxes;
+        let gone = gone.iter().filter(|id| boxes.remove(id));
+        let lanes = &stage.read(cx).scene.lanes;
+        gone.filter_map(|id| lanes.all().find(|lane| lane.place(*id).is_some()))
+            .map(|lane| lane.id)
+            .collect()
+    }
+
+    /// One that was written in is a chat like any other.
+    pub(super) fn message_boxes_used(&mut self) {
+        let mut boxes = std::mem::take(&mut self.islands.lanes.message_boxes);
+        boxes.retain(|id| {
+            let session = self.islands.contents.key(*id);
+            session.and_then(|session| self.gx_store_chat_is_unused(session)) != Some(false)
+        });
+        self.islands.lanes.message_boxes = boxes;
     }
 
     pub(super) fn empty_project_asked(

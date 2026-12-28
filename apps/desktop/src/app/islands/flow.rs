@@ -7,7 +7,7 @@
 //! CDXC:Islands 2026-12-25 DECISION:
 //! User (Q135, "One strip per project"): "for each project you have in sidebar that's 1 project in flow mode and u can open sessions and view panes and close them in the flow mode main area". So a strip can't be made, named, merged or deleted. The sidebar's No project and Ghostex AI are one strip each like any project, where every chat of theirs had one of its own before.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use ghostex_gx_core::flow_lanes::FlowList;
@@ -35,6 +35,8 @@ pub(super) struct LaneBook {
     visited: Vec<LaneId>,
     /// The empty message box was put up since the strip had something open.
     boxed: bool,
+    /// The unused chats that are all there is of their strip: a message box, which nobody opened.
+    pub(super) message_boxes: HashSet<ContentId>,
     /// A chat goes to another lane by the user's hand in the sidebar, and the view stays.
     stays: bool,
     /// The window came back from Classic, where another Space may have been picked since, and the

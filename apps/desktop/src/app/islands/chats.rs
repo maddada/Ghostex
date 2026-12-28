@@ -9,7 +9,7 @@ use ghostex_gx_core::{
     ExternalFocusUpdate, Intent, MachineId, SessionKey,
     session_chat_view_unavailable_showing_cloud_pages, session_claude_cloud_page,
 };
-use ghostex_islands_core::{Content, ContentId, ContentKind};
+use ghostex_islands_core::{Action, Content, ContentId, ContentKind};
 use ghostex_settings_catalog::agents_in_terminal;
 use gpui::{AppContext as _, Context, Entity, Hsla, SharedString, Window, rgb};
 
@@ -754,9 +754,13 @@ impl GhostexGpuiApp {
             stage.update(cx, |stage, cx| stage.remove_contents(&[id], cx));
         }
         if let Some(stage) = self.islands.stage.clone() {
+            let boxes = self.message_boxes_of(&news.gone, &stage, cx);
             self.islands_remember(&news.gone, cx, |_, cx| {
                 stage.update(cx, |stage, cx| stage.remove_contents(&news.gone, cx));
             });
+            for lane in boxes {
+                stage.update(cx, |stage, cx| _ = stage.act(Action::DropLane(lane), cx));
+            }
         }
         for id in news.gone {
             self.popped_out_ended(id, cx);

@@ -80,6 +80,12 @@ impl GhostexGpuiApp {
         chats
     }
 
+    /// Nothing was written in it yet. `None` when it is not there (any more).
+    pub(crate) fn gx_store_chat_is_unused(&self, session: &SessionKey) -> Option<bool> {
+        let row = self.gx_store.core.presentation().session(session)?;
+        Some(presentation_draft_is_untouched(row.as_ref()))
+    }
+
     /// The project chats without one are in, on this computer.
     pub(crate) fn gx_store_no_project(&self) -> Option<ProjectKey> {
         let local = self
