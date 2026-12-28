@@ -56,7 +56,10 @@ function ManageEmbedMedia({ media, path, revision }: { media: 'audio' | 'video';
           onLoadedMetadata={(event) => {
             // Sound without a picture: an HEVC video on a computer that can't decode HEVC.
             const { currentTarget: video } = event;
-            if (!video.videoWidth && !video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"')) setFailed(true);
+            const maybeHevc = /\.(mp4|m4v|mov)$/i.test(path);
+            if (maybeHevc && !video.videoWidth && !video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"')) {
+              setFailed(true);
+            }
           }}
           playsInline
           preload='metadata'

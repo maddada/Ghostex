@@ -9,7 +9,7 @@
  path is printed. A copy that is already there and matches the pin is used as it is.
 
  CDXC:CefRuntime 2026-12-27 DECISION:
- User: "Please do the MP4. I need the MP4 to be working ... I think we're going to use the one from the Open Code team, right? We can use that browser directly, which includes this MP4." So Ghostex packages the CEF build of anomalyco/cef-builds, which has the H.264, AAC and HEVC decoders the official CEF builds leave out, instead of the official one. It is the same CEF and Chromium version as the pinned cef-rs, and never an older one. It is read only while Ghostex is built: people download our own signed component, whose version ends in `componentSuffix`, so a Ghostex from before this keeps its own browser.
+ User: "Please do the MP4. I need the MP4 to be working ... I think we're going to use the one from the Open Code team, right? We can use that browser directly, which includes this MP4." So Ghostex packages the CEF build of anomalyco/cef-builds, which has the H.264 and AAC decoders the official CEF builds leave out (HEVC plays only where the computer itself decodes it), instead of the official one. It is the same CEF and Chromium version as the pinned cef-rs, and never an older one. It is read only while Ghostex is built: people download our own signed component, whose version ends in `componentSuffix`, so a Ghostex from before this keeps its own browser.
  SEE-ALSO: apps/desktop/build.rs (emit_cef_component_version), cef-distribution.sh, build-windows-app.ps1.
 */
 import { spawnSync } from 'node:child_process';
