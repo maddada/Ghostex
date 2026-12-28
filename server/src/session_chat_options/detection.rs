@@ -431,6 +431,13 @@ pub(crate) fn acp_terminal_notice(
                         .to_string(),
                 )
             };
+            let actions = if kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+                && crate::session_chat_notice::family_supports_input_rejected_rewind(family)
+            {
+                vec![SessionChatTerminalNoticeAction::rewind_last_message()]
+            } else {
+                Vec::new()
+            };
             return Some(
                 SessionChatTerminalNotice::new(
                     kind,
@@ -440,6 +447,7 @@ pub(crate) fn acp_terminal_notice(
                 )
                 .with_detail(detail)
                 .with_details(Some(message.to_string()))
+                .with_actions(actions)
                 .with_input_blocking(false),
             );
         }
@@ -2086,6 +2094,33 @@ mod neon_hub_tests {
         assert!(!notice.blocks_input());
         assert!(notice.blocks_queued_delivery());
         assert!(!crate::accounts::recovery::retryable(&notice));
+        assert_eq!(
+            notice
+                .actions
+                .first()
+                .map(|a| (a.id.as_str(), a.label.as_str())),
+            Some((
+                crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE,
+                "Rewind last message",
+            ))
+        );
+
+        let antigravity = json!({
+            "family": "antigravity",
+            "lastError": {
+                "code": "badRequest",
+                "message": "The audio input is too long.",
+            }
+        });
+        let ag_notice = acp_terminal_notice(Some(&antigravity), None).expect("antigravity notice");
+        assert_eq!(
+            ag_notice.kind,
+            crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+        );
+        assert!(
+            ag_notice.actions.is_empty(),
+            "non-rewindable agents must not offer Rewind last message"
+        );
     }
 
     #[test]

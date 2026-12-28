@@ -711,12 +711,14 @@ impl NativeChatView {
                 .as_array()
                 .zip(position)
                 .and_then(|(choices, position)| choices.get(position));
-            // Trust and Remember is click-only, like the host's
-            // `terminalNoticeActionShortcutEligible` says.
+            // Click-only notice actions (Trust and Remember, Sign in, Rewind last message, etc.)
+            // never claim Cmd+Enter so an attachment-only send still goes through.
             let has_action = primary
                 && notice["actions"].as_array().is_some_and(|actions| {
                     actions.iter().any(|action| {
-                        action["answer"].is_object() && action["kind"] != "trustAndRemember"
+                        action["answer"].is_object()
+                            && action["kind"] != "trustAndRemember"
+                            && action["shortcutEligible"] != false
                     })
                 });
             let standalone_dialog = notice["dialog"]["rows"]
