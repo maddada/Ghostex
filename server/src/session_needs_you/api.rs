@@ -495,16 +495,8 @@ pub(crate) fn handle_needs_you_request_with_window(
                 return Ok(added);
             }
             let caller_session = session_of(repository, &project_id, &session_id)?;
-            let automation_target = crate::automations::automation_reports_to_of(&caller_session)
-                .filter(|target| {
-                    (target.project_id != project_id || target.session_id != session_id)
-                        && crate::automations::live_session_title(
-                            repository,
-                            &target.project_id,
-                            &target.session_id,
-                        )
-                        .is_some()
-                });
+            let automation_target =
+                reports_to(repository, &caller_session, &project_id, &session_id);
             let (owner_pid, owner_sid) = match &automation_target {
                 Some(target) => {
                     let prefix = format!("From automation \"{}\"", target.automation_name);
@@ -1648,6 +1640,24 @@ pub(crate) fn drop_ghostex_item(
         changed(state, db, repository, project_id, session_id, &record);
     }
     Ok(())
+}
+
+/// The chat that gets the to-dos of an automation's run instead of the run's own chat.
+pub(crate) fn reports_to(
+    repository: &DomainRepository<'_>,
+    session: &Value,
+    project_id: &str,
+    session_id: &str,
+) -> Option<crate::automations::AutomationReportTarget> {
+    crate::automations::automation_reports_to_of(session).filter(|target| {
+        (target.project_id != project_id || target.session_id != session_id)
+            && crate::automations::live_session_title(
+                repository,
+                &target.project_id,
+                &target.session_id,
+            )
+            .is_some()
+    })
 }
 
 /// After a write: the frames' copy, waiting-window target sync, the chat on every client,

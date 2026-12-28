@@ -140,10 +140,11 @@ fn is_allowlisted_ghostex_args(args: &[String]) -> bool {
         (
             "connectors",
             Some(
-                "sign-in" | "signin" | "login" | "reconnect" | "connect" | "refresh" | "status"
-                | "list" | "ls" | "gh" | "gws" | "executor",
+                "sign-in" | "signin" | "login" | "connect" | "refresh" | "status" | "list" | "ls"
+                | "gh" | "gws" | "executor",
             ),
         ) => true,
+        ("connectors", Some("reconnect")) => is_connector_sign_in(args),
         ("cloud", Some("connect" | "providers" | "status" | "list" | "ls")) => true,
         ("account-login", Some("claude" | "codex")) => true,
         ("accounts", Some("status" | "list" | "hub")) => true,
@@ -162,15 +163,37 @@ fn is_allowlisted_ghostex_args(args: &[String]) -> bool {
     }
 }
 
-/// What the button of a runnable command says: "Sign in" when that is what the command does, else
+/// Whether this is the command Ghostex itself puts on a "Sign in to …" row
+/// (server/src/connectors/agent/sign_in_row.rs), word for word.
+///
+/// CDXC:Connectors 2026-12-28 WHY:
+/// Its button says only "Sign in" and the command isn't shown, and any agent can put a command on a row. The CLI also takes `--server <address>`, which would have let a row called "Sign in to Linear" open whatever that address answers. So nothing but this exact shape runs or gets those words.
+fn is_connector_sign_in(args: &[String]) -> bool {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let ["connectors", "reconnect", id, "--workspace", workspace, "--wait", minutes, "--no-todo"] =
+        words.as_slice()
+    else {
+        return false;
+    };
+    let of = |text: &str, allowed: fn(&char) -> bool| {
+        !text.is_empty() && text.chars().all(|letter| allowed(&letter))
+    };
+    id.strip_prefix("srv-")
+        .is_some_and(|hex| of(hex, char::is_ascii_hexdigit))
+        && !workspace.starts_with('-')
+        && of(workspace, |letter| {
+            letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_' | '.')
+        })
+        && of(minutes, char::is_ascii_digit)
+}
+
+/// What the button of a runnable command says: "Sign in" for Ghostex's own sign-in rows, else
 /// nothing, and each app uses its own "Run it" words.
 pub fn run_label(raw: &str) -> &'static str {
-    let words = parse_runnable_command(raw).unwrap_or_default();
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    match words.as_slice() {
-        ["connectors", "reconnect" | "sign-in" | "signin" | "login", ..]
-        | ["connectors", "gh" | "gws", "sign-in" | "signin" | "login", ..] => "Sign in",
-        _ => "",
+    if parse_runnable_command(raw).is_some_and(|args| is_connector_sign_in(&args)) {
+        "Sign in"
+    } else {
+        ""
     }
 }
 
