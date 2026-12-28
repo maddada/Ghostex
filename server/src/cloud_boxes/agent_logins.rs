@@ -807,6 +807,7 @@ fn place(
     if cancelled {
         return Err(CANCELLED.to_string().into());
     }
+    super::pasted_token::note_limits(&person.id, &checked);
     Ok(())
 }
 

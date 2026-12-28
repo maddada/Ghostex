@@ -35,7 +35,7 @@ mod kept;
 pub(crate) mod night_cover;
 mod receive;
 mod send;
-mod usage;
+pub(crate) mod usage;
 mod wizard;
 
 use std::collections::BTreeMap;
@@ -111,6 +111,7 @@ pub(crate) fn start(state: Arc<AppState>) {
         kept::load(db);
     }
     tokens::load(&state.paths);
+    usage::load(&state.paths, db.as_deref());
     night_cover::start(state.clone(), db.as_deref());
     send::start(state);
 }

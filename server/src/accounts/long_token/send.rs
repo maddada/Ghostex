@@ -54,18 +54,22 @@ pub(super) fn start(state: Arc<AppState>) {
                 _ = WAKE.notified() => {}
             }
             let usage_due = usage_at.is_none_or(|at| at.elapsed() >= USAGE_EVERY);
-            if usage_due {
-                usage_at = Some(Instant::now());
-            }
             let pass_state = state.clone();
-            let _ = tokio::task::spawn_blocking(move || {
+            let sent = tokio::task::spawn_blocking(move || {
                 tell_waiting(&pass_state);
                 if usage_due {
                     super::about::ask_now(&pass_state);
-                    usage::push(&pass_state, &tokens::computers_on_tokens(&pass_state.paths));
                 }
+                let send = usage::someone_new(&pass_state) || usage_due;
+                if send {
+                    usage::push(&pass_state);
+                }
+                send
             })
             .await;
+            if sent.unwrap_or(true) {
+                usage_at = Some(Instant::now());
+            }
         }
     });
 }
@@ -217,9 +221,10 @@ fn tell(state: &AppState, account_id: &str, server_id: &str) {
                         crate::audit::Outcome::Done,
                         None,
                     );
+                    usage::offer_again(&key);
                 }
                 if answer == ComputerState::Ready {
-                    usage::push(state, std::slice::from_ref(&key));
+                    usage::push(state);
                 }
                 noted
             }

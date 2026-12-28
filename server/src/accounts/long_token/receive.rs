@@ -7,7 +7,7 @@
 //! | `save` | keeps the token, and where the account has no login here saves it as one in Claude Swap |
 //! | `drop` | forgets it, and removes that login again, if the account still holds exactly it |
 //! | `about` | says what became of the tokens that computer sent (about.rs) |
-//! | `usage` | gives Claude Swap the other computer's usage reading of the account |
+//! | `usage` | keeps the other computer's usage reading of the account (usage.rs) |
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -92,7 +92,7 @@ pub(crate) fn handle(
             ("notHeld", None) if night_cover::still_has(id) => "inUse",
             _ => answer,
         }),
-        "usage" => usage::take(state, server_id, params),
+        "usage" => usage::take(state, server_id, name, params),
         _ => Err(DomainStateError::bad_request(
             "This Ghostex doesn't know that request.",
         )),
@@ -542,7 +542,7 @@ pub(super) fn with_the_rest(
 }
 
 /// The account's token from `server_id`, and the slot that should hold it.
-pub(super) fn held_slot(
+fn held_slot(
     state: &AppState,
     server_id: &str,
     account_id: &str,

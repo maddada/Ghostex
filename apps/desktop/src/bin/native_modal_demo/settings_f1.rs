@@ -395,12 +395,22 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
         return Answer::Reply(Ok(super::settings_year::answer(state)));
     }
     let mut data = fixture_accounts();
-    if state == "accounts-token-held"
+    if state.starts_with("accounts-token-held")
         && let Some(accounts) = data["accounts"].as_array_mut()
     {
         for account in accounts.iter_mut().filter(|a| a["id"] == "claude-1") {
             account["longToken"] =
                 json!({ "endsAt": "2027-12-27T09:00:00Z", "endsSoon": false, "from": "Desk" });
+            // The computer that reads its usage is off (gxserver's long_token/usage.rs).
+            if state == "accounts-token-held-old" {
+                let read_at = (chrono::Utc::now() - chrono::Duration::hours(3)).to_rfc3339();
+                account["usageStale"] = json!(true);
+                account["usageUpdatedAt"] = json!(read_at);
+                account["usageFrom"] = json!({ "computer": "MacBook Pro 16", "readAt": read_at });
+                account["usageError"] = json!(
+                    "Usage is from 3 hours ago, read on MacBook Pro 16. It updates when a chat uses this account or MacBook Pro 16 is on."
+                );
+            }
         }
     }
     // The sign-in ended at night and the token took over (gxserver's `longToken.nightCover`).

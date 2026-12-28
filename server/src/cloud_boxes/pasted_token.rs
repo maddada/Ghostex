@@ -93,6 +93,7 @@ pub(crate) fn save(
     update_store(&state.paths, |store| {
         store.put_token(account_id, &token, uses)
     })?;
+    note_limits(account_id, &checked);
     crate::accounts::long_token::wake();
     super::logins_changed(state);
     Ok(())
@@ -152,6 +153,29 @@ pub(crate) struct CheckedLimit {
     pub(crate) resets_at: Option<DateTime<Utc>>,
 }
 
+/// The limits an answer named, as a reading of the account the token belongs to.
+pub(super) fn note_limits(account_id: &str, checked: &Checked) {
+    use crate::accounts::long_token::usage;
+    let limits = checked
+        .limits
+        .iter()
+        .filter_map(|limit| {
+            let window = match limit.window.as_str() {
+                "5h" => "fiveHour",
+                "7d" => "sevenDay",
+                "7d_oi" => usage::FABLE,
+                _ => return None,
+            };
+            Some(usage::ChatLimit {
+                window: window.to_string(),
+                used: limit.used * 100.,
+                resets_at: limit.resets_at,
+            })
+        })
+        .collect();
+    usage::note_chat(account_id, limits, Utc::now(), usage::Read::Answer);
+}
+
 /// Tries a token that was just made, again for a few seconds while Claude can't be reached: the
 /// user approved it, and it is gone when it can't be kept.
 pub(super) fn check_made(home: &Path, token: &str, cancel: &AtomicBool) -> Result<Checked, String> {
@@ -178,7 +202,10 @@ pub(crate) fn still_works(state: &AppState, account_id: &str) -> Option<bool> {
     let sealed = super::long_token::sealed_token(&state.paths, account_id)?;
     let token = crate::vault::unseal(&state.paths, &sealed).ok()?;
     match check(&state.paths.home_dir, &token) {
-        Ok(_) => Some(true),
+        Ok(checked) => {
+            note_limits(account_id, &checked);
+            Some(true)
+        }
         Err(why) if why == REFUSED || why == TOKEN_OVER => Some(false),
         Err(_) => None,
     }
