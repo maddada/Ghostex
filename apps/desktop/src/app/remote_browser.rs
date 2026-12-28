@@ -207,7 +207,6 @@ impl GhostexGpuiApp {
             Some(GpuiRemoteMachineUrl::Gxserver(url)) => OutsideAddress::Opens(url),
             Some(GpuiRemoteMachineUrl::AsWritten) => OutsideAddress::Opens(url.to_string()),
             Some(GpuiRemoteMachineUrl::MachineLoopback) | None => OutsideAddress::OnComputer {
-                machine_id: machine_id.to_string(),
                 name: gpui_remote_machine_name_from_settings(machine_id)
                     .unwrap_or_else(|| "the remote computer".to_string()),
             },
