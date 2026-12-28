@@ -133,6 +133,7 @@
 - **Windows: a crash report no longer opens terminal windows.**
 - **Linux: copy and paste no longer freeze Ghostex** while another app is slow to answer.
 - **Linux: closing or resizing a small window no longer freezes Ghostex** on NVIDIA cards.
+- **Linux: diagrams show their labels on every computer.** Where the system's standard font isn't installed, as on a plain Ubuntu, the boxes stayed empty. The same goes for text you put on a screenshot, and for tables copied as a picture.
 - **Linux: a Live page's window can be resized by its edges on GNOME.**
 - **Linux: no more white flash when a Live page opens.** The page now shows once it is drawn.
 - **Ubuntu 24.04: Ghostex can tell again whether a computer is free for work.** It said "low on memory".
