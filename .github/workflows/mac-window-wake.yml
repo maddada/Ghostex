@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [side2, token]
+        what: [side3]
     runs-on: macos-15
     timeout-minutes: 12
     env:
@@ -25,7 +25,7 @@ jobs:
       - name: Fetch the apps
         env:
           GH_TOKEN: ${{ github.token }}
-        run: mkdir -p "$RUNNER_TEMP/w6/got" "$RUNNER_TEMP/w6/old"; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w6/got" -n release-macos-arm64; [ ${{ matrix.what }} = side2 ] || gh release download v14.3.0 -R "$GITHUB_REPOSITORY" -p 'ghostex-14.3.0-arm64.dmg' -D "$RUNNER_TEMP/w6/old"
+        run: mkdir -p "$RUNNER_TEMP/w6/got" "$RUNNER_TEMP/w6/old"; gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w6/got" -n release-macos-arm64; [ ${{ matrix.what }} != token ] || gh release download v14.3.0 -R "$GITHUB_REPOSITORY" -p 'ghostex-14.3.0-arm64.dmg' -D "$RUNNER_TEMP/w6/old"
       - run: /bin/bash tooling/w6-wake/${{ matrix.what }}.sh
       - if: ${{ always() }}
         uses: actions/upload-artifact@v7
