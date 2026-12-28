@@ -813,20 +813,13 @@ impl GpuiAgentsHubModalWindow {
         let Some(state) = self.editor.as_ref().map(|editor| editor.state.clone()) else {
             return;
         };
-        let at = |line: usize| {
-            gpui_component::input::Position::new(u32::try_from(line).unwrap_or(u32::MAX), 0)
-        };
+        // Past the wanted line first: the editor scrolls no further than it must, so coming back
+        // up leaves the line at the top instead of at the bottom edge.
         state.update(cx, |state, cx| {
-            // Past the wanted line first: the editor scrolls no further than it must, so coming
-            // back up leaves the line at the top instead of at the bottom edge.
             let last = state.value().lines().count().saturating_sub(1);
-            state.set_cursor_position(at(last), window, cx);
+            state.set_cursor_position(editor_line(last), window, cx);
         });
-        cx.on_next_frame(window, move |_, window, cx| {
-            state.update(cx, |state, cx| {
-                state.set_cursor_position(at(line.saturating_sub(1)), window, cx);
-            });
-        });
+        come_back_to_line(state, line.saturating_sub(1), 30, window, cx);
     }
 
     /// Shows `content` for `path` in the editor and makes it the saved text.
@@ -1309,4 +1302,28 @@ impl super::super::native_modal_kit::ModalCornerClose for GpuiAgentsHubModalWind
             || self.sync.sheet.is_some()
             || self.sync.applying
     }
+}
+
+fn editor_line(line: usize) -> gpui_component::input::Position {
+    gpui_component::input::Position::new(u32::try_from(line).unwrap_or(u32::MAX), 0)
+}
+
+/// Moves the caret up to `line` once the editor has drawn itself scrolled down; a new editor
+/// needs a frame or two for that, and one whose text all fits never scrolls (`frames` ends that).
+fn come_back_to_line(
+    state: gpui::Entity<EditorState>,
+    line: usize,
+    frames: usize,
+    window: &mut Window,
+    cx: &mut Context<GpuiAgentsHubModalWindow>,
+) {
+    cx.on_next_frame(window, move |_, window, cx| {
+        if frames > 0 && state.read(cx).scroll_offset().y >= px(0.0) {
+            come_back_to_line(state, line, frames - 1, window, cx);
+            return;
+        }
+        state.update(cx, |state, cx| {
+            state.set_cursor_position(editor_line(line), window, cx);
+        });
+    });
 }
