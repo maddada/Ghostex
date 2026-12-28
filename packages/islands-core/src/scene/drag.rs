@@ -84,6 +84,8 @@ impl Resize {
 }
 
 const GHOST: Size = Size { w: 268.0, h: 46.0 };
+/// How much of the card is left of the pointer.
+const CARD_LEFT: f32 = 34.0;
 const START_DISTANCE: f32 = 5.0;
 /// Let go this near a width Ghostex would pick, an island gets that one.
 const NEARLY: f32 = 14.0;
@@ -406,10 +408,18 @@ impl Scene {
             }
             let rel = (p.x - x) / w;
             let side = (110.0 / w).min(0.24);
+            // The card hangs to the right of the pointer, so on that side it is there first.
+            let right = match self.drag.as_ref().is_some_and(|d| d.only.is_none())
+                && !over
+                && std::env::var_os("TRY_CARD").is_some()
+            {
+                true => ((GHOST.w - CARD_LEFT) / w).min(0.36),
+                false => side,
+            };
             if rel < side {
                 return at(Drop::Column { index });
             }
-            if rel > 1.0 - side {
+            if rel > 1.0 - right {
                 return at(Drop::Column { index: index + 1 });
             }
             let tiles = &l.columns[index].tiles;
@@ -838,7 +848,7 @@ impl Scene {
 
 /// Just under the pointer, so what is dropped on stays in sight.
 fn ghost_rect(d: &Drag) -> Rect {
-    Rect::new(d.pos.x - 34.0, d.pos.y + 10.0, GHOST.w, GHOST.h)
+    Rect::new(d.pos.x - CARD_LEFT, d.pos.y + 10.0, GHOST.w, GHOST.h)
 }
 
 fn look_of(d: &Drag, rect: Rect) -> (Rect, f32) {
