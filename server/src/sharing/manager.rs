@@ -510,18 +510,22 @@ impl ShareManager {
             )
         };
 
-        // What runs on the port, if the system says.
+        // What runs on the port. Not known, it could be a program that must never be shared.
         let (process_name, program) = tokio::task::spawn_blocking(move || {
-            let listeners = crate::tcp_listeners::listener_discovery::read_all_tcp_listeners()
-                .unwrap_or_default();
+            let listeners =
+                crate::tcp_listeners::listener_discovery::read_all_tcp_listeners().ok()?;
             let name = listeners
                 .iter()
                 .find(|entry| entry.port == port)
                 .and_then(|entry| entry.command.clone());
-            (name, program_on(&listeners, port))
+            Some((name, program_on(&listeners, port)))
         })
         .await
-        .unwrap_or_default();
+        .ok()
+        .flatten()
+        .ok_or_else(|| {
+            format!("Ghostex can't tell what is running on port {port}. Try again in a moment.")
+        })?;
 
         check_port_allowed(
             port,

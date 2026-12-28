@@ -5,7 +5,7 @@
 //! A port link now outlives restarts, and after one another project's dev server may have taken the port: the old link would show it to strangers. So a link that came back serves its port only while the program there has the name and the folder it had when the user shared it; until then visitors get the "Back in a moment" page and Share Links says why. A link made in this run is not held to its program, as before: the user has just looked at what is on the port.
 //!
 //! CDXC:Sharing 2026-12-28 WHY:
-//! Such a link closes too while a program that can never be shared has its port. Ghostex itself opens a port of this computer that leads to a dev server of another computer, for the default browser (`browser_tunnel/passed_on_port.rs`), at the same number when that is free. A link made here for port 3000 whose server had stopped would have shown the other computer's to strangers.
+//! Such a link closes too while a program that can never be shared has its port. Ghostex itself opens a port of this computer that leads to a dev server of another computer, for the default browser (`browser_tunnel/passed_on_port.rs`), at the same number when that is free. A link made here for port 3000 whose server had stopped would have shown the other computer's to strangers. Ghostex never takes a number that has a link in the first place (`outside_address.rs`): a look here may be `LOOK_FRESH` old.
 
 use std::time::{Duration, Instant};
 

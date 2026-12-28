@@ -17,6 +17,7 @@ use ureq::unversioned::{
 use crate::GhostexGpuiApp;
 use crate::app::helpers::remote::config::gpui_remote_machine_is_off;
 use crate::app::remote_browser::{another_computer_had_port, remember_passed_on_port};
+use crate::app::window::share_link_popover::ports_with_share_links;
 use crate::shared_settings::shared_sidebar_settings_snapshot;
 
 /// How long the computer's tunnel may take to start, the first time.
@@ -105,8 +106,12 @@ async fn address_from_here(
             _ => return None,
         }
     };
+    // CDXC:Sharing 2026-12-28 WHY:
+    // A Share Link of this computer's port would show the other computer's page to strangers. gxserver closes such a link too, but its look at the port may be some seconds old.
+    let shared = ports_with_share_links().await;
+    let is_shared = move |port| shared.as_ref().is_none_or(|shared| shared.contains(&port));
     // A tab of the other computer's page would show this one's, with its cookies.
-    let at = if another_computer_had_port(&machine_id, there) {
+    let at = if is_shared(there) || another_computer_had_port(&machine_id, there) {
         0
     } else {
         there

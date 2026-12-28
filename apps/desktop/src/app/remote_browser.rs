@@ -17,6 +17,7 @@ use crate::app::model::browser_tabs::types::*;
 use crate::app::model::sidebar_bridge_messages::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::open_outside_notice::OutsideAddress;
+use crate::app::window::share_link_popover::ports_with_share_links;
 use crate::cef;
 use crate::prelude::*;
 use crate::shared_settings;
@@ -156,10 +157,24 @@ fn open_passed_on_ports(machine_id: &str, tunnel: &Arc<RemoteBrowserTunnel>, cx:
         forget_passed_on_port(machine_id, port.there);
         tunnel.end_passed_on(port.there);
     }
+    let closed: Vec<_> = ports
+        .into_iter()
+        .filter(|port| !tunnel.passes_on(port.there))
+        .collect();
+    if closed.is_empty() {
+        return;
+    }
     let tunnel = tunnel.clone();
     let open = async move {
-        for port in ports {
-            tunnel.pass_on(port.there, port.here);
+        // Not at a number that got a Share Link meanwhile (outside_address.rs). Not known, the
+        // next round asks again.
+        let Some(shared) = ports_with_share_links().await else {
+            return;
+        };
+        for port in closed {
+            if !shared.contains(&port.here) {
+                tunnel.pass_on(port.there, port.here);
+            }
         }
     };
     cx.background_executor().spawn(open).detach();

@@ -84,6 +84,11 @@ impl RemoteBrowserTunnel {
             passed_on.remove(&there);
         }
     }
+    pub(crate) fn passes_on(&self, there: u16) -> bool {
+        self.passed_on
+            .lock()
+            .is_ok_and(|passed_on| passed_on.get(&there).is_some_and(|port| port.is_open()))
+    }
     /// A server of this computer got the number that led to the machine's port `there`.
     pub(crate) fn gave_up_passed_on(&self, there: u16) -> bool {
         self.passed_on
