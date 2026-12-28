@@ -1,5 +1,8 @@
 use crate::{GhostexGpuiApp, app::helpers::*};
-use gpui::{AnyElement, Bounds, IntoElement, Pixels, Point, Styled, Window, canvas, px};
+use gpui::{
+    AnyElement, Bounds, IntoElement, MouseButton, MouseMoveEvent, Pixels, PlatformInput, Point,
+    Styled, Window, canvas, px,
+};
 use web_time::Instant;
 
 /// The project header pinned at the top of the list (sticky.rs).
@@ -14,6 +17,50 @@ pub(crate) struct SidebarScrollAnimation {
 }
 
 impl GhostexGpuiApp {
+    /// The pointer moved while something is dragged: held at the list's upper or lower edge, it
+    /// scrolls the list. Noted here rather than read while the sidebar is laid out, which would
+    /// have the engine build the whole sidebar again at every move (hint_rows.rs).
+    pub(crate) fn note_drag_over_native_sidebar(
+        &mut self,
+        pointer: Point<Pixels>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let bounds = self.native_sidebar.scroll.bounds();
+        let edge = px(30.0);
+        let step = if !bounds.contains(&pointer) {
+            px(0.0)
+        } else if pointer.y < bounds.top() + edge {
+            px(6.0)
+        } else if pointer.y > bounds.bottom() - edge {
+            px(-6.0)
+        } else {
+            px(0.0)
+        };
+        if std::mem::replace(&mut self.native_sidebar.drag_edge_step, step) != step {
+            self.notify_native_sidebar(cx);
+        }
+    }
+
+    /// Called as the sidebar is painted, by the window that shows it.
+    ///
+    /// CDXC:Sidebar 2026-12-28 WHY:
+    /// What the computers sent during a drag shows when the pointer rests (gx_store/drag_rest.rs), which is just before the user lets go. Rows can move then, and the line stayed with the row that had been under the pointer while the release took the one that is there now. The pointer is sent where it already is, over the rows just painted, so the line and the release agree.
+    pub(crate) fn aim_native_sidebar_drag_again(&mut self, window: &mut Window) {
+        if !std::mem::take(&mut self.native_sidebar.drag_aims_again) {
+            return;
+        }
+        window.on_next_frame(|window, cx| {
+            if cx.has_active_drag() {
+                let still = MouseMoveEvent {
+                    position: window.mouse_position(),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: window.modifiers(),
+                };
+                window.dispatch_event(PlatformInput::MouseMove(still), cx);
+            }
+        });
+    }
+
     pub(crate) fn update_native_sidebar_scroll(
         &mut self,
         window: &mut Window,
@@ -23,40 +70,27 @@ impl GhostexGpuiApp {
         // A drop target is chosen by the row under the pointer when the pointer moves, so a list that scrolls under a still pointer (the edge auto-scroll below, or the wheel) left the line on a row that had moved away, and a release over the gap then performed it. Any scroll during a drag drops the target until the pointer picks a row again.
         if cx.has_active_drag() {
             let offset = self.native_sidebar.scroll.offset();
-            if self
-                .native_sidebar
-                .drag_scroll_offset
-                .replace(offset)
-                .is_some_and(|last| last != offset)
-                && self.native_sidebar.drop_command.take().is_some()
-            {
+            let last = self.native_sidebar.drag_scroll_offset.replace(offset);
+            if last.is_some_and(|last| last != offset) {
                 self.native_sidebar.drop_memo = None;
-                cx.notify();
+                self.set_native_sidebar_drop(None, cx);
             }
         } else {
             self.native_sidebar.drag_scroll_offset = None;
         }
         if cx.has_active_drag() {
-            let bounds = self.native_sidebar.scroll.bounds();
-            let pointer = window.mouse_position();
-            if bounds.contains(&pointer) {
-                let edge = px(30.0);
-                let delta = if pointer.y < bounds.top() + edge {
-                    px(6.0)
-                } else if pointer.y > bounds.bottom() - edge {
-                    px(-6.0)
-                } else {
-                    px(0.0)
-                };
-                if delta != px(0.0) {
-                    let current = self.native_sidebar.scroll.offset();
-                    self.native_sidebar
-                        .scroll
-                        .set_offset(Point::new(current.x, (current.y + delta).min(px(0.0))));
-                    window.request_animation_frame();
-                    cx.notify();
-                }
+            let scroll = &self.native_sidebar.scroll;
+            let current = scroll.offset();
+            let next = (current.y + self.native_sidebar.drag_edge_step)
+                .max(-scroll.max_offset().y)
+                .min(px(0.0));
+            if self.native_sidebar.drag_edge_step != px(0.0) && next != current.y {
+                scroll.set_offset(Point::new(current.x, next));
+                window.request_animation_frame();
+                self.notify_native_sidebar(cx);
             }
+        } else {
+            self.native_sidebar.drag_edge_step = px(0.0);
         }
         if let Some(offset) = self.native_sidebar.pending_scroll_offset.take() {
             self.native_sidebar.scroll.set_offset(offset);
