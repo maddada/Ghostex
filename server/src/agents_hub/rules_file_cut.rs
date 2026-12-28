@@ -481,7 +481,8 @@ pub(crate) fn rules_file_problems(
         .into_iter()
         .map(|mut file| {
             // The agent that stops first comes first: the card opens the file there.
-            file.readers.sort_by_key(|reader| reader.line);
+            file.readers
+                .sort_by_key(|reader| (reader.line, reader.limit_bytes));
             let names: Vec<&str> = file.readers.iter().map(|r| r.name.as_str()).collect();
             let verb = if names.len() == 1 { "misses" } else { "miss" };
             HubProblem {

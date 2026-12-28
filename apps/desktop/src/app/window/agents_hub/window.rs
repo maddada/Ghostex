@@ -259,6 +259,9 @@ pub(crate) struct HubEditor {
 /// on disk meanwhile is caught), and what was on disk when a save found it changed.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct HubFileState {
+    /// Which opening this is: two computers can hold a file at the same path, and a late answer
+    /// for the one opened before must not land in this one.
+    pub(crate) opening: u64,
     pub(crate) path: String,
     /// The other computer it is on; `None` for this one.
     pub(crate) place: Option<HubPlace>,
@@ -377,6 +380,7 @@ pub(crate) struct GpuiAgentsHubModalWindow {
     pub(crate) word_wrap: bool,
     pub(crate) copied_at: Option<Instant>,
     request_counter: u64,
+    pub(crate) file_openings: u64,
     rpc_replies: HashMap<String, RpcReply>,
     pub(crate) sync: SyncTabState,
     pub(crate) sync_search: gpui::Entity<InputState>,
@@ -536,6 +540,7 @@ impl GpuiAgentsHubModalWindow {
             word_wrap: config.word_wrap,
             copied_at: None,
             request_counter: 0,
+            file_openings: 0,
             rpc_replies: HashMap::new(),
             sync: SyncTabState::new(),
             sync_search,

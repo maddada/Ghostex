@@ -103,7 +103,10 @@ impl GpuiAgentsHubModalWindow {
         let HubFileTarget {
             path, line, place, ..
         } = target;
+        self.file_openings += 1;
+        let opening = self.file_openings;
         self.file = Some(HubFileState {
+            opening,
             path: path.clone(),
             place: place.clone(),
             loading: true,
@@ -120,7 +123,7 @@ impl GpuiAgentsHubModalWindow {
             "/api/readAgentsHubFile",
             params,
             move |this, result, window, cx| {
-                let Some(file) = this.file.as_mut().filter(|file| file.path == path) else {
+                let Some(file) = this.file.as_mut().filter(|file| file.opening == opening) else {
                     return;
                 };
                 file.loading = false;
@@ -154,7 +157,7 @@ impl GpuiAgentsHubModalWindow {
         if content == editor.saved && file.exists {
             return;
         }
-        let path = file.path.clone();
+        let (path, opening) = (file.path.clone(), file.opening);
         let place = file.place.clone();
         let params = self.with_project_at(
             place.as_ref(),
@@ -172,7 +175,7 @@ impl GpuiAgentsHubModalWindow {
             "/api/saveAgentsHubFile",
             params,
             move |this, result, _window, cx| {
-                let Some(file) = this.file.as_mut().filter(|file| file.path == path) else {
+                let Some(file) = this.file.as_mut().filter(|file| file.opening == opening) else {
                     return;
                 };
                 file.saving = false;
