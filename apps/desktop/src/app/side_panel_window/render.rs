@@ -754,7 +754,7 @@ fn popped_out_body_frame(id: &'static str) -> gpui::Stateful<gpui::Div> {
         .min_w_0()
         .min_h_0()
         .overflow_hidden()
-        .bg(glass_clear(chrome_color(0x000000, 0xffffff).into()))
+        .bg(pane_ground(chrome_color(0x000000, 0xffffff).into()))
 }
 
 fn side_panel_window_button(

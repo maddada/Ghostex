@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use crate::app::consts::*;
 use crate::app::helpers::*;
+use crate::app::islands::words::IslandWords;
 use crate::app::model::*;
 use crate::*;
 
@@ -555,6 +556,11 @@ impl GhostexGpuiApp {
         content: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        // An island's chat is in no Agents tab, and holds the text itself until its box is ready.
+        if self.island_takes_words(session_id, cx) == Some(IslandWords::Chat) {
+            self.append_to_session_chat_composer(session_id, &content, cx);
+            return;
+        }
         if !self.agents_chat_mode_sessions.contains(&session_id) {
             self.help_chat_timing_tab_step(session_id, "draftNotInChat", serde_json::json!({}));
             return;

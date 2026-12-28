@@ -986,9 +986,9 @@ impl CefSurface {
     pub(crate) fn inject_feedback_tool_script(&mut self, script: &str) -> bool {
         /*
         CDXC:Browser 2026-06-23-11:04:
-        Toolbar feedback injection goes through the tab-owned CEF surface so Browser wake/focus, GitHub disablement, and loaded-surface ownership stay in GPUI's normal Browser path. CEF main-frame execution is fire-and-forget; a false result means only that no main frame was available, not that page-side feedback completed.
+        Toolbar feedback injection goes through the tab-owned CEF surface so Browser wake/focus, GitHub disablement, and loaded-surface ownership stay in GPUI's normal Browser path. CEF main-frame execution is fire-and-forget; a false result means only that no main frame was available or the page never loaded, not that page-side feedback completed.
         */
-        self.browser.execute_java_script_in_main_frame(script)
+        !self.browser.page_load_failed() && self.browser.execute_java_script_in_main_frame(script)
     }
 
     pub(crate) fn execute_app_owned_script(&mut self, script: &str) -> bool {

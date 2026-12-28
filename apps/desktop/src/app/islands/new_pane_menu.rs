@@ -49,14 +49,21 @@ impl IslandsStage {
         let slot = HeaderSlot::NewPane;
         let name = ghostex_i18n::tr(slot.label()).to_string().into();
         let tip = titlebar_tooltip_label(slot.label(), HOTKEY);
-        button_that_says("new-pane", slot.icon(), 15.0, BUTTON, name, tip)
-            .hover(|this| this.bg(titlebar_button_hover_color()))
-            .when(self.picks_new_pane(Some(tile)), |this| {
-                this.bg(titlebar_button_hover_color())
-            })
-            .on_click(Self::opens_new_pane_menu(Some(tile), owner.clone(), cx))
-            .on_prepaint(record_menu_owner(&owner))
-            .into_any_element()
+        button_that_says(
+            "new-pane",
+            slot.icon(),
+            (15.0, BUTTON),
+            self.scale,
+            name,
+            tip,
+        )
+        .hover(|this| this.bg(titlebar_button_hover_color()))
+        .when(self.picks_new_pane(Some(tile)), |this| {
+            this.bg(titlebar_button_hover_color())
+        })
+        .on_click(Self::opens_new_pane_menu(Some(tile), owner.clone(), cx))
+        .on_prepaint(record_menu_owner(&owner))
+        .into_any_element()
     }
 
     /// The same where there is no pane yet.
@@ -65,6 +72,7 @@ impl IslandsStage {
         let slot = HeaderSlot::NewPane;
         let name = SharedString::from(ghostex_i18n::tr(slot.label()).to_string());
         let tip = titlebar_tooltip_label(slot.label(), HOTKEY);
+        let scale = self.scale;
         div()
             .id("first-pane")
             // The ground it lies on moves the window, and Windows gives the press to that.
@@ -73,17 +81,21 @@ impl IslandsStage {
             .aria_label(name.clone())
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .h(px(30.0))
-            .px(px(10.0))
-            .rounded(px(RADIUS))
-            .text_size(px(13.0))
+            .gap(px(8.0 * scale))
+            .h(px(30.0 * scale))
+            .px(px(10.0 * scale))
+            .rounded(px(RADIUS * scale))
+            .text_size(px(13.0 * scale))
             .text_color(titlebar_active_text_color())
             .hover(|this| this.bg(titlebar_button_hover_color()))
             .when(self.picks_new_pane(None), |this| {
                 this.bg(titlebar_button_hover_color())
             })
-            .child(titlebar_svg_icon(slot.icon(), 15.0, titlebar_icon_color()))
+            .child(titlebar_svg_icon(
+                slot.icon(),
+                15.0 * scale,
+                titlebar_icon_color(),
+            ))
             .child(name)
             .tooltip(move |window, cx| titlebar_tooltip(tip.clone(), window, cx))
             .on_click(Self::opens_new_pane_menu(None, owner.clone(), cx))

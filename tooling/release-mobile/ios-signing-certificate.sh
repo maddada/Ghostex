@@ -45,7 +45,7 @@ gh workflow run "$WORKFLOW" -R "$REPO" --ref main \
 RUN_ID=""
 for _ in $(seq 1 60); do
 	RUN_ID="$(gh run list -R "$REPO" --workflow "$WORKFLOW" --limit 20 --json databaseId,displayTitle \
-		--jq ".[] | select(.displayTitle | endswith(\" $REQUEST_ID\")) | .databaseId" | head -n 1)"
+		--jq "[.[] | select(.displayTitle | endswith(\" $REQUEST_ID\")) | .databaseId][0] // empty")"
 	[[ -n "$RUN_ID" ]] && break
 	sleep 5
 done

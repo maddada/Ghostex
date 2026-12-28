@@ -871,9 +871,14 @@ async fn handle_zmx_title_observation(
     title: &str,
 ) {
     crate::hookless_activity::observe_opencode_terminal_title(project_id, session_id, title);
-    let should_probe_identity =
-        blocking_section(|| ingest_zmx_title_observation(state, project_id, session_id, title))
-            .await;
+    let obs_state = state.clone();
+    let obs_project_id = project_id.to_string();
+    let obs_session_id = session_id.to_string();
+    let obs_title = title.to_string();
+    let should_probe_identity = blocking_section(move || {
+        ingest_zmx_title_observation(&obs_state, &obs_project_id, &obs_session_id, &obs_title)
+    })
+    .await;
     if should_probe_identity {
         /*
         CDXC:SessionIdentity 2026-08-16:

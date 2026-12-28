@@ -40,6 +40,7 @@ impl GhostexGpuiApp {
         params.insert("restoreReason".into(), json!(target.restore_reason));
         params.insert("resumeReason".into(), json!(target.resume_reason));
         let failure_title = target.failure_title;
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             let result = open_conversation(Value::Object(params)).await;
             let _ = this.update(cx, |this, cx| {
@@ -61,13 +62,8 @@ impl GhostexGpuiApp {
                         );
                     }
                     Some((_, project_id, session_id)) => {
-                        this.gx_store_focus_created_session(
-                            &project_id,
-                            &session_id,
-                            false,
-                            None,
-                            cx,
-                        );
+                        let session = SessionKey::local(&project_id, &session_id);
+                        this.gx_store_open_created_session(&asked, &session, false, None, cx);
                     }
                     // The daemon answers a removed session row or an unresumable agent with an
                     // error: a conversation that cannot be reopened, not a failure worth showing

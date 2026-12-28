@@ -27,7 +27,7 @@ impl InboxPage {
         };
         let row = &step.entry.row;
         let head = self.run_item_head(run, &step, false, p, cx);
-        let words = self.run_words(step.entry, p, cx);
+        let words = self.run_words(run, step.entry, p, cx);
         let answers = if row["secret"].is_object() {
             self.run_secret(row, p, window, cx)
         } else if row["busy"] != true {

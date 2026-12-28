@@ -30,11 +30,11 @@ pub(super) async fn route_work_mode_http(
         // CDXC:WorkMode 2026-10-24 WHY: Issues Workflow has no per-project switch any more (project.rs). Older clients (the phone's Work Mode row, `ghostex work-mode on|off` in old scripts) still call this, so it answers with what the project has now and stores nothing.
         "/api/setProjectWorkMode" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, params, _| {
+                body_json,
+                move |repository, _, params, _| {
                     let project = resolve_work_mode_project(repository, params)?;
                     let parts = crate::work_mode::issues_workflow_parts(&project);
                     Ok(json!({
@@ -48,12 +48,13 @@ pub(super) async fn route_work_mode_http(
             .await
         }
         "/api/setSessionWorkLinks" => {
+            let handler_state = state.clone();
             let response = handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let project_id = required_text(params, "projectId")?;
                     let session_id = required_text(params, "sessionId")?;
                     let (links, undo) = crate::work_mode::save_session_work_links(
@@ -64,7 +65,7 @@ pub(super) async fn route_work_mode_http(
                         params,
                     )?;
                     schedule_presentation_session_delta(
-                        &state,
+                        &handler_state,
                         db,
                         repository,
                         &project_id,

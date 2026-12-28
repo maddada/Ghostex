@@ -908,13 +908,14 @@ impl GhostexGpuiApp {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.render_popout_button(self.session_popup_focused_target()?, cx)
+        self.render_popout_button(self.session_popup_focused_target()?, 1.0, cx)
     }
 
-    /// The button that moves `session_id` to a popup.
+    /// The button that moves `session_id` to a popup, `scale` times as big.
     pub(crate) fn render_popout_button(
         &self,
         session_id: TerminalSessionId,
+        scale: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.session_can_pop_out(session_id) {
@@ -931,16 +932,19 @@ impl GhostexGpuiApp {
                 .flex_shrink_0()
                 .items_center()
                 .justify_center()
-                .h(px(crate::app::consts::TITLEBAR_CONTROL_HEIGHT))
-                .px(px(crate::app::consts::TITLEBAR_BUTTON_HORIZONTAL_PADDING))
-                .rounded(px(crate::app::consts::TITLEBAR_BUTTON_RADIUS))
+                .h(px(crate::app::consts::TITLEBAR_CONTROL_HEIGHT * scale))
+                .px(px(
+                    crate::app::consts::TITLEBAR_BUTTON_HORIZONTAL_PADDING * scale
+                ))
+                .rounded(px(crate::app::consts::TITLEBAR_BUTTON_RADIUS * scale))
                 .cursor_default()
                 .when(cfg!(target_os = "windows"), |this| this.occlude())
                 .hover(|this| this.bg(titlebar_button_hover_color()))
                 .child(
-                    crate::app::render::workarea_header::header_pins::header_icon(
+                    crate::app::helpers::titlebar::header_pins_look::header_icon_at(
                         "titlebar/external-link.svg",
                         color,
+                        scale,
                     ),
                 )
                 .on_mouse_down(

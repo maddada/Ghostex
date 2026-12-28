@@ -158,15 +158,10 @@ impl GpuiAgentsHubModalWindow {
             };
             return column.into_any_element();
         }
-        if !library.attention.is_empty() {
+        let attention = library.attention.len() + self.elsewhere.len();
+        if attention > 0 {
             column = column
-                .child(section(
-                    &hp,
-                    "Needs attention",
-                    Some(library.attention.len()),
-                    None,
-                    None,
-                ))
+                .child(section(&hp, "Needs attention", Some(attention), None, None))
                 .child(card(&hp, self.attention_rows(&library, cx)));
         }
         column = column
@@ -208,8 +203,12 @@ impl GpuiAgentsHubModalWindow {
         library
             .attention
             .iter()
+            .chain(&self.elsewhere)
             .enumerate()
             .map(|(index, problem)| {
+                if let Some(file) = problem.rules_file.as_ref() {
+                    return self.rules_file_row(problem, file, index, cx);
+                }
                 let mut parts = RowParts::new(problem.title.clone())
                     .lead(attention_dot(&hp))
                     .sub(problem.detail.clone());
@@ -264,6 +263,7 @@ impl GpuiAgentsHubModalWindow {
                     subtitle: format!("{} · project folder", project.name),
                     readers: file.readers.clone(),
                     instructions: true,
+                    ..HubFileTarget::default()
                 };
                 let mut parts = RowParts::new(file.name.clone())
                     .lead(lead_icon(&hp, ICON_FILE_TEXT))
@@ -292,6 +292,7 @@ impl GpuiAgentsHubModalWindow {
                         .map(|agent| agent.id.clone())
                         .collect(),
                     instructions: true,
+                    ..HubFileTarget::default()
                 };
                 rows.push(nav_row(
                     &hp,
@@ -349,6 +350,7 @@ impl GpuiAgentsHubModalWindow {
                 subtitle: "~/.agents/main.md".into(),
                 readers: every.readers.clone(),
                 instructions: true,
+                ..HubFileTarget::default()
             };
             let mut parts = RowParts::new("Rules for every project")
                 .lead(lead_icon(&hp, ICON_FILE_TEXT))
@@ -686,6 +688,7 @@ impl GpuiAgentsHubModalWindow {
                     subtitle: format!("{project} · {}", file.folder),
                     readers: file.readers.clone(),
                     instructions: true,
+                    ..HubFileTarget::default()
                 };
                 nav_row(
                     &hp,

@@ -41,7 +41,8 @@ impl From<&ModalPalette> for MarkdownColors {
 }
 
 /// See the module text. `MarkdownBox::new(id, text, &palette)`, then what applies of
-/// [`Self::typed`], [`Self::web_page`], [`Self::framed`], [`Self::scrolls_within`] and [`Self::text_size`].
+/// [`Self::typed`], [`Self::web_page`], [`Self::framed`], [`Self::scrolls_within`],
+/// [`Self::text_size`] and [`Self::on_computer`].
 #[derive(IntoElement)]
 pub(crate) struct MarkdownBox {
     id: SharedString,
@@ -52,6 +53,7 @@ pub(crate) struct MarkdownBox {
     framed: bool,
     max_height: Option<f32>,
     text_size: f32,
+    computer: Option<String>,
 }
 
 /// The box's scroll offset and the text it draws, kept between frames so a long guide is prepared
@@ -80,6 +82,7 @@ impl MarkdownBox {
             framed: false,
             max_height: None,
             text_size: 13.0,
+            computer: None,
         }
     }
 
@@ -111,6 +114,13 @@ impl MarkdownBox {
 
     pub(crate) fn text_size(mut self, text_size: f32) -> Self {
         self.text_size = text_size;
+        self
+    }
+
+    /// The other computer (its machine id) the text was written on, whose own localhost its links
+    /// may name; `None` for this one.
+    pub(crate) fn on_computer(mut self, computer: Option<String>) -> Self {
+        self.computer = computer;
         self
     }
 }
@@ -181,7 +191,8 @@ impl RenderOnce for MarkdownBox {
             move |href: &str| screenshot_mode::real_href(&shown, real.as_deref(), href)
         };
         let menu_href = href.clone();
-        let menu = crate::app::link_menu::text_view_link_menu();
+        let computer = self.computer.clone();
+        let menu = crate::app::link_menu::text_view_link_menu(computer.clone());
         let text = match &long {
             Some(long) => TextView::new(long).scrollable(true).h_full(),
             // Parsed before the first paint, so the box opens at its real height.
@@ -196,7 +207,7 @@ impl RenderOnce for MarkdownBox {
                     .iter()
                     .any(|scheme| link.starts_with(scheme));
                 if event.standard_click() && opens {
-                    cx.open_url(&link);
+                    crate::app::link_menu::open_link(&link, computer.clone(), cx);
                 }
             })
             .on_link_secondary_click(move |link, modifiers, window, cx| {
