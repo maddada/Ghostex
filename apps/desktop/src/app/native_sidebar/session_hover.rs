@@ -224,18 +224,20 @@ impl GhostexGpuiApp {
                         return None;
                     }
                     let state = &app.native_sidebar;
-                    Some(
-                        state.hovered_session.as_deref() == Some(&watched)
-                            || state.links_card_hovered
-                            || app.session_links_card_holds_pointer(cx),
-                    )
+                    let on_row = state.hovered_session.as_deref() == Some(&watched);
+                    let on_card =
+                        state.links_card_hovered || app.session_links_card_holds_pointer(cx);
+                    Some((on_row, on_card))
                 }) else {
                     return;
                 };
                 match keep {
                     None => return,
-                    Some(true) => (misses, allowed) = (0, 2),
-                    Some(false) => {
+                    Some((_, true)) => (misses, allowed) = (0, 2),
+                    // The row can still count as hovered just after its menu closed, so only the
+                    // card ends the longer wait.
+                    Some((true, false)) => misses = 0,
+                    Some((false, false)) => {
                         misses += 1;
                         if misses >= allowed {
                             let _ = app.update(cx, |app, cx| app.close_session_links_card(cx));
