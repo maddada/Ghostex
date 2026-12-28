@@ -23,7 +23,9 @@ use crate::app::helpers::agents_hub::agent_hook_status::*;
 use crate::app::helpers::manage_docs::files_bridge::*;
 use crate::app::helpers::os_cli::open_target::*;
 use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::types::GpuiRemoteAttachSessionKey;
 use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::native_chat::file_actions::chat_file_can_download;
 use crate::app::session_chat_context_menu::{gpui_chat_file_url_path, gpui_remote_chat_file_place};
 use crate::app::window::toast::{
     GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
@@ -99,6 +101,26 @@ fn cancel_running(key: &str) -> bool {
         progress.cancelled.store(true, Ordering::Relaxed);
     }
     running.is_some()
+}
+
+/// `path`, which a chat names from `folder` (the session's, or the home folder for `~/…`), as a
+/// whole path.
+fn whole_chat_path(path: &str, folder: &str) -> Option<String> {
+    let folder = folder.replace('\\', "/");
+    let path = path.replace('\\', "/");
+    let mut parts: Vec<&str> = folder.trim_end_matches('/').split('/').collect();
+    for part in path.trim_start_matches("~/").split('/') {
+        match part {
+            "" | "." => {}
+            // Never above the root or the drive, the first part.
+            ".." if parts.len() > 1 => {
+                parts.pop();
+            }
+            ".." => return None,
+            part => parts.push(part),
+        }
+    }
+    (!folder.is_empty()).then(|| parts.join("/"))
 }
 
 fn toast(
@@ -200,9 +222,61 @@ impl GhostexGpuiApp {
         path: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(session) = self.remote_chat_file_key(session_id) else {
-            return;
+        if let Some(session) = self.remote_chat_file_key(session_id) {
+            self.download_chat_file(session, path, cx);
+        }
+    }
+
+    /// A click on a video or sound of another computer that Ghostex can't play: says so, with
+    /// Download when that computer hands the file out. `folder` is the project's.
+    pub(crate) fn offer_chat_file_download(
+        &mut self,
+        session: GpuiRemoteAttachSessionKey,
+        path: &str,
+        folder: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let offered = chat_file_can_download(path, folder);
+        let (line, button) = if offered {
+            let (app, path) = (cx.weak_entity(), path.to_string());
+            let run: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx| {
+                let _ = app.update(cx, |app, cx| {
+                    app.download_chat_file(session.clone(), &path, cx)
+                });
+            });
+            let line = tr("Download it to play it on this computer.").to_string();
+            (line, Some((tr("Download"), run)))
+        } else {
+            let computer = self.download_computer_name(&session.remote_machine_id);
+            let line = tr_args("Open it on {computer}.", &[("computer", &computer)]);
+            (line, None)
         };
+        self.upsert_gpui_app_toast(
+            toast(
+                "chat-file-not-playable",
+                GpuiAppToastLevel::Warning,
+                tr("Ghostex can't play this kind of file").to_string(),
+                line,
+                button,
+            ),
+            cx,
+        );
+    }
+
+    fn download_computer_name(&self, machine_id: &str) -> String {
+        self.coordinator_remote_computer_name(&ghostex_gx_core::MachineId::Remote(
+            machine_id.to_string(),
+        ))
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| tr("that computer").to_string())
+    }
+
+    fn download_chat_file(
+        &mut self,
+        session: GpuiRemoteAttachSessionKey,
+        path: &str,
+        cx: &mut Context<Self>,
+    ) {
         let path = path.trim();
         if path.is_empty()
             || path.contains('\0')
@@ -257,12 +331,7 @@ impl GhostexGpuiApp {
             .next()
             .unwrap_or(named)
             .to_string();
-        let computer = self
-            .coordinator_remote_computer_name(&ghostex_gx_core::MachineId::Remote(
-                machine_id.clone(),
-            ))
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| tr("that computer").to_string());
+        let computer = self.download_computer_name(&machine_id);
         let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) else {
             self.download_failed_toast(tr("Reconnect that computer, then try again."), cx);
             return;
@@ -434,23 +503,55 @@ pub(crate) fn bring_file(
     match place {
         DownloadPlace::Files(path) => from(RemoteFile::Project(path)),
         DownloadPlace::Chat { path, .. } => {
-            // Any kind of file of the project comes the way Files brings it.
-            let project = now().and_then(|target| {
-                gpui_remote_gxserver_project_path_by_id(&target, project_id).ok()
-            });
-            let (inside, outside) = gpui_remote_chat_file_place(path, &project.unwrap_or_default());
-            // A share's path is refused on its text, as a click on it is
-            // (session_chat_context_menu/remote_files.rs).
-            if inside.starts_with("//") {
-                return Err(tr("Copy it from the network share instead.").into());
+            // Where the file is can't be told without the project's folder.
+            let project = now()
+                .and_then(|target| {
+                    gpui_remote_gxserver_project_path_by_id(&target, project_id).ok()
+                })
+                .ok_or(DownloadError::Dropped)?;
+            let from_place = |path: &str| {
+                let (inside, outside) = gpui_remote_chat_file_place(path, &project);
+                // A share's path is refused on its text, as a click on it is
+                // (session_chat_context_menu/remote_files.rs).
+                if inside.starts_with("//") {
+                    return Err(tr("Copy it from the network share instead.").into());
+                }
+                if outside {
+                    return from(RemoteFile::Named(path));
+                }
+                // Any kind of file of the project comes the way Files brings it.
+                from(RemoteFile::Project(&inside))
+            };
+            // A link to one file takes a whole path, so `~/` is made one first, with
+            // the home folder Add Project's list there starts from. A relative path is
+            // the project's, or from the session's own folder.
+            let whole = || {
+                let (endpoint, params, field) = if path.starts_with("~/") {
+                    let params = json!({ "partialPath": "~", "limit": 1 });
+                    ("/api/browseProjectDirectories", params, "parentPath")
+                } else {
+                    let params = json!({
+                        "projectId": project_id,
+                        "sessionId": session.as_deref()?,
+                    });
+                    ("/api/readSessionWhere", params, "folder")
+                };
+                let answer =
+                    gpui_remote_gxserver_rpc_result(&now()?, endpoint, &params, ASK_TIMEOUT);
+                whole_chat_path(path, answer.ok()?[field].as_str()?)
+            };
+            let climbs = path.split(['/', '\\']).any(|part| part == "..");
+            if !path.starts_with("~/") && !climbs {
+                let saved = from_place(path);
+                let relative = !path.starts_with(['/', '\\']) && path.get(1..2) != Some(":");
+                if !relative || !matches!(saved, Err(DownloadError::NotFound)) {
+                    return saved;
+                }
             }
-            if outside {
-                return from(RemoteFile::Named(path));
-            }
-            match from(RemoteFile::Project(&inside)) {
-                // An agent in a subfolder names its files from there.
-                Err(DownloadError::NotFound) => from(RemoteFile::Named(path)),
-                saved => saved,
+            match whole().map(|path| from_place(&path)) {
+                // The other computer also finds a path a chat shortened (`.../x`).
+                None | Some(Err(DownloadError::NotFound)) => from(RemoteFile::Named(path)),
+                Some(saved) => saved,
             }
         }
     }

@@ -36,6 +36,34 @@ pub(super) fn image_file_path(image: &Value) -> Option<String> {
     .then(|| path.to_string())
 }
 
+/// Whether the links of another computer hand out the file a chat there names `path`. Inside
+/// `folder`, the project's or the session's, that is every file, as Files' Download has it, and a
+/// relative path is taken to be there; outside it only the kinds a link serves
+/// (`ONE_FILE_EXTENSIONS` in server/src/file_links/registry.rs, `BROWSER_EXTENSIONS` in
+/// server/src/project_docs/browser_link.rs).
+pub(crate) fn chat_file_can_download(path: &str, folder: &str) -> bool {
+    use ghostex_gx_chat_core::composer::reference_pills::{
+        ReferenceKind, opens_in_browser, reference_kind,
+    };
+    if path.is_empty() || reference_kind("", path) == ReferenceKind::Folder {
+        return false;
+    }
+    let lowered = path.to_ascii_lowercase();
+    if opens_in_browser(path) || lowered.ends_with(".mov") || lowered.ends_with(".excalidraw") {
+        return true;
+    }
+    let path = path.replace('\\', "/");
+    let path = path.strip_prefix("file://").unwrap_or(&path);
+    let folder = folder.replace('\\', "/");
+    let folder = folder.trim_end_matches('/');
+    let absolute = path.starts_with(['/', '~']) || path.get(1..2) == Some(":");
+    !absolute
+        || (!folder.is_empty()
+            && path
+                .strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/')))
+}
+
 impl NativeChatView {
     /// Whether this app can show a file of this chat in the system file manager.
     pub(super) fn file_locate_available(&self) -> bool {
@@ -61,40 +89,18 @@ impl NativeChatView {
     }
 
     /// Whether Download is offered for a file of this chat: one on another computer, which
-    /// gxserver there hands out. Inside the project that is every file, as Files' Download has it;
-    /// outside it only the kinds a link serves (`ONE_FILE_EXTENSIONS` in
-    /// server/src/file_links/registry.rs, `BROWSER_EXTENSIONS` in
-    /// server/src/project_docs/browser_link.rs).
+    /// gxserver there hands out.
     pub(super) fn file_downloadable(&self, path: &str) -> bool {
-        use ghostex_gx_chat_core::composer::reference_pills::{
-            ReferenceKind, opens_in_browser, reference_kind,
-        };
-        if cfg!(ghostex_web)
-            || self.config.machine_id == "local"
-            || path.is_empty()
-            || reference_kind("", path) == ReferenceKind::Folder
-        {
+        if cfg!(ghostex_web) || self.config.machine_id == "local" {
             return false;
         }
-        let lowered = path.to_ascii_lowercase();
-        if opens_in_browser(path) || lowered.ends_with(".mov") || lowered.ends_with(".excalidraw") {
-            return true;
-        }
-        let path = path.replace('\\', "/");
-        let absolute = path.starts_with(['/', '~']) || path.get(1..2) == Some(":");
         let folder = self
             .where_pill()
             .and_then(|pill| pill["card"]["rows"].as_array())
             .and_then(|rows| rows.iter().find(|row| row["id"] == "folder"))
             .and_then(|row| row["copy"].as_str())
-            .map(|folder| folder.replace('\\', "/"))
             .unwrap_or_default();
-        let folder = folder.trim_end_matches('/');
-        !absolute
-            || (!folder.is_empty()
-                && path
-                    .strip_prefix(folder)
-                    .is_some_and(|rest| rest.starts_with('/')))
+        chat_file_can_download(path, folder)
     }
 
     /// The Download row's words: it cancels while the file is on its way.

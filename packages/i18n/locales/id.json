@@ -10218,9 +10218,13 @@
  "that computer": "komputer itu",
  "{done} of {total}": "{done} dari {total}",
  "There isn't enough free space on this computer.": "Ruang kosong di komputer ini tidak cukup.",
- "Only pictures, videos, audio, PDFs and text can be downloaded from outside the project.": "Hanya gambar, video, audio, PDF, dan teks yang dapat diunduh dari luar proyek.",
  "The file changed while it was downloading. Try again.": "File berubah saat diunduh. Coba lagi.",
  "Reconnect that computer, then try again.": "Hubungkan kembali komputer itu, lalu coba lagi.",
  "Copy it from the network share instead.": "Salin dari folder jaringan sebagai gantinya.",
- "Copy path on {computer}": "Salin path di {computer}"
+ "Copy path on {computer}": "Salin path di {computer}",
+ "This kind of file can only be downloaded from inside the project.": "Jenis file ini hanya dapat diunduh dari dalam proyek.",
+ "Ask the agent for the file's full path, then download that.": "Minta jalur lengkap file kepada agen, lalu unduh dari situ.",
+ "Ghostex can't play this kind of file": "Ghostex tidak dapat memutar jenis file ini",
+ "Download it to play it on this computer.": "Unduh untuk memutarnya di komputer ini.",
+ "Open it on {computer}.": "Buka di {computer}."
 }
