@@ -214,9 +214,16 @@ async fn read_from_transcript(
 ) -> Option<String> {
     // Walk the same stitched rows as the chat. Match results, since the
     // preceding tool call can carry the same ID but has no output.
-    let from_file = crate::server::blocking_section(|| {
-        let (agent, path) =
-            crate::session_chat_read::session_transcript(state, project_id, session_id)?;
+    let read_state = state.clone();
+    let read_project_id = project_id.to_string();
+    let read_session_id = session_id.to_string();
+    let read_call_id = call_id.to_string();
+    let from_file = crate::server::blocking_section(move || {
+        let (agent, path) = crate::session_chat_read::session_transcript(
+            &read_state,
+            &read_project_id,
+            &read_session_id,
+        )?;
         let mut before = None;
         let mut visited = std::collections::HashSet::new();
         loop {
@@ -240,7 +247,7 @@ async fn read_from_transcript(
                     ..
                 } = block
                 {
-                    if id == call_id {
+                    if id == read_call_id {
                         return Some(Some(output));
                     }
                 }

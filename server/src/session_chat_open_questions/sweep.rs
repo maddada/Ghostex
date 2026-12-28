@@ -14,7 +14,7 @@ pub(crate) fn spawn_open_questions_task(state: &Arc<AppState>) -> tokio::task::J
     tokio::spawn(async move {
         loop {
             let sweep_state = state.clone();
-            let _ = tokio::task::spawn_blocking(move || sweep(&sweep_state)).await;
+            let _ = crate::server::blocking_background(move || sweep(&sweep_state)).await;
             tokio::select! {
                 _ = shutdown.recv() => break,
                 _ = tokio::time::sleep(SWEEP_INTERVAL) => {}

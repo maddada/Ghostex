@@ -78,6 +78,7 @@ impl GhostexGpuiApp {
             },
             &ghostex_gx_core::agent_session_default_title(Some(&agent.name)),
         );
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             let created = gx_rpc(None, "/api/createAgentSession", params).await;
             let created = match created {
@@ -109,13 +110,10 @@ impl GhostexGpuiApp {
             )
             .await;
             let _ = this.update(cx, |this, cx| {
-                this.gx_store_focus_created_session(
-                    &project_id,
-                    &session_id,
-                    false,
-                    Some("chat"),
-                    cx,
-                );
+                let chat = ghostex_gx_core::SessionKey::local(&project_id, &session_id);
+                if !this.gx_store_open_created_session(&asked, &chat, false, Some("chat"), cx) {
+                    return;
+                }
                 this.gx_store_create_toast(
                     "info",
                     "Check the setup prompt, then press Enter to start the cloud box.",

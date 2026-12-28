@@ -130,10 +130,12 @@ impl AutomationRuntime {
                 tokio::select! {
                     _ = shutdown_rx.recv() => break,
                     _ = interval.tick() => {
-                        let _ = crate::server::blocking_section(|| runtime.run_scheduler_tick()).await;
+                        let tick_runtime = runtime.clone();
+                        let _ = crate::server::blocking_section(move || tick_runtime.run_scheduler_tick()).await;
                     }
                     _ = EVENT_KICK.notified() => {
-                        let _ = crate::server::blocking_section(||runtime.run_event_pass()).await;
+                        let pass_runtime = runtime.clone();
+                        let _ = crate::server::blocking_section(move || pass_runtime.run_event_pass()).await;
                     }
                 }
             }

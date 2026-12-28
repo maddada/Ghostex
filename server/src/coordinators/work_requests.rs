@@ -11,7 +11,8 @@ use serde_json::{json, Value};
 
 use super::records::{now_iso, read_coordinator, sql_error, SessionKey};
 use super::work::{
-    item_number_of, list_work_items, next_item_number, withdraw_open_asks, write_work_item,
+    after_work_items_committed, insert_work_item_strict, is_unique_constraint_error,
+    item_number_of, list_work_items, next_item_number, withdraw_open_asks, write_work_item_row,
     WorkEvent, WorkItem, HISTORY_KEEP,
 };
 use crate::domain::DomainStateError;
@@ -469,6 +470,86 @@ fn next_picture_link(text: &str) -> Option<(usize, usize)> {
     None
 }
 
+fn latest_user_request(
+    db: &Connection,
+    key: &SessionKey,
+) -> Result<Option<UserRequest>, DomainStateError> {
+    db.query_row(
+        "SELECT requestNumber, text, createdAt, skippedReason, skippedAt \
+         FROM coordinator_user_requests \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+         ORDER BY requestNumber DESC LIMIT 1",
+        params![key.0, key.1],
+        |row| {
+            Ok(UserRequest {
+                number: row.get(0)?,
+                text: row.get(1)?,
+                created_at: row.get(2)?,
+                skipped_reason: row.get(3)?,
+                skipped_at: row.get(4)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(sql_error)
+}
+
+fn is_recent_duplicate_request(latest: &UserRequest, clean: &str, now: &str) -> bool {
+    if latest.text != clean {
+        return false;
+    }
+    if let (Ok(prev), Ok(curr)) = (
+        DateTime::parse_from_rfc3339(&latest.created_at),
+        DateTime::parse_from_rfc3339(now),
+    ) {
+        return curr.signed_duration_since(prev).num_seconds().abs() <= 10;
+    }
+    false
+}
+
+/// Allocates the next free `R<n>` (at least `min_next`) and inserts one row into
+/// `coordinator_user_requests` inside an active write transaction (or starts one), retrying on
+/// primary-key conflicts so concurrent requests or imports never fail or overwrite each other.
+pub(crate) fn insert_new_user_request(
+    db: &Connection,
+    key: &SessionKey,
+    text: &str,
+    created_at: &str,
+    min_next: i64,
+) -> Result<i64, DomainStateError> {
+    super::playbook::in_write_transaction(db, |db| {
+        const MAX_ALLOC_ATTEMPTS: usize = 64;
+        let mut floor = min_next.max(1);
+        for _ in 0..MAX_ALLOC_ATTEMPTS {
+            let max_num: i64 = db
+                .query_row(
+                    "SELECT COALESCE(MAX(requestNumber), 0) FROM coordinator_user_requests \
+                     WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
+                    params![key.0, key.1],
+                    |row| row.get(0),
+                )
+                .map_err(sql_error)?;
+            let candidate = (max_num + 1).max(floor);
+            match db.execute(
+                "INSERT INTO coordinator_user_requests \
+                 (coordinatorProjectId, coordinatorSessionId, requestNumber, text, createdAt, skippedReason, skippedAt) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, '', NULL)",
+                params![key.0, key.1, candidate, text, created_at],
+            ) {
+                Ok(_) => return Ok(candidate),
+                Err(error) if is_unique_constraint_error(&error) => {
+                    floor = candidate.saturating_add(1);
+                }
+                Err(error) => return Err(sql_error(error)),
+            }
+        }
+        Err(DomainStateError::corrupt_state(format!(
+            "Could not allocate a unique request number for {}:{} after {MAX_ALLOC_ATTEMPTS} attempts.",
+            key.0, key.1
+        )))
+    })
+}
+
 /// Records a real user message sent to a coordinator as `R<n>` (`coordinator_user_requests`).
 /// Non-coordinators and pure answers/envelopes/commands return `Ok(None)`. Deduplicates identical
 /// text sent within 10 seconds to stay safe across delivery retries.
@@ -484,58 +565,28 @@ pub fn record_user_request(
         return Ok(None);
     };
     let now = now_iso();
-    if let Ok(Some(latest)) = db
-        .query_row(
-            "SELECT requestNumber, text, createdAt, skippedReason, skippedAt \
-             FROM coordinator_user_requests \
-             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
-             ORDER BY requestNumber DESC LIMIT 1",
-            params![key.0, key.1],
-            |row| {
-                Ok(UserRequest {
-                    number: row.get(0)?,
-                    text: row.get(1)?,
-                    created_at: row.get(2)?,
-                    skipped_reason: row.get(3)?,
-                    skipped_at: row.get(4)?,
-                })
-            },
-        )
-        .optional()
-    {
-        if latest.text == clean {
-            if let (Ok(prev), Ok(curr)) = (
-                DateTime::parse_from_rfc3339(&latest.created_at),
-                DateTime::parse_from_rfc3339(&now),
-            ) {
-                if curr.signed_duration_since(prev).num_seconds().abs() <= 10 {
-                    return Ok(Some(latest));
-                }
-            }
+    // Fast-path WAL dedup read before taking the SQLite write lock so identical delivery retries
+    // never touch `BEGIN IMMEDIATE`.
+    if let Ok(Some(latest)) = latest_user_request(db, key) {
+        if is_recent_duplicate_request(&latest, &clean, &now) {
+            return Ok(Some(latest));
         }
     }
-    let next: i64 = db
-        .query_row(
-            "SELECT COALESCE(MAX(requestNumber), 0) + 1 FROM coordinator_user_requests \
-             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
-            params![key.0, key.1],
-            |row| row.get(0),
-        )
-        .map_err(sql_error)?;
-    db.execute(
-        "INSERT INTO coordinator_user_requests \
-         (coordinatorProjectId, coordinatorSessionId, requestNumber, text, createdAt, skippedReason, skippedAt) \
-         VALUES (?1, ?2, ?3, ?4, ?5, '', NULL)",
-        params![key.0, key.1, next, clean, now],
-    )
-    .map_err(sql_error)?;
-    Ok(Some(UserRequest {
-        number: next,
-        text: clean,
-        created_at: now,
-        skipped_reason: String::new(),
-        skipped_at: None,
-    }))
+    super::playbook::in_write_transaction(db, |db| {
+        if let Some(latest) = latest_user_request(db, key)? {
+            if is_recent_duplicate_request(&latest, &clean, &now) {
+                return Ok(Some(latest));
+            }
+        }
+        let next = insert_new_user_request(db, key, &clean, &now, 1)?;
+        Ok(Some(UserRequest {
+            number: next,
+            text: clean.clone(),
+            created_at: now.clone(),
+            skipped_reason: String::new(),
+            skipped_at: None,
+        }))
+    })
 }
 
 pub fn list_user_requests(
@@ -1246,36 +1297,76 @@ pub fn transfer_items(
     all_open: bool,
     now: &str,
 ) -> Result<Value, DomainStateError> {
-    let mut tag_state = TransferTagState::default();
-    for item in list_work_items(db, dest_key)? {
-        for ask in &item.asks {
-            if let Some(num) = TransferTagState::parse_q_number(&ask.tag) {
+    if source_key == dest_key {
+        return Err(bad(
+            "Source and destination coordinators are the same session.",
+        ));
+    }
+    // Fast-path WAL check: when transferring `--all-open` from a coordinator with nothing
+    // transferable, avoid acquiring `session_needs_you::write_lock()` and `BEGIN IMMEDIATE`.
+    if all_open {
+        let has_eligible = list_work_items(db, source_key)?.iter().any(|item| {
+            if item.dropped_at.is_some() {
+                return false;
+            }
+            let has_open_ask = item.asks.iter().any(|ask| ask.is_open());
+            if item.for_thread && !has_open_ask {
+                return false;
+            }
+            (item.finished_at.is_none() && item.status != "finished") || has_open_ask
+        });
+        if !has_eligible {
+            return Ok(json!({
+                "from": source_key.1,
+                "to": dest_key.1,
+                "transferred": [],
+            }));
+        }
+    }
+    // Canonical lock order: session_needs_you::write_lock() before SQLite BEGIN IMMEDIATE.
+    debug_assert!(
+        db.is_autocommit(),
+        "transfer_items must acquire session_needs_you::write_lock() before BEGIN IMMEDIATE"
+    );
+    let ny_lock = crate::session_needs_you::write_lock();
+    let outcome = super::playbook::in_write_transaction(db, |db| {
+        let mut tag_state = TransferTagState::default();
+        for item in list_work_items(db, dest_key)? {
+            for ask in &item.asks {
+                if let Some(num) = TransferTagState::parse_q_number(&ask.tag) {
+                    tag_state.taken.insert(format!("Q{num}"));
+                    tag_state.floor = tag_state.floor.max(num);
+                }
+            }
+        }
+        for todo_tag in crate::session_needs_you::todo_tags(db, dest_key) {
+            if let Some(num) = TransferTagState::parse_q_number(&todo_tag) {
                 tag_state.taken.insert(format!("Q{num}"));
                 tag_state.floor = tag_state.floor.max(num);
             }
         }
-    }
-    for todo_tag in crate::session_needs_you::todo_tags(db, dest_key) {
-        if let Some(num) = TransferTagState::parse_q_number(&todo_tag) {
-            tag_state.taken.insert(format!("Q{num}"));
-            tag_state.floor = tag_state.floor.max(num);
+        tag_state.floor = tag_state
+            .floor
+            .max(crate::session_needs_you::highest_tag(db, dest_key));
+        let outcome = transfer_items_with_options(
+            db,
+            source_key,
+            dest_key,
+            refs,
+            all_open,
+            false,
+            &mut tag_state,
+            now,
+        )?;
+        if !outcome.transferred.is_empty() && tag_state.floor > 0 {
+            let _ =
+                crate::session_needs_you::hold_tags_locked(db, dest_key, tag_state.floor, &ny_lock);
         }
-    }
-    tag_state.floor = tag_state
-        .floor
-        .max(crate::session_needs_you::highest_tag(db, dest_key));
-    let outcome = transfer_items_with_options(
-        db,
-        source_key,
-        dest_key,
-        refs,
-        all_open,
-        false,
-        &mut tag_state,
-        now,
-    )?;
-    if !outcome.transferred.is_empty() && tag_state.floor > 0 {
-        let _ = crate::session_needs_you::hold_tags(db, dest_key, tag_state.floor);
+        Ok(outcome)
+    })?;
+    drop(ny_lock);
+    if !outcome.transferred.is_empty() {
+        after_work_items_committed(db, &[source_key, dest_key]);
     }
     Ok(json!({
         "from": source_key.1,
@@ -1325,6 +1416,51 @@ pub fn transfer_items_with_exclusions(
             "Source and destination coordinators are the same session.",
         ));
     }
+    if dry_run {
+        return transfer_items_with_exclusions_inner(
+            db,
+            source_key,
+            dest_key,
+            refs,
+            all_open,
+            true,
+            exclude_numbers,
+            tag_state,
+            now,
+        );
+    }
+    let outer_autocommit = db.is_autocommit();
+    let outcome = super::playbook::in_write_transaction(db, |db| {
+        transfer_items_with_exclusions_inner(
+            db,
+            source_key,
+            dest_key,
+            refs,
+            all_open,
+            false,
+            exclude_numbers,
+            tag_state,
+            now,
+        )
+    })?;
+    if outer_autocommit && !outcome.transferred.is_empty() {
+        after_work_items_committed(db, &[source_key, dest_key]);
+    }
+    Ok(outcome)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn transfer_items_with_exclusions_inner(
+    db: &Connection,
+    source_key: &SessionKey,
+    dest_key: &SessionKey,
+    refs: &[String],
+    all_open: bool,
+    dry_run: bool,
+    exclude_numbers: &HashSet<i64>,
+    tag_state: &mut TransferTagState,
+    now: &str,
+) -> Result<TransferOutcome, DomainStateError> {
     let source_items = list_work_items(db, source_key)?;
     let source_by_num: HashMap<i64, &WorkItem> = source_items
         .iter()
@@ -1653,8 +1789,8 @@ pub fn transfer_items_with_exclusions(
                 .map_err(sql_error)?;
             }
             for (dest, src) in &to_write {
-                write_work_item(db, dest_key, dest)?;
-                write_work_item(db, source_key, src)?;
+                insert_work_item_strict(db, dest_key, dest)?;
+                write_work_item_row(db, source_key, src)?;
             }
             Ok(())
         })();
@@ -1662,7 +1798,6 @@ pub fn transfer_items_with_exclusions(
             Ok(()) => {
                 db.execute_batch("RELEASE SAVEPOINT coordinator_transfer_items")
                     .map_err(sql_error)?;
-                super::work::note_work_items_written();
             }
             Err(err) => {
                 let _ = db.execute_batch(

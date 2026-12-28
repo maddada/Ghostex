@@ -26,11 +26,7 @@ gxserver owns everything about an agent session, so almost every agent or termin
 - git and worktree operations, persisted settings, accounts
 - every `ghostex` CLI verb
 
-gxserver is Rust. The old TypeScript gxserver is gone; never add code for it or look to it as a reference.
-
-**Example (2026-09-24).** Pressing Escape a few times in chat to stop a Claude turn sent Claude a double Escape, which Claude reads as "rewind" and answers by opening its own `/rewind` picker. That picker hid the input box, and the chat's Restore conversation then failed. The fix limits interrupt Escapes to one per second per session, inside gxserver (`server/src/session_chat_claude_interrupt.rs`). It covers desktop, web and mobile chat with one change, and no chat UI had to know about it.
-
-**Example (2026-09-24).** The chat rewind counted a prompt Claude had handed back to its input box, so it landed one prompt too far up. The fix is also in gxserver (`resolve_rewind_target` in `server/src/session_chat_rewind.rs`), reusing the returned-prompt record the chat readers already use to hide that bubble. One source of truth, no second copy in a client.
+Example (2026-09-24): pressing Escape a few times in the chat sent Claude a double Escape, which opens its rewind picker and hid the input box. The fix limits interrupt Escapes to one per second inside gxserver (`server/src/session_chat_claude_interrupt.rs`), so desktop, web and phone were fixed with one change.
 
 ### 2. Session daemons: zmx and wmx
 
@@ -39,7 +35,7 @@ How a terminal session is held (attach and detach, resize, the 200-column restin
 - **zmx** (`.dependencies/zmx/`) on macOS, Linux, and Windows under WSL.
 - **wmx** (`.dependencies/wmx/`) on native Windows (PowerShell, ConPTY).
 
-Change both, or say why the other is unaffected. Ghostex-specific startup and paths stay in gxserver (`server/src/zmx/`, `server/src/zmx/scripts_windows.rs`), never in the daemons. Read the zmx wire-generation rules in AGENTS.md before touching zmx IPC.
+Change both, or say why the other is unaffected. Ghostex-specific startup and paths stay in gxserver (`server/src/zmx/`, `server/src/zmx/scripts_windows.rs`), never in the daemons. Read `ai/zmx-wire-generation.md` before touching zmx IPC.
 
 ### 3. Platform-neutral Rust cores (`packages/`)
 
@@ -64,19 +60,10 @@ Sockets, storage and timers for one platform, and nothing else:
 - `apps/desktop/src/app/gx_chat/` (feeds `gx-chat-core`), `apps/desktop/src/app/gx_store/` (feeds `gx-core`), `apps/gpui-web/src/app/gx_store/`.
 - `packages/client-storage/` owns storage ownership, validation, budgets and recovery rules for every host.
 
-## Chat
+A chat bug about the session itself (what reaches the terminal, what the agent's screen shows, what the transcript says) is a gxserver fix. Chat rules: `ai/chat.md`.
 
-User decision 2026-09-24: chat-rule fixes and features go **only** into `packages/gx-chat-core`, plus `native_chat/` when drawing changes. Since 2026-09-25 the core is the only chat brain on every client: the desktop and the GPUI web build run it through `apps/desktop/src/app/gx_chat/`, and the phone runs it as WebAssembly in a hidden WebView (`packages/gx-chat-wasm`, shipped in the phone's over-the-air update; decisions 2026-10-23 and 2026-10-28, which replaced the UniFFI core `packages/gx-chat-mobile`) under native React Native views (`apps/mobile/app/src/chat/`; decision 2026-09-25, native only). Phone drawing changes go in `apps/mobile/app/src/chat/native/`, with `native_chat/` as the reference for what each part of the document means.
+The desktop app has no JavaScript engine or service, and gets none: extension JavaScript runs only in gxserver's QuickJS (`server/src/extensions/script/`).
 
-A chat bug that is really about the session (what reaches the terminal, what the agent's screen shows, what the transcript says) is a gxserver fix under layer 1, not a chat-core fix. It then works for every client immediately.
+## No fallbacks where the behaviour itself should be corrected
 
-## Where not to start new work
-
-- **React chat, the TypeScript chat brain and the phone's WebView chat**: gone (user decisions 2026-09-25); do not restore them. What remains in `packages/core-ui/chat/` is the GhostexEditor's Lexical prompt input and its helpers, not a chat.
-- **React Kanban and Automate pages** (`apps/desktop/views/tasks-placeholder.tsx`, `apps/desktop/views/project-board/`): gone; the native views are `native_kanban/` and `native_automate/`.
-- **The old TypeScript gxserver**: gone; gxserver is Rust only.
-- **The desktop QuickJS app runtime**: gone. Its behaviour lives in gxserver, `gx-core` and `apps/desktop/src/app/gx_store/`; do not add a JavaScript engine or service back to the desktop. Extension JavaScript (script extensions' chat actions and slots) runs only in gxserver's QuickJS, `server/src/extensions/script/`, never in the desktop app.
-
-## Never generate fallbacks when the right solution is to correct the behaviour itself
-
-Fallbacks add complexity, hide issues, and introduce useless logic, so they are for rare cases only. Bad: "VS Code webviews block the local-fonts permission, so I'm patching the helper to fall back cleanly instead of passing unusable local-font sources into Restty." Right: stop generating local font sources at all when the current webview environment cannot use the local-fonts capability, so Ghostty starts in the correct mode instead of trying and failing first.
+Fallbacks add complexity and hide issues, so they are for rare cases only. Wrong: a font permission is blocked, so the helper falls back when the font sources fail to load. Right: don't make those font sources where they can't be used.

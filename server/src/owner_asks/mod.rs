@@ -27,6 +27,7 @@ mod sync;
 mod tell;
 
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{RwLock, RwLockReadGuard};
 
 use ghostex_gx_protocol::approval::{ApprovalRequest, SensitiveAction};
@@ -47,6 +48,12 @@ pub(crate) struct OwnerAsk {
 }
 
 static ASKS: RwLock<Vec<OwnerAsk>> = RwLock::new(Vec::new());
+static OWNER_ASKS_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic in-process generation bumped whenever pending owner asks change.
+pub(crate) fn generation() -> u64 {
+    OWNER_ASKS_GEN.load(Ordering::Acquire)
+}
 
 fn asks() -> RwLockReadGuard<'static, Vec<OwnerAsk>> {
     ASKS.read().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -61,7 +68,9 @@ fn replace(next: Vec<OwnerAsk>) -> Vec<OwnerAsk> {
     let mut asks = ASKS
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    std::mem::replace(&mut *asks, next)
+    let previous = std::mem::replace(&mut *asks, next);
+    OWNER_ASKS_GEN.fetch_add(1, Ordering::AcqRel);
+    previous
 }
 
 /// How many stand in the chat's Inbox.

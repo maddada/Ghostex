@@ -1,4 +1,4 @@
-// What Settings > macOS Permissions needs from AppKit and nothing else gives: macOS's microphone
+// What Settings > System > Permissions needs from AppKit and nothing else gives: macOS's microphone
 // prompt, and whether macOS lets Ghostex's login item run (app/mac_permissions/).
 
 #import <AVFoundation/AVFoundation.h>

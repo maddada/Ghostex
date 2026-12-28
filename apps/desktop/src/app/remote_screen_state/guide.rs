@@ -127,7 +127,7 @@ pub(super) fn open(cx: &mut gpui::Context<GhostexGpuiApp>) {
                     app.dispatch_gpui_app_modal_toast(
                         "warning",
                         "Couldn't check screen access",
-                        "Open Settings > macOS Permissions and press Allow beside Remote screen.",
+                        "Open Settings > System > Permissions and press Allow beside Remote screen.",
                         cx,
                     );
                 });

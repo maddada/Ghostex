@@ -59,11 +59,126 @@ struct TurnEnd {
     due: Instant,
 }
 
+/// How often a live session record re-verifies process start time (catching the rare case where a
+/// process dies and another reuses its exact pid within one poll while leaving `<pid>.json` on
+/// disk). Between checks, Unix runs `kill(pid, 0)` on every pass so a crash or `SIGKILL` is still
+/// caught on the next poll without reading `/proc/<pid>/stat`.
+const LIVE_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: SystemTime,
+    len: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl FileStamp {
+    fn from_metadata(meta: &std::fs::Metadata) -> Option<Self> {
+        Some(Self {
+            modified: meta.modified().ok()?,
+            len: meta.len(),
+            #[cfg(unix)]
+            ino: std::os::unix::fs::MetadataExt::ino(meta),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RecordProcessIdentity {
+    pid: u32,
+    started_at: Option<i64>,
+    proc_start: Option<String>,
+}
+
+impl RecordProcessIdentity {
+    fn from_record(record: &Value) -> Option<Self> {
+        let pid = record["pid"]
+            .as_u64()
+            .and_then(|pid| u32::try_from(pid).ok())?;
+        Some(Self {
+            pid,
+            started_at: record["startedAt"].as_i64(),
+            proc_start: record["procStart"].as_str().map(str::to_string),
+        })
+    }
+}
+
+enum CachedLiveness {
+    Dead,
+    Live {
+        identity: RecordProcessIdentity,
+        verified_at: Instant,
+    },
+}
+
+struct CachedSessionFile {
+    stamp: FileStamp,
+    record: Value,
+    liveness: Option<CachedLiveness>,
+}
+
+impl CachedSessionFile {
+    fn is_live(
+        &mut self,
+        now: Instant,
+        pid_exists: &mut impl FnMut(u32) -> Option<bool>,
+        full_live_check: &mut impl FnMut(&Value) -> bool,
+    ) -> bool {
+        match &self.liveness {
+            Some(CachedLiveness::Dead) => return false,
+            Some(CachedLiveness::Live {
+                identity,
+                verified_at,
+            }) => {
+                if now.saturating_duration_since(*verified_at) < LIVE_RECHECK_INTERVAL {
+                    match pid_exists(identity.pid) {
+                        Some(true) => return true,
+                        Some(false) => {
+                            self.liveness = Some(CachedLiveness::Dead);
+                            return false;
+                        }
+                        None => {}
+                    }
+                }
+            }
+            None => {}
+        }
+        if full_live_check(&self.record) {
+            self.liveness = RecordProcessIdentity::from_record(&self.record).map(|identity| {
+                CachedLiveness::Live {
+                    identity,
+                    verified_at: now,
+                }
+            });
+            true
+        } else {
+            self.liveness = Some(CachedLiveness::Dead);
+            false
+        }
+    }
+}
+
+/// Fast Unix process-existence check (`kill(pid, 0)`) used between periodic start-time checks so
+/// steady-state polls avoid reading `/proc/<pid>/stat` (Linux) or calling `proc_pidinfo` (macOS)
+/// while still noticing crashed or killed processes on the very next pass.
+fn fast_pid_exists(pid: u32) -> Option<bool> {
+    #[cfg(unix)]
+    {
+        Some(pid > 1 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// The session records on disk, each read again only when its file changed, and the
 /// `claude attach` clients that write none.
 #[derive(Default)]
 pub(super) struct SessionRecords {
-    files: HashMap<PathBuf, (SystemTime, Value)>,
+    files: HashMap<PathBuf, CachedSessionFile>,
     attach: super::attach::AttachClients,
 }
 
@@ -180,6 +295,23 @@ impl SessionRecords {
     /// The records of every live `claude` process, in `~/.claude` and every cswap profile. With
     /// `attach_clients`, also one made up for each `claude attach` client (attach.rs).
     pub(super) fn read(&mut self, home: &Path, attach_clients: bool) -> Vec<LiveRecord> {
+        self.read_with(
+            home,
+            attach_clients,
+            Instant::now(),
+            fast_pid_exists,
+            crate::agent_hooks::claude_session_record_live,
+        )
+    }
+
+    fn read_with(
+        &mut self,
+        home: &Path,
+        attach_clients: bool,
+        now: Instant,
+        mut pid_exists: impl FnMut(u32) -> Option<bool>,
+        mut full_live_check: impl FnMut(&Value) -> bool,
+    ) -> Vec<LiveRecord> {
         let mut seen = HashSet::new();
         for dir in session_dirs(home) {
             let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -195,14 +327,17 @@ impl SessionRecords {
                 {
                     continue;
                 }
-                let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) else {
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                let Some(stamp) = FileStamp::from_metadata(&meta) else {
                     continue;
                 };
                 seen.insert(path.clone());
                 if self
                     .files
                     .get(&path)
-                    .is_some_and(|(known, _)| *known == modified)
+                    .is_some_and(|cached| cached.stamp == stamp)
                 {
                     continue;
                 }
@@ -211,25 +346,52 @@ impl SessionRecords {
                     .ok()
                     .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
                 {
-                    self.files.insert(path, (modified, record));
+                    // Preserve a verified live process identity across status-only rewrites of the
+                    // same process so `idle` / `busy` / `waiting` transitions stay instant without
+                    // extra `/proc` reads. Never carry `Dead` across a rewrite: a new process may
+                    // have reused the pid and written a fresh record.
+                    let next_identity = RecordProcessIdentity::from_record(&record);
+                    let preserved = self.files.get(&path).and_then(|prev| match &prev.liveness {
+                        Some(CachedLiveness::Live {
+                            identity,
+                            verified_at,
+                        }) if next_identity.as_ref() == Some(identity) => {
+                            Some(CachedLiveness::Live {
+                                identity: identity.clone(),
+                                verified_at: *verified_at,
+                            })
+                        }
+                        _ => None,
+                    });
+                    self.files.insert(
+                        path,
+                        CachedSessionFile {
+                            stamp,
+                            record,
+                            liveness: preserved,
+                        },
+                    );
                 }
             }
         }
         self.files.retain(|path, _| seen.contains(path));
         let mut live: Vec<LiveRecord> = self
             .files
-            .iter()
+            .iter_mut()
             // A record left behind by a killed `claude` whose pid a later process took is not live
             // (CDXC:SessionIdentity 2026-11-05 in agent_hooks/claude_session_record.rs).
-            .filter(|(_, (_, record))| crate::agent_hooks::claude_session_record_live(record))
-            .map(|(path, (_, record))| LiveRecord {
-                // `<config>/sessions/<pid>.json`
-                config_dir: path
-                    .parent()
-                    .and_then(Path::parent)
-                    .map(Path::to_path_buf)
-                    .unwrap_or_default(),
-                record: record.clone(),
+            .filter_map(|(path, entry)| {
+                entry
+                    .is_live(now, &mut pid_exists, &mut full_live_check)
+                    .then(|| LiveRecord {
+                        // `<config>/sessions/<pid>.json`
+                        config_dir: path
+                            .parent()
+                            .and_then(Path::parent)
+                            .map(Path::to_path_buf)
+                            .unwrap_or_default(),
+                        record: entry.record.clone(),
+                    })
             })
             .collect();
         live.sort_by(|left, right| {
@@ -1416,5 +1578,311 @@ mod tests {
                 record: self.record.clone(),
             }
         }
+    }
+
+    fn write_session_file(sessions_dir: &Path, pid: u32, record: &Value) -> PathBuf {
+        let tmp = sessions_dir.join(format!("{pid}.json.tmp"));
+        let path = sessions_dir.join(format!("{pid}.json"));
+        std::fs::write(&tmp, record.to_string()).unwrap();
+        std::fs::rename(&tmp, &path).unwrap();
+        path
+    }
+
+    #[test]
+    fn session_records_caches_liveness_without_delaying_status_or_exit_transitions() {
+        let fixture = Fixture::new("liveness-cache");
+        let sessions_dir = fixture.dir.join(".claude").join("sessions");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+
+        let started_at = chrono::Utc::now().timestamp_millis();
+        let mut alive_pids: HashSet<u32> = (10_000..10_060).collect();
+        let mut valid_start_pids: HashSet<u32> = alive_pids.clone();
+
+        for pid in 10_000..10_064_u32 {
+            let rec = json!({
+                "pid": pid,
+                "sessionId": format!("conv-{pid}"),
+                "cwd": fixture.cwd(),
+                "kind": "interactive",
+                "status": "idle",
+                "startedAt": started_at,
+                "statusUpdatedAt": started_at,
+            });
+            write_session_file(&sessions_dir, pid, &rec);
+        }
+
+        let mut records = SessionRecords::default();
+        let mut full_checks = 0usize;
+        let t0 = Instant::now();
+
+        // Pass 1: verifies every record once (60 live + 4 stale/dead).
+        let live = records.read_with(
+            &fixture.dir,
+            false,
+            t0,
+            |pid| Some(alive_pids.contains(&pid)),
+            |record| {
+                full_checks += 1;
+                let pid = record["pid"].as_u64().unwrap() as u32;
+                alive_pids.contains(&pid) && valid_start_pids.contains(&pid)
+            },
+        );
+        assert_eq!(live.len(), 60);
+        assert_eq!(full_checks, 64);
+
+        // Steady-state polls within LIVE_RECHECK_INTERVAL do zero full `/proc` checks.
+        full_checks = 0;
+        for tick in 1..=10 {
+            let live = records.read_with(
+                &fixture.dir,
+                false,
+                t0 + Duration::from_millis(500 * tick),
+                |pid| Some(alive_pids.contains(&pid)),
+                |record| {
+                    full_checks += 1;
+                    let pid = record["pid"].as_u64().unwrap() as u32;
+                    alive_pids.contains(&pid) && valid_start_pids.contains(&pid)
+                },
+            );
+            assert_eq!(live.len(), 60);
+        }
+        assert_eq!(full_checks, 0);
+
+        // Status transitions (idle -> busy -> waiting / question open) are observed immediately on
+        // the very next poll with zero added delay and zero extra `/proc` checks.
+        let watched_pid = 10_000_u32;
+        let mut observer = ClaudeObserver::default();
+        let initial_watched = live
+            .into_iter()
+            .filter(|item| item.record["pid"] == watched_pid)
+            .collect::<Vec<_>>();
+        step(&mut observer, &initial_watched);
+
+        write_session_file(
+            &sessions_dir,
+            watched_pid,
+            &json!({
+                "pid": watched_pid,
+                "sessionId": format!("conv-{watched_pid}"),
+                "cwd": fixture.cwd(),
+                "kind": "interactive",
+                "status": "busy",
+                "startedAt": started_at,
+                "statusUpdatedAt": started_at + 1000,
+            }),
+        );
+        let live_busy = records.read_with(
+            &fixture.dir,
+            false,
+            t0 + Duration::from_millis(5_500),
+            |pid| Some(alive_pids.contains(&pid)),
+            |record| {
+                full_checks += 1;
+                let pid = record["pid"].as_u64().unwrap() as u32;
+                alive_pids.contains(&pid) && valid_start_pids.contains(&pid)
+            },
+        );
+        assert_eq!(full_checks, 0);
+        let watched_busy: Vec<_> = live_busy
+            .into_iter()
+            .filter(|item| item.record["pid"] == watched_pid)
+            .collect();
+        assert_eq!(watched_busy[0].record["status"], "busy");
+        assert_eq!(
+            names(&step(&mut observer, &watched_busy)),
+            vec![(
+                "UserPromptSubmit".to_string(),
+                Some(format!("conv-{watched_pid}")),
+                None
+            )]
+        );
+
+        write_session_file(
+            &sessions_dir,
+            watched_pid,
+            &json!({
+                "pid": watched_pid,
+                "sessionId": format!("conv-{watched_pid}"),
+                "cwd": fixture.cwd(),
+                "kind": "interactive",
+                "status": "waiting",
+                "waitingFor": "input needed",
+                "startedAt": started_at,
+                "statusUpdatedAt": started_at + 2000,
+            }),
+        );
+        let live_waiting = records.read_with(
+            &fixture.dir,
+            false,
+            t0 + Duration::from_millis(6_000),
+            |pid| Some(alive_pids.contains(&pid)),
+            |record| {
+                full_checks += 1;
+                let pid = record["pid"].as_u64().unwrap() as u32;
+                alive_pids.contains(&pid) && valid_start_pids.contains(&pid)
+            },
+        );
+        assert_eq!(full_checks, 0);
+        let watched_waiting: Vec<_> = live_waiting
+            .into_iter()
+            .filter(|item| item.record["pid"] == watched_pid)
+            .collect();
+        assert_eq!(watched_waiting[0].record["status"], "waiting");
+        assert_eq!(watched_waiting[0].record["waitingFor"], "input needed");
+        assert_eq!(
+            names(&step(&mut observer, &watched_waiting)),
+            vec![(
+                "PermissionRequest".to_string(),
+                Some(format!("conv-{watched_pid}")),
+                None
+            )]
+        );
+
+        // Crash / SIGKILL leaves `<pid>.json` on disk with unchanged metadata: detected immediately
+        // on the very next pass via the fast pid existence probe.
+        alive_pids.remove(&watched_pid);
+        let live_after_kill = records.read_with(
+            &fixture.dir,
+            false,
+            t0 + Duration::from_millis(6_500),
+            |pid| Some(alive_pids.contains(&pid)),
+            |record| {
+                full_checks += 1;
+                let pid = record["pid"].as_u64().unwrap() as u32;
+                alive_pids.contains(&pid) && valid_start_pids.contains(&pid)
+            },
+        );
+        assert_eq!(live_after_kill.len(), 59);
+        assert!(!live_after_kill
+            .iter()
+            .any(|item| item.record["pid"] == watched_pid));
+        assert_eq!(full_checks, 0);
+
+        // Once dead, a stale file with unchanged metadata is not even probed by pid_exists again.
+        let mut probed_watched = false;
+        let _ = records.read_with(
+            &fixture.dir,
+            false,
+            t0 + Duration::from_millis(7_000),
+            |pid| {
+                if pid == watched_pid {
+                    probed_watched = true;
+                }
+                Some(alive_pids.contains(&pid))
+            },
+            |record| {
+                full_checks += 1;
+                let pid = record["pid"].as_u64().unwrap() as u32;
+                alive_pids.contains(&pid) && valid_start_pids.contains(&pid)
+            },
+        );
+        assert!(!probed_watched);
+        assert_eq!(full_checks, 0);
+
+        // A new Claude reusing `watched_pid` rewrites `<pid>.json`: dead cache is invalidated and
+        // full check runs immediately.
+        alive_pids.insert(watched_pid);
+        write_session_file(
+            &sessions_dir,
+            watched_pid,
+            &json!({
+                "pid": watched_pid,
+                "sessionId": format!("conv-{watched_pid}-restarted"),
+                "cwd": fixture.cwd(),
+                "kind": "interactive",
+                "status": "idle",
+                "startedAt": started_at + 10_000,
+                "statusUpdatedAt": started_at + 10_000,
+            }),
+        );
+        let live_restarted = records.read_with(
+            &fixture.dir,
+            false,
+            t0 + Duration::from_millis(7_500),
+            |pid| Some(alive_pids.contains(&pid)),
+            |record| {
+                full_checks += 1;
+                let pid = record["pid"].as_u64().unwrap() as u32;
+                alive_pids.contains(&pid) && valid_start_pids.contains(&pid)
+            },
+        );
+        assert_eq!(live_restarted.len(), 60);
+        assert_eq!(full_checks, 1);
+
+        // After LIVE_RECHECK_INTERVAL, live records re-verify start time (catching instant PID
+        // reuse without file change), while dead stale files still trigger zero checks.
+        let reused_pid = 10_001_u32;
+        valid_start_pids.remove(&reused_pid);
+        full_checks = 0;
+        let live_after_recheck = records.read_with(
+            &fixture.dir,
+            false,
+            t0 + LIVE_RECHECK_INTERVAL + Duration::from_secs(1),
+            |pid| Some(alive_pids.contains(&pid)),
+            |record| {
+                full_checks += 1;
+                let pid = record["pid"].as_u64().unwrap() as u32;
+                alive_pids.contains(&pid) && valid_start_pids.contains(&pid)
+            },
+        );
+        // 59 records verified at t0 expired; the 1 restarted at t0 + 7.5s has not expired yet.
+        assert_eq!(full_checks, 59);
+        assert_eq!(live_after_recheck.len(), 59);
+        assert!(!live_after_recheck
+            .iter()
+            .any(|item| item.record["pid"] == reused_pid));
+    }
+
+    #[test]
+    fn session_records_caches_dead_entries_when_fast_pid_probe_is_unavailable() {
+        let fixture = Fixture::new("liveness-cache-no-fast-probe");
+        let sessions_dir = fixture.dir.join(".claude").join("sessions");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+        let started_at = chrono::Utc::now().timestamp_millis();
+        for pid in [20_001_u32, 20_002_u32] {
+            write_session_file(
+                &sessions_dir,
+                pid,
+                &json!({
+                    "pid": pid,
+                    "sessionId": format!("conv-{pid}"),
+                    "cwd": fixture.cwd(),
+                    "kind": "interactive",
+                    "status": "idle",
+                    "startedAt": started_at,
+                    "statusUpdatedAt": started_at,
+                }),
+            );
+        }
+        let mut records = SessionRecords::default();
+        let mut full_checks = 0usize;
+        let t0 = Instant::now();
+        let live = records.read_with(
+            &fixture.dir,
+            false,
+            t0,
+            |_| None,
+            |record| {
+                full_checks += 1;
+                record["pid"] == 20_001
+            },
+        );
+        assert_eq!(live.len(), 1);
+        assert_eq!(full_checks, 2);
+
+        // Next pass without a fast probe: live pid re-checks, dead pid stays cached.
+        full_checks = 0;
+        let live = records.read_with(
+            &fixture.dir,
+            false,
+            t0 + Duration::from_millis(500),
+            |_| None,
+            |record| {
+                full_checks += 1;
+                record["pid"] == 20_001
+            },
+        );
+        assert_eq!(live.len(), 1);
+        assert_eq!(full_checks, 1);
     }
 }
