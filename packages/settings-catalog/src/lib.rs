@@ -20,6 +20,7 @@ mod data;
 pub mod default_agent;
 pub mod download_proxy;
 pub mod file_opening;
+pub mod first_start;
 pub mod flow;
 pub mod folder_trust;
 mod general;
