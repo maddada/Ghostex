@@ -3,11 +3,14 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::domain::{DomainRepository, DomainStateError};
+use crate::paths::GxserverPaths;
 use crate::server::AppState;
 
+use super::providers::Failure;
+use super::store;
 use super::types::{about_dollars, dollars, CatalogModel, MediaConfig, MediaKind, ModelRef};
 
 /// What one picture, video or sound may cost before the user is asked.
@@ -15,13 +18,14 @@ use super::types::{about_dollars, dollars, CatalogModel, MediaConfig, MediaKind,
 pub(crate) struct Limits {
     pub(super) ask_above: f64,
     pub(super) a_day: f64,
-    pub(super) spent_today: f64,
+    /// `None` when it can't be read: then every paid one is asked about.
+    pub(super) spent_today: Option<f64>,
     /// What the paid ones that are being made right now may cost.
     pub(super) running: f64,
 }
 
 impl Limits {
-    pub(super) fn of(config: &MediaConfig, spent_today: f64) -> Self {
+    pub(super) fn of(config: &MediaConfig, spent_today: Option<f64>) -> Self {
         Self {
             ask_above: config.confirm_above_usd,
             a_day: config.daily_cap_usd,
@@ -31,7 +35,8 @@ impl Limits {
     }
 
     pub(super) fn over_today(&self, cost: f64) -> bool {
-        self.spent_today + self.running + cost > self.a_day + 1e-6
+        self.spent_today
+            .is_none_or(|spent| spent + self.running + cost > self.a_day + 1e-6)
     }
 
     /// Whether the user is asked first.
@@ -66,6 +71,10 @@ impl Limits {
 
     /// Why the user is asked, as one sentence.
     pub(super) fn reason(&self, cost: f64) -> String {
+        let Some(spent_today) = self.spent_today else {
+            return "Ghostex can't read what was spent today, so it asks before each paid one."
+                .to_string();
+        };
         if self.over_today(cost) {
             let running = if self.running > 1e-6 {
                 format!(" and {} more is being made", dollars(self.running))
@@ -74,13 +83,39 @@ impl Limits {
             };
             format!(
                 "You have spent {} today{running}, and your limit is {} a day.",
-                dollars(self.spent_today),
+                dollars(spent_today),
                 dollars(self.a_day)
             )
         } else {
             format!("You asked to be asked above {}.", dollars(self.ask_above))
         }
     }
+
+    /// The answer of the computer that makes it, for the one that can ask the user: the first model
+    /// said `why`, and the second one waits for their yes.
+    pub(super) fn ask_first(&self, why: &str) -> Value {
+        let mut answer = spent_answer(self.spent_today);
+        answer["modelFailed"] = json!(why);
+        answer["runningUsd"] = json!(self.running);
+        answer
+    }
+}
+
+/// Today's spending in an answer. Pages expect a number, so not knowing it is said beside it.
+pub(super) fn spent_answer(spent_today: Option<f64>) -> Value {
+    let mut answer = json!({ "todaySpendUsd": spent_today.unwrap_or(0.0) });
+    if spent_today.is_none() {
+        answer["spendUnknown"] = json!(true);
+    }
+    answer
+}
+
+/// Reads [`spent_answer`] back.
+pub(super) fn spent_in(answer: &Value) -> Option<f64> {
+    if answer["spendUnknown"].as_bool() == Some(true) {
+        return None;
+    }
+    Some(answer["todaySpendUsd"].as_f64().unwrap_or(0.0))
 }
 
 /// The one that steps in when the first model can't make it.
@@ -96,6 +131,7 @@ pub(super) struct SecondModel {
 static RUNNING_USD: Mutex<f64> = Mutex::new(0.0);
 
 /// Counts one paid try until it is dropped, which is after its cost was saved.
+#[derive(Debug)]
 pub(super) struct PaidTry(f64);
 
 impl PaidTry {
@@ -113,7 +149,7 @@ impl PaidTry {
         model: &CatalogModel,
         cost: f64,
         config: &MediaConfig,
-        spent_today: impl FnOnce() -> f64,
+        spent_today: impl FnOnce() -> Option<f64>,
     ) -> Result<Option<Self>, Limits> {
         let mut running = RUNNING_USD.lock().unwrap_or_else(PoisonError::into_inner);
         let limits = Limits {
@@ -129,6 +165,46 @@ impl PaidTry {
         *running += cost;
         Ok(Some(Self(cost)))
     }
+}
+
+/// Counts money that is gone though there is nothing to show for it. Where it can't be written down,
+/// `paid_try` keeps counting until gxserver ends.
+pub(super) fn count_spent(
+    paths: &GxserverPaths,
+    paid_try: Option<PaidTry>,
+    model: &CatalogModel,
+    cost: f64,
+) {
+    // An id of its own: noted under the item's, the next one with that id would replace it.
+    let id = format!("lost-{}", uuid::Uuid::new_v4().simple());
+    if store::note_spend(paths, &id, model.provider, cost).is_err() {
+        std::mem::forget(paid_try);
+    }
+}
+
+/// A try that failed: counts it when it may be paid for all the same, before anything else is
+/// started, and gives back why it failed, with that said.
+pub(super) fn count_failed(
+    paths: &GxserverPaths,
+    paid_try: Option<PaidTry>,
+    model: &CatalogModel,
+    cost: f64,
+    failure: Failure,
+) -> String {
+    if !failure.maybe_paid || model.included_in_plan || cost <= 0.0 {
+        return failure.why;
+    }
+    count_spent(paths, paid_try, model, cost);
+    let stop = if failure.why.ends_with(['.', '!', '?']) {
+        ""
+    } else {
+        "."
+    };
+    format!(
+        "{}{stop} It may be charged all the same, so {} counts toward today.",
+        failure.why,
+        about_dollars(cost)
+    )
 }
 
 impl Drop for PaidTry {
@@ -243,7 +319,9 @@ pub(super) async fn tell_chat(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+
+    /// They share what is being made right now.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
     fn model(spec: &str) -> CatalogModel {
         let model = ModelRef::parse(spec, None).expect("a known service");
@@ -258,7 +336,7 @@ mod tests {
         let limits = |spent_today| Limits {
             ask_above: 0.25,
             a_day: 5.0,
-            spent_today,
+            spent_today: Some(spent_today),
             running: 0.0,
         };
         assert!(!limits(1.2).needs_ok(&paid, 0.04));
@@ -275,15 +353,89 @@ mod tests {
     /// Ten pictures at once can't be timed by hand.
     #[test]
     fn paid_tries_made_at_the_same_time_share_the_days_limit() {
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let paid = model("openrouter:google/gemini-3.1-flash-image-preview");
         let config = MediaConfig::default();
-        let start = || PaidTry::start_second(&paid, 0.04, &config, || 4.9);
+        let start = || PaidTry::start_second(&paid, 0.04, &config, || Some(4.9));
         let first = start().expect("4.94 is inside $5");
         let second = start().expect("4.98 is inside $5");
         assert!(start().is_err_and(|limits| (limits.running - 0.08).abs() < 1e-6));
         drop(first);
         let third = start().expect("one is done");
         drop((second, third));
+    }
+
+    /// A lost answer can't be had on demand from a real service, and it would cost money.
+    #[test]
+    fn a_first_try_that_was_lost_counts_before_the_second_one_starts() {
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let config = MediaConfig::default();
+        let first = model("fal:fal-ai/flux-pro/v1.1");
+        let second = model("openrouter:google/gemini-3.1-flash-image-preview");
+        // $4.50 of $5 is spent, and the first one costs $0.60.
+        let after = |failure: Failure| {
+            let home = tempfile::tempdir().expect("a folder");
+            let paths = crate::paths::get_gxserver_paths(Some(home.path().to_path_buf()));
+            store::note_spend(&paths, "earlier", first.provider, 4.5).expect("noted");
+            let running = PaidTry::start(&first, 0.6);
+            let why = count_failed(&paths, running, &first, 0.6, failure);
+            let start =
+                PaidTry::start_second(&second, 0.04, &config, || store::today_spend(&paths));
+            (why, start, store::today_spend(&paths))
+        };
+
+        let (why, start, spent) = after("It took too long.".to_string().into());
+        let limits = start.expect_err("$5.10 is over the day's limit, so the user is asked");
+        assert_eq!(limits.spent_today, Some(5.1));
+        assert!(limits.running.abs() < 1e-6);
+        assert_eq!(spent, Some(5.1));
+        assert_eq!(
+            why,
+            "It took too long. It may be charged all the same, so about $0.60 counts toward today."
+        );
+
+        let (why, start, spent) = after(Failure::unpaid("No key."));
+        assert!(start.is_ok_and(|paid_try| paid_try.is_some()));
+        assert_eq!((why.as_str(), spent), ("No key.", Some(4.5)));
+    }
+
+    /// Two lost tries for one picture, and one that is deleted, are all still spent.
+    #[test]
+    fn lost_tries_never_replace_each_other() {
+        let home = tempfile::tempdir().expect("a folder");
+        let paths = crate::paths::get_gxserver_paths(Some(home.path().to_path_buf()));
+        let paid = model("fal:fal-ai/flux-pro/v1.1");
+        for _ in 0..2 {
+            count_failed(&paths, None, &paid, 0.6, "Lost.".to_string().into());
+        }
+        assert_eq!(store::today_spend(&paths), Some(1.2));
+        let plan = model("codex:gpt-image");
+        count_failed(&paths, None, &plan, 0.6, "Lost.".to_string().into());
+        assert_eq!(store::today_spend(&paths), Some(1.2));
+    }
+
+    /// A gallery that can't be read or written is not a day without spending.
+    #[test]
+    fn a_gallery_that_cant_be_read_means_asking() {
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let home = tempfile::tempdir().expect("a folder");
+        let paths = crate::paths::get_gxserver_paths(Some(home.path().to_path_buf()));
+        let paid = model("fal:fal-ai/flux-pro/v1.1");
+        store::note_spend(&paths, "earlier", paid.provider, 1.0).expect("noted");
+        store::break_gallery_for_test(&paths);
+        assert_eq!(store::today_spend(&paths), None);
+        let config = MediaConfig::default();
+        let limits = PaidTry::start_second(&paid, 0.01, &config, || store::today_spend(&paths))
+            .expect_err("asked");
+        assert_eq!(spent_in(&limits.ask_first("Lost.")), None);
+        assert_eq!(spent_in(&spent_answer(Some(1.0))), Some(1.0));
+
+        // What can't be written down keeps counting as being made.
+        let running = PaidTry::start(&paid, 0.6);
+        count_failed(&paths, running, &paid, 0.6, "Lost.".to_string().into());
+        let mut kept = RUNNING_USD.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!((*kept - 0.6).abs() < 1e-6);
+        *kept = 0.0;
     }
 
     #[test]

@@ -366,7 +366,8 @@ pub(crate) fn openrouter_voices(again: bool) -> Vec<CatalogModel> {
 }
 
 /// The models of the list that read a text for a price per character, with voices to choose from.
-/// One that also counts the sound it makes is left out: its price can't be told before the start.
+/// One that also counts the sound it makes, or anything else, is left out: its price can't be told
+/// before the start.
 fn voices_in(list: &Value) -> Vec<CatalogModel> {
     let known = rows();
     let amount = |value: &Value| {
@@ -393,6 +394,12 @@ fn voices_in(list: &Value) -> Vec<CatalogModel> {
             }
             let usd = amount(&model["pricing"]["prompt"])?;
             if amount(&model["pricing"]["completion"]) != Some(0.0) {
+                return None;
+            }
+            let costs_more = model["pricing"].as_object()?.iter().any(|(name, price)| {
+                name != "prompt" && !price.is_null() && amount(price) != Some(0.0)
+            });
+            if costs_more {
                 return None;
             }
             let voices: Vec<SoundVoice> = model["supported_voices"]
@@ -497,8 +504,14 @@ mod tests {
             json!({ "id": id, "name": id, "supported_voices": voices,
                 "pricing": { "prompt": prompt, "completion": completion } })
         };
+        let mut per_request = model("free/at-first-sight", "0", "0", json!(["x"]));
+        per_request["pricing"]["request"] = json!("0.02");
+        let mut aura = model("deepgram/aura-2", "0.00003", "0", json!(["thalia"]));
+        aura["pricing"]["request"] = json!("0");
+        aura["pricing"]["image"] = Value::Null;
         let list = json!({ "data": [
-            model("deepgram/aura-2", "0.00003", "0", json!(["thalia"])),
+            per_request,
+            aura,
             model("google/gemini-2.5-pro-tts", "0.000001", "0.00002", json!(["Kore"])),
             model("some/clone-only", "0.00001", "0", json!([])),
             model("bad/price", "-1", "0", json!(["x"])),

@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use super::{agent, json_answer, plain_line, refusal, MadeSound, SoundCall};
 use crate::media::providers::endpoint;
 use crate::media::providers::fetch::{fetch_sound, PUBLIC_HOSTS};
+use crate::media::providers::Failure;
 
 const NAME: &str = "fal.ai";
 const CALL_TIMEOUT: Duration = Duration::from_secs(45);
@@ -39,10 +40,10 @@ fn body(call: &SoundCall<'_>) -> Value {
     }
 }
 
-pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String> {
+pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, Failure> {
     let agent = agent(CALL_TIMEOUT);
     let auth = format!("Key {}", key.trim());
-    let away = |error: ureq::Error| {
+    let away = |error: &ureq::Error| {
         format!(
             "{NAME} did not answer: {}",
             plain_line(&error.to_string(), key)
@@ -53,7 +54,7 @@ pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String>
         .header("Authorization", &auth)
         .header("Content-Type", "application/json")
         .send(body(call).to_string())
-        .map_err(away)?;
+        .map_err(|error| Failure::unanswered(&error, away(&error)))?;
     let status = answer.status().as_u16();
     let job = json_answer(answer);
     if !(200..300).contains(&status) {
@@ -73,9 +74,9 @@ pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String>
     let started = Instant::now();
     loop {
         if started.elapsed() > LONGEST_WAIT {
-            return Err(format!(
-                "{NAME} took longer than 8 minutes, so Ghostex stopped waiting."
-            ));
+            return Err(
+                format!("{NAME} took longer than 8 minutes, so Ghostex stopped waiting.").into(),
+            );
         }
         thread::sleep(ASK_EVERY);
         // One lost answer is no reason to give up a sound that is being paid for.
@@ -85,14 +86,16 @@ pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String>
         let state = json_answer(answer);
         // A job that failed is "completed" too, with the error beside it.
         if let Some(said) = state["error"].as_str().filter(|said| !said.is_empty()) {
-            return Err(format!(
+            return Err(Failure::unpaid(format!(
                 "{NAME} could not make it: {}",
                 plain_line(said, key)
-            ));
+            )));
         }
         match state["status"].as_str() {
             Some("COMPLETED") => break,
-            Some("FAILED" | "CANCELLED") => return Err(format!("{NAME} could not make it.")),
+            Some("FAILED" | "CANCELLED") => {
+                return Err(Failure::unpaid(format!("{NAME} could not make it.")))
+            }
             _ => {}
         }
     }
@@ -100,11 +103,16 @@ pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String>
         .get(&response_url)
         .header("Authorization", &auth)
         .call()
-        .map_err(away)?;
+        .map_err(|error| away(&error))?;
     let status = answer.status().as_u16();
     let result = json_answer(answer);
     if !(200..300).contains(&status) {
-        return Err(refusal(NAME, status, &result, key));
+        let refused = refusal(NAME, status, &result, key);
+        return Err(Failure {
+            // The job is done by now. Only a request it calls wrong was never made.
+            maybe_paid: status != 422,
+            ..refused
+        });
     }
     let address = result
         .pointer("/audio/url")
@@ -115,5 +123,5 @@ pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String>
     let bytes = fetch()
         .or_else(|_| fetch())
         .map_err(|why| format!("{NAME} made the sound, but it couldn't be fetched: {why}."))?;
-    MadeSound::new(bytes, "", None, NAME)
+    Ok(MadeSound::new(bytes, "", None, NAME)?)
 }
