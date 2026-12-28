@@ -7,16 +7,12 @@ use gpui::MouseDownEvent;
 use gpui::MouseMoveEvent;
 use gpui::MouseUpEvent;
 use gpui::ParentElement as _;
-#[cfg(target_os = "linux")]
-use gpui::Pixels;
 use gpui::Render;
 use gpui::Styled as _;
 use gpui::Window;
 use gpui::div;
 use gpui::prelude::FluentBuilder as _;
 use gpui::px;
-#[cfg(target_os = "linux")]
-use gpui::{CursorStyle, Decorations, ResizeEdge};
 use gpui_component::h_flex;
 use gpui_component::v_flex;
 
@@ -29,151 +25,6 @@ use crate::app::hotkeys::*;
 use crate::app::model::*;
 use crate::app::window::*;
 use crate::*;
-
-#[cfg(target_os = "linux")]
-const GPUI_LINUX_CLIENT_FRAME_WIDTH: Pixels = px(4.0);
-
-#[cfg(target_os = "linux")]
-#[derive(Clone, Copy)]
-enum GpuiLinuxResizeRegionShape {
-    Horizontal,
-    Vertical,
-    Corner,
-}
-
-#[cfg(target_os = "linux")]
-fn gpui_linux_resize_region(
-    edge: ResizeEdge,
-    shape: GpuiLinuxResizeRegionShape,
-) -> gpui::AnyElement {
-    let cursor = match edge {
-        ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
-        ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
-        ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorStyle::ResizeUpLeftDownRight,
-        ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
-    };
-    div()
-        .flex()
-        .flex_shrink_0()
-        // The window's own edge, so it takes the frame's one line colour.
-        .bg(work_area_frame_border_color())
-        .cursor(cursor)
-        .when(
-            matches!(shape, GpuiLinuxResizeRegionShape::Horizontal),
-            |this| this.h(GPUI_LINUX_CLIENT_FRAME_WIDTH).flex_1(),
-        )
-        .when(
-            matches!(shape, GpuiLinuxResizeRegionShape::Vertical),
-            |this| this.w(GPUI_LINUX_CLIENT_FRAME_WIDTH).h_full(),
-        )
-        .when(
-            matches!(shape, GpuiLinuxResizeRegionShape::Corner),
-            |this| this.size(GPUI_LINUX_CLIENT_FRAME_WIDTH),
-        )
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            window.start_window_resize(edge);
-        })
-        .into_any_element()
-}
-
-#[cfg(target_os = "linux")]
-fn gpui_linux_client_window_frame(
-    content: gpui::AnyElement,
-    window: &mut Window,
-) -> gpui::AnyElement {
-    let Decorations::Client { tiling } = window.window_decorations() else {
-        return content;
-    };
-
-    /*
-    Keep resize ownership in eight exact, non-overlapping layout regions. The
-    visible four-pixel frame is itself the grab target; no transparent view or
-    full-window hit-test layer extends across app or CEF content. Tiled edges
-    leave the layout entirely, matching the compositor's edge constraints.
-    */
-    window.set_client_inset(GPUI_LINUX_CLIENT_FRAME_WIDTH);
-    v_flex()
-        .size_full()
-        .min_w_0()
-        .min_h_0()
-        .when(!tiling.top, |this| {
-            this.child(
-                h_flex()
-                    .w_full()
-                    .h(GPUI_LINUX_CLIENT_FRAME_WIDTH)
-                    .when(!tiling.left, |this| {
-                        this.child(gpui_linux_resize_region(
-                            ResizeEdge::TopLeft,
-                            GpuiLinuxResizeRegionShape::Corner,
-                        ))
-                    })
-                    .child(gpui_linux_resize_region(
-                        ResizeEdge::Top,
-                        GpuiLinuxResizeRegionShape::Horizontal,
-                    ))
-                    .when(!tiling.right, |this| {
-                        this.child(gpui_linux_resize_region(
-                            ResizeEdge::TopRight,
-                            GpuiLinuxResizeRegionShape::Corner,
-                        ))
-                    }),
-            )
-        })
-        .child(
-            h_flex()
-                .w_full()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .when(!tiling.left, |this| {
-                    this.child(gpui_linux_resize_region(
-                        ResizeEdge::Left,
-                        GpuiLinuxResizeRegionShape::Vertical,
-                    ))
-                })
-                .child(
-                    div()
-                        .h_full()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .overflow_hidden()
-                        .child(content),
-                )
-                .when(!tiling.right, |this| {
-                    this.child(gpui_linux_resize_region(
-                        ResizeEdge::Right,
-                        GpuiLinuxResizeRegionShape::Vertical,
-                    ))
-                }),
-        )
-        .when(!tiling.bottom, |this| {
-            this.child(
-                h_flex()
-                    .w_full()
-                    .h(GPUI_LINUX_CLIENT_FRAME_WIDTH)
-                    .when(!tiling.left, |this| {
-                        this.child(gpui_linux_resize_region(
-                            ResizeEdge::BottomLeft,
-                            GpuiLinuxResizeRegionShape::Corner,
-                        ))
-                    })
-                    .child(gpui_linux_resize_region(
-                        ResizeEdge::Bottom,
-                        GpuiLinuxResizeRegionShape::Horizontal,
-                    ))
-                    .when(!tiling.right, |this| {
-                        this.child(gpui_linux_resize_region(
-                            ResizeEdge::BottomRight,
-                            GpuiLinuxResizeRegionShape::Corner,
-                        ))
-                    }),
-            )
-        })
-        .into_any_element()
-}
 
 impl GhostexGpuiApp {
     /// What a crash report says was on screen (crash_report/context.rs): the view and where the
@@ -917,7 +768,7 @@ impl Render for GhostexGpuiApp {
             .into_any_element();
 
         #[cfg(target_os = "linux")]
-        let content = gpui_linux_client_window_frame(content, window);
+        let content = crate::app::render::linux_window_edges::main_window_frame(content, window);
 
         content
     }

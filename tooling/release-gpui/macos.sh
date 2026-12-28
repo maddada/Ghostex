@@ -35,8 +35,6 @@ set -euo pipefail
 #   dmg            DMG creation, size budget, on-demand asset copy
 #   notarize       notarytool submit + poll + staple
 #   finalize       appcast, sealed checksum verification, manifest
-#   installer      the second disk image, with the small installer (macos-installer.sh); after
-#                  notarize, opt-in, never part of `all`, and nothing publishes it yet
 #
 # The two build-* phases run the exact cargo command, cwd, and env that
 # prepare-macos-runtime.sh and build-macos-app.sh run later, so those scripts
@@ -59,10 +57,10 @@ if [[ "${1:-}" == "--phase" ]]; then
 	shift 2
 fi
 case "$PHASE" in
-all | prepare | prepare-sources | prepare-runtime | build-server | build-native-runtime | stage-runtime | build-desktop | assemble | sign-app | symbols | publish-components | dmg | notarize | finalize | installer) ;;
+all | prepare | prepare-sources | prepare-runtime | build-server | build-native-runtime | stage-runtime | build-desktop | assemble | sign-app | symbols | publish-components | dmg | notarize | finalize) ;;
 *)
 	echo "Unknown macOS release phase: $PHASE" >&2
-	echo "Expected one of: all prepare prepare-sources prepare-runtime build-server build-native-runtime stage-runtime build-desktop assemble sign-app symbols publish-components dmg notarize finalize installer" >&2
+	echo "Expected one of: all prepare prepare-sources prepare-runtime build-server build-native-runtime stage-runtime build-desktop assemble sign-app symbols publish-components dmg notarize finalize" >&2
 	exit 2
 	;;
 esac
@@ -466,8 +464,13 @@ phase_sign_app() {
 
 phase_publish_components() {
 	COMPONENT_MANIFEST="$REPO_ROOT/build/on-demand-components/components.json"
+	COMPONENT_PUBLISH_MODE=()
+	if [[ "${GHOSTEX_RELEASE_BUILD_ONLY:-0}" == "1" ]]; then
+		COMPONENT_PUBLISH_MODE=(--metadata-only)
+	fi
 	# Both are optional components: the bundle ships without them (the app loads the CEF framework
-	# at run time) and downloads one only when the user installs it, so each must be published.
+	# at run time) and downloads one only when the user installs it, so each must be published
+	# (or recorded metadata-only in a build-only run, which uploads the sealed archive as a run artifact).
 	for component in code-server cef; do
 		component_version="$(COMPONENT="$component" node -e '
 const fs = require("fs");
@@ -478,6 +481,7 @@ process.stdout.write(version);
 ' "$COMPONENT_MANIFEST")"
 		PUBLISH_ARGS=(
 			node "$REPO_ROOT/tooling/release-gpui/publish-component.mjs"
+			${COMPONENT_PUBLISH_MODE[@]+"${COMPONENT_PUBLISH_MODE[@]}"}
 			--component "$component"
 			--version "$component_version"
 			--asset-dir "$REPO_ROOT/build/on-demand-components/assets"
@@ -540,7 +544,7 @@ phase_dmg() {
 	trap 'release_gpui_dmg_layout_cleanup "$STAGE" "$RW_IMAGE"; rm -rf "$STAGE" "$RW_IMAGE"' EXIT
 	ditto "$APP_PATH" "$STAGE/Ghostex.app"
 	ln -s /Applications "$STAGE/Applications"
-	release_gpui_build_dmg "$STAGE" "$RW_IMAGE" "$DMG" background.tiff
+	release_gpui_build_dmg "$STAGE" "$RW_IMAGE" "$DMG" background.tiff Ghostex
 	release_gpui_assert_dmg_budget "$DMG"
 
 	for name in gxserver-linux-x64.tar.gz gxserver-linux-arm64.tar.gz; do
@@ -574,14 +578,6 @@ phase_notarize() {
 	GHOSTEX_NOTARY_PROFILE="$NOTARY_PROFILE" \
 		"$SCRIPT_DIR/macos-notary.sh" poll "$VERSION" "$DMG" "$SUBMISSION_ID"
 	rm -f "$NOTARY_SUBMISSION"
-}
-
-# CDXC:Release 2026-12-26 DECISION: the user wants the Mac download packed tightly behind a small installer ("Yes, build and test it"), and nothing may ship it before it passed on a real Mac. So this phase runs only when asked for, writes outside $OUTPUT (which the workflow uploads), and no publishing step knows the file. Turning it on: ai/mac-installer.md.
-phase_installer() {
-	GHOSTEX_CODE_SIGN_IDENTITY="$SIGNING_IDENTITY" \
-		GHOSTEX_NOTARY_PROFILE="$NOTARY_PROFILE" \
-		"$SCRIPT_DIR/macos-installer.sh" build "$VERSION" "$APP_PATH" \
-		"$REPO_ROOT/build/release-gpui/$VERSION/macos-installer/ghostex-$VERSION-arm64-installer.dmg"
 }
 
 phase_finalize() {
@@ -674,5 +670,4 @@ publish-components) phase_publish_components ;;
 dmg) phase_dmg ;;
 notarize) phase_notarize ;;
 finalize) phase_finalize ;;
-installer) phase_installer ;;
 esac

@@ -36,7 +36,7 @@ release_gpui_dmg_layout_cleanup() {
 # The read-write image with the background and the window layout. Returns non-zero, with the reason in
 # DMG_LAYOUT_FAILURE, at the first step that fails; it runs inside an `if`, where `set -e` does not apply.
 release_gpui_dmg_rw_image_with_layout() {
-	local stage="$1" rw_image="$2" picture="$DMG_SCRIPT_DIR/dmg/$3"
+	local stage="$1" rw_image="$2" picture="$DMG_SCRIPT_DIR/dmg/$3" volume="$4"
 	DMG_LAYOUT_FAILURE=""
 	command -v python3 >/dev/null || {
 		DMG_LAYOUT_FAILURE="python3 is not on PATH"
@@ -53,7 +53,7 @@ release_gpui_dmg_rw_image_with_layout() {
 		DMG_LAYOUT_FAILURE="the background could not be staged"
 		return 1
 	}
-	hdiutil create -volname Ghostex -srcfolder "$stage" -fs APFS -format UDRW "$rw_image" || {
+	hdiutil create -volname "$volume" -srcfolder "$stage" -fs APFS -format UDRW "$rw_image" || {
 		DMG_LAYOUT_FAILURE="hdiutil create failed"
 		return 1
 	}
@@ -84,18 +84,19 @@ release_gpui_dmg_rw_image_with_layout() {
 # The read-write image the DMG is converted from: with the background when that works, otherwise the
 # plain one, made the way it was before the background existed.
 release_gpui_dmg_rw_image() {
-	local stage="$1" rw_image="$2" picture="$3"
-	if release_gpui_dmg_rw_image_with_layout "$stage" "$rw_image" "$picture"; then
+	local stage="$1" rw_image="$2" picture="$3" volume="$4"
+	if release_gpui_dmg_rw_image_with_layout "$stage" "$rw_image" "$picture" "$volume"; then
 		echo "DMG window background added."
 		return 0
 	fi
 	echo "warning: DMG window background skipped ($DMG_LAYOUT_FAILURE); building the DMG without it." >&2
 	release_gpui_dmg_layout_cleanup "$stage" "$rw_image"
-	hdiutil create -volname Ghostex -srcfolder "$stage" -fs APFS -format UDRW "$rw_image"
+	hdiutil create -volname "$volume" -srcfolder "$stage" -fs APFS -format UDRW "$rw_image"
 }
 
-# release_gpui_build_dmg <staged folder> <read-write image> <finished .dmg> <picture in dmg/>
+# release_gpui_build_dmg <staged folder> <read-write image> <finished .dmg> <picture in dmg/> <volume name>
 #
+# CDXC:Release 2026-12-27 WHY: the two disk images have different volume names. Finder looks for a window's picture by volume name, so with today's image still open the installer's window, then called Ghostex too, showed "Drag Ghostex to Applications" (seen on macOS 15, 26 and 27).
 # CDXC:Release 2026-08-22:
 # `hdiutil create` attaches a device to read the staging folder, and another
 # process on the runner — Spotlight indexing the stage it has just seen appear,
@@ -106,10 +107,10 @@ release_gpui_dmg_rw_image() {
 # CDXC:Release 2026-10-22 WHY: ULMO (LZMA) instead of the default UDZO (zlib) took the 10.28.0 DMG from 110.6 MB to 76.4 MB; ULMO opens on macOS 10.15 and later, well under the app's 15.0 minimum, and Sparkle updates mount the same DMG. Building a read-write APFS image and converting it replaces the one-step `hdiutil create -format ULMO` (2026-10-20), which left about 3 MB of unused gaps: on the 10.29.0 app the one-step DMG was 76.2 MB, build-then-convert with the default 1 MiB chunks 72.7 MB, and with 4 MiB chunks 68.8 MB. `udif-chunk-size` counts 512-byte sectors and is undocumented (found in the DiskImages framework); hdiutil accepts 512 to 2,097,152, but the reader rejects chunks above 4 MiB, so 8192 is the ceiling. hdiutil silently ignores image keys it does not know, so an hdiutil without this key still produces a valid DMG with 1 MiB chunks. The volume must stay case-insensitive APFS: release-final-verify.mjs opens the mounted app as `ghostex.app`.
 # CDXC:Release 2026-10-22 DECISION: the user chose 4 MiB LZMA chunks (`-imagekey udif-chunk-size=8192`) knowing it relies on an undocumented hdiutil key. The mount test applies to supported macOS versions, now 15.0 and later.
 release_gpui_build_dmg() {
-	local stage="$1" rw_image="$2" dmg="$3" picture="$4" attempt
+	local stage="$1" rw_image="$2" dmg="$3" picture="$4" volume="$5" attempt
 	for attempt in 1 2 3; do
 		rm -f "$rw_image" "$dmg"
-		if release_gpui_dmg_rw_image "$stage" "$rw_image" "$picture" &&
+		if release_gpui_dmg_rw_image "$stage" "$rw_image" "$picture" "$volume" &&
 			hdiutil convert "$rw_image" -format ULMO -imagekey udif-chunk-size=8192 -o "$dmg"; then
 			break
 		fi
