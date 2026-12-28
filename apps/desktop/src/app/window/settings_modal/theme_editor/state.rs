@@ -2,43 +2,13 @@
 
 use super::*;
 
-pub(super) enum UndoEntry {
-    Patch(Map<String, Value>),
-    ThemeRpc(String),
-}
-
 pub(crate) struct GpuiThemeEditorWindow {
     pub(super) store: Entity<SettingsStore>,
-    pub(super) fields: FieldStates,
-    pub(super) scroll: ScrollHandle,
+    /// The Themes view, as the pop-up's body (tabs/theme/pop_up.rs).
+    pub(super) page: Entity<ThemeTab>,
     pub(super) focus_handle: FocusHandle,
-    pub(super) scheme_dark: bool,
-    pub(super) all_themes: bool,
-    pub(super) artworks_scroll: ScrollHandle,
-    pub(super) artworks_wheel: StripWheelLock,
-    pub(super) artworks_revealed: Option<bool>,
-    pub(super) artworks_reveal: Rc<Cell<Option<usize>>>,
-    pub(super) more_colours_contrast: bool,
-    pub(super) split_areas: bool,
-    pub(super) more_roles: bool,
-    pub(super) more_glass: bool,
-    pub(super) busy_theme: Option<String>,
-    pub(super) undo_stack: Vec<UndoEntry>,
-    pub(super) slider_undo_armed: Rc<RefCell<HashSet<&'static str>>>,
     pub(super) drag_press: Option<Point<Pixels>>,
-    pub(super) posters: HashMap<String, Arc<Image>>,
-    pub(super) source_images: HashMap<String, Arc<RenderImage>>,
     _subscriptions: Vec<Subscription>,
-}
-
-impl SettingsPage for GpuiThemeEditorWindow {
-    fn settings_store(&self) -> &Entity<SettingsStore> {
-        &self.store
-    }
-
-    fn field_states(&mut self) -> &mut FieldStates {
-        &mut self.fields
-    }
 }
 
 impl GpuiThemeEditorWindow {
@@ -58,25 +28,12 @@ impl GpuiThemeEditorWindow {
             open_forms,
             cx,
         );
-        let values = store.read(cx).values();
-        let scheme_dark = !matches!(
-            window.appearance(),
-            WindowAppearance::Light | WindowAppearance::VibrantLight
-        );
-        let sidebar = values.f64("themeSidebarContrast");
-        let split_areas = sidebar != values.f64("themeWorkAreaContrast")
-            || colourfulness_step_index(&values).is_none();
-        let store_sub = cx.observe(&store, |_, _, cx| cx.notify());
-        let appearance_sub = cx.observe_window_appearance(window, |editor, window, cx| {
-            let next_dark = !matches!(
-                window.appearance(),
-                WindowAppearance::Light | WindowAppearance::VibrantLight
-            );
-            if editor.scheme_dark != next_dark {
-                editor.scheme_dark = next_dark;
-                cx.notify();
-            }
-        });
+        let page = theme_pop_up_view(&store, window, cx);
+        let subscriptions = vec![
+            cx.observe(&store, |_, _, cx| cx.notify()),
+            // Undo and the theme Reset goes back to are in the frame.
+            cx.observe(&page, |_, _, cx| cx.notify()),
+        ];
         let close_store = store.clone();
         window.on_window_should_close(cx, move |_window, cx| {
             close_store.update(cx, |store, cx| store.close(cx));
@@ -86,26 +43,10 @@ impl GpuiThemeEditorWindow {
         window.focus(&focus_handle, cx);
         Self {
             store,
-            fields: FieldStates::default(),
-            scroll: ScrollHandle::new(),
+            page,
             focus_handle,
-            scheme_dark,
-            all_themes: false,
-            artworks_scroll: ScrollHandle::new(),
-            artworks_wheel: StripWheelLock::default(),
-            artworks_revealed: None,
-            artworks_reveal: Rc::new(Cell::new(None)),
-            more_colours_contrast: split_areas,
-            split_areas,
-            more_roles: false,
-            more_glass: false,
-            busy_theme: None,
-            undo_stack: Vec::new(),
-            slider_undo_armed: Rc::new(RefCell::new(HashSet::new())),
             drag_press: None,
-            posters: HashMap::new(),
-            source_images: HashMap::new(),
-            _subscriptions: vec![store_sub, appearance_sub],
+            _subscriptions: subscriptions,
         }
     }
 
@@ -125,46 +66,10 @@ impl GpuiThemeEditorWindow {
         store.update(cx, |store, cx| store.receive_host_payload(payload, cx));
     }
 
+    /// The Themes view inside, for the preview binary's states.
     #[allow(dead_code)]
-    pub(crate) fn open_custom_color_picker_for_demo(
-        &mut self,
-        dark: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.pick_custom_colour(dark, window, cx);
-    }
-
-    /// Scrolls the editor's column `y` points down (the preview binary, to show the role rows).
-    #[allow(dead_code)]
-    pub(crate) fn scroll_for_demo(&mut self, y: f32) {
-        self.scroll.set_offset(point(px(0.0), px(-y)));
-    }
-
-    /// Opens Fine-tune colour roles and role `role`'s Pick Color dialog (the preview binary's
-    /// `theme-editor-role-picker` state).
-    #[allow(dead_code)]
-    pub(crate) fn open_role_picker_for_demo(
-        &mut self,
-        role: &'static str,
-        dark: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let light = !dark;
-        self.more_roles = true;
-        let values = self.store.read(cx).values();
-        let saved_roles = values.value(THEME_ROLES_SETTING);
-        let base_rgb = ghostex_settings_catalog::theme_colours::work_area_background_for_variant(
-            values.map(),
-            light,
-        );
-        let default = role_default(&saved_roles, role, light);
-        let hex = saved_role(&saved_roles, light, role)
-            .or(default)
-            .map(|val| hex_of(val, light, base_rgb))
-            .unwrap_or_else(|| "#808080".to_string());
-        self.open_role_picker(role, light, &hex, default, window, cx);
+    pub(crate) fn page_for_demo(&self) -> Entity<ThemeTab> {
+        self.page.clone()
     }
 
     pub(super) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -195,7 +100,7 @@ impl ModalCornerClose for GpuiThemeEditorWindow {
     }
 
     fn shows_corner_close(&self, _cx: &App) -> bool {
-        // The floating Theme Editor draws its own close control in its draggable header.
+        // The pop-up draws its own close control in its draggable header.
         false
     }
 

@@ -37,7 +37,7 @@ const SAVED_THEMES_KEY: &str = "savedThemes";
 ///
 /// CDXC:Theming 2026-12-06 DECISION:
 /// User, on the Community themes Ship-it page (Q5542 note, 2026-11-30): "I don't like apply button on every theme there, make clicking once apply a theme but we need to save the user's theme fully first so he can go back to it". One click on a library card (built-in, community or one of Your themes) applies it. Before the first one, every setting a saved theme keeps is stored here; later clicks leave it alone, so it is always the look from before trying. Then the user picked the Trial bar under the cards (Q697, Themes page redesign): while it is kept, the bar says Trying <name> and "Your look, <its saved name>, is kept until you choose." with Go back (puts it back) and Keep <name> (forgets it); saving the look under Your themes forgets it too. Supersedes the 2026-11-30 Your theme card first in the grid and its Keep this theme on the applied line.
-const BEFORE_TRYING_KEY: &str = "themeBeforeTrying";
+pub(super) const BEFORE_TRYING_KEY: &str = "themeBeforeTrying";
 
 /// Themes page settings a saved theme leaves out: the files that belong to the computer, and the
 /// saved themes themselves.
@@ -107,7 +107,7 @@ pub(super) fn saved_themes(values: &SettingsValues) -> Vec<SavedTheme> {
 }
 
 /// The keys a saved theme keeps.
-fn theme_keys() -> Vec<String> {
+pub(super) fn theme_keys() -> Vec<String> {
     let mut keys: Vec<String> = settings_catalog()
         .general_section("theming")
         .map(|section| section.settings.iter().map(|row| row.key.clone()).collect())
@@ -324,13 +324,23 @@ impl ThemeTab {
     /// Switches to saved theme `id` in one save; like any library card, the look on screen is kept
     /// first, so the trial bar can put it back.
     pub(super) fn switch_to_saved_theme(&mut self, id: &str, cx: &mut Context<Self>) {
-        let values = self.store.read(cx).raw_values();
-        let Some(theme) = saved_themes(&values)
-            .into_iter()
-            .find(|theme| theme.id == id)
-        else {
+        let Some(patch) = self.saved_theme_patch(id, cx) else {
             return;
         };
+        self.keep_look_before_trying(cx);
+        self.save_look(patch, cx);
+    }
+
+    /// The settings saved theme `id` is made of, or `None` when it has none left to set.
+    pub(super) fn saved_theme_patch(
+        &self,
+        id: &str,
+        cx: &Context<Self>,
+    ) -> Option<Map<String, Value>> {
+        let values = self.store.read(cx).raw_values();
+        let theme = saved_themes(&values)
+            .into_iter()
+            .find(|theme| theme.id == id)?;
         let keys = theme_keys();
         let patch: Map<String, Value> = theme
             .settings
@@ -338,11 +348,7 @@ impl ThemeTab {
             .filter(|(key, _)| keys.contains(key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        if patch.is_empty() {
-            return;
-        }
-        self.keep_look_before_trying(cx);
-        self.save_look(patch, cx);
+        (!patch.is_empty()).then_some(patch)
     }
 
     /// Before a library card applies a theme: keeps the look on screen, unless the look from

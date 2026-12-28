@@ -81,7 +81,7 @@ pub(crate) fn art_choice(
     light: bool,
 ) -> Option<ArtChoice> {
     let art_key = if light { "windowArtLight" } else { "windowArt" };
-    // Dimming and blur are the setup's own (CDXC:Theming 2026-12-03 in the settings catalog's
+    // Blur is the setup's own, like the dimming (CDXC:Theming 2026-12-03 in the settings catalog's
     // setups.rs).
     let percent = |key: &str, max: f64| {
         art_percent(
@@ -122,7 +122,7 @@ pub(crate) fn art_choice(
     id_and_picture.map(|(id, picture)| ArtChoice {
         id,
         picture,
-        dim: percent("windowArtDim", ghostex_settings_catalog::MAX_WINDOW_ART_DIM),
+        dim: art_dim(object, light),
         blur: percent(
             "windowArtBlur",
             ghostex_settings_catalog::MAX_WINDOW_ART_BLUR,
@@ -130,6 +130,15 @@ pub(crate) fn art_choice(
         light,
         tone: art_tone(object, light),
     })
+}
+
+/// How much the artwork is dimmed, percent, in the `light` or dark appearance.
+pub(crate) fn art_dim(object: &serde_json::Map<String, serde_json::Value>, light: bool) -> u8 {
+    art_percent(
+        object,
+        ghostex_settings_catalog::setups::setup_key("windowArtDim", light),
+        ghostex_settings_catalog::MAX_WINDOW_ART_DIM,
+    )
 }
 
 fn art_percent(object: &serde_json::Map<String, serde_json::Value>, key: &str, max: f64) -> u8 {
@@ -171,7 +180,10 @@ pub(crate) fn art_surface_percents(
 /// How the artwork is drawn: the theme's text colour (the Text theme role, else the chat's own text
 /// grey), its work area colour, whether Black and white (`windowArtMonochrome`, off by default)
 /// draws in that text colour, and the style (`windowArtStyle`, Picture by default).
-fn art_tone(object: &serde_json::Map<String, serde_json::Value>, light: bool) -> ArtTone {
+pub(crate) fn art_tone(
+    object: &serde_json::Map<String, serde_json::Value>,
+    light: bool,
+) -> ArtTone {
     let monochrome = object
         .get(ghostex_settings_catalog::setups::setup_key(
             "windowArtMonochrome",
@@ -701,6 +713,36 @@ where
     })
     .detach();
     None
+}
+
+/// How wide a thumbnail is drawn in a style: enough characters and dots across a theme's card to
+/// read as that style, few enough pixels to draw on the spot.
+const STYLED_THUMBNAIL_WIDTH: u32 = 480;
+
+/// An artwork's thumbnail drawn in `tone` the way the window draws the artwork itself
+/// (`stylise_artwork`), for a theme's little window. Clear where the window shows its own colour.
+pub(crate) fn styled_thumbnail(
+    bytes: &[u8],
+    tone: ArtTone,
+    light: bool,
+) -> Option<Arc<RenderImage>> {
+    let picture = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (width, height) = picture.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let out_height = (height * STYLED_THUMBNAIL_WIDTH / width).max(1);
+    let mut drawn = image::imageops::resize(
+        &picture,
+        STYLED_THUMBNAIL_WIDTH,
+        out_height,
+        image::imageops::FilterType::Triangle,
+    );
+    stylise_artwork(&mut drawn, tone, light);
+    for pixel in drawn.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(drawn)])))
 }
 
 /// The ASCII characters, darkest last, as alpha stamps (`stylise_artwork`).

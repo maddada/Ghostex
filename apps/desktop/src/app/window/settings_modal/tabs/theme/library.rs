@@ -26,21 +26,21 @@ use super::super::super::store::SettingsValues;
 use super::ThemeTab;
 use super::community::CatalogState;
 use super::controls::{ICON_DARK, ICON_LIGHT};
-use super::mini_window::{gallery_theme_values, theme_preview};
-use super::prompt_gallery::{applied_theme, gallery_themes};
+use super::mini_window::{community_theme_preview, gallery_theme_values, theme_preview};
+use super::pop_up::ThemeSource;
+use super::prompt_gallery::{GalleryTheme, applied_theme, gallery_themes};
 use super::user_themes::{SavedTheme, is_current, look_before_trying, saved_themes};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, Image, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Subscription, Window, canvas, div, img, px,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, canvas, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 /// The narrowest a card gets before the grid drops a column, the most cards a page holds, the gap
 /// between cards and the library's side padding inside the Themes card.
@@ -51,7 +51,11 @@ const INSET: f32 = 16.0;
 /// A card's picture is this much of its width tall (16:9-ish, like a window).
 const PICTURE_RATIO: f32 = 0.56;
 /// The card under its picture: name, author and one credit line, so every card is as tall.
-const META_HEIGHT: f32 = 72.0;
+const META_HEIGHT: f32 = 84.0;
+/// The same in the narrow Themes pop-up, which has no credit line, and its rows of cards per page:
+/// two of two, so a page still holds four.
+const META_HEIGHT_NARROW: f32 = 58.0;
+const ROWS_NARROW: usize = 2;
 const AUTHOR_BUILT_IN: &str = "Ghostex";
 
 /// Which tab of the library shows.
@@ -97,6 +101,16 @@ enum Corner {
     Menu(SavedTheme),
 }
 
+/// What a card's picture is drawn from. Drawn only for the cards on show (`card_picture`).
+enum CardPicture {
+    BuiltIn(GalleryTheme),
+    /// A community theme's settings, and its id when it comes with an artwork to ask for.
+    Community(SettingsValues, Option<String>),
+    Saved(SavedTheme),
+    /// Save this look's +.
+    SaveLook,
+}
+
 /// One card of the grid.
 struct Card {
     key: String,
@@ -107,10 +121,7 @@ struct Card {
     description: String,
     credits: Option<String>,
     dark: bool,
-    picture: Option<Arc<Image>>,
-    /// A drawn picture instead (a saved theme's little window, Save this look's +).
-    drawn: Option<AnyElement>,
-    tint: Option<gpui::Rgba>,
+    picture: CardPicture,
     applied: bool,
     busy: bool,
     action: CardAction,
@@ -180,14 +191,7 @@ impl ThemeTab {
     }
 
     /// The built-in themes' cards.
-    fn built_in_cards(
-        &mut self,
-        values: &SettingsValues,
-        community_on: bool,
-        width: f32,
-    ) -> Vec<Card> {
-        let (_, card_width) = grid_columns(width);
-        let picture_height = (card_width * PICTURE_RATIO).round();
+    fn built_in_cards(&self, values: &SettingsValues, community_on: bool) -> Vec<Card> {
         let themes = gallery_themes();
         // While a community theme is on, no built-in theme is (gxserver's `read` says the same).
         let applied = (!community_on)
@@ -196,31 +200,20 @@ impl ThemeTab {
         let busy = self.prompt_gallery.busy.clone();
         themes
             .into_iter()
-            .map(|theme| {
-                let preview = theme_preview(
-                    &gallery_theme_values(&theme),
-                    theme.dark,
-                    &mut |id| self.artwork_thumbnail(id),
-                    picture_height,
-                    0.0,
-                );
-                Card {
-                    key: format!("builtin-{}", theme.id),
-                    picture: None,
-                    applied: applied.as_deref() == Some(theme.id.as_str()),
-                    busy: busy.as_deref() == Some(theme.id.as_str()),
-                    author: AUTHOR_BUILT_IN.to_string(),
-                    byline: format!("by {AUTHOR_BUILT_IN}"),
-                    drawn: Some(preview),
-                    description: theme.prompt.clone(),
-                    credits: None,
-                    dark: theme.dark,
-                    tint: None,
-                    corner: (theme.id != ghostex_settings_catalog::DEFAULT_LOOK_ID)
-                        .then(|| Corner::MakeOwn(theme.prompt.clone())),
-                    action: CardAction::BuiltIn(theme.id),
-                    name: theme.name,
-                }
+            .map(|theme| Card {
+                key: format!("builtin-{}", theme.id),
+                applied: applied.as_deref() == Some(theme.id.as_str()),
+                busy: busy.as_deref() == Some(theme.id.as_str()),
+                author: AUTHOR_BUILT_IN.to_string(),
+                byline: format!("by {AUTHOR_BUILT_IN}"),
+                description: theme.prompt.clone(),
+                credits: None,
+                dark: theme.dark,
+                corner: (theme.id != ghostex_settings_catalog::DEFAULT_LOOK_ID)
+                    .then(|| Corner::MakeOwn(theme.prompt.clone())),
+                action: CardAction::BuiltIn(theme.id.clone()),
+                name: theme.name.clone(),
+                picture: CardPicture::BuiltIn(theme),
             })
             .collect()
     }
@@ -236,15 +229,13 @@ impl ThemeTab {
                 name: theme.name.clone(),
                 author: theme.author.clone(),
                 byline: format!("by {}", theme.author),
-                drawn: None,
                 description: theme.description.clone(),
                 credits: theme.credits.clone(),
                 dark: theme.dark,
-                picture: theme.picture.clone(),
-                tint: theme
-                    .tint
-                    .as_deref()
-                    .and_then(|hex| gpui::Rgba::try_from(hex).ok()),
+                picture: CardPicture::Community(
+                    theme.values.clone(),
+                    theme.artwork.then(|| theme.id.clone()),
+                ),
                 applied: theme.applied,
                 busy: busy.as_deref() == Some(theme.id.as_str()),
                 action: CardAction::Community(theme.id.clone()),
@@ -253,12 +244,10 @@ impl ThemeTab {
             .collect()
     }
 
-    /// Your themes' cards, `width` wide: Save this look first while the look on screen isn't saved
+    /// Your themes' cards: Save this look first while the look on screen isn't saved
     /// (and no name is being typed), then each saved look as a little Ghostex window. A saved look
     /// belongs to both setups' tabs, drawn in the setup on show.
-    fn saved_cards(&mut self, values: &SettingsValues, light: bool, width: f32) -> Vec<Card> {
-        let (_, card_width) = grid_columns(width);
-        let picture_height = (card_width * PICTURE_RATIO).round();
+    fn saved_cards(&self, values: &SettingsValues, light: bool) -> Vec<Card> {
         let themes = saved_themes(values);
         let current = themes.iter().any(|theme| is_current(theme, values));
         let mut cards = Vec::new();
@@ -271,9 +260,7 @@ impl ThemeTab {
                 description: String::new(),
                 credits: None,
                 dark: !light,
-                picture: None,
-                drawn: Some(save_look_picture()),
-                tint: None,
+                picture: CardPicture::SaveLook,
                 applied: false,
                 busy: false,
                 action: CardAction::SaveLook,
@@ -281,7 +268,6 @@ impl ThemeTab {
             });
         }
         for theme in themes {
-            let preview = self.saved_theme_preview(&theme, values, light, picture_height);
             cards.push(Card {
                 key: format!("saved-{}", theme.id),
                 applied: is_current(&theme, values),
@@ -290,9 +276,7 @@ impl ThemeTab {
                 description: String::new(),
                 credits: None,
                 dark: !light,
-                picture: None,
-                drawn: Some(preview),
-                tint: None,
+                picture: CardPicture::Saved(theme.clone()),
                 busy: false,
                 action: CardAction::Saved(theme.id.clone()),
                 name: theme.name.clone(),
@@ -302,6 +286,36 @@ impl ThemeTab {
         cards
     }
 
+    /// A card's picture, `height` tall: the theme as a little Ghostex window.
+    fn card_picture(
+        &mut self,
+        picture: &CardPicture,
+        dark: bool,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match picture {
+            CardPicture::BuiltIn(theme) => theme_preview(
+                &gallery_theme_values(theme),
+                dark,
+                &mut |id| self.artwork_thumbnail(id),
+                height,
+                0.0,
+            ),
+            CardPicture::Community(values, artwork) => {
+                let thumbnail = artwork
+                    .as_ref()
+                    .and_then(|id| self.community_thumbnail(id, cx));
+                community_theme_preview(values, dark, thumbnail, height, 0.0)
+            }
+            CardPicture::Saved(theme) => {
+                let values = self.store.read(cx).raw_values();
+                self.saved_theme_preview(theme, &values, !dark, height)
+            }
+            CardPicture::SaveLook => save_look_picture(),
+        }
+    }
+
     /// One click on a card: the look on screen is kept first (once), then the theme applies.
     fn press_card(&mut self, action: &CardAction, window: &mut Window, cx: &mut Context<Self>) {
         if self.prompt_gallery.busy.is_some() || self.community.busy.is_some() {
@@ -309,14 +323,19 @@ impl ThemeTab {
         }
         match action {
             CardAction::BuiltIn(id) => {
+                self.picked_theme(ThemeSource::BuiltIn(id.clone()), cx);
                 self.keep_look_before_trying(cx);
                 self.apply_gallery_theme(id, cx);
             }
             CardAction::Community(id) => {
+                self.picked_theme(ThemeSource::Community(id.clone()), cx);
                 self.keep_look_before_trying(cx);
                 self.apply_community_theme(id, cx);
             }
-            CardAction::Saved(id) => self.switch_to_saved_theme(id, cx),
+            CardAction::Saved(id) => {
+                self.picked_theme(ThemeSource::Saved(id.clone()), cx);
+                self.switch_to_saved_theme(id, cx)
+            }
             CardAction::SaveLook => self.start_naming(None, window, cx),
         }
     }
@@ -353,7 +372,7 @@ impl ThemeTab {
         // read from the saved settings, not the setup on show.
         let raw = self.store.read(cx).raw_values();
         let built_in: Vec<Card> = self
-            .built_in_cards(values, community_on, width)
+            .built_in_cards(values, community_on)
             .into_iter()
             .filter(|card| card.matches(&query, light))
             .collect();
@@ -363,7 +382,7 @@ impl ThemeTab {
             .filter(|card| card.matches(&query, light))
             .collect();
         let yours: Vec<Card> = self
-            .saved_cards(&raw, light, width)
+            .saved_cards(&raw, light)
             .into_iter()
             .filter(|card| card.matches(&query, light))
             .collect();
@@ -450,11 +469,12 @@ impl ThemeTab {
             LibraryTab::Community => community,
             LibraryTab::Yours => yours,
         };
-        let pages = shown.len().div_ceil(columns).max(1);
+        let per_page = columns * grid_rows(p);
+        let pages = shown.len().div_ceil(per_page).max(1);
         if self.library.opened_for != Some((tab, light)) {
             // Opened (or switched tab or setup): go to the page holding the applied theme.
             let applied = shown.iter().position(|card| card.applied);
-            self.library.page = applied.map_or(0, |index| index / columns);
+            self.library.page = applied.map_or(0, |index| index / per_page);
             if tab != LibraryTab::Community
                 || matches!(self.community.catalog, CatalogState::Ready(_))
             {
@@ -503,9 +523,7 @@ impl ThemeTab {
                     library_note(p, "No community themes yet.", None)
                 }
                 CatalogState::Ready(_) => self.library_grid(p, shown, width, page, cx),
-                CatalogState::Idle | CatalogState::Loading => {
-                    library_note(p, "Loading community themes\u{2026}", None)
-                }
+                CatalogState::Idle | CatalogState::Loading => loading_cards(p, width),
                 CatalogState::TooOld => library_note(
                     p,
                     "Update Ghostex on this computer to see community themes.",
@@ -563,7 +581,7 @@ impl ThemeTab {
                 .child(
                     div()
                         .w_full()
-                        .h(px(grid_area_height(width)))
+                        .h(px(grid_area_height(p, width)))
                         .flex_shrink_0()
                         .child(body),
                 )
@@ -586,7 +604,8 @@ impl ThemeTab {
         )
     }
 
-    /// Page `page` of the cards, `width` wide: one row of as many columns as fit (up to four).
+    /// Page `page` of the cards, `width` wide: as many columns as fit (up to four), in
+    /// one row, or two in the pop-up.
     fn library_grid(
         &mut self,
         p: &SettingsPalette,
@@ -601,25 +620,33 @@ impl ThemeTab {
         let (columns, card_width) = grid_columns(width);
         let picture_height = (card_width * PICTURE_RATIO).round();
         let any_busy = self.prompt_gallery.busy.is_some() || self.community.busy.is_some();
-        let mut cards = cards.into_iter().skip(page * columns).take(columns);
-        let mut row = Vec::with_capacity(columns);
-        for _ in 0..columns {
-            let element = match cards.next() {
-                Some(card) => self.library_card(p, card, picture_height, any_busy, cx),
-                None => div().into_any_element(),
-            };
-            row.push(div().flex_1().min_w_0().child(element));
+        let per_page = columns * grid_rows(p);
+        let mut cards = cards
+            .into_iter()
+            .skip(page * per_page)
+            .take(per_page)
+            .peekable();
+        let mut rows = Vec::with_capacity(grid_rows(p));
+        while cards.peek().is_some() {
+            let mut row = Vec::with_capacity(columns);
+            for _ in 0..columns {
+                let element = match cards.next() {
+                    Some(card) => self.library_card(p, card, picture_height, any_busy, cx),
+                    None => div().into_any_element(),
+                };
+                row.push(div().flex_1().min_w_0().child(element));
+            }
+            rows.push(h_flex().w_full().gap(px(GRID_GAP)).children(row));
         }
-        h_flex()
+        v_flex()
             .id("theme-library-grid")
             .w_full()
             .gap(px(GRID_GAP))
-            .children(row)
+            .children(rows)
             .into_any_element()
     }
 
-    /// One card, pressed anywhere to apply its theme: the picture (the theme's tint while it has
-    /// none), its name with a moon or sun, the byline, the credit line, and Applied (or
+    /// One card, pressed anywhere to apply its theme: the theme as a little window, its name with a moon or sun, the byline, the credit line, and Applied (or
     /// Applying…). Make it your own or a saved theme's ⋯ floats over the picture on hover.
     fn library_card(
         &mut self,
@@ -660,13 +687,14 @@ impl ThemeTab {
                 self.saved_theme_menu(p, &theme, cx)
             }
         });
+        let drawn = self.card_picture(&card.picture, card.dark, picture_height, cx);
         let picture = div()
             .relative()
             .w_full()
             .h(px(picture_height))
             .border_b_1()
             .border_color(hsla(rim))
-            .bg(hsla(card.tint.unwrap_or(p.raised)))
+            .bg(hsla(p.raised))
             .child(
                 div()
                     .absolute()
@@ -676,17 +704,7 @@ impl ThemeTab {
                     .overflow_hidden()
                     .rounded_t(px(9.0))
                     .when(card.busy, |this| this.opacity(0.55))
-                    .when_some(card.drawn, |this, drawn| this.child(drawn))
-                    .when_some(card.picture, |this, picture| {
-                        this.child(
-                            img(picture)
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .size_full()
-                                .object_fit(ObjectFit::Cover),
-                        )
-                    }),
+                    .child(drawn),
             )
             .when_some(corner, |this, corner| {
                 this.child(
@@ -709,17 +727,20 @@ impl ThemeTab {
                 .when(card.applied, |this| {
                     this.child(settings_icon("modals/settings/check.svg", 12.0, p.muted))
                 })
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(16.0))
-                        .text_color(hsla(p.muted))
-                        .child(if card.applied {
-                            "Applied"
-                        } else {
-                            "Applying\u{2026}"
-                        }),
-                )
+                // The pop-up's narrow cards keep the room for the name: the check says it.
+                .when(!(p.narrow && card.applied), |this| {
+                    this.child(
+                        div()
+                            .text_size(px(12.0))
+                            .line_height(px(16.0))
+                            .text_color(hsla(p.muted))
+                            .child(if card.applied {
+                                "Applied"
+                            } else {
+                                "Applying\u{2026}"
+                            }),
+                    )
+                })
         });
         let save_look = matches!(card.action, CardAction::SaveLook);
         let heading = h_flex()
@@ -776,26 +797,29 @@ impl ThemeTab {
         // is as tall.
         let meta = v_flex()
             .w_full()
-            .h(px(META_HEIGHT))
+            .h(px(meta_height(p)))
             .flex_shrink_0()
             .gap(px(6.0))
             .px(px(12.0))
             .pt(px(10.0))
             .pb(px(12.0))
             .child(heading)
-            .when_some(card.credits.clone(), |this, credits| {
-                this.child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .text_size(px(11.5))
-                        .line_height(px(15.0))
-                        .text_color(hsla(css_fade(p.muted, 0.85)))
-                        .child(credits),
-                )
-            });
+            .when_some(
+                card.credits.clone().filter(|_| !p.narrow),
+                |this, credits| {
+                    this.child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(px(11.5))
+                            .line_height(px(15.0))
+                            .text_color(hsla(css_fade(p.muted, 0.85)))
+                            .child(credits),
+                    )
+                },
+            );
         let pressable = !card.applied && !any_busy;
         let action = card.action.clone();
         let label = match &card.action {
@@ -902,6 +926,8 @@ impl ThemeTab {
             h_flex()
                 .id("theme-trial-bar")
                 .w_full()
+                // Narrow, the buttons go under the words.
+                .flex_wrap()
                 .gap(px(12.0))
                 .px(px(14.0))
                 .py(px(10.0))
@@ -911,6 +937,7 @@ impl ThemeTab {
                 .child(
                     v_flex()
                         .flex_1()
+                        .flex_basis(px(200.0))
                         .min_w_0()
                         .gap(px(2.0))
                         .child(
@@ -933,6 +960,60 @@ impl ThemeTab {
                 .into_any_element(),
         )
     }
+}
+
+/// The Community tab while its list is on its way: a page of empty cards of the same size, so
+/// nothing moves when the themes arrive.
+fn loading_cards(p: &SettingsPalette, width: f32) -> AnyElement {
+    let (columns, card_width) = grid_columns(width);
+    let picture_height = (card_width * PICTURE_RATIO).round();
+    let bar = |width: f32, height: f32| {
+        div()
+            .w(gpui::relative(width))
+            .h(px(height))
+            .rounded(px(3.0))
+            .bg(hsla(p.foreground_alpha(0.07)))
+    };
+    let row = || {
+        h_flex()
+            .w_full()
+            .gap(px(GRID_GAP))
+            .children((0..columns).map(|_| {
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(hsla(p.foreground_alpha(0.1)))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(picture_height))
+                            .rounded_t(px(9.0))
+                            .bg(hsla(p.foreground_alpha(0.04))),
+                    )
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .h(px(meta_height(p)))
+                            .gap(px(8.0))
+                            .px(px(12.0))
+                            .pt(px(14.0))
+                            .child(bar(0.6, 10.0))
+                            .child(bar(0.4, 8.0)),
+                    )
+            }))
+    };
+    v_flex()
+        .id("theme-library-loading")
+        .role(gpui::Role::Status)
+        .aria_label(SharedString::from(ghostex_i18n::tr(
+            "Loading community themes\u{2026}",
+        )))
+        .w_full()
+        .gap(px(GRID_GAP))
+        .children((0..grid_rows(p)).map(|_| row()))
+        .into_any_element()
 }
 
 /// Save this look's picture: a quiet + on a faint fill.
@@ -968,10 +1049,24 @@ fn grid_columns(width: f32) -> (usize, f32) {
     )
 }
 
-/// The grid's area: one row of cards at `width`, the same on every tab.
-fn grid_area_height(width: f32) -> f32 {
+fn grid_rows(p: &SettingsPalette) -> usize {
+    if p.narrow { ROWS_NARROW } else { 1 }
+}
+
+fn meta_height(p: &SettingsPalette) -> f32 {
+    if p.narrow {
+        META_HEIGHT_NARROW
+    } else {
+        META_HEIGHT
+    }
+}
+
+/// The grid's area: a page of cards at `width`, the same on every tab.
+fn grid_area_height(p: &SettingsPalette, width: f32) -> f32 {
     let (_, card_width) = grid_columns(width);
-    (card_width * PICTURE_RATIO).round() + META_HEIGHT + 2.0
+    let row = (card_width * PICTURE_RATIO).round() + meta_height(p) + 2.0;
+    let rows = grid_rows(p) as f32;
+    row * rows + GRID_GAP * (rows - 1.0)
 }
 
 /// At the toolbar's end: the previous page arrow, "1 / 5" and the next page arrow.

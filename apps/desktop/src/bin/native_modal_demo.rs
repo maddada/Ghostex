@@ -74,6 +74,9 @@ gpui::actions!(ghostex_gpui, [RestartGhostexGpui]);
 mod native_modal_kit;
 #[path = "../ui_fonts.rs"]
 mod ui_fonts;
+#[allow(dead_code)]
+#[path = "../app/helpers/window_art_style.rs"]
+mod window_art_style;
 // DEMO-MODULES: one `#[path]` include per converted modal, plus its demo module under native_modal_demo/.
 #[path = "../app/native_chat/account_switch_card_view.rs"]
 mod account_switch_card_view;

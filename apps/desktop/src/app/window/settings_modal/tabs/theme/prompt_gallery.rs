@@ -179,8 +179,8 @@ pub(super) struct PromptGallery {
     pub(super) busy: Option<String>,
     /// The Artwork row's page of artworks, from 0.
     pub(super) artworks_page: usize,
-    /// The setup (dark or not) the Artwork row last opened on the picked artwork's page for.
-    pub(super) artworks_opened_for: Option<bool>,
+    /// The setup (dark or not) and the picked tile the Artwork row last showed the page of.
+    pub(super) artworks_opened_for: Option<(bool, usize)>,
     /// The Artwork row's width at the last paint, for how many tiles a page holds.
     pub(super) artworks_width: std::rc::Rc<std::cell::Cell<f32>>,
 }
