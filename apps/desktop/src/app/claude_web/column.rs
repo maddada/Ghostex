@@ -23,6 +23,7 @@ use crate::app::helpers::chrome_palette::*;
 use crate::app::helpers::project::colors::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_art::pane_ground;
 use crate::app::helpers::window_glass::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::titlebar_mode::*;
@@ -170,7 +171,7 @@ impl GhostexGpuiApp {
             .pt(px(self.workarea_header_column_top_inset(false)))
             .min_h_0()
             .overflow_hidden()
-            .bg(workspace_nested_background());
+            .bg(pane_ground(workspace_background_color()));
         let column = match layout {
             AgentsWorkspaceLayout::FullWidth | AgentsWorkspaceLayout::Floating => {
                 column.flex_1().min_w_0()
@@ -240,7 +241,7 @@ impl GhostexGpuiApp {
             .pt(px(self.workarea_header_column_top_inset(false)))
             .min_h_0()
             .overflow_hidden()
-            .bg(workspace_nested_background());
+            .bg(pane_ground(workspace_background_color()));
         let column = match layout {
             AgentsWorkspaceLayout::FullWidth | AgentsWorkspaceLayout::Floating => {
                 column.flex_1().min_w_0()

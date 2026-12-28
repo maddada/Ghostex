@@ -486,16 +486,20 @@ impl GhostexGpuiApp {
             foreground
                 .spawn(async move {
                     let _ = app.update(&mut async_cx, |app, cx| {
+                        // A site of another computer opens its own pages there too.
+                        let machine = app
+                            .island_page_tab(&page)
+                            .and_then(|tab| tab.remote_machine_id.clone());
+                        if placement == cef::BrowserPopupPlacement::DefaultBrowser {
+                            app.open_link_outside(&url, machine.as_deref(), cx);
+                            return;
+                        }
                         let by = app.islands.contents.id_of_page(&page);
                         // Only a page the user is on takes them to another.
                         let go = placement == cef::BrowserPopupPlacement::Selected
                             && app.islands.focused == by;
                         let reuse = GpuiBrowserRendererOpenReuse::None;
                         let near = by.map_or(Near::Island(None), Near::Tab);
-                        // A site of another computer opens its own pages there too.
-                        let machine = app
-                            .island_page_tab(&page)
-                            .and_then(|tab| tab.remote_machine_id.clone());
                         app.islands_open_page_on(machine, page.project, url, reuse, near, go, cx);
                     });
                 })

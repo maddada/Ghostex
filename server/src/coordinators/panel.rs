@@ -897,6 +897,14 @@ fn build_row(
     if let Some(resolved_at) = &thread.resolved_at {
         row["resolvedAt"] = json!(resolved_at);
     }
+    // Why a message can't reach it, so a menu that writes to it says where the words go instead.
+    match session {
+        None => row["noReply"] = json!("gone"),
+        Some(session) if crate::work_mode::cleaned_thread_wake_refusal(session).is_some() => {
+            row["noReply"] = json!("cleanedUp");
+        }
+        Some(_) => {}
+    }
     // What an idle or sleeping thread still owes, and since when (idle_wait.rs): the board puts it
     // under In progress with that, not under To do as parked.
     if let Some((reason, since)) = live.and_then(|live| live.unfinished) {

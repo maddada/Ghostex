@@ -108,7 +108,9 @@ impl GpuiPreferredAgentInterface {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GpuiSidebarCreateProjectAgentMessage {
     pub(crate) account_id: Option<String>,
+    pub(crate) agent_effort: Option<String>,
     pub(crate) agent_id: String,
+    pub(crate) agent_model: Option<String>,
     /// What its message box opens with.
     pub(crate) first_input_draft: Option<String>,
     pub(crate) preferred_interface: GpuiPreferredAgentInterface,

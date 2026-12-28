@@ -296,7 +296,11 @@ impl GhostexGpuiApp {
         agent_id: &str,
         account_id: Option<&str>,
         first_input_draft: Option<&str>,
+        draft_move: Option<PendingDraftMove>,
     ) -> Start {
+        // A moved draft brings its text along itself.
+        let moved = draft_move.as_ref().map(|moved| moved.text.as_str());
+        let first_input_draft = first_input_draft.filter(|draft| moved != Some(*draft));
         let project = ProjectKey::local(project_id);
         let agent = resolve_sidebar_agent(self.gx_store_launch_hud().as_deref(), agent_id);
         let name = agent.as_ref().map(|agent| agent.name.clone());
@@ -307,7 +311,7 @@ impl GhostexGpuiApp {
                 account_id: account_id.map(str::to_string),
                 run_location: None,
                 first_input_draft: first_input_draft.map(str::to_string),
-                draft_move: None,
+                draft_move,
             },
             title: agent_session_default_title(name.as_deref()),
             agent_id: Some(agent_id.to_string()),

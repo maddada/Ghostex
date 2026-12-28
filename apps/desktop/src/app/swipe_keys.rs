@@ -58,8 +58,8 @@ enum Part {
 #[derive(Default)]
 struct Spin {
     owner: Owner,
-    /// 1 or -1.
-    way: f32,
+    /// Whether it turns to the side, and 1 or -1.
+    way: (bool, f32),
     /// How far it turned since the last step, in lines or points.
     turned: f32,
     steps: u8,
@@ -118,10 +118,11 @@ impl SwipeKeys {
     }
 
     /// The wheel turned by `turn`. Returns whether that is a step.
-    fn step(&mut self, turn: f32, notch: f32) -> bool {
+    fn step(&mut self, to_the_side: bool, turn: f32, notch: f32) -> bool {
         let spin = &mut self.spin;
-        if turn.signum() != spin.way {
-            spin.way = turn.signum();
+        let way = (to_the_side, turn.signum());
+        if way != spin.way {
+            spin.way = way;
             spin.turned = 0.0;
             spin.steps = 0;
         }
@@ -240,7 +241,7 @@ impl GhostexGpuiApp {
         };
         let to_the_side = x.abs() > y.abs();
         let turn = if to_the_side { x } else { y };
-        if turn == 0.0 || !self.swipe_keys.step(turn, notch) {
+        if turn == 0.0 || !self.swipe_keys.step(to_the_side, turn, notch) {
             return true;
         }
         let on = turn < 0.0;

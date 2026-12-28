@@ -4,6 +4,7 @@
 mod agent;
 mod api;
 mod claude_logins;
+mod claude_slack;
 mod cli;
 pub(crate) mod codex_mcp;
 mod composio;
@@ -27,6 +28,7 @@ pub(crate) use claude_logins::{
     seen_claude_ai_apps, ADD_SERVER_ENDPOINT as ADD_SERVER_TO_CLAUDE_LOGIN_ENDPOINT,
     CHECK_ENDPOINT as CHECK_CLAUDE_LOGIN_ENDPOINT,
 };
+pub(crate) use claude_slack::*;
 pub(crate) use cli::{
     cancel_connector_cli_sign_in, cancel_machine_gh_login, machine_gh_login,
     project_cli_env_for_acp, project_cli_env_for_acp_resume, set_connector_cli_client,

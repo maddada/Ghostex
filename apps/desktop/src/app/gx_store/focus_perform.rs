@@ -64,6 +64,9 @@ pub(crate) struct RowFocusOptions {
     /// Select a sleeping session without waking it (shows its wake placeholder while Click to Wake
     /// Sleeping Panes is on).
     pub(crate) keep_sleeping: bool,
+    /// Opened in Chat to be read: a sleeping one stays asleep whatever Click to Wake says, and the
+    /// next message sent to it wakes it.
+    pub(crate) to_read: bool,
     /// The view to open the session in; `None` is the agent's Default Agent View.
     pub(crate) preferred_interface: Option<GpuiPreferredAgentInterface>,
     /// Keep the session's attention unacknowledged (used when clicking a notification row in the
@@ -240,8 +243,9 @@ impl GhostexGpuiApp {
                 .core
                 .presentation()
                 .is_native_chat_local_session(&session.project_id, &session.session_id);
-        let keep_sleeping =
-            (options.keep_sleeping && click_to_wake && sleeping) || native_chat_stays_released;
+        let keep_sleeping = ((options.keep_sleeping && click_to_wake || options.to_read)
+            && sleeping)
+            || native_chat_stays_released;
         let wake_sleeping = sleeping && !keep_sleeping;
         if wake_sleeping {
             /*
@@ -641,6 +645,7 @@ mod tests {
         assert!(turns_claude_off(RowFocusOptions {
             keep_view: false,
             keep_sleeping: true,
+            to_read: false,
             preferred_interface: Some(GpuiPreferredAgentInterface::Chat),
             skip_acknowledge_attention: false,
         }));

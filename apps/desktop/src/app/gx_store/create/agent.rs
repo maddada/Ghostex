@@ -751,7 +751,8 @@ impl GhostexGpuiApp {
         if let Some(project_id) = project_id.as_deref()
             && !self.gx_store_ensure_local_project_path_available(project_id, cx)
         {
-            let mut start = self.gx_store_start_of_agent(project_id, agent_id, account_id, None);
+            let mut start =
+                self.gx_store_start_of_agent(project_id, agent_id, account_id, None, None);
             start.what = StartWhat::Agent {
                 launch_id: agent_id.to_string(),
                 group_id,
@@ -780,10 +781,36 @@ impl GhostexGpuiApp {
             if let Some(account_id) = account_id {
                 payload["accountId"] = json!(account_id);
             }
-            if let Some(draft) = first_input_draft {
+            let carried_draft = first_input_draft
+                .filter(|draft| !draft.trim().is_empty())
+                .or_else(|| {
+                    draft_move
+                        .as_ref()
+                        .map(|moved| moved.text.as_str())
+                        .filter(|draft| !draft.trim().is_empty())
+                });
+            if let Some(draft) = carried_draft {
                 payload["firstInputDraft"] = json!(draft);
             }
-            self.receive_sidebar_create_project_agent_payload(&payload.to_string(), cx);
+            if let Some(model) = draft_move
+                .as_ref()
+                .and_then(|moved| moved.agent_model.as_deref())
+                .filter(|value| !value.trim().is_empty())
+            {
+                payload["agentModel"] = json!(model);
+            }
+            if let Some(effort) = draft_move
+                .as_ref()
+                .and_then(|moved| moved.agent_effort.as_deref())
+                .filter(|value| !value.trim().is_empty())
+            {
+                payload["agentEffort"] = json!(effort);
+            }
+            self.receive_sidebar_create_project_agent_payload_with_draft_move(
+                &payload.to_string(),
+                draft_move,
+                cx,
+            );
             return gpui::Task::ready(Ok(()));
         }
         let hud = self.gx_store_launch_hud();

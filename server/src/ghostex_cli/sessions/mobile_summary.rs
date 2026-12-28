@@ -101,7 +101,7 @@ fn in_sidebar_order(mut projects: Vec<&Value>) -> Vec<&Value> {
         .collect()
 }
 
-pub(super) fn mobile_session_list_with_preview(
+pub(crate) fn mobile_session_list_with_preview(
     result: &Value,
     settings: &Map<String, Value>,
     recent_preview: bool,
@@ -582,29 +582,36 @@ pub(super) fn mobile_session_list_with_preview(
 }
 
 /// `builtInFeatures`: the ids of this computer's whole-feature built-in extensions that are on,
-/// and `builtInFeaturesOff` the ones that are off.
+/// and `builtInFeaturesOff` the ones that are off, evaluated from an already-read settings map so
+/// callers do not re-read the settings file four times per summary build.
 ///
 /// CDXC:VoiceMode 2026-10-21 WHY: the phone reads no settings of the computer, and Read aloud is a built-in extension of the computer the chat lives on, so the phone learns its switch here, in the one poll it already makes per computer. One generic list serves every future built-in feature; a computer too old to send it means every one is off. The rule is the settings catalog's (`enabled_features_with`), so the phone, the desktop and `ghostex settings` agree.
 /// SEE-ALSO: packages/settings-catalog/src/data/official_extensions.rs (`readAloud`), docs/2026-10-20/voice-mode/read-aloud-client-contract.md.
-pub(super) fn insert_built_in_features(map: &mut Map<String, Value>) {
-    let mut features = crate::ghostex_cli::built_in_extensions::enabled_built_in_features();
+pub(crate) fn insert_built_in_features_from_settings(
+    map: &mut Map<String, Value>,
+    settings: &Map<String, Value>,
+) {
+    use ghostex_settings_catalog::built_in_extensions;
+    let mut features = built_in_extensions::enabled_features_with(|key| {
+        settings.get(key).and_then(Value::as_bool)
+    });
     /*
     CDXC:ProjectBoard 2026-11-13 DECISION:
     User: "don't show on phone if beads disabled on pc and skip this code, don't run it unless beads extension is enabled on that pc". The Beads view is a view, not a whole-feature entry, so its id (`kanban`) joins `builtInFeatures` here only while its switch (Settings > Extensions > Beads, `kanbanViewTabHidden`) is on. The phone shows its Beads rows and makes Beads calls only for a computer that lists it, so a computer too old to send it counts as off. Older phones ignore ids they do not know.
     SEE-ALSO: apps/mobile/app/src/beads/featureSwitch.ts, server/src/ghostex_cli/session_chat_rpc.rs (the bridge refuses Beads calls while it is off).
     */
-    if crate::ghostex_cli::built_in_extensions::built_in_extension_enabled(
-        ghostex_settings_catalog::built_in_extensions::BEADS,
-    ) {
-        features.push(ghostex_settings_catalog::built_in_extensions::BEADS);
+    if built_in_extensions::enabled(settings, built_in_extensions::BEADS) {
+        features.push(built_in_extensions::BEADS);
     }
-    let mut features_off = crate::ghostex_cli::built_in_extensions::disabled_built_in_features();
+    let mut features_off = built_in_extensions::disabled_features_with(|key| {
+        settings.get(key).and_then(Value::as_bool)
+    });
     /*
     CDXC:Experience 2026-12-27 DECISION:
     The user put the question "How often do you use agents in the terminal?" on the phone too, and "the phone follows the answer on each computer". `agentsInTerminal` is a setting, not a built-in feature, so its id joins one of the two lists here: `builtInFeatures` while this computer's answer shows agents in the terminal (Daily), `builtInFeaturesOff` while it hides them (Rarely or Sometimes). A computer too old to know the question is in neither, which the phone reads as shown and leaves the question out of its Settings; an older phone ignores the id.
     SEE-ALSO: apps/mobile/app/src/sessions/agentsInTerminalSwitch.ts, packages/settings-catalog/src/agents_in_terminal.rs.
     */
-    if crate::ghostex_cli::built_in_extensions::agents_in_terminal_shown() {
+    if ghostex_settings_catalog::agents_in_terminal::shown(settings) {
         features.push(ghostex_settings_catalog::agents_in_terminal::KEY);
     } else {
         features_off.push(ghostex_settings_catalog::agents_in_terminal::KEY);

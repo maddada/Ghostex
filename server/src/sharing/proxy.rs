@@ -76,7 +76,7 @@ pub(crate) enum ShareProxyTarget {
     Port {
         port: u16,
         title: String,
-        /// Set on a link that came back after a restart (port_program.rs).
+        /// Why the link may not serve its port right now (port_program.rs).
         guard: Option<Arc<PortGuard>>,
     },
 }

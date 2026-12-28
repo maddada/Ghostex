@@ -12,13 +12,16 @@
 //! (rather than the page calling `window.close()` after the hand-off), so the answers are with the
 //! app before the page goes away.
 
+use std::rc::Rc;
+
 use gpui::{Context, Entity, Window};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::GpuiVisualPageModalWindow;
 use crate::app::element::CefSurface;
 use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
 use crate::app::page_dictation::{PAGE_DICTATION_BRIDGE_SCRIPT, PageDictation, PageShown};
+use crate::app::pending_actions::PageSentFrom;
 
 /// Added to every document the page window loads, with the page bridge's queue.
 pub(crate) const PAGE_SUBMIT_SCRIPT: &str = include_str!("page_submit.js");
@@ -146,8 +149,30 @@ impl GpuiVisualPageModalWindow {
             machine_id: self.remote.as_ref().map(|remote| remote.machine_id.clone()),
             remote: self.remote.clone(),
             title: self.title.clone(),
+            sent_from: self.sent_from(),
         };
         crate::app::page_change_box::take_page_message(self, page, message, cx);
+    }
+
+    /// Undo on what this window sends opens the page as it was opened.
+    fn sent_from(&self) -> PageSentFrom {
+        let mut message = json!({ "type": "open", "modal": "visualPage", "url": self.url });
+        if self.title_known {
+            message["title"] = json!(self.title);
+        }
+        if let Some(remote) = &self.remote {
+            message["remoteMachineId"] = json!(remote.machine_id);
+        }
+        if let Some(owner) = &self.owner_chat {
+            message["ownerMachineId"] = json!(owner.machine_id);
+            message["ownerProjectId"] = json!(owner.project_id);
+            message["ownerSessionId"] = json!(owner.session_id);
+        }
+        PageSentFrom::Page(Rc::new(move |cx| {
+            if let Some(app) = crate::app::pending_actions::first_app(cx) {
+                app.update(cx, |app, cx| app.open_gpui_visual_page_modal(&message, cx));
+            }
+        }))
     }
 
     /// The page's Send or Archive, or its request for a change: queue it for its gxserver and close
@@ -181,6 +206,7 @@ impl GpuiVisualPageModalWindow {
             body,
             subject,
             machine_id.clone(),
+            self.sent_from(),
             cx,
         );
         // The page answered: its pill and question counts go with the window. One asked to change

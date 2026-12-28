@@ -5,7 +5,7 @@
 
 use serde_json::{json, Value};
 
-use super::{answers, ask_rows, cards, held, inbox, text, CatchUpState, Now};
+use super::{answers, ask_rows, cards, inbox, text, CatchUpState, Now};
 use crate::effect::Effect;
 use crate::state::{ChatContext, ChatState};
 
@@ -27,21 +27,17 @@ pub(super) fn open(state: &mut ChatState, context: &ChatContext, key: &str) -> V
     else {
         return Vec::new();
     };
-    let effects = held::flush(state, context);
-    let before = std::mem::take(&mut state.extras.panels.inbox_catch_up);
-    state.extras.panels.inbox_catch_up = CatchUpState {
+    let run = &mut state.extras.panels.inbox_catch_up;
+    *run = CatchUpState {
         open: true,
         solo: true,
         asks: vec![key.to_string()],
         rows: vec![(key.to_string(), row)],
-        hears_pages: before.hears_pages,
-        sent: before.sent,
-        hold_requests: before.hold_requests,
-        cancels: before.cancels,
-        ..CatchUpState::default()
+        hears_pages: run.hears_pages,
+        ..run.closed()
     };
     state.core.request_publish();
-    effects
+    Vec::new()
 }
 
 /// The open notice as the renderers draw it: a run's `ask` card marked `solo`, `null` once its row
@@ -84,12 +80,6 @@ pub(super) fn close_when_over(state: &mut ChatState, rows: &[Value]) -> bool {
     if same {
         return false;
     }
-    let before = std::mem::take(run);
-    *run = CatchUpState {
-        sent: before.sent,
-        hold_requests: before.hold_requests,
-        cancels: before.cancels,
-        ..CatchUpState::default()
-    };
+    *run = run.closed();
     true
 }

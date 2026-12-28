@@ -955,6 +955,15 @@ impl GhostexGpuiApp {
         payload: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.receive_sidebar_create_project_agent_payload_with_draft_move(payload, None, cx);
+    }
+
+    pub(crate) fn receive_sidebar_create_project_agent_payload_with_draft_move(
+        &mut self,
+        payload: &str,
+        draft_move: Option<crate::app::gx_store::unified_new_session::PendingDraftMove>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let _profile = crate::profiling::span(crate::profiling::Metric::AgentCreate);
         let Ok(message) = gpui_sidebar_create_project_agent_from_json(payload) else {
             return;
@@ -962,12 +971,12 @@ impl GhostexGpuiApp {
         // Only the Windows arm below drives a workspace agent from this payload.
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (message, cx);
+            let _ = (message, draft_move, cx);
         }
         #[cfg(target_os = "windows")]
         {
             if message.preferred_interface == GpuiPreferredAgentInterface::Chat {
-                self.request_windows_agent_chat_launch(message, cx);
+                self.request_windows_agent_chat_launch(message, draft_move, cx);
                 return;
             }
             /*
@@ -984,10 +993,13 @@ impl GhostexGpuiApp {
                 &message.agent_id,
                 message.account_id.as_deref(),
                 message.first_input_draft.as_deref(),
+                draft_move.clone(),
             );
             let account_id = message.account_id;
-            let first_input_draft = message.first_input_draft;
+            let agent_effort = message.agent_effort;
             let agent_id = message.agent_id;
+            let agent_model = message.agent_model;
+            let first_input_draft = message.first_input_draft;
             let preferred_interface = message.preferred_interface;
             let project_id = message.project_id;
             let request_id = message.request_id;
@@ -1001,11 +1013,15 @@ impl GhostexGpuiApp {
                             agent_id.as_str(),
                             account_id.as_deref(),
                             first_input_draft.as_deref(),
+                            agent_model.as_deref(),
+                            agent_effort.as_deref(),
                         )
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| match result {
                     Ok((key, plan)) => {
+                        // Its text is in the new chat now, wherever the user is.
+                        this.gx_store_finish_draft_move(draft_move, cx);
                         // It runs already, and waits in the sidebar for a user who went elsewhere.
                         if !this.gx_store_created_session_opens(&asked, &key) {
                             if let Some(request_id) = request_id.as_deref() {

@@ -334,6 +334,7 @@ impl GhostexGpuiApp {
         &mut self,
         page: &str,
         search: Option<&str>,
+        machine: Option<&str>,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -346,6 +347,9 @@ impl GhostexGpuiApp {
         });
         if let Some(search) = search {
             open_message["initialSearchQuery"] = search.into();
+        }
+        if let Some(machine) = machine {
+            open_message["initialMachineId"] = machine.into();
         }
         open_message["latestSidebarStateMessage"] = sidebar_state_message.clone();
         self.open_gpui_app_modal_window(
@@ -417,7 +421,22 @@ impl GhostexGpuiApp {
                     .get("search")
                     .and_then(Value::as_str)
                     .map(str::to_string);
-                self.open_settings_page_from_chat(&page, search.as_deref(), window, cx);
+                // Opens for this computer, except from a button that fixes something where the chat
+                // runs (`there`; CDXC:AgentProviders 2026-12-28 in native_chat/actions.rs).
+                let machine = (message.get("there").and_then(Value::as_bool) == Some(true))
+                    .then(|| self.workspace_terminal_session_key(session_id))
+                    .flatten()
+                    .and_then(|session| match session.machine {
+                        ghostex_gx_core::MachineId::Local => None,
+                        ghostex_gx_core::MachineId::Remote(machine) => Some(machine.to_string()),
+                    });
+                self.open_settings_page_from_chat(
+                    &page,
+                    search.as_deref(),
+                    machine.as_deref(),
+                    window,
+                    cx,
+                );
             }
             "gitAction" => {
                 let git = message

@@ -64,7 +64,7 @@ fn request_of(value: &Value) -> Option<&str> {
 
 /// The id a row is put off under: its key and what it asks (FNV-1a), so the same row asking for
 /// something else is not covered. A wait's own countdown is left out, or it would never stay put.
-fn id_of(row: &Value) -> String {
+pub(super) fn id_of(row: &Value) -> String {
     let approval = text(row, "kind") == "approval" || text(row, "waitKind") == "approval";
     let asks = if approval {
         [

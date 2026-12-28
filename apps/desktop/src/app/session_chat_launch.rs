@@ -18,6 +18,7 @@ impl GhostexGpuiApp {
     pub(crate) fn request_windows_agent_chat_launch(
         &mut self,
         message: GpuiSidebarCreateProjectAgentMessage,
+        mut draft_move: Option<crate::app::gx_store::unified_new_session::PendingDraftMove>,
         cx: &mut gpui::Context<Self>,
     ) {
         let background = cx.background_executor().clone();
@@ -27,6 +28,7 @@ impl GhostexGpuiApp {
             &message.agent_id,
             message.account_id.as_deref(),
             message.first_input_draft.as_deref(),
+            draft_move.clone(),
         );
         cx.spawn(async move |this, cx| {
             let request_id = message.request_id;
@@ -37,6 +39,8 @@ impl GhostexGpuiApp {
                     &message.agent_id,
                     message.account_id.as_deref(),
                     message.first_input_draft.as_deref(),
+                    message.agent_model.as_deref(),
+                    message.agent_effort.as_deref(),
                 )
             }).await;
             let mut attach_key = None;
@@ -58,6 +62,8 @@ impl GhostexGpuiApp {
                         }), std::time::Duration::from_secs(15))
                     }).await;
                     let _ = this.update(cx, |this, cx| {
+                        // Its text is in the new chat now, wherever the user is.
+                        this.gx_store_finish_draft_move(draft_move.take(), cx);
                         // It waits in the sidebar for a user who went elsewhere.
                         opens = this.gx_store_created_session_opens(&asked, &key);
                         if !opens {

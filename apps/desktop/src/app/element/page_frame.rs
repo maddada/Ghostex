@@ -142,15 +142,75 @@ pub(crate) struct PageFrame {
     /// A frame of the element's own size was drawn: until then frames of another size (the page
     /// was made at a size it no longer has) are not drawn at all.
     matched: bool,
-    /// Tracks whether a direct precise scroll gesture began via GPUI's `TouchPhase::Started` (on
-    /// platforms without native macOS `NSEvent.phase`/`momentumPhase`, so CEF only receives
-    /// coherent `Began -> Changed -> Ended` phase transitions).
-    scroll_gesture_active: bool,
+    /// Where a touchpad's scroll on the page is, on platforms without the native phases of macOS.
+    scroll: PageScroll,
     /// Last non-drag `MouseMove` forwarded to CEF as `(x, y, modifiers, leave)`, used to drop
     /// consecutive identical sub-pixel / high-poll-rate moves.
     last_mouse_move: Option<(i32, i32, u32, bool)>,
     /// The page's own tooltip (page_tooltip.rs).
     pub(super) tooltip: super::page_tooltip::PageTooltip,
+}
+
+/// CEF only gets coherent sequences: `Began -> Changed -> Ended`, then the same as momentum.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum PageScroll {
+    #[default]
+    Idle,
+    Fingers,
+    /// The fingers left. On Windows the coasting can follow.
+    Lifted,
+    Coasting,
+}
+
+impl PageScroll {
+    /// The next event of a touchpad: its phase and momentum phase for CEF.
+    ///
+    /// CDXC:CefRuntime 2026-12-28 WHY: Windows sends its coasting as `Moved` after the `Ended`, and at rest a `Moved` of nothing (gpui_windows/src/direct_manipulation.rs). Without any phase Chromium takes that for a new scroll: a list thrown to its end handed the rest of the coasting to the page behind it. On Linux a `Moved` after an `Ended` is a trackpoint, which has no phases.
+    fn next(
+        &mut self,
+        touch: TouchPhase,
+        still: bool,
+    ) -> (OffscreenWheelPhase, OffscreenWheelPhase) {
+        use OffscreenWheelPhase::{Began, Changed, Ended, None};
+        let coasts = cfg!(target_os = "windows");
+        let (next, phases) = match (touch, *self) {
+            (TouchPhase::Started, _) => (Self::Fingers, (Began, None)),
+            (TouchPhase::Moved, Self::Fingers) => (Self::Fingers, (Changed, None)),
+            (TouchPhase::Ended, Self::Fingers) => (Self::Lifted, (Ended, None)),
+            (TouchPhase::Moved, Self::Lifted) if coasts && !still => {
+                (Self::Coasting, (None, Began))
+            }
+            (TouchPhase::Moved, Self::Coasting) if still => (Self::Idle, (None, Ended)),
+            (TouchPhase::Moved, Self::Coasting) => (Self::Coasting, (None, Changed)),
+            (_, state) => (state, (None, None)),
+        };
+        *self = next;
+        phases
+    }
+
+    /// Ends a coasting whose rest the page will not hear of: the pointer went elsewhere, or another
+    /// scroll begins.
+    fn let_go(&mut self, target: &PageTarget, (x, y): (f32, f32)) {
+        if *self != Self::Coasting {
+            return;
+        }
+        *self = Self::Idle;
+        let (screen_x, screen_y) = target.view.screen_origin();
+        target.mouse_wheel(&OffscreenWheelEvent {
+            x,
+            y,
+            screen_x: screen_x as f32 + x,
+            screen_y: screen_y as f32 + y,
+            delta_x: 0.0,
+            delta_y: 0.0,
+            wheel_ticks_x: 0.0,
+            wheel_ticks_y: 0.0,
+            modifiers: 0,
+            precise: true,
+            phase: OffscreenWheelPhase::None,
+            momentum_phase: OffscreenWheelPhase::Ended,
+        });
+    }
 }
 
 pub(crate) type SharedPageFrame = Rc<RefCell<PageFrame>>;
@@ -178,7 +238,7 @@ impl PageFrame {
         self.composing = None;
         self.file_drag = None;
         self.matched = false;
-        self.scroll_gesture_active = false;
+        self.scroll = PageScroll::Idle;
         self.tooltip = Default::default();
         self.reset_mouse_move_dedup();
     }
@@ -814,6 +874,7 @@ fn register_pointer(
                 }
             } else if state.hovered {
                 state.reset_mouse_move_dedup();
+                state.scroll.let_go(&target, (x as f32, y as f32));
                 target.mouse_move(x, y, modifiers, true);
                 target.note_hover();
                 if target.draws_on_input() {
@@ -929,6 +990,9 @@ fn register_pointer(
                     false,
                 ),
             };
+            if !precise || event.touch_phase == TouchPhase::Started {
+                frame.borrow_mut().scroll.let_go(&target, (x, y));
+            }
             let (scroll_phase, momentum_phase) =
                 if let Some((raw_phase, raw_momentum)) = cef::current_scroll_wheel_phases() {
                     (
@@ -936,24 +1000,8 @@ fn register_pointer(
                         OffscreenWheelPhase::from_macos_nsevent_phase(raw_momentum, true),
                     )
                 } else if precise {
-                    // Only send coherent Began -> Changed -> Ended sequences: Wayland sends
-                    // `TouchPhase::Moved` without a `Started`, which stays `None` per CEF's contract.
-                    let mut state = frame.borrow_mut();
-                    let phase = match event.touch_phase {
-                        TouchPhase::Started => {
-                            state.scroll_gesture_active = true;
-                            OffscreenWheelPhase::Began
-                        }
-                        TouchPhase::Moved if state.scroll_gesture_active => {
-                            OffscreenWheelPhase::Changed
-                        }
-                        TouchPhase::Ended if state.scroll_gesture_active => {
-                            state.scroll_gesture_active = false;
-                            OffscreenWheelPhase::Ended
-                        }
-                        _ => OffscreenWheelPhase::None,
-                    };
-                    (phase, OffscreenWheelPhase::None)
+                    let still = (delta_x, delta_y) == (0.0, 0.0);
+                    frame.borrow_mut().scroll.next(event.touch_phase, still)
                 } else {
                     (OffscreenWheelPhase::None, OffscreenWheelPhase::None)
                 };

@@ -438,6 +438,8 @@ fn main() {
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_hey_ghostex_once();
         // Classic and Flow are ordinary rail icons; Flow goes first (the same file).
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_flow_once();
+        // Flow's overview got its button, right under Flow (the same file).
+        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_all_panes_once();
         // The 2026-11-21 dark look is the default for a new install; an existing, set-up settings file
         // keeps the look it had (shared_settings/dark_look_default.rs). Before the first settings read too.
         shared_settings::dark_look_default::keep_old_dark_look_once();
