@@ -7825,7 +7825,7 @@
     {
       "key": "videoFileOpenTarget",
       "title": "Videos",
-      "subtitle": "Choose whether videos linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .mp4 and .mov, always open in the system app.",
+      "subtitle": "Choose whether videos linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .avi and .mkv, always open in the system app.",
       "tab": "tools",
       "tabTitle": "Files & Links",
       "section": "fileOpening",
@@ -7884,7 +7884,7 @@
     {
       "key": "audioFileOpenTarget",
       "title": "Audio",
-      "subtitle": "Choose whether audio files linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .m4a, always open in the system app.",
+      "subtitle": "Choose whether audio files linked in agent chat or the terminal, or opened with `ghostex open`, play in Files or open in the system app. Formats Files cannot play, such as .aiff, always open in the system app.",
       "tab": "tools",
       "tabTitle": "Files & Links",
       "section": "fileOpening",
@@ -13215,7 +13215,7 @@
     {
       "key": "claudeIdleCompactAbove",
       "title": "Compact chats above",
-      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
+      "subtitle": "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one. A coordinator this big is compacted at its next quiet moment, without a long idle wait.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",

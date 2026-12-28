@@ -106,14 +106,19 @@ fn page_head(meta: String, why: Option<AnyElement>, p: &ChatAppearance) -> AnyEl
         .into_any_element()
 }
 
+/// The run open in `snapshot`, or `Null`. A notice on its own card (`solo`) is notice_card.rs's.
+fn open_run(snapshot: &Value) -> &Value {
+    static NOTHING: Value = Value::Null;
+    match &snapshot["workDock"]["catchUp"] {
+        value if value["solo"] == true => &NOTHING,
+        value => value,
+    }
+}
+
 impl NativeChatView {
-    /// The open run, or `Null`. A notice on its own card (`solo`) is notice_card.rs's.
+    /// The open run, or `Null`.
     pub(super) fn inbox_catch_up(&self) -> &Value {
-        static NOTHING: Value = Value::Null;
-        match &self.snapshot["workDock"]["catchUp"] {
-            value if value["solo"] == true => &NOTHING,
-            value => value,
-        }
+        open_run(&self.snapshot)
     }
 
     /// The Inbox bar's Catch up button: ▶ and how many things it goes through ("▶ 4"), a quiet
@@ -560,14 +565,15 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let value = self.inbox_catch_up().clone();
+        let snapshot = self.snapshot.clone();
+        let value = open_run(&snapshot);
         if !value.is_object() {
             self.drop_catch_up_page(cx);
             return None;
         }
         let s = p.scale;
-        let phase = text(&value, "phase");
-        let page_url = Self::catch_up_page_url(&value);
+        let phase = text(value, "phase");
+        let page_url = Self::catch_up_page_url(value);
         if page_url.is_empty() {
             self.hide_catch_up_page(cx);
         }
@@ -632,7 +638,7 @@ impl NativeChatView {
                             .flex_shrink_0()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.foreground)
-                            .child(text(&value, "title")),
+                            .child(text(value, "title")),
                     )
                     .child(
                         div()
@@ -640,7 +646,7 @@ impl NativeChatView {
                             .min_w_0()
                             .truncate()
                             .text_color(p.card_muted)
-                            .child(text(&value, "counts")),
+                            .child(text(value, "counts")),
                     ),
                 cx,
             ))
@@ -744,8 +750,8 @@ impl NativeChatView {
             self.catch_up_deck_card(content, p, cx)
         } else {
             match phase.as_str() {
-                "status" => self.catch_up_status_card(&value, &page_url, show_list, p, cx),
-                "ask" => self.catch_up_page_ask(&value, &page_url, show_list, p, cx),
+                "status" => self.catch_up_status_card(value, &page_url, show_list, p, cx),
+                "ask" => self.catch_up_page_ask(value, &page_url, show_list, p, cx),
                 "pause" => {
                     let pause = self.catch_up_pause(&value["pause"], p);
                     self.catch_up_deck_card(pause, p, cx)
@@ -776,8 +782,8 @@ impl NativeChatView {
         // Many answers scroll in their own room, so the text above keeps most of the card.
         let most = px(300.0 * s).min(px(height) * low_room::ANSWERS_SHARE);
         let around = gpui::size(px(room), px(height));
-        let answers = self.catch_up_answers(answers::of(&value), around, most, p, cx);
-        let bar = self.catch_up_bar(&value, room, beside, p, cx);
+        let answers = self.catch_up_answers(answers::of(value), around, most, p, cx);
+        let bar = self.catch_up_bar(value, room, beside, p, cx);
         let card = div()
             .flex_1()
             .min_w_0()
@@ -806,7 +812,7 @@ impl NativeChatView {
                 .flex_shrink_0()
                 .h_full()
                 .ml(slid)
-                .child(self.catch_up_list(&value, in_list, !low, p, cx))
+                .child(self.catch_up_list(value, in_list, !low, p, cx))
         });
         let panel = self
             .catch_up_backed(

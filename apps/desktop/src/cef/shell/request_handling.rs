@@ -380,6 +380,28 @@ wrap_resource_handler! {
             }
         }
 
+        /// CDXC:Docs 2026-12-28 WHY:
+        /// For a request with a `Range` header CEF opens the resource and then asks it to skip to the range's start itself; without an answer every range past the first byte failed with ERR_REQUEST_RANGE_NOT_SATISFIABLE, so a video whose index is at the end of the file (most phone and screen recordings) never loaded in Files and no long one could jump ahead. `open` has already moved the body there, so the skip only confirms it.
+        fn skip(
+            &self,
+            bytes_to_skip: i64,
+            bytes_skipped: Option<&mut i64>,
+            _callback: Option<&mut ResourceSkipCallback>,
+        ) -> c_int {
+            let start = self
+                .body
+                .lock()
+                .ok()
+                .and_then(|body| body.as_ref().and_then(ManageDocsResourceBody::content_range))
+                .map(|(start, _, _)| start as i64);
+            let at_start = start == Some(bytes_to_skip);
+            if let Some(bytes_skipped) = bytes_skipped {
+                // ERR_FAILED ends the request when the source could not move there.
+                *bytes_skipped = if at_start { bytes_to_skip } else { -2 };
+            }
+            c_int::from(at_start)
+        }
+
         #[allow(clippy::not_unsafe_ptr_arg_deref)]
         fn read(
             &self,

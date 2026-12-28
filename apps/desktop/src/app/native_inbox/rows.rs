@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use ghostex_gx_core::{InboxList, InboxProject, InboxStepId};
+use ghostex_gx_core::{InboxProject, InboxStepId};
 use ghostex_gx_protocol::suggestion_types;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -21,8 +21,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
 use super::menus::{MenuItems, MenuPlace, item_menu};
-use super::motion::{Rows, row_name};
-use super::page::{InboxPage, ListedRow, row_key, session_of};
+use super::page::{InboxPage, ListedRow, session_of};
 use super::parts::{
     COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
 };
@@ -148,31 +147,11 @@ fn answer_width(cx: &gpui::App) -> Pixels {
 /// How high a row is.
 pub(super) const ROW: f32 = 36.0;
 /// Where a row's title starts, and the middle of its line.
-const TITLE_AT: (f32, f32) = (55.0, 18.0);
+pub(super) const TITLE_AT: (f32, f32) = (55.0, 18.0);
 
 impl InboxPage {
-    pub(super) fn render_row(
-        &self,
-        list: &Rc<InboxList>,
-        (project, row): (&InboxProject, &Value),
-        // In a group of every project (Urgent, Suggestions), whose rows say which one they are from.
-        named: bool,
-        rows: &Rows,
-        p: &ModalPalette,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let listed = ListedRow::of(list, project, row)?;
-        let key = row_key(project, row);
-        // The one the keyboard is in keeps it out of sight too.
-        let always = self.focused_row.as_ref() == Some(&key);
-        let place = (row_name(&key), TITLE_AT, ROW);
-        let p = *p;
-        Some(self.line(place, always, rows, cx, move |page, cx| {
-            page.row_line(&listed, key, named, &p, cx)
-        }))
-    }
-
-    fn row_line(
+    /// One row; `named` says which project it is from.
+    pub(super) fn row_line(
         &self,
         listed: &ListedRow,
         key: String,

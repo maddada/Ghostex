@@ -1,5 +1,6 @@
 //! The Inbox's header: its title, counts, buttons and menu.
 
+use super::dock_lists::DockLists;
 use super::*;
 
 impl NativeChatView {
@@ -11,13 +12,12 @@ impl NativeChatView {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn work_dock_header(
         &self,
-        rows: &[Value],
+        lists: &DockLists,
         collapsible: bool,
         open: bool,
         hidden_in_core: bool,
         folded_for_room: bool,
         turned: f32,
-        beside_panel: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -25,6 +25,7 @@ impl NativeChatView {
             ASKS_GROUP_NAME, ASKS_GROUP_PLURAL, ASKS_GROUP_SINGULAR, INBOX_FULL_NAME, INBOX_NAME,
         };
         let s = p.scale;
+        let beside_panel = lists.beside_panel;
         let board = &self.snapshot["coordinatorBoard"];
         let counts: Vec<(&'static str, u64)> = if board.is_object() {
             let count_of = |id: &str| {
@@ -44,17 +45,12 @@ impl NativeChatView {
             // The core's count leaves out the pings marked read (gx-chat-core `inbox_pings`).
             let needs = self.snapshot["workDock"]["pingCount"]
                 .as_u64()
-                .unwrap_or_else(|| {
-                    rows.iter()
-                        .filter(|row| row["needs"] == true && row["opened"] != true)
-                        .count() as u64
-                });
-            let of_kind = |kind: &str| rows.iter().filter(|row| row["kind"] == kind).count() as u64;
+                .unwrap_or(lists.needs as u64);
             // What only the user may allow is a ping that counts as blocked, once.
-            let asks = of_kind(ghostex_gx_chat_core::extras::owner_asks::KIND);
+            let asks = lists.owner_asks as u64;
             vec![
                 ("needs", needs.saturating_sub(asks)),
-                ("blocked", of_kind("blocked") + asks),
+                ("blocked", lists.blocked as u64 + asks),
             ]
         };
         // CDXC:Coordinators 2026-12-08 DECISION:

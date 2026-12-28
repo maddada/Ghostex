@@ -936,3 +936,108 @@ pub fn owner_key_approval_signing_payload(
     payload.push_str("\napprove");
     Ok(payload.into_bytes())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_executor_request(action: SensitiveAction) -> ApprovalRequest {
+        let (id, summary, detail) = match action {
+            SensitiveAction::InstallExecutor => (
+                "apr_exec_install_1",
+                "Install Executor on Workbox (S42)?",
+                "Run https://executor.sh/docs/install.sh once as your user for all workspaces. Choose Local or hosted separately.",
+            ),
+            SensitiveAction::UseLocalExecutor => (
+                "apr_exec_local_1",
+                "Use local Executor on Workbox (S42)?",
+                "All workspaces will use local apps at 127.0.0.1:4312. Startup may download dependencies. Keep hosted sign-in and tool rules.",
+            ),
+            _ => unreachable!(),
+        };
+        ApprovalRequest {
+            id: id.to_string(),
+            action,
+            target: Some("S42".to_string()),
+            summary: summary.to_string(),
+            detail: Some(detail.to_string()),
+            pin: None,
+            full_pin: None,
+            params_digest: "0123456789abcdef".to_string(),
+            nonce: "nonce-abc".to_string(),
+            requested_by: ApprovalRequester {
+                kind: "session".to_string(),
+                label: "Agent chat".to_string(),
+                project_id: Some("P1".to_string()),
+                session_id: Some("G1".to_string()),
+                device_id: None,
+                asked_at_ms: None,
+            },
+            also_asked_by: Vec::new(),
+            created_at_ms: 1_700_000_000_000,
+            expires_at_ms: 1_700_000_600_000,
+            status: ApprovalStatus::Pending,
+            decided_at_ms: None,
+            decided_by: None,
+            replaced_by: None,
+            decided_by_kind: None,
+            decided_understanding: Vec::new(),
+            mesh_change: None,
+            not_needed: false,
+            choices: Vec::new(),
+            approve_label: None,
+            decided_choice: None,
+            phone_answers_until_ms: None,
+            asking_key: None,
+        }
+    }
+
+    /// Pinned identically in `apps/mobile/app/src/security/approvalPayload.test.ts`.
+    #[test]
+    fn executor_setup_payload_is_line_based_and_stable() {
+        let install = sample_executor_request(SensitiveAction::InstallExecutor);
+        assert_eq!(
+            String::from_utf8(executor_setup_payload("S42", &install).unwrap()).unwrap(),
+            [
+                "ghostex-executor-install-v1",
+                "ghostex-approval-v1",
+                "S42",
+                "apr_exec_install_1",
+                "nonce-abc",
+                "installExecutor",
+                "S42",
+                "0123456789abcdef",
+                "1700000600000",
+                "approve",
+                "Install Executor on Workbox (S42)?",
+                "Run https://executor.sh/docs/install.sh once as your user for all workspaces. Choose Local or hosted separately.",
+            ]
+            .join("\n")
+        );
+
+        let local = sample_executor_request(SensitiveAction::UseLocalExecutor);
+        assert_eq!(
+            String::from_utf8(executor_setup_payload("S42", &local).unwrap()).unwrap(),
+            [
+                "ghostex-executor-local-v1",
+                "ghostex-approval-v1",
+                "S42",
+                "apr_exec_local_1",
+                "nonce-abc",
+                "useLocalExecutor",
+                "S42",
+                "0123456789abcdef",
+                "1700000600000",
+                "approve",
+                "Use local Executor on Workbox (S42)?",
+                "All workspaces will use local apps at 127.0.0.1:4312. Startup may download dependencies. Keep hosted sign-in and tool rules.",
+            ]
+            .join("\n")
+        );
+
+        assert!(executor_setup_payload("S99", &install).is_err());
+        let mut missing_detail = install.clone();
+        missing_detail.detail = None;
+        assert!(executor_setup_payload("S42", &missing_detail).is_err());
+    }
+}

@@ -3,7 +3,7 @@
 //! opens the video where it plays.
 
 /// CDXC:SessionChat 2026-12-12 DECISION:
-/// User (Live pages Q1413 "thumb-pill", look D): a video that can't play inside Ghostex (longer than 2 minutes, too large, behind a sign-in, or no converter on the computer) shows a thumbnail with a white "Play · 3:12 ↗" pill in its bottom-left corner, the whole frame visible and no bar over it. The thumbnail is one frame about a second in, grabbed when the page is published, or the page's own `poster`; with no frame it is a plain tile with the file name. Clicking opens a video file in the computer's video player (the desktop hands a link to an MP4 to it, app/browser_system_player.rs) and a page that needs a sign-in in the reader's web browser.
+/// User (Live pages Q1413 "thumb-pill", look D): a video that can't play inside Ghostex (longer than 2 minutes, too large, behind a sign-in, or no converter on the computer) shows a thumbnail with a white "Play · 3:12 ↗" pill in its bottom-left corner, the whole frame visible and no bar over it. The thumbnail is one frame about a second in, grabbed when the page is published, or the page's own `poster`; with no frame it is a plain tile with the file name. Clicking plays an MP4 link in the Browser from the version whose browser has H.264 (W1275, 2026-12-27) and opens any other video file in the computer's video player (app/browser_system_player.rs) and a page that needs a sign-in in the reader's web browser.
 /// SEE-ALSO: apps/desktop/src/cef/shell/site_requests.rs (`system_player_media_url` skips links marked `#gx-browser`).
 pub(super) struct Tile {
     /// Where a click goes: a web address, or the page server's route to a file on this computer, as

@@ -18,6 +18,7 @@ mod menus;
 mod motion;
 mod page;
 mod page_actions;
+mod page_rows;
 mod parts;
 mod render;
 mod rows;

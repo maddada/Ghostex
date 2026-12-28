@@ -1033,7 +1033,15 @@ fn handle(
                 .read(&id, caller, now)
                 .filter(|asked| asked.action.is_executor_setup());
             let request = if let Some(card) = &executor_setup {
-                executor_approval::verify(state, caller, card, &signature)?;
+                if let Err(refused) = executor_approval::verify(state, caller, card, &signature) {
+                    crate::audit::record(
+                        crate::audit::Action::from_approval(card),
+                        crate::audit::Actor::from(caller),
+                        crate::audit::Outcome::Refused(refused.1.clone()),
+                        Some(crate::audit::ApprovalRef::from(card)),
+                    );
+                    return Err(refused);
+                }
                 security
                     .approvals
                     .approve_executor(card, caller, security::now_ms())
