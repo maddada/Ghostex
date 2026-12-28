@@ -1254,13 +1254,30 @@ impl TransferTagState {
             self.floor = self.floor.max(num);
             return upper;
         }
+        let fresh = self.fresh();
+        self.assigned.insert(upper.clone(), fresh.clone());
+        self.remap.insert(upper, fresh.clone());
+        fresh
+    }
+
+    /// Answers `raw` with `known` from now on: the destination asks that very question already.
+    pub fn same_as(&mut self, raw: &str, known: &str) {
+        let Some(num) = Self::parse_q_number(raw) else {
+            return;
+        };
+        let upper = format!("Q{num}");
+        if upper != known {
+            self.remap.insert(upper.clone(), known.to_string());
+        }
+        self.assigned.insert(upper, known.to_string());
+    }
+
+    /// Reserves the next free `Q<n>`, for a question that has no tag yet.
+    pub fn fresh(&mut self) -> String {
         loop {
             self.floor = self.floor.saturating_add(1);
             let candidate = format!("Q{}", self.floor);
-            if !self.taken.contains(&candidate) {
-                self.taken.insert(candidate.clone());
-                self.assigned.insert(upper.clone(), candidate.clone());
-                self.remap.insert(upper, candidate.clone());
+            if self.taken.insert(candidate.clone()) {
                 return candidate;
             }
         }

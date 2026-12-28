@@ -366,6 +366,60 @@ pub(crate) fn carry_later(
     write_later(state, db, project_id, session_id, &ids)
 }
 
+/// A form or page the user put off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PutOff {
+    pub(crate) id: String,
+    /// When it comes back (epoch ms); `None` for For later, which has no end.
+    pub(crate) until: Option<i64>,
+}
+
+/// What the user put off in this chat. One whose end has passed is in it until the next
+/// [`refresh`] brings it back as a reminder.
+pub(crate) fn put_offs(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Vec<PutOff> {
+    let until = read_until(db, project_id, session_id);
+    read_id_list(db, project_id, session_id, LATER_KEY)
+        .into_iter()
+        .map(|id| PutOff {
+            until: until[&id].as_i64(),
+            id,
+        })
+        .collect()
+}
+
+/// Puts forms and pages that came from another chat off here as they were there. The caller tells
+/// the clients once its transaction is through ([`emit_id_list_changed`]).
+///
+/// CDXC:SessionChat 2026-12-28 WHY:
+/// It takes no `LATER_WRITE_LOCK`: it runs inside a write transaction, and a click that holds that lock while it waits for the database would then wait for this, and this for it.
+pub(crate) fn put_off_here(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    put_offs: &[PutOff],
+) -> anyhow::Result<()> {
+    if put_offs.is_empty() {
+        return Ok(());
+    }
+    let mut ids = read_id_list(db, project_id, session_id, LATER_KEY);
+    let mut until = read_until(db, project_id, session_id);
+    for put_off in put_offs {
+        if !ids.contains(&put_off.id) {
+            ids.push(put_off.id.clone());
+        }
+        if let (Some(map), Some(at)) = (until.as_object_mut(), put_off.until) {
+            map.insert(put_off.id.clone(), json!(at));
+        }
+    }
+    write_until(db, project_id, session_id, &until)?;
+    write_later(state, db, project_id, session_id, &ids)
+}
+
 /// The ids whose snooze has not ended yet, from a `LATER_UNTIL_KEY` object.
 pub(super) fn snoozes_running(until: Option<&Value>) -> HashSet<String> {
     let now = now_ms();

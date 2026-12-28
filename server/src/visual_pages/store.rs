@@ -222,6 +222,15 @@ pub(super) fn delete_pages(
     (gone, tally)
 }
 
+/// Deletes a page nobody was shown: what it was written for did not happen.
+pub(crate) fn discard_page(gxserver_state_dir: &Path, id: &str) {
+    let dir = visual_pages_dir(gxserver_state_dir);
+    let record = dir.join(format!("{id}.json"));
+    let _ = fs::remove_file(dir.join(format!("{id}.html")));
+    let _ = fs::remove_file(&record);
+    invalidate_record_cache(&record);
+}
+
 /// 128 random bits from the operating system's generator, as 32 lowercase hex characters.
 pub(super) fn new_page_id() -> String {
     let mut bytes = [0u8; 16];

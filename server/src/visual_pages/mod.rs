@@ -125,8 +125,8 @@ pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use over::{
     forget_over_reason, note_page_over, over_page_waits, page_asks, page_markup, PageAsks,
 };
-pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub use prepare::{page_too_large, prepare_app, prepare_page};
+pub(crate) use prepare::{picture_source, prepare_written_page, PAGE_CONTENT_SECURITY_POLICY};
 pub(crate) use publish::{
     another_sessions_page_waits, handle_publish_visual_page_http, note_pictures_of_unread_pages,
     publish_page, publish_system_page, published_page_metadata, published_page_summary,
@@ -159,7 +159,7 @@ pub(crate) use source::{
 pub use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::each_page_record;
 pub(crate) use store::{
-    is_page_gone, note_page_owners_moved, note_page_purpose, page_answered_at_ms,
+    discard_page, is_page_gone, note_page_owners_moved, note_page_purpose, page_answered_at_ms,
     page_exists as page_is_stored, page_from_thread, page_purpose, page_records_generation,
     page_session_ref, page_source_path, prune_old_pages, read_import_page_record,
     repoint_page_session, same_page_content, source_key_of, ImportPageRecord,
