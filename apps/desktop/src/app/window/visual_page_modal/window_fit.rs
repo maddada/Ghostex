@@ -6,6 +6,9 @@
 //!
 //! CDXC:SessionChat 2026-12-28 DECISION:
 //! User: "Make it remember the last state I had for a live page. If I had maximized it to remain, it should go back to maximized, and the same for centered, then it should be. This button should actually overwrite what I did by hand" and "make it, let's say, 5% wider in terms of how wide it is compared to the main window". The next page opens maximized or centered as the last one was, also after a restart, worked out anew from where the main window and the screens are then (`KeptFit`), and centered is 80% of the main window's width. A page dragged or resized by hand after that is the newest state and is what the next one takes. Supersedes the 75%, and that only a frame made by hand was remembered. A page put aside keeps its own state and comes back with it (CDXC:SessionChat 2026-11-11 in app/visual_page_hidden.rs).
+//!
+//! CDXC:SessionChat 2026-12-28 DECISION:
+//! User: "pls increase the height of the live page window when centered by 7% more compared to the main window it's appearing above it's too short now". Centered is 92% of the main window's height, which supersedes the 85%, and never larger than the usable part of the screen.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -25,7 +28,7 @@ use desktop::{Desktop, Screen};
 /// The centered window's share of the main window's width and height.
 const CENTERED_SHARE: Size<f32> = Size {
     width: 0.80,
-    height: 0.85,
+    height: 0.92,
 };
 /// How long the system may take to give the window its frame (another one than asked for, on a
 /// tiling desktop), which until then is the button's doing and not the reader's.
