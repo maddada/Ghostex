@@ -248,7 +248,7 @@ pub(crate) fn main_hub_tooltip_content(scale: f32, foreground: Hsla, secondary: 
                 .text_size(px(11.0 * scale))
                 .text_color(secondary)
                 .child(hint("Click", "talk to it"))
-                .child(hint("Right-click", "earlier chats and more")),
+                .child(hint("Right-click", "earlier chats")),
         )
 }
 

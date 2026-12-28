@@ -211,7 +211,12 @@ impl GhostexGpuiApp {
     }
 
     fn web_focus_row(&mut self, row_id: &str, cx: &mut gpui::Context<Self>) {
-        let Some(session) = self.gx_store.session_key_for_row(row_id) else {
+        // One of Ghostex AI's Earlier Chats has no row in the list (gx-core `one_ghostex_ai_row`).
+        let session = self
+            .gx_store
+            .session_key_for_row(row_id)
+            .or_else(|| ghostex_gx_core::SessionKey::parse_sidebar_session_id(row_id));
+        let Some(session) = session else {
             return;
         };
         // A running Claude cloud session opens its claude.ai page (a new browser tab here).
