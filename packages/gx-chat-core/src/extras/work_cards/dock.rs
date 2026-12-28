@@ -479,12 +479,15 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 at_ms(text(&card, "dismissedAt")).unwrap_or(now_ms),
                 text(&card, "key").to_string(),
                 crate::extras::notice_rows::title_of(&card),
+                super::relayed_approvals::thread_of(&card),
             )
         })
-        .chain(crate::extras::secret_requests::dismissed_rows(
-            state, now_ms,
-        ));
-    for (at, card_key, title) in dismissed_cards {
+        .chain(
+            crate::extras::secret_requests::dismissed_rows(state, now_ms)
+                .into_iter()
+                .map(|(at, key, title)| (at, key, title, Value::Null)),
+        );
+    for (at, card_key, title, asker) in dismissed_cards {
         let key = format!("dismissed:card:{card_key}");
         let mut row = json!({
             "key": key,
@@ -497,6 +500,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "at": at,
             "readOnly": super::recent_answers::read_only(&[], ""),
             "markUnread": super::relayed_approvals::dismiss_command(&card_key, false),
+            "asker": asker,
         });
         row["showInChat"] = show_in_chat(turns, at, &key);
         answered_rows.push((at, row));
@@ -558,6 +562,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "asked": asked,
                 "command": code.trim(),
             },
+            "asker": super::relayed_approvals::thread_of(card),
+            "askedAt": at_ms(text(card, "askedAt")),
         });
         row["showInChat"] = show_in_chat(turns, at, &key);
         answered_rows.push((at, row));
@@ -596,7 +602,11 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             text(item, "ref"),
             turns[turn.unwrap_or(0)].id
         );
-        done_entries.push((done_at, work_row(item, &turns, now_ms, Some(key))));
+        let mut row = work_row(item, &turns, now_ms, Some(key));
+        row["item"] = item["ref"].clone();
+        row["at"] = json!(done_at);
+        row["asker"] = item["threads"][0].clone();
+        done_entries.push((done_at, row));
     }
     // What Dismiss all just took away, while it can be undone (`inbox_dismiss_all`).
     needs.retain(|(_, at, row)| !crate::extras::inbox_dismiss_all::holds(state, row, *at));
@@ -776,6 +786,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     let mut recent_rows: Vec<Value> =
         super::recent_answers::trim(recent_entries.into_iter().map(|(_, row)| row).collect());
     let starred = crate::questions::later::starred_page_ids(state);
+    crate::extras::recent_menu::add(state, &mut recent_rows);
     for rows in [
         &mut rows,
         &mut statuses,
@@ -1426,5 +1437,14 @@ pub(in crate::extras) fn answered_ask_row(
             text(ask, "answered"),
         ),
         "tag": text(ask, "tag"),
+        "item": text(item, "ref"),
+        "asker": ask["fromThread"],
+        "askedAt": at_ms(text(ask, "askedAt")),
+        // What Change my answer offers; several ticked ones are answered in words.
+        "changes": if ask["multiple"] == true {
+            Vec::new()
+        } else {
+            super::recent_answers::labels_of(&ask["answers"])
+        },
     })
 }

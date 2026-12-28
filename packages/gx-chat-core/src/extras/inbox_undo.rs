@@ -36,6 +36,7 @@ fn how(action: &UserAction) -> Option<&'static str> {
         | ActionKind::InlineAnswer
         | ActionKind::InlineAnswerText
         | ActionKind::QuestionsReply
+        | ActionKind::RecentReply
         | ActionKind::RequestPageChanges => "answered",
         _ => return None,
     })
