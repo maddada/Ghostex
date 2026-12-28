@@ -60,7 +60,7 @@ impl GhostexGpuiApp {
             return;
         }
         // It takes the keyboard, so never in the middle of a sentence.
-        if typing::user_is_typing() {
+        if typing::user_is_typing() || typing::typing_in_page() {
             QUIET_SINCE.set(None);
             self.look_again_for_flow_hello(typing::USER_TYPING_WINDOW, cx);
             return;
@@ -123,7 +123,7 @@ impl GhostexGpuiApp {
                     .session(chat)
                     .is_some_and(|chat| chat.awaiting_approval || chat.has_question())
             })
-            // Keys a web page or an editor takes are not seen by `user_is_typing`.
+            // Keys an editor takes are not seen by `user_is_typing`.
             && matches!(
                 self.shell_focus,
                 ShellFocusTarget::AgentsPane(_) | ShellFocusTarget::CommandPane

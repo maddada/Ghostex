@@ -36,11 +36,51 @@ pub(crate) fn current_process_with_files(
     read_current_process(session, agent, true)
 }
 
+fn cached_process_started_at(scope: &str, pid: i64) -> anyhow::Result<i64> {
+    type Starts = HashMap<(String, i64), (Instant, i64)>;
+    static STARTS: OnceLock<Mutex<Starts>> = OnceLock::new();
+    let starts = STARTS.get_or_init(Mutex::default);
+    let key = (scope.to_string(), pid);
+    if let Some(start) = starts.lock().ok().and_then(|cache| {
+        cache
+            .get(&key)
+            .filter(|(at, _)| at.elapsed() < Duration::from_secs(5))
+            .map(|(_, start)| *start)
+    }) {
+        return Ok(start);
+    }
+    let start = process_started_at(pid)?;
+    if let Ok(mut cache) = starts.lock() {
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(key, (Instant::now(), start));
+    }
+    Ok(start)
+}
+
 fn read_current_process(
     session: &Value,
     agent: &str,
     display: bool,
 ) -> anyhow::Result<CurrentProcess> {
+    // Native ACP sessions run their agent child under `ghostex acp-host` (which reports its live
+    // `childPid` over the cached ACP state channel; headless Claude stream-json is deliberately
+    // ignored by the zmx process scan anyway). Resolve from the Native host first so Native
+    // sessions never trigger zmx `/proc` scans just to fall back to `native_host_child`.
+    if crate::acp::session_is_acp(session) {
+        if let Some(process) = native_host_child(session) {
+            return Ok(process);
+        }
+        let host_live = session
+            .get("projectId")
+            .and_then(Value::as_str)
+            .zip(session.get("sessionId").and_then(Value::as_str))
+            .is_some_and(|(pid, sid)| crate::acp::channel::live(pid, sid, "state").is_some());
+        if agent == "claude" || host_live {
+            anyhow::bail!("Agent process owner is unavailable");
+        }
+    }
     let name = session
         .get("zmxName")
         .and_then(Value::as_str)
@@ -78,29 +118,7 @@ fn read_current_process(
         .process_id
         .filter(|pid| *pid > 0)
         .ok_or_else(|| anyhow::anyhow!("Agent process identity has no PID"))?;
-    type Starts = HashMap<(String, i64), (Instant, i64)>;
-    static STARTS: OnceLock<Mutex<Starts>> = OnceLock::new();
-    let starts = STARTS.get_or_init(Mutex::default);
-    let key = (name.to_string(), pid);
-    if let Some(start) = starts.lock().ok().and_then(|cache| {
-        cache
-            .get(&key)
-            .filter(|(at, _)| at.elapsed() < Duration::from_secs(5))
-            .map(|(_, start)| *start)
-    }) {
-        return Ok(CurrentProcess {
-            pid,
-            started_at: start,
-            open_file_paths: identity.open_file_paths.clone(),
-        });
-    }
-    let start = process_started_at(pid)?;
-    if let Ok(mut cache) = starts.lock() {
-        if cache.len() >= 256 {
-            cache.clear();
-        }
-        cache.insert(key, (Instant::now(), start));
-    }
+    let start = cached_process_started_at(name, pid)?;
     Ok(CurrentProcess {
         pid,
         started_at: start,
@@ -116,17 +134,17 @@ fn native_host_child(session: &Value) -> Option<CurrentProcess> {
     if !crate::acp::session_is_acp(session) {
         return None;
     }
-    let pid = crate::acp::channel::channel_state(
-        session.get("projectId")?.as_str()?,
-        session.get("sessionId")?.as_str()?,
-    )
-    .filter(|state| state.get("childExited").and_then(Value::as_bool) != Some(true))?
-    .get("childPid")
-    .and_then(Value::as_i64)
-    .filter(|pid| *pid > 0)?;
+    let project_id = session.get("projectId")?.as_str()?;
+    let session_id = session.get("sessionId")?.as_str()?;
+    let pid = crate::acp::channel::channel_state(project_id, session_id)
+        .filter(|state| state.get("childExited").and_then(Value::as_bool) != Some(true))?
+        .get("childPid")
+        .and_then(Value::as_i64)
+        .filter(|pid| *pid > 0)?;
+    let scope = format!("acp:{project_id}:{session_id}");
     Some(CurrentProcess {
         pid,
-        started_at: process_started_at(pid).ok()?,
+        started_at: cached_process_started_at(&scope, pid).ok()?,
         open_file_paths: None,
     })
 }

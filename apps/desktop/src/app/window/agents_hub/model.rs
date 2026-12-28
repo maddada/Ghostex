@@ -71,7 +71,7 @@ impl HubView {
 
 /// A file the editor view opens: its path, the name it's shown under, one line about where it
 /// lives, and the agents expected to read it (instructions only).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct HubFileTarget {
     pub(crate) path: String,
     pub(crate) title: String,
@@ -79,6 +79,28 @@ pub(crate) struct HubFileTarget {
     pub(crate) readers: Vec<String>,
     /// Instruction files say who reads them; other files don't.
     pub(crate) instructions: bool,
+    /// The line to open at, from 1.
+    pub(crate) line: Option<usize>,
+    /// The other computer the file is on; `None` for this one.
+    pub(crate) place: Option<HubPlace>,
+}
+
+/// A project on another computer, for the rules files found there.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct HubPlace {
+    pub(crate) machine_id: String,
+    pub(crate) machine_name: String,
+    pub(crate) project_path: String,
+}
+
+/// `AgentsHubModalCommand::ReadOtherComputer`'s answer: where the open project is, and what needs
+/// attention there.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct HubElsewhere {
+    pub(crate) place: HubPlace,
+    pub(crate) attention: Vec<HubProblem>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -108,6 +130,34 @@ pub(crate) struct HubProblem {
     pub(crate) agent_id: Option<String>,
     pub(crate) action: Option<String>,
     pub(crate) action_label: Option<String>,
+    /// `rulesFileCut`: the file, and how much of it each agent reads.
+    pub(crate) rules_file: Option<HubRulesFile>,
+    /// The other computer this is about; `None` for this one.
+    #[serde(skip)]
+    pub(crate) place: Option<HubPlace>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct HubRulesFile {
+    pub(crate) path: String,
+    pub(crate) name: String,
+    pub(crate) size_bytes: usize,
+    /// The agent that stops first comes first.
+    pub(crate) readers: Vec<HubRulesReader>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct HubRulesReader {
+    pub(crate) name: String,
+    pub(crate) limit_bytes: usize,
+    pub(crate) limit_kb: usize,
+    pub(crate) percent: usize,
+    pub(crate) heading: Option<String>,
+    pub(crate) line: usize,
+    /// The other files that fill the same limit.
+    pub(crate) with: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

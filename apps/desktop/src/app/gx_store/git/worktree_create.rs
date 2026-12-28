@@ -23,6 +23,7 @@ use super::scope::{GitScope, worktree_facts};
 use super::toasts::{ToastOptions, new_toast_id};
 use super::worktree_list::WorktreeDialogScope;
 use crate::GhostexGpuiApp;
+use crate::app::gx_store::AskedFrom;
 
 const CREATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 const OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
@@ -89,6 +90,7 @@ impl GhostexGpuiApp {
             Err(message) => return self.git_worktree_create_failed(open, &toast_id, &message, cx),
         };
         let remote = source.remote.clone();
+        let asked = self.gx_store_asked_from();
         let agent = request.agent_id.as_deref().map(|agent_id| {
             self.git_hud_agent(agent_id).unwrap_or(HudAgent {
                 agent_id: agent_id.to_string(),
@@ -154,7 +156,15 @@ impl GhostexGpuiApp {
                 let place = source.worktree_warning_place();
                 let identity = source.worktree_warning_identity();
                 this.git_show_worktree_warnings(&answer, &place, &identity, cx);
-                this.git_worktree_ready(&worktree, agent, request.prompt, open, &toast_id, cx);
+                this.git_worktree_ready(
+                    &worktree,
+                    agent,
+                    request.prompt,
+                    open,
+                    &toast_id,
+                    asked,
+                    cx,
+                );
             });
         })
         .detach();
@@ -302,7 +312,10 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// The checkout is registered: start the agent with the prompt, or select the worktree.
+    /// The checkout is registered: start the agent with the prompt, or select the worktree. A user
+    /// who went elsewhere stays there and gets no notice (CDXC:FocusRouting 2026-12-28 in
+    /// gx_store/create/asked_from.rs).
+    #[allow(clippy::too_many_arguments)]
     fn git_worktree_ready(
         &mut self,
         worktree: &GitScope,
@@ -310,9 +323,11 @@ impl GhostexGpuiApp {
         prompt: String,
         open: bool,
         toast_id: &str,
+        asked: AskedFrom,
         cx: &mut gpui::Context<Self>,
     ) {
         let remote = worktree.is_remote();
+        let there = self.gx_store_still_there(&asked);
         let started = match (agent, prompt.trim().is_empty()) {
             (Some(agent), false) => Some(self.git_start_prompt_agent(
                 worktree,
@@ -321,10 +336,13 @@ impl GhostexGpuiApp {
                     prompt,
                     ..PromptAgentLaunch::default()
                 },
+                asked,
                 cx,
             )),
             _ => {
-                self.git_select_worktree_project(worktree, cx);
+                if there {
+                    self.git_select_worktree_project(worktree, cx);
+                }
                 None
             }
         };
@@ -336,6 +354,7 @@ impl GhostexGpuiApp {
             };
             let _ = this.update(cx, |this, cx| match failure {
                 Some(message) => this.git_worktree_create_failed(open, &toast_id, &message, cx),
+                None if !there => this.remove_gpui_app_toast(&toast_id, cx),
                 None => this.git_toast(
                     GitToastLevel::Success,
                     if remote {

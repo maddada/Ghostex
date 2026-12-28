@@ -143,6 +143,32 @@ fn backing_off(server_id: &str) -> bool {
         .is_some_and(|wait| Instant::now() < wait.retry_at)
 }
 
+const BACKOFF_SHORT_MIN: Duration = Duration::from_secs(10);
+const BACKOFF_SHORT_CAP: Duration = Duration::from_secs(60);
+const BACKOFF_LONG_AFTER: Duration = Duration::from_secs(60 * 60);
+const BACKOFF_LONG_CAP: Duration = Duration::from_secs(5 * 60);
+
+/// Capped exponential backoff with ±20% jitter so multiple offline server links do not retry in
+/// lockstep: `10s -> 20s -> 40s -> 60s` in the first hour (clamped to `[10s, 60s]`), then `5m`
+/// (`[4m, 5m]`) once away for an hour.
+fn backoff_delay(failures: u32, away_for: Duration, jitter_unit: f64) -> Duration {
+    let (base, min, cap) = if away_for >= BACKOFF_LONG_AFTER {
+        (
+            BACKOFF_LONG_CAP,
+            Duration::from_secs(4 * 60),
+            BACKOFF_LONG_CAP,
+        )
+    } else {
+        let raw = Duration::from_secs(10u64 << failures.min(3)).min(BACKOFF_SHORT_CAP);
+        (raw, BACKOFF_SHORT_MIN, BACKOFF_SHORT_CAP)
+    };
+    let factor = 0.8 + 0.4 * jitter_unit.clamp(0.0, 1.0);
+    let ms = ((base.as_millis() as f64) * factor)
+        .round()
+        .clamp(min.as_millis() as f64, cap.as_millis() as f64) as u64;
+    Duration::from_millis(ms)
+}
+
 fn note_failure(server_id: &str) {
     let now = Instant::now();
     let mut backoff = backoff()
@@ -153,12 +179,12 @@ fn note_failure(server_id: &str) {
         failures: 0,
         since: now,
     });
-    let wait = if now.duration_since(entry.since) >= Duration::from_secs(60 * 60) {
-        Duration::from_secs(5 * 60)
-    } else {
-        Duration::from_secs(10 << entry.failures.min(3)).min(Duration::from_secs(60))
-    };
-    entry.failures += 1;
+    let wait = backoff_delay(
+        entry.failures,
+        now.duration_since(entry.since),
+        rand::random::<f64>(),
+    );
+    entry.failures = entry.failures.saturating_add(1);
     entry.retry_at = now + wait;
 }
 
@@ -1614,4 +1640,90 @@ fn list(state: &AppState) -> Value {
         "name": this_name(),
         "links": rows,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_link_backoff_grows_with_bounded_jitter_and_caps() {
+        assert_eq!(
+            backoff_delay(0, Duration::ZERO, 0.5),
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            backoff_delay(1, Duration::from_secs(10), 0.5),
+            Duration::from_secs(20)
+        );
+        assert_eq!(
+            backoff_delay(2, Duration::from_secs(30), 0.5),
+            Duration::from_secs(40)
+        );
+        assert_eq!(
+            backoff_delay(3, Duration::from_secs(70), 0.5),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            backoff_delay(9, Duration::from_secs(600), 0.5),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            backoff_delay(9, Duration::from_secs(3600), 0.5),
+            Duration::from_secs(300)
+        );
+
+        // Bounded ±20% jitter clamped to [10s, 60s] (<1h) and [240s, 300s] (>=1h).
+        assert_eq!(
+            backoff_delay(0, Duration::ZERO, 0.0),
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            backoff_delay(0, Duration::ZERO, 1.0),
+            Duration::from_secs(12)
+        );
+        assert_eq!(
+            backoff_delay(2, Duration::from_secs(30), 0.0),
+            Duration::from_secs(32)
+        );
+        assert_eq!(
+            backoff_delay(2, Duration::from_secs(30), 1.0),
+            Duration::from_secs(48)
+        );
+        assert_eq!(
+            backoff_delay(3, Duration::from_secs(70), 0.0),
+            Duration::from_secs(48)
+        );
+        assert_eq!(
+            backoff_delay(3, Duration::from_secs(70), 1.0),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            backoff_delay(9, Duration::from_secs(3600), 0.0),
+            Duration::from_secs(240)
+        );
+        assert_eq!(
+            backoff_delay(9, Duration::from_secs(3600), 1.0),
+            Duration::from_secs(300)
+        );
+    }
+
+    #[test]
+    fn server_link_backoff_resets_immediately_on_heard_from_woke_and_success() {
+        let sid = format!("S-dialer-backoff-{}", rand::random::<u32>());
+        note_failure(&sid);
+        assert!(backing_off(&sid));
+        heard_from(&sid, false);
+        assert!(!backing_off(&sid));
+
+        note_failure(&sid);
+        assert!(backing_off(&sid));
+        note_woke();
+        assert!(!backing_off(&sid));
+
+        note_failure(&sid);
+        assert!(backing_off(&sid));
+        note_success(&sid);
+        assert!(!backing_off(&sid));
+    }
 }

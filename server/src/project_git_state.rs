@@ -68,11 +68,15 @@ pub(crate) async fn handle_read_project_git_state_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    let projects = match crate::server::blocking_section(|| requested_project(state, &params)).await
-    {
-        Ok(projects) => projects,
-        Err(error) => return domain_error_response(endpoint_path, request_id, error),
-    };
+    let git_state = state.clone();
+    let git_params = params.clone();
+    let projects =
+        match crate::server::blocking_section(move || requested_project(&git_state, &git_params))
+            .await
+        {
+            Ok(projects) => projects,
+            Err(error) => return domain_error_response(endpoint_path, request_id, error),
+        };
     match read_project_git_state(&params, projects).await {
         Ok(result) => routed_json(
             Some(endpoint_path),

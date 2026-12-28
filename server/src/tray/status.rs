@@ -315,12 +315,13 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
     let now = chrono::Utc::now().timestamp_millis();
     // Every project and live session row, read every 2.5 s while the tray is up: off the async
     // workers (`blocking_section`), which it held for about 175 ms each time.
+    let tray_state = state.clone();
     let (
         (mut here, mut here_masked),
         (mut computers, mut working_elsewhere, mut needs_you_elsewhere, mut computers_masked),
         start_at_login,
-    ) = crate::server::blocking_section(|| -> Result<_, String> {
-        let (here, here_masked) = here_grouped(state, now, false)?;
+    ) = crate::server::blocking_section(move || -> Result<_, String> {
+        let (here, here_masked) = here_grouped(&tray_state, now, false)?;
         let broadcast_for_computers = here_masked || super::broadcast::broadcast_on();
         let (computers, working_elsewhere, needs_you_elsewhere) =
             connected_computers(broadcast_for_computers);
@@ -332,7 +333,7 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
                 needs_you_elsewhere,
                 broadcast_for_computers,
             ),
-            crate::computer_startup::ComputerStartupSettings::read(&state.paths).start_server,
+            crate::computer_startup::ComputerStartupSettings::read(&tray_state.paths).start_server,
         ))
     })
     .await?;
@@ -341,12 +342,13 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
     // or update check can never return unmasked local or remote titles alongside `broadcastMode: true`.
     let broadcast_mode = super::broadcast::broadcast_on();
     if broadcast_mode && (!here_masked || !computers_masked) {
+        let refresh_state = state.clone();
         let (refreshed_here, (refreshed_computers, w, n)) =
-            crate::server::blocking_section(|| -> Result<_, String> {
+            crate::server::blocking_section(move || -> Result<_, String> {
                 let refreshed_here = if here_masked {
                     None
                 } else {
-                    Some(here_grouped(state, now, true)?)
+                    Some(here_grouped(&refresh_state, now, true)?)
                 };
                 let refreshed_computers = connected_computers(true);
                 Ok((refreshed_here, refreshed_computers))

@@ -91,7 +91,7 @@ impl WorkareaHeaderGitSummary {
     /// "+N -N"; with no lines changed the arrows keep their counts ("↑3 ↓12"). The commit icon is
     /// left out whenever an arrow shows (`shows_arrows`). The tooltip keeps every number in full.
     /// The line numbers are `commit_lines` (`project_status.rs`).
-    pub(crate) fn render(self) -> Option<AnyElement> {
+    pub(crate) fn render(self, scale: f32) -> Option<AnyElement> {
         use crate::app::native_sidebar::project_status::{commit_lines, compact_count};
         if self.is_empty() {
             return None;
@@ -114,12 +114,12 @@ impl WorkareaHeaderGitSummary {
         Some(
             h_flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(8.0 * scale))
                 .children(arrows.into_iter().map(|arrow| div().child(arrow)))
                 .children(commit_lines(
                     self.additions,
                     self.deletions,
-                    12.5,
+                    12.5 * scale,
                     compact_count,
                 ))
                 .into_any_element(),

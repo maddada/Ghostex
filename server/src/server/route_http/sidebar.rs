@@ -42,11 +42,11 @@ pub(super) async fn route_sidebar_http(
     Ok(match endpoint.path.as_str() {
         "/api/readSidebarHud" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     /*
                     CDXC:AgentLauncher 2026-06-24-20:34:
                     GPUI Settings and SidebarApp read normalized launcher/action HUD rows through gxserver so app-modal Rust does not hand-mirror the shared TypeScript projection. The response is derived only from project domain metadata and carries no paths, project names, prompts, tokens, stdout/stderr, daemon bodies, or renderer payload authority.
@@ -150,11 +150,11 @@ pub(super) async fn route_sidebar_http(
         }
         "/api/mutateSidebarHudSettings" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     /*
                     CDXC:AgentLauncher 2026-06-24-20:54:
                     Settings mutation RPCs write through the production project repository after gxserver normalizes the narrow agent/action intent. Return refreshed HUD rows and updated project rows so GPUI clients do not reparse raw metadata or log command text, URLs, project names, paths, prompts, tokens, stdout/stderr, daemon bodies, or renderer payload contents.
@@ -309,61 +309,61 @@ pub(super) async fn route_sidebar_http(
         */
         "/api/readNavigationHistory" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, _, params, _| read_navigation_history(params),
+                body_json,
+                move |_, _, params, _| read_navigation_history(params),
             )
             .await
         }
         "/api/recordNavigationVisit" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, _, params, _| record_navigation_visit(params),
+                body_json,
+                move |_, _, params, _| record_navigation_visit(params),
             )
             .await
         }
         "/api/navigateHistory" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, _, params, _| navigate_history(params),
+                body_json,
+                move |_, _, params, _| navigate_history(params),
             )
             .await
         }
         NOTIFICATION_FEED_READ_ENDPOINT => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, _, _| read_notification_feed_endpoint(db),
+                body_json,
+                move |_, db, _, _| read_notification_feed_endpoint(db),
             )
             .await
         }
         NOTIFICATION_FEED_UPDATE_ENDPOINT => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| update_notification_feed_endpoint(&state, db, params),
+                body_json,
+                move |_, db, params, _| update_notification_feed_endpoint(&state, db, params),
             )
             .await
         }
         NOTIFICATION_FEED_CREATE_ENDPOINT => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     create_notification_endpoint(&state, repository, db, params)
                 },
             )
@@ -371,11 +371,11 @@ pub(super) async fn route_sidebar_http(
         }
         "/api/updateWorkspaceSessionGroups" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| {
+                body_json,
+                move |_, db, params, _| {
                     /*
                     CDXC:Sessions 2026-07-12-00:00:
                     GPUI write-through-syncs its whole normalized named-group overlay
@@ -400,11 +400,11 @@ pub(super) async fn route_sidebar_http(
         }
         "/api/readWorkspaceSessionGroups" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, _, _| {
+                body_json,
+                move |_, db, _, _| {
                     read_workspace_session_groups(db).map(|groups| json!({ "groups": groups }))
                 },
             )
@@ -412,11 +412,11 @@ pub(super) async fn route_sidebar_http(
         }
         "/api/readSidebarProjectCollections" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, _, _| {
+                body_json,
+                move |_, db, _, _| {
                     read_sidebar_project_collections(db)
                         .map(|collections| json!({ "sidebarProjectCollections": collections }))
                 },
@@ -425,11 +425,11 @@ pub(super) async fn route_sidebar_http(
         }
         "/api/updateSidebarProjectCollections" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| {
+                body_json,
+                move |_, db, params, _| {
                     /*
                     CDXC:Projects 2026-07-18-00:00:
                     Editors write-through-sync the whole normalized project-collection
@@ -462,11 +462,11 @@ pub(super) async fn route_sidebar_http(
         }
         "/api/assignProjectToSidebarCollection" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let project_id = resolve_sidebar_collection_project_id(repository, params)?;
                     let collection_title = params
                         .get("collectionTitle")
@@ -508,11 +508,11 @@ pub(super) async fn route_sidebar_http(
         }
         "/api/readSidebarSpaces" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, _, _| {
+                body_json,
+                move |_, db, _, _| {
                     read_sidebar_spaces(db).map(|spaces| json!({ "sidebarSpaces": spaces }))
                 },
             )
@@ -520,11 +520,11 @@ pub(super) async fn route_sidebar_http(
         }
         "/api/updateSidebarSpaces" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| {
+                body_json,
+                move |_, db, params, _| {
                     /*
                     CDXC:Spaces 2026-08-27:
                     Space editors write-through-sync the whole normalized Space
@@ -560,21 +560,21 @@ pub(super) async fn route_sidebar_http(
         }
         "/api/readFlowLanes" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, params, _| crate::flow_lanes::read(&state, db, params, &caller),
+                body_json,
+                move |_, db, params, _| crate::flow_lanes::read(&state, db, params, &caller),
             )
             .await
         }
         "/api/updateFlowLanes" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     crate::flow_lanes::update(&state, repository, db, params, &caller)
                 },
             )
@@ -582,11 +582,11 @@ pub(super) async fn route_sidebar_http(
         }
         "/api/readCustomSessionTags" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |_, db, _, _| {
+                body_json,
+                move |_, db, _, _| {
                     read_custom_session_tags(db).map(|tags| json!({ "customSessionTags": tags }))
                 },
             )
@@ -594,11 +594,11 @@ pub(super) async fn route_sidebar_http(
         }
         "/api/updateCustomSessionTags" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, db, params, _| {
+                body_json,
+                move |repository, db, params, _| {
                     let tags = crate::custom_session_tags::write_custom_session_tags_and_publish(
                         &state, db, repository, params,
                     )?;
@@ -609,11 +609,11 @@ pub(super) async fn route_sidebar_http(
         }
         "/api/readAppUserData" => {
             handle_domain_http(
-                &state,
+                state.clone(),
                 endpoint.path,
                 request_id,
-                &body_json,
-                |repository, _, _, _| repository.read_app_user_data(),
+                body_json,
+                move |repository, _, _, _| repository.read_app_user_data(),
             )
             .await
         }
