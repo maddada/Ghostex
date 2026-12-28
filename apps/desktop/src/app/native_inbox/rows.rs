@@ -272,6 +272,21 @@ impl InboxPage {
                                     .text_color(hsla(if quiet { p.muted } else { p.foreground }))
                                     .child(title.clone()),
                             )
+                            // The visitors whose answers to its share link the user has not seen.
+                            .when(!text(row, "peopleAnswered").is_empty(), |line| {
+                                line.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .max_w(at(200.0))
+                                        .truncate()
+                                        .text_size(at(ROW_TEXT))
+                                        .text_color(hsla(p.muted))
+                                        .child(masked_string(format!(
+                                            "{} answered",
+                                            text(row, "peopleAnswered")
+                                        ))),
+                                )
+                            })
                             .when(!refused.is_empty(), |line| {
                                 line.child(
                                     // Shares the line with a long title, so both keep their start.
