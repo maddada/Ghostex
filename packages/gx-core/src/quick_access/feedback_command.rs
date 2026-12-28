@@ -1,7 +1,7 @@
 //! Send Bug / Feedback in the search: one command, found however someone says it.
 //!
 //! CDXC:QuickAccess 2026-12-28 DECISION:
-//! User: "also pelase add Send Bug / Feedback with AI to the actions in cmd + k. add it in multiple ways (like report a bug with ai also)". It is one row that goes by the name closest to what is typed, never two rows for the same window. Words that ask for it (`asks`) put it on top of the search, above chats, Live pages and files, which replaces "a best match when it is no chat" (CDXC:QuickAccess 2026-12-25 in search_rows.rs) for this command.
+//! User: "also pelase add Send Bug / Feedback with AI to the actions in cmd + k. add it in multiple ways (like report a bug with ai also)". It is one row that goes by the name closest to what is typed, never two rows for the same window. Words that clearly ask for it (`asks`: "feedback", "send bug", "something is broken") put it on top of the search, above a chat named so too. One ordinary word such as "bug" or "support" ranks as every other command does, so "a best match when it is no chat" (CDXC:QuickAccess 2026-12-25 in search_rows.rs) still holds for it.
 //! SEE-ALSO: src/search/feedbackCommand.ts in the phone app (the same words), packages/gx-core/src/sidebar_menu/navigation.rs (the ☰ menu's row).
 
 use crate::text_search::folded_terms;
@@ -12,37 +12,40 @@ const REPORT: &str = "Report a Bug with AI";
 /// What finds the row beside its name.
 pub(crate) const SEARCH_TEXT: &str = "Send Bug / Feedback with AI Report a Bug with AI bug report problem issue something is broken not working support contact suggest a feature request idea";
 
-/// One of these alone asks for the command.
-const ASKING: &[&str] = &[
-    "broken",
+/// What someone sends or reports: with `send` or `report` it asks for the command. One of these
+/// alone doesn't, because chats and projects are named so too, and Enter opens the first row.
+const THINGS: &[&str] = &[
     "bug",
     "bugs",
-    "contact",
-    "feedback",
     "issue",
     "issues",
     "problem",
     "problems",
-    "report",
-    "suggest",
     "suggestion",
     "suggestions",
-    "support",
 ];
-/// Both of these together do too.
+/// Both of these together ask for it too, and so does `feedback` alone.
 const ASKING_TOGETHER: &[[&str; 2]] = &[
+    ["contact", "support"],
     ["feature", "idea"],
     ["feature", "request"],
+    ["feature", "suggest"],
+    ["idea", "suggest"],
     ["not", "working"],
+    ["broken", "something"],
 ];
-/// May stand beside them. Any other word means something else is looked for ("fix login bug").
+/// The other words that may stand there. Any word beyond these means something else is looked for
+/// ("fix login bug"). The lone "s" is the end of "something's".
 const BESIDE: &[&str] = &[
     "a",
     "ai",
     "an",
+    "broken",
+    "contact",
     "developer",
     "developers",
     "feature",
+    "feedback",
     "ghostex",
     "give",
     "idea",
@@ -50,9 +53,13 @@ const BESIDE: &[&str] = &[
     "my",
     "new",
     "not",
+    "report",
     "request",
+    "s",
     "send",
     "something",
+    "suggest",
+    "support",
     "team",
     "the",
     "to",
@@ -75,19 +82,21 @@ fn words(query: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the typed words ask for this command and for nothing else.
+/// Whether the typed words clearly ask for this command and for nothing else.
 pub(crate) fn asks(query: &str) -> bool {
     let words = words(query);
     let Some((last, before)) = words.split_last() else {
         return false;
     };
-    let known = |word: &str| ASKING.contains(&word) || BESIDE.contains(&word);
+    let known = |word: &str| THINGS.contains(&word) || BESIDE.contains(&word);
+    let has = |words: &[String], wanted: &str| words.iter().any(|word| word == wanted);
+    let sends = |words: &[String]| has(words, "send") || has(words, "report");
     let asked = |words: &[String]| {
-        let has = |wanted: &str| words.iter().any(|word| word == wanted);
-        ASKING.iter().any(|word| has(word))
+        has(words, "feedback")
+            || (sends(words) && THINGS.iter().any(|thing| has(words, thing)))
             || ASKING_TOGETHER
                 .iter()
-                .any(|[one, other]| has(one) && has(other))
+                .any(|[one, other]| has(words, one) && has(words, other))
     };
     if !before.iter().all(|word| known(word)) {
         return false;
@@ -96,10 +105,12 @@ pub(crate) fn asks(query: &str) -> bool {
         return asked(&words);
     }
     // The word still being typed: any start of a known one once they asked, and from its third
-    // letter the start of one that asks, with another word before it.
+    // letter the start of a thing or of "feedback" after send, report or give.
     let starts = |list: &[&str]| list.iter().any(|word| word.starts_with(last.as_str()));
-    let begun = !before.is_empty() && last.chars().count() >= 3 && starts(ASKING);
-    begun || (asked(before) && (starts(ASKING) || starts(BESIDE)))
+    let begun = (sends(before) || has(before, "give"))
+        && last.chars().count() >= 3
+        && (starts(THINGS) || starts(&["feedback"]));
+    begun || (asked(before) && (starts(THINGS) || starts(BESIDE)))
 }
 
 /// The name that holds more of the typed words.
