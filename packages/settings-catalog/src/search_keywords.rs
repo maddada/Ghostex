@@ -543,6 +543,13 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "background command",
             "background model",
         ],
+        "popUpSeconds" => &[
+            "popup duration",
+            "toast duration",
+            "notification timeout",
+            "how long pop-up messages stay",
+            "dismiss messages faster",
+        ],
         "chatUnsend" | "chatUnsendSeconds" => &[
             "undo",
             "undo send",
