@@ -2,8 +2,8 @@ use super::{appearance::SidebarAppearance, model::NativeSidebarSession};
 use crate::{GhostexGpuiApp, app::helpers::*};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px, rgb,
+    AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    div, px, rgb,
 };
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use serde_json::{Value, json};
