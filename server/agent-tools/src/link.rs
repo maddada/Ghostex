@@ -8,6 +8,8 @@
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ghostex_gx_protocol::{server_starting_retry_after_value, GXSERVER_PRODUCT};
@@ -48,7 +50,8 @@ pub struct Link {
     session_id: Option<String>,
     /// This computer's gxserver, `127.0.0.1` and its port; `None` outside a Ghostex session.
     server: Option<(String, u16)>,
-    token: String,
+    /// The session's own token, replaced when gxserver gave the session a new one.
+    token: Mutex<String>,
 }
 
 fn read_env(key: &str) -> Option<String> {
@@ -87,9 +90,7 @@ fn server_of(base_url: &str) -> Option<(String, u16)> {
 impl Link {
     /// This chat's link, from the variables Ghostex starts a session with. Without the session's
     /// own token there is none: the owner's token file is never read here, because it may do more
-    /// than the chat may. The CLI looks up a session's newer token when gxserver refuses the one it
-    /// holds; this process doesn't, because it ends with its agent, whose restart is what makes a
-    /// new token, and the file that has them holds every chat's.
+    /// than the chat may.
     pub fn from_env() -> Link {
         let (project_id, session_id) = session_from_env();
         let token = read_env("GHOSTEX_SESSION_TOKEN").filter(|token| token.starts_with("gxs_"));
@@ -98,7 +99,47 @@ impl Link {
             project_id,
             session_id,
             server: base_url.and_then(|url| server_of(&url)),
-            token: token.unwrap_or_default(),
+            token: Mutex::new(token.unwrap_or_default()),
+        }
+    }
+
+    fn token(&self) -> String {
+        let token = self.token.lock().unwrap_or_else(PoisonError::into_inner);
+        token.clone()
+    }
+
+    /// Takes this session's present token after gxserver refused the one held here; `false` when
+    /// there is no newer one.
+    ///
+    /// CDXC:Connectors 2026-12-28 WHY:
+    /// A session gets a new token when its terminal starts again, and its earlier one ends (security/session_tokens.rs). A Claude conversation that went to the background keeps running in Claude's own daemon while that happens, with this process and the ended token, and restarting the chat only attaches to it again. The CLI renews its token the same way (`present_session_token` in server/src/ghostex_cli/rpc.rs). Only the entry of the session named at the start is taken; the owner's token file is not read.
+    fn renew_token(&self) -> bool {
+        let (Some(project_id), Some(session_id)) = (&self.project_id, &self.session_id) else {
+            return false;
+        };
+        // Beside the token file of the gxserver this chat belongs to; an agent may pass on only
+        // the variables it was told to, so the folder is not looked up again.
+        let saved: Value = read_env("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")
+            .and_then(|file| {
+                std::fs::read_to_string(Path::new(&file).with_file_name("security.json")).ok()
+            })
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let mut tokens = saved["sessionTokens"].as_array().into_iter().flatten();
+        let present = tokens
+            .find(|entry| {
+                entry["projectId"] == project_id.as_str()
+                    && entry["sessionId"] == session_id.as_str()
+            })
+            .and_then(|entry| entry["token"].as_str())
+            .filter(|token| token.starts_with("gxs_"));
+        let mut held = self.token.lock().unwrap_or_else(PoisonError::into_inner);
+        match present {
+            Some(token) if *held != token => {
+                *held = token.to_string();
+                true
+            }
+            _ => false,
         }
     }
 
@@ -143,7 +184,8 @@ impl Link {
             }
         }
         let body = json!({ "params": params, "protocolVersion": PROTOCOL_VERSION }).to_string();
-        let request_id = uuid::Uuid::new_v4().to_string();
+        let mut request_id = uuid::Uuid::new_v4().to_string();
+        let mut renewed = false;
         let deadline = Instant::now() + timeout;
         let restarted_by = deadline.min(Instant::now() + restart_wait);
         let mut pause = RESTART_POLL;
@@ -180,6 +222,13 @@ impl Link {
                     }
                 }
             }
+            // Refused before it ran, so it may be sent again; under a new id, so it can't join the
+            // refused one.
+            if answer["error"] == "unauthorized" && !renewed && self.renew_token() {
+                renewed = true;
+                request_id = uuid::Uuid::new_v4().to_string();
+                continue;
+            }
             return result_of(status, answer);
         }
     }
@@ -197,7 +246,7 @@ impl Link {
             "POST {path} HTTP/1.1\r\nhost: {host}:{port}\r\nauthorization: Bearer {}\r\n\
              content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\
              x-request-id: {request_id}\r\n{PROTOCOL_HEADER}: {PROTOCOL_VERSION}\r\n",
-            self.token,
+            self.token(),
             body.len(),
         );
         if path != CALL_WITH_CALLER {

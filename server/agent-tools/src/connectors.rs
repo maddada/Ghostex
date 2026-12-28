@@ -196,7 +196,17 @@ impl Server {
         });
     }
 
-    fn call_tool(&self, request_key: &str, params: &Value) -> Value {
+    /// Takes note of a call, before its thread starts, so a cancellation right behind it finds it.
+    fn register(&self, request_key: &str) -> String {
+        let call_id = uuid::Uuid::new_v4().to_string();
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(request_key.to_string(), call_id.clone());
+        call_id
+    }
+
+    fn call_tool(&self, request_key: &str, call_id: &str, params: &Value) -> Value {
         let name = params
             .get("name")
             .and_then(Value::as_str)
@@ -207,18 +217,13 @@ impl Server {
             .filter(|value| value.is_object())
             .cloned()
             .unwrap_or_else(|| json!({}));
-        let call_id = uuid::Uuid::new_v4().to_string();
-        self.calls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(request_key.to_string(), call_id.clone());
         let result = self.link.call(
             "/api/callConnectorAgentTool",
             json!({ "tool": name, "arguments": arguments, "callId": call_id }),
             TOOL_CALL_TIMEOUT,
             &|| {
                 let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
-                calls.get(request_key) != Some(&call_id)
+                calls.get(request_key).map(String::as_str) != Some(call_id)
             },
         );
         self.calls
@@ -415,8 +420,10 @@ fn handle(server: &Arc<Server>, message: Value) {
         }
         "tools/call" => {
             let server = server.clone();
+            let key = request_key(&id);
+            let call_id = server.register(&key);
             std::thread::spawn(move || {
-                let result = server.call_tool(&request_key(&id), &params);
+                let result = server.call_tool(&key, &call_id, &params);
                 server.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
             });
         }

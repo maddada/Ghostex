@@ -9,23 +9,23 @@ use std::sync::{Mutex, PoisonError};
 
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Framing {
     ContentLength,
+    #[default]
     Lines,
 }
 
 /// The framing the client used last (lines until it says otherwise), shared by the reader and
 /// every thread that writes a reply.
+#[derive(Default)]
 pub struct McpStdio {
     framing: Mutex<Framing>,
 }
 
 impl McpStdio {
     pub fn new() -> Self {
-        McpStdio {
-            framing: Mutex::new(Framing::Lines),
-        }
+        McpStdio::default()
     }
 
     fn set(&self, framing: Framing) {

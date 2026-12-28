@@ -141,8 +141,9 @@ enum Owner {
     SshLogin,
     /// Nothing listens.
     Nobody,
-    /// Linux: neither the kernel nor /proc says who listens (a sandbox that forbids both).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// The computer doesn't say who listens: on Linux a sandbox that forbids both the kernel's
+    /// socket diagnostics and /proc, on Windows a listener table that can't be read.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
     Unknown,
 }
 
@@ -517,8 +518,10 @@ fn listener_owner(port: u16, known_pid: Option<u32>, _accept_ssh_login: bool) ->
 fn listener_owner(port: u16, _known_pid: Option<u32>, accept_ssh_login: bool) -> Owner {
     // No IPv4 listener there, or the table could not be read: the request goes ahead and fails
     // on its own ("didn't answer"), never as another account's.
-    let Some(socket) = windows::listening_socket(port) else {
-        return Owner::Nobody;
+    let socket = match windows::listening_socket(port) {
+        Ok(Some(socket)) => socket,
+        Ok(None) => return Owner::Nobody,
+        Err(_) => return Owner::Unknown,
     };
     match windows::process_user(socket.pid) {
         windows::ProcessUser::Trusted => Owner::Ours(Some(socket.pid)),
@@ -559,7 +562,10 @@ pub(crate) fn own_listener_pid(port: u16) -> Option<u32> {
         .find(|pid| macos::pid_listens_on(*pid, port))
         .and_then(|pid| u32::try_from(pid).ok());
     #[cfg(windows)]
-    return windows::listening_socket(port).map(|socket| socket.pid);
+    return windows::listening_socket(port)
+        .ok()
+        .flatten()
+        .map(|socket| socket.pid);
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = port;
@@ -872,9 +878,9 @@ mod windows {
     }
 
     /// The pid and socket creation timestamp listening on 127.0.0.1 or 0.0.0.0 at `port`, from the
-    /// IPv4 listener table. Uses an adaptive initial buffer so the common case makes one kernel
-    /// call instead of two.
-    pub(super) fn listening_socket(port: u16) -> Option<ListeningSocket> {
+    /// IPv4 listener table; an error when the table can't be read. Uses an adaptive initial buffer
+    /// so the common case makes one kernel call instead of two.
+    pub(super) fn listening_socket(port: u16) -> std::io::Result<Option<ListeningSocket>> {
         static LAST_TABLE_BYTES: AtomicU32 = AtomicU32::new(16 * 1024);
         let mut size = LAST_TABLE_BYTES.load(Ordering::Relaxed).max(4 * 1024);
         for _ in 0..4 {
@@ -896,18 +902,18 @@ mod windows {
                 continue;
             }
             if result != NO_ERROR {
-                return None;
+                return Err(std::io::Error::from_raw_os_error(result as i32));
             }
             let next_hint = capacity.saturating_add(4 * 1024).max(16 * 1024);
             LAST_TABLE_BYTES.store(next_hint, Ordering::Relaxed);
             let table_offset = std::mem::offset_of!(MIB_TCPTABLE_OWNER_MODULE, table);
             let row_size = std::mem::size_of::<MIB_TCPROW_OWNER_MODULE>();
             if (capacity as usize) < table_offset {
-                return None;
+                return Err(std::io::ErrorKind::InvalidData.into());
             }
             // SAFETY: the table starts with its entry count, followed at `table_offset` by that
             // many `MIB_TCPROW_OWNER_MODULE` rows within `capacity` bytes.
-            return unsafe {
+            let socket = unsafe {
                 let base = buffer.as_ptr() as *const u8;
                 let count = *(base as *const u32) as usize;
                 let max_rows = (capacity as usize - table_offset) / row_size;
@@ -921,8 +927,11 @@ mod windows {
                         created: row.liCreateTimestamp,
                     })
             };
+            return Ok(socket);
         }
-        None
+        Err(std::io::Error::from_raw_os_error(
+            ERROR_INSUFFICIENT_BUFFER as i32,
+        ))
     }
 
     /// Whose process `pid` is, as far as Windows shows this account.
