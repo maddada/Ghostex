@@ -1,733 +1,218 @@
+# TEST ONLY (15.0.0): the Mac packaging steps on ready-made files. No keys, publishes nothing. Never merge.
 name: GPUI release - macOS arm64
-
-on:
-  workflow_call:
-    inputs:
-      version:
-        required: true
-        type: string
-      runtime_artifacts_ready:
-        required: true
-        type: boolean
-      update_sparkle:
-        required: false
-        default: true
-        type: boolean
-      build_only:
-        description: Upload 3-day Actions artifacts only; publish no components, attest nothing
-        required: false
-        default: false
-        type: boolean
-      plan:
-        description: Resolved release plan JSON from the prepare job
-        required: false
-        default: ''
-        type: string
-    secrets:
-      GHOSTEX_COMPONENT_SIGNING_KEY:
-        required: false
-      COMPONENTS_GITHUB_TOKEN:
-        required: false
-      APPLE_DEVELOPER_ID_P12_BASE64:
-        required: true
-      APPLE_DEVELOPER_ID_P12_PASSWORD:
-        required: true
-      APPLE_KEYCHAIN_PASSWORD:
-        required: true
-      APPLE_NOTARY_KEY_BASE64:
-        required: false
-      APPLE_NOTARY_KEY_ID:
-        required: false
-      APPLE_NOTARY_ISSUER_ID:
-        required: false
-      APPLE_NOTARY_APPLE_ID:
-        required: false
-      APPLE_NOTARY_TEAM_ID:
-        required: false
-      APPLE_NOTARY_APP_PASSWORD:
-        required: false
-      SPARKLE_PRIVATE_KEY:
-        required: false
+'on':
   workflow_dispatch:
     inputs:
       version:
         description: Semver release version
         required: true
         type: string
-
-# Permissions come from the caller job (read-only for build-only runs; attestations + id-token for releases).
-# Ghostex's component signing key (tooling/release-gpui/component-signing.mjs): publish-component.mjs
-# signs every component archive it records; GHOSTEX_REQUIRE_COMPONENT_SIGNATURES makes it, and the seal, refuse unsigned ones (#495).
-# The key itself is set only on the steps that publish or seal a component, never workflow-wide, so
-# third-party actions and other steps never see it.
-env:
-  # The app's sealed on-demand-resources.json must carry every archive's signature.
-  GHOSTEX_REQUIRE_COMPONENT_SIGNATURES: '1'
-
+permissions:
+  contents: read
+  actions: read
 jobs:
   build:
     runs-on: macos-15
-    # CDXC:Release 2026-12-18 WHY: main's Linux and Windows CI fill the repository's Actions cache, so the macOS caches (kache, cargo registry, CEF, Zig) are often evicted between releases. 13.7.0's macOS job then built everything cold (kache hit 6% against 80% for 13.6.0) and was killed at 150 minutes before the desktop crate finished; a cold build needs about 170.
-    timeout-minutes: 240
+    timeout-minutes: 75
     env:
       CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
-      GHOSTEX_RELEASE_PLAN: ${{ inputs.plan }}
       GHOSTEX_RELEASE_SOURCE_SHA: ${{ github.sha }}
       GHOSTEX_RELEASE_WORKFLOW_SHA: ${{ github.sha }}
       ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
-      # CDXC:ReleaseKache 2026-11-04 (was sccache since 2026-09-02): both release
-      # cargo builds (server/ from prepare-macos-runtime.sh, apps/desktop/ from
-      # build-macos-app.sh) compiled every crate cold on each run. kache caches
-      # the rustc outputs in a store restored from the Actions cache; the
-      # RUSTC_WRAPPER kache-action exports reaches every cargo invocation,
-      # including the ones nested inside the macOS build scripts.
-      # Incremental compilation is off because cached targets should not keep
-      # incremental state and release profiles never use it. KACHE_STORE_SET is
-      # platform-specific so the four release platforms never share one store.
-      KACHE_STORE_SET: macos-arm64-1
       CARGO_INCREMENTAL: '0'
+      GHOSTEX_GPUI_USE_PREBUILT_RUST: '1'
+      RUSTC_WRAPPER: ''
+      GHOSTEX_REQUIRE_COMPONENT_SIGNATURES: '0'
     steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          submodules: false
-      # Component tags are published to a separate repository that
-      # github.token cannot write; fail before any build work when the PAT is
-      # missing (see tooling/release-gpui/components-repo-setup.md).
-      - name: Require the components publishing token
-        if: ${{ !inputs.build_only }}
-        shell: bash
-        env:
-          COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
-        run: |
-          if [[ -z "$COMPONENTS_GITHUB_TOKEN" ]]; then
-            echo "::error::COMPONENTS_GITHUB_TOKEN is not configured; component tags are published to $(node tooling/release-gpui/components-repo.mjs) and github.token cannot write there. See tooling/release-gpui/components-repo-setup.md."
-            exit 1
-          fi
-      # The kache store this job compiles through: the newest one warm-rust-build-cache.yml saved for this set.
-      - name: Restore the kache store
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/kache
-          key: kache-${{ env.KACHE_STORE_SET }}-${{ github.sha }}
-          restore-keys: kache-${{ env.KACHE_STORE_SET }}-
-      # kache-action v1 (pinned by commit): installs kache v2.0.0 and exports RUSTC_WRAPPER for every later step.
-      - name: Install kache
-        id: kache
-        uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed
-        with:
-          version: v2.0.0
-          cache-dir: ${{ runner.temp }}/kache
-          github-cache: 'false'
-          max-size: 1536MiB
-          pr-comment: 'false'
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.5
-      # CDXC:Release 2026-09-15 WHY:
-      # Only the code-server identity input is restored here. The VS Code tree,
-      # its dependency install (4 to 6 minutes) were only needed to
-      # build the darwin-arm64 code-server component inside this job; that now
-      # happens in release-gpui-code-server-macos.yml, in parallel, and this job
-      # awaits the published component just in time before staging. A standalone
-      # dispatch (runtime_artifacts_ready=false) restores them below.
-      - name: Restore embedded source checkouts
-        run: git submodule update --init --depth=1 -- .dependencies/code-server
-      - name: Resolve immutable code-server component identity
-        id: code_server_identity
-        run: node tooling/release-gpui/code-server-component-identity.mjs --root .dependencies/code-server --platform linux-x64 --github-output >> "$GITHUB_OUTPUT"
-      - name: Resolve the macOS code-server component artifact name
-        id: code_server_darwin
-        run: node tooling/release-gpui/code-server-component-identity.mjs --root .dependencies/code-server --platform darwin-arm64 --github-output >> "$GITHUB_OUTPUT"
-      # CDXC:ReleaseChangeAwarePlanning 2026-08-13: the runtime artifacts used to
-      # be downloaded here, behind a `needs: gxserver_*` edge that added ~22 min
-      # to the critical path. macos.sh consumes them only in
-      # prepare-macos-runtime.sh, so the download now happens after every
-      # macOS-local setup step and (since 2026-10-07) after the gxserver cargo
-      # build, just before prepare-runtime.
-      - name: Resolve dependency cache keys
-        id: cache_keys
-        run: |
-          {
-            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
-            printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
-          } >> "$GITHUB_OUTPUT"
-      - name: Restore Cargo registry cache
-        uses: actions/cache@v6
-        id: cargo_cache
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-reg-macos-${{ hashFiles('apps/desktop/Cargo.lock', 'server/Cargo.lock') }}
-          restore-keys: cargo-reg-macos-
-      - name: Restore CEF distribution cache
-        uses: actions/cache@v6
-        id: cef_cache
-        with:
-          path: apps/desktop/build/cef-cache
-          key: cef-macos-arm64-${{ steps.cache_keys.outputs.cef }}
-      - name: Restore Zig package cache
-        uses: actions/cache@v6
-        id: zig_cache
-        with:
-          path: |
-            build/zig-global-cache
-            ~/.cache/zig
-          key: zig-macos-arm64-${{ steps.cache_keys.outputs.zig }}
-          restore-keys: zig-macos-arm64-
-      - name: Install build tools
-        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen
-      - name: Install pinned Zig toolchain
-        run: |
-          tooling/release-gpui/retry.sh 3 5 -- bash -c 'curl -fsSL https://mise.run | sh'
-          tooling/release-gpui/retry.sh 3 5 -- "$HOME/.local/bin/mise" install zig@0.17.1
-          ZIG_BIN="$HOME/.local/share/mise/installs/zig/0.17.1/bin/zig"
-          [[ "$($ZIG_BIN version)" == "0.17.1" ]]
-          printf 'ZIG=%s\nGHOSTEX_ZIG=%s\n' \
-            "$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"
-      - name: Install JavaScript dependencies
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
-      - name: Restore the VS Code build tree for a standalone dispatch
-        if: ${{ !inputs.runtime_artifacts_ready }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          git -C .dependencies/code-server submodule update --init --depth=1 -- lib/vscode
-          tooling/release-gpui/retry.sh 3 5 -- npm --prefix .dependencies/code-server ci
-      - name: Pre-fetch Zig package dependencies
-        run: tooling/release-gpui/fetch-zig-deps.sh ghostty
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.24.0
-      - name: Validate Sparkle signing credential
-        if: ${{ inputs.update_sparkle }}
-        env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: |
-          if [[ -z "$SPARKLE_PRIVATE_KEY" ]]; then
-            echo "SPARKLE_PRIVATE_KEY is required when update_sparkle is enabled" >&2
-            exit 1
-          fi
-      - name: Import Developer ID certificate
-        env:
-          CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
-          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
-          KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
-        run: |
-          CERTIFICATE_PATH="$RUNNER_TEMP/developer-id.p12"
-          KEYCHAIN_PATH="$RUNNER_TEMP/ghostex-signing.keychain-db"
-          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERTIFICATE_PATH" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
-          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
-      - name: Configure App Store Connect notarization key
-        env:
-          NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
-          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-          NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
-          NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
-          NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
-        run: |
-          if [[ -n "$NOTARY_KEY_BASE64" && -n "$NOTARY_KEY_ID" && -n "$NOTARY_ISSUER_ID" ]]; then
-            NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey_${NOTARY_KEY_ID}.p8"
-            printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$NOTARY_KEY_PATH"
-            xcrun notarytool store-credentials notarytool-profile \
-              --key "$NOTARY_KEY_PATH" \
-              --key-id "$NOTARY_KEY_ID" \
-              --issuer "$NOTARY_ISSUER_ID"
-          elif [[ -n "$NOTARY_APPLE_ID" && -n "$NOTARY_TEAM_ID" && -n "$NOTARY_APP_PASSWORD" ]]; then
-            xcrun notarytool store-credentials notarytool-profile \
-              --apple-id "$NOTARY_APPLE_ID" \
-              --team-id "$NOTARY_TEAM_ID" \
-              --password "$NOTARY_APP_PASSWORD"
-          else
-            echo "Configure either App Store Connect API-key or Apple ID notarization secrets" >&2
-            exit 1
-          fi
-      # CDXC:ReleaseMacosPhases 2026-09-02: macos.sh used to run as one step
-      # (1423 s on run 33462783752), hiding where the time went. It now runs as
-      # one step per phase so the jobs API reports each phase's duration. Steps
-      # share no shell state, so the environment the single step used to carry
-      # is exported once to $GITHUB_ENV here (same literals, same values) and
-      # the two secrets are attached to every phase step. The two cargo phases
-      # pre-warm the exact builds the staging and assembly scripts run
-      # afterwards, so those scripts find every artifact fresh and the shipped
-      # binaries are still produced by their original commands.
-      - name: Export macOS release build environment
-        env:
-          GHOSTEX_CODE_SIGN_IDENTITY: 'Developer ID Application: Mohamad Youssef (KTKP595G3B)'
-          GHOSTEX_NOTARY_PROFILE: notarytool-profile
-          GHOSTEX_RELEASE_UPDATE_SPARKLE: ${{ inputs.update_sparkle && '1' || '0' }}
-          GHOSTEX_ON_DEMAND_LINUX_X64_ARCHIVE: ${{ github.workspace }}/build/runtime-artifacts/x64/gxserver-linux-x64.tar.gz
-          GHOSTEX_ON_DEMAND_LINUX_ARM64_ARCHIVE: ${{ github.workspace }}/build/runtime-artifacts/arm64/gxserver-linux-arm64.tar.gz
-          GHOSTEX_CODE_SERVER_COMPONENT_VERSION: ${{ steps.code_server_identity.outputs.component_version }}
-          GHOSTEX_ON_DEMAND_CODE_SERVER_LINUX_X64_ARCHIVE: ${{ github.workspace }}/build/runtime-artifacts/code-server-x64/${{ steps.code_server_identity.outputs.archive_name }}
-          GHOSTEX_ON_DEMAND_CODE_SERVER_LINUX_ARM64_ARCHIVE: ${{ github.workspace }}/build/runtime-artifacts/code-server-arm64/code-server-${{ steps.code_server_identity.outputs.component_version }}-linux-arm64.tar.gz
-        run: |
-          for name in \
-            GHOSTEX_CODE_SIGN_IDENTITY \
-            GHOSTEX_NOTARY_PROFILE \
-            GHOSTEX_RELEASE_UPDATE_SPARKLE \
-            GHOSTEX_ON_DEMAND_LINUX_X64_ARCHIVE \
-            GHOSTEX_ON_DEMAND_LINUX_ARM64_ARCHIVE \
-            GHOSTEX_CODE_SERVER_COMPONENT_VERSION \
-            GHOSTEX_ON_DEMAND_CODE_SERVER_LINUX_X64_ARCHIVE \
-            GHOSTEX_ON_DEMAND_CODE_SERVER_LINUX_ARM64_ARCHIVE; do
-            printf '%s=%s\n' "$name" "${!name}" >> "$GITHUB_ENV"
-          done
-          # Record the Collab component (release-gpui-collab.yml, tooling/collab/seal-component.sh) before sealing.
-          echo "GHOSTEX_COLLAB_SEAL=1" >> "$GITHUB_ENV"
-          echo "GHOSTEX_COLLAB_OPTIONAL=${{ inputs.build_only && '1' || '0' }}" >> "$GITHUB_ENV"
-          # And the Storage extension's scanner (release-gpui-storage.yml, tooling/storage/seal-component.sh).
-          echo "GHOSTEX_STORAGE_SEAL=1" >> "$GITHUB_ENV"
-          echo "GHOSTEX_STORAGE_OPTIONAL=${{ inputs.build_only && '1' || '0' }}" >> "$GITHUB_ENV"
-          # And the language files (release-gpui-languages.yml, tooling/i18n/seal-languages.sh).
-          echo "GHOSTEX_LANGUAGES_SEAL=1" >> "$GITHUB_ENV"
-          echo "GHOSTEX_LANGUAGES_OPTIONAL=${{ inputs.build_only && '1' || '0' }}" >> "$GITHUB_ENV"
-          # Likewise the code-grammars component (release-gpui-code-grammars.yml, tooling/code-grammars/seal-component.sh).
-          echo "GHOSTEX_CODE_GRAMMARS_SEAL=1" >> "$GITHUB_ENV"
-          echo "GHOSTEX_CODE_GRAMMARS_OPTIONAL=${{ inputs.build_only && '1' || '0' }}" >> "$GITHUB_ENV"
-          # Leave out and record the parts that download on first use (release-gpui-first-use-parts.yml, tooling/first-use-parts/parts.mjs).
-          echo "GHOSTEX_FIRST_USE_PARTS_SEAL=1" >> "$GITHUB_ENV"
-          echo "GHOSTEX_FIRST_USE_PARTS_OPTIONAL=${{ inputs.build_only && '1' || '0' }}" >> "$GITHUB_ENV"
-          echo "GHOSTEX_RELEASE_BUILD_ONLY=${{ inputs.build_only && '1' || '0' }}" >> "$GITHUB_ENV"
-          if [[ "${{ inputs.build_only }}" == "true" && "${{ inputs.runtime_artifacts_ready }}" == "true" ]]; then
-            echo "GHOSTEX_FIRST_USE_PARTS_LOCAL_DIR=${{ github.workspace }}/build/first-use-parts/local-assets" >> "$GITHUB_ENV"
-          fi
-      - name: Prepare references
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GHOSTEX_RELEASE_SKIP_VSCODE_SOURCE: ${{ inputs.runtime_artifacts_ready && '1' || '0' }}
-        run: tooling/release-gpui/macos.sh --phase prepare-sources "${{ inputs.version }}"
-      # CDXC:Release 2026-12-27 WHY:
-      # The desktop crate compiles right after the references while jobs.runtime
-      # compiles gxserver, zmx and ghostex-tray on a second runner
-      # (mirroring release-gpui-windows.yml's jobs.runtime split). None of the
-      # runtime artifacts are read by build-desktop, so every await below runs
-      # after the compile and normally completes on the first poll.
-      # Silence limit is 3600s (60m): a healthy single ghostex-gpui rustc pass
-      # was silent for 41m33s on macos-15 in 14.3.0 (run 52082677066).
-      - name: Cargo build ghostex-gpui (desktop crate)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GHOSTEX_CARGO_TIMINGS: '1'
-          GHOSTEX_BUILD_SILENCE_SECONDS: '3600'
-        run: |
-          node tooling/release-gpui/build-watchdog.mjs \
-            --label "macOS arm64 build-desktop" \
-            -- tooling/release-gpui/macos.sh --phase build-desktop "${{ inputs.version }}"
-      - name: Await the runtime artifacts of this run
-        if: ${{ inputs.runtime_artifacts_ready }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          node tooling/release-gpui/await-run-artifacts.mjs \
-            --names "release-gxserver-linux-x64,release-gxserver-linux-arm64,${{ steps.code_server_identity.outputs.artifact_name }},release-code-server-${{ steps.code_server_identity.outputs.component_version }}-linux-arm64" \
-            --producer-pattern '^(gxserver_x64|gxserver_arm64|code_server_x64|code_server_arm64|reuse)' \
-            --timeout-minutes 45
-      - uses: actions/download-artifact@v8
-        if: ${{ inputs.runtime_artifacts_ready }}
-        with:
-          name: release-gxserver-linux-x64
-          path: build/runtime-artifacts/x64
-      - uses: actions/download-artifact@v8
-        if: ${{ inputs.runtime_artifacts_ready }}
-        with:
-          name: release-gxserver-linux-arm64
-          path: build/runtime-artifacts/arm64
-      - uses: actions/download-artifact@v8
-        if: ${{ inputs.runtime_artifacts_ready }}
-        with:
-          name: ${{ steps.code_server_identity.outputs.artifact_name }}
-          path: build/runtime-artifacts/code-server-x64
-      - uses: actions/download-artifact@v8
-        if: ${{ inputs.runtime_artifacts_ready }}
-        with:
-          name: release-code-server-${{ steps.code_server_identity.outputs.component_version }}-linux-arm64
-          path: build/runtime-artifacts/code-server-arm64
-      - name: Validate required remote runtime archives
-        run: |
-          for archive in \
-            build/runtime-artifacts/x64/gxserver-linux-x64.tar.gz \
-            build/runtime-artifacts/arm64/gxserver-linux-arm64.tar.gz \
-            build/runtime-artifacts/code-server-x64/${{ steps.code_server_identity.outputs.archive_name }} \
-            build/runtime-artifacts/code-server-arm64/code-server-${{ steps.code_server_identity.outputs.component_version }}-linux-arm64.tar.gz; do
-            [[ -f "$archive" ]] || { echo "Missing required macOS release archive: $archive" >&2; exit 1; }
-            tar -tzf "$archive" >/dev/null
-          done
-          for tuple in \
-            "x64 build/runtime-artifacts/code-server-x64/${{ steps.code_server_identity.outputs.archive_name }}" \
-            "arm64 build/runtime-artifacts/code-server-arm64/code-server-${{ steps.code_server_identity.outputs.component_version }}-linux-arm64.tar.gz"; do
-            set -- $tuple
-            node tooling/release-gpui/verify-code-server-archive.mjs \
-              --archive "$2" \
-              --version "${{ steps.code_server_identity.outputs.component_version }}" \
-              --platform "linux-$1"
-          done
-      - name: Restore remote runtime packages
-        if: ${{ inputs.runtime_artifacts_ready }}
-        run: |
-          mkdir -p build/remote-gxserver-linux/x64/package build/remote-gxserver-linux/arm64/package
-          tar -xzf build/runtime-artifacts/x64/gxserver-linux-x64.tar.gz -C build/remote-gxserver-linux/x64/package
-          tar -xzf build/runtime-artifacts/arm64/gxserver-linux-arm64.tar.gz -C build/remote-gxserver-linux/arm64/package
-      - name: Resolve code-server archives and remote gxserver packages
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: tooling/release-gpui/macos.sh --phase prepare-runtime "${{ inputs.version }}"
-      # The macOS code-server component is published by its own job; staging
-      # only needs the tag to be live, which the artifact upload proves.
-      - name: Await the macOS code-server component of this run
-        if: ${{ inputs.runtime_artifacts_ready }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          node tooling/release-gpui/await-run-artifacts.mjs \
-            --names "${{ steps.code_server_darwin.outputs.artifact_name }}" \
-            --producer-pattern '^(code_server_darwin_arm64)' \
-            --timeout-minutes 90
-      # The `runtime` job of this workflow compiles gxserver, zmx and ghostex-tray
-      # on a second macos-15 runner while this job compiles ghostex-gpui. It
-      # uploads them, and the names stripping took out of zmx, at their repo paths so
-      # stage-runtime packages them directly without recompiling.
-      - name: Await the macOS native runtime binaries of this run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          node tooling/release-gpui/await-run-artifacts.mjs \
-            --names "release-macos-native-runtime-arm64" \
-            --producer-pattern '(^|/ )native runtime \(arm64\)$' \
-            --timeout-minutes 90
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-macos-native-runtime-arm64
-          path: ${{ github.workspace }}
-      - name: Verify the macOS native runtime binaries
-        run: |
-          chmod 755 \
-            server/target/aarch64-apple-darwin/release/gxserver \
-            server/target/aarch64-apple-darwin/release/ghostex-mcp \
-            .dependencies/zmx/zig-out/bin/zmx \
-            apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray
-          for output in \
-            server/target/aarch64-apple-darwin/release/gxserver \
-            server/target/aarch64-apple-darwin/release/ghostex-mcp \
-            .dependencies/zmx/zig-out/bin/zmx \
-            apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray; do
-            [[ -s "$output" ]] || { echo "::error::The macOS native runtime artifact is missing $output" >&2; exit 1; }
-          done
-          shasum -a 256 \
-            server/target/aarch64-apple-darwin/release/gxserver \
-            server/target/aarch64-apple-darwin/release/ghostex-mcp \
-            .dependencies/zmx/zig-out/bin/zmx \
-            apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray
-      - name: Await the first-use parts of this run (build-only)
-        if: ${{ inputs.build_only && inputs.runtime_artifacts_ready }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          NAMES="$(node tooling/first-use-parts/parts.mjs artifacts darwin-arm64)"
-          node tooling/release-gpui/await-run-artifacts.mjs \
-            --names "$NAMES" \
-            --producer-pattern '^(first-use-parts|first_use_parts_build_only) / (plan|.*\((darwin-arm64|any)\))$' \
-            --timeout-minutes 60
-      - uses: actions/download-artifact@v8
-        if: ${{ inputs.build_only && inputs.runtime_artifacts_ready }}
-        with:
-          pattern: first-use-part-*-darwin-arm64
-          path: build/first-use-parts/local-assets
-          merge-multiple: true
-      - uses: actions/download-artifact@v8
-        if: ${{ inputs.build_only && inputs.runtime_artifacts_ready }}
-        with:
-          pattern: first-use-part-*-any
-          path: build/first-use-parts/local-assets
-          merge-multiple: true
-      - name: Stage macOS runtime (code-server, zmx, gxserver package)
-        env:
-          GHOSTEX_COMPONENT_SIGNATURES_DEFERRED: '1'
-          GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS: '1'
-          GH_TOKEN: ${{ github.token }}
-        run: tooling/release-gpui/macos.sh --phase stage-runtime "${{ inputs.version }}"
-      - name: Assemble Ghostex.app
-        env:
-          GHOSTEX_COMPONENT_SIGNATURES_DEFERRED: '1'
-          GH_TOKEN: ${{ github.token }}
-        run: tooling/release-gpui/macos.sh --phase assemble "${{ inputs.version }}"
-      # CDXC:Release 2026-11-14 DECISION: user (Q3121): no step that runs build tooling holds the
-      # component signing key. The steps above record and seal the component archives unsigned
-      # (GHOSTEX_COMPONENT_SIGNATURES_DEFERRED); this step runs only Ghostex's signing code, and the
-      # uploads run in a step of their own (tooling/release-gpui/sign-component-records.mjs).
-      - name: Sign the component records
-        env:
-          GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
-        run: |
-          node tooling/release-gpui/sign-component-records.mjs \
-            build/on-demand-components/components.json \
-            apps/desktop/runtime/macos/Web/on-demand-resources.json \
-            apps/desktop/build/macos.noindex/Ghostex.app/Contents/Resources/Web/on-demand-resources.json
-      - name: Sign and validate Ghostex.app
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: tooling/release-gpui/macos.sh --phase sign-app "${{ inputs.version }}"
-      # CDXC:CrashReports 2026-11-18 WHY: crash #653 had to be mapped by hand from a stripped
-      # binary. The link map of the shipped ghostex-gpui (every function's address, the C
-      # libraries' included) is kept as a run artifact named by its Mach-O UUID, the "build id" a crash report
-      # prints, so a future crash address can be named directly. It is never in the app, the DMG or
-      # the GitHub release (the publish jobs skip `ghostex-symbols-*`, publish-provenance.mjs). The
-      # phase only warns when there is no matching map, and then nothing is uploaded.
-      - name: Keep the symbol map of this build
-        id: symbols
-        run: tooling/release-gpui/macos.sh --phase symbols "${{ inputs.version }}"
-      - uses: actions/upload-artifact@v7
-        if: ${{ steps.symbols.outputs.build_id != '' }}
-        with:
-          name: ghostex-symbols-${{ inputs.version }}-macos-arm64-${{ steps.symbols.outputs.build_id }}
-          path: build/release-symbols/macos-arm64/
-          if-no-files-found: error
-          # The longest a public repository may keep an artifact (3 days for build-only runs).
-          retention-days: ${{ inputs.build_only && 3 || 90 }}
-      - name: Publish the CEF and Source components
-        if: ${{ !inputs.build_only }}
-        env:
-          GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
-          GH_TOKEN: ${{ github.token }}
-          COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
-        run: tooling/release-gpui/macos.sh --phase publish-components "${{ inputs.version }}"
-      - name: Record the CEF and Source component metadata (build-only)
-        if: ${{ inputs.build_only }}
-        env:
-          GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
-          GH_TOKEN: ${{ github.token }}
-        run: tooling/release-gpui/macos.sh --phase publish-components "${{ inputs.version }}"
-      - name: Create DMG
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: tooling/release-gpui/macos.sh --phase dmg "${{ inputs.version }}"
-      - name: Notarize and staple DMG
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: tooling/release-gpui/macos.sh --phase notarize "${{ inputs.version }}"
-      - name: Generate appcast and write release manifest
-        if: ${{ !inputs.build_only }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: tooling/release-gpui/macos.sh --phase finalize "${{ inputs.version }}"
-      - name: Write release manifest (build-only)
-        if: ${{ inputs.build_only }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: tooling/release-gpui/macos.sh --phase finalize "${{ inputs.version }}"
-      - name: Check attestation permission
-        id: attest_ready
-        if: ${{ !inputs.build_only }}
-        shell: bash
-        env:
-          HAS_PLAN: ${{ inputs.plan != '' && '1' || '' }}
-        run: |
-          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          elif [[ -n "$HAS_PLAN" ]]; then
-            echo "::error::Build provenance attestation requires id-token: write permission."
-            exit 1
-          else
-            echo "::notice::Skipping build provenance attestation on standalone dispatch without id-token: write."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Attest build provenance
-        if: ${{ !inputs.build_only && steps.attest_ready.outputs.enabled == 'true' }}
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: |
-            build/release-gpui/${{ inputs.version }}/macos-arm64/ghostex-${{ inputs.version }}-arm64.dmg
-      - name: Report kache statistics
-        if: ${{ always() }}
-        run: kache stats
-      - name: Record job observability
-        if: ${{ always() }}
-        run: |
-          {
-            echo "- Cargo registry cache: ${{ steps.cargo_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
-            echo "- CEF distribution cache: ${{ steps.cef_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
-            echo "- Zig package cache: ${{ steps.zig_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
-          } >> "$GITHUB_STEP_SUMMARY"
-      # `cargo build --timings` reports for both crates. The cache hit 100 % on a
-      # warm release and the two cargo phases still take ~10 minutes; the report
-      # shows whether that is link time, build scripts, or cache fetches.
-      - uses: actions/upload-artifact@v7
-        if: ${{ always() }}
-        with:
-          name: cargo-timings-macos-arm64
-          path: |
-            apps/desktop/target/cargo-timings/
-            server/target/cargo-timings/
-          if-no-files-found: ignore
-          retention-days: ${{ inputs.build_only && 3 || 14 }}
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-macos-arm64
-          path: build/release-gpui/${{ inputs.version }}/macos-arm64/
-          if-no-files-found: error
-          retention-days: ${{ inputs.build_only && 3 || 14 }}
-      - uses: actions/upload-artifact@v7
-        if: ${{ inputs.plan != '' }}
-        with:
-          name: release-provenance-macos-arm64
-          path: build/release-gpui/${{ inputs.version }}/macos-arm64/provenance.json
-          if-no-files-found: error
-          retention-days: ${{ inputs.build_only && 3 || 14 }}
-      # A build-only run publishes no component, so a tester serves this sealed
-      # archive through GHOSTEX_ON_DEMAND_BASE_URL (<base>/<downloadTag>/<asset>).
-      - uses: actions/upload-artifact@v7
-        if: ${{ inputs.build_only }}
-        with:
-          name: release-macos-cef-component-arm64
-          path: |
-            build/on-demand-components/assets/cef-*-darwin-arm64.tar.?z
-            build/on-demand-components/components.json
-          if-no-files-found: error
-          retention-days: 3
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        submodules: false
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      with:
+        bun-version: 1.4.5
+    - name: Restore embedded source checkouts
+      run: git submodule update --init --depth=1 -- .dependencies/code-server
+    - name: Resolve immutable code-server component identity
+      id: code_server_identity
+      run: node tooling/release-gpui/code-server-component-identity.mjs --root .dependencies/code-server --platform linux-x64 --github-output >> "$GITHUB_OUTPUT"
+    - name: Resolve the macOS code-server component artifact name
+      id: code_server_darwin
+      run: node tooling/release-gpui/code-server-component-identity.mjs --root .dependencies/code-server --platform darwin-arm64 --github-output >> "$GITHUB_OUTPUT"
+    - name: Resolve dependency cache keys
+      id: cache_keys
+      run: "{\n  printf 'cef=%s-%s\\n' \"$(git rev-parse HEAD:.dependencies/cef-rs)\" \"$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)\"\n  printf 'zig=%s\\n' \"$(git rev-parse HEAD:.dependencies/ghostty)\"\n} >> \"$GITHUB_OUTPUT\"\n"
+    - name: Restore CEF distribution cache
+      uses: actions/cache/restore@v6
+      id: cef_cache
+      with:
+        path: apps/desktop/build/cef-cache
+        key: cef-macos-arm64-${{ steps.cache_keys.outputs.cef }}
+    - name: Restore Zig package cache
+      uses: actions/cache/restore@v6
+      id: zig_cache
+      with:
+        path: 'build/zig-global-cache
 
-  # CDXC:Release 2026-12-27 WHY:
-  # The native macOS runtime (gxserver, zmx, ghostex-tray) used
-  # to compile serially inside jobs.build before ghostex-gpui: 38m36s for
-  # gxserver + 9m49s for zmx/tray/screen in 14.3.0 (run 52082677066), pushing
-  # macOS to 2h39m. Mirroring release-gpui-windows.yml's jobs.runtime split,
-  # this job compiles those unsigned binaries on a second macos-15 runner with
-  # the same cargo-affecting env and kache store set, while jobs.build builds
-  # ghostex-gpui in parallel. Signing, notarization, bundle
-  # assembly and provenance all stay in jobs.build untouched.
-  runtime:
-    name: native runtime (arm64)
-    runs-on: macos-15
-    timeout-minutes: 150
-    permissions:
-      contents: read
-    env:
-      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
-      GHOSTEX_RELEASE_SOURCE_SHA: ${{ github.sha }}
-      GHOSTEX_RELEASE_WORKFLOW_SHA: ${{ github.sha }}
-      ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
-      KACHE_STORE_SET: macos-arm64-1
-      CARGO_INCREMENTAL: '0'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          submodules: false
-      - name: Restore the kache store
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/kache
-          key: kache-${{ env.KACHE_STORE_SET }}-${{ github.sha }}
-          restore-keys: kache-${{ env.KACHE_STORE_SET }}-
-      - name: Install kache
-        id: kache
-        uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed
-        with:
-          version: v2.0.0
-          cache-dir: ${{ runner.temp }}/kache
-          github-cache: 'false'
-          max-size: 1536MiB
-          pr-comment: 'false'
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.5
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.24.0
-      - name: Restore zmx source checkout
-        run: git submodule update --init --depth=1 -- .dependencies/zmx
-      - name: Resolve dependency cache keys
-        id: cache_keys
-        run: |
-          printf 'zmx=%s\n' "$(git rev-parse HEAD:.dependencies/zmx)" >> "$GITHUB_OUTPUT"
-      - name: Restore Cargo registry cache
-        uses: actions/cache@v6
-        id: cargo_cache
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-reg-macos-runtime-${{ hashFiles('server/Cargo.lock', 'apps/tray-helper/Cargo.lock') }}
-          restore-keys: |
-            cargo-reg-macos-runtime-
-            cargo-reg-macos-
-      - name: Restore Zig package cache
-        uses: actions/cache@v6
-        id: zig_cache
-        with:
-          path: |
-            build/zig-global-cache
-            ~/.cache/zig
-          key: zig-macos-arm64-zmx-${{ steps.cache_keys.outputs.zmx }}
-          restore-keys: |
-            zig-macos-arm64-zmx-
-            zig-macos-arm64-
-      - name: Install build tools
-        run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja
-      - name: Install pinned Zig toolchain
-        run: |
-          tooling/release-gpui/retry.sh 3 5 -- bash -c 'curl -fsSL https://mise.run | sh'
-          tooling/release-gpui/retry.sh 3 5 -- "$HOME/.local/bin/mise" install zig@0.17.1
-          ZIG_BIN="$HOME/.local/share/mise/installs/zig/0.17.1/bin/zig"
-          [[ "$($ZIG_BIN version)" == "0.17.1" ]]
-          printf 'ZIG=%s\nGHOSTEX_ZIG=%s\n' \
-            "$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"
-      - name: Pre-fetch Zig package dependencies
-        run: tooling/release-gpui/fetch-zig-deps.sh zmx
-      # Silence limit is 3600s (60m): a healthy single gxserver rustc pass was
-      # silent for 37m12s on macos-15 in 14.3.0 (run 52082677066).
-      - name: Build macOS native runtime (gxserver, zmx, tray)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GHOSTEX_CARGO_TIMINGS: '1'
-          GHOSTEX_BUILD_SILENCE_SECONDS: '3600'
-        run: |
-          node tooling/release-gpui/build-watchdog.mjs \
-            --label "macOS arm64 native-runtime" \
-            -- tooling/release-gpui/macos.sh --phase build-native-runtime "${{ inputs.version }}"
-      - name: Record the native runtime checksums
-        run: |
-          {
-            echo "### Native runtime (macOS arm64)"
-            echo '```'
-            shasum -a 256 \
-              server/target/aarch64-apple-darwin/release/gxserver \
-              server/target/aarch64-apple-darwin/release/ghostex-mcp \
-              .dependencies/zmx/zig-out/bin/zmx \
-              apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray
-            echo '```'
-            echo "- Cargo registry cache: ${{ steps.cargo_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
-            echo "- Zig package cache: ${{ steps.zig_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-macos-native-runtime-arm64
-          path: |
-            server/target/aarch64-apple-darwin/release/gxserver
-            server/target/aarch64-apple-darwin/release/ghostex-mcp
-            .dependencies/zmx/zig-out/bin/zmx
-            apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray
-            build/release-symbols/helper-symbols/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: ${{ inputs.build_only && 3 || 14 }}
-      - name: Report kache statistics
-        if: ${{ always() }}
-        run: kache stats
-      - uses: actions/upload-artifact@v7
-        if: ${{ always() }}
-        with:
-          name: cargo-timings-macos-arm64-runtime
-          path: server/target/cargo-timings/
-          if-no-files-found: ignore
-          retention-days: ${{ inputs.build_only && 3 || 14 }}
+          ~/.cache/zig
+
+          '
+        key: zig-macos-arm64-${{ steps.cache_keys.outputs.zig }}
+        restore-keys: zig-macos-arm64-
+    - name: Install build tools
+      run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen
+    - name: Install pinned Zig toolchain
+      run: "tooling/release-gpui/retry.sh 3 5 -- bash -c 'curl -fsSL https://mise.run | sh'\ntooling/release-gpui/retry.sh 3 5 -- \"$HOME/.local/bin/mise\" install zig@0.17.1\nZIG_BIN=\"$HOME/.local/share/mise/installs/zig/0.17.1/bin/zig\"\n[[ \"$($ZIG_BIN version)\" == \"0.17.1\" ]]\nprintf 'ZIG=%s\\nGHOSTEX_ZIG=%s\\n' \\\n  \"$ZIG_BIN\" \"$ZIG_BIN\" >> \"$GITHUB_ENV\"\n"
+    - name: Install JavaScript dependencies
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
+    - name: Pre-fetch Zig package dependencies
+      run: tooling/release-gpui/fetch-zig-deps.sh ghostty
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24.24.0
+    - name: Export macOS release build environment
+      env:
+        GHOSTEX_CODE_SIGN_IDENTITY: '-'
+        GHOSTEX_NOTARY_PROFILE: notarytool-profile
+        GHOSTEX_RELEASE_UPDATE_SPARKLE: ${{ false && '1' || '0' }}
+        GHOSTEX_ON_DEMAND_LINUX_X64_ARCHIVE: ${{ github.workspace }}/build/runtime-artifacts/x64/gxserver-linux-x64.tar.gz
+        GHOSTEX_ON_DEMAND_LINUX_ARM64_ARCHIVE: ${{ github.workspace }}/build/runtime-artifacts/arm64/gxserver-linux-arm64.tar.gz
+        GHOSTEX_CODE_SERVER_COMPONENT_VERSION: ${{ steps.code_server_identity.outputs.component_version }}
+        GHOSTEX_ON_DEMAND_CODE_SERVER_LINUX_X64_ARCHIVE: ${{ github.workspace }}/build/runtime-artifacts/code-server-x64/${{ steps.code_server_identity.outputs.archive_name }}
+        GHOSTEX_ON_DEMAND_CODE_SERVER_LINUX_ARM64_ARCHIVE: ${{ github.workspace }}/build/runtime-artifacts/code-server-arm64/code-server-${{ steps.code_server_identity.outputs.component_version }}-linux-arm64.tar.gz
+      run: "for name in \\\n  GHOSTEX_CODE_SIGN_IDENTITY \\\n  GHOSTEX_NOTARY_PROFILE \\\n  GHOSTEX_RELEASE_UPDATE_SPARKLE \\\n  GHOSTEX_ON_DEMAND_LINUX_X64_ARCHIVE \\\n  GHOSTEX_ON_DEMAND_LINUX_ARM64_ARCHIVE \\\n  GHOSTEX_CODE_SERVER_COMPONENT_VERSION \\\n  GHOSTEX_ON_DEMAND_CODE_SERVER_LINUX_X64_ARCHIVE \\\n  GHOSTEX_ON_DEMAND_CODE_SERVER_LINUX_ARM64_ARCHIVE; do\n  printf '%s=%s\\n' \"$name\" \"${!name}\" >> \"$GITHUB_ENV\"\ndone\n# Record the Collab component (release-gpui-collab.yml, tooling/collab/seal-component.sh) before sealing.\necho \"GHOSTEX_COLLAB_SEAL=1\" >> \"$GITHUB_ENV\"\necho \"GHOSTEX_COLLAB_OPTIONAL=${{ true && '1' || '0' }}\" >> \"$GITHUB_ENV\"\n# And the Storage extension's scanner (release-gpui-storage.yml, tooling/storage/seal-component.sh).\necho \"GHOSTEX_STORAGE_SEAL=1\" >> \"$GITHUB_ENV\"\necho \"GHOSTEX_STORAGE_OPTIONAL=${{ true && '1' || '0' }}\" >> \"$GITHUB_ENV\"\n# And the language files (release-gpui-languages.yml, tooling/i18n/seal-languages.sh).\necho \"\
+        GHOSTEX_LANGUAGES_SEAL=1\" >> \"$GITHUB_ENV\"\necho \"GHOSTEX_LANGUAGES_OPTIONAL=${{ true && '1' || '0' }}\" >> \"$GITHUB_ENV\"\n# Likewise the code-grammars component (release-gpui-code-grammars.yml, tooling/code-grammars/seal-component.sh).\necho \"GHOSTEX_CODE_GRAMMARS_SEAL=1\" >> \"$GITHUB_ENV\"\necho \"GHOSTEX_CODE_GRAMMARS_OPTIONAL=${{ true && '1' || '0' }}\" >> \"$GITHUB_ENV\"\n# Leave out and record the parts that download on first use (release-gpui-first-use-parts.yml, tooling/first-use-parts/parts.mjs).\necho \"GHOSTEX_FIRST_USE_PARTS_SEAL=1\" >> \"$GITHUB_ENV\"\necho \"GHOSTEX_FIRST_USE_PARTS_OPTIONAL=${{ true && '1' || '0' }}\" >> \"$GITHUB_ENV\"\necho \"GHOSTEX_RELEASE_BUILD_ONLY=${{ true && '1' || '0' }}\" >> \"$GITHUB_ENV\"\nif [[ \"${{ true }}\" == \"true\" && \"${{ true }}\" == \"true\" ]]; then\n  echo \"GHOSTEX_FIRST_USE_PARTS_LOCAL_DIR=${{ github.workspace }}/build/first-use-parts/local-assets\" >> \"$GITHUB_ENV\"\nfi\n"
+    - name: Prepare references
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GHOSTEX_RELEASE_SKIP_VSCODE_SOURCE: ${{ true && '1' || '0' }}
+      run: tooling/release-gpui/macos.sh --phase prepare-sources "${{ inputs.version }}"
+    - uses: actions/download-artifact@v8
+      if: ${{ true }}
+      with:
+        name: release-gxserver-linux-x64
+        path: build/runtime-artifacts/x64
+        run-id: '52308830717'
+        github-token: ${{ github.token }}
+    - uses: actions/download-artifact@v8
+      if: ${{ true }}
+      with:
+        name: release-gxserver-linux-arm64
+        path: build/runtime-artifacts/arm64
+        run-id: '52308830717'
+        github-token: ${{ github.token }}
+    - uses: actions/download-artifact@v8
+      if: ${{ true }}
+      with:
+        name: ${{ steps.code_server_identity.outputs.artifact_name }}
+        path: build/runtime-artifacts/code-server-x64
+        run-id: '52308830717'
+        github-token: ${{ github.token }}
+    - uses: actions/download-artifact@v8
+      if: ${{ true }}
+      with:
+        name: release-code-server-${{ steps.code_server_identity.outputs.component_version }}-linux-arm64
+        path: build/runtime-artifacts/code-server-arm64
+        run-id: '52308830717'
+        github-token: ${{ github.token }}
+    - name: Validate required remote runtime archives
+      run: "for archive in \\\n  build/runtime-artifacts/x64/gxserver-linux-x64.tar.gz \\\n  build/runtime-artifacts/arm64/gxserver-linux-arm64.tar.gz \\\n  build/runtime-artifacts/code-server-x64/${{ steps.code_server_identity.outputs.archive_name }} \\\n  build/runtime-artifacts/code-server-arm64/code-server-${{ steps.code_server_identity.outputs.component_version }}-linux-arm64.tar.gz; do\n  [[ -f \"$archive\" ]] || { echo \"Missing required macOS release archive: $archive\" >&2; exit 1; }\n  tar -tzf \"$archive\" >/dev/null\ndone\nfor tuple in \\\n  \"x64 build/runtime-artifacts/code-server-x64/${{ steps.code_server_identity.outputs.archive_name }}\" \\\n  \"arm64 build/runtime-artifacts/code-server-arm64/code-server-${{ steps.code_server_identity.outputs.component_version }}-linux-arm64.tar.gz\"; do\n  set -- $tuple\n  node tooling/release-gpui/verify-code-server-archive.mjs \\\n    --archive \"$2\" \\\n    --version \"${{ steps.code_server_identity.outputs.component_version }}\" \\\
+        \n    --platform \"linux-$1\"\ndone\n"
+    - name: Restore remote runtime packages
+      if: ${{ true }}
+      run: 'mkdir -p build/remote-gxserver-linux/x64/package build/remote-gxserver-linux/arm64/package
+
+        tar -xzf build/runtime-artifacts/x64/gxserver-linux-x64.tar.gz -C build/remote-gxserver-linux/x64/package
+
+        tar -xzf build/runtime-artifacts/arm64/gxserver-linux-arm64.tar.gz -C build/remote-gxserver-linux/arm64/package
+
+        '
+    - name: Resolve code-server archives and remote gxserver packages
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: tooling/release-gpui/macos.sh --phase prepare-runtime "${{ inputs.version }}"
+    - uses: actions/download-artifact@v8
+      with:
+        name: release-macos-native-runtime-arm64
+        path: ${{ github.workspace }}
+        run-id: '52308830717'
+        github-token: ${{ github.token }}
+    - name: Verify the macOS native runtime binaries
+      run: "chmod 755 \\\n  server/target/aarch64-apple-darwin/release/gxserver \\\n  server/target/aarch64-apple-darwin/release/ghostex-mcp \\\n  .dependencies/zmx/zig-out/bin/zmx \\\n  apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray\nfor output in \\\n  server/target/aarch64-apple-darwin/release/gxserver \\\n  server/target/aarch64-apple-darwin/release/ghostex-mcp \\\n  .dependencies/zmx/zig-out/bin/zmx \\\n  apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray; do\n  [[ -s \"$output\" ]] || { echo \"::error::The macOS native runtime artifact is missing $output\" >&2; exit 1; }\ndone\nshasum -a 256 \\\n  server/target/aarch64-apple-darwin/release/gxserver \\\n  server/target/aarch64-apple-darwin/release/ghostex-mcp \\\n  .dependencies/zmx/zig-out/bin/zmx \\\n  apps/tray-helper/target/aarch64-apple-darwin/release/ghostex-tray\n"
+    - uses: actions/download-artifact@v8
+      if: ${{ true && true }}
+      with:
+        pattern: first-use-part-*-darwin-arm64
+        path: build/first-use-parts/local-assets
+        merge-multiple: true
+        run-id: '52308830717'
+        github-token: ${{ github.token }}
+    - uses: actions/download-artifact@v8
+      if: ${{ true && true }}
+      with:
+        pattern: first-use-part-*-any
+        path: build/first-use-parts/local-assets
+        merge-multiple: true
+        run-id: '52308830717'
+        github-token: ${{ github.token }}
+    - uses: actions/download-artifact@v8
+      with:
+        name: release-plan
+        path: build/test-plan
+        run-id: '52308830717'
+        github-token: ${{ github.token }}
+    - name: TEST desktop binaries from the 14.3.0 app
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: 'gh release download v14.3.0 -R maddada/Ghostex -p ''ghostex-14.3.0-arm64.dmg'' -D "$RUNNER_TEMP"
+
+        hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/old" "$RUNNER_TEMP/ghostex-14.3.0-arm64.dmg"
+
+        mkdir -p apps/desktop/target/release
+
+        cp "$RUNNER_TEMP/old/Ghostex.app/Contents/MacOS/Ghostex" apps/desktop/target/release/ghostex-gpui
+
+        HELPER="$(find "$RUNNER_TEMP/old/Ghostex.app" -path ''*Ghostex Helper.app/Contents/MacOS/*'' -type f | head -1)"
+
+        echo "helper: $HELPER"
+
+        cp "$HELPER" apps/desktop/target/release/ghostex-gpui-cef-helper
+
+        hdiutil detach "$RUNNER_TEMP/old"
+
+        find build/test-plan -type f
+
+        echo "GHOSTEX_RELEASE_PLAN_FILE=$(find "$PWD/build/test-plan" -name ''*.json'' | head -1)" >> "$GITHUB_ENV"
+
+        '
+    - name: Stage macOS runtime (code-server, zmx, gxserver package)
+      env:
+        GHOSTEX_COMPONENT_SIGNATURES_DEFERRED: '1'
+        GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS: '1'
+        GH_TOKEN: ${{ github.token }}
+      run: tooling/release-gpui/macos.sh --phase stage-runtime "${{ inputs.version }}"
+    - name: Assemble Ghostex.app
+      env:
+        GHOSTEX_COMPONENT_SIGNATURES_DEFERRED: '1'
+        GH_TOKEN: ${{ github.token }}
+      run: tooling/release-gpui/macos.sh --phase assemble "${{ inputs.version }}"
+    - name: Sign and validate Ghostex.app
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: tooling/release-gpui/macos.sh --phase sign-app "${{ inputs.version }}"
+    - name: Record the CEF and Source component metadata (build-only)
+      if: ${{ true }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: tooling/release-gpui/macos.sh --phase publish-components "${{ inputs.version }}"
+    - name: Create DMG
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: tooling/release-gpui/macos.sh --phase dmg "${{ inputs.version }}"
+    - name: Write release manifest (build-only)
+      if: ${{ true }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: tooling/release-gpui/macos.sh --phase finalize "${{ inputs.version }}"
