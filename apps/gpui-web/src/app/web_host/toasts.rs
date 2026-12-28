@@ -284,7 +284,8 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::OpenUpdateDownloadPage => {}
             // Raised only by the app's settings sync notes (gx_store/settings_sync.rs), which a page
             // does not get.
-            GpuiAppToastAction::UndoSyncedChange { .. } => {}
+            GpuiAppToastAction::UndoSyncedChange { .. }
+            | GpuiAppToastAction::OpenSyncSettings { .. } => {}
             // Raised only by the Linux app at launch (display_scale_offer.rs); a page's size
             // follows the browser.
             GpuiAppToastAction::ResetInterfaceScale => {}

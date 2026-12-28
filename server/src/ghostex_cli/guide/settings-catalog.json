@@ -721,7 +721,7 @@
     {
       "key": "chatQuietViewExpandLast",
       "title": "Expand the last turn in Quiet View",
-      "subtitle": "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.",
+      "subtitle": "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
       "section": "chatTranscript",
@@ -17209,6 +17209,18 @@
       "key": "syncAutopilot",
       "title": "Autopilot",
       "subtitle": "Keep Autopilot's settings the same on your computers: what it answers and after how long, its hard limits, GitHub commands and the supervisor model. Turning Autopilot on, which projects and sessions it covers, its allowed folders and using limit resets stay on each computer. On for new installs.",
+      "tab": "sync",
+      "tabTitle": "Sync",
+      "section": "whatSyncs",
+      "sectionTitle": "What syncs",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "syncEverythingElse",
+      "title": "Everything else",
+      "subtitle": "Keep the settings no switch above covers the same on your computers: how chats look and behave, the sidebar's look, sessions, the terminal, the browser, the voice agent and which extensions are on. Agent permissions, power and startup, storage clean-up, folders, programs, the microphone and other things of one computer stay on each. On for new installs, and once you have a main computer Ghostex shows what would change on the others before turning it on.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",

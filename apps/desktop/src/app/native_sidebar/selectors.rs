@@ -403,6 +403,11 @@ impl GhostexGpuiApp {
             Some((_, workspace)) => format!("{}\n{workspace} workspace", space.name),
             None => space.name.clone(),
         };
+        let name = match (space.muted, space.muted_waiting) {
+            (false, _) => name,
+            (true, 0) => format!("{name}\nMuted"),
+            (true, waiting) => format!("{name}\nMuted, {waiting} waiting"),
+        };
         let scale = appearance.scale;
         let tooltip_span = self.native_sidebar_tooltip_span(scale);
         let display_color = crate::app::window::space_editor_modal::space_display_color(
@@ -483,7 +488,13 @@ impl GhostexGpuiApp {
             space.logo.as_deref(),
             project.as_ref(),
             color,
-            if space.selected { 1.0 } else { QUIET_TAB },
+            if space.muted {
+                super::muted::MUTED_OPACITY
+            } else if space.selected {
+                1.0
+            } else {
+                QUIET_TAB
+            },
             scale,
         );
         /*
@@ -535,11 +546,22 @@ impl GhostexGpuiApp {
                 super::sections::section_drop_highlight(row, scale)
             })
             .child(
-                tab_face(icon, scale).children(super::status::tile_status_dot(
-                    tile_counts,
-                    scale,
-                    dot_backdrop,
-                )),
+                tab_face(icon, scale)
+                    .children(super::status::tile_status_dot(
+                        tile_counts,
+                        scale,
+                        dot_backdrop,
+                    ))
+                    // Where the dot stands, which a muted Space has none of.
+                    .when(space.muted, |face| {
+                        face.child(
+                            div()
+                                .absolute()
+                                .top(px(2.0 * scale))
+                                .right(px(2.0 * scale))
+                                .child(super::muted::crossed_bell(9.0 * scale, appearance.muted)),
+                        )
+                    }),
             )
             .children(
                 drop_position.map(|position| super::space_drag::insertion_line(position, scale)),
@@ -620,6 +642,13 @@ impl GhostexGpuiApp {
             items.push(json!({"label": "Accounts and connectors", "icon": "key", "command": {"type": "spaceHolds", "space": space_id}}));
         }
         items.push(json!({"label": "New Space", "icon": "plus", "command": {"type": "editSpace"}}));
+        if let Some(muted) = self.gx_store_space_muted(space_id) {
+            items.push(json!({
+                "label": if muted { "Unmute Space" } else { "Mute Space" },
+                "icon": if muted { "bell" } else { "bell-off" },
+                "command": {"type": "setSpaceMuted", "spaceId": space_id, "muted": !muted},
+            }));
+        }
         // Another workspace's Space shown here hides from this row alone: Hide Here, or Unhide
         // Here (CDXC:Workspaces 2026-11-26 in gx_store/space_hide.rs), never Hide Space.
         if let Some(hidden) = self.gx_store_space_hidden_here(space_id) {

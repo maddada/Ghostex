@@ -12,6 +12,8 @@ use serde_json::Value;
 use crate::domain::DomainStateError;
 
 const METADATA_KEY: &str = "settingsSync";
+/// What [`FollowExtra`] is kept under.
+const FOLLOW_KEY: &str = "settingsSyncFollow";
 /// Notes kept for Settings > Sync, newest last.
 const MAX_NOTES: usize = 50;
 /// Moved-projects lines kept for Settings > Sync, newest last.
@@ -60,6 +62,22 @@ pub(crate) struct SyncStore {
     pub(crate) all_on_by_default: bool,
     /// An existing install that has not yet answered the "Set things once" card.
     pub(crate) offer_all_on: bool,
+    /// The user (or a new install) decided about Everything else, so it is no longer offered.
+    #[serde(skip)]
+    pub(crate) everything_else_decided: bool,
+    /// The app was told once that Everything else can follow this main computer.
+    #[serde(skip)]
+    pub(crate) everything_else_told: bool,
+    /// Everything else reads as on while its switch was never set here.
+    #[serde(skip)]
+    pub(crate) everything_else_by_default: bool,
+    /// Settings-file values Go back put back that the app hasn't saved yet (follow_main.rs).
+    #[serde(skip)]
+    pub(crate) going_back: BTreeMap<String, GoingBack>,
+    /// How many of this computer's own settings the main computer's replaced that the app hasn't
+    /// said yet.
+    #[serde(skip)]
+    pub(crate) untold: usize,
     /// This computer's own settings-file values from before it followed the main computer.
     pub(crate) follow_backup: Option<FollowBackup>,
 }
@@ -75,7 +93,51 @@ pub(crate) struct FollowBackup {
     pub(crate) at_ms: u64,
     /// Setting → its value here before (`null`: it was never set here).
     pub(crate) values: BTreeMap<String, Value>,
+    /// Synced key → what this computer had there before (`null`: nothing), for what lives outside
+    /// the settings file: agents, skills, playbooks, remembered models, Autopilot's answers.
+    #[serde(skip)]
+    pub(crate) items: BTreeMap<String, Value>,
+    /// Setting or synced key → fingerprints of what sync put there lately, newest last, so a copy
+    /// kept while a switch was off and on again is dropped only for what the user changed. More
+    /// than one: a closed app still has an earlier one in its file.
+    #[serde(skip)]
+    pub(crate) applied: BTreeMap<String, Vec<String>>,
     pub(crate) restored_at_ms: Option<u64>,
+    /// Categories that just started following, until the main computer's first values arrive.
+    #[serde(skip)]
+    pub(crate) starting: BTreeSet<String>,
+    /// This computer became the main one since: when it follows again, what the user changed in
+    /// between is its own now (follow_main.rs `reopen_copy`).
+    #[serde(skip)]
+    pub(crate) closed: bool,
+}
+
+/// The part of the above that came with Everything else and Go back, in a row of its own: an older
+/// Ghostex the user goes back to saves the other row without what it doesn't know, and this
+/// computer's own agents and playbooks would be gone from the copy after the next update.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct FollowExtra {
+    everything_else_decided: bool,
+    everything_else_told: bool,
+    everything_else_by_default: bool,
+    going_back: BTreeMap<String, GoingBack>,
+    untold: usize,
+    items: BTreeMap<String, Value>,
+    applied: BTreeMap<String, Vec<String>>,
+    starting: BTreeSet<String>,
+    closed: bool,
+    /// The copy they belong to was put back.
+    restored: bool,
+}
+
+/// A settings-file value Go back wants (`to`), and what the file said then (`was`): done once the
+/// file says anything else, which is this value or a newer choice of the user.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GoingBack {
+    pub(crate) to: Value,
+    pub(crate) was: Value,
 }
 
 /// A line for Settings > Sync saying which projects one sync step moved, and when.
@@ -122,17 +184,70 @@ pub(crate) struct PeerRecord {
 
 impl SyncStore {
     pub(crate) fn load(db: &Connection) -> Result<Self, DomainStateError> {
-        let stored = db
-            .query_row(
-                "SELECT value FROM metadata WHERE key = ?1",
-                [METADATA_KEY],
-                |row| row.get::<_, String>(0),
-            )
+        let row = |key: &str| {
+            db.query_row("SELECT value FROM metadata WHERE key = ?1", [key], |row| {
+                row.get::<_, String>(0)
+            })
             .optional()
-            .map_err(sql_error)?;
-        Ok(stored
+            .map_err(sql_error)
+        };
+        let mut store: SyncStore = row(METADATA_KEY)?
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default())
+            .unwrap_or_default();
+        let extra: FollowExtra = row(FOLLOW_KEY)?
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        store.everything_else_decided = extra.everything_else_decided;
+        store.everything_else_told = extra.everything_else_told;
+        store.everything_else_by_default = extra.everything_else_by_default;
+        store.going_back = extra.going_back;
+        store.untold = extra.untold;
+        if let Some(copy) = &mut store.follow_backup {
+            // An older Ghostex's Restore puts back settings only: the agents and the rest in the
+            // copy can still go back.
+            if copy.restored_at_ms.is_some() && !extra.restored && !extra.items.is_empty() {
+                copy.values.clear();
+                copy.restored_at_ms = None;
+            }
+            // Otherwise it started a new copy after this one was put back.
+            if !extra.restored || copy.restored_at_ms.is_some() {
+                copy.items = extra.items;
+                copy.applied = extra.applied;
+                copy.starting = extra.starting;
+                copy.closed = extra.closed;
+            }
+        }
+        Ok(store)
+    }
+
+    fn follow_extra(&self) -> FollowExtra {
+        let copy = self.follow_backup.clone().unwrap_or_default();
+        FollowExtra {
+            everything_else_decided: self.everything_else_decided,
+            everything_else_told: self.everything_else_told,
+            everything_else_by_default: self.everything_else_by_default,
+            going_back: self.going_back.clone(),
+            untold: self.untold,
+            items: copy.items,
+            applied: copy.applied,
+            starting: copy.starting,
+            closed: copy.closed,
+            restored: copy.restored_at_ms.is_some(),
+        }
+    }
+
+    /// Both rows as they are saved.
+    pub(crate) fn saved_text(&self) -> Result<(String, String), DomainStateError> {
+        let text = |value: serde_json::Result<String>| {
+            value.map_err(|error| DomainStateError {
+                code: "internalError",
+                message: format!("Settings sync serialization error: {error}"),
+            })
+        };
+        Ok((
+            text(serde_json::to_string(self))?,
+            text(serde_json::to_string(&self.follow_extra()))?,
+        ))
     }
 
     /// Whether this computer ever synced with another one.
@@ -153,20 +268,29 @@ impl SyncStore {
     }
 
     pub(crate) fn save(&self, db: &Connection) -> Result<(), DomainStateError> {
-        let text = serde_json::to_string(self).map_err(|error| DomainStateError {
-            code: "internalError",
-            message: format!("Settings sync serialization error: {error}"),
-        })?;
-        db.execute(
-            r#"
-            INSERT INTO metadata (key, value, updatedAt)
-            VALUES (?1, ?2, ?3)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt
-            "#,
-            rusqlite::params![METADATA_KEY, text, chrono::Utc::now().to_rfc3339()],
-        )
-        .map_err(sql_error)?;
-        Ok(())
+        let (entries, follow) = self.saved_text()?;
+        let now = chrono::Utc::now().to_rfc3339();
+        // Both or neither: a Go back with only one of them saved would look like edits made here.
+        db.execute_batch("SAVEPOINT settings_sync_save")
+            .map_err(sql_error)?;
+        let saved = [(FOLLOW_KEY, follow), (METADATA_KEY, entries)]
+            .iter()
+            .try_for_each(|(key, text)| {
+                db.execute(
+                    r#"
+                    INSERT INTO metadata (key, value, updatedAt)
+                    VALUES (?1, ?2, ?3)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt
+                    "#,
+                    rusqlite::params![key, text, now],
+                )
+                .map(|_| ())
+            })
+            .and_then(|()| db.execute_batch("RELEASE settings_sync_save"));
+        if saved.is_err() {
+            let _ = db.execute_batch("ROLLBACK TO settings_sync_save; RELEASE settings_sync_save");
+        }
+        saved.map_err(sql_error)
     }
 
     /// Adds a moved-projects line, keeping the newest.

@@ -661,6 +661,8 @@ impl NativeChatView {
             .gap(px(8.0 * s))
             .pt(px(8.0 * s))
             .pb(px(12.0 * s))
+            // In a pane too low for all of it the box at the end keeps its place (low_pane.rs).
+            .when(!maximized, |this| this.min_h_0().justify_end())
             .when(maximized, |this| this.p_0().max_w_full().h_full().min_h_0());
         // First in the stack, right above whatever else waits on the user (working_card.rs).
         // The card, or the dock's bar that carries its line, sets its lifted spark and track again
@@ -815,9 +817,9 @@ impl NativeChatView {
                     .composer_row()
                     .child(
                         footer
-                            .children(errors)
+                            .children(self.card_run_around("chat-errors", errors, p, cx))
                             .children(working_card)
-                            .children(waiting)
+                            .children(self.card_run_around("chat-cards", waiting, p, cx))
                             .child(prompt),
                     )
                     .into_any_element();
@@ -854,7 +856,7 @@ impl NativeChatView {
         let has_errors = !errors.is_empty();
         let extension_slots = self.render_chat_extension_slot_strip(p, window, cx);
         footer = footer
-            .children(errors)
+            .children(self.card_run_around("chat-errors", errors, p, cx))
             .children(extension_slots)
             .children(dock)
             .children(working_card.take());
@@ -1145,23 +1147,26 @@ impl NativeChatView {
                 )
             })
             .child(measurement);
+        // The lines and the tray attached to the box, which stay on it.
+        let mut attached: Vec<AnyElement> = Vec::new();
         // The saved copy's "Updating" line (saved_copy_line.rs).
         if !maximized && let Some(line) = self.render_saved_copy_line(p, cx) {
-            waiting.push(line);
+            attached.push(line);
         }
         if !maximized && let Some(run_location) = self.render_run_location(p, cx) {
-            waiting.push(run_location.into_any_element());
+            attached.push(run_location.into_any_element());
         }
         // The worktree tray sits last, right on top of the box it is attached to.
         if !maximized && let Some(tray) = self.render_worktree_tray(p, window, cx) {
-            waiting.push(tray);
+            attached.push(tray);
         }
         // A typed `/clear` waiting for the next message sits in the same place (clear_armed.rs).
         if !maximized && let Some(line) = self.render_clear_armed(p, cx) {
-            waiting.push(line);
+            attached.push(line);
         }
         // The box's own lead-in on top of the stack's 8px gap.
-        let lead_in = if !waiting.is_empty() {
+        let has_waiting = !waiting.is_empty() || !attached.is_empty();
+        let lead_in = if has_waiting {
             0.0
         } else if card_above_box {
             super::working_card::WORKING_CARD_GAP - 8.0
@@ -1171,7 +1176,7 @@ impl NativeChatView {
             8.0
         };
         let has_above_box =
-            !maximized && (has_errors || dock_shown || card_above_box || !waiting.is_empty());
+            !maximized && (has_errors || dock_shown || card_above_box || has_waiting);
         let above_top = self.composer_above_top.clone();
         let above_top_offset = if card_above_box && !has_errors {
             0.0
@@ -1188,20 +1193,30 @@ impl NativeChatView {
         .top(px(above_top_offset))
         .left_0()
         .size_0();
-        footer = footer.children(waiting).child(above_box_measure);
+        // The maximized box shares its window with the suggestions, sized to it above.
+        footer = if maximized {
+            footer.children(waiting)
+        } else {
+            footer.children(self.card_run_around("chat-cards", waiting, p, cx))
+        };
+        footer = footer.children(attached).child(above_box_measure);
         // CDXC:SessionChat 2026-09-18 WHY: React's inline composer had a zero-height notification section before its field, contributing one grid gap even while idle. Reserve that same gap here when nothing stacks above the box.
         // The chat's pills ride in a strip along the box's top edge, inside its border
         // (pills_strip.rs); what the box holds under it is unchanged.
-        let pills_strip =
-            if maximized || self.collab_guest() || self.is_page_box() || self.in_gx_air {
-                self.set_where_pill_shows_project(false, cx);
-                None
-            } else {
-                let strip = self.render_pills_strip(p, cx);
-                let shows = self.where_pill_project_in_strip();
-                self.set_where_pill_shows_project(shows, cx);
-                strip
-            };
+        let pills_strip = if maximized
+            || self.collab_guest()
+            || self.is_page_box()
+            || self.in_gx_air
+            || self.stack_room.without_pills()
+        {
+            self.set_where_pill_shows_project(false, cx);
+            None
+        } else {
+            let strip = self.render_pills_strip(p, cx);
+            let shows = self.where_pill_project_in_strip();
+            self.set_where_pill_shows_project(shows, cx);
+            strip
+        };
         footer = footer.child(
             div()
                 .relative()
@@ -1209,7 +1224,7 @@ impl NativeChatView {
                 .flex_col()
                 .w_full()
                 .min_w_0()
-                .when(!maximized, |this| this.mt(px(lead_in * s)))
+                .when(!maximized, |this| this.mt(px(lead_in * s)).flex_shrink_0())
                 .child(suggestion_anchor)
                 .rounded(px(COMPOSER_RADIUS * s))
                 .border_1()
@@ -1260,6 +1275,9 @@ impl NativeChatView {
         if self.status_line_shown() && !self.collab_guest() && !self.is_page_box() {
             footer = footer.child(self.render_context_status(p, cx));
         }
+        if !maximized {
+            footer = footer.child(self.watch_stack_room(dock_shown, p, cx));
+        }
         // Where the window's toasts sit above this chat (window/toast/placement.rs).
         let controls_bounds = self.controls_bounds.clone();
         if maximized {
@@ -1304,9 +1322,28 @@ impl NativeChatView {
             })
     }
 
-    /// The row the chat box is centred in.
+    /// The row the chat box is centred in: as tall as what it holds, or as its pane lets it be.
     fn composer_row(&self) -> gpui::Div {
-        div().flex().w_full().justify_center().flex_shrink_0()
+        div().flex().w_full().justify_center().min_h_0()
+    }
+
+    /// The error banners over the Inbox or the cards under it, which scroll in a pane too low for
+    /// them (low_pane.rs).
+    fn card_run_around(
+        &self,
+        id: &'static str,
+        cards: Vec<AnyElement>,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let run = match id {
+            "chat-errors" => &self.error_run,
+            _ => &self.card_run,
+        };
+        let chat = cx.weak_entity();
+        run.around(id, cards, 8.0 * p.scale, move |cx| {
+            let _ = chat.update(cx, |chat, cx| chat.notify_composer(cx));
+        })
     }
 
     /// The frame the window's toasts sit above: the chat's controls as last laid out.

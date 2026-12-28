@@ -511,6 +511,7 @@ impl GhostexGpuiApp {
             leaf.tab_group.active_tab = tab;
         }
         popup.layout.set_focused_pane(pane);
+        popup.wants_keyboard = true;
         self.session_popup_save_open_list();
         self.session_popup_settle(cx);
     }
