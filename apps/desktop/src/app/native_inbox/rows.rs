@@ -190,6 +190,8 @@ impl InboxPage {
         let pill = text(row, "count").to_string();
         let from = masked_string(text(row, "from"));
         let detail = match text(review, "what") {
+            // What is for review is listed as finished for older clients; its hover says its title.
+            "" if review.is_object() => "",
             "" => text(row, "detail"),
             what => what,
         };
