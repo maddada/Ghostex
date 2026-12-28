@@ -402,6 +402,8 @@ impl GhostexGpuiApp {
                 .gx_store_main_chat_of(&key)
                 .or_else(|| self.islands.focused.and_then(opener));
             let key = main.unwrap_or(key);
+            // The one that is there at a start is the user's own.
+            self.islands.opened.get_or_insert_with(|| key.clone());
             if self.gx_store.session_in_front() != Some(&key) {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);

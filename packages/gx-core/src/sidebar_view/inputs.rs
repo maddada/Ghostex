@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::tags::{TagCatalog, TagListItem};
+use super::view::SessionView;
+use crate::keys::SessionKey;
 
 /// The machine tab id of this computer's daemon.
 pub const LOCAL_MACHINE_ID: &str = "local";
@@ -358,6 +360,69 @@ impl SidebarHiddenItems {
     }
 }
 
+/// What the list keeps in place for the user being there, however long nothing went on in it.
+///
+/// CDXC:Islands 2026-12-28 WHY:
+/// In Ghostex Flow a swipe changes what is on screen, and the list grew and shrank with every lane: an old project came into Active projects with all its chats and went again, and an open coordinator listed its idle thread and tucked it away. There the list goes by what the user opened last, also once they swiped on. A project they only swiped to is one folded header (`Stay::Passing`); a thread they only swiped to stays behind "N older threads", and the drawn row above it has the highlight.
+/// SEE-ALSO: the user's decision in apps/desktop/src/app/islands/switch.rs (`Islands::opened`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum OpenedLast {
+    /// Not in Flow: what is on screen.
+    #[default]
+    OnScreen,
+    Flow {
+        session: Option<SessionKey>,
+        /// The project they unfolded or went to since, by its sidebar group id.
+        group: Option<String>,
+    },
+}
+
+/// Whether a project that the list would leave out stays in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stay {
+    No,
+    /// Only while a swipe is there, as its folded header.
+    Passing,
+    Yes,
+}
+
+impl OpenedLast {
+    /// Whether an open coordinator lists this thread although it is idle.
+    pub(crate) fn lists(&self, thread: &SessionView) -> bool {
+        match self {
+            Self::OnScreen => thread.is_focused || thread.is_visible,
+            Self::Flow { session, .. } => session.is_some() && *session == thread.row.key,
+        }
+    }
+
+    /// Whether the user is in a project whose session is `focused` or that is `active`: a strip of
+    /// Flow is a project's also with nothing open in it.
+    pub(crate) fn here(&self, focused: bool, active: bool) -> bool {
+        focused || (active && *self != Self::OnScreen)
+    }
+
+    /// `here`: the user is in the project of group `owner`, which has these `rows`.
+    pub(crate) fn stay(&self, owner: &str, rows: &[SessionView], here: bool) -> Stay {
+        let opened = match self {
+            Self::OnScreen => here,
+            Self::Flow { group, .. } => {
+                // A project on several computers has an id of its own in the list.
+                let copy = |row: &SessionView| {
+                    let project = row.row.key.as_ref().map(|key| key.project_key());
+                    group.is_some() && project.map(|it| it.to_sidebar_group_id()) == *group
+                };
+                group.as_deref() == Some(owner)
+                    || rows.iter().any(|row| self.lists(row) || copy(row))
+            }
+        };
+        match (opened, here) {
+            (true, _) => Stay::Yes,
+            (false, true) => Stay::Passing,
+            (false, false) => Stay::No,
+        }
+    }
+}
+
 /// The sidebar's own state: what is collapsed, hidden, filtered, and selected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SidebarUiState {
@@ -374,6 +439,8 @@ pub struct SidebarUiState {
     /// Per remote machine, the failure state word whose notice the user shrank to a pill. Never
     /// persisted (`machine_connection::machine_notice`).
     pub collapsed_machine_notices: BTreeMap<String, String>,
+    /// Set by the host for the list it draws. Never persisted.
+    pub opened_last: OpenedLast,
 }
 
 impl Default for SidebarUiState {
@@ -387,6 +454,7 @@ impl Default for SidebarUiState {
             selected_tag_filters: Vec::new(),
             selected_session_ids: Vec::new(),
             collapsed_machine_notices: BTreeMap::new(),
+            opened_last: OpenedLast::default(),
         }
     }
 }

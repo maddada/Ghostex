@@ -92,6 +92,14 @@ pub(crate) struct Islands {
     pub(super) inbox_ground: crate::app::element::GroundCards,
     /// The focused session, as the rest of the app was last told.
     pub(super) focused: Option<ContentId>,
+    /// The session the user opened last (a click, a search, a new one), as its row in the sidebar;
+    /// one they only swiped to is not.
+    ///
+    /// CDXC:Islands 2026-12-28 DECISION:
+    /// User: "when i swipe around in flow mode we shouldn't expand/collapse based on me swiping to a particular project's lane please". Going along the strips (a swipe, the wheel, a key) opens and folds nothing in the sidebar: no project, session group or coordinator's threads. Only the highlight follows, on the folded header where the row isn't drawn; a project that the list would leave out (an old one with the Active projects star, a hidden empty one) comes in as that one line and goes again. What the user opens themselves still shows where it is.
+    pub(super) opened: Option<SessionKey>,
+    /// The project they unfolded or went to in the sidebar since, by its group id there.
+    pub(super) opened_group: Option<String>,
     /// A swipe is on its way to this chat, which is read once the strip stands there.
     pub(super) seen_at_rest: Option<SessionKey>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
@@ -158,6 +166,8 @@ impl Islands {
             inbox: None,
             inbox_ground: Default::default(),
             focused: None,
+            opened: None,
+            opened_group: None,
             last_focused: None,
             seen_at_rest: None,
             finishing: Default::default(),

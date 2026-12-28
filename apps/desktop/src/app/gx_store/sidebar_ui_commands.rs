@@ -31,11 +31,33 @@ impl GhostexGpuiApp {
         let Some(intent) = self.sidebar_command_intent(command) else {
             return false;
         };
+        #[cfg(not(ghostex_web))]
+        if let SidebarUiIntent::ToggleGroupCollapsed { group_id } = &intent
+            && self.unfolds_project_swiped_past(group_id)
+        {
+            self.gx_store_update_sidebar_list(cx);
+            return true;
+        }
         self.gx_store_apply_sidebar_ui_intent(intent, cx);
         // Whether the command WAS one of the sidebar's own, not whether it changed anything: the
         // caller uses it to decide there is nothing left for the runtime to be told
         // (gx_store/sidebar_runtime_route.rs).
         true
+    }
+
+    /// The user unfolds a project. One the list drew folded only because they swiped past it (gx-core
+    /// `OpenedLast`) may be open already as they left it: then there is nothing to toggle.
+    #[cfg(not(ghostex_web))]
+    fn unfolds_project_swiped_past(&mut self, group_id: &str) -> bool {
+        let group = self.gx_store.sidebar_list.view().group(group_id);
+        let folded =
+            |group: &ghostex_gx_core::GroupView| group.core.collapsed && group.core.lane.is_none();
+        if !self.islands_on() || !group.is_some_and(folded) {
+            return false;
+        }
+        self.islands_opened_group(group_id);
+        let left = &self.gx_store.sidebar_ui.state().collapse;
+        !left.collapsed_groups.contains(group_id)
     }
 
     fn sidebar_command_intent(&mut self, command: &Value) -> Option<SidebarUiIntent> {

@@ -106,13 +106,14 @@ pub use gbots::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,
 };
 pub use home_space::{HOME_SPACE_ID, HOME_SPACE_LABEL};
+pub(crate) use inputs::Stay;
 pub use inputs::{
     project_machine_key, CloseAfterDoneInput, DelayedSendInput, ExtensionDock, MachineTabInput,
-    PinnedSessionOrder, ProjectDiffStats, ProjectSessionOrder, SectionCollapse, SectionId,
-    SessionSortMode, SidebarCollapseState, SidebarHiddenItems, SidebarHostInputs, SidebarInputs,
-    SidebarMode, SidebarSettings, SidebarUiState, UnavailableState, UnifiedSessionOrder,
-    GROUP_WORKING_SESSIONS_SETTING_KEY, LOCAL_MACHINE_ID, MACHINE_STATE_CONNECTED,
-    MAX_RECENT_SPACE_SESSION_IDS, PINNED_SESSION_ORDER_SETTING_KEY,
+    OpenedLast, PinnedSessionOrder, ProjectDiffStats, ProjectSessionOrder, SectionCollapse,
+    SectionId, SessionSortMode, SidebarCollapseState, SidebarHiddenItems, SidebarHostInputs,
+    SidebarInputs, SidebarMode, SidebarSettings, SidebarUiState, UnavailableState,
+    UnifiedSessionOrder, GROUP_WORKING_SESSIONS_SETTING_KEY, LOCAL_MACHINE_ID,
+    MACHINE_STATE_CONNECTED, MAX_RECENT_SPACE_SESSION_IDS, PINNED_SESSION_ORDER_SETTING_KEY,
     PROJECT_SESSION_ORDER_SETTING_KEY, UNIFIED_SESSION_ORDER_SETTING_KEY,
 };
 pub use lanes::LanePlan;

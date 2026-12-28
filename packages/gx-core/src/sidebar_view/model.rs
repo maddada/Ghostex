@@ -26,7 +26,7 @@ use super::collections::CollectionsState;
 use super::groups::{
     build_group, FocusKey, GroupBuild, GroupKind, GroupPlan, ProjectContextInput, RowRef,
 };
-use super::inputs::{SectionCollapse, SidebarInputs, LOCAL_MACHINE_ID};
+use super::inputs::{OpenedLast, SectionCollapse, SidebarInputs, LOCAL_MACHINE_ID};
 use super::machines::machine_tab_summary;
 use super::membership::{project_members, ProjectMembers};
 use super::projects::ProjectMeta;
@@ -67,6 +67,8 @@ pub(super) struct GroupKey {
     collapsed_coordinators: Vec<usize>,
     /// The group's coordinator rows whose older threads the user listed, by position.
     coordinators_showing_older: Vec<usize>,
+    /// Its session of `OpenedLast::Flow`, by position; `None` outside Flow.
+    opened_thread: Option<Option<usize>>,
     /// The threads of the group's coordinators, which may sit in other groups, by position.
     coordinator_threads: Vec<(usize, ThreadTally)>,
     /// The titles of the coordinators the group's threads belong to, which may sit in other
@@ -1788,6 +1790,13 @@ pub(super) fn group_key(
             })
             .map(|(index, _)| index)
             .collect(),
+        opened_thread: match &inputs.ui.opened_last {
+            OpenedLast::OnScreen => None,
+            OpenedLast::Flow { session, .. } => Some(session.as_ref().and_then(|opened| {
+                let mut rows = plan.rows.iter();
+                rows.position(|row| row.row.key.as_ref() == Some(opened))
+            })),
+        },
         coordinator_threads: plan
             .rows
             .iter()

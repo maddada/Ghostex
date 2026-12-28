@@ -322,7 +322,7 @@ pub use crate::sidebar_view::{
     DelayedSendView, DropLanding, DropWrites, EmptyState, ExtensionDock, FocusedRowSpace,
     FoldedStatus, FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, GroupView,
     LabelDeadline, LanePlan, LaneView, MachineChip, MachineFold, MachineNotice, MachineSummary,
-    MachineTabInput, MachineTabLayout, MachineTabView, NeedsYou, OrderItem, OrderKind,
+    MachineTabInput, MachineTabLayout, MachineTabView, NeedsYou, OpenedLast, OrderItem, OrderKind,
     PinnedSessionOrder, ProjectContextView, ProjectCopy, ProjectDiffStats, ProjectDropLanding,
     ProjectDropRow, ProjectSessionOrder, ProjectSlotPlan, ProjectTooltip, ProjectTooltipPart,
     ProjectTooltipRow, ProjectTooltipTone, RemoteMachineView, RetiredSidebarCache, RowNesting,
