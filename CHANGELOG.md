@@ -21,6 +21,7 @@
 - **Panes make room at once.** Hold a pane at the top or the side of another one and the others move right away. Before, there was a short delay, longest at the right side.
 - **Wide things scroll before the panes move.** Two fingers sideways over the Beads board, a wide table, a code block or a row of pictures scroll it first. At its edge, the next swipe moves the panes.
 - **The window's X no longer looks like a pane's X** (Windows and Linux). The window's buttons have a corner of their own, and the X asks before it closes everything.
+- **Put a pane's tabs in the order you like.** Drag a tab along its row, or between two tabs of another pane.
 - **A double-click on a tab's X closes one tab,** not two.
 - **Clicking a row in a chat's Links list no longer quits Ghostex.**
 - **Escape closes a pane's menu,** also when another pane was in front.
