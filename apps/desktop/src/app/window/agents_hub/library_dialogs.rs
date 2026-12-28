@@ -62,13 +62,13 @@ fn text_box(hp: &HubPalette, id: impl Into<SharedString>, text: &str, height: f3
 /// A SKILL.md without its front matter: the review already shows the name and what it's for.
 pub(crate) fn skill_body(content: &str) -> &str {
     let mut lines = content.split_inclusive('\n');
-    let Some(first) = lines.next().filter(|line| line.trim() == "---") else {
+    let Some(first) = lines.next().filter(|line| line.trim_end() == "---") else {
         return content;
     };
     let mut end = first.len();
     for line in lines {
         end += line.len();
-        if line.trim() == "---" {
+        if line.trim_end() == "---" {
             return content[end..].trim_start_matches(['\r', '\n']);
         }
     }

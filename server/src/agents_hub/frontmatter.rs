@@ -10,7 +10,7 @@ fn front_matter(text: &str) -> Option<Vec<&str>> {
     if lines.next()?.trim() != "---" {
         return None;
     }
-    let body: Vec<&str> = lines.take_while(|line| line.trim() != "---").collect();
+    let body: Vec<&str> = lines.take_while(|line| line.trim_end() != "---").collect();
     Some(body)
 }
 
@@ -74,8 +74,8 @@ pub(crate) fn manual_only(text: &str) -> bool {
 pub(crate) fn with_manual_only(text: &str, manual: bool) -> String {
     let key = "disable-model-invocation:";
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let has_front_matter = lines.first().is_some_and(|line| line.trim() == "---")
-        && lines.iter().skip(1).any(|line| line.trim() == "---");
+    let has_front_matter = lines.first().is_some_and(|line| line.trim_end() == "---")
+        && lines.iter().skip(1).any(|line| line.trim_end() == "---");
     if !has_front_matter {
         if !manual {
             return text.to_string();
@@ -87,7 +87,7 @@ pub(crate) fn with_manual_only(text: &str, manual: bool) -> String {
     let end = lines
         .iter()
         .skip(1)
-        .position(|line| line.trim() == "---")
+        .position(|line| line.trim_end() == "---")
         .map(|offset| offset + 1)
         .unwrap_or(lines.len());
     let existing = (1..end).find(|&index| lines[index].starts_with(key));
