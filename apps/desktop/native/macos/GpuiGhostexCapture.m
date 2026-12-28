@@ -101,10 +101,8 @@ void GhostexGpuiCapturePrepareFloatingWindow(void *native_view, bool keyable) {
   }
 }
 
-/// Moves a window to a frame given in GPUI's global space (points from the top-left corner of the
-/// primary display, y down).
-void GhostexGpuiCaptureSetWindowFrame(void *native_view, double x, double y,
-                                      double width, double height) {
+static void GhostexGpuiCapturePlaceWindow(void *native_view, double x, double y, double width,
+                                          double height, BOOL animate) {
   NSWindow *window = GhostexGpuiCaptureWindowOfView(native_view);
   NSScreen *primary = NSScreen.screens.firstObject;
   if (!window || !primary) {
@@ -113,7 +111,22 @@ void GhostexGpuiCaptureSetWindowFrame(void *native_view, double x, double y,
   CGFloat top = NSMaxY(primary.frame);
   [window setFrame:NSMakeRect(x, top - y - height, width, height)
            display:YES
-           animate:NO];
+           animate:animate];
+}
+
+/// Moves a window to a frame given in GPUI's global space (points from the top-left corner of the
+/// primary display, y down).
+void GhostexGpuiCaptureSetWindowFrame(void *native_view, double x, double y,
+                                      double width, double height) {
+  GhostexGpuiCapturePlaceWindow(native_view, x, y, width, height, NO);
+}
+
+/// The same with the motion and the time of a window macOS zooms, at once with Reduce motion on.
+/// Returns when the window is there; it draws itself at every size on the way.
+void GhostexGpuiCaptureZoomWindowToFrame(void *native_view, double x, double y,
+                                         double width, double height) {
+  GhostexGpuiCapturePlaceWindow(native_view, x, y, width, height,
+                                !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
 }
 
 /// Lays the area-selection overlay over a whole screen, menu bar, notch and Dock included, from a

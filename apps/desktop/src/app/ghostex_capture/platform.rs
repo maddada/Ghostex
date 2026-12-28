@@ -43,6 +43,13 @@ unsafe extern "C" {
         width: f64,
         height: f64,
     );
+    fn GhostexGpuiCaptureZoomWindowToFrame(
+        native_view: *mut std::ffi::c_void,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    );
     fn GhostexGpuiCaptureCoverScreen(
         native_view: *mut std::ffi::c_void,
         x: f64,
@@ -119,6 +126,22 @@ pub(crate) fn set_window_frame(native: NativeWindow, frame: Bounds<Pixels>, scal
     windows::set_frame(native, frame, scale);
     #[cfg(target_os = "linux")]
     x11::set_frame(native, frame, scale);
+}
+
+/// `set_window_frame` the way macOS zooms a window: it grows or shrinks to `frame`, and this returns
+/// once it is there. Call it outside any update, since the window reports every size on the way.
+#[cfg(target_os = "macos")]
+pub(crate) fn zoom_window_to_frame(native: NativeWindow, frame: Bounds<Pixels>) {
+    let [x, y, width, height] = [
+        frame.origin.x,
+        frame.origin.y,
+        frame.size.width,
+        frame.size.height,
+    ]
+    .map(|side| crate::app::app_zoom::system_points(f32::from(side)));
+    unsafe {
+        GhostexGpuiCaptureZoomWindowToFrame(native as *mut std::ffi::c_void, x, y, width, height)
+    };
 }
 
 /// Lays a prepared window over the whole of `screen` (GPUI's global space), above the menu bar and
