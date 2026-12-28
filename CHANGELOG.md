@@ -12,7 +12,7 @@
 - **Turn a view off where you see it.** Point at it in Open a view, or in New pane's menu, and click the x twice. Views, at the end of both, turns it on again. More views is gone: everything that is on is in one list.
 - **A button for the overview.** All panes, an icon at the top of the rail, shows every open pane of every project at once. Click it again to go back. If you don't want it, right-click it and unpin it.
 - **A + for a new tab.** A pane with a web page, a view or a terminal now always shows its tabs, with a + behind them. It opens an empty tab for anything: a chat, a terminal, a web page or a view. Cmd+T (Ctrl+T on Windows and Linux) does the same. A pane with only chats has no +, and there the keys open a web page in a new pane.
-- **Web pages: Duplicate, and an address you can see is a field.** Right-click a page's tab to open the same address in a tab behind it.
+- **Web pages: Duplicate, and an address you can see is a field.** Right-click a page's tab to open the same address in a tab behind it. The Browser's History is in the pane's three dots only.
 - **Links in a chat open as a tab.** They go to the browser pane that is open in that project already, and to a new pane when there is none.
 - **Say hello to Ghostex Flow shows how to get around.** Swipe to the next chat or project, open a chat in a new pane with Option-click (Alt on Windows and Linux) or by dragging it out of the sidebar, and open Files, Changes and more with New pane. New users see it once, too.
 - **Flow's button on the rail goes both ways.** In Ghostex Flow a click on it shows Classic, in Classic it shows Flow.
