@@ -1,13 +1,15 @@
-//! "Agent logins for boxes" (plan §2.5): one row per saved Claude and Codex account with Allow on
-//! Cloud Boxes. A Claude account makes its one-year box token through `claude setup-token`, which
+//! "Accounts your boxes may use" (plan §2.5): one row per saved Claude and Codex account with Allow.
+//! A Claude account makes its one-year box token through `claude setup-token`, which
 //! gxserver runs and which opens the approval page in the browser (D5); a Codex account is allowed
 //! at once and its login is copied at boot (D6).
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, settings_button, settings_section,
+    ButtonVariant, ListItemStatus, MenuRow, MoreMenu, settings_button, settings_more_menu,
+    settings_section,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::super::accounts::token_paste::{TOKEN_PASTE_TIMEOUT, TokenPaste};
+use super::rows::{Line, Row, RowIcon, plain_title, row_info};
 use super::{CloudBoxesTab, info_row};
 use ghostex_gx_protocol::cloud_box::{AgentLoginsResult, CloudAgentLogin, CloudAgentLoginState};
 use gpui::{
@@ -19,7 +21,6 @@ use std::time::Duration;
 
 const ICON_KEY: &str = "modals/settings/key.svg";
 const ICON_EXTERNAL: &str = "modals/settings/external-link.svg";
-const ICON_ROBOT: &str = "modals/settings/robot.svg";
 /// Where Claude lists the tokens made with `claude setup-token`, each with a trash icon.
 pub(crate) const CLAUDE_TOKENS_URL: &str = "https://claude.ai/settings/claude-code";
 const SET_TIMEOUT: Duration = Duration::from_secs(30);
@@ -121,7 +122,7 @@ impl CloudBoxesTab {
                 "cloud-logins-error",
                 Some(ListItemStatus::Warning),
                 ICON_KEY,
-                "Agent logins",
+                "Accounts",
                 format!("Ghostex could not read your accounts: {error}"),
                 Some(format!("Ghostex could not read your accounts: {error}")),
                 Vec::new(),
@@ -131,7 +132,7 @@ impl CloudBoxesTab {
                 "cloud-logins-loading",
                 None,
                 ICON_KEY,
-                "Agent logins",
+                "Accounts",
                 "",
                 Some("Reading your accounts…".to_string()),
                 Vec::new(),
@@ -162,7 +163,7 @@ impl CloudBoxesTab {
                 }
             }
         }
-        settings_section(p, "Agent logins for boxes", None, None, rows)
+        settings_section(p, "Accounts your boxes may use", None, None, rows)
             .map(IntoElement::into_any_element)
     }
 
@@ -202,8 +203,10 @@ impl CloudBoxesTab {
             CloudAgentLoginState::Ready => (
                 ListItemStatus::Success,
                 match ends {
-                    Some(ends) => format!("On cloud boxes · token ends {ends}"),
-                    None => "On cloud boxes".to_string(),
+                    Some(ends) => {
+                        ghostex_i18n::tr_args("Allowed · token ends {day}", &[("day", &ends)])
+                    }
+                    None => ghostex_i18n::tr("Allowed").to_string(),
                 },
             ),
             CloudAgentLoginState::Waiting => (
@@ -217,7 +220,10 @@ impl CloudBoxesTab {
                     .clone()
                     .unwrap_or_else(|| "The box token wasn't made.".to_string()),
             ),
-            _ => (ListItemStatus::Neutral, "Not on cloud boxes".to_string()),
+            _ => (
+                ListItemStatus::Neutral,
+                ghostex_i18n::tr("Not allowed").to_string(),
+            ),
         };
         let mut controls: Vec<AnyElement> = Vec::new();
         let account_id = login.account_id.clone();
@@ -226,21 +232,9 @@ impl CloudBoxesTab {
             .token_paste
             .as_ref()
             .filter(|paste| paste.account_id == account_id);
-        if login.agent == "claude" && login.state != CloudAgentLoginState::Ready && paste.is_none()
-        {
-            let id = account_id.clone();
-            controls.push(settings_button(
-                p,
-                SharedString::from(format!("cloud-login-paste-{account_id}")),
-                "Paste a Token",
-                None,
-                ButtonVariant::Outline,
-                busy || !self.rpc_available(cx),
-                None,
-                move |page: &mut Self, window, cx| page.open_token_paste(id.clone(), window, cx),
-                cx,
-            ));
-        }
+        let may_paste = login.agent == "claude"
+            && login.state != CloudAgentLoginState::Ready
+            && paste.is_none();
         let form = paste.map(|paste| {
             paste.render(
                 p,
@@ -338,10 +332,13 @@ impl CloudBoxesTab {
                     SharedString::from(format!("cloud-login-allow-{account_id}")),
                     if login.state == CloudAgentLoginState::Error {
                         "Try Again"
+                    } else if login.agent == "claude" {
+                        // Its approval page opens in the browser first.
+                        "Allow…"
                     } else {
-                        "Allow on Cloud Boxes"
+                        "Allow"
                     },
-                    Some(ICON_KEY),
+                    None,
                     ButtonVariant::Outline,
                     busy || !self.rpc_available(cx),
                     Some("Working…".into()),
@@ -349,6 +346,27 @@ impl CloudBoxesTab {
                     cx,
                 ));
             }
+        }
+        if may_paste {
+            let id = account_id.clone();
+            let enabled = !busy && self.rpc_available(cx);
+            controls.push(settings_more_menu(
+                self,
+                p,
+                MoreMenu {
+                    page: "cloud-boxes",
+                    key: &format!("login-{account_id}"),
+                    tooltip: "More".into(),
+                    size: 32.0,
+                },
+                vec![
+                    MenuRow::action_in("Paste a Token", move |page: &mut Self, window, cx| {
+                        page.open_token_paste(id.clone(), window, cx)
+                    })
+                    .enabled(enabled),
+                ],
+                cx,
+            ));
         }
         let removing_tip = removing.then(|| {
             "Remove makes boxes stop using this account. The token itself stays valid: Open Claude lists it under Claude Code, with a trash icon that ends it.".to_string()
@@ -370,16 +388,16 @@ impl CloudBoxesTab {
                 crate::app::screenshot_mode::masked_string(login.name.clone())
             )
         };
-        let row = info_row(
-            p,
-            &format!("cloud-login-{account_id}"),
-            Some(dot),
-            ICON_ROBOT,
-            title,
-            tooltip,
-            Some(state),
+        let id = format!("cloud-login-{account_id}");
+        let row = Row {
+            id: &id,
+            icon: RowIcon::Agent(Some(login.agent.as_str())),
+            title: plain_title(title),
+            info: Some(row_info(p, &id, tooltip)),
+            line: Line::new(dot, state),
             controls,
-        );
+        }
+        .render(p);
         v_flex()
             .w_full()
             .child(row)

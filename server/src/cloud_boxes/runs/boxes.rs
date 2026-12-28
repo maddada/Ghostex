@@ -4,10 +4,10 @@
 use ghostex_gx_cloud::http::ProviderError;
 use ghostex_gx_cloud::run_box::{
     boat_resume_request, create_request, grow_disk_request, run_sizes, size_refused,
-    stay_awake_request, RunBoxSpec, RunSize, BOAT_AWAKE_SECONDS, DELETE_AFTER_SECONDS,
+    stay_awake_request, RunBoxSpec, RunSize, BOAT_AWAKE_SECONDS, DELETE_AFTER_SECONDS, NAP_SECONDS,
 };
 use ghostex_gx_cloud::{agent37, agentbox, boat, instabox};
-use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
+use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId, CloudRunBoxState};
 
 use super::super::http::call;
 use super::super::ops::{Ops, Target};
@@ -63,6 +63,25 @@ fn awake_from_now(provider: &CloudProviderId) -> i64 {
     match provider {
         CloudProviderId::Boat => now_ms() + BOAT_AWAKE_SECONDS as i64 * 1000,
         _ => 0,
+    }
+}
+
+/// When the box goes to sleep by itself, as its service was told; `None` while something uses it, and
+/// for one of AgentBox's, which stays awake until it is deleted.
+pub(super) fn sleeps_at_ms(row: &RunBox) -> Option<i64> {
+    let in_use = row.uses.last().is_some_and(|(_, until)| until.is_none());
+    let nap = row.last_used_ms() + NAP_SECONDS as i64 * 1000;
+    (!in_use && !agentbox::is(&row.provider)).then(|| nap.max(row.awake_until_ms))
+}
+
+/// What the box does at `now`; `working` when a command has it.
+pub(super) fn state_at(row: &RunBox, working: bool, now: i64) -> CloudRunBoxState {
+    if working {
+        CloudRunBoxState::Working
+    } else if sleeps_at_ms(row).is_some_and(|at| at <= now) {
+        CloudRunBoxState::Asleep
+    } else {
+        CloudRunBoxState::Awake
     }
 }
 
@@ -468,4 +487,52 @@ pub(super) fn keep_awake(paths: &GxserverPaths, row: &RunBox, until_ms: Option<i
         });
     }
     taken
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(provider: CloudProviderId) -> RunBox {
+        RunBox {
+            id: "run-1".into(),
+            project_key: String::new(),
+            project_name: "Cake shop".into(),
+            worktree: "/tmp/cake-shop".into(),
+            name: "main".into(),
+            size: run_sizes(&CloudProviderId::Instabox, false)[0],
+            provider,
+            provider_box_id: "m-1".into(),
+            root: String::new(),
+            have: Default::default(),
+            created_ms: 0,
+            deleted_ms: None,
+            uses: vec![(0, Some(60_000))],
+            awake_since_ms: 0,
+            awake_until_ms: 0,
+        }
+    }
+
+    #[test]
+    fn a_box_sleeps_five_minutes_after_its_last_command() {
+        let mut row = row(CloudProviderId::Instabox);
+        let sleeps = 60_000 + 300_000;
+        assert_eq!(sleeps_at_ms(&row), Some(sleeps));
+        assert_eq!(state_at(&row, false, sleeps - 1), CloudRunBoxState::Awake);
+        assert_eq!(state_at(&row, false, sleeps), CloudRunBoxState::Asleep);
+        assert_eq!(state_at(&row, true, sleeps), CloudRunBoxState::Working);
+        // Its service was told to keep it awake for longer.
+        row.awake_until_ms = sleeps + 1;
+        assert_eq!(state_at(&row, false, sleeps), CloudRunBoxState::Awake);
+        // Something uses it still.
+        row.uses.push((sleeps, None));
+        assert_eq!(state_at(&row, false, i64::MAX), CloudRunBoxState::Awake);
+    }
+
+    #[test]
+    fn an_agentbox_box_never_sleeps_by_itself() {
+        let row = row(CloudProviderId::Other(agentbox::PROVIDER.to_string()));
+        assert_eq!(sleeps_at_ms(&row), None);
+        assert_eq!(state_at(&row, false, i64::MAX), CloudRunBoxState::Awake);
+    }
 }

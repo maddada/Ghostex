@@ -5,7 +5,7 @@ use super::super::super::store::store_gxserver_rpc;
 use super::CloudBoxesTab;
 use ghostex_gx_protocol::cloud_box::{
     AgentLoginsResult, CloudAgentLogin, CloudAgentLoginState, CloudBox, CloudBoxSize, CloudPrices,
-    CloudProvider, CloudSpend, ListResult, ProvidersResult, ServiceAbout, SizesResult,
+    CloudProvider, CloudRunBox, CloudSpend, ListResult, ProvidersResult, ServiceAbout, SizesResult,
 };
 use gpui::{App, Context, Entity, Task};
 use gpui_component::input::InputState;
@@ -17,7 +17,9 @@ use std::time::Duration;
 pub(super) const CLOUD_BOXES_ROUTE: &str = ghostex_gx_protocol::cloud_box::CLOUD_BOXES_ROUTE;
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// While a sign-in waits for the browser or a box is on its way, the page re-reads this often.
-const POLL_INTERVAL: Duration = Duration::from_secs(3);
+const MOVING_INTERVAL: Duration = Duration::from_secs(3);
+/// While a box is awake its state and its cost change by themselves.
+const AWAKE_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Which Connect form is open under a provider row.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +44,10 @@ pub(super) struct CloudState {
     pub(super) spend_error: Option<String>,
     pub(super) boxes: Option<Vec<CloudBox>>,
     pub(super) boxes_error: Option<String>,
+    /// The boxes agents run commands on.
+    pub(super) run_boxes: Option<Vec<CloudRunBox>>,
+    /// The boxes that are asleep show under their fold.
+    pub(super) asleep_open: bool,
     pub(super) logins: Option<Vec<CloudAgentLogin>>,
     pub(super) logins_error: Option<String>,
     /// The Claude account whose Remove was pressed once: its row says the token still works at
@@ -60,6 +66,10 @@ pub(super) struct CloudState {
     pub(super) limit: Option<super::cloud_limit::DailyLimit>,
     /// The daily limit's number box and the number it was given.
     pub(super) limit_input: Option<(Entity<InputState>, String)>,
+    /// The monthly limit's.
+    pub(super) cap_input: Option<(Entity<InputState>, String)>,
+    /// The row whose ⋯ menu is open.
+    pub(super) more_menu: Option<String>,
     /// Reads in flight, by action.
     pub(super) loading: HashSet<&'static str>,
     /// Provider ids, box ids and account ids with an action in flight.
@@ -75,13 +85,16 @@ pub(super) struct CloudState {
     pub(super) confirm_delete: Option<String>,
     /// Boxes whose delete was refused (unpushed work): the reason, and Delete Anyway is offered.
     pub(super) needs_force: HashMap<String, String>,
-    poll: Option<Task<()>>,
+    /// The next read, and how long it waits.
+    poll: Option<(Duration, Task<()>)>,
+    /// The page was drawn since the last read: a page out of view stops reading.
+    pub(super) drawn: bool,
 }
 
 impl CloudState {
     /// Something on the page is still moving: a browser sign-in, a Claude box token being made, or
     /// a box starting, stopping or deleting.
-    fn wants_poll(&self) -> bool {
+    fn moving(&self) -> bool {
         matches!(self.connect, Some((_, ConnectForm::Waiting { .. })))
             || self.logins.as_ref().is_some_and(|logins| {
                 logins
@@ -94,6 +107,26 @@ impl CloudState {
                         || matches!(row.state.as_str(), "deleting" | "creating" | "booting")
                 })
             })
+    }
+
+    fn poll_interval(&self) -> Option<Duration> {
+        let awake = || {
+            let mut chats = self.boxes.iter().flatten();
+            let mut runs = self.run_boxes.iter().flatten();
+            chats.any(|row| row.state.is_reachable()) || runs.any(super::run_boxes::awake)
+        };
+        if self.moving() {
+            Some(MOVING_INTERVAL)
+        } else {
+            awake().then_some(AWAKE_INTERVAL)
+        }
+    }
+
+    /// What gxserver says about the service.
+    pub(super) fn about(&self, id: &str) -> Option<&ServiceAbout> {
+        self.about
+            .iter()
+            .find(|about| about.provider.as_str() == id)
     }
 
     pub(super) fn provider(&self, id: &str) -> Option<&CloudProvider> {
@@ -246,33 +279,36 @@ impl CloudBoxesTab {
         self.load_cloud_providers(cx);
         self.load_cloud_spend(false, cx);
         self.load_cloud_boxes(false, cx);
+        self.load_run_boxes(cx);
         self.load_cloud_logins(cx);
     }
 
-    /// Re-reads what is moving every `POLL_INTERVAL` until nothing is.
+    /// Reads again after a while what changes by itself, until nothing does.
     pub(super) fn cloud_watch(&mut self, cx: &mut Context<Self>) {
-        if self.cloud.poll.is_some() || !self.cloud.wants_poll() {
+        let Some(wait) = self.cloud.poll_interval() else {
+            return;
+        };
+        if (self.cloud.poll.as_ref()).is_some_and(|(waiting, _)| *waiting <= wait) {
             return;
         }
-        self.cloud.poll = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(POLL_INTERVAL).await;
-                let keep_going = this
-                    .update(cx, |page, cx| {
-                        if !page.cloud.wants_poll() {
-                            page.cloud.poll = None;
-                            return false;
-                        }
-                        page.poll_connect(cx);
-                        page.load_cloud_boxes(false, cx);
-                        page.load_cloud_logins(cx);
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |page, cx| {
+                page.cloud.poll = None;
+                let moving = page.cloud.moving();
+                if !std::mem::take(&mut page.cloud.drawn) && !moving {
+                    return;
                 }
-            }
-        }));
+                page.poll_connect(cx);
+                page.load_cloud_boxes(false, cx);
+                page.load_run_boxes(cx);
+                page.load_cloud_limit(cx);
+                if moving {
+                    page.load_cloud_logins(cx);
+                }
+                page.cloud_watch(cx);
+            });
+        });
+        self.cloud.poll = Some((wait, task));
     }
 }

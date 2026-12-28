@@ -46,6 +46,23 @@ impl CloudBoxesTab {
         ))
     }
 
+    /// Whether nothing is set up and there is no box: the page then says what boxes are for and
+    /// lets the user pick a service. What the last visit saw stands in until the server answers.
+    pub(super) fn first_visit(&self, cx: &Context<Self>) -> bool {
+        let last = self.store.read(cx).cloud_services_on();
+        let any_on = (self.listed_services().iter()).any(|(id, _)| {
+            self.service_on(id)
+                .unwrap_or_else(|| last.is_some_and(|last| last.iter().any(|known| known == id)))
+        });
+        let has_box = self
+            .cloud
+            .boxes
+            .as_ref()
+            .is_some_and(|rows| !rows.is_empty())
+            || (self.cloud.run_boxes.as_ref()).is_some_and(|rows| !rows.is_empty());
+        !any_on && !has_box
+    }
+
     /// The groups of `ids`. What the last visit saw stands in for a service that hasn't answered,
     /// so the page opens in the shape it will have.
     pub(super) fn service_groups(
