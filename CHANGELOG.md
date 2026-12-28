@@ -36,6 +36,7 @@
 - **The working part folds when the agent stops,** also when it ends without a word. If you opened it yourself, it stays open.
 - **A new chat no longer jumps in front of you.** If you went on elsewhere while it got ready, it waits in the sidebar.
 - **Keep writing while a new chat gets its worktree.** Messages you send in the meantime arrive in order, and half a sentence is still in the box.
+- **A chat that starts with a text keeps what you typed.** With Ask an agent to shorten it, for example, the text comes first and your own words stay below it. Before, it replaced them in Classic, and landed in the middle of them in Flow.
 - **Summary view keeps everything in its place.** Only the agent's older replies fold, each behind a line that opens on a click.
 - **Codex says why it refuses a chat's history.** When something in it, such as a recording, isn't accepted, you see the reason and a Rewind button instead of endless new tries.
 - **Switching chats stands still.** The Inbox and the messages no longer move after the chat is on screen, and one you left a while ago shows at once.
