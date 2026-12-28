@@ -188,28 +188,14 @@ pub(crate) async fn download(
     }
 }
 
-/// `/api/exportVisualPage` `{pageId}` or `{file}`, and `filmBytes`, the most its films may weigh: `{pageId, title, fileName, html}`, the exported
-/// page (`ghostex visual export`). A file is the page `ghostex show` published from it when there
-/// is one, so answers imported later mark that page answered; any other HTML file is prepared as
-/// `ghostex show` would and exported under a new id, so its answers reach the chat they are
-/// imported into.
-pub(crate) fn handle_export_http(
+/// The page a call asks for: `{url}`, `{pageId}` or `{file}`.
+pub(super) fn export_asked(
     state: &AppState,
-    endpoint_path: String,
-    request_id: String,
-    body: &Value,
-) -> RoutedResponse {
-    let params = match read_domain_rpc_params(body) {
-        Ok(params) => params,
-        Err(error) => return domain_error_response(endpoint_path, request_id, error),
-    };
+    params: &serde_json::Map<String, Value>,
+    film_bytes: u64,
+) -> Result<ExportedPage, DomainStateError> {
     let state_dir = &state.paths.root_dir;
-    let film_bytes = params
-        .get("filmBytes")
-        .and_then(Value::as_u64)
-        .unwrap_or(PLAIN_CALLER_FILM_BYTES)
-        .min(MAX_FILM_BYTES);
-    let exported = if let Some(url) = params.get("url").and_then(Value::as_str) {
+    if let Some(url) = params.get("url").and_then(Value::as_str) {
         export_url(
             state_dir,
             url,
@@ -231,7 +217,30 @@ pub(crate) fn handle_export_http(
         Err(DomainStateError::bad_request(
             "This call requires pageId or file.",
         ))
+    }
+}
+
+/// `/api/exportVisualPage` `{pageId}` or `{file}`, and `filmBytes`, the most its films may weigh: `{pageId, title, fileName, html}`, the exported
+/// page (`ghostex visual export`). A file is the page `ghostex show` published from it when there
+/// is one, so answers imported later mark that page answered; any other HTML file is prepared as
+/// `ghostex show` would and exported under a new id, so its answers reach the chat they are
+/// imported into.
+pub(crate) fn handle_export_http(
+    state: &AppState,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+) -> RoutedResponse {
+    let params = match read_domain_rpc_params(body) {
+        Ok(params) => params,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    let film_bytes = params
+        .get("filmBytes")
+        .and_then(Value::as_u64)
+        .unwrap_or(PLAIN_CALLER_FILM_BYTES)
+        .min(MAX_FILM_BYTES);
+    let exported = export_asked(state, &params, film_bytes);
     match exported {
         Ok(exported) => routed_json(
             Some(endpoint_path),
