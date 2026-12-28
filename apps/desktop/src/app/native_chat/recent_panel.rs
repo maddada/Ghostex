@@ -184,7 +184,6 @@ impl NativeChatView {
                     .text_color(p.card_muted)
                     .child(text(row, "title")),
             )
-            .children(self.recent_sender(row, p))
             .when(!outcome.is_empty(), |el| {
                 el.child(
                     div()
