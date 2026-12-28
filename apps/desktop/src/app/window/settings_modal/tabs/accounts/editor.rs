@@ -258,7 +258,7 @@ impl AccountsTab {
             cx,
         );
         let mut blocks: Vec<AnyElement> =
-            vec![self.render_detail_header(p, account, &draft, connected, hide, more)];
+            vec![self.render_detail_header(p, account, &draft, connected, hide, more, cx)];
         if draft.editing {
             let name = setting_row(
                 p,
@@ -327,9 +327,7 @@ impl AccountsTab {
             let helper_missing = self.helper_missing_sentence(provider, cx);
             let reason = match account.synced_from().filter(|_| on_token.is_none()) {
                 // CDXC:SettingsSync 2026-11-07 WHY in gx-core settings_sync/lists.rs: logins stay on each computer.
-                Some(from) => format!(
-                    "Added from {from}. Logins stay on each computer, so sign in on this one once to use it here."
-                ),
+                Some(from) => self.here_or_there(&format!("Added from {from}. Logins stay on each computer, so sign in on this one once to use it here."), |name| format!("Added from {from}. Logins stay on each computer, so sign in on {name} once to use it there."), cx),
                 None if on_token.is_some() => format!(
                     "Its sign-in ended. Chats run on the one-year one since {} until you sign in again.",
                     on_token.as_deref().unwrap_or_default()
@@ -372,11 +370,20 @@ impl AccountsTab {
                             p,
                             SharedString::from(format!("account-{id}-reconnect")),
                             if on_token.is_some() {
-                                "Sign in again"
+                                "Sign in again".to_string()
                             } else if account.synced_from().is_some() {
-                                "Sign in on this computer"
+                                self.here_or_there(
+                                    "Sign in on this computer",
+                                    |name| {
+                                        ghostex_i18n::tr_args(
+                                            "Sign in on {computer}",
+                                            &[("computer", name)],
+                                        )
+                                    },
+                                    cx,
+                                )
                             } else {
-                                "Reconnect"
+                                "Reconnect".to_string()
                             },
                             None,
                             None,
@@ -426,6 +433,7 @@ impl AccountsTab {
         connected: bool,
         hide: bool,
         more: AnyElement,
+        cx: &gpui::App,
     ) -> AnyElement {
         let id = account.id();
         let badge = if draft.indicator.is_empty() {
@@ -456,15 +464,26 @@ impl AccountsTab {
             status_tag(p, "Auto-switch off", TagTone::Off)
         };
         let tag_tip = if account.user_disabled() {
-            "You paused this account. Set Use this account to Automatically or Manual to use it again."
+            "You paused this account. Set Use this account to Automatically or Manual to use it again.".to_string()
         } else if account.synced_from().is_some() {
-            "Sign in on this computer to use this account here."
+            self.here_or_there(
+                "Sign in on this computer to use this account here.",
+                |name| {
+                    ghostex_i18n::tr_args(
+                        "Sign in on {computer} to use this account there.",
+                        &[("computer", name)],
+                    )
+                },
+                cx,
+            )
         } else if account.needs_sign_in() {
-            "Reconnect this account to read its usage and use it again."
+            "Reconnect this account to read its usage and use it again.".to_string()
         } else if account.eligible() {
             "Ghostex can move a session to this account when another account hits its limit."
+                .to_string()
         } else {
             "Ghostex uses this account only when you pick it. Automatic switching skips it."
+                .to_string()
         };
         // CDXC:AgentProviders 2026-10-08 DECISION: User: show why gxserver set an account to Manual, as a short line under its Automatic/Manual status ("Subscription access disabled"), with the full reason in its tooltip. Since 2026-10-14 the line sits under the Auto-switch off tag.
         let disabled = account.disabled_reason().filter(|_| !account.eligible() && !account.user_disabled()).map(|reason| {
@@ -723,6 +742,7 @@ impl AccountsTab {
                             "accountId": id,
                             "name": name,
                             "email": email,
+                            "machineId": page.store.read(cx).picked_machine(),
                         }),
                         cx,
                     );
@@ -1267,6 +1287,7 @@ impl AccountsTab {
                 },
                 cx,
             );
+            let computer = super::super::machine_picker::changed_computer(self.store.read(cx));
             let sessions = account.session_count();
             let effect = match sessions {
                 0 => "No saved chats are linked.".to_string(),
@@ -1290,8 +1311,9 @@ impl AccountsTab {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
                             .child(format!(
-                                "Remove {} from Ghostex?",
-                                account_text(&account.shown_name(), hide)
+                                "Remove {} from {}?",
+                                account_text(&account.shown_name(), hide),
+                                computer.as_deref().unwrap_or("Ghostex")
                             )),
                     )
                     .child(
@@ -1300,7 +1322,10 @@ impl AccountsTab {
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
                             .child(if account.usage_only() {
-                                "Its sign-in is deleted from this computer. You can add it again at any time.".to_string()
+                                format!(
+                                    "Its sign-in is deleted from {}. You can add it again at any time.",
+                                    computer.as_deref().unwrap_or("this computer")
+                                )
                             } else {
                                 format!(
                                     "{effect} Your login and history stay in {}.",

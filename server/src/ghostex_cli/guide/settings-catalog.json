@@ -10548,7 +10548,7 @@
     {
       "key": "updatesUpdateAll",
       "title": "Update all",
-      "subtitle": "Updates everything the shown machine lists that has an update (Update all machines, beside the machine picker, updates every connected machine): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.",
+      "subtitle": "Updates everything the shown machine lists that has an update (Update all computers, at the top, updates every connected computer): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.",
       "tab": "updates",
       "tabTitle": "Updates",
       "section": "updates",
@@ -11115,8 +11115,8 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [
-        "allPanes",
         "flow",
+        "allPanes",
         "search",
         "heyGhostex",
         "allAutomations",
@@ -11142,8 +11142,8 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [
-        "allPanes",
         "flow",
+        "allPanes",
         "search",
         "settings"
       ],

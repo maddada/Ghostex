@@ -591,7 +591,11 @@ impl VoiceAgentTab {
                 this.child(settings_button(
                     p,
                     SharedString::from(format!("{MEMORY}-forget")),
-                    "Forget",
+                    super::machine_picker::label_naming(
+                        "Forget",
+                        "on",
+                        super::machine_picker::changed_computer(self.store.read(cx)).as_deref(),
+                    ),
                     None,
                     ButtonVariant::Outline,
                     self.memory_busy,
@@ -757,7 +761,12 @@ impl VoiceAgentTab {
                         this.child(settings_button(
                             p,
                             remove_id,
-                            "Remove",
+                            super::machine_picker::label_naming(
+                                "Remove",
+                                "from",
+                                super::machine_picker::changed_computer(self.store.read(cx))
+                                    .as_deref(),
+                            ),
                             None,
                             ButtonVariant::Outline,
                             busy,
@@ -822,7 +831,6 @@ impl VoiceAgentTab {
 
     /// The keys follow the machine picker, on both pages.
     fn sync_keys_machine(&mut self, cx: &mut Context<Self>) {
-        let _ = super::machine_picker::picked_machine_choice(&self.store, cx);
         if self.store.read(cx).picked_machine() != self.keys_machine.as_deref() {
             self.read_status(cx);
         }
@@ -888,24 +896,8 @@ impl VoiceAgentTab {
         let remote = self.dictate_machine().is_some();
         let mut blocks = Vec::new();
         // CDXC:VoiceMode 2026-11-05 DECISION: User (Q1275): Dictate's settings belong to each
-        // computer, so the page carries the machine picker Agents and Integrations use; a remote
-        // machine shows its Dictate, while the keys stay this computer's.
-        if let Some(picker) = super::machine_picker::render_machine_picker_described(
-            self,
-            p,
-            &self.store.clone(),
-            |shown| match shown {
-                Some(name) => format!(
-                    "Showing Dictation on {name}: its engine, language and API key are saved there and transcribe its sessions."
-                ),
-                None => "Pick a connected computer to change its Dictation engine and language."
-                    .to_string(),
-            },
-            window,
-            cx,
-        ) {
-            blocks.push(PageBlock::section("machinePicker", picker));
-        }
+        // computer, so the page follows the computer picked in its title; a remote machine shows
+        // its Dictate and the keys saved there.
         let dictate_visible = |key: &str| search.row_visible("dictate", key);
         let dictate_rows = self.dictate_rows(p, &dictate_visible, window, cx);
         if let Some(section) = settings_section(
@@ -954,23 +946,6 @@ impl VoiceAgentTab {
     ) -> Vec<PageBlock> {
         self.sync_keys_machine(cx);
         let mut blocks = Vec::new();
-        if let Some(picker) = super::machine_picker::render_machine_picker_described(
-            self,
-            p,
-            &self.store.clone(),
-            |shown| match shown {
-                Some(name) => format!(
-                    "Showing the voice agent on {name}: the settings below are saved there and used by calls to it."
-                ),
-                None => {
-                    "Pick a connected computer to change its voice agent's settings.".to_string()
-                }
-            },
-            window,
-            cx,
-        ) {
-            blocks.push(PageBlock::section("machinePicker", picker));
-        }
         if let Some(name) = self.keys_machine_name(cx) {
             blocks.extend(self.remote_voice_agent_blocks(p, &name, search, window, cx));
             return blocks;

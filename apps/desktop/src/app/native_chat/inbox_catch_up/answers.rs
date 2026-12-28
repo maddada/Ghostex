@@ -226,7 +226,7 @@ impl NativeChatView {
                         )
                     })
                     .when(recommended && !queues, |row| {
-                        row.child(recommended_corner_star(s, p.light))
+                        row.child(recommended_corner_star(s, p.foreground))
                             .tooltip(|window, cx| {
                                 crate::app::screenshot_mode::tooltip("Recommended")
                                     .build(window, cx)

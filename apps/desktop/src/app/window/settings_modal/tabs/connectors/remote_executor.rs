@@ -110,7 +110,7 @@ impl ConnectorsTab {
         };
         let mut message = state.error.clone().unwrap_or_else(|| {
             if answer.is_null() {
-                "Check the installation and sign-in on this computer first.".to_string()
+                "Check the installation and sign-in first.".to_string()
             } else {
                 text(answer, "message")
             }

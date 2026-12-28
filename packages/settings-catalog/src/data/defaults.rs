@@ -615,8 +615,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "sidebarRailPins",
         J::Arr(&[
-            J::Str("allPanes"),
             J::Str("flow"),
+            J::Str("allPanes"),
             J::Str("search"),
             J::Str("heyGhostex"),
             J::Str("allAutomations"),
@@ -635,8 +635,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "sidebarRailKept",
         J::Arr(&[
-            J::Str("allPanes"),
             J::Str("flow"),
+            J::Str("allPanes"),
             J::Str("search"),
             J::Str("settings"),
         ]),

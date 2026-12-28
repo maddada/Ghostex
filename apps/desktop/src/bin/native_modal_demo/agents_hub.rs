@@ -5,7 +5,8 @@
 //! States (`GHOSTEX_NATIVE_MODAL_DEMO_STATE`): `home` (default), `search` (Home filtered by
 //! "aws"), `allskills`, `skill` (aws-iam's page), `skill:<name>`, `varies` (a skill whose agents
 //! differ), `file` (the project's AGENTS.md), `dirty` (an unsaved edit), `conflict` (a save that
-//! found the file changed), `folders`, `builtin`, `hooks`, `commands`, `settings`, `fixclaude`,
+//! found the file changed), `folders`, `builtin`, `builtinskill` (one
+//! of them open to read), `builtinmissing` (its text is gone), `builtinback` (Escape from it), `hooks`, `commands`, `settings`, `fixclaude`,
 //! `compare`, `remove`, `unsaved`, `add` (Add skill's search with results), `addlink`,
 //! `addwrite`, `addreview`, `loading` (no answer yet), `error` (gxserver refused), `empty` (a
 //! computer with nothing set up), `wrap` (the file view with wrapping on), and the Sharing between
@@ -98,6 +99,9 @@ fn skill_detail(name: &str, state: &str) -> Value {
 }
 
 fn file_body(path: &str) -> String {
+    if path.ends_with("imagegen/SKILL.md") {
+        return include_str!("agents_hub_fixture/built-in-skill.md").to_string();
+    }
     if path.ends_with("SKILL.md") {
         return "---\nname: aws-iam\ndescription: Verified corrections for IAM behaviors agents get wrong.\n---\n\n# AWS IAM\n\nCheck the trust policy before the permissions policy.\n".to_string();
     }
@@ -160,6 +164,11 @@ fn rpc_answer(path: &str, params: &Value, state: &str) -> Option<Result<Value, S
         }
         "/api/readAgentsHubFile" => {
             let path = params["path"].as_str().unwrap_or_default();
+            if state == "builtinmissing" {
+                return Some(Ok(
+                    json!({ "path": path, "content": "", "revision": "", "exists": false }),
+                ));
+            }
             json!({ "path": path, "content": file_body(path), "revision": "r1", "exists": true })
         }
         "/api/saveAgentsHubFile" if state == "conflict" => json!({
@@ -435,7 +444,7 @@ fn apply_preview_state(slot: &Slot, state: &str, cx: &mut App) {
     let key = match state.as_str() {
         "keysave" => Some("primary-s"),
         "keyescape" => Some("escape"),
-        "keyclose" => Some("escape"),
+        "keyclose" | "builtinback" => Some("escape"),
         _ => None,
     };
     deliver(slot, cx, move |modal, window, cx| match state.as_str() {
@@ -454,6 +463,15 @@ fn apply_preview_state(slot: &Slot, state: &str, cx: &mut App) {
         }
         "folders" => modal.open_view(HubView::Folders, window, cx),
         "builtin" => modal.open_view(HubView::BuiltIn("codex".into()), window, cx),
+        "builtinskill" | "builtinmissing" | "builtinback" => {
+            modal.open_view(HubView::BuiltIn("codex".into()), window, cx);
+            let skill = modal.library.as_ref().and_then(|library| {
+                library.built_in_at("/home/me/.codex/skills/.system/imagegen/SKILL.md")
+            });
+            if let Some(skill) = skill {
+                modal.open_view(HubView::BuiltInSkill(skill), window, cx);
+            }
+        }
         "commands" => modal.open_view(HubView::Commands, window, cx),
         "fixclaude" => {
             if let Some(problem) = modal

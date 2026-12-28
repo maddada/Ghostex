@@ -688,6 +688,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     if state == "select" {
         request.open_select = Some("terminalCursorStyle".to_string());
     }
+    if settings_machines::which_open_select(&state) {
+        request.open_select = Some("settings-machine-picker".to_string());
+    }
     if state == "updates-computers-open" {
         request.open_select = Some("settings-machine-picker".to_string());
     }

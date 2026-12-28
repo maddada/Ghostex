@@ -405,7 +405,9 @@ impl GhostexGpuiApp {
                 .dispatch_native_sidebar_ui(sidebar_action(ghostex_gx_core::COMMANDS_ACTION), cx),
             "agentsHub" => self.toggle_takeover_page(TakeoverPage::AgentsHub, window, cx),
             "classic" => self.choose_window_kind(false, cx),
-            "flow" => self.choose_window_kind(true, cx),
+            // In Flow already, and no Classic to go to: not even the notice about the way back.
+            "flow" if self.islands_on() && !self.flow_button_goes_to_classic() => {}
+            "flow" => self.choose_window_kind(!self.flow_button_goes_to_classic(), cx),
             "allPanes" => self.toggle_islands_overview(cx),
             "allAutomations" => self.toggle_takeover_page(TakeoverPage::AllAutomations, window, cx),
             "remote" => self.toggle_remote_from_rail(window, cx),
