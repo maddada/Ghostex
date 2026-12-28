@@ -114,7 +114,8 @@ impl GhostexGpuiApp {
     pub(crate) fn refresh_window_lights_span(&self) {
         let (mut left, mut right) = (0.0, 0.0);
         if unsafe { GhostexGpuiWindowLightsSpan(self.parent_ns_view, &mut left, &mut right) } {
-            crate::app::helpers::set_mac_lights_span(left as f32, right as f32);
+            let ours = crate::app::app_zoom::from_system_points;
+            crate::app::helpers::set_mac_lights_span(ours(left), ours(right));
         }
     }
 
@@ -142,11 +143,11 @@ impl GhostexGpuiApp {
                     tab.radius(),
                     FLOATING_PANEL_WINDOW_EDGE_LINE,
                 ]
-                .map(f64::from)
+                .map(crate::app::app_zoom::system_points)
             });
         NativeWindowControls {
             shown: self.floating_reveal_carries_window_controls(content),
-            radii: radii.map(f64::from),
+            radii: radii.map(crate::app::app_zoom::system_points),
             lights_tab,
         }
     }
@@ -160,8 +161,8 @@ impl GhostexGpuiApp {
             GhostexGpuiRevealEdgeSync(
                 self.parent_ns_view,
                 visible,
-                self.floating_reveal_edge_x() as f64,
-                FLOATING_REVEAL_EDGE_WIDTH as f64,
+                crate::app::app_zoom::system_points(self.floating_reveal_edge_x()),
+                crate::app::app_zoom::system_points(FLOATING_REVEAL_EDGE_WIDTH),
             )
         };
         if !visible {
@@ -198,17 +199,19 @@ impl GhostexGpuiApp {
                     self.parent_ns_view,
                     panel.native_view,
                     true,
-                    panel.width as f64,
-                    self.floating_reveal_top(panel.content) as f64,
-                    self.floating_reveal_left_inset() as f64,
-                    self.floating_reveal_card_inset(panel.content) as f64,
+                    crate::app::app_zoom::system_points(panel.width),
+                    crate::app::app_zoom::system_points(self.floating_reveal_top(panel.content)),
+                    crate::app::app_zoom::system_points(self.floating_reveal_left_inset()),
+                    crate::app::app_zoom::system_points(
+                        self.floating_reveal_card_inset(panel.content),
+                    ),
                     requested || self.floating_reveal.pinning,
                     false,
                     floating_reveal_slide_duration(cx.reduce_motion()).as_secs_f64(),
                     controls.shown,
                     controls.radii.as_ptr(),
                     controls.lights_tab.as_ptr(),
-                    f64::from(closed_width),
+                    crate::app::app_zoom::system_points(closed_width),
                 )
             };
             if !visible {
@@ -223,9 +226,9 @@ impl GhostexGpuiApp {
         let request = unsafe {
             GhostexGpuiNativeSidebarRevealRequest(
                 self.parent_ns_view,
-                width as f64,
-                self.floating_reveal_top(content) as f64,
-                self.floating_reveal_left_inset() as f64,
+                crate::app::app_zoom::system_points(width),
+                crate::app::app_zoom::system_points(self.floating_reveal_top(content)),
+                crate::app::app_zoom::system_points(self.floating_reveal_left_inset()),
                 self.floating_reveal.edge_hovered,
                 requested,
                 keep_under_pointer,
@@ -268,17 +271,17 @@ impl GhostexGpuiApp {
                 self.parent_ns_view,
                 native_view,
                 true,
-                width as f64,
-                self.floating_reveal_top(content) as f64,
-                self.floating_reveal_left_inset() as f64,
-                self.floating_reveal_card_inset(content) as f64,
+                crate::app::app_zoom::system_points(width),
+                crate::app::app_zoom::system_points(self.floating_reveal_top(content)),
+                crate::app::app_zoom::system_points(self.floating_reveal_left_inset()),
+                crate::app::app_zoom::system_points(self.floating_reveal_card_inset(content)),
                 requested,
                 sticky,
                 floating_reveal_slide_duration(cx.reduce_motion()).as_secs_f64(),
                 controls.shown,
                 controls.radii.as_ptr(),
                 controls.lights_tab.as_ptr(),
-                f64::from(self.floating_reveal_closed_width()),
+                crate::app::app_zoom::system_points(self.floating_reveal_closed_width()),
             )
         };
         if !visible {
@@ -295,7 +298,8 @@ impl GhostexGpuiApp {
     /// pointer over a web page.
     pub(super) fn pointer_x_in_window(&self, _window: &gpui::Window) -> Option<f32> {
         let mut x = 0.0;
-        unsafe { GhostexGpuiRevealPointerX(self.parent_ns_view, &mut x) }.then_some(x as f32)
+        unsafe { GhostexGpuiRevealPointerX(self.parent_ns_view, &mut x) }
+            .then(|| crate::app::app_zoom::from_system_points(x))
     }
 
     pub(super) fn dispose_floating_reveal_host(&self, panel: &FloatingRevealPanel) {

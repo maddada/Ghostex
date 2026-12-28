@@ -16,10 +16,10 @@ pub(super) fn track_bounds(bounds: Bounds<Pixels>, window: &Window) {
         unsafe {
             GhostexGpuiNativeSidebarSetTrackingBounds(
                 view,
-                f32::from(bounds.left()) as f64,
-                f32::from(bounds.top()) as f64,
-                f32::from(bounds.size.width) as f64,
-                f32::from(bounds.size.height) as f64,
+                crate::app::app_zoom::system_points(f32::from(bounds.left())),
+                crate::app::app_zoom::system_points(f32::from(bounds.top())),
+                crate::app::app_zoom::system_points(f32::from(bounds.size.width)),
+                crate::app::app_zoom::system_points(f32::from(bounds.size.height)),
             );
         }
     }

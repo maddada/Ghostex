@@ -12,7 +12,7 @@ use gpui::{
     WindowBackgroundAppearance, WindowTextSystem, point, px, size,
 };
 
-use super::floating::{Floating, TITLE};
+use super::floating::{Floating, Piece};
 use super::screens;
 use super::tab_look::{self, TabView};
 use crate::GhostexGpuiApp;
@@ -270,7 +270,7 @@ impl GhostexGpuiApp {
         cx.defer(move |cx| {
             let owner = app.clone();
             let window = Floating::open(
-                TITLE,
+                Piece::Pill,
                 frame,
                 WindowBackgroundAppearance::Transparent,
                 cx,
@@ -316,6 +316,13 @@ impl GhostexGpuiApp {
         tab.centered = false;
         if let Some(window) = tab.window.as_mut() {
             window.place(frame, cx);
+        }
+    }
+
+    pub(super) fn zoom_hey_ghostex_tab(&mut self, by: f32, cx: &mut Context<Self>) {
+        if let Some(window) = self.hey_ghostex.tab.window.as_mut() {
+            window.follow_zoom(by, cx);
+            self.place_hey_ghostex_tab(cx);
         }
     }
 

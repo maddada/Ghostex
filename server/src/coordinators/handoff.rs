@@ -244,12 +244,216 @@ pub fn record_imported_item(
     Ok(())
 }
 
-/// Outcome of transferring supplementary coordinator artifacts (scheduled reminders, armed delayed
-/// sends, queued prompts, passive digests, held `--with-next` notes, and explicitly selected
-/// owner-approved memory notes).
+/// Outcome of transferring pending scheduled reminders (`agent_reminders`).
+#[derive(Default)]
+pub(super) struct ScheduledRemindersTransfer {
+    pub moved_rows: Vec<Value>,
+    pub receipt_entries: TransferReceipt,
+}
+
+/// Moves pending scheduled self-reminders (`agent_reminders`) from `source_key` to `dest_key`
+/// with deduplication and receipt accounting when `options.transfer_pending` is true.
+pub(super) fn transfer_scheduled_reminders(
+    db: &Connection,
+    dest_session: &Value,
+    source_key: &SessionKey,
+    dest_key: &SessionKey,
+    dest_ref: &str,
+    options: &ImportOptions,
+) -> Result<ScheduledRemindersTransfer, DomainStateError> {
+    let mut receipt = TransferReceipt::default();
+    let mut moved_rows = Vec::new();
+    let now = now_iso();
+    let hid = options.handoff_id.as_deref();
+    let dest_agent_id = dest_session
+        .get("agentId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let dest_agent_session_id = dest_session
+        .get("agentSessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut stmt = db
+        .prepare(
+            "SELECT reminderId, number, message, dueAt FROM agent_reminders \
+             WHERE projectId = ?1 AND sessionId = ?2 AND status = 'pending' \
+             ORDER BY dueAt ASC, number ASC",
+        )
+        .map_err(sql_error)?;
+    let rows: Vec<(String, i64, String, String)> = stmt
+        .query_map(params![source_key.0, source_key.1], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .map_err(sql_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sql_error)?;
+    for (reminder_id, number, message, due_at) in rows {
+        let tag = format!("rem-{number}");
+        let fp = handoff_item_fingerprint(&["agent_reminder", &reminder_id]);
+        if let Some(existing) =
+            find_imported_item(db, source_key, dest_key, "scheduled_reminder", &fp)
+        {
+            receipt.already_owned.push(ReceiptEntry {
+                kind: "scheduledReminder".to_string(),
+                id: tag,
+                title: message,
+                state: Some("pending".to_string()),
+                reason: "alreadyTransferred".to_string(),
+                owner: dest_ref.to_string(),
+                recoverable: false,
+                target_ref: Some(existing),
+            });
+            continue;
+        }
+        if !options.dry_run {
+            db.execute(
+                "UPDATE agent_reminders \
+                 SET projectId = ?1, sessionId = ?2, agentId = ?3, agentSessionId = ?4, updatedAt = ?5 \
+                 WHERE reminderId = ?6",
+                params![
+                    dest_key.0,
+                    dest_key.1,
+                    dest_agent_id,
+                    dest_agent_session_id,
+                    now,
+                    reminder_id
+                ],
+            )
+            .map_err(sql_error)?;
+            record_imported_item(
+                db,
+                source_key,
+                dest_key,
+                "scheduled_reminder",
+                &fp,
+                &reminder_id,
+                hid,
+            )?;
+        }
+        moved_rows.push(json!({
+            "id": reminder_id,
+            "number": number,
+            "tag": tag,
+            "message": message,
+            "dueAt": due_at,
+        }));
+        receipt.moved.push(ReceiptEntry {
+            kind: "scheduledReminder".to_string(),
+            id: tag,
+            title: format!("{message} (due {due_at})"),
+            state: Some("pending".to_string()),
+            reason: "movedPendingReminder".to_string(),
+            owner: dest_ref.to_string(),
+            recoverable: true,
+            target_ref: Some(reminder_id),
+        });
+    }
+    Ok(ScheduledRemindersTransfer {
+        moved_rows,
+        receipt_entries: receipt,
+    })
+}
+
+/// Records pending scheduled reminders and pending delivery items (`agent_reminders`,
+/// `delayed_sends`, `session_chat_queued_prompts`) that remain on `source_key` when
+/// `options.transfer_pending` is false, so the receipt never silently omits them (GitHub #2798).
+pub(super) fn record_skipped_pending_deliveries(
+    db: &Connection,
+    source_key: &SessionKey,
+    source_ref: &str,
+    receipt: &mut TransferReceipt,
+) -> Result<Vec<Value>, DomainStateError> {
+    let mut skipped_scheduled_reminders = Vec::new();
+    {
+        let mut rem_stmt = db
+            .prepare(
+                "SELECT reminderId, number, message, dueAt FROM agent_reminders \
+                 WHERE projectId = ?1 AND sessionId = ?2 AND status = 'pending' \
+                 ORDER BY dueAt ASC, number ASC",
+            )
+            .map_err(sql_error)?;
+        let rem_rows = rem_stmt
+            .query_map(params![source_key.0, source_key.1], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(sql_error)?;
+        for row in rem_rows {
+            let (reminder_id, number, message, due_at) = row.map_err(sql_error)?;
+            let tag = format!("rem-{number}");
+            skipped_scheduled_reminders.push(json!({
+                "id": reminder_id,
+                "number": number,
+                "tag": tag,
+                "message": message,
+                "dueAt": due_at,
+                "reason": "requiresOwnerOrUpgrade",
+            }));
+            receipt.skipped.push(ReceiptEntry {
+                kind: "scheduledReminder".to_string(),
+                id: tag,
+                title: format!("{message} (due {due_at})"),
+                state: Some("pending".to_string()),
+                reason: "requiresOwnerOrUpgrade".to_string(),
+                owner: source_ref.to_string(),
+                recoverable: true,
+                target_ref: None,
+            });
+        }
+    }
+    let mut stmt = db
+        .prepare(
+            "SELECT 'delayedSend', trigger, state, '' FROM delayed_sends \
+             WHERE projectId = ?1 AND sessionId = ?2 AND state IN ('armed', 'firing') \
+             UNION ALL \
+             SELECT 'queuedPrompt', promptId, state, text FROM session_chat_queued_prompts \
+             WHERE projectId = ?1 AND sessionId = ?2 AND state IN ('queued', 'sending')",
+        )
+        .map_err(sql_error)?;
+    let rows = stmt
+        .query_map(params![source_key.0, source_key.1], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .map_err(sql_error)?;
+    for row in rows {
+        let (kind, id, state, text) = row.map_err(sql_error)?;
+        let preview: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = if preview.is_empty() {
+            "Pending delivery left on old coordinator".to_string()
+        } else {
+            preview.chars().take(90).collect()
+        };
+        receipt.skipped.push(ReceiptEntry {
+            kind,
+            id,
+            title,
+            state: Some(state),
+            reason: "requiresOwnerOrUpgrade".to_string(),
+            owner: source_ref.to_string(),
+            recoverable: true,
+            target_ref: None,
+        });
+    }
+    Ok(skipped_scheduled_reminders)
+}
+
+/// Outcome of transferring supplementary coordinator artifacts (armed delayed sends, queued
+/// prompts, passive digests, held `--with-next` notes, and explicitly selected owner-approved
+/// memory notes).
 #[derive(Default)]
 pub struct ExtraTransferOutcome {
-    pub scheduled_reminders_moved: usize,
     pub delayed_sends_moved: usize,
     pub queued_prompts_moved: usize,
     /// Queued suggestions were among them, so both chats' Inboxes changed as well.
@@ -274,7 +478,6 @@ pub(crate) fn transfer_supplementary_handoff_state(
     options: &ImportOptions,
 ) -> Result<ExtraTransferOutcome, DomainStateError> {
     let mut receipt = TransferReceipt::default();
-    let mut scheduled_reminders_moved = 0usize;
     let delayed_sends_moved = 0usize;
     let mut queued_prompts_moved = 0usize;
     let mut queued_suggestions_moved = false;
@@ -282,70 +485,6 @@ pub(crate) fn transfer_supplementary_handoff_state(
     let mut selected_notes_moved = 0usize;
     let now = now_iso();
     let hid = options.handoff_id.as_deref();
-
-    // 1. Pending scheduled self-reminders (`agent_reminders`).
-    {
-        let mut stmt = db
-            .prepare(
-                "SELECT reminderId, number, message, dueAt FROM agent_reminders \
-                 WHERE projectId = ?1 AND sessionId = ?2 AND status = 'pending' \
-                 ORDER BY dueAt ASC, number ASC",
-            )
-            .map_err(sql_error)?;
-        let rows: Vec<(String, i64, String, String)> = stmt
-            .query_map(params![source_key.0, source_key.1], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-            })
-            .map_err(sql_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(sql_error)?;
-        for (reminder_id, number, message, due_at) in rows {
-            let fp = handoff_item_fingerprint(&["agent_reminder", &reminder_id]);
-            if let Some(existing) =
-                find_imported_item(db, source_key, dest_key, "scheduled_reminder", &fp)
-            {
-                receipt.already_owned.push(ReceiptEntry {
-                    kind: "scheduledReminder".to_string(),
-                    id: format!("rem-{number}"),
-                    title: message,
-                    state: Some("pending".to_string()),
-                    reason: "alreadyTransferred".to_string(),
-                    owner: dest_ref.to_string(),
-                    recoverable: false,
-                    target_ref: Some(existing),
-                });
-                continue;
-            }
-            if !options.dry_run {
-                db.execute(
-                    "UPDATE agent_reminders SET projectId = ?1, sessionId = ?2, updatedAt = ?3 \
-                     WHERE reminderId = ?4",
-                    params![dest_key.0, dest_key.1, now, reminder_id],
-                )
-                .map_err(sql_error)?;
-                record_imported_item(
-                    db,
-                    source_key,
-                    dest_key,
-                    "scheduled_reminder",
-                    &fp,
-                    &reminder_id,
-                    hid,
-                )?;
-            }
-            scheduled_reminders_moved += 1;
-            receipt.moved.push(ReceiptEntry {
-                kind: "scheduledReminder".to_string(),
-                id: format!("rem-{number}"),
-                title: format!("{message} (due {due_at})"),
-                state: Some("pending".to_string()),
-                reason: "movedPendingReminder".to_string(),
-                owner: dest_ref.to_string(),
-                recoverable: true,
-                target_ref: Some(reminder_id),
-            });
-        }
-    }
 
     // A delayed send reads the chat's current composer at fire time. Moving
     // only the timer would send the successor's draft and drop the watched
@@ -689,7 +828,6 @@ pub(crate) fn transfer_supplementary_handoff_state(
     }
 
     Ok(ExtraTransferOutcome {
-        scheduled_reminders_moved,
         delayed_sends_moved,
         queued_prompts_moved,
         queued_suggestions_moved,

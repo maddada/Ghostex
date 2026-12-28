@@ -113,10 +113,10 @@ mod mac {
         let target = CString::new(path.to_string_lossy().as_bytes()).ok()?;
         let written = unsafe {
             GhostexGpuiCaptureRectPng(
-                f32::from(frame.origin.x) as f64,
-                f32::from(frame.origin.y) as f64,
-                f32::from(frame.size.width) as f64,
-                f32::from(frame.size.height) as f64,
+                crate::app::app_zoom::system_points(f32::from(frame.origin.x)),
+                crate::app::app_zoom::system_points(f32::from(frame.origin.y)),
+                crate::app::app_zoom::system_points(f32::from(frame.size.width)),
+                crate::app::app_zoom::system_points(f32::from(frame.size.height)),
                 target.as_ptr(),
             )
         };
@@ -144,8 +144,14 @@ mod mac {
         Some(GrabbedWindow {
             image,
             frame: Bounds::new(
-                point(px(frame[0] as f32), px(frame[1] as f32)),
-                size(px(frame[2] as f32), px(frame[3] as f32)),
+                point(
+                    px(crate::app::app_zoom::from_system_points(frame[0])),
+                    px(crate::app::app_zoom::from_system_points(frame[1])),
+                ),
+                size(
+                    px(crate::app::app_zoom::from_system_points(frame[2])),
+                    px(crate::app::app_zoom::from_system_points(frame[3])),
+                ),
             ),
         })
     }

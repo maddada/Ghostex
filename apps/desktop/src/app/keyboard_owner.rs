@@ -433,6 +433,18 @@ impl GhostexGpuiApp {
         if self.native_app_modal.is_some() || self.app_modal_window.is_some() {
             return;
         }
+        // CDXC:FocusRouting 2026-12-28 WHY:
+        // So does an open menu. A right-click on the bar of an island that isn't in front opens its
+        // menu and brings the island forward; its page then got the keyboard, and Escape never
+        // reached the menu. It lands when the menu has closed, unless the picked row opened a field.
+        // So the menu gives nothing back: the field that had the keyboard before would look like one.
+        if self.islands_on()
+            && let Some(menu) = self.native_sidebar.menu.as_mut()
+        {
+            menu.previous_focus = None;
+            self.pending_keyboard_handoff_returns_from_modal = true;
+            return;
+        }
         /*
         CDXC:FocusRouting 2026-09-26 WHY:
         Quick Access and the new-thread picker close when they lose activation, through the same path as Escape. A click into a main-window text field (sidebar rename, terminal search, browser find or address bar) dismisses them, and the modal's return handoff must not pull the keyboard back out of that field.
@@ -593,9 +605,19 @@ impl GhostexGpuiApp {
                 // The page is GPUI's own drawing, so the keys come back to the root view; the
                 // terminal surface sync releases a Ghostty first responder in the same pass,
                 // because shell focus no longer names an Agents pane.
-                self.reclaim_gpui_root_for_chrome_input_focus();
-                if let Some(inbox) = self.islands_cover_focus(cx) {
-                    window.focus(&inbox, cx);
+                //
+                // CDXC:FocusRouting 2026-12-28 WHY:
+                // What covers Flow's strip (the Inbox) stands for every handoff asked for behind it, such as a chat that closes or a page that went to sleep there. It gets the keyboard when it comes up; what the reader types in inside it by then, a Live page's box or a reply, keeps it.
+                let in_page = self
+                    .islands_inbox()
+                    .is_some_and(|inbox| inbox.read(cx).live_page_has_keyboard(cx));
+                if !in_page {
+                    self.reclaim_gpui_root_for_chrome_input_focus();
+                }
+                if let Some(cover) = self.islands_cover_focus(cx)
+                    && !cover.contains_focused(window, cx)
+                {
+                    window.focus(&cover, cx);
                 }
             }
             ShellKeyboardOwner::Nothing => {

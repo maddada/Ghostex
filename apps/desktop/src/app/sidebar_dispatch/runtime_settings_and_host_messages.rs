@@ -57,6 +57,7 @@ impl GhostexGpuiApp {
         }
         let changed = self.refresh_sidebar_runtime_settings_from_shared_settings(&settings, cx);
         if changed {
+            crate::app::interface_scale_zoom::sync_app_zoom(cx);
             self.notify_native_chat_views(cx);
         }
         let appearance_settings_changed = changed && {
