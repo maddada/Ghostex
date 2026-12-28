@@ -169,7 +169,7 @@ jobs:
       - name: CLI unit tests and server command tests
         if: matrix.part != 'unit'
         working-directory: server
-        run: cargo test --locked --no-fail-fast -p gxserver --lib --bins --test '*'
+        run: cargo test --locked --no-fail-fast -p gxserver -p ghostex-agent-tools --lib --bins --test '*'
       - name: Server documentation tests
         if: ${{ !cancelled() && matrix.part != 'unit' }}
         working-directory: server

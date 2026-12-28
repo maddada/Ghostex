@@ -1,0 +1,440 @@
+//! One request to this chat's gxserver, as this chat: HTTP/1.1 over a loopback connection of its
+//! own, with the session's token.
+//!
+//! CDXC:Connectors 2026-12-28 WHY:
+//! A client of its own instead of `ureq`: the address is always this computer's gxserver over plain HTTP, and TLS, proxies and decompression would be paid in memory by every open chat. It keeps the rules of the CLI's client: the token goes only to a listener of this account, a gxserver still starting is waited out, and a request is marked so a repeat joins the first run. It never reads a proxy from the environment.
+//! SEE-ALSO: server/src/ghostex_cli/rpc.rs.
+
+use std::fmt;
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::{Duration, Instant};
+
+use ghostex_gx_protocol::{server_starting_retry_after_value, GXSERVER_PRODUCT};
+use serde_json::{json, Value};
+
+pub const PROTOCOL_VERSION: u64 = 1;
+const PROTOCOL_HEADER: &str = "x-gxserver-protocol-version";
+/// The call gxserver ends with its caller, so it is never marked for joining.
+const CALL_WITH_CALLER: &str = "/api/callGhostexTool";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a tool call waits for a gxserver that isn't listening: a restart takes a few seconds.
+const RESTART_WAIT: Duration = Duration::from_secs(15);
+const RESTART_POLL: Duration = Duration::from_millis(250);
+const RESTART_POLL_LONGEST: Duration = Duration::from_secs(2);
+
+/// Why a request has no result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallError {
+    /// gxserver answered no: Connectors is off, the session is gone, the call isn't allowed.
+    Refused(String),
+    /// Nothing answered: gxserver is restarting or stopped, or took too long.
+    Unreachable(String),
+}
+
+impl fmt::Display for CallError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CallError::Refused(message) | CallError::Unreachable(message) => f.write_str(message),
+        }
+    }
+}
+
+/// The chat this process serves and how it reaches gxserver.
+pub struct Link {
+    project_id: Option<String>,
+    session_id: Option<String>,
+    /// `127.0.0.1:58744`; `None` outside a Ghostex session.
+    authority: Option<String>,
+    base_url: String,
+    token: String,
+}
+
+fn read_env(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// The session an MCP server of Ghostex's runs in: `GHOSTEX_GLOBAL_SESSION_REF`
+/// (`server:project:session`), else the zmx name in `GHOSTEX_SESSION_ID`
+/// (`server-project-session`).
+fn session_from_env() -> (Option<String>, Option<String>) {
+    for (key, separator) in [
+        ("GHOSTEX_GLOBAL_SESSION_REF", ':'),
+        ("GHOSTEX_SESSION_ID", '-'),
+    ] {
+        if let Some(name) = read_env(key) {
+            let parts: Vec<&str> = name.split(separator).collect();
+            if parts.len() == 3 && !parts[1].is_empty() && !parts[2].is_empty() {
+                return (Some(parts[1].to_string()), Some(parts[2].to_string()));
+            }
+        }
+    }
+    (None, None)
+}
+
+/// `host:port` of a plain `http://` address, `None` for any other.
+fn authority_of(base_url: &str) -> Option<String> {
+    let rest = base_url.strip_prefix("http://")?;
+    let authority = rest.split('/').next()?;
+    let (host, port) = authority.rsplit_once(':')?;
+    (!host.is_empty() && port.parse::<u16>().is_ok()).then(|| authority.to_string())
+}
+
+impl Link {
+    /// This chat's link, from the variables Ghostex starts a session with. Without the session's
+    /// own token there is none: the owner's token file is never read here, because it may do more
+    /// than the chat may.
+    pub fn from_env() -> Link {
+        let (project_id, session_id) = session_from_env();
+        let base_url = read_env("GHOSTEX_GXSERVER_BASE_URL")
+            .map(|url| url.trim_end_matches('/').to_string())
+            .unwrap_or_default();
+        let token = read_env("GHOSTEX_SESSION_TOKEN").filter(|token| token.starts_with("gxs_"));
+        Link {
+            project_id,
+            session_id,
+            authority: token.as_ref().and_then(|_| authority_of(&base_url)),
+            base_url,
+            token: token.unwrap_or_default(),
+        }
+    }
+
+    /// `path`'s `result` for `params`, which get this chat's project and session. For callers with
+    /// retries of their own: a gxserver that isn't listening is an error at once.
+    pub fn post(&self, path: &str, params: Value, timeout: Duration) -> Result<Value, CallError> {
+        self.send(path, params, timeout, Duration::ZERO)
+    }
+
+    /// [`Link::post`] for a tool call: waits out a gxserver restart before it sends anything.
+    pub fn call(&self, path: &str, params: Value, timeout: Duration) -> Result<Value, CallError> {
+        self.send(path, params, timeout, RESTART_WAIT)
+    }
+
+    fn send(
+        &self,
+        path: &str,
+        mut params: Value,
+        timeout: Duration,
+        restart_wait: Duration,
+    ) -> Result<Value, CallError> {
+        let Some(authority) = &self.authority else {
+            return Err(CallError::Refused(
+                "These tools only work inside a Ghostex chat.".to_string(),
+            ));
+        };
+        for (key, own) in [
+            ("projectId", &self.project_id),
+            ("sessionId", &self.session_id),
+        ] {
+            if let Some(own) = own {
+                params[key] = json!(own);
+            }
+        }
+        let body = json!({ "params": params, "protocolVersion": PROTOCOL_VERSION }).to_string();
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let deadline = Instant::now() + timeout;
+        let restarted_by = deadline.min(Instant::now() + restart_wait);
+        let mut pause = RESTART_POLL;
+        loop {
+            let mut stream = match connect(authority) {
+                Ok(stream) => stream,
+                // Nothing was sent, so waiting for the restart and sending then is safe.
+                Err(_) if Instant::now() + pause < restarted_by => {
+                    std::thread::sleep(pause);
+                    pause = (pause * 2).min(RESTART_POLL_LONGEST);
+                    continue;
+                }
+                Err(_) => return Err(CallError::Unreachable(NOT_RUNNING.to_string())),
+            };
+            // The token goes only to a listener of this account (ghostex_paths::loopback_owner).
+            ghostex_paths::loopback_owner::check_url(&self.base_url)
+                .map_err(|error| CallError::Unreachable(error.to_string()))?;
+            let (status, answer) = self
+                .exchange(&mut stream, authority, path, &request_id, &body, deadline)
+                .map_err(|error| CallError::Unreachable(cut_off_text(&error)))?;
+            let answer: Value = serde_json::from_slice(&answer).unwrap_or(Value::Null);
+            if status == 503 {
+                if let Some(delay) = server_starting_retry_after_value(&answer) {
+                    if Instant::now() + delay < deadline {
+                        std::thread::sleep(delay);
+                        continue;
+                    }
+                }
+            }
+            return result_of(status, answer);
+        }
+    }
+
+    fn exchange(
+        &self,
+        stream: &mut TcpStream,
+        authority: &str,
+        path: &str,
+        request_id: &str,
+        body: &str,
+        deadline: Instant,
+    ) -> std::io::Result<(u16, Vec<u8>)> {
+        stream.set_nodelay(true)?;
+        let mut head = format!(
+            "POST {path} HTTP/1.1\r\nhost: {authority}\r\nauthorization: Bearer {}\r\n\
+             content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\
+             x-request-id: {request_id}\r\n{PROTOCOL_HEADER}: {PROTOCOL_VERSION}\r\n",
+            self.token,
+            body.len(),
+        );
+        if path != CALL_WITH_CALLER {
+            head.push_str(&format!("x-ghostex-request-once: {request_id}\r\n"));
+        }
+        // The security log names the chat a sensitive request came from.
+        if let Some(session) = read_env("GHOSTEX_GLOBAL_SESSION_REF")
+            .or_else(|| read_env("GHOSTEX_SESSION_ID"))
+            .filter(|name| name.bytes().all(|byte| byte.is_ascii_graphic()))
+        {
+            head.push_str(&format!("x-ghostex-caller-session: {session}\r\n"));
+        }
+        head.push_str("\r\n");
+        stream.set_write_timeout(Some(Duration::from_secs(30)))?;
+        stream.write_all(head.as_bytes())?;
+        stream.write_all(body.as_bytes())?;
+        read_answer(stream, deadline)
+    }
+}
+
+fn connect(authority: &str) -> std::io::Result<TcpStream> {
+    let mut last = None;
+    for address in authority.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last = Some(error),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::ErrorKind::AddrNotAvailable.into()))
+}
+
+const NOT_RUNNING: &str =
+    "Ghostex isn't running right now, so this didn't run. Try again in a moment.";
+
+/// What the agent reads when a request was sent and its answer never came: it may have run.
+fn cut_off_text(error: &std::io::Error) -> String {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    let what = if matches!(error.kind(), TimedOut | WouldBlock) {
+        "Ghostex took too long to answer."
+    } else {
+        "Ghostex stopped or restarted before it answered."
+    };
+    format!("{what} This may have run or not: check before you try it again.")
+}
+
+fn result_of(status: u16, answer: Value) -> Result<Value, CallError> {
+    if answer["product"] == GXSERVER_PRODUCT
+        && answer
+            .get("protocolVersion")
+            .is_some_and(|version| version.as_u64() != Some(PROTOCOL_VERSION))
+    {
+        return Err(CallError::Refused(
+            "This chat started with another version of Ghostex. Restart the chat.".to_string(),
+        ));
+    }
+    if !(200..300).contains(&status) || answer["ok"] == json!(false) {
+        let message = ["message", "error"]
+            .iter()
+            .find_map(|key| answer[*key].as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Ghostex answered with an error ({status})."));
+        return Err(CallError::Refused(message));
+    }
+    Ok(answer.get("result").cloned().unwrap_or(Value::Null))
+}
+
+/// Reads one HTTP answer: its status and its body, by `content-length`, in chunks or to the end of
+/// the connection. An answer that stops early is an error, never a shorter body.
+fn read_answer(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<(u16, Vec<u8>)> {
+    let mut answer = Answer {
+        stream,
+        deadline,
+        read: Vec::new(),
+    };
+    loop {
+        let head = answer.line_block()?;
+        let mut lines = head.split("\r\n");
+        let status: u16 = lines
+            .next()
+            .and_then(|line| line.split(' ').nth(1))
+            .and_then(|code| code.parse().ok())
+            .ok_or_else(broken)?;
+        // `100 Continue` and its kind come before the answer itself.
+        if (100..200).contains(&status) {
+            continue;
+        }
+        let field = |name: &str| {
+            head.split("\r\n").skip(1).find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.trim()
+                    .eq_ignore_ascii_case(name)
+                    .then(|| value.trim().to_string())
+            })
+        };
+        let chunked = field("transfer-encoding")
+            .is_some_and(|coding| coding.to_ascii_lowercase().contains("chunked"));
+        let body = if chunked {
+            answer.chunks()?
+        } else if let Some(length) = field("content-length") {
+            answer.take(length.parse().map_err(|_| broken())?)?
+        } else {
+            answer.rest()?
+        };
+        return Ok((status, body));
+    }
+}
+
+fn broken() -> std::io::Error {
+    std::io::ErrorKind::InvalidData.into()
+}
+
+struct Answer<'a> {
+    stream: &'a mut TcpStream,
+    deadline: Instant,
+    /// Read from the connection and not used yet.
+    read: Vec<u8>,
+}
+
+impl Answer<'_> {
+    /// Reads more; `false` at the end of the connection.
+    fn more(&mut self) -> std::io::Result<bool> {
+        let mut chunk = [0u8; 8192];
+        loop {
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            self.stream.set_read_timeout(Some(left))?;
+            match self.stream.read(&mut chunk) {
+                Ok(0) => return Ok(false),
+                Ok(count) => {
+                    self.read.extend_from_slice(&chunk[..count]);
+                    return Ok(true);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn must_read_more(&mut self) -> std::io::Result<()> {
+        match self.more()? {
+            true => Ok(()),
+            false => Err(std::io::ErrorKind::UnexpectedEof.into()),
+        }
+    }
+
+    /// Up to the next `end`, which is dropped.
+    fn until(&mut self, end: &[u8]) -> std::io::Result<Vec<u8>> {
+        let mut searched = 0;
+        loop {
+            let found = self.read[searched..]
+                .windows(end.len())
+                .position(|window| window == end);
+            if let Some(at) = found {
+                let part = self.read[..searched + at].to_vec();
+                self.read.drain(..searched + at + end.len());
+                return Ok(part);
+            }
+            searched = self.read.len().saturating_sub(end.len() - 1);
+            self.must_read_more()?;
+        }
+    }
+
+    fn line_block(&mut self) -> std::io::Result<String> {
+        Ok(String::from_utf8_lossy(&self.until(b"\r\n\r\n")?).into_owned())
+    }
+
+    fn take(&mut self, length: usize) -> std::io::Result<Vec<u8>> {
+        while self.read.len() < length {
+            self.must_read_more()?;
+        }
+        let rest = self.read.split_off(length);
+        Ok(std::mem::replace(&mut self.read, rest))
+    }
+
+    fn chunks(&mut self) -> std::io::Result<Vec<u8>> {
+        let mut body = Vec::new();
+        loop {
+            let line = self.until(b"\r\n")?;
+            let size = String::from_utf8_lossy(&line);
+            let size = size.split(';').next().unwrap_or_default().trim();
+            let size = usize::from_str_radix(size, 16).map_err(|_| broken())?;
+            if size == 0 {
+                return Ok(body);
+            }
+            body.extend(self.take(size)?);
+            self.until(b"\r\n")?;
+        }
+    }
+
+    fn rest(&mut self) -> std::io::Result<Vec<u8>> {
+        while self.more()? {}
+        Ok(std::mem::take(&mut self.read))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    fn answer(bytes: &'static [u8]) -> std::io::Result<(u16, Vec<u8>)> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let writer = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            for part in bytes.chunks(7) {
+                stream.write_all(part).unwrap();
+            }
+        });
+        let mut stream = TcpStream::connect(address).unwrap();
+        let read = read_answer(&mut stream, Instant::now() + Duration::from_secs(5));
+        writer.join().unwrap();
+        read
+    }
+
+    #[test]
+    fn reads_an_answer_by_length_in_chunks_and_to_the_end() {
+        let by_length =
+            answer(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}").unwrap();
+        assert_eq!(by_length, (200, b"{\"ok\":true}".to_vec()));
+        let chunked = answer(
+            b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 409 Conflict\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n{\"ok\"\r\n6;x=1\r\n:true}\r\n0\r\n\r\n",
+        )
+        .unwrap();
+        assert_eq!(chunked, (409, b"{\"ok\":true}".to_vec()));
+        let to_the_end = answer(b"HTTP/1.1 200 OK\r\n\r\n{}").unwrap();
+        assert_eq!(to_the_end, (200, b"{}".to_vec()));
+    }
+
+    #[test]
+    fn an_answer_cut_short_is_an_error() {
+        assert!(answer(b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{\"ok\":true}").is_err());
+        assert!(
+            answer(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n{\"ok\"\r\n")
+                .is_err()
+        );
+        assert!(answer(b"HTTP/1.1 200").is_err());
+    }
+
+    #[test]
+    fn only_plain_http_addresses_are_used() {
+        assert_eq!(
+            authority_of("http://127.0.0.1:58744"),
+            Some("127.0.0.1:58744".to_string())
+        );
+        assert_eq!(
+            authority_of("http://[::1]:58744/"),
+            Some("[::1]:58744".to_string())
+        );
+        assert_eq!(authority_of("https://127.0.0.1:58744"), None);
+        assert_eq!(authority_of("http://example.com"), None);
+    }
+}

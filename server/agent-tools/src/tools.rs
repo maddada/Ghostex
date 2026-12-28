@@ -1,7 +1,7 @@
-//! `ghostex tools mcp`: the stdio MCP server that gives a Native chat's agent Ghostex's own tools
-//! (crate::ghostex_tools). Every call goes to gxserver (`/api/callGhostexTool`) with the session's
+//! `ghostex-mcp tools mcp`: the stdio MCP server that gives a Native chat's agent Ghostex's own tools
+//! (catalog.rs). Every call goes to gxserver (`/api/callGhostexTool`) with the session's
 //! own token; gxserver answers with the command to run, after asking the user when it must, or with
-//! why not. This process then runs exactly that command, as the same CLI it is, in the agent's
+//! why not. This process then runs exactly that command with the `ghostex` CLI, in the agent's
 //! folder, and answers with what the command printed.
 //!
 //! CDXC:AgentSandbox 2026-12-19 WHY:
@@ -9,23 +9,21 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::args::Flags;
-use super::connectors_mcp::{session_from_env, target_from_env};
-use super::launchers::{cli_command, running_program};
-use super::mcp_stdio::McpStdio;
-use super::rpc::{request_gxserver_envelope, CliResult, Target, GXSERVER_PROTOCOL_VERSION};
+use crate::catalog;
+use crate::link::Link;
+use crate::stdio::McpStdio;
 
 /// Longer than the 30 minutes a card may wait.
-const CALL_TIMEOUT_MS: u64 = 35 * 60 * 1000;
-const CANCEL_TIMEOUT_MS: u64 = 10_000;
+const CALL_TIMEOUT: Duration = Duration::from_secs(35 * 60);
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(10);
 const EXIT_POLL: Duration = Duration::from_millis(20);
 /// How long the output is still read after the command ended, for one that left a helper behind
 /// holding its output open (a tunnel).
@@ -43,15 +41,29 @@ struct Call {
 struct Server {
     /// Resolved at the start, so a call after an update runs the new CLI at the same path.
     cli: PathBuf,
-    project_id: Option<String>,
-    session_id: Option<String>,
-    target: Target,
+    link: Link,
     stdio: McpStdio,
     /// By the JSON-RPC request's id.
     calls: Mutex<HashMap<String, Call>>,
     /// The client is not Claude Code or Codex (from `initialize`'s `clientInfo`), so tool schemas
-    /// omit `additionalProperties` and union `type` arrays (matching `connectors_mcp.rs`).
+    /// omit `additionalProperties` and union `type` arrays (matching `connectors.rs`).
     portable_schemas: AtomicBool,
+}
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// `program` started as the `ghostex` CLI: gxserver and the CLI are one program that goes by the
+/// name it is started with (`cli_command` in server/src/ghostex_cli/launchers.rs).
+fn cli_command(program: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.arg0("ghostex");
+    }
+    command
 }
 
 /// Ends a command and everything it started.
@@ -64,9 +76,9 @@ fn end(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("taskkill")
+        let _ = Command::new("taskkill")
             .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .creation_flags(crate::platform::process::CREATE_NO_WINDOW)
+            .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -102,16 +114,6 @@ impl Server {
         self.calls.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn post(&self, path: &str, mut params: Value, timeout_ms: u64) -> CliResult<Value> {
-        params["projectId"] = json!(self.project_id);
-        params["sessionId"] = json!(self.session_id);
-        let mut flags = Flags::default();
-        flags.insert_text("timeout", &timeout_ms.to_string());
-        let body = json!({ "params": params, "protocolVersion": GXSERVER_PROTOCOL_VERSION });
-        let envelope = request_gxserver_envelope(&self.target, path, &body, &flags)?;
-        Ok(envelope.get("result").cloned().unwrap_or(Value::Null))
-    }
-
     /// Takes note of a call, before its thread starts, so a cancellation right behind it finds it.
     fn register(&self, request_key: &str) -> String {
         let call_id = uuid::Uuid::new_v4().to_string();
@@ -127,14 +129,14 @@ impl Server {
     }
 
     fn call_tool(&self, request_key: &str, call_id: &str, params: &Value) -> Value {
-        let answer = self.post(
+        let answer = self.link.call(
             "/api/callGhostexTool",
             json!({
                 "tool": params.get("name"),
                 "arguments": params.get("arguments").filter(|arguments| arguments.is_object()),
                 "callId": call_id,
             }),
-            CALL_TIMEOUT_MS,
+            CALL_TIMEOUT,
         );
         let result = match answer {
             Ok(answer) => match (&answer["run"]["args"], answer["refused"].as_str()) {
@@ -176,7 +178,7 @@ impl Server {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            command.creation_flags(crate::platform::process::CREATE_NO_WINDOW);
+            command.creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = {
             // Under the lock, so a cancellation either stops it here or finds its pid.
@@ -253,10 +255,10 @@ impl Server {
             }
             call.id.clone()
         };
-        let _ = self.post(
+        let _ = self.link.post(
             "/api/cancelGhostexToolCall",
             json!({ "callId": waiting }),
-            CANCEL_TIMEOUT_MS,
+            CANCEL_TIMEOUT,
         );
     }
 
@@ -296,21 +298,21 @@ fn handle(server: &Arc<Server>, message: &Value) {
             );
             json!({
                 "capabilities": { "tools": {} },
-                "instructions": crate::ghostex_tools::SERVER_ABOUT,
+                "instructions": catalog::SERVER_ABOUT,
                 "protocolVersion": params
                     .get("protocolVersion")
                     .filter(|version| version.is_string())
                     .cloned()
                     .unwrap_or_else(|| json!("2024-11-05")),
                 "serverInfo": {
-                    "name": crate::ghostex_tools::MCP_SERVER_NAME,
+                    "name": catalog::MCP_SERVER_NAME,
                     "version": env!("CARGO_PKG_VERSION"),
                 },
             })
         }
         "ping" => json!({}),
         "tools/list" => json!({
-            "tools": crate::ghostex_tools::tool_list_for(
+            "tools": catalog::tool_list_for(
                 server.portable_schemas.load(Ordering::SeqCst),
             ),
         }),
@@ -342,19 +344,17 @@ fn handle(server: &Arc<Server>, message: &Value) {
         .send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
 }
 
-pub(super) fn run() -> CliResult<()> {
+/// Serves the tools until the agent closes them; `cli` is the `ghostex` program their commands run.
+pub fn run(cli: PathBuf) {
     // A command that ends before it read its input must not end this server with it.
     #[cfg(unix)]
     // SAFETY: it only changes what this process does when a pipe it writes to is closed.
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }
-    let (project_id, session_id) = session_from_env();
     let server = Arc::new(Server {
-        cli: running_program()?,
-        project_id,
-        session_id,
-        target: target_from_env()?,
+        cli,
+        link: Link::from_env(),
         stdio: McpStdio::new(),
         calls: Mutex::new(HashMap::new()),
         portable_schemas: AtomicBool::new(false),
@@ -377,5 +377,4 @@ pub(super) fn run() -> CliResult<()> {
         }
     }
     server.end_all();
-    Ok(())
 }

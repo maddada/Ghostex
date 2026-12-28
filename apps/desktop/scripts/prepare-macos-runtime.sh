@@ -423,7 +423,7 @@ resolve_gxserver_marketing_version() {
 }
 
 build_gxserver_rust_if_needed() {
-	local cargo_bin cargo_target output_path
+	local agent_tools_path cargo_bin cargo_target output_path
 	local marketing_version
 	if [[ ! -f "$GXSERVER_RS_ROOT/Cargo.toml" ]]; then
 		cat >&2 <<EOF
@@ -436,14 +436,22 @@ EOF
 	fi
 	cargo_target="$(gxserver_rust_cargo_target)"
 	output_path="$GXSERVER_RS_ROOT/target/$cargo_target/release/gxserver"
+	# What every chat runs for Ghostex's own tools (server/agent-tools), built with gxserver.
+	agent_tools_path="$(dirname "$output_path")/ghostex-mcp"
 	GXSERVER_RUST_BIN=""
+	AGENT_TOOLS_BIN=""
 	if [[ "$GHOSTEX_MACOS_USE_PREBUILT_NATIVE_BINS" == "1" ]]; then
 		if [[ ! -x "$output_path" ]] || ! binary_supports_macos_arch "$output_path" "$GHOSTEX_MACOS_ARCH"; then
 			echo "Prebuilt Rust gxserver binary is missing or wrong arch ($GHOSTEX_MACOS_ARCH): $output_path" >&2
 			exit 1
 		fi
+		if [[ ! -x "$agent_tools_path" ]] || ! binary_supports_macos_arch "$agent_tools_path" "$GHOSTEX_MACOS_ARCH"; then
+			echo "Prebuilt ghostex-mcp binary is missing or wrong arch ($GHOSTEX_MACOS_ARCH): $agent_tools_path" >&2
+			exit 1
+		fi
 		echo "Using prebuilt Rust gxserver at $output_path"
 		GXSERVER_RUST_BIN="$output_path"
+		AGENT_TOOLS_BIN="$agent_tools_path"
 		return 0
 	fi
 	cargo_bin="$(resolve_gxserver_rust_cargo)"
@@ -484,13 +492,18 @@ EOF
 		# never reaches cargo, build scripts or the compiler wrapper.
 		unset GHOSTEX_COMPONENT_SIGNING_KEY
 		GHOSTEX_GPUI_MARKETING_VERSION="$marketing_version" \
-			"$cargo_bin" build --release --bin gxserver --manifest-path "$GXSERVER_RS_ROOT/Cargo.toml" --target "$cargo_target" ${cargo_profile_args[@]+"${cargo_profile_args[@]}"}
+			"$cargo_bin" build --release --bin gxserver --bin ghostex-mcp --manifest-path "$GXSERVER_RS_ROOT/Cargo.toml" --target "$cargo_target" ${cargo_profile_args[@]+"${cargo_profile_args[@]}"}
 	)
 	if ! binary_supports_macos_arch "$output_path" "$GHOSTEX_MACOS_ARCH"; then
 		echo "Rust gxserver binary does not contain $GHOSTEX_MACOS_ARCH: $output_path" >&2
 		exit 1
 	fi
+	if ! binary_supports_macos_arch "$agent_tools_path" "$GHOSTEX_MACOS_ARCH"; then
+		echo "ghostex-mcp binary does not contain $GHOSTEX_MACOS_ARCH: $agent_tools_path" >&2
+		exit 1
+	fi
 	GXSERVER_RUST_BIN="$output_path"
+	AGENT_TOOLS_BIN="$agent_tools_path"
 }
 
 # Builds the tray icon's helper (apps/tray-helper), a crate of its own, for the package's
@@ -570,6 +583,7 @@ gxserver_rust_package_supports_macos_arch() {
 	for binary_path in \
 		"$target_dir/bin/gxserver" \
 		"$target_dir/bin/ghostex" \
+		"$target_dir/bin/ghostex-mcp" \
 		"$target_dir/bin/zmx"; do
 		if ! binary_supports_macos_arch "$binary_path" "$GHOSTEX_MACOS_ARCH"; then
 			return 1
@@ -659,6 +673,7 @@ package_gxserver_rust_package() {
 	local package_version="$3"
 	local tray_bin="$4"
 	local screen_bin="$5"
+	local agent_tools_bin="$6"
 	# CDXC:Release 2026-06-22-16:17: Local and release macOS builds no longer keep the deleted gxserver/ TypeScript source tree. Assemble the Rust daemon package directly from server and app-owned tool binaries so `cargo xtask start` never cds into gxserver/ for the default packaged daemon.
 	# CDXC:Build 2026-06-22-23:23: zmx remains required.
 	# CDXC:Release 2026-10-22 WHY: the package no longer ships the TypeScript-era npm package.json, README.md and dist/protocol exports (about 0.2 MB of the download). Nothing reads them: the app, the CLI, `cargo xtask start` and the remote install use only bin/ and build-identity.json, and the Linux remote package dropped the same files on 2026-07-13 (server/package-remote-linux.mjs).
@@ -666,6 +681,9 @@ package_gxserver_rust_package() {
 	rm -rf "$package_dir"
 	mkdir -p "$package_dir"
 	"$SCRIPT_DIR/package-macos-gxserver-bundles.sh" "$package_dir" "$rust_bin" "$WEB_DIR/bin/zmx" "$package_version" "$tray_bin" "$screen_bin"
+	# A loose program, not a bundle: it only talks to gxserver on this Mac, so macOS never asks for it.
+	cp "$agent_tools_bin" "$package_dir/bin/ghostex-mcp"
+	chmod 755 "$package_dir/bin/ghostex-mcp"
 	write_gxserver_package_build_identity "$package_dir" "$package_version"
 }
 
@@ -896,10 +914,11 @@ package_gxserver_if_needed() {
 	build_screen_helper
 	package_version="$(gxserver_rust_package_version)"
 	package_digest="$(fingerprint_inputs \
-		--value "gxserver-package-v12-screen-helper" \
+		--value "gxserver-package-v13-agent-tools" \
 		--value "arch=$GHOSTEX_MACOS_ARCH" \
 		--value "version=$package_version" \
 		--value "rust=$(path_identity "$rust_bin")" \
+		--value "agent-tools=$(path_identity "$AGENT_TOOLS_BIN")" \
 		--value "tray=$(path_identity "$TRAY_HELPER_BIN")" \
 		--value "screen=$(path_identity "$SCREEN_HELPER_BIN")" \
 		--path "$SCRIPT_DIR/prepare-macos-runtime.sh" \
@@ -911,7 +930,7 @@ package_gxserver_if_needed() {
 		--path "$GXSERVER_RS_ROOT/Cargo.lock" \
 		--path "$WEB_DIR/bin/zmx")"
 	local cache_outputs=("$target_dir/build-identity.json" "$target_dir/bin/gxserver")
-	cache_outputs+=("$target_dir/bin/ghostex")
+	cache_outputs+=("$target_dir/bin/ghostex" "$target_dir/bin/ghostex-mcp")
 	if cache_matches "gxserver-package-$GHOSTEX_MACOS_ARCH" "$package_digest" "${cache_outputs[@]}" &&
 		gxserver_package_supports_macos_arch "$target_dir"; then
 		# CDXC:Release 2026-06-08-16:23: Web/gxserver is also shared across dual-architecture release passes. Do not accept a cache hit unless the staged gxserver and zmx binaries match the requested architecture, or Intel and arm64 DMGs can silently inherit the previous pass's native artifacts.
@@ -920,7 +939,7 @@ package_gxserver_if_needed() {
 	fi
 
 	echo "Packaging Rust gxserver with $rust_bin"
-	package_gxserver_rust_package "$package_dir" "$rust_bin" "$package_version" "$TRAY_HELPER_BIN" "$SCREEN_HELPER_BIN"
+	package_gxserver_rust_package "$package_dir" "$rust_bin" "$package_version" "$TRAY_HELPER_BIN" "$SCREEN_HELPER_BIN" "$AGENT_TOOLS_BIN"
 	rm -rf "$target_dir"
 	cp -R "$package_dir" "$target_dir"
 	write_cache_stamp "gxserver-package-$GHOSTEX_MACOS_ARCH" "$package_digest"

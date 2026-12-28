@@ -245,7 +245,7 @@ phase_build_server() {
 	(
 		cd "$gxserver_root"
 		GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
-			"$cargo_bin" build --release --bin gxserver --manifest-path "$gxserver_root/Cargo.toml" --target aarch64-apple-darwin ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
+			"$cargo_bin" build --release --bin gxserver --bin ghostex-mcp --manifest-path "$gxserver_root/Cargo.toml" --target aarch64-apple-darwin ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
 	)
 }
 

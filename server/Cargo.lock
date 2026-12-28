@@ -1372,6 +1372,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghostex-agent-tools"
+version = "0.1.0"
+dependencies = [
+ "ghostex-gx-protocol",
+ "ghostex-paths",
+ "libc",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "ghostex-docs"
 version = "0.1.0"
 dependencies = [
@@ -1571,6 +1582,7 @@ dependencies = [
  "crossterm",
  "futures-util",
  "ghostex-agent-sync",
+ "ghostex-agent-tools",
  "ghostex-editor-client",
  "ghostex-gx-chat-core",
  "ghostex-gx-cloud",
@@ -1616,6 +1628,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "ghostex-agent-sync",
+ "ghostex-agent-tools",
  "ghostex-docs",
  "ghostex-find",
  "ghostex-gx-chat-core",

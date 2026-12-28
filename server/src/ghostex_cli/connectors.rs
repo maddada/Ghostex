@@ -243,7 +243,10 @@ pub fn connectors_command(args: &[String]) -> CliResult<()> {
         "remove" | "rm" => super::connectors_servers::remove(rest, params, flags),
         "gh" | "gws" => cli_command(subcommand, rest, params, flags, open),
         "executor" => super::connectors_executor::executor_command(rest, params, flags, open_in_browser),
-        "mcp" => super::connectors_mcp::run(),
+        "mcp" => {
+            ghostex_agent_tools::connectors::run();
+            Ok(())
+        }
         other => Err(CliError::Other(format!(
             "Unknown connectors command \"{other}\". Use how, setup, check, open, guide, status, list, map, check-login, reload, main, add, reconnect, remove, sign-in, sign-out, refresh, connect, disconnect, tools, call, rules, rule, gh, gws or executor."
         ))),

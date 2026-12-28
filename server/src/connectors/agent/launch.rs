@@ -24,7 +24,7 @@ use crate::paths::{get_gxserver_paths, GxserverPaths};
 use ghostex_settings_catalog::permission_level::PermissionLevel;
 
 /// The MCP server's name in Claude and Codex: its tools read `mcp__ghostex-connectors__<tool>`.
-pub(crate) const CONNECTORS_MCP_SERVER_NAME: &str = "ghostex-connectors";
+pub(crate) use ghostex_agent_tools::connectors::SERVER_NAME as CONNECTORS_MCP_SERVER_NAME;
 
 /// CDXC:Connectors 2026-12-12 FIX:
 /// GitHub #1597: Codex 0.177.3 refuses even tool discovery under `never` when the GBot's secret-folder profile limits disk writes. Only the bundled gateway in a Full GBot terminal gets this default. Its session token binds every call to the workspace and gxserver still enforces read-only GBots, Ask cards and Never. Native Codex already allows MCP prompts through its granular policy.
@@ -86,9 +86,11 @@ const MCP_SESSION_ENV: [&str; 5] = [
     "GHOSTEX_SESSION_TOKEN",
 ];
 
-/// The `ghostex` CLI shipped beside this gxserver, else `ghostex` on PATH.
-fn cli_executable() -> String {
-    crate::ghostex_cli::launchers::sibling_cli_executable()
+/// The program that serves the connector tools: the small `ghostex-mcp` shipped beside this
+/// gxserver, else the `ghostex` CLI, which takes the same arguments.
+fn server_executable() -> String {
+    crate::ghostex_cli::launchers::sibling_agent_tools_executable()
+        .unwrap_or_else(crate::ghostex_cli::launchers::sibling_cli_executable)
 }
 
 const MCP_ARGS: [&str; 2] = ["connectors", "mcp"];
@@ -101,7 +103,7 @@ fn mcp_config_file(paths: &GxserverPaths) -> PathBuf {
 fn write_mcp_config(path: &Path) -> std::io::Result<()> {
     let config = json!({
         "mcpServers": {
-            CONNECTORS_MCP_SERVER_NAME: { "command": cli_executable(), "args": MCP_ARGS },
+            CONNECTORS_MCP_SERVER_NAME: { "command": server_executable(), "args": MCP_ARGS },
         }
     });
     let text = serde_json::to_string_pretty(&config).unwrap_or_default();
@@ -202,7 +204,7 @@ fn connector_tool_args(family: &str, full_gbot_terminal: bool) -> Option<Vec<Str
         }
         _ => {
             let json_text = |value: Value| serde_json::to_string(&value).unwrap_or_default();
-            let cli = cli_executable();
+            let cli = server_executable();
             let mut args = Vec::new();
             for (key, value) in [
                 ("command", json_text(json!(cli))),
@@ -259,7 +261,7 @@ pub(crate) fn acp_connector_mcp_servers(family: &str) -> Value {
         .collect();
     json!([{
         "name": CONNECTORS_MCP_SERVER_NAME,
-        "command": cli_executable(),
+        "command": server_executable(),
         "args": MCP_ARGS,
         "env": env,
     }])
@@ -283,7 +285,7 @@ pub(crate) fn opencode_connector_config_content(existing: Option<&str>) -> Optio
         },
         None => json!({}),
     };
-    let mut command = vec![cli_executable()];
+    let mut command = vec![server_executable()];
     command.extend(MCP_ARGS.iter().map(|arg| arg.to_string()));
     let environment: serde_json::Map<String, Value> = session_env_values()
         .into_iter()

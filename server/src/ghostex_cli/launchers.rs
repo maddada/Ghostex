@@ -1756,6 +1756,19 @@ mod tests {
     }
 }
 
+/// The small program that serves the agents' own tool servers (server/agent-tools), beside this
+/// gxserver; `None` in an install without it, where the `ghostex` CLI serves them.
+pub(crate) fn sibling_agent_tools_executable() -> Option<String> {
+    let gxserver = std::env::current_exe().ok()?;
+    let gxserver = std::fs::canonicalize(&gxserver).unwrap_or(gxserver);
+    let program = package_bin_dir(&gxserver)?.join(if cfg!(windows) {
+        "ghostex-mcp.exe"
+    } else {
+        "ghostex-mcp"
+    });
+    is_executable_file_sync(&program).then(|| program.to_string_lossy().into_owned())
+}
+
 /// The `ghostex` CLI shipped beside the running gxserver, else `ghostex` on PATH: what gxserver
 /// tells an agent it starts to run, so the CLI matches the gxserver it talks to (a shell's PATH
 /// may find another Ghostex's).

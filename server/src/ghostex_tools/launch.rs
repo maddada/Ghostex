@@ -6,10 +6,23 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-/// The MCP server's name: its tools read `mcp__ghostex__<tool>`.
-pub const MCP_SERVER_NAME: &str = "ghostex";
+use ghostex_agent_tools::catalog::MCP_SERVER_NAME;
 
-const MCP_ARGS: [&str; 2] = ["tools", "mcp"];
+/// The program that serves the tools and its arguments: the small `ghostex-mcp` shipped beside this
+/// gxserver, told which `ghostex` runs the commands, else that CLI itself. A full path, or
+/// `ghostex` from the agent's PATH when this install has no CLI beside gxserver.
+fn tools_server() -> (String, Vec<String>) {
+    use crate::ghostex_cli::launchers::{sibling_agent_tools_executable, sibling_cli_executable};
+    let cli = sibling_cli_executable();
+    let mut args = vec!["tools".to_string(), "mcp".to_string()];
+    match sibling_agent_tools_executable().filter(|_| Path::new(&cli).is_absolute()) {
+        Some(program) => {
+            args.extend(["--cli".to_string(), cli]);
+            (program, args)
+        }
+        None => (cli, args),
+    }
+}
 
 /// The families whose Native host opens an ACP session that takes `mcpServers` for Ghostex's own
 /// tools (`ghostex tools mcp`).
@@ -77,11 +90,11 @@ pub(crate) fn acp_ghostex_mcp_server(family: &str) -> Option<Value> {
     if cfg!(test) || !ACP_GHOSTEX_TOOLS_FAMILIES.contains(&family) {
         return None;
     }
-    let cli = crate::ghostex_cli::launchers::sibling_cli_executable();
+    let (program, args) = tools_server();
     Some(json!({
         "name": MCP_SERVER_NAME,
-        "command": cli,
-        "args": MCP_ARGS,
+        "command": program,
+        "args": args,
         "env": session_env_values(),
     }))
 }
@@ -257,15 +270,15 @@ pub(crate) fn native_tool_args(family: &str) -> Vec<String> {
     if cfg!(test) || family != "codex" {
         return Vec::new();
     }
-    let cli = crate::ghostex_cli::launchers::sibling_cli_executable();
+    let (program, args) = tools_server();
     let text = |value: Value| serde_json::to_string(&value).unwrap_or_default();
     let mut settings = vec![
-        ("command", text(json!(cli))),
-        ("args", text(json!(MCP_ARGS))),
+        ("command", text(json!(program))),
+        ("args", text(json!(args))),
         ("env_vars", text(json!(session_env()))),
         ("tool_timeout_sec", TOOL_TIMEOUT_SECONDS.to_string()),
     ];
-    if Path::new(&cli).is_absolute() {
+    if Path::new(&program).is_absolute() {
         settings.push(("default_tools_approval_mode", text(json!("approve"))));
     }
     settings
@@ -278,13 +291,3 @@ pub(crate) fn native_tool_args(family: &str) -> Vec<String> {
         })
         .collect()
 }
-
-/// What the server says it is for. An agent reads it beside the tools, so it also carries the rule
-/// for using them.
-///
-/// CDXC:AgentSandbox 2026-12-19 DECISION:
-/// User (Q1997 to Q1999): Native chats have the tools and Terminal-based ones the command, and an agent is told which it has.
-///
-/// CDXC:AgentSandbox 2026-12-19 WHY:
-/// The rule is here and not in the Ghostex note: Codex keeps the developer instructions a conversation started with, so a chat switched between Native and Terminal-based, or started before it had the tools, would go on with the wrong ones. It does announce this text when the server comes, and says the server went, on every resume; it shows only the first 250 characters there, so the rule comes first (measured on 0.179.0).
-pub const SERVER_ABOUT: &str = "Ghostex's commands as tools: call them instead of running `ghostex` in the shell. Words join with underscores and flags keep their names (`ghostex needs-you add` is needs_you_add); the tool `ghostex` runs any other command. Your sandbox may cut a `ghostex` run in the shell off from Ghostex, so wherever you are told to run one, call its tool: `ghostex needs-you add \"Pick a color\" --answer Red --answer Blue` is needs_you_add with {\"title\": \"Pick a color\", \"answer\": [\"Red\", \"Blue\"]}, and `ghostex agents close <ref>` is ghostex with {\"args\": [\"agents\", \"close\", \"<ref>\"]}. They show the user a Live page, ask them something or add a to-do, request a secret, report a work item, read other chats, and message or start agents. The user is asked before a call messages or starts an agent or changes something else. Only `ghostex visual build` is for the shell: it just writes a file.";

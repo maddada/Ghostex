@@ -1328,7 +1328,15 @@ fn print_isolation(server: &Server) -> Res {
 fn build_binaries() -> Res {
     println!("Building the debug gxserver and ghostex CLI (server/)...");
     let status = Command::new("cargo")
-        .args(["build", "--bin", "gxserver", "--bin", "ghostex"])
+        .args([
+            "build",
+            "--bin",
+            "gxserver",
+            "--bin",
+            "ghostex",
+            "--bin",
+            "ghostex-mcp",
+        ])
         .current_dir(root().join("server"))
         .stdin(Stdio::null())
         .status()?;
@@ -1371,11 +1379,20 @@ fn prepare_folder(server: &Server, debug: &Path, linked: bool) -> Res {
     prepare_loose_programs(&bin, debug, linked)
 }
 
+/// The small program chats run for Ghostex's own tools (server/agent-tools).
+#[cfg(not(target_os = "macos"))]
+const AGENT_TOOLS: &str = "ghostex-mcp";
+
 /// Linux and Windows: copies (or, `linked`, links) of the programs beside a `zmx` link. On Linux
 /// `ghostex` is a link to gxserver, as in a package.
 #[cfg(not(target_os = "macos"))]
 fn prepare_loose_programs(bin: &Path, debug: &Path, linked: bool) -> Res {
-    for binary in ["gxserver", "ghostex"] {
+    for binary in ["gxserver", "ghostex", AGENT_TOOLS] {
+        // An older build has no small tools program: its chats start `ghostex` for them.
+        if binary == AGENT_TOOLS && !debug.join(AGENT_TOOLS).is_file() {
+            let _ = fs::remove_file(bin.join(AGENT_TOOLS));
+            continue;
+        }
         #[cfg(unix)]
         if linked {
             let link = bin.join(binary);
