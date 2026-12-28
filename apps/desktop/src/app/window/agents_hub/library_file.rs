@@ -38,7 +38,7 @@ impl GpuiAgentsHubModalWindow {
             .pt(px(18.0))
             .pb(px(14.0))
             .gap(px(10.0))
-            .child(self.render_back(cx))
+            .children(self.render_back(cx))
             .child(detail_head(
                 &hp,
                 Some(lead_icon(&hp, ICON_FILE_TEXT)),
@@ -77,7 +77,7 @@ impl GpuiAgentsHubModalWindow {
         } else {
             self.editor_or_cover(&hp, &target.path, cx)
         };
-        page_frame(&hp)
+        page_frame()
             .child(head)
             .child(hairline(&hp))
             .child(v_flex().flex_1().min_h_0().w_full().child(body))
