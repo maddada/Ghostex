@@ -178,7 +178,17 @@ pub(super) fn stepped_in(
             dollars(limit)
         ));
     }
-    Some((format!("{made} for {}", dollars(cost)), detail))
+    let price = paid(&used, item["actualCostUsd"].as_f64(), cost);
+    Some((format!("{made} for {price}"), detail))
+}
+
+/// "$0.04", unless the service didn't say and the price in the list is only a guess.
+pub(super) fn paid(model: &CatalogModel, told: Option<f64>, cost: f64) -> String {
+    if model.price_is_a_guess && told.is_none() {
+        "a price Ghostex doesn't know".to_string()
+    } else {
+        dollars(cost)
+    }
 }
 
 /// Puts [`stepped_in`] in the chat that asked for the picture, once for each paid one.

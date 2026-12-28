@@ -568,6 +568,11 @@ pub(crate) async fn run_generate(
             .iter()
             .find(|known| known.provider == model.provider && known.id == model.model)
             .cloned()
+            .map(|mut known| {
+                // An older Ghostex there doesn't say that it guessed.
+                known.price_is_a_guess |= known.live && !known.price_label.contains('$');
+                known
+            })
             .unwrap_or_else(|| catalog::lookup_or_synthesize(model, kind))
     };
     let first_info = info_of(&primary);
@@ -601,7 +606,7 @@ pub(crate) async fn run_generate(
             })
             .and_then(|alt| {
                 let c = cost_of(&alt);
-                (c + 0.001 < est_cost).then_some((alt, c))
+                (!alt.price_is_a_guess && c + 0.001 < est_cost).then_some((alt, c))
             });
 
         if let Some((ref pid, ref sid)) = session_ctx {
@@ -1123,10 +1128,10 @@ pub(crate) async fn execute_resolved_on_main(
             }
             let cost = output.actual_cost_usd.unwrap_or(est_cost_usd);
             store::note_spend(&paths, &id, used_model.provider, cost);
+            let price = second_model::paid(&info, output.actual_cost_usd, cost);
             bad(format!(
-                "The {} was made for {}, but it couldn't be kept: {error}",
-                kind.noun(),
-                dollars(cost)
+                "The {} was made for {price}, but it couldn't be kept: {error}",
+                kind.noun()
             ))
         })?;
 
