@@ -549,7 +549,15 @@ impl Render for NativeChatView {
                 p.background
             })
             .text_color(p.primary)
-            .capture_any_mouse_down(|_, window, _| super::focus::reclaim_keyboard_focus(window))
+            .capture_any_mouse_down(
+                cx.listener(|chat, event: &gpui::MouseDownEvent, window, _| {
+                    super::focus::reclaim_keyboard_focus(window);
+                    if event.button == gpui::MouseButton::Left && chat.press_closes_composer_menu()
+                    {
+                        window.prevent_default();
+                    }
+                }),
+            )
             .capture_action(cx.listener(Self::scroll_bottom_action))
             .capture_action(cx.listener(Self::tray_hotkey_action))
             .capture_action(cx.listener(Self::open_search_action))

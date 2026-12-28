@@ -1140,6 +1140,14 @@ impl NativeChatView {
         }
     }
 
+    /// Whether the press landing now is the one that closes the chat box's right-click menu.
+    ///
+    /// CDXC:SessionChat 2026-12-28 WHY: The text selected in the chat box has to stay selected and highlighted after a click beside its menu, as with a system menu and in every other text field (`layer_element` in window/text_field_menu.rs). So such a press leaves the keyboard in the chat box (render.rs prevents its default), and the box ignores it. Buttons still take it: a click on another menu's button opens that menu at once.
+    pub(super) fn press_closes_composer_menu(&self) -> bool {
+        self.chat_menu_is_open(COMPOSER_MENU_TRIGGER)
+            || self.menu_toggle.just_dismissed(COMPOSER_MENU_TRIGGER)
+    }
+
     /// A pick of Cut, Copy, Paste or Select All in the chat box's right-click menu: the field's
     /// own action, dispatched from the field as a key binding or the system menu would.
     pub(super) fn composer_edit_command(

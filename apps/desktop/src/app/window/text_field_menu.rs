@@ -698,7 +698,14 @@ fn layer_element(window: AnyWindowHandle) -> Option<AnyElement> {
         .w(frame.size.width)
         .h(frame.size.height)
         .occlude()
-        .on_mouse_down_out(|_, _, cx| close_text_field_menu(cx));
+        .on_mouse_down_out(|event, window, cx| {
+            // CDXC:ContextMenus 2026-12-28 WHY: Without this the press moved the keyboard off the
+            // field or its caret elsewhere, and the selected text lost its highlight.
+            if event.button == gpui::MouseButton::Left {
+                window.prevent_default();
+            }
+            close_text_field_menu(cx)
+        });
     // The desktop draws the menu in its host window above this one; this window keeps only the
     // frame it covers, so nothing under it lights up or takes a click.
     #[cfg(ghostex_web)]
