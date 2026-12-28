@@ -24,11 +24,16 @@ pub fn become_small(args: &[String]) {
         let Some(program) = small_program() else {
             return;
         };
-        let _ = std::process::Command::new(program)
+        let error = std::process::Command::new(&program)
             .arg0("ghostex")
             .arg("acp-host")
             .args(args)
             .exec();
+        // The chat works without it, only with more memory, so this is all that tells.
+        eprintln!(
+            "Ghostex carries this chat itself, because {} didn't start: {error}",
+            program.display()
+        );
     }
     #[cfg(not(target_os = "linux"))]
     let _ = args;
@@ -41,8 +46,8 @@ fn small_program() -> Option<PathBuf> {
     if out_of_folder(&program).is_some() {
         return None;
     }
-    let small = program.parent()?.join(FOLDER).join("ghostex");
-    small.is_file().then_some(small)
+    // A missing file fails to start and is told there; every Linux package brings it.
+    Some(program.parent()?.join(FOLDER).join("ghostex"))
 }
 
 /// For the small program's own path, the folder gxserver and the `ghostex` CLI are in.

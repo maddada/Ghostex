@@ -328,11 +328,14 @@ pub(crate) fn through_account(chat: Option<&str>, codex: Option<String>) -> Vec<
     if !belongs(&CodexWorkerDirs::current(), chat) {
         return vec![(HISTORY_ENV.to_string(), String::new())];
     }
+    // The chat keeps this path for its whole life, and a version the user goes back to has no small
+    // chat program (acp/small_program.rs), so the CLI beside it is named instead.
+    let program = match crate::acp::small_program::out_of_folder(&program) {
+        Some(_) => crate::ghostex_cli::launchers::sibling_cli_executable(),
+        None => program.to_string_lossy().into_owned(),
+    };
     vec![
-        (
-            "XSWAP_CODEX_BIN".to_string(),
-            program.to_string_lossy().into_owned(),
-        ),
+        ("XSWAP_CODEX_BIN".to_string(), program),
         (EXEC_ENV.to_string(), codex),
         // `codex app-server` names no chat, so a worker's chat is settled here.
         (HISTORY_ENV.to_string(), HISTORY_NEW.to_string()),
