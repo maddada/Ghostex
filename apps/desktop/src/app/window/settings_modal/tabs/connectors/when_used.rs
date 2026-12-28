@@ -17,6 +17,10 @@ const WHEN_USED: &str = "whenUsed";
 const WITH_EVERY_CHAT: &str = "withEveryChat";
 
 impl ConnectorsTab {
+    pub(super) fn starts_when_used(&self, cx: &Context<Self>) -> bool {
+        self.store.read(cx).values().bool(SWITCH)
+    }
+
     pub(super) fn when_used_section(
         &mut self,
         p: &SettingsPalette,
@@ -24,7 +28,11 @@ impl ConnectorsTab {
     ) -> Option<Div> {
         let store = self.store.clone();
         let values = store.read(cx).values().clone();
-        let on = values.bool(SWITCH);
+        let on = self.starts_when_used(cx);
+        if on && !self.programs_asked {
+            // Turned on since the page was opened, here or on the phone.
+            self.read_map(cx);
+        }
         let mut rows = vec![toggle_field(
             self,
             p,
@@ -45,10 +53,10 @@ impl ConnectorsTab {
             for program in &programs {
                 rows.push(self.program_row(p, program, &every_chat, cx));
             }
-            if programs.is_empty() && self.map.is_some() {
+            if programs.is_empty() && self.programs_known {
                 rows.push(settings_note_row(
                     p,
-                    "Claude and Codex have no connectors of their own that run on this computer.",
+                    "There is nothing to start later: Claude and Codex have no connectors of their own that run on this computer, or an administrator manages them.",
                 ));
             }
         }

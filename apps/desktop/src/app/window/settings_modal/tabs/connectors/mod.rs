@@ -75,6 +75,9 @@ pub(crate) struct ConnectorsTab {
     /// The last `/api/readConnectorsMap` answer, and why the last read failed.
     map: Option<Value>,
     map_error: Option<String>,
+    /// Whether the last read asked for the connectors this computer runs, and whether `map` has them.
+    programs_asked: bool,
+    programs_known: bool,
     /// The page was the active one at the last store change, to read again when it comes back.
     was_active: bool,
     /// The next read while the Executor CLI installs.
@@ -140,6 +143,8 @@ impl ConnectorsTab {
             view: view::View::Home,
             map: None,
             map_error: None,
+            programs_asked: false,
+            programs_known: false,
             was_active: true,
             pending_reread: None,
             connect: None,

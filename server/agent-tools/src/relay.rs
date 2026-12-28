@@ -9,36 +9,34 @@
 //! CDXC:Connectors 2026-12-28 WHY:
 //! The agent can't wait for the program at its start (that is the memory this saves), so what it asks then comes from the last time the program ran. The saved copy is per agent and protocol version, because a connector may answer Claude and Codex differently, and Codex refuses a version it did not ask for. `server/discover`, the newer protocol's first question, is refused like a connector that doesn't know it would: both Claude Code 2.1.358 and Codex 0.180.0 then ask the older `initialize`, which every connector answers.
 //! Messages are passed on as the bytes they came in: a screenshot is megabytes, and rebuilding a tool's schema would put its fields in another order than the model gets without the relay.
-//! SEE-ALSO: server/src/connectors/agent/when_used.rs (who puts it in a chat, and reads what to start).
+//! The agent is told only that a program ended, with its code: the program's own words can name keys and paths, and without the relay they reach the agent's log, never the model. They still go to that log.
+//! SEE-ALSO: relay_program.rs (the program itself), server/src/connectors/agent/when_used.rs (who puts it in a chat, and reads what to start).
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, PoisonError};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 
 use crate::relay_lists::{self, Lists, ListsFile, LISTS};
+use crate::relay_program::{how_it_ended, RealProgram, QUICK_STOP_WAIT};
 use crate::stdio::McpStdio;
 
 /// How long a program stays after its last call.
 pub const IDLE: Duration = Duration::from_secs(10 * 60);
-/// `npx` and `uvx` may download the program first.
-const START_LIMIT: Duration = Duration::from_secs(120);
-/// How long a program that was told to stop may take to end by itself.
-const STOP_WAIT: Duration = Duration::from_secs(3);
-/// The same when the chat itself is ending: Claude and Codex end their connectors within seconds.
-const QUICK_STOP_WAIT: Duration = Duration::from_millis(500);
-/// The ids of the relay's own questions to the program.
+/// How long a program may take to start, unless its own settings give it longer: `npx` and `uvx`
+/// may download it first.
+pub const START_LIMIT: Duration = Duration::from_secs(120);
+/// How often a call that waits for the program's start is said to be on its way.
+const PROGRESS_EVERY: Duration = Duration::from_secs(5);
+/// The ids of the relay's own questions to the program, and of the program's to the agent.
 const OWN_ID: &str = "ghostex-relay:";
 const INITIALIZE: &str = "initialize";
-/// The end of the program's error output, kept to say why it did not start.
-const ERROR_LINES: usize = 5;
-const ERROR_CHARS: usize = 600;
 
 /// What to stand in for.
 pub struct Options {
@@ -46,7 +44,10 @@ pub struct Options {
     pub name: String,
     /// The folder of saved lists.
     pub lists: PathBuf,
+    /// Stands for all the connector is started with; without one its lists aren't saved.
+    pub key: Option<String>,
     pub idle: Duration,
+    pub start_limit: Duration,
     /// The variables the connector's own settings give it, by name; the values are in this
     /// process's environment already.
     pub env_names: Vec<String>,
@@ -55,12 +56,15 @@ pub struct Options {
 }
 
 impl Options {
-    /// `--name <name> --lists <folder> [--idle-seconds <n>] [--env <NAME>]… -- <command> [args…]`.
+    /// `--name <name> --lists <folder> [--key <key>] [--idle-seconds <n>] [--start-seconds <n>]
+    /// [--env <NAME>]… -- <command> [args…]`.
     pub fn parse(words: &[String]) -> Option<Options> {
         let mut options = Options {
             name: String::new(),
             lists: PathBuf::new(),
+            key: None,
             idle: IDLE,
+            start_limit: START_LIMIT,
             env_names: Vec::new(),
             command: String::new(),
             args: Vec::new(),
@@ -75,8 +79,12 @@ impl Options {
                 }
                 "--name" => options.name = words.next()?.clone(),
                 "--lists" => options.lists = PathBuf::from(words.next()?),
+                "--key" => options.key = Some(words.next()?.clone()),
                 "--idle-seconds" => {
                     options.idle = Duration::from_secs(words.next()?.parse().ok()?);
+                }
+                "--start-seconds" => {
+                    options.start_limit = Duration::from_secs(words.next()?.parse().ok()?);
                 }
                 "--env" => options.env_names.push(words.next()?.clone()),
                 _ => return None,
@@ -94,7 +102,12 @@ impl Options {
             self.lists.to_string_lossy().into_owned(),
             "--idle-seconds".to_string(),
             self.idle.as_secs().to_string(),
+            "--start-seconds".to_string(),
+            self.start_limit.as_secs().to_string(),
         ];
+        if let Some(key) = &self.key {
+            words.extend(["--key".to_string(), key.clone()]);
+        }
         for name in &self.env_names {
             words.extend(["--env".to_string(), name.clone()]);
         }
@@ -141,6 +154,17 @@ impl Message {
     fn value(&self) -> Value {
         serde_json::from_slice(&self.text).unwrap_or_default()
     }
+
+    /// The same message under another id, everything else in its own text.
+    fn with_id(&self, id: &str) -> Option<Vec<u8>> {
+        let mut fields: BTreeMap<String, Box<RawValue>> =
+            serde_json::from_slice(&self.text).ok()?;
+        fields.insert(
+            "id".to_string(),
+            RawValue::from_string(id.to_string()).ok()?,
+        );
+        serde_json::to_vec(&fields).ok()
+    }
 }
 
 enum Event {
@@ -165,9 +189,7 @@ enum Phase {
 
 struct Program {
     number: u64,
-    child: Child,
-    stdin: Option<ChildStdin>,
-    errors: Arc<Mutex<VecDeque<String>>>,
+    real: RealProgram,
     phase: Phase,
     started: Instant,
     /// A call was passed to it, so a list that changes now is this chat's and not every chat's.
@@ -179,29 +201,19 @@ struct Program {
 }
 
 impl Program {
-    fn send(&mut self, text: &[u8]) {
-        let Some(stdin) = self.stdin.as_mut() else {
-            return;
-        };
+    fn send(&self, text: &[u8]) {
         let line = text.trim_ascii();
         // One message is one line, whatever framing the agent sent it in.
-        let sent = if line.contains(&b'\n') {
+        let mut line = if line.contains(&b'\n') {
             match serde_json::from_slice::<Value>(line) {
-                Ok(value) => writeln!(stdin, "{value}"),
+                Ok(value) => value.to_string().into_bytes(),
                 Err(_) => return,
             }
         } else {
-            stdin.write_all(line).and_then(|()| stdin.write_all(b"\n"))
+            line.to_vec()
         };
-        // A program that is gone says so by closing its output.
-        let _ = sent.and_then(|()| stdin.flush());
-    }
-
-    fn last_errors(&self) -> String {
-        let lines = self.errors.lock().unwrap_or_else(PoisonError::into_inner);
-        let text = lines.iter().cloned().collect::<Vec<_>>().join("\n");
-        let skip = text.chars().count().saturating_sub(ERROR_CHARS);
-        text.chars().skip(skip).collect()
+        line.push(b'\n');
+        self.real.send(line);
     }
 }
 
@@ -223,7 +235,14 @@ struct Relay {
     waiting: Vec<Message>,
     /// The agent's questions the program is working on, by id, and the list each asks for.
     open: HashMap<String, Option<&'static str>>,
+    /// The program's own questions the agent is working on: the program's id for each by the
+    /// relay's. A program that starts again counts from the same number, and must not get the answer
+    /// to a question of the one before it.
+    asked_agent: HashMap<String, String>,
+    questions: u64,
     last_used: Instant,
+    /// How often a call was said to wait for this start.
+    waits_told: u32,
     /// The lists the agent has, as fingerprints.
     given: HashMap<&'static str, u64>,
     log_level: Option<Vec<u8>>,
@@ -275,7 +294,10 @@ pub fn run(options: Options) -> bool {
         programs: 0,
         waiting: Vec::new(),
         open: HashMap::new(),
+        asked_agent: HashMap::new(),
+        questions: 0,
         last_used: Instant::now(),
+        waits_told: 0,
         given: HashMap::new(),
         log_level: None,
         subscriptions: HashMap::new(),
@@ -289,8 +311,7 @@ pub fn run(options: Options) -> bool {
 #[cfg(unix)]
 fn watch_for_the_end(events: &mpsc::Sender<Event>, stopping: &Arc<AtomicBool>) {
     // SAFETY: the set is initialised by `sigemptyset` before use; blocking the signals here, before
-    // any other thread starts, leaves them to the thread that waits for them. A started program
-    // gets an empty mask back from `Command`.
+    // any other thread starts, leaves them to the thread that waits for them.
     let signals = unsafe {
         let mut signals: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut signals);
@@ -304,10 +325,13 @@ fn watch_for_the_end(events: &mpsc::Sender<Event>, stopping: &Arc<AtomicBool>) {
     std::thread::spawn(move || {
         let mut signal = 0;
         // SAFETY: both pointers are valid for the call.
-        while unsafe { libc::sigwait(&signals, &mut signal) } == 0 {
-            stopping.store(true, Ordering::Relaxed);
-            let _ = events.send(Event::Stop);
-        }
+        while unsafe { libc::sigwait(&signals, &mut signal) } != 0 {}
+        stopping.store(true, Ordering::Relaxed);
+        let _ = events.send(Event::Stop);
+        // Still here when the relay is stuck writing to an agent that no longer reads. The
+        // program's keeper ends the program then (relay_program.rs).
+        std::thread::sleep(3 * QUICK_STOP_WAIT);
+        std::process::exit(0);
     });
 }
 
@@ -342,7 +366,11 @@ impl Relay {
                 }
                 // From a program that was stopped.
                 Some(Event::Program(..) | Event::ProgramClosed(_)) => true,
-                Some(Event::ClientClosed | Event::Stop) | None => return true,
+                Some(Event::ClientClosed | Event::Stop) | None => {
+                    // The agent, which waits no longer than this either, is ending the connector.
+                    self.stopping.store(true, Ordering::Relaxed);
+                    return true;
+                }
             };
             if !goes_on {
                 return false;
@@ -359,22 +387,70 @@ impl Relay {
     fn next_deadline(&self) -> Option<Instant> {
         let program = self.program.as_ref()?;
         match program.phase {
-            Phase::Starting => Some(program.started + START_LIMIT),
+            Phase::Starting => {
+                let limit = program.started + self.options.start_limit;
+                let told = program.started + PROGRESS_EVERY * (self.waits_told + 1);
+                Some(if self.wait_tokens().next().is_some() {
+                    limit.min(told)
+                } else {
+                    limit
+                })
+            }
             Phase::Answered => None,
-            Phase::Ready if !program.asked.is_empty() => Some(program.started + START_LIMIT),
-            Phase::Ready => (self.open.is_empty() && self.subscriptions.is_empty())
-                .then(|| self.last_used + self.options.idle),
+            Phase::Ready if !program.asked.is_empty() => {
+                Some(program.started + self.options.start_limit)
+            }
+            Phase::Ready => (self.open.is_empty()
+                && self.asked_agent.is_empty()
+                && self.subscriptions.is_empty())
+            .then(|| self.last_used + self.options.idle),
+        }
+    }
+
+    /// What the agent wants to hear progress of among the calls that wait for the program.
+    fn wait_tokens(&self) -> impl Iterator<Item = Value> + '_ {
+        self.waiting.iter().filter_map(|waiting| {
+            waiting
+                .value()
+                .get_mut("params")?
+                .get_mut("_meta")?
+                .get_mut("progressToken")
+                .map(Value::take)
+        })
+    }
+
+    /// A call's time limit in the agent runs while its program starts. An agent that lets progress
+    /// extend it hears that there is some.
+    fn tell_waits(&mut self) {
+        self.waits_told += 1;
+        // Far below what the program counts from, since progress only goes up.
+        let progress = f64::from(self.waits_told) / 1_000_000.0;
+        for token in self.wait_tokens() {
+            self.out.send(&json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/progress",
+                "params": {
+                    "progressToken": token,
+                    "progress": progress,
+                    "message": format!("Starting {}", self.options.name),
+                },
+            }));
         }
     }
 
     fn on_deadline(&mut self) -> bool {
-        if self
+        let limit = self.options.start_limit;
+        if let Some(program) = self
             .program
             .as_ref()
-            .is_some_and(|program| program.phase == Phase::Starting)
+            .filter(|program| program.phase == Phase::Starting)
         {
-            self.stop_program();
-            return self.start_failed("it did not answer within two minutes");
+            if program.started.elapsed() < limit {
+                self.tell_waits();
+                return true;
+            }
+            let reason = format!("it did not answer within {} seconds", limit.as_secs());
+            return self.give_up_start(&reason);
         }
         match self
             .program
@@ -405,9 +481,16 @@ impl Relay {
             return true;
         };
         if message.head.method.is_none() {
-            // The agent's answer to a question of the program's.
-            if let Some(program) = self.program.as_mut() {
-                program.send(&message.text);
+            // The agent's answer to a question of the program's; none for a program that is gone.
+            if let Some(answer) = self
+                .asked_agent
+                .remove(id.as_str().unwrap_or_default())
+                .and_then(|theirs| message.with_id(&theirs))
+            {
+                self.last_used = Instant::now();
+                if let Some(program) = &self.program {
+                    program.send(&answer);
+                }
             }
             return true;
         }
@@ -505,7 +588,11 @@ impl Relay {
                     // A cancelled call gets no answer, so it isn't waited for either.
                     self.open.remove(&cancelled);
                     self.last_used = Instant::now();
-                    if let Some(program) = self.program.as_mut() {
+                    if let Some(program) = self
+                        .program
+                        .as_ref()
+                        .filter(|program| program.phase == Phase::Ready)
+                    {
                         program.send(&message.text);
                     }
                 }
@@ -513,7 +600,7 @@ impl Relay {
             _ => {
                 if let Some(program) = self
                     .program
-                    .as_mut()
+                    .as_ref()
                     .filter(|program| program.phase == Phase::Ready)
                 {
                     program.send(&message.text);
@@ -527,8 +614,8 @@ impl Relay {
         let file = ListsFile::of(&self.options, &params);
         self.initialize = Some(params);
         self.client_ready = false;
-        let saved = file.read();
-        self.file = Some(file);
+        let saved = file.as_ref().and_then(ListsFile::read);
+        self.file = file;
         match saved {
             Some(saved) => {
                 self.reply(id, json!({ "result": announced(saved.initialize()) }));
@@ -545,6 +632,10 @@ impl Relay {
         let Some(saved) = self.file.as_ref().and_then(ListsFile::read) else {
             return false;
         };
+        if let Some(nothing) = saved.nothing_of(list) {
+            self.reply(id, nothing);
+            return true;
+        }
         let Some(answer) = saved.answer(list) else {
             return false;
         };
@@ -560,54 +651,29 @@ impl Relay {
 
     fn start_program(&mut self) -> bool {
         self.programs += 1;
+        self.waits_told = 0;
         let number = self.programs;
-        let mut command = Command::new(program_path(&self.options.command));
-        command
-            .args(&self.options.args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        in_its_own_group(&mut command);
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(error) => {
-                let line = format!("{}: {error}", self.options.command);
-                return self.start_failed(&line);
-            }
+        let (real, stdout) = match RealProgram::start(&self.options.command, &self.options.args) {
+            Ok(started) => started,
+            Err(error) => return self.start_failed(&error.to_string()),
         };
-        let errors = Arc::new(Mutex::new(VecDeque::new()));
-        let errors_done = child.stderr.take().map(|stderr| {
-            let errors = Arc::clone(&errors);
-            std::thread::spawn(move || keep_errors(stderr, &errors))
-        });
-        if let Some(stdout) = child.stdout.take() {
-            let events = self.events.clone();
-            std::thread::spawn(move || {
-                let mut stdout = BufReader::new(stdout);
-                let mut line = Vec::new();
-                while matches!(stdout.read_until(b'\n', &mut line), Ok(read) if read > 0) {
-                    let text = std::mem::take(&mut line).trim_ascii().to_vec();
-                    for message in Message::all_in(text) {
-                        if events.send(Event::Program(number, message)).is_err() {
-                            return;
-                        }
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let mut stdout = BufReader::new(stdout);
+            let mut line = Vec::new();
+            while matches!(stdout.read_until(b'\n', &mut line), Ok(read) if read > 0) {
+                let text = std::mem::take(&mut line).trim_ascii().to_vec();
+                for message in Message::all_in(text) {
+                    if events.send(Event::Program(number, message)).is_err() {
+                        return;
                     }
                 }
-                // Its last words come over another pipe, which a program it started may hold open.
-                let wait = Instant::now() + Duration::from_millis(500);
-                while errors_done.as_ref().is_some_and(|done| !done.is_finished())
-                    && Instant::now() < wait
-                {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                let _ = events.send(Event::ProgramClosed(number));
-            });
-        }
-        let mut program = Program {
+            }
+            let _ = events.send(Event::ProgramClosed(number));
+        });
+        let program = Program {
             number,
-            stdin: child.stdin.take(),
-            child,
-            errors,
+            real,
             phase: Phase::Starting,
             started: Instant::now(),
             called: false,
@@ -627,11 +693,7 @@ impl Relay {
 
     /// Tells everyone who waited; `false` ends the relay, when the agent waits for its start.
     fn start_failed(&mut self, reason: &str) -> bool {
-        let text = relay_lists::without_secrets(
-            &format!("{} did not start: {}", self.options.name, reason.trim()),
-            &self.options,
-        );
-        self.program = None;
+        let text = format!("{} did not start: {reason}.", self.options.name);
         if self.initialize_open.take().is_some() {
             eprintln!("{text}");
             return false;
@@ -644,12 +706,19 @@ impl Relay {
         true
     }
 
+    /// Whoever waits hears it first: a program that doesn't answer can take seconds to end.
+    fn give_up_start(&mut self, reason: &str) -> bool {
+        let goes_on = self.start_failed(reason);
+        self.stop_program();
+        goes_on
+    }
+
     fn on_program(&mut self, message: Message) -> bool {
         if message.head.method.is_some() {
-            if message.head.id.is_none() {
-                self.on_program_notice(&message);
+            match &message.head.id {
+                None => self.on_program_notice(&message),
+                Some(id) => self.on_program_question(&id.to_string(), &message),
             }
-            self.out.send_text(&message.text);
             return true;
         }
         let Some(id) = &message.head.id else {
@@ -676,7 +745,36 @@ impl Relay {
         true
     }
 
+    /// A question of the program's, handed on under an id of the relay's.
+    fn on_program_question(&mut self, theirs: &str, message: &Message) {
+        self.questions += 1;
+        let ours = format!("{OWN_ID}question-{}", self.questions);
+        if let Some(text) = message.with_id(&json!(ours).to_string()) {
+            self.asked_agent.insert(ours, theirs.to_string());
+            self.out.send_text(&text);
+        }
+    }
+
+    /// The program takes a question of its own back.
+    fn on_program_cancels(&mut self, message: &Message) {
+        let mut notice = message.value();
+        let theirs = notice["params"]["requestId"].to_string();
+        let ours = self
+            .asked_agent
+            .iter()
+            .find(|(_, id)| **id == theirs)
+            .map(|(ours, _)| ours.clone());
+        if let Some(ours) = ours {
+            self.asked_agent.remove(&ours);
+            notice["params"]["requestId"] = json!(ours);
+            self.out.send(&notice);
+        }
+    }
+
     fn on_program_notice(&mut self, message: &Message) {
+        if message.method() == "notifications/cancelled" {
+            return self.on_program_cancels(message);
+        }
         let changed: Vec<&'static str> = LISTS
             .iter()
             .filter(|list| list.changed == message.method())
@@ -691,18 +789,17 @@ impl Relay {
         {
             ask_lists(program, &changed);
         }
+        self.out.send_text(&message.text);
     }
 
     /// The program answered `initialize`.
     fn on_started(&mut self, message: &Message) -> bool {
         let answer = message.value();
         let Some(result) = answer.get("result").filter(|result| result.is_object()) else {
-            let reason = answer["error"]["message"]
-                .as_str()
-                .unwrap_or("it refused to start")
-                .to_string();
-            self.stop_program();
-            return self.start_failed(&reason);
+            if let Some(reason) = answer["error"]["message"].as_str() {
+                eprintln!("{}: {reason}", self.options.name);
+            }
+            return self.give_up_start("it refused the agent's greeting");
         };
         if let Some(program) = self.program.as_mut() {
             program.lists.set_initialize(result);
@@ -809,20 +906,13 @@ impl Relay {
         let Some(program) = self.program.take() else {
             return true;
         };
-        let errors = program.last_errors();
         let phase = program.phase;
-        end(program, &self.stopping);
+        let how = how_it_ended(program.real.end(&self.stopping));
+        self.forget_questions();
         if phase == Phase::Starting {
-            return self.start_failed(if errors.trim().is_empty() {
-                "it ended without saying why"
-            } else {
-                &errors
-            });
+            return self.start_failed(&how);
         }
-        let text = relay_lists::without_secrets(
-            format!("{} stopped while it worked. {errors}", self.options.name).trim(),
-            &self.options,
-        );
+        let text = format!("{} stopped while it worked: {how}.", self.options.name);
         for id in std::mem::take(&mut self.open).into_keys() {
             if let Ok(id) = serde_json::from_str::<Value>(&id) {
                 self.refuse(&id, -32000, &text);
@@ -837,7 +927,19 @@ impl Relay {
     fn stop_program(&mut self) {
         self.open.clear();
         if let Some(program) = self.program.take() {
-            end(program, &self.stopping);
+            program.real.end(&self.stopping);
+            self.forget_questions();
+        }
+    }
+
+    /// Nobody waits for the answers any more once the program that asked is gone.
+    fn forget_questions(&mut self) {
+        for (ours, _) in self.asked_agent.drain() {
+            self.out.send(&json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": { "requestId": ours, "reason": "The connector's program ended." },
+            }));
         }
     }
 }
@@ -874,124 +976,4 @@ fn announced(mut result: Value) -> Value {
         }
     }
     result
-}
-
-fn keep_errors(stderr: impl Read, errors: &Mutex<VecDeque<String>>) {
-    let mut stderr = BufReader::new(stderr);
-    let mut line = Vec::new();
-    while matches!(stderr.read_until(b'\n', &mut line), Ok(read) if read > 0) {
-        let text = String::from_utf8_lossy(&line).trim_end().to_string();
-        line.clear();
-        // The agent keeps what its connectors write there.
-        eprintln!("{text}");
-        if text.trim().is_empty() {
-            continue;
-        }
-        let mut errors = errors.lock().unwrap_or_else(PoisonError::into_inner);
-        if errors.len() == ERROR_LINES {
-            errors.pop_front();
-        }
-        errors.push_back(text);
-    }
-}
-
-/// A group of its own, so that what the program started (`npx` starts Node) ends with it, and on
-/// Linux an end with the relay, however that ends. Elsewhere its closed input tells it.
-#[cfg(unix)]
-fn in_its_own_group(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    command.process_group(0);
-    #[cfg(target_os = "linux")]
-    // SAFETY: `prctl` is async-signal-safe. The signal comes when the thread that started the
-    // program ends, which is the relay's main one.
-    unsafe {
-        command.pre_exec(|| {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            Ok(())
-        });
-    }
-}
-
-#[cfg(windows)]
-fn in_its_own_group(command: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(CREATE_NO_WINDOW);
-}
-
-/// Closing its input is how a connector is asked to stop; one that doesn't is ended.
-fn end(mut program: Program, stopping: &AtomicBool) {
-    drop(program.stdin.take());
-    let mut asked = Instant::now();
-    let mut told = false;
-    loop {
-        if matches!(program.child.try_wait(), Ok(Some(_)) | Err(_)) {
-            // What it started and left behind.
-            signal_group(&mut program.child, true);
-            return;
-        }
-        let wait = if stopping.load(Ordering::Relaxed) {
-            QUICK_STOP_WAIT
-        } else {
-            STOP_WAIT
-        };
-        if asked.elapsed() >= wait {
-            signal_group(&mut program.child, told);
-            if told {
-                let _ = program.child.wait();
-                return;
-            }
-            told = true;
-            asked = Instant::now();
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-#[cfg(unix)]
-fn signal_group(child: &mut Child, now: bool) {
-    let signal = if now { libc::SIGKILL } else { libc::SIGTERM };
-    // SAFETY: the group was made for this child, and its id stays taken while anyone is in it.
-    unsafe {
-        libc::kill(-(child.id() as i32), signal);
-    }
-}
-
-#[cfg(windows)]
-fn signal_group(child: &mut Child, _now: bool) {
-    if matches!(child.try_wait(), Ok(None)) {
-        // With what it started: `npx` runs through `cmd`.
-        let _ = Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        let _ = child.kill();
-    }
-}
-
-#[cfg(unix)]
-fn program_path(command: &str) -> PathBuf {
-    PathBuf::from(command)
-}
-
-/// `npx` is `npx.cmd` on Windows, which only a shell finds by its short name.
-#[cfg(windows)]
-fn program_path(command: &str) -> PathBuf {
-    let plain = PathBuf::from(command);
-    if plain.extension().is_some() || plain.components().count() > 1 {
-        return plain;
-    }
-    let endings = std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT".to_string());
-    std::env::var_os("PATH")
-        .iter()
-        .flat_map(std::env::split_paths)
-        .flat_map(|folder| {
-            endings
-                .split(';')
-                .map(|ending| folder.join(format!("{command}{ending}")))
-                .collect::<Vec<_>>()
-        })
-        .find(|path| path.is_file())
-        .unwrap_or(plain)
 }

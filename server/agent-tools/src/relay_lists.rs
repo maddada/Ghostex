@@ -2,7 +2,7 @@
 //! resources, saved so the next chat can be told without starting it (relay.rs).
 //!
 //! CDXC:Connectors 2026-12-28 WHY:
-//! A saved file holds names, descriptions and schemas, nothing of how the connector is started: its file name is a fingerprint of the command, and a connector that repeats one of its own keys in a list isn't saved at all, so it starts with every chat as before. An empty tool list isn't saved either: a connector that lists nothing until it is signed in would never be started again to say more.
+//! A saved file holds names, descriptions and schemas, nothing of how the connector is started. Its name carries the launcher's key for that (`lists_key` in server/src/connectors/agent/when_used.rs): two accounts, databases or folders have a file each. A connector that repeats one of its own keys in a list isn't saved at all, so it starts with every chat as before. An empty tool list isn't saved either: a connector that lists nothing until it is signed in would never be started again to say more.
 //! The lists are read when the program starts, before the chat's first call. One that changes later may be this chat's alone (a sign-in, a page it opened) and is passed to this chat only.
 
 use std::collections::BTreeMap;
@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::relay::Options;
 
@@ -112,6 +112,12 @@ impl Lists {
 
     pub fn answer(&self, method: &str) -> Option<&str> {
         self.lists.get(method).map(|answer| answer.get())
+    }
+
+    /// The answer to a question for a list the connector said it doesn't have.
+    pub fn nothing_of(&self, method: &str) -> Option<Value> {
+        let list = list_of(method)?;
+        (!self.offers(list.capability)).then(|| json!({ "result": { list.field: [] } }))
     }
 
     pub fn forget(&mut self, method: &str) {
@@ -245,41 +251,15 @@ pub struct ListsFile {
 }
 
 impl ListsFile {
-    /// `initialize` is the agent's own first message, which says who it is.
-    pub fn of(options: &Options, initialize: &Value) -> ListsFile {
+    /// `initialize` is the agent's own first message, which says who it is. None without a key.
+    pub fn of(options: &Options, initialize: &Value) -> Option<ListsFile> {
+        let key = options.key.as_deref()?;
         let mut print = Fnv::new();
-        print.add(options.command.as_bytes());
-        for arg in &options.args {
-            print.add(arg.as_bytes());
-        }
-        for name in &options.env_names {
-            print.add(name.as_bytes());
-        }
-        print.add(
-            initialize["clientInfo"]["name"]
-                .as_str()
-                .unwrap_or_default()
-                .as_bytes(),
-        );
-        print.add(
-            initialize["protocolVersion"]
-                .as_str()
-                .unwrap_or_default()
-                .as_bytes(),
-        );
-        // `node tools/server.js` is another program in another project.
-        if let Ok(folder) = std::env::current_dir() {
-            let here = std::iter::once(&options.command)
-                .chain(&options.args)
-                .map(PathBuf::from)
-                .any(|path| {
-                    path.is_relative()
-                        && !path.as_os_str().is_empty()
-                        && folder.join(path).is_file()
-                });
-            if here {
-                print.add(folder.to_string_lossy().as_bytes());
-            }
+        for who in [
+            &initialize["clientInfo"]["name"],
+            &initialize["protocolVersion"],
+        ] {
+            print.add(who.as_str().unwrap_or_default().as_bytes());
         }
         let name: String = options
             .name
@@ -287,9 +267,11 @@ impl ListsFile {
             .take(40)
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
             .collect();
-        ListsFile {
-            path: options.lists.join(format!("{name}-{:016x}.json", print.0)),
-        }
+        Some(ListsFile {
+            path: options
+                .lists
+                .join(format!("{name}-{key}-{:016x}.json", print.0)),
+        })
     }
 
     pub fn read(&self) -> Option<Lists> {
@@ -410,11 +392,4 @@ fn secrets(options: &Options) -> Vec<String> {
     }
     found.retain(|secret| secret.len() >= SECRET_MIN);
     found
-}
-
-/// `text` with every key of the connector's taken out, for a line the agent reads.
-pub fn without_secrets(text: &str, options: &Options) -> String {
-    secrets(options)
-        .iter()
-        .fold(text.to_string(), |text, secret| text.replace(secret, "…"))
 }

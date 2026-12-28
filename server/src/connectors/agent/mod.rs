@@ -7,6 +7,8 @@ mod api;
 mod calls;
 mod cards;
 mod launch;
+mod managed;
+mod own_connectors;
 mod revision;
 mod rules;
 mod rules_by_app;
@@ -49,7 +51,7 @@ pub(crate) use session::resolve_cached as resolve_connector_session;
 pub(super) use session::AgentSession;
 pub(crate) use when_used::{
     connectors_a_program_provides, run_relay as run_connector_relay, when_used_args,
-    with_connectors_when_used,
+    with_connectors_when_used, EVERY_CHAT_SETTING as CONNECTORS_WITH_EVERY_CHAT_SETTING,
 };
 // What a call's tools are, from the provider that has them.
 pub(super) use whole_app::{asks_on_its_own, AppRef, ToolFacts};

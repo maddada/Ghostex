@@ -463,11 +463,14 @@ pub(crate) fn read_connectors_map(
         .map(|(path, _)| PathBuf::from(path))
         .collect();
     Ok(json!({
-        // What "Start connectors only when used" is about.
+        // What "Start connectors only when used" is about; empty while it is off. A
+        // client can say itself whether it wants them (`programs`).
         "programs": super::super::connectors_a_program_provides(
-            &claude_homes,
-            &ghostex_paths::agent_homes::codex_home(&home, true),
-            &folders,
+            &state.paths,
+            params.get("programs").and_then(Value::as_bool),
+            claude_homes,
+            ghostex_paths::agent_homes::codex_home(&home, true),
+            folders,
         ),
         "workspacesEnabled": crate::workspaces::workspaces_feature_enabled(),
         "signInsReadable": sign_ins_allowed,

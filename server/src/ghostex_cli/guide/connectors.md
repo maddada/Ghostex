@@ -111,8 +111,11 @@ one the first time an agent uses it and stops it after 10 minutes without use. T
 agents still see all their tools from the start. It is for Claude and Codex chats on
 this computer, from the next time each chat starts. Set a connector to **With every
 chat** there when it has to be ready before it is used, or keeps something open that
-nobody uses for a while, such as a browser window. GBot chats, and a project's
-connectors the user has not approved yet, start them as before.
+nobody uses for a while, such as a browser window. The first chat in a folder starts
+each connector once to learn its tools. GBot chats start them as before, and so do a
+project's connectors that are not approved or whose folder is not trusted yet, a
+connector an installed Claude plugin has too, an agent whose command chooses its own
+settings or connectors, and an agent whose connectors an administrator manages.
 
 ## Several computers
 
