@@ -2111,6 +2111,9 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
     ("later", nobody())
 }
 
+/// How much is kept of what the user writes beside an answer, as of a Reply.
+pub(super) const MAX_NOTE_CHARS: usize = 2_000;
+
 /// An ask's stored answers ("Yes*,No") as choices: `{label, recommended}`.
 pub fn parse_answers(answers: &str) -> Vec<Value> {
     split_answers(answers)
@@ -5935,7 +5938,7 @@ pub fn handle_work_request(
             let given = param_text(params, "answer").ok_or_else(|| bad("Say the answer."))?;
             let wanted = param_text(params, "ask").and_then(|tag| question_tag(&tag));
             let note: String = param_text(params, "note")
-                .map(|note| note.chars().take(2_000).collect())
+                .map(|note| note.chars().take(MAX_NOTE_CHARS).collect())
                 .unwrap_or_default();
             // The Done on an item that waits on the user with no question (the client then tells
             // the coordinator "W7: Done"): kept as said until the coordinator next changes the
@@ -6631,7 +6634,7 @@ pub fn settle_chat_replies(
             && split_picks(picked, &labels, 0, &mut indices)
             && (ask.multiple || indices.len() == 1);
         ask.answered = if picks {
-            ask.answer_note = note.chars().take(2_000).collect();
+            ask.answer_note = note.chars().take(MAX_NOTE_CHARS).collect();
             let picked: Vec<&str> = indices.iter().map(|at| labels[*at].0.as_str()).collect();
             picked.join(", ")
         } else if !words.is_empty() {

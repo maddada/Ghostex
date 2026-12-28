@@ -118,6 +118,7 @@ impl UnsentReply {
         let replies = command["type"] == ghostex_gx_chat_core::extras::inbox_catch_up::items::REPLY;
         let picks = command["picks"].as_array().into_iter().flatten();
         let words = &command[if replies { "text" } else { "note" }];
+
         let reply = Self {
             words: words.as_str().unwrap_or_default().to_string(),
             picks: picks
@@ -127,6 +128,27 @@ impl UnsentReply {
         };
         (!reply.words.is_empty() || !reply.picks.is_empty()).then_some(reply)
     }
+}
+
+/// Marks a reply for an older Ghostex, which takes ticks or words but not both. Only this app reads
+/// it: until it goes out, the command keeps the two apart for an Undo.
+pub(crate) const AS_WORDS: &str = "asWords";
+
+/// `command` as its computer gets it.
+fn as_sent(mut command: Value) -> Value {
+    let Some(reply) = command.as_object_mut() else {
+        return command;
+    };
+    if reply.remove(AS_WORDS).is_some() {
+        let picks = reply.remove("picks").unwrap_or_default();
+        let picks: Vec<&str> = (picks.as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+        let note = reply["text"].as_str().unwrap_or_default();
+        let words = ghostex_gx_protocol::answer_in_words(&picks.join(", "), note);
+        reply.insert("text".into(), json!(words));
+    }
+    command
 }
 
 /// The two lines of an Undo notice, "Sent: The street" and the item's title.
@@ -510,7 +532,7 @@ impl GhostexGpuiApp {
                 "sessionId": session.session_id,
                 "item": answer.item.item,
                 "offer": answer.offer,
-                "command": answer.command,
+                "command": as_sent(answer.command),
                 "answerId": answer_id,
                 "waitMs": wait_ms as u64,
             });

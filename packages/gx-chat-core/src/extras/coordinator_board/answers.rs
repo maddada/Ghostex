@@ -491,6 +491,8 @@ pub(in crate::extras) fn reply_failed(
     label: &str,
     message: &str,
 ) -> crate::effect::Effect {
+    // The picks are still ticked on the card.
+    let label = out_of_words(label).map_or(label, |(_, note)| note);
     crate::effect::Effect::HostAction {
         action: "workReplyFailed".to_string(),
         params: Box::new(json!({ "key": key, "text": label, "message": message })),

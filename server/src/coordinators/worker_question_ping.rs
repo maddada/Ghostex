@@ -1108,7 +1108,15 @@ pub(crate) async fn deliver_worker_question_answer(
         release_delivery(&delivery.thread);
         return;
     };
+    // A note the card has no place for is not left out: the question is asked again.
+    let fits = |question: &BlockingQuestion| {
+        delivery.answers.iter().all(|given| {
+            let asked = question.questions.get(given.question);
+            given.note.is_empty() || asked.is_none_or(|asked| asked.allow_custom != Some(false))
+        })
+    };
     let applied = match &current {
+        Some(question) if !fits(question) => false,
         Some(question) => {
             let selections: Vec<Value> = question
                 .questions

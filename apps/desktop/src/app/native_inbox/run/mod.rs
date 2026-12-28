@@ -29,7 +29,6 @@ use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{
     InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunKind, InboxRunPhase, InboxStepId,
 };
-use ghostex_gx_protocol::answer_in_words;
 use ghostex_islands_core::spring::Spring;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -48,7 +47,7 @@ use super::motion::{Side, SplitFrame, finished_name, row_name};
 use super::page::InboxPage;
 use super::parts::{LOOK_AT_FINISHED, at};
 use super::rows::text;
-use crate::app::gx_store::InboxWrite;
+use crate::app::gx_store::{AS_WORDS, InboxWrite};
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::keyboard::matches_configured_inbox_hotkey as bound;
 use crate::app::native_chat::low_room::{AROUND_PAGE, is_low};
@@ -648,27 +647,28 @@ impl InboxPage {
         };
         if !picks.is_empty() && !words.is_empty() && row["takesNote"] != true {
             // An older Ghostex on its computer keeps only the ticks, so both go as words.
-            command["text"] = json!(answer_in_words(&picks.join(", "), &words));
-        } else {
-            if !words.is_empty() {
-                command["text"] = json!(words);
-            }
-            if !picks.is_empty() {
-                command["picks"] = json!(picks);
-            }
+            command[AS_WORDS] = json!(true);
+        }
+        if !words.is_empty() {
+            command["text"] = json!(words);
+        }
+        if !picks.is_empty() {
+            command["picks"] = json!(picks);
         }
         self.run_view.drafts.remove(&on.0);
         self.run_view.reply = None;
         self.run_answer(on, InboxMark::Answered, said.into(), command, cx);
     }
 
-    /// The words of the reply to `on` that nobody got. What was ticked with them is ticked again.
+    /// The words of the reply to `on` that nobody got. What was ticked with them is ticked again,
+    /// unless something else was ticked since.
     fn take_unsent_reply(&mut self, on: &InboxStepId, cx: &mut Context<Self>) -> String {
         let unsent = (self.app.upgrade())
             .and_then(|app| app.update(cx, |app, _| app.take_unsent_inbox_reply(on)))
             .unwrap_or_default();
         let item = self.run(cx).and_then(|run| self.run_item(&run));
-        if let Some((_, row)) = item.filter(|(own, _)| own == on && !unsent.picks.is_empty()) {
+        let restores = !unsent.picks.is_empty() && self.run_view.ticks.is_empty();
+        if let Some((_, row)) = item.filter(|(own, _)| own == on && restores) {
             let choices = row["choices"].as_array().into_iter().flatten();
             self.run_view.ticks = (choices.enumerate())
                 .filter(|(_, choice)| unsent.picks.iter().any(|pick| choice["label"] == **pick))
@@ -882,7 +882,9 @@ impl InboxPage {
             } else if answers_question(row, answer) && row["reply"]["command"].is_object() {
                 // An older Ghostex on its computer keeps only the answer, so both go as words.
                 command = row["reply"]["command"].clone();
-                command["text"] = json!(answer_in_words(&label, &note));
+                command["text"] = json!(note);
+                command["picks"] = json!([label]);
+                command[AS_WORDS] = json!(true);
             } else {
                 goes = false;
             }

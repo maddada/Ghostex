@@ -594,6 +594,11 @@ impl InboxPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A tick takes the keyboard from an open box: what stands in it stays.
+        if let Some(reply) = &self.run_view.reply {
+            (reply.input).update(cx, |input, cx| input.focus(window, cx));
+            return;
+        }
         let InboxStepId(key) = on;
         let unsent = self.take_unsent_reply(on, cx);
         let words = (self.run_view.drafts.get(key).cloned()).unwrap_or(unsent);

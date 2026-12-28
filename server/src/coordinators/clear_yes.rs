@@ -229,13 +229,20 @@ pub(crate) fn approval_in(asked: &str, answer: &str) -> Approval {
     }
 }
 
-/// [`approval_in`] for an answer with the user's own words beside it, read as a page's note is.
+/// [`approval_in`] for an answer with the user's own words beside it, read as a page's note is. One
+/// as long as what is kept of it may have lost its end, so it is never read as a yes.
 pub(crate) fn approval_with_note(asked: &str, answer: &str, note: &str) -> Approval {
     let answer = approval_in(asked, answer);
     if note.trim().is_empty() {
         return answer;
     }
-    together(&[answer, approval_in("", note)], true)
+    let cut = note.chars().count() >= super::work::MAX_NOTE_CHARS;
+    let note = if cut {
+        Approval::Neither
+    } else {
+        approval_in("", note)
+    };
+    together(&[answer, note], true)
 }
 
 /// What several answers say as one. A yes that is not all of them is one with a condition.
