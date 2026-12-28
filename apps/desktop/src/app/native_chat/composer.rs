@@ -193,7 +193,17 @@ impl NativeChatView {
         let mut submission = json!({"type":mode,"text":outgoing_text,"interrupt":interrupt,
             "sendRequestId":send_request_id,"clearArm":true,
             "draftVersion":{"draftId":self.draft_id,"revision":revision}});
-        submission["unsendMs"] = json!(super::unsend::wait_ms());
+        let unsend_ms = super::unsend::wait_ms();
+        submission["unsendMs"] = json!(unsend_ms);
+        // Whoever has Unsend on is asked about it once (native_sidebar/unsend_card.rs).
+        if unsend_ms > 0
+            && !send_now
+            && let Some(app) = self.config.app.as_ref().and_then(|app| app.upgrade())
+        {
+            cx.defer(move |cx| {
+                app.update(cx, |app, cx| app.note_message_waits_for_unsend(cx));
+            });
+        }
         if send_now {
             submission["sendNow"] = json!(true);
         }
