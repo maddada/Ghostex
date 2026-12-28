@@ -15,6 +15,9 @@ const A_WORD: Duration = Duration::from_secs(1);
 /// Nobody is surprised: the end of a longer pause is counted down this long.
 pub const COUNTED: Duration = Duration::from_secs(3);
 
+/// Speech to text is this far behind what is heard at the most while it keeps up.
+const BEHIND: Duration = Duration::from_secs(4);
+
 /// What the microphone and speech to text know.
 #[derive(Clone, Copy, Debug)]
 pub struct Sound {
@@ -82,17 +85,15 @@ impl ByItself {
 
     fn count(&mut self, sound: &Sound, since: Instant, seen_for: Duration, now: Instant) -> bool {
         let begins = since + (self.after - seen_for);
-        if self.seen.is_some_and(|seen| seen < since) || now < begins {
+        // In a room that is never silent the last words may still come: they start it again.
+        let keeps_up = sound.heard_out(now) || sound.written + BEHIND >= now;
+        if now < begins || !keeps_up || self.seen.is_some_and(|seen| seen < since) {
             self.again();
         }
-        if now < begins {
+        if now < begins || !keeps_up {
             return false;
         }
-        let seen = match self.seen {
-            Some(seen) => seen,
-            None if sound.heard_out(now) || sound.written >= begins => now,
-            None => return false,
-        };
+        let seen = self.seen.unwrap_or(now);
         let at = (since + self.after).max(seen + seen_for);
         (self.seen, self.at) = (Some(seen), Some(at));
         now >= at && sound.silent_to(at, now)
@@ -183,7 +184,11 @@ mod tests {
 
     #[test]
     fn a_loud_room_is_a_pause_once_it_was_listened_through() {
-        assert!(near(over_at(30.0, |now| (1.0, now, now - 2.0)), 13.0));
+        assert!(near(over_at(30.0, |now| (1.0, now, now - 2.0)), 11.0));
+        // Far behind, the three last seconds begin once it caught up at 20, and it has to get through
+        // them, a second late here, and one more.
+        let late = |now: f32| (1.0, now, if now < 20.0 { 2.0 } else { now - 1.0 });
+        assert!(near(over_at(40.0, late), 25.0));
         assert_eq!(over_at(60.0, |now| (1.0, now, 2.0)), None);
     }
 
