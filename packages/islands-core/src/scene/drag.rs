@@ -362,6 +362,8 @@ impl Scene {
             && (-SLIP..=self.stage.h + SLIP).contains(&pos.y)
     }
 
+    /// CDXC:Islands 2026-12-28 DECISION:
+    /// At the right side of an island the others make room as soon as the card touches the edge, not when the pointer gets there: the card hangs to the right of the pointer, so it was over the edge 0.18 s earlier. The user chose this on a page with both shown, knowing that the middle, where a drop makes a tab, gets narrower for it.
     fn drop_at(&self, pos: Point) -> Option<(LaneId, Drop)> {
         if !self.in_reach(pos) || self.drag.as_ref().is_some_and(|d| d.aside) {
             return None;
@@ -390,6 +392,12 @@ impl Scene {
             Some(DragSource::Tab(id, _)) => Some(id),
             _ => None,
         };
+        // A tab that has hardly left its place in the bar must not open a column beside it.
+        let in_own_bar = own_tab
+            .and_then(|id| base.rect(id))
+            .is_some_and(|r| r.contains(p) && p.y - r.y < self.header);
+        // The sidebar draws the card of its own rows, and in the overview islands are small.
+        let by_card = !over && !self.carrying() && !in_own_bar;
         let apart = if over { OVERVIEW_GAP } else { 0.0 };
         let columns: Vec<(usize, f32, f32)> = base
             .columns
@@ -412,9 +420,8 @@ impl Scene {
             }
             let rel = (p.x - x) / w;
             let side = (110.0 / w).min(0.24);
-            // The card hangs to the right of the pointer, so on that side it is there first.
-            let right = match self.drag.as_ref().is_some_and(|d| d.only.is_none()) && !over {
-                true => ((GHOST.w - CARD_LEFT) / w).min(0.36),
+            let right = match by_card {
+                true => ((GHOST.w - CARD_LEFT) / w).min(0.4),
                 false => side,
             };
             if rel < side {
