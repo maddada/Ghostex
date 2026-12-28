@@ -1,7 +1,6 @@
 //! The board as columns over the chat.
 
 use super::*;
-use crate::app::window::native_modal_kit::sideways_room::sideways_scroller;
 
 impl NativeChatView {
     /// A card's ×, floating over its top-right corner like a badge while the card is hovered (or
@@ -206,7 +205,9 @@ impl NativeChatView {
         let scroll = self.board.columns_scroll.clone();
         let mut row = div()
             .id("chat-coordinator-board-columns-row")
-            .size_full()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
             .flex()
             .gap(px(10.0 * s))
             .pt(px(6.0 * s))
@@ -238,7 +239,7 @@ impl NativeChatView {
         }
         let wheel_scroll = scroll.clone();
         let down_scroll = scroll.clone();
-        let move_scroll = scroll.clone();
+        let move_scroll = scroll;
         let row = row
             // Shift and a mouse wheel scroll sideways where the system leaves the wheel vertical.
             .on_scroll(move |event: &gpui::ScrollEvent, window, cx| {
@@ -301,15 +302,7 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .children(self.board_header(board, BoardPlace::Columns, p, cx))
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .child(row)
-                        .child(sideways_scroller(&scroll)),
-                )
+                .child(row)
                 .into_any_element(),
         )
     }
