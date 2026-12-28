@@ -143,6 +143,10 @@ impl GhostexGpuiApp {
         if beside.is_some() && beside != asked.beside {
             return false;
         }
+        // Its waiting tab may be in front already, with a website beside it that they type in.
+        if typing_in_page() && typed_since(asked.at) {
+            return false;
+        }
         let shown = self.gx_store.core.focus().focused_session.as_ref();
         if created.is_some_and(|new| shown == Some(new) || self.new_chats_tab_in_front(new)) {
             return true;
@@ -176,6 +180,10 @@ impl GhostexGpuiApp {
             return popup.active_key().as_ref().is_some_and(is_it);
         }
         if self.page_in_front().is_some() {
+            return false;
+        }
+        // A website beside it has the keys, and `shell_focus` may still say the chat.
+        if typing_in_page() {
             return false;
         }
         if self.islands_on() {
@@ -287,7 +295,17 @@ fn typed_since(at: Instant) -> bool {
     crate::app::voice_agent::typing::typed_since(at)
 }
 
+#[cfg(not(ghostex_web))]
+fn typing_in_page() -> bool {
+    crate::app::voice_agent::typing::typing_in_page()
+}
+
 /// The page does not watch its keys.
+#[cfg(ghostex_web)]
+fn typing_in_page() -> bool {
+    false
+}
+
 #[cfg(ghostex_web)]
 fn typed_since(_at: Instant) -> bool {
     false
