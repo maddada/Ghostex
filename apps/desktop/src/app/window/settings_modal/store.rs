@@ -197,7 +197,7 @@ impl SettingsValues {
     /// (off) for that setup.
     ///
     /// CDXC:Theming 2026-12-03 WHY:
-    /// The Themes page, the Theme editor and the Window & Layout outline row read and save the look under the keys they always used; the store gives them the shown setup's values and saves to that setup (`setup_patch`), so every row edits one setup without each row knowing about the light-mode twins (packages/settings-catalog/src/setups.rs).
+    /// The Themes page, the Theme editor and General's pane outline row read and save the look under the keys they always used; the store gives them the shown setup's values and saves to that setup (`setup_patch`), so every row edits one setup without each row knowing about the light-mode twins (packages/settings-catalog/src/setups.rs).
     pub(crate) fn setup_view(&self, light: bool) -> SettingsValues {
         use ghostex_settings_catalog::setups;
         let mut map = (*self.settings).clone();
@@ -1373,7 +1373,7 @@ impl SettingsStore {
     /// section deep link (`initialSection: "power"`, `"sidebarTags"` with `createTag`) opens the
     /// page that renders that section, whichever General page (or `settings`) the message named.
     /// A Terminal section wins over any page named: Terminal colours was on Themes and Terminal
-    /// text on Text & Fonts until 2026-12-27, and links that name those pages still work.
+    /// text on General (then Text & Fonts) until 2026-12-27, and links that name them still work.
     fn initial_tab(&self) -> SettingsTabId {
         let section_page = self
             .request

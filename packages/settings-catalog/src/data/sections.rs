@@ -965,7 +965,35 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
 ];
 
 pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
-    ("experience", &["language", "agentsInTerminal"]),
+    (
+        "experience",
+        &[
+            "language",
+            "agentsInTerminal",
+            "sessionChatFontFamily",
+            "interfaceScalePercent",
+            "interfaceScaleAreasSeparately",
+            "agentManagerZoomPercent",
+            "sessionChatZoomPercent",
+            "filesZoomPercent",
+            "linuxDisplayScale",
+            "startServerAtLogin",
+            "openAppAtLogin",
+            "resumeSessionsAfterRestart",
+            "sessionChatTextStrengthPercent",
+            "sessionChatMutedThinking",
+            "sidebarDefaultWidthPx",
+            "closeButtonsOnRight",
+            "scrollbars",
+            "showActivePaneOutline",
+            "workspaceActivePaneBorderColor",
+            "workspaceActivePaneBorderColorLight",
+            "panelAnimationSpeed",
+            "sidebarCollapseAnimationDurationMs",
+            "closeSidePanelWithLastTab",
+            "keepPageOpenWhenOpenedOutside",
+        ],
+    ),
     ("agents", &["agentAcceptAllEnabled"]),
     (
         "appearance",
@@ -977,16 +1005,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "customSidebarTitlebarBackgroundTintColor",
             "lightThemePreset",
             "customSidebarTitlebarLightBackgroundTintColor",
-            "sessionChatFontFamily",
-            "interfaceScalePercent",
-            "interfaceScaleAreasSeparately",
-            "linuxDisplayScale",
-            "agentManagerZoomPercent",
-            "sessionChatZoomPercent",
-            "filesZoomPercent",
-            "sidebarDefaultWidthPx",
-            "sessionChatTextStrengthPercent",
-            "sessionChatMutedThinking",
             "sessionChatTheme",
             "windowArt",
             "windowArtLight",
@@ -1017,14 +1035,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "windowGlassWorkAreaTintDark",
             "windowGlassSidebarOpacityLight",
             "windowGlassWorkAreaTintLight",
-            "showActivePaneOutline",
-            "workspaceActivePaneBorderColor",
-            "closeButtonsOnRight",
-            "scrollbars",
-            "panelAnimationSpeed",
-            "sidebarCollapseAnimationDurationMs",
-            "closeSidePanelWithLastTab",
-            "keepPageOpenWhenOpenedOutside",
             "appIconSourceId",
         ],
     ),
@@ -1260,9 +1270,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "system",
         &[
-            "startServerAtLogin",
-            "openAppAtLogin",
-            "resumeSessionsAfterRestart",
             "memoryGuardEnabled",
             "memoryGuardNotify",
             "autoSleepViews",
@@ -1302,14 +1309,21 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
 /// are omitted here.
 pub const MAIN_SETTINGS_SUBSECTION_NAVIGATION: J = J::Obj(&[
     (
-        "appearance",
+        "experience",
         J::Arr(&[
-            J::Obj(&[("id", J::Str("theming")), ("title", J::Str("Themes"))]),
+            J::Obj(&[("id", J::Str("experience")), ("title", J::Str("General"))]),
             J::Obj(&[
                 ("id", J::Str("textFonts")),
-                ("title", J::Str("Text & Fonts")),
+                ("title", J::Str("Text and size")),
             ]),
-            J::Obj(&[("id", J::Str("sizeZoom")), ("title", J::Str("Size & Zoom"))]),
+            J::Obj(&[
+                ("id", J::Str("sizeZoom")),
+                ("title", J::Str("Text and size")),
+            ]),
+            J::Obj(&[
+                ("id", J::Str("computerStartup")),
+                ("title", J::Str("When your computer starts")),
+            ]),
             J::Obj(&[
                 ("id", J::Str("windowLayout")),
                 ("title", J::Str("Window & Layout")),
@@ -1347,10 +1361,6 @@ pub const MAIN_SETTINGS_SUBSECTION_NAVIGATION: J = J::Obj(&[
     (
         "system",
         J::Arr(&[
-            J::Obj(&[
-                ("id", J::Str("computerStartup")),
-                ("title", J::Str("When your computer starts")),
-            ]),
             J::Obj(&[("id", J::Str("memoryGuard")), ("title", J::Str("Memory"))]),
             J::Obj(&[("id", J::Str("autoSleep")), ("title", J::Str("Auto Sleep"))]),
             J::Obj(&[("id", J::Str("power")), ("title", J::Str("Power"))]),
@@ -1418,6 +1428,10 @@ pub const MAIN_SETTINGS_SUBSECTION_NAVIGATION: J = J::Obj(&[
                 ("id", J::Str("browserSignIns")),
                 ("title", J::Str("Sign-ins")),
             ]),
+            J::Obj(&[
+                ("id", J::Str("browserProfiles")),
+                ("title", J::Str("Browser Profiles")),
+            ]),
         ]),
     ),
 ]);
@@ -1425,15 +1439,15 @@ pub const MAIN_SETTINGS_SUBSECTION_NAVIGATION: J = J::Obj(&[
 pub const MAIN_SETTINGS_SUBSECTION_PARENT_IDS: &[(&str, &str)] = &[
     ("sleepingSessions", "sidebar"),
     ("theming", "appearance"),
-    ("textFonts", "appearance"),
-    ("sizeZoom", "appearance"),
-    ("windowLayout", "appearance"),
+    ("textFonts", "experience"),
+    ("sizeZoom", "experience"),
+    ("windowLayout", "experience"),
     ("chat", "chat"),
     ("markedHandovers", "chat"),
     ("sidebar", "sidebar"),
     ("sessionCards", "sidebar"),
     ("sidebarTags", "sidebar"),
-    ("computerStartup", "system"),
+    ("computerStartup", "experience"),
     ("memoryGuard", "system"),
     ("autoSleep", "system"),
     ("power", "system"),

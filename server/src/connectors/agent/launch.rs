@@ -24,7 +24,7 @@ use crate::paths::{get_gxserver_paths, GxserverPaths};
 use ghostex_settings_catalog::permission_level::PermissionLevel;
 
 /// The MCP server's name in Claude and Codex: its tools read `mcp__ghostex-connectors__<tool>`.
-pub(crate) const CONNECTORS_MCP_SERVER_NAME: &str = "ghostex-connectors";
+pub(crate) use ghostex_agent_tools::connectors::SERVER_NAME as CONNECTORS_MCP_SERVER_NAME;
 
 /// CDXC:Connectors 2026-12-12 FIX:
 /// GitHub #1597: Codex 0.177.3 refuses even tool discovery under `never` when the GBot's secret-folder profile limits disk writes. Only the bundled gateway in a Full GBot terminal gets this default. Its session token binds every call to the workspace and gxserver still enforces read-only GBots, Ask cards and Never. Native Codex already allows MCP prompts through its granular policy.

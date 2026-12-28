@@ -7,6 +7,8 @@
 //! - `menu`: tight state with the `⋯` menu open (Sort, Ask an agent…, Snooze alerts 2h, Refresh)
 //! - `calm`: comfortable memory (no amber dot)
 //! - `live`: reads a real `/api/readResources` JSON file from `GHOSTEX_RESOURCES_DEMO_JSON`
+//!
+//! `GHOSTEX_RESOURCES_DEMO_OPEN=<row id>,…` opens those rows.
 
 use std::collections::{HashMap, HashSet};
 
@@ -145,6 +147,14 @@ pub(self) struct ServerResourceChild {
     pub(self) swap_mb: Option<f64>,
     #[serde(default)]
     pub(self) safe_to_clean: Option<bool>,
+    /// An agent row's connector, counted in the snapshot's `connectors` as well.
+    #[serde(default)]
+    pub(self) connector: bool,
+    /// The chat a connector's copies belong to.
+    #[serde(default)]
+    pub(self) owner_project_id: Option<String>,
+    #[serde(default)]
+    pub(self) owner_session_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -213,6 +223,16 @@ pub(self) struct ServerResourceRow {
     pub(self) restart_tooltip: Option<String>,
     #[serde(default)]
     pub(self) clean_tooltip: Option<String>,
+    /// An agent row's connectors, part of `memory_mb`; they have rows of their own.
+    #[serde(default)]
+    pub(self) connectors_mb: f64,
+}
+
+impl ServerResourceRow {
+    /// The row's memory without its connectors, so no process is counted twice.
+    pub(self) fn shown_memory_mb(&self) -> f64 {
+        (self.memory_mb - self.connectors_mb).max(0.0)
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -222,6 +242,9 @@ pub(self) struct ServerResourcesSnapshot {
     pub(self) machine: ServerMachineResourcesSummary,
     #[serde(default)]
     pub(self) rows: Vec<ServerResourceRow>,
+    /// One row per connector, its children the chats that use it. Empty from an older Ghostex.
+    #[serde(default)]
+    pub(self) connectors: Vec<ServerResourceRow>,
 }
 
 pub(self) struct GhostexGpuiApp;
@@ -686,6 +709,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         {
             expanded_keys.insert(build.id.clone());
         }
+    }
+    if let Ok(open) = std::env::var("GHOSTEX_RESOURCES_DEMO_OPEN") {
+        expanded_keys.extend(open.split(',').map(str::to_string));
     }
     let menu_open = state == "menu";
     let height = if state == "calm" {

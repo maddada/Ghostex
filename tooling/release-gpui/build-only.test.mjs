@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, test } from 'vitest';
-import { artifactsFor, archiveName, namesFor, versionOf } from '../first-use-parts/parts.mjs';
+import { artifactsFor, archiveName, matrix, namesFor, versionOf } from '../first-use-parts/parts.mjs';
 import { parseWorkflowYaml } from '../release-workflow-yaml.mjs';
 import { PRODUCT_IDS, productDefinition } from './product-inputs.mjs';
 import {
@@ -656,5 +656,206 @@ describe('preflight.mjs build-only validation', () => {
         expect(String(step.if), `${file} ${step.name}`).toContain("steps.attest_ready.outputs.enabled == 'true'");
       }
     }
+  });
+});
+
+describe('manual first-use parts publisher workflow', () => {
+  const EXPECTED_PART_SECRETS = [
+    'APPLE_DEVELOPER_ID_P12_BASE64',
+    'APPLE_DEVELOPER_ID_P12_PASSWORD',
+    'APPLE_KEYCHAIN_PASSWORD',
+    'APPLE_NOTARY_KEY_BASE64',
+    'APPLE_NOTARY_KEY_ID',
+    'APPLE_NOTARY_ISSUER_ID',
+    'APPLE_NOTARY_APPLE_ID',
+    'APPLE_NOTARY_TEAM_ID',
+    'APPLE_NOTARY_APP_PASSWORD',
+    'CERTUM_SIMPLYSIGN_EMAIL',
+    'CERTUM_SIMPLYSIGN_TOTP',
+    'GHOSTEX_COMPONENT_SIGNING_KEY',
+    'COMPONENTS_GITHUB_TOKEN',
+  ].sort();
+
+  test('starts only by hand from main with explicit publish confirmation, exact permissions and exact secrets', () => {
+    const starter = loadWorkflow('.github/workflows/release-publish-first-use-parts.yml');
+    expect(Object.keys(starter.on)).toEqual(['workflow_dispatch']);
+    const inputs = starter.on.workflow_dispatch.inputs ?? {};
+    expect(Object.keys(inputs)).toEqual(['publish']);
+    expect(inputs.publish.type).toBe('boolean');
+    expect(inputs.publish.required).toBe(true);
+    expect(inputs.publish.default).toBe(false);
+    expect(starter.permissions).toEqual({ contents: 'read' });
+
+    const guard = starter.jobs.guard;
+    expect(guard.permissions).toEqual({ contents: 'read' });
+    const guardRun = guard.steps.map((step) => String(step.run ?? '')).join('\n');
+    expect(guardRun).toContain('refs/heads/main');
+    expect(guardRun).toContain('CONFIRM_PUBLISH');
+
+    const caller = starter.jobs.publish_parts;
+    expect(caller.needs).toBe('guard');
+    expect(String(caller.if)).toContain("github.ref == 'refs/heads/main'");
+    expect(String(caller.if)).toContain('inputs.publish');
+    expect(caller.permissions).toEqual({
+      attestations: 'write',
+      contents: 'read',
+      'id-token': 'write',
+    });
+    expect(caller.uses).toBe('./.github/workflows/release-gpui-first-use-parts.yml');
+    expect(caller.with).toEqual({ all_or_nothing: true, publish: true });
+    expect(typeof caller.secrets).toBe('object');
+    expect(caller.secrets).not.toBe('inherit');
+    expect(Object.keys(caller.secrets).sort()).toEqual(EXPECTED_PART_SECRETS);
+
+    const starterRaw = readFileSync(
+      path.join(repoRoot, '.github/workflows/release-publish-first-use-parts.yml'),
+      'utf8'
+    );
+    expect(starterRaw).toContain('Re-run failed jobs');
+    expect(starterRaw).toContain('Release Ghostex');
+  });
+
+  test('release-gpui-first-use-parts.yml supports all_or_nothing for the starter while keeping staged releases independent', () => {
+    const partsWf = loadWorkflow('.github/workflows/release-gpui-first-use-parts.yml');
+    expect(partsWf.on.workflow_call.inputs.all_or_nothing).toMatchObject({
+      default: false,
+      required: false,
+      type: 'boolean',
+    });
+
+    const releaseWf = loadWorkflow('.github/workflows/release-gpui.yml');
+    expect(releaseWf.jobs['first-use-parts'].with?.all_or_nothing).toBeUndefined();
+
+    const planRun = partsWf.jobs.plan.steps.map((step) => String(step.run ?? '')).join('\n');
+    expect(planRun).toContain('refs/heads/main');
+
+    const buildSteps = partsWf.jobs.build.steps;
+    const permCheck = buildSteps.find(
+      (step) => step.name === 'Require main and attestation permission when publishing'
+    );
+    expect(permCheck).toBeTruthy();
+    expect(String(permCheck.run)).toContain('refs/heads/main');
+    expect(String(permCheck.run)).toContain('ACTIONS_ID_TOKEN_REQUEST_URL');
+
+    const attestIndex = buildSteps.findIndex((step) =>
+      String(step.uses ?? '').startsWith('actions/attest-build-provenance')
+    );
+    const uploadIndex = buildSteps.findIndex((step) => String(step.uses ?? '').startsWith('actions/upload-artifact'));
+    expect(attestIndex).toBeGreaterThan(-1);
+    expect(uploadIndex).toBeGreaterThan(attestIndex);
+
+    const publishJob = partsWf.jobs.publish;
+    expect(publishJob.needs).toEqual(['plan', 'build']);
+    expect(String(publishJob.if)).toContain('always()');
+    expect(String(publishJob.if)).toContain("needs.plan.result == 'success'");
+    expect(String(publishJob.if)).toContain("(!inputs.all_or_nothing || needs.build.result == 'success')");
+    expect(String(publishJob.if)).toContain("github.ref == 'refs/heads/main'");
+
+    const downloadStep = publishJob.steps.find((step) =>
+      String(step.uses ?? '').startsWith('actions/download-artifact')
+    );
+    expect(downloadStep).toBeTruthy();
+    expect(downloadStep.with?.['run-id']).toBeUndefined();
+
+    const publishStep = publishJob.steps.find((step) => step.name === 'Publish the archives');
+    expect(publishStep.env?.ALL_OR_NOTHING).toBe('${{ inputs.all_or_nothing }}');
+    const publishRun = String(publishStep?.run ?? '');
+    expect(publishRun).toContain('if [[ "$ALL_OR_NOTHING" == "true" ]]; then');
+    expect(publishRun).toContain('Missing built archive or checksum');
+    expect(publishRun).toContain('Skipping missing built archive');
+    expect(publishRun).toContain('--require-platforms "$PLATFORMS"');
+  });
+
+  test('Publish the archives bash logic refuses partial sets in all_or_nothing mode and publishes present archives otherwise', () => {
+    const partsWf = loadWorkflow('.github/workflows/release-gpui-first-use-parts.yml');
+    const publishStep = partsWf.jobs.publish.steps.find((step) => step.name === 'Publish the archives');
+    const publishScript = String(publishStep.run);
+
+    const runPublishScript = (allOrNothing) => {
+      const root = temporaryRoot();
+      const assetsDir = path.join(root, 'build/first-use-parts/assets');
+      mkdirSync(assetsDir, { recursive: true });
+      const logFile = path.join(root, 'publish-calls.log');
+
+      mkdirSync(path.join(root, 'tooling/first-use-parts'), { recursive: true });
+      mkdirSync(path.join(root, 'tooling/release-gpui'), { recursive: true });
+      writeFileSync(
+        path.join(root, 'tooling/first-use-parts/parts.mjs'),
+        `const [cmd, part, platform] = process.argv.slice(2);
+if (cmd === 'version') process.stdout.write('1-1-abcdef012345\\n');
+else if (cmd === 'archive') process.stdout.write(\`\${part}-1-1-abcdef012345-\${platform}.tar.xz\\n\`);
+`
+      );
+      const retryStub = path.join(root, 'tooling/release-gpui/retry.sh');
+      writeFileSync(
+        retryStub,
+        `#!/usr/bin/env bash
+set -euo pipefail
+while [[ "$1" != "--" ]]; do shift; done
+shift
+"$@"
+`
+      );
+      chmodSync(retryStub, 0o755);
+      writeFileSync(
+        path.join(root, 'tooling/release-gpui/publish-component.mjs'),
+        `import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(logFile)}, process.argv.slice(2).join(' ') + '\\n');
+`
+      );
+
+      writeFileSync(path.join(assetsDir, 'screen-helper-1-1-abcdef012345-darwin-arm64.tar.xz'), 'ok');
+      writeFileSync(path.join(assetsDir, 'screen-helper-1-1-abcdef012345-darwin-arm64.tar.xz.sha256'), 'ok');
+
+      const fakeMatrix = JSON.stringify({
+        include: [
+          { part: 'screen-helper', platform: 'darwin-arm64', runner: 'macos-15', certumSlot: '' },
+          { part: 'screen-helper', platform: 'windows-x64', runner: 'windows-2025', certumSlot: '0/1' },
+        ],
+      });
+      const result = spawnSync('bash', ['-euo', 'pipefail', '-c', publishScript], {
+        cwd: root,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          ALL_OR_NOTHING: allOrNothing ? 'true' : 'false',
+          COMPONENTS_GITHUB_TOKEN: 'fake-token',
+          PARTS_MATRIX: fakeMatrix,
+        },
+      });
+      const calls = existsSync(logFile) ? readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean) : [];
+      return { calls, result };
+    };
+
+    const strict = runPublishScript(true);
+    expect(strict.result.status).not.toBe(0);
+    expect(strict.result.stdout).toContain('Missing built archive or checksum');
+    expect(strict.calls).toEqual([]);
+
+    const partial = runPublishScript(false);
+    expect(partial.result.status).toBe(0);
+    expect(partial.result.stdout).toContain('Skipping missing built archive');
+    expect(partial.calls).toHaveLength(1);
+    expect(partial.calls[0]).toContain('--require-platforms darwin-arm64');
+    expect(partial.calls[0]).not.toContain('windows-x64');
+  });
+
+  test('parts.mjs matrix gives every Windows job a distinct Certum k/N TOTP slot', () => {
+    const plan = matrix(true);
+    const windows = plan.include.filter((entry) => entry.platform.startsWith('windows-'));
+    const nonWindows = plan.include.filter((entry) => !entry.platform.startsWith('windows-'));
+    expect(windows.length).toBeGreaterThanOrEqual(8);
+    expect(windows.map((entry) => entry.certumSlot)).toEqual(windows.map((_, index) => `${index}/${windows.length}`));
+    expect(nonWindows.every((entry) => entry.certumSlot === '')).toBe(true);
+
+    const partsWf = loadWorkflow('.github/workflows/release-gpui-first-use-parts.yml');
+    const loginStep = partsWf.jobs.build.steps.find((step) => step.name === 'Log in to SimplySign for Certum signing');
+    expect(String(loginStep?.env?.GHOSTEX_CERTUM_LOGIN_SLOT ?? '')).toContain('matrix.certumSlot');
+
+    const certumScript = readFileSync(path.join(repoRoot, 'tooling/release-gpui/certum-simplysign-login.ps1'), 'utf8');
+    expect(certumScript).toContain('function Test-LoginSlotMatches');
+    expect(certumScript).toContain('$Counter % $Total -eq $Index');
+    expect(certumScript).toContain('"even"');
+    expect(certumScript).toContain('"odd"');
   });
 });

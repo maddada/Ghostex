@@ -96,6 +96,7 @@ pub(super) fn with_engine<T>(
         retry_keys: std::collections::BTreeSet::new(),
         fresh_report: false,
     };
+    engine.meet_settings_file();
     engine.keep_going_back();
     engine.decide_starting_switches(existed);
     let result = step(&mut engine)?;

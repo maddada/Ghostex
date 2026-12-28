@@ -11,13 +11,13 @@ use super::file_actions::{FileMenuExt as _, image_file_path};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::native_chat::cursor::ChatCursor as _;
-use crate::app::window::native_modal_kit::sideways_room::sideways_scroller;
 use base64::Engine as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, ImageFormat, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderImage, StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img, px, svg,
 };
+use gpui_base::horizontal_scroller;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -1679,7 +1679,7 @@ impl NativeChatView {
                     .min_w_0()
                     .flex_1()
                     .child(row)
-                    .child(sideways_scroller(&scroll)),
+                    .child(horizontal_scroller(&scroll)),
             )
             .into_any_element()
     }
