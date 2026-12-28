@@ -49,8 +49,8 @@ pub(super) const KEY_SERVICES: [KeyService; 3] = [
         key_page: "https://openrouter.ai/settings/keys",
         placeholder: "sk-or-… or op://vault/item/field",
         about: [
-            "Pictures, edits and videos from more than 50 models, like Nano Banana, GPT Image, FLUX, Veo and Kling, with one key.",
-            "You add credit on its website, and each picture or video takes from it.",
+            "Pictures, edits, videos and sounds from more than 50 models, like Nano Banana, GPT Image, FLUX, Veo, Kling and ElevenLabs, with one key.",
+            "You add credit on its website, and each picture, video or sound takes from it.",
         ],
         no_key: "One key for more than 50 models",
     },
@@ -61,8 +61,8 @@ pub(super) const KEY_SERVICES: [KeyService; 3] = [
         key_page: "https://fal.ai/dashboard/keys",
         placeholder: "key_id:key_secret or op://vault/item/field",
         about: [
-            "Quick FLUX pictures, exact edits with FLUX Kontext, and videos from Kling, Wan and Veo.",
-            "You add credit on its website, and each picture or video takes from it.",
+            "Quick FLUX pictures, exact edits with FLUX Kontext, videos from Kling, Wan and Veo, and ElevenLabs voices, sound effects and music.",
+            "You add credit on its website, and each picture, video or sound takes from it.",
         ],
         no_key: "Has the cheapest drafts, under 1 cent",
     },
@@ -73,7 +73,7 @@ pub(super) const KEY_SERVICES: [KeyService; 3] = [
         key_page: "https://aistudio.google.com/apikey",
         placeholder: "AIza… or op://vault/item/field",
         about: [
-            "Nano Banana pictures and edits, and Veo videos, straight from Google.",
+            "Nano Banana pictures and edits, Veo videos, Gemini voices and Lyria music, straight from Google.",
             "Personal Google AI Pro and Ultra plans include some credit each month, which you claim in AI Studio.",
         ],
         no_key: "Google AI Pro and Ultra include some credit each month",
@@ -103,8 +103,8 @@ const PLANS: [Plan; 2] = [
     Plan {
         id: "codex",
         name: "Codex",
-        with: "pictures and edits with your ChatGPT plan",
-        start_with: "Pictures and edits with ChatGPT Plus or Pro",
+        with: "pictures, edits and sounds with your ChatGPT plan",
+        start_with: "Pictures, edits and sounds with ChatGPT Plus or Pro",
     },
 ];
 
@@ -234,7 +234,13 @@ impl MediaGenTab {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let rows = self.key_rows(p, media, window, cx);
-        settings_section(p, "Pay per picture or video", Some(PAY.into()), None, rows)
+        settings_section(
+            p,
+            "Pay per picture, video or sound",
+            Some(PAY.into()),
+            None,
+            rows,
+        )
     }
 
     /// What someone starts with who has set nothing up: a plan they may already have, then the
@@ -282,7 +288,7 @@ impl MediaGenTab {
             ),
             settings_section(
                 p,
-                "Or pay per picture or video",
+                "Or pay per picture, video or sound",
                 Some(format!("Makes everything, also video. {PAY}").into()),
                 None,
                 keys,

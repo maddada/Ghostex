@@ -1184,10 +1184,10 @@ pub(super) fn decide_prompt(
         if crate::media::is_media_card(&prompt) {
             return decision(
                 "question",
-                "Media Gen asks about a picture or video.".to_string(),
+                "Media Gen asks about a picture, video or sound.".to_string(),
                 PromptAct::Leave {
                     note:
-                        "Media Gen asks you about a picture or video. You decide what it may cost."
+                        "Media Gen asks you about a picture, video or sound. You decide what it may cost."
                             .to_string(),
                 },
             );

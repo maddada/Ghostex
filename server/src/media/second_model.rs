@@ -1,4 +1,4 @@
-//! When the first model can't make a picture or video: whether the second one may step in by
+//! When the first model can't make a picture, video or sound: whether the second one may step in by
 //! itself, and what the user is told about its price.
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -8,9 +8,9 @@ use serde_json::Value;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
 
-use super::types::{dollars, CatalogModel, MediaConfig, MediaKind, ModelRef};
+use super::types::{about_dollars, dollars, CatalogModel, MediaConfig, MediaKind, ModelRef};
 
-/// What one picture or video may cost before the user is asked.
+/// What one picture, video or sound may cost before the user is asked.
 #[derive(Debug)]
 pub(crate) struct Limits {
     pub(super) ask_above: f64,
@@ -56,9 +56,9 @@ impl Limits {
             )
         } else {
             format!(
-                "{} can, for about {}. {}",
+                "{} can, for {}. {}",
                 second.maker(),
-                dollars(cost),
+                about_dollars(cost),
                 self.reason(cost)
             )
         }
@@ -81,6 +81,15 @@ impl Limits {
             format!("You asked to be asked above {}.", dollars(self.ask_above))
         }
     }
+}
+
+/// The one that steps in when the first model can't make it.
+pub(super) struct SecondModel {
+    pub(super) model: ModelRef,
+    pub(super) info: CatalogModel,
+    pub(super) cost: f64,
+    /// It is above the user's limits already, so it isn't started without their yes.
+    pub(super) needs_ok: bool,
 }
 
 /// What the paid tries that are being made right now may cost.
@@ -139,9 +148,10 @@ pub(super) fn needs_yes(message: String) -> DomainStateError {
 
 /// `Some((title, detail))` when a paid model made it because the first one couldn't: "Picture
 /// made for $0.04" and "Antigravity couldn't make it, so Nano Banana 3 on OpenRouter did. $1.24
-/// of $5 spent today."
+/// of $5 spent today." `second` is the one that was meant to step in.
 pub(super) fn stepped_in(
     first: &CatalogModel,
+    second: Option<&CatalogModel>,
     result: &Value,
     kind: MediaKind,
 ) -> Option<(String, String)> {
@@ -157,11 +167,15 @@ pub(super) fn stepped_in(
         "model": item["model"],
     }))
     .ok()?;
-    let used = super::catalog::lookup_or_synthesize(&used, kind);
+    let used = match second.filter(|second| second.spec == used.to_spec()) {
+        Some(second) => second.clone(),
+        None => super::catalog::lookup_or_synthesize(&used, kind),
+    };
     let made = match kind {
         MediaKind::Image => "Picture made",
         MediaKind::Edit => "Picture edited",
         MediaKind::Video => "Video made",
+        MediaKind::Audio => "Sound made",
     };
     let mut detail = format!(
         "{} couldn't make it, so {} did.",
@@ -286,12 +300,15 @@ mod tests {
             })
         };
         assert_eq!(
-            stepped_in(&first, &made(false), MediaKind::Image),
+            stepped_in(&first, None, &made(false), MediaKind::Image),
             Some((
                 "Picture made for $0.04".to_string(),
                 "Antigravity couldn't make it, so Nano Banana 3 on OpenRouter did. $1.24 of $5 spent today.".to_string(),
             ))
         );
-        assert_eq!(stepped_in(&first, &made(true), MediaKind::Image), None);
+        assert_eq!(
+            stepped_in(&first, None, &made(true), MediaKind::Image),
+            None
+        );
     }
 }

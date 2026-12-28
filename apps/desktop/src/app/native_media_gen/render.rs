@@ -1,12 +1,13 @@
 //! Native GPUI renderer for the Media Gen view (works identically in Desktop and Web).
 
+use ghostex_gx_protocol::media_sound::SoundType;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ObjectFit, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, ObjectFit,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Window, div, img, px,
 };
-use gpui_component::input::Input;
+use gpui_component::input::{Input, Textarea};
 use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 
 use super::model::{GalleryFilter, GalleryItem, GenKind, MediaGenPage};
@@ -35,7 +36,7 @@ impl MediaGenPage {
         }
     }
 
-    fn action_button(
+    pub(super) fn action_button(
         &self,
         p: &ModalPalette,
         id: impl Into<SharedString>,
@@ -78,7 +79,7 @@ impl MediaGenPage {
             .into_any_element()
     }
 
-    fn pill_button(
+    pub(super) fn pill_button(
         &self,
         p: &ModalPalette,
         id: impl Into<SharedString>,
@@ -208,7 +209,11 @@ impl MediaGenPage {
     fn render_generator_bar(&mut self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
         let kind = self.kind;
         let active_default = self.active_default_spec().map(str::to_string);
-        let active_selected = self.selected_model.clone().or(active_default.clone());
+        let active_selected = if kind == GenKind::Audio {
+            self.active_sound_model(cx).map(|model| model.spec.clone())
+        } else {
+            self.selected_model.clone().or(active_default.clone())
+        };
         let candidates: Vec<_> = self
             .models_for_active_kind()
             .into_iter()
@@ -225,6 +230,8 @@ impl MediaGenPage {
             let price_hint = if kind == GenKind::Video {
                 let est = m.est_for_video(dur, res);
                 format!("~${est:.2}")
+            } else if kind == GenKind::Audio {
+                self.sound_price_text(m, cx)
             } else if m.included_in_plan {
                 "Included".to_string()
             } else {
@@ -246,7 +253,22 @@ impl MediaGenPage {
             ));
         }
 
-        let prompt_input = Input::new(&self.prompt_input).with_size(ComponentSize::Medium);
+        let sound_locked = kind == GenKind::Audio && !self.sound_ready;
+        let sound_options = (kind == GenKind::Audio)
+            .then(|| self.render_sound_options(p, cx))
+            .flatten();
+        let price_question = (kind == GenKind::Audio)
+            .then(|| self.render_price_question(p, cx))
+            .flatten();
+        let prompt_input = if kind == GenKind::Audio {
+            Textarea::new(&self.sound.text)
+                .with_size(ComponentSize::Medium)
+                .into_any_element()
+        } else {
+            Input::new(&self.prompt_input)
+                .with_size(ComponentSize::Medium)
+                .into_any_element()
+        };
         let ref_input = Input::new(&self.ref_image_input).with_size(ComponentSize::Small);
         let custom_input = Input::new(&self.custom_model_input).with_size(ComponentSize::Small);
 
@@ -276,12 +298,21 @@ impl MediaGenPage {
                 kind == GenKind::Video,
                 |this, _, cx| this.set_kind(GenKind::Video, cx),
                 cx,
+            ))
+            .child(self.pill_button(
+                p,
+                "mg-kind-audio",
+                "Audio",
+                kind == GenKind::Audio,
+                |this, _, cx| this.set_kind(GenKind::Audio, cx),
+                cx,
             ));
 
         let active_secondary = match kind {
             GenKind::Image => self.default_image_secondary.as_deref(),
             GenKind::Edit => self.default_edit_secondary.as_deref(),
             GenKind::Video => self.default_video_secondary.as_deref(),
+            GenKind::Audio => self.default_audio_secondary.as_deref(),
         };
         let hint_text = if kind == GenKind::Video {
             "Pick a video model. The prices are for this length and size:".to_string()
@@ -319,6 +350,9 @@ impl MediaGenPage {
                     .flex_wrap()
                     .gap(px(8.0))
                     .child(kind_bar)
+                    .when(kind == GenKind::Audio, |el| {
+                        el.child(self.render_sound_types(p, cx))
+                    })
                     .when(kind == GenKind::Video, |el| {
                         el.child(
                             h_flex()
@@ -403,7 +437,7 @@ impl MediaGenPage {
                             "Generate"
                         },
                         ModalButtonTone::Primary,
-                        self.generating || self.pause_message.is_some(),
+                        self.generating || sound_locked || self.pause_message.is_some(),
                         |this: &mut Self, _, cx| this.generate_now(false, cx),
                         cx,
                     ))
@@ -413,12 +447,25 @@ impl MediaGenPage {
                             "mg-save-and-gen-btn",
                             "Save default & Generate",
                             ModalButtonTone::Neutral,
-                            self.generating || self.pause_message.is_some(),
+                            self.generating || sound_locked || self.pause_message.is_some(),
                             |this: &mut Self, _, cx| this.generate_now(true, cx),
                             cx,
                         ))
                     }),
             )
+            .children(sound_options)
+            .children(price_question)
+            .when(sound_locked, |el| {
+                el.child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(hsla(p.destructive))
+                        .child(ghostex_i18n::tr_args(
+                            "{computer} keeps your keys and runs an older Ghostex without sound. Update it, then try again.",
+                            &[("computer", &self.main_name)],
+                        )),
+                )
+            })
             .when(kind == GenKind::Edit || kind == GenKind::Video, |el| {
                 el.child(div().w_full().child(ref_input))
             })
@@ -464,6 +511,7 @@ impl MediaGenPage {
         let cost = item.cost_text();
         let dims = match (item.width, item.height, item.duration_secs) {
             (Some(w), Some(h), _) => format!("{w}x{h}"),
+            _ if item.kind == "audio" => super::sound::length_words(item),
             (_, _, Some(d)) => format!("{}s {}", d, item.resolution.as_deref().unwrap_or("720p")),
             _ => item.kind.clone(),
         };
@@ -485,6 +533,8 @@ impl MediaGenPage {
                     .h_full()
                     .object_fit(ObjectFit::Cover)
                     .into_any_element()
+            } else if item.kind == "audio" && item.status == "completed" {
+                self.render_sound_card(p, item)
             } else if item.kind == "video" {
                 v_flex()
                     .items_center()
@@ -541,12 +591,13 @@ impl MediaGenPage {
                     .items_center()
                     .justify_between()
                     .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(hsla(p.muted))
-                            .child(format!("{} · {dims}", item.provider)),
-                    )
+                    .child(div().text_size(px(11.0)).text_color(hsla(p.muted)).child(
+                        if dims.is_empty() {
+                            item.provider.clone()
+                        } else {
+                            format!("{} · {dims}", item.provider)
+                        },
+                    ))
                     .child(
                         div()
                             .px(px(6.0))
@@ -581,7 +632,8 @@ impl MediaGenPage {
     ) -> AnyElement {
         let thumb = self.thumbs.get(&item.id).cloned();
         let file_path = item.file_path.clone().unwrap_or_default();
-        let prompt_copy = item.prompt.clone();
+        let reused = item.clone();
+        let is_sound = item.kind == "audio" && item.status == "completed";
         let id_del = item.id.clone();
 
         v_flex()
@@ -629,6 +681,9 @@ impl MediaGenPage {
                         .child(img(image).w_full().h_full().object_fit(ObjectFit::Contain)),
                 )
             })
+            .when(is_sound, |el| {
+                el.child(self.render_sound_item(p, item, true))
+            })
             .child(
                 div()
                     .text_size(px(12.5))
@@ -640,6 +695,9 @@ impl MediaGenPage {
                     .gap(px(4.0))
                     .text_size(px(11.5))
                     .text_color(hsla(p.muted))
+                    .when(item.kind == "audio", |el| {
+                        el.child(super::sound::sound_kind_words(item))
+                    })
                     .child(format!("Model: {}:{}", item.provider, item.model))
                     .child(format!("Cost: {}", item.cost_text()))
                     .child(format!("Origin computer: {}", item.origin_computer))
@@ -657,40 +715,18 @@ impl MediaGenPage {
                         el.child(format!("Path: {file_path}"))
                     }),
             )
+            .children(self.render_file_actions(p, item, cx))
             .child(
                 h_flex()
                     .gap(px(8.0))
                     .flex_wrap()
-                    .when(!file_path.is_empty(), |el| {
-                        let path_for_copy = file_path.clone();
-                        el.child(self.action_button(
-                            p,
-                            "mg-copy-path",
-                            "Copy path",
-                            ModalButtonTone::Neutral,
-                            false,
-                            move |this: &mut Self, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    path_for_copy.clone(),
-                                ));
-                                this.copied_note = Some("Copied file path.".to_string());
-                                cx.notify();
-                            },
-                            cx,
-                        ))
-                    })
                     .child(self.action_button(
                         p,
                         "mg-reuse-prompt",
                         "Reuse prompt",
                         ModalButtonTone::Neutral,
                         false,
-                        move |this: &mut Self, window, cx| {
-                            let text = prompt_copy.clone();
-                            this.prompt_input
-                                .update(cx, |inp, cx| inp.set_value(text, window, cx));
-                            cx.notify();
-                        },
+                        move |this: &mut Self, window, cx| this.reuse_prompt(&reused, window, cx),
                         cx,
                     ))
                     .child(self.action_button(
@@ -703,11 +739,11 @@ impl MediaGenPage {
                         cx,
                     )),
             )
-            .when_some(self.copied_note.clone(), |el, msg| {
+            .when_some(self.copied_note.clone(), |el, (ok, msg)| {
                 el.child(
                     div()
                         .text_size(px(11.5))
-                        .text_color(hsla(p.success))
+                        .text_color(hsla(if ok { p.success } else { p.destructive }))
                         .child(msg),
                 )
             })
@@ -715,8 +751,38 @@ impl MediaGenPage {
     }
 }
 
+impl MediaGenPage {
+    /// Puts an item's text back where it was asked for.
+    fn reuse_prompt(&mut self, item: &GalleryItem, window: &mut Window, cx: &mut Context<Self>) {
+        let is_sound = item.kind == "audio";
+        if is_sound != (self.kind == GenKind::Audio) {
+            self.set_kind(
+                if is_sound {
+                    GenKind::Audio
+                } else {
+                    GenKind::Image
+                },
+                cx,
+            );
+        }
+        let sound = item.sound_type.as_deref().and_then(SoundType::from_str_id);
+        if let Some(sound) = sound.filter(|sound| *sound != self.sound.sound) {
+            self.set_sound_type(sound, window, cx);
+        }
+        let text = item.prompt.clone();
+        if is_sound {
+            let input = &self.sound.text;
+            input.update(cx, |input, cx| input.set_value(text, window, cx));
+        } else {
+            let input = &self.prompt_input;
+            input.update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+        cx.notify();
+    }
+}
+
 impl Render for MediaGenPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette(cx);
         let bg = workspace_column_background();
         let header = self.render_header(&p, cx);
@@ -764,6 +830,14 @@ impl Render for MediaGenPage {
                         "Videos",
                         filter == GalleryFilter::Video,
                         |this, _, cx| this.set_filter(GalleryFilter::Video, cx),
+                        cx,
+                    ))
+                    .child(self.pill_button(
+                        &p,
+                        "mg-f-audio",
+                        "Audio",
+                        filter == GalleryFilter::Audio,
+                        |this, _, cx| this.set_filter(GalleryFilter::Audio, cx),
                         cx,
                     )),
             )
@@ -828,13 +902,16 @@ impl Render for MediaGenPage {
             .as_ref()
             .map(|it| self.render_inspector(&p, it, cx));
 
+        let menus = self.render_sound_menus(&p, window, cx);
         v_flex()
             .id("ghostex-media-gen-page")
             .track_focus(&self.focus)
             .size_full()
             .bg(bg)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
+                if this.sound_menu_key(&event.keystroke.key, cx) {
+                    cx.stop_propagation();
+                } else if event.keystroke.key == "escape" {
                     if this.selected_id.is_some() {
                         this.selected_id = None;
                         cx.notify();
@@ -879,5 +956,6 @@ impl Render for MediaGenPage {
                             ),
                     ),
             )
+            .children(menus)
     }
 }

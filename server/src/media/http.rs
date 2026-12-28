@@ -30,6 +30,8 @@ pub const GENERATE_MEDIA_ENDPOINT: &str = "/api/generateMedia";
 pub const LIST_MEDIA_HISTORY_ENDPOINT: &str = "/api/listMediaHistory";
 pub(crate) const DELETE_MEDIA_ITEM_ENDPOINT: &str = "/api/deleteMediaItem";
 pub(crate) const READ_MEDIA_FILE_ENDPOINT: &str = "/api/readMediaFile";
+/// A short sample of a voice, `{ sample }` as a model's voices name it.
+pub(crate) const READ_MEDIA_VOICE_SAMPLE_ENDPOINT: &str = "/api/readMediaVoiceSample";
 pub(crate) const MEDIA_FILE_ROUTE_PREFIX: &str = "/api/media/file/";
 
 const TIMEOUT_SHORT: Duration = Duration::from_secs(20);
@@ -53,6 +55,7 @@ pub(crate) fn is_media_endpoint(path: &str) -> bool {
             | LIST_MEDIA_HISTORY_ENDPOINT
             | DELETE_MEDIA_ITEM_ENDPOINT
             | READ_MEDIA_FILE_ENDPOINT
+            | READ_MEDIA_VOICE_SAMPLE_ENDPOINT
             | super::main_computer::SET_MEDIA_MAIN_COMPUTER_ENDPOINT
             | super::main_computer::MEDIA_REMOTE_ENDPOINT
     )
@@ -97,6 +100,7 @@ pub(crate) async fn handle_media_http(
         LIST_MEDIA_HISTORY_ENDPOINT => handle_list_history(&state, params).await,
         DELETE_MEDIA_ITEM_ENDPOINT => handle_delete_item(&state, params, caller).await,
         READ_MEDIA_FILE_ENDPOINT => handle_read_file(&state, params).await,
+        READ_MEDIA_VOICE_SAMPLE_ENDPOINT => handle_voice_sample(&state, params).await,
         _ => Err(bad("Unknown Media Gen endpoint.")),
     };
 
@@ -115,7 +119,9 @@ async fn handle_read(
     params: Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
     let media_main = pick::status_json(state);
-    let asked = Value::Object(params.clone());
+    let mut asked = params.clone();
+    asked.insert("audio".into(), json!(true));
+    let asked = Value::Object(asked);
     let timeout = if asked["checkSignIn"] == true {
         TIMEOUT_SIGN_IN
     } else {
@@ -384,6 +390,23 @@ async fn handle_delete_item(
         .event_hub
         .broadcast(json!({ "type": "mediaGalleryChanged" }));
     Ok(result)
+}
+
+/// Any computer answers this itself: a sample needs none of the main computer's keys.
+async fn handle_voice_sample(
+    state: &AppState,
+    params: Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let sample = params
+        .get("sample")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || super::sound::samples::read(&paths, &sample))
+        .await
+        .map_err(|_| bad("Reading the sample stopped unexpectedly."))?
+        .map_err(bad)
 }
 
 async fn handle_read_file(

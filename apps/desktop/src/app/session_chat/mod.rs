@@ -14,6 +14,7 @@ mod host_actions;
 mod run_in_terminal;
 pub(crate) mod runnable_links;
 pub(crate) mod session_details;
+pub(crate) mod sounds;
 
 pub(crate) use drafts_and_attachments::*;
 pub(crate) use runnable_links::OtherAppLinkSource;

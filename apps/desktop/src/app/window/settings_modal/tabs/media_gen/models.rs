@@ -1,4 +1,4 @@
-//! "Which model makes it": for pictures, edits and videos the model that comes first and the one
+//! "Which model makes it": for pictures, edits, videos and sounds the model that comes first and the one
 //! that steps in when it fails, each with its price. Only what is set up can be picked; any other
 //! model of a service is typed by its name in the list's search.
 use super::super::super::super::native_modal_kit::*;
@@ -8,7 +8,7 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::MediaGenTab;
-use super::snapshot::{KINDS, ModelRef, Snapshot};
+use super::snapshot::{KINDS, ModelRef, SOUND_GROUPS, Snapshot};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement as _,
@@ -19,13 +19,13 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
 /// First and "If that fails" of each kind.
-pub(super) const MENU_COUNT: usize = 6;
+pub(super) const MENU_COUNT: usize = 8;
 
 type Menu = fn(&mut MediaGenTab) -> &mut DropdownState;
 
 /// The dropdowns hold their state by a plain function.
 const MENUS: [Menu; MENU_COUNT] = [
-    menu::<0>, menu::<1>, menu::<2>, menu::<3>, menu::<4>, menu::<5>,
+    menu::<0>, menu::<1>, menu::<2>, menu::<3>, menu::<4>, menu::<5>, menu::<6>, menu::<7>,
 ];
 
 fn menu<const N: usize>(page: &mut MediaGenTab) -> &mut DropdownState {
@@ -59,6 +59,9 @@ impl MediaGenTab {
         let stacked = self.table_width.get() < TABLE_WIDTH;
         let mut rows = Vec::new();
         for (row, (kind, title)) in KINDS.into_iter().enumerate() {
+            if kind == "audio" && !media.has_sound() {
+                continue;
+            }
             let first = self.model_dropdown(p, media, kind, false, row * 2, window, cx);
             let second = self.model_dropdown(p, media, kind, true, row * 2 + 1, window, cx);
             rows.push(table_row(p, title, first, second, row == 0, stacked));
@@ -271,7 +274,7 @@ fn ready_models(media: &Snapshot, kind: &str) -> Vec<Pick> {
     let mut picks = Vec::new();
     for (mode, group) in [
         ("worker", "In your plans"),
-        ("api", "Pay per picture or video"),
+        ("api", "Pay per picture, video or sound"),
     ] {
         for service in media
             .providers
@@ -287,10 +290,25 @@ fn ready_models(media: &Snapshot, kind: &str) -> Vec<Pick> {
                         spec: model.spec.clone(),
                         name: model.name(&service.label),
                         price: model.price(kind),
-                        group: Some(group),
+                        // Few sound models make every kind of sound.
+                        group: Some(
+                            model
+                                .sound_group()
+                                .filter(|_| mode == "api")
+                                .unwrap_or(group),
+                        ),
                     }),
             );
         }
+    }
+    if kind == "audio" {
+        let place = |pick: &Pick| {
+            SOUND_GROUPS
+                .iter()
+                .position(|(_, group)| pick.group == Some(*group))
+                .map_or(0, |place| place + 1)
+        };
+        picks.sort_by_key(place);
     }
     picks
 }

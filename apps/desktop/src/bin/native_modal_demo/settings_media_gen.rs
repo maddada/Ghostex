@@ -140,6 +140,10 @@ fn read(state: &str) -> Value {
                 "primary": null,
                 "secondary": pick("fal:fal-ai/kling-video/v2.1/standard/text-to-video"),
             },
+            "audio": {
+                "primary": pick("openrouter:elevenlabs/eleven-v4"),
+                "secondary": pick("codex:sound"),
+            },
             "videoAskBeforePick": true, "confirmAboveUsd": 0.25, "dailyCapUsd": 5.0,
             "outputDir": null,
         },
@@ -205,6 +209,22 @@ const MODELS: [(&str, &str, &str, &[&str], f64); 24] = [
     ("fal", "fal-ai/veo3", "Veo 3 Standard (fal.ai)", &["video"], 0.40),
 ];
 
+type Sound = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    Option<(&'static str, f64)>,
+);
+
+#[rustfmt::skip]
+const SOUNDS: [Sound; 4] = [
+    ("codex", "sound", "Sound (Codex)", &["voice", "effect", "music"], None),
+    ("openrouter", "elevenlabs/eleven-v4", "ElevenLabs v4 (OpenRouter)", &["voice"], Some(("character", 0.00008))),
+    ("fal", "fal-ai/elevenlabs/sound-effects/v2", "ElevenLabs Sound Effects (fal.ai)", &["effect"], Some(("second", 0.002))),
+    ("fal", "fal-ai/ace-step/prompt-to-audio", "ACE-Step (fal.ai)", &["music"], Some(("second", 0.0002))),
+];
+
 const RECOMMENDED: [&str; 3] = [
     "gemini-3.1-flash-image-preview",
     "google/gemini-3.1-flash-image-preview",
@@ -224,5 +244,15 @@ fn models() -> Vec<Value> {
                 "recommended": RECOMMENDED.contains(id), "live": false,
             })
         })
+        .chain(SOUNDS.iter().map(|(service, id, label, makes, price)| {
+            json!({
+                "provider": service, "id": id, "spec": format!("{service}:{id}"), "label": label,
+                "kinds": ["audio"], "includedInPlan": price.is_none(), "live": false,
+                "sound": {
+                    "makes": makes, "seconds": { "min": 1, "max": 180, "wish": false },
+                    "price": price.map(|(unit, usd)| json!({ "unit": unit, "usd": usd })),
+                },
+            })
+        }))
         .collect()
 }

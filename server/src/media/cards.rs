@@ -1,7 +1,7 @@
 //! Interactive Media Gen chat cards (`mediacard:<id>`):
 //! 1. First use: which model comes first and which one if that fails, with room to type another.
 //! 2. Which video model, with the price of each for this video.
-//! 3. A picture or video above the user's limits: make it, a cheaper model, or cancel.
+//! 3. A picture, video or sound above the user's limits: make it, a cheaper model, or cancel.
 //! 4. The first model failed and the second one is above the limits: use it, or cancel.
 //!
 //! Reuses `SessionChatInteractivePrompt::Question`, so Desktop, Web, and all existing phones
@@ -25,7 +25,7 @@ use crate::session_chat_interactive::{
 use crate::storage::open_gxserver_database;
 
 use super::second_model::Limits;
-use super::types::{dollars, CatalogModel, MediaKind, MediaProviderId, ModelRef};
+use super::types::{about_dollars, dollars, CatalogModel, MediaKind, MediaProviderId, ModelRef};
 
 pub(crate) const CARD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const RESHOW_EVERY: Duration = Duration::from_secs(10);
@@ -355,19 +355,20 @@ pub(crate) struct DefaultPickOutcome {
 }
 
 /// Shows an interactive 2-question card letting the user pick Main + Secondary (fallback) models
-/// (or type what they want!) when no default is configured yet.
+/// (or type what they want!) when no default is configured yet. `what` is "a picture" or "music";
+/// without `remember` the usual model stays the usual one.
 pub(crate) async fn ask_default_models(
     state: &Arc<AppState>,
     project_id: &str,
     session_id: &str,
-    kind: MediaKind,
+    what: &str,
+    remember: bool,
     options: &[CatalogModel],
 ) -> Result<DefaultPickOutcome, String> {
     let capped: Vec<CatalogModel> = options.iter().take(6).cloned().collect();
     if capped.is_empty() {
         return Err(format!(
-            "Nothing is set up for a {} yet. The user can sign in to Codex or Antigravity, or add a key, in Settings > Media Gen.",
-            kind.noun()
+            "Nothing is set up for {what} yet. The user can sign in to Codex or Antigravity, or add a key, in Settings > Media Gen."
         ));
     }
 
@@ -410,10 +411,15 @@ pub(crate) async fn ask_default_models(
 
     let questions = vec![
         SessionChatQuestion {
-            question: format!(
-                "Which model should make a {}? Ghostex remembers it. You can also type a provider:model.",
-                kind.noun()
-            ),
+            question: if remember {
+                format!(
+                    "Which model should make {what}? Ghostex remembers it. You can also type a provider:model."
+                )
+            } else {
+                format!(
+                    "The model you picked can't make {what}. Which one should make it this time? You can also type a provider:model."
+                )
+            },
             header: Some("First".to_string()),
             multi_select: false,
             allow_custom: Some(true),
@@ -494,7 +500,7 @@ pub(crate) async fn ask_video_model(
                 String::new()
             };
             SessionChatQuestionOption {
-                label: format!("{} · about {}", m.label, dollars(est)),
+                label: format!("{} · {}", m.label, about_dollars(est)),
                 description: Some(format!(
                     "{} ({duration_secs}s {resolution}) · {}{cap_warn}",
                     m.quality_tier, m.notes
@@ -579,7 +585,7 @@ pub(crate) enum SpendDecision {
     Cancel,
 }
 
-/// Asks before a picture or video that is above the user's limits, and offers a cheaper model.
+/// Asks before a picture, video or sound that is above the user's limits, and offers a cheaper model.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn ask_spend_approval(
     state: &Arc<AppState>,
@@ -594,7 +600,7 @@ pub(crate) async fn ask_spend_approval(
 ) -> Result<SpendDecision, String> {
     let prompt_snippet: String = prompt.chars().take(90).collect();
     let mut options = vec![SessionChatQuestionOption {
-        label: format!("Make It for about {}", dollars(est_cost)),
+        label: format!("Make It for {}", about_dollars(est_cost)),
         description: Some(format!("{}: \"{prompt_snippet}\"", model.maker())),
         preview: None,
     }];
@@ -603,7 +609,7 @@ pub(crate) async fn ask_spend_approval(
             label: if alt.included_in_plan {
                 format!("Use {}", alt.maker())
             } else {
-                format!("Use {} for about {}", alt.maker(), dollars(alt_cost))
+                format!("Use {} for {}", alt.maker(), about_dollars(alt_cost))
             },
             description: Some(if alt.included_in_plan {
                 "In your plan, costs nothing extra.".to_string()
@@ -620,9 +626,9 @@ pub(crate) async fn ask_spend_approval(
 
     let questions = vec![SessionChatQuestion {
         question: format!(
-            "Make this {} for about {}? {}",
+            "Make this {} for {}? {}",
             kind.noun(),
-            dollars(est_cost),
+            about_dollars(est_cost),
             limits.reason(est_cost)
         ),
         header: Some("Media Gen".to_string()),
@@ -652,10 +658,10 @@ pub(crate) async fn ask_spend_approval(
             }
         }
         CardReply::Cancelled | CardReply::Expired | CardReply::Restarting => Err(format!(
-            "The user didn't answer whether {} may make this {} for about {}, so nothing was made and nothing was spent.",
+            "The user didn't answer whether {} may make this {} for {}, so nothing was made and nothing was spent.",
             model.maker(),
             kind.noun(),
-            dollars(est_cost)
+            about_dollars(est_cost)
         )),
     }
 }
@@ -694,7 +700,7 @@ pub(crate) async fn ask_second_model(
                 label: if second.price_is_a_guess {
                     "Use It".to_string()
                 } else {
-                    format!("Use It for about {}", dollars(cost))
+                    format!("Use It for {}", about_dollars(cost))
                 },
                 description: Some(second.maker()),
                 preview: None,

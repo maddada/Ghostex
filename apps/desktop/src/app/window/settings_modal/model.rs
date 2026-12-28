@@ -77,7 +77,7 @@ pub(crate) enum SettingsTabId {
     /// Background model (id `backgroundModel`): the small, fast model for automatic and on-demand
     /// background jobs (tabs/background_model.rs).
     BackgroundModel,
-    /// Media Gen (id `mediaGen`): what pictures and videos cost, which model makes them, the plans
+    /// Media Gen (id `mediaGen`): what pictures, videos and sounds cost, which model makes them, the plans
     /// and keys behind them, and where they are kept (tabs/media_gen.rs).
     MediaGen,
     Accounts,

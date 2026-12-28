@@ -20,18 +20,19 @@ use super::catalog;
 use super::keys;
 use super::main_computer::forward::{call_main_if_remote, ForwardTarget};
 use super::providers::{self, ProviderCallParams};
-use super::second_model::{self, Limits, PaidTry};
+use super::second_model::{self, Limits, PaidTry, SecondModel};
+use super::sound;
 use super::store;
 use super::types::{
-    dollars, CatalogModel, GenerateInput, InlineImage, MediaConfig, MediaGeneration, MediaKind,
-    MediaProviderId, ModelRef,
+    about_dollars, CatalogModel, GenerateInput, InlineImage, MediaConfig, MediaGeneration,
+    MediaKind, MediaProviderId, ModelRef,
 };
 
 const REMOTE_CONFIG_TIMEOUT: Duration = Duration::from_secs(30);
 const REMOTE_KEY_TIMEOUT: Duration = Duration::from_secs(90);
 const REMOTE_GENERATE_TIMEOUT: Duration = Duration::from_secs(14 * 60);
 
-fn bad(msg: impl Into<String>) -> DomainStateError {
+pub(super) fn bad(msg: impl Into<String>) -> DomainStateError {
     DomainStateError::bad_request(msg)
 }
 
@@ -227,6 +228,11 @@ pub(crate) fn local_set_config(
 ) -> Result<Value, DomainStateError> {
     let mut cfg = store::load_config(paths);
     let video_before = cfg.video.primary.clone();
+    let sounds_before = [&cfg.audio.primary, &cfg.audio.secondary]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect::<Vec<_>>();
 
     // Shorthand per-kind update: `{ kind: "image", primary: "...", secondary: "..." }`
     if let Some(kind_str) = params.get("kind").and_then(Value::as_str) {
@@ -245,6 +251,7 @@ pub(crate) fn local_set_config(
         ("image", MediaKind::Image),
         ("edit", MediaKind::Edit),
         ("video", MediaKind::Video),
+        ("audio", MediaKind::Audio),
     ] {
         if let Some(obj) = params.get(key).and_then(Value::as_object) {
             if let Some(v) = obj.get("primary") {
@@ -253,6 +260,18 @@ pub(crate) fn local_set_config(
             if let Some(v) = obj.get("secondary") {
                 cfg.choice_mut(kind).secondary = parse_optional_model_patch(v)?;
             }
+        }
+    }
+
+    // Each way to name a sound model has another price and other fields, so one Ghostex doesn't know
+    // would only fail later, when somebody waits for the sound.
+    for model in [&cfg.audio.primary, &cfg.audio.secondary]
+        .into_iter()
+        .flatten()
+        .filter(|model| !sounds_before.contains(model))
+    {
+        if sound::models::find(model).is_none() {
+            return Err(bad(sound::models::unknown_words(model)));
         }
     }
 
@@ -297,7 +316,7 @@ pub(crate) fn local_set_config(
 }
 
 /// Saves default model choice back to the main computer (locally or via `/api/mediaRemote`).
-async fn save_defaults_on_main(
+pub(super) async fn save_defaults_on_main(
     state: &AppState,
     kind: MediaKind,
     primary: &ModelRef,
@@ -340,6 +359,22 @@ async fn save_defaults_on_main(
     }
 }
 
+/// The setup on the main computer, as [`local_read_state`] tells it.
+pub(super) async fn read_main_state(state: &AppState) -> Result<Value, DomainStateError> {
+    // An older Ghostex can't read a list with sound in it, so the main computer leaves it out unless
+    // it is asked for.
+    let params = json!({ "audio": true });
+    match call_main_if_remote(state, "readState", params, REMOTE_CONFIG_TIMEOUT).await? {
+        ForwardTarget::Remote(val) => Ok(val),
+        ForwardTarget::Local => {
+            let paths = state.paths.clone();
+            tokio::task::spawn_blocking(move || local_read_state(&paths))
+                .await
+                .map_err(|_| bad("Failed reading Media Gen state."))
+        }
+    }
+}
+
 /// Full generation orchestration called by `/api/generateMedia` (CLI, Desktop UI, Web UI, Phone).
 pub(crate) async fn run_generate(
     state: &Arc<AppState>,
@@ -356,6 +391,9 @@ pub(crate) async fn run_generate(
             MediaKind::Image
         }
     });
+    if kind == MediaKind::Audio {
+        return sound::run::generate(state, input, prompt).await;
+    }
     if kind == MediaKind::Edit
         && input.input_images.is_empty()
         && input.input_images_base64.is_empty()
@@ -380,16 +418,7 @@ pub(crate) async fn run_generate(
     };
 
     // 1. Read current state & ready models from the Main Computer.
-    let main_state =
-        match call_main_if_remote(state, "readState", json!({}), REMOTE_CONFIG_TIMEOUT).await? {
-            ForwardTarget::Remote(val) => val,
-            ForwardTarget::Local => {
-                let paths = state.paths.clone();
-                tokio::task::spawn_blocking(move || local_read_state(&paths))
-                    .await
-                    .map_err(|_| bad("Failed reading Media Gen state."))?
-            }
-        };
+    let main_state = read_main_state(state).await?;
 
     let config: MediaConfig =
         serde_json::from_value(main_state["config"].clone()).unwrap_or_default();
@@ -526,9 +555,16 @@ pub(crate) async fn run_generate(
         // Unset default (or caller passed `--ask` or `--provider` without `--model`):
         // ask the user to pick Main & Secondary (or write what they want) and save as default!
         if let Some((ref pid, ref sid)) = session_ctx {
-            let picked = cards::ask_default_models(state, pid, sid, kind, &ready_models_for_kind)
-                .await
-                .map_err(bad)?;
+            let picked = cards::ask_default_models(
+                state,
+                pid,
+                sid,
+                &format!("a {}", kind.noun()),
+                true,
+                &ready_models_for_kind,
+            )
+            .await
+            .map_err(bad)?;
             if provider_filter.is_none() {
                 save_defaults_on_main(
                     state,
@@ -638,9 +674,9 @@ pub(crate) async fn run_generate(
             }
         } else {
             return Err(second_model::needs_yes(format!(
-                "{} costs about {}. {}",
+                "{} costs {}. {}",
                 first_info.maker(),
-                dollars(est_cost),
+                about_dollars(est_cost),
                 limits.reason(est_cost)
             )));
         }
@@ -655,12 +691,17 @@ pub(crate) async fn run_generate(
         .map(|second| {
             let info = info_of(&second);
             let cost = cost_of(&info);
-            (second, info, cost)
+            SecondModel {
+                needs_ok: limits.second_needs_ok(&info, cost),
+                model: second,
+                info,
+                cost,
+            }
         });
-    let second_needs_ok = second_to_offer
+    if second_to_offer
         .as_ref()
-        .is_some_and(|(_, info, cost)| limits.second_needs_ok(info, *cost));
-    if second_needs_ok {
+        .is_some_and(|second| second.needs_ok)
+    {
         secondary = None;
     }
 
@@ -685,7 +726,7 @@ pub(crate) async fn run_generate(
         .clone()
         .unwrap_or_else(|| state.metadata.server_id.clone());
 
-    let mut exec_params = json!({
+    let exec_params = json!({
         "kind": kind.id(),
         "prompt": prompt,
         "primary": primary.to_spec(),
@@ -703,15 +744,61 @@ pub(crate) async fn run_generate(
         "includeFileBytes": input.out_path.is_some(),
     });
 
+    execute_and_deliver(
+        state,
+        exec_params,
+        Making {
+            kind,
+            first: &first_info,
+            first_ready: !first_not_ready,
+            second: second_to_offer,
+            config: &config,
+            spent_today: today_spend,
+            session: session_ctx,
+            out_path: input.out_path.as_deref(),
+        },
+    )
+    .await
+}
+
+/// What [`execute_and_deliver`] knows besides what it sends to the main computer.
+pub(super) struct Making<'a> {
+    pub(super) kind: MediaKind,
+    pub(super) first: &'a CatalogModel,
+    /// Otherwise the second one steps in right away.
+    pub(super) first_ready: bool,
+    pub(super) second: Option<SecondModel>,
+    pub(super) config: &'a MediaConfig,
+    pub(super) spent_today: f64,
+    /// The chat that can be asked: project and session.
+    pub(super) session: Option<(String, String)>,
+    pub(super) out_path: Option<&'a str>,
+}
+
+/// Runs a resolved generation on the main computer, asks before a second model that is above the
+/// user's limits, and puts the file where the caller can use it: at `out_path`, or in a cache on
+/// this computer when another one made it.
+pub(super) async fn execute_and_deliver(
+    state: &Arc<AppState>,
+    mut exec_params: Value,
+    making: Making<'_>,
+) -> Result<Value, DomainStateError> {
+    let kind = making.kind;
+    let first = exec_params["primary"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     // 5. Execute on Main Computer (remote or local).
     let not_ready = "it isn't ready";
-    let mut exec_result = match &second_to_offer {
-        Some(_) if first_not_ready && second_needs_ok => json!({ "modelFailed": not_ready }),
-        Some((second, _, _)) if first_not_ready => {
+    let mut exec_result = match &making.second {
+        Some(second) if !making.first_ready && second.needs_ok => {
+            json!({ "modelFailed": not_ready })
+        }
+        Some(second) if !making.first_ready => {
             let mut params = exec_params.clone();
-            params["primary"] = json!(second.to_spec());
+            params["primary"] = json!(second.model.to_spec());
             params["secondary"] = Value::Null;
-            params["fallbackFrom"] = json!(format!("{} ({not_ready})", primary.to_spec()));
+            params["fallbackFrom"] = json!(format!("{first} ({not_ready})"));
             params["reportFailure"] = json!(false);
             // The limits are checked again there, right before it is made.
             params["withinLimits"] = json!(true);
@@ -727,42 +814,56 @@ pub(crate) async fn run_generate(
     if let Some(failure) = exec_result["modelFailed"].as_str().map(str::to_string) {
         // Only a model that said no gets here. A computer that can't be reached is an error, so
         // this one never starts a second, paid try because a connection was lost.
-        let Some((second, info, cost)) = second_to_offer else {
+        let Some(second) = &making.second else {
             return Err(bad(failure));
         };
-        let failed = first_info.maker();
+        let failed = making.first.maker();
         let limits = Limits {
             running: exec_result["runningUsd"].as_f64().unwrap_or(0.0),
             ..Limits::of(
-                &config,
-                exec_result["todaySpendUsd"].as_f64().unwrap_or(today_spend),
+                making.config,
+                exec_result["todaySpendUsd"]
+                    .as_f64()
+                    .unwrap_or(making.spent_today),
             )
         };
-        let Some((ref pid, ref sid)) = session_ctx else {
+        let Some((pid, sid)) = &making.session else {
             return Err(second_model::needs_yes(format!(
                 "{failed} couldn't make it: {failure}\n{} Pick that model to use it.",
-                limits.offer(&info, cost)
+                limits.offer(&second.info, second.cost)
             )));
         };
-        let yes = cards::ask_second_model(state, pid, sid, kind, &failed, &info, cost, &limits)
-            .await
-            .map_err(bad)?;
+        let yes = cards::ask_second_model(
+            state,
+            pid,
+            sid,
+            kind,
+            &failed,
+            &second.info,
+            second.cost,
+            &limits,
+        )
+        .await
+        .map_err(bad)?;
         if !yes {
             return Err(bad(format!(
                 "{failed} couldn't make it: {failure}\nThe user said no to {}, so it wasn't used.",
-                info.maker()
+                second.info.maker()
             )));
         }
         picked_second = true;
-        exec_params["fallbackFrom"] = json!(format!("{} ({failure})", primary.to_spec()));
-        exec_params["primary"] = json!(second.to_spec());
+        exec_params["fallbackFrom"] = json!(format!("{first} ({failure})"));
+        exec_params["primary"] = json!(second.model.to_spec());
         exec_params["secondary"] = Value::Null;
         exec_params["reportFailure"] = json!(false);
         exec_result = execute_on_main_computer(state, &exec_params).await?;
     }
-    if let Some((title, detail)) = second_model::stepped_in(&first_info, &exec_result, kind) {
+    let second = making.second.as_ref().map(|second| &second.info);
+    if let Some((title, detail)) =
+        second_model::stepped_in(making.first, second, &exec_result, kind)
+    {
         exec_result["costNote"] = json!(format!("{title}. {detail}"));
-        if let Some((pid, sid)) = session_ctx.clone().filter(|_| !picked_second) {
+        if let Some((pid, sid)) = making.session.clone().filter(|_| !picked_second) {
             second_model::tell_chat(state, pid, sid, title, detail).await;
         }
     }
@@ -783,13 +884,26 @@ pub(crate) async fn run_generate(
         .unwrap_or("output.png")
         .to_string();
 
-    let local_path = if let Some(out_raw) = input
-        .out_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    let is_sound = kind == MediaKind::Audio;
+    let local_path = if let Some(out_raw) = making.out_path.map(str::trim).filter(|s| !s.is_empty())
     {
-        let dest = PathBuf::from(out_raw);
+        let mut dest = PathBuf::from(out_raw);
+        // The model decides between MP3 and WAV, and a player goes by the ending.
+        if let Some(ending) = std::path::Path::new(&file_name)
+            .extension()
+            .filter(|_| is_sound)
+        {
+            if !dest
+                .extension()
+                .is_some_and(|asked| asked.eq_ignore_ascii_case(ending))
+            {
+                dest = if ghostex_gx_protocol::sound_file::is_sound_path(out_raw) {
+                    dest.with_extension(ending)
+                } else {
+                    PathBuf::from(format!("{out_raw}.{}", ending.to_string_lossy()))
+                };
+            }
+        }
         if let Some(parent) = dest.parent() {
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)
@@ -891,7 +1005,16 @@ pub(crate) async fn execute_resolved_on_main(
         .get("kind")
         .and_then(Value::as_str)
         .unwrap_or("image");
-    let kind = MediaKind::from_str_id(kind_str).unwrap_or(MediaKind::Image);
+    // Never a picture in place of something this version doesn't know yet.
+    let kind = MediaKind::from_str_id(kind_str).ok_or_else(|| {
+        bad(format!(
+            "{} runs an older Ghostex that can't make `{kind_str}`. Update it, then try again.",
+            crate::connected_computers::this_computer_name()
+        ))
+    })?;
+    if kind == MediaKind::Audio {
+        return sound::run::execute_on_main(state, params).await;
+    }
     let prompt = params
         .get("prompt")
         .and_then(Value::as_str)
@@ -1015,6 +1138,8 @@ pub(crate) async fn execute_resolved_on_main(
             height: None,
             duration_secs,
             resolution: resolution.clone(),
+            sound_type: None,
+            voice: None,
             est_cost_usd: 0.0,
             actual_cost_usd: None,
             included_in_plan: primary.provider.is_worker(),
@@ -1153,6 +1278,8 @@ pub(crate) async fn execute_resolved_on_main(
             height: stored.height,
             duration_secs: output.duration_secs.or(duration_secs),
             resolution,
+            sound_type: None,
+            voice: None,
             est_cost_usd,
             actual_cost_usd: output.actual_cost_usd,
             included_in_plan: info.included_in_plan,

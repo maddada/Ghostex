@@ -72,8 +72,8 @@ impl MediaGenTab {
             wrapped_row(p, "Today", today_line(media, hidden), today),
             wrapped_row(
                 p,
-                "Ask me before a picture or video costs more than",
-                "Most pictures cost 1 to 11 cents, 5 seconds of video 25 cents to $2.".into(),
+                "Ask me before a picture, video or sound costs more than",
+                "Most pictures cost 1 to 11 cents, a minute of voice up to 8 cents, 5 seconds of video 25 cents to $2.".into(),
                 each,
             ),
         ];

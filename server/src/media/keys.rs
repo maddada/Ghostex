@@ -201,7 +201,7 @@ pub fn has_saved_key(paths: &GxserverPaths, provider: MediaProviderId) -> bool {
     reference_path(paths, provider).is_file() || sealed_path(paths, provider).is_file()
 }
 
-/// Whether the user set Media Gen up here: a key saved, a setting changed, or a picture or video
+/// Whether the user set Media Gen up here: a key saved, a setting changed, or a picture, video or sound
 /// made. An agent CLI that could make pictures is not a setup.
 pub(crate) fn set_up(paths: &GxserverPaths) -> bool {
     MediaProviderId::ALL
@@ -231,10 +231,11 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
         .build()
         .new_agent();
 
+    use super::providers::endpoint;
     match provider {
         MediaProviderId::Openrouter => {
             let mut resp = agent
-                .get("https://openrouter.ai/api/v1/key")
+                .get(endpoint::openrouter("/api/v1/key"))
                 .header("Authorization", &format!("Bearer {key}"))
                 .call()
                 .map_err(|e| format!("Couldn't reach OpenRouter: {e}"))?;
@@ -274,7 +275,7 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
         }
         MediaProviderId::Gemini => {
             let mut resp = agent
-                .get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1")
+                .get(endpoint::gemini("/v1beta/models?pageSize=1"))
                 .header("x-goog-api-key", key)
                 .call()
                 .map_err(|e| format!("Couldn't reach Google AI Studio: {e}"))?;
@@ -291,7 +292,7 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
                 return Err(format!("Google AI Studio returned HTTP {status}."));
             }
             Ok(KeyCheckInfo {
-                detail: "Key verified · Nano Banana 3 & Veo 3.1 ready".to_string(),
+                detail: "Key verified · Nano Banana 3, Veo 3.1, voices & music ready".to_string(),
                 limit_remaining_usd: None,
                 balance_usd: None,
             })
@@ -299,7 +300,7 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
         MediaProviderId::Fal => {
             // Free read-only model list check; never creates a paid job.
             let resp = agent
-                .get("https://api.fal.ai/v1/models?limit=1")
+                .get(endpoint::fal_api("/v1/models?limit=1"))
                 .header("Authorization", &format!("Key {key}"))
                 .call()
                 .map_err(|e| format!("Couldn't reach fal.ai: {e}"))?;
@@ -311,7 +312,7 @@ pub fn test_api_key(provider: MediaProviderId, raw_key: &str) -> Result<KeyCheck
             }
             if (200..300).contains(&status) {
                 return Ok(KeyCheckInfo {
-                    detail: "Key verified · FLUX, Kling, Wan & Veo ready".to_string(),
+                    detail: "Key verified · FLUX, Kling, Wan, Veo & ElevenLabs ready".to_string(),
                     limit_remaining_usd: None,
                     balance_usd: None,
                 });
@@ -374,6 +375,23 @@ fn worker_version(binary: &Path) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// The program a debug build runs in Codex's place (`providers/endpoint.rs`).
+fn stand_in_codex() -> WorkerProbe {
+    let binary_path = std::env::var_os("GHOSTEX_MEDIA_STAND_IN_CODEX")
+        .map(PathBuf::from)
+        .filter(|path| path.is_file());
+    WorkerProbe {
+        detail: if binary_path.is_some() {
+            "codex-cli installed · ready for pictures and sound".to_string()
+        } else {
+            "codex CLI not found on this computer".to_string()
+        },
+        signed_in_hint: binary_path.is_some(),
+        binary_path,
+        version: None,
+    }
+}
+
 pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -412,6 +430,10 @@ pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
             }
         }
         MediaProviderId::Codex => {
+            // Beside a stand-in for the paid APIs, the user's own Codex must not run either.
+            if super::providers::endpoint::stand_in().is_some() {
+                return stand_in_codex();
+            }
             let mut extra = Vec::new();
             if let Some(h) = &home {
                 extra.push(h.join(".local/bin/codex"));
@@ -427,10 +449,10 @@ pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
             });
             let detail = match (&binary_path, &version, signed_in_hint) {
                 (Some(_), Some(ver), true) => {
-                    format!("{ver} installed · ready via built-in GPT Image")
+                    format!("{ver} installed · ready for pictures and sound")
                 }
                 (Some(_), None, true) => {
-                    "codex installed · ready via built-in GPT Image".to_string()
+                    "codex installed · ready for pictures and sound".to_string()
                 }
                 (Some(_), _, false) => {
                     "codex installed · sign in with `codex login` first".to_string()

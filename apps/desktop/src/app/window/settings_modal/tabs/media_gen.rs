@@ -1,5 +1,5 @@
-//! Settings > Media Gen (id `mediaGen`): first what needs the user, then the gallery, what pictures
-//! and videos cost, which model makes them, the plans and the paid services behind them, and where
+//! Settings > Media Gen (id `mediaGen`): first what needs the user, then the gallery, what pictures,
+//! videos and sounds cost, which model makes them, the plans and the paid services behind them, and where
 //! it all is kept. Someone who has set nothing up sees what to start with instead.
 //!
 //! gxserver keeps everything on one computer (server/src/media/main_computer/); this page reads and
@@ -281,7 +281,7 @@ impl MediaGenTab {
             });
             notices.push(
                 NoticeCard::new("media-gen-limit", ICON_ALERT, "Today's limit is reached")
-                    .body("Until midnight your agents ask you before each paid picture or video. Your plans still work.")
+                    .body("Until midnight your agents ask you before each paid picture, video or sound. Your plans still work.")
                     .action(NoticeAction::primary("Raise the Limit", raise))
                     .render(&colors),
             );
@@ -349,7 +349,7 @@ impl MediaGenTab {
             .into_any_element()
     }
 
-    /// "Your pictures and videos", with the button to where they are made and kept.
+    /// "Your pictures, videos and sounds", with the button to where they are made and kept.
     fn gallery_row(
         &mut self,
         p: &SettingsPalette,
@@ -379,7 +379,7 @@ impl MediaGenTab {
         );
         Some(wrapped_row(
             p,
-            "Your pictures and videos",
+            "Your pictures, videos and sounds",
             format!("{made} {}", ghostex_i18n::tr(place)),
             open,
         ))

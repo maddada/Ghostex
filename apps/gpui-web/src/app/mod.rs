@@ -3,6 +3,7 @@ mod agent_hooks_required_modal_lifecycle;
 #[allow(dead_code)] // The page makes no system calls that take points.
 pub(crate) mod app_zoom;
 pub(crate) mod chat_host;
+pub(crate) mod chat_sounds;
 /// The page has no full-window Claude; opening a session has nothing to turn off.
 pub(crate) mod claude_web;
 /// Ghostex Collab's guest mode: one shared chat, nothing else.
@@ -49,6 +50,7 @@ pub(crate) mod panel_motion;
 pub(crate) mod project_file_trust;
 /// The rail at the window's left edge (the desktop's files; `web_host/sidebar_rail.rs` is its host).
 pub(crate) mod sidebar_rail;
+pub(crate) mod sound_player;
 #[allow(dead_code, unused_imports)]
 pub(crate) mod native_app_modal_lifecycle {
     use crate::app::helpers::*;

@@ -186,7 +186,7 @@ impl MediaGenTab {
                 .child(quiet(
                     p,
                     format!(
-                        "A folder on {place} for new pictures and videos. The ones you have stay where they are."
+                        "A folder on {place} for new pictures, videos and sounds. The ones you have stay where they are."
                     ),
                 ))
                 .child(

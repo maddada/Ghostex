@@ -468,6 +468,7 @@ pub(crate) fn message_text(message: &Value, tool_summary_chars: usize) -> String
                 parts.push(truncate_chars(&line, tool_summary_chars));
             }
             Some("image-ref") => parts.push("[image]".to_string()),
+            Some("sound-ref") if block.get("path").is_some() => parts.push("[sound]".to_string()),
             _ => {}
         }
     }

@@ -1060,6 +1060,7 @@ fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: b
         || asks_or_pages(row);
     if waits
         || has(row, "images")
+        || has(row, "sounds")
         || has(row, "plans")
         || asks_in_words(row)
         || ["apiError", "systemCard", "suppressed", "sideQuestion"]
@@ -1106,6 +1107,7 @@ fn reads(row: &Value, inputs: &Inputs) -> bool {
     }
     if waits
         || has(row, "images")
+        || has(row, "sounds")
         || has(row, "plans")
         || asks_in_words(row)
         || ["apiError", "systemCard", "suppressed", "sideQuestion"]

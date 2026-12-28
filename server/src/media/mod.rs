@@ -1,4 +1,4 @@
-//! Ghostex Media Gen: unified image, image-edit, and video generation across OpenRouter,
+//! Ghostex Media Gen: unified image, image-edit, video, and sound generation across OpenRouter,
 //! Google AI Studio (Gemini / Veo), fal.ai, and official subscription CLI workers (Antigravity
 //! `agy` and OpenAI `codex`).
 //!
@@ -14,6 +14,7 @@ pub(crate) mod main_computer;
 pub(crate) mod providers;
 pub(crate) mod runner;
 mod second_model;
+pub(crate) mod sound;
 pub(crate) mod store;
 pub(crate) mod types;
 
@@ -23,7 +24,8 @@ pub(crate) use cards::{
 };
 pub(crate) use http::{
     handle_media_http, is_media_endpoint, serve_media_file, DELETE_MEDIA_ITEM_ENDPOINT,
-    MEDIA_FILE_ROUTE_PREFIX, READ_MEDIA_FILE_ENDPOINT, SET_MEDIA_GEN_KEY_ENDPOINT,
+    MEDIA_FILE_ROUTE_PREFIX, READ_MEDIA_FILE_ENDPOINT, READ_MEDIA_VOICE_SAMPLE_ENDPOINT,
+    SET_MEDIA_GEN_KEY_ENDPOINT,
 };
 pub use http::{
     GENERATE_MEDIA_ENDPOINT, LIST_MEDIA_HISTORY_ENDPOINT, LIST_MEDIA_MODELS_ENDPOINT,

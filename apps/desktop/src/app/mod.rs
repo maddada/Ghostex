@@ -205,6 +205,7 @@ pub(crate) mod sidebar_direct_focus;
 pub(crate) mod sidebar_dispatch;
 pub(crate) mod sidebar_rail;
 mod sleeping_tab_focus;
+pub(crate) mod sound_player;
 pub(crate) mod space_editor_modal_lifecycle;
 mod start_failure_panes;
 pub(crate) mod stashed_prompt_jump;

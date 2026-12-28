@@ -1,14 +1,23 @@
 //! What gxserver says about Media Gen (`/api/readMediaGen`, server/src/media/runner.rs
 //! `local_read_state`), as the page reads it. A computer on an older Ghostex leaves some of it out.
 use super::super::super::fields::dollars;
+use ghostex_gx_protocol::media_sound::{SoundFacts, SoundType};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// The three rows of "Which model makes it", in the catalog's words.
-pub(super) const KINDS: [(&str, &str); 3] = [
+/// The rows of "Which model makes it", in the catalog's words.
+pub(super) const KINDS: [(&str, &str); 4] = [
     ("image", "Pictures"),
     ("edit", "Edits"),
     ("video", "Videos"),
+    ("audio", "Sounds"),
+];
+
+/// The groups of the paid sound models: each by the first kind of sound it makes.
+pub(super) const SOUND_GROUPS: [(SoundType, &str); 3] = [
+    (SoundType::Voice, "Voice"),
+    (SoundType::Effect, "Sound effect"),
+    (SoundType::Music, "Music"),
 ];
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -34,6 +43,8 @@ pub(super) struct Config {
     image: Choice,
     edit: Choice,
     video: Choice,
+    /// `None` from an older Ghostex, which makes no sound.
+    audio: Option<Choice>,
     pub(super) video_ask_before_pick: bool,
     pub(super) confirm_above_usd: f64,
     pub(super) daily_cap_usd: f64,
@@ -98,6 +109,7 @@ pub(super) struct Model {
     recommended: bool,
     /// From OpenRouter's own list, not one Ghostex knows.
     live: bool,
+    sound: Option<SoundFacts>,
 }
 
 impl Model {
@@ -114,7 +126,15 @@ impl Model {
         format!("{name} · {service}")
     }
 
-    /// "In your plan", "$0.04" or "$0.25 for 5 s".
+    pub(super) fn sound_group(&self) -> Option<&'static str> {
+        let first = self.sound.as_ref()?.makes.first()?;
+        SOUND_GROUPS
+            .iter()
+            .find(|(sound, _)| sound == first)
+            .map(|(_, group)| *group)
+    }
+
+    /// "In your plan", "$0.04" or "$0.25 for 5 s". A voice is priced for one minute of speech.
     pub(super) fn price(&self, kind: &str) -> String {
         if self.included_in_plan {
             ghostex_i18n::tr("In your plan").to_string()
@@ -122,11 +142,28 @@ impl Model {
             five_seconds(self.est_cost_per_sec_usd)
                 .map(|usd| format!("{} for 5 s", dollars(usd)))
                 .unwrap_or_default()
+        } else if let Some(facts) = &self.sound {
+            let Some(sound) = facts.makes.first().copied() else {
+                return String::new();
+            };
+            let (usd, seconds) = if sound == SoundType::Voice {
+                (
+                    facts.estimate_usd(sound, &"a".repeat(MINUTE_OF_SPEECH), None),
+                    60,
+                )
+            } else {
+                let seconds = facts.seconds_for(sound, None).unwrap_or_default();
+                (facts.estimate_usd(sound, "", None), seconds)
+            };
+            format!("{} for {seconds} s", dollars(usd))
         } else {
             self.est_cost_usd.map(dollars).unwrap_or_default()
         }
     }
 }
+
+/// The characters `spoken_seconds` counts as a minute.
+const MINUTE_OF_SPEECH: usize = 720;
 
 /// Five seconds of video, as gxserver counts them, in whole cents.
 fn five_seconds(per_second: Option<f64>) -> Option<f64> {
@@ -155,7 +192,16 @@ pub(super) struct ComputerChoice {
     pub(super) connected: bool,
 }
 
+static NO_CHOICE: Choice = Choice {
+    primary: None,
+    secondary: None,
+};
+
 impl Snapshot {
+    pub(super) fn has_sound(&self) -> bool {
+        self.config.audio.is_some()
+    }
+
     pub(super) fn service(&self, id: &str) -> Option<&Service> {
         self.providers.iter().find(|service| service.id == id)
     }
@@ -164,6 +210,7 @@ impl Snapshot {
         match kind {
             "edit" => &self.config.edit,
             "video" => &self.config.video,
+            "audio" => self.config.audio.as_ref().unwrap_or(&NO_CHOICE),
             _ => &self.config.image,
         }
     }
@@ -212,6 +259,7 @@ impl Snapshot {
             Some("image") => Some(&mut config.image),
             Some("edit") => Some(&mut config.edit),
             Some("video") => Some(&mut config.video),
+            Some("audio") => config.audio.as_mut(),
             _ => None,
         };
         if let Some(choice) = choice {

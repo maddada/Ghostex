@@ -1,8 +1,11 @@
 //! Direct API and official subscription-worker execution backends for Media Gen.
 
+pub mod endpoint;
 pub mod fal;
+pub mod fetch;
 pub mod gemini;
 pub mod openrouter;
+pub mod sound;
 pub mod workers;
 
 use base64::Engine as _;
@@ -12,6 +15,9 @@ use std::path::Path;
 use crate::paths::GxserverPaths;
 
 use super::types::{InlineImage, MediaKind, MediaProviderId, ModelRef};
+
+/// Sound has its own calls (`sound`); the picture and film calls never get one.
+pub const NOT_A_PICTURE: &str = "Sound is made through Media Gen's Audio, not as a picture.";
 
 /// Raw generated media output from a provider before persisting to the gallery.
 pub struct ProviderOutput {

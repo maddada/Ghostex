@@ -121,9 +121,12 @@ pub(super) fn tab_icon(face: &Face, size: f32) -> AnyElement {
     })
 }
 
-/// What a page's speaker says, while it has one.
+/// What the speaker of a page, or of a chat whose sound plays, says while it has one.
 pub(super) fn sound(face: &Face) -> Option<TabSound> {
-    face.page.as_ref()?.sound
+    match &face.page {
+        Some(page) => page.sound,
+        None => face.heard.then_some(TabSound::Playing),
+    }
 }
 
 pub(super) fn dot(color: Hsla, scale: f32) -> Div {
@@ -215,7 +218,8 @@ const SPEAKER_ICON: f32 = 12.0;
 pub(super) const SPEAKER: f32 = 16.0;
 
 impl IslandsStage {
-    /// The speaker of a page that is heard or muted, which mutes it and back.
+    /// The speaker of a page that is heard or muted, which mutes it and back; a chat's pauses its
+    /// sound, which its player starts again.
     pub(super) fn speaker(
         &self,
         page: ContentId,
@@ -223,11 +227,17 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let (id, label) = match sound(face)? {
+            _ if face.heard => ("pause-sound", "Pause sound"),
             TabSound::Playing => ("mute", "Mute tab"),
             TabSound::Muted => ("unmute", "Unmute tab"),
         };
         let icon = sound(face)?.icon();
         let speaker = button(id, icon, (SPEAKER_ICON, SPEAKER), self.scale, label, "");
+        if face.heard {
+            return Some(
+                speaker.on_click(cx.listener(|_, _, _, cx| crate::app::sound_player::pause(cx))),
+            );
+        }
         Some(speaker.on_click(cx.listener(move |_, _, _, cx| {
             let wish = PageWish::ToggleMuted;
             cx.emit(PageAsked { page, wish });
