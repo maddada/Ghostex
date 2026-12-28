@@ -37,7 +37,7 @@ impl ThemeTab {
         let p = t.p;
         let values = &t.values;
         let mut rows = Vec::new();
-        // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): with Terminal shaders on (macOS)
+        // CDXC:Settings 2026-11-14 DECISION (ai/ui-rules.md, Q3107): with Terminal shaders on (macOS)
         // the shaders draw the background from Ghostex's terminal config, so Terminal background
         // and its colour are hidden instead of greyed out; the saved choice returns when shaders
         // go off.

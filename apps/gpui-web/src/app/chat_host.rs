@@ -194,6 +194,14 @@ impl GhostexGpuiApp {
                     // (CDXC:Coordinators 2026-12-05 in gx-chat-core extras/relayed_approvals.rs).
                     let terminal =
                         message["view"] == "terminal" || message["params"]["view"] == "terminal";
+                    // A new chat that goes on in its worktree opens for a user who is still on it
+                    // (CDXC:FocusRouting 2026-12-28 in gx_store/create/asked_from.rs).
+                    let in_place =
+                        message["inPlace"] == true || message["params"]["inPlace"] == true;
+                    let shown = self.gx_store.core.focus().focused_session.as_ref();
+                    if in_place && shown.is_some_and(|shown| shown != session) {
+                        return;
+                    }
                     let opened = SessionKey {
                         machine,
                         project_id,

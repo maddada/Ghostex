@@ -216,6 +216,8 @@ pub struct Scene {
     pub lanes: Lanes,
     /// Things go to their places at once instead of gliding there.
     pub reduce_motion: bool,
+    /// How high an island's bar is: `HEADER_H` at the zoom the bars are drawn at.
+    pub header: f32,
     /// The stage, and the part of it the strip rests in: islands on the way out show between the
     /// two on the right, and are cut round at the view's left edge.
     pub(crate) stage: Size,
@@ -273,6 +275,7 @@ impl Scene {
         Self {
             lanes,
             reduce_motion: false,
+            header: HEADER_H,
             stage: Size::default(),
             view: Rect::default(),
             now: 0.0,

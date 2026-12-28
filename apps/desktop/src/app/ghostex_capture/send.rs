@@ -210,6 +210,7 @@ impl GhostexGpuiApp {
         let hold_id = uuid::Uuid::new_v4().to_string();
         self.ghostex_capture.prompt.sending = true;
         cx.notify();
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             let result: Result<(SessionKey, String, LastCall), String> = match plan {
                 Plan::NewSession {
@@ -313,7 +314,7 @@ impl GhostexGpuiApp {
                         let next_number = std::mem::take(&mut prompt.next_number);
                         let mut back = (prompt.target.take(), kept_in);
                         app.close_ghostex_capture_prompt(cx);
-                        app.show_ghostex_capture_sent_session(&session, created, cx);
+                        app.show_ghostex_capture_sent_session(&asked, &session, created, cx);
                         if let Some(call) = waiting {
                             if created {
                                 // Its session is there already: the words given back are its draft.
@@ -361,6 +362,7 @@ impl GhostexGpuiApp {
     /// front of the app the user is in.
     fn show_ghostex_capture_sent_session(
         &mut self,
+        asked: &crate::app::gx_store::AskedFrom,
         session: &SessionKey,
         created: bool,
         cx: &mut Context<Self>,
@@ -373,23 +375,7 @@ impl GhostexGpuiApp {
             self.gx_store_focus_activated_session(&session.to_sidebar_session_id(), cx);
             return;
         }
-        match session.machine.remote_id() {
-            // The store holds the focus on a new session until its row arrives.
-            None => self.gx_store_focus_created_session(
-                &session.project_id,
-                &session.session_id,
-                false,
-                None,
-                cx,
-            ),
-            Some(_) => {
-                let payload = ghostex_gx_core::open_remote_session_terminal(
-                    &session.to_sidebar_session_id(),
-                    false,
-                    None,
-                );
-                self.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
-            }
-        }
+        // The store holds the focus on a new session until its row arrives.
+        self.gx_store_open_created_session(asked, session, false, None, cx);
     }
 }

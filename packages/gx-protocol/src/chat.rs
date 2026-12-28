@@ -325,6 +325,10 @@ pub struct StartupDelivery {
     /// minute (server/src/session_chat_queue_runtime/wait_reason.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_reason: Option<String>,
+    /// The name of the agent it waits for, once that agent is slow to start
+    /// (server/src/session_chat_slow_start.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow_start: Option<String>,
 }
 
 /// A mode the session's agent cannot use, and how to turn it on

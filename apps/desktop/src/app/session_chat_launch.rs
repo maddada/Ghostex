@@ -21,6 +21,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let background = cx.background_executor().clone();
+        let asked = self.gx_store_asked_from();
         cx.spawn(async move |this, cx| {
             let request_id = message.request_id;
             let created = background.spawn(async move {
@@ -31,6 +32,7 @@ impl GhostexGpuiApp {
                 )
             }).await;
             let mut attach_key = None;
+            let mut opens = true;
             let result = match created {
                 Ok(key) => {
                     attach_key = Some(key.clone());
@@ -47,6 +49,11 @@ impl GhostexGpuiApp {
                         }), std::time::Duration::from_secs(15))
                     }).await;
                     let _ = this.update(cx, |this, cx| {
+                        // It waits in the sidebar for a user who went elsewhere.
+                        opens = this.gx_store_created_session_opens(&asked, &key);
+                        if !opens {
+                            return;
+                        }
                         this.gx_store_take_created_session(&key, cx);
                         this.local_workspace_latest_focus_key = Some(key.clone());
                         this.local_workspace_attach_pending.insert(key.clone());
@@ -65,6 +72,7 @@ impl GhostexGpuiApp {
                     this.local_workspace_attach_pending.remove(key);
                 }
                 let outcome = match result {
+                    Ok(_) if !opens => Ok(()),
                     Ok((key, plan)) => {
                         if this.local_workspace_latest_focus_key.as_ref() != Some(&key) {
                             return;

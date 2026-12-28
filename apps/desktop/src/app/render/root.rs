@@ -195,6 +195,7 @@ impl GhostexGpuiApp {
 
 impl Render for GhostexGpuiApp {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        self.fit_open_notifications_dropdown(window, cx);
         let _profile = crate::profiling::span(crate::profiling::Metric::AppRender);
         // Only the main workspace window renders this entity, so this keeps
         // the authoritative frame and display every child popup anchors against.
@@ -894,6 +895,8 @@ impl Render for GhostexGpuiApp {
             // A dropdown (menu or popover panel) drawn in the window with Windowless web views on
             // (titlebar/in_window_popup.rs).
             .children(self.render_in_window_titlebar_popup(window, cx))
+            // Under the button that opens a page of another computer outside.
+            .children(self.render_outside_notice(window, cx))
             // Toasts beside a sidebar row or above the chat's controls (window/toast/placement.rs).
             .children(self.render_in_window_app_toasts(cx))
             // Freefall's panel while it is on (freefall/panel.rs), under the work area header.

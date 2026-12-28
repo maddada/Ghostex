@@ -69,7 +69,7 @@ impl ThemeTab {
                 t.spec(
                     INTERFACE_SCALE_SETTING,
                     "Scale (%)",
-                    "The size of the sidebar, chats, files and terminal text, from 70% to 200%. The header, tabs, menus and dialogs keep their size. Zoom In and Zoom Out change it from anywhere, and Reset Zoom sets 100%.",
+                    "The size of the sidebar, chats, files and terminal text, from 70% to 200%. The top bar of Flow's panes and the notifications list follow it. Other menus, dialogs and Classic's header keep their size. Zoom In and Zoom Out change it from anywhere, and Reset Zoom sets 100%.",
                 ),
                 Some(reset_key::<Self>(INTERFACE_SCALE_SETTING)),
                 SliderBinding {
