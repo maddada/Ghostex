@@ -42,6 +42,8 @@ pub(crate) mod token_paste;
 mod usage_flow;
 mod views;
 pub(crate) mod widgets;
+mod year_sign_in;
+mod year_state;
 
 use super::super::fields::{FieldStates, SettingsPage, SizedButtonSize, SizedButtonVariant};
 use super::super::fields::{settings_list_item, settings_section, settings_sized_button};
@@ -167,8 +169,10 @@ pub(crate) struct AccountsTab {
     /// Every other computer's accounts as an account's Computers list last read them, by
     /// computer (`local` for this one), with when the read started (`computers.rs`).
     pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
-    /// The Claude accounts' long-lasting tokens (`long_token.rs`).
+    /// The Claude accounts' one-year tokens, one account at a time (`long_token.rs`).
     long_tokens: long_token::LongTokens,
+    /// Sign in to Claude once a year, all accounts and computers at once (`year_sign_in.rs`).
+    pub(crate) year: year_state::YearSignIn,
 }
 
 /// Where the page's machine pick stands.
@@ -201,6 +205,8 @@ pub(crate) enum Pane {
     SetUpHub,
     /// Set up a hub's first step: create a new hub or connect one you run (`hub_wizard.rs`).
     HubWizard,
+    /// Sign in once a year, and how it stands (`year_sign_in.rs`).
+    YearSignIn,
     /// A saved CLIProxyAPI hub (its id).
     Hub(String),
     /// One account a hub pools (its row id), read only.
@@ -307,6 +313,7 @@ impl AccountsTab {
             install_then_sign_in: HashSet::new(),
             computer_reads: HashMap::new(),
             long_tokens: Default::default(),
+            year: Default::default(),
         };
         // Opened on a machine (a remote session's Reconnect, or a pick made on another page): the
         // page starts there, so the pane and sign-in the opener asked for are kept.
@@ -802,7 +809,7 @@ impl AccountsTab {
             Pane::Rules(provider) | Pane::Add(provider) => providers.contains(provider),
             Pane::AddWizard | Pane::AddUsage(_) => true,
             Pane::AddHub => data.hubs().is_some(),
-            Pane::SetUpHub | Pane::HubWizard => true,
+            Pane::SetUpHub | Pane::HubWizard | Pane::YearSignIn => true,
             Pane::Hub(id) => data.hub(id).is_some(),
             Pane::HubAccount(id) => data.hub_account(id).is_some(),
         };
@@ -1048,8 +1055,10 @@ impl Render for AccountsTab {
         {
             blocks.push(PageBlock::section("followMain", note));
         }
+        // The wizard's steps stand alone.
         if self.shown_machine.is_none()
             && !searching
+            && !matches!(self.pane, Some(Pane::YearSignIn))
             && let Some(row) = super::follow_main::follow_main_section(
                 self,
                 &p,
