@@ -62,6 +62,7 @@ impl MediaGenTab {
                 warn: part >= DAY_WARNS,
                 limit: &limit,
                 for_now: None,
+                no_limit: false,
                 per: ghostex_i18n::tr("a day").to_string().into(),
             },
             window,

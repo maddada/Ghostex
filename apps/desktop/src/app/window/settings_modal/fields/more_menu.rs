@@ -6,15 +6,43 @@ use super::{SizedButtonVariant, settings_menu_panel, settings_square_button};
 use crate::app::window::menu_press::{closed_by_this_press, note_menu_closed};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, px,
+    AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    anchored, deferred, div, px,
 };
 use gpui_component::v_flex;
 use std::rc::Rc;
 
-/// A page with ⋯ menus: it keeps which one is open, by the key it was drawn with.
+/// A page with ⋯ menus: it keeps which one is open.
 pub(crate) trait HasMoreMenu: 'static + Sized {
-    fn open_more_menu(&mut self) -> &mut Option<String>;
+    fn open_more_menu(&mut self) -> &mut Option<OpenMenu>;
+}
+
+/// The open menu, by the key it was drawn with. It holds the keyboard while it is open, so Escape
+/// closes it and not the Settings window.
+pub(crate) struct OpenMenu {
+    key: String,
+    focus: FocusHandle,
+    /// What had the keyboard before.
+    before: Option<FocusHandle>,
+}
+
+impl OpenMenu {
+    fn open(key: String, window: &mut Window, cx: &mut App) -> Self {
+        let before = window.focused(cx);
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        Self { key, focus, before }
+    }
+
+    /// Gives the keyboard back, unless something else took it meanwhile.
+    fn close(self, window: &mut Window, cx: &mut App) {
+        if self.focus.is_focused(window)
+            && let Some(before) = self.before
+        {
+            before.focus(window, cx);
+        }
+    }
 }
 
 type Action<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
@@ -103,7 +131,9 @@ pub(crate) fn settings_more_menu<V: HasMoreMenu>(
     rows: Vec<MenuRow<V>>,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let open = page.open_more_menu().as_deref() == Some(menu.key);
+    let open = (page.open_more_menu().as_ref())
+        .filter(|open| open.key == menu.key)
+        .map(|open| open.focus.clone());
     let id = format!("{}-menu-{}", menu.page, menu.key);
     let press_key: SharedString = format!("{}-menu:{}", menu.page, menu.key).into();
     let toggle_key = menu.key.to_string();
@@ -118,20 +148,20 @@ pub(crate) fn settings_more_menu<V: HasMoreMenu>(
         Some(tr_text(menu.tooltip)),
         false,
         None,
-        move |page: &mut V, _window, cx| {
-            let open = page.open_more_menu();
-            *open = if open.as_deref() == Some(toggle_key.as_str())
-                || closed_by_this_press(&toggle_press)
-            {
-                None
-            } else {
-                Some(toggle_key.clone())
-            };
+        move |page: &mut V, window, cx| {
+            let open = page.open_more_menu().take();
+            let same = open.as_ref().is_some_and(|open| open.key == toggle_key);
+            if let Some(open) = open {
+                open.close(window, cx);
+            }
+            if !same && !closed_by_this_press(&toggle_press) {
+                *page.open_more_menu() = Some(OpenMenu::open(toggle_key.clone(), window, cx));
+            }
             cx.notify();
         },
         cx,
     );
-    let popup = open.then(|| {
+    let popup = open.map(|focus| {
         let items: Vec<AnyElement> = (rows.into_iter().enumerate())
             .map(|(index, row)| menu_row(p, format!("{id}-{index}"), index > 0, row, cx))
             .collect();
@@ -144,14 +174,28 @@ pub(crate) fn settings_more_menu<V: HasMoreMenu>(
                         settings_menu_panel(p, v_flex())
                             .id(SharedString::from(format!("{id}-popup")))
                             .role(gpui::Role::Menu)
+                            .track_focus(&focus)
                             .occlude()
                             .mt(px(4.0))
                             .w(px(260.0))
                             .p(px(4.0))
+                            .on_key_down(cx.listener(
+                                |page, event: &gpui::KeyDownEvent, window, cx| {
+                                    // No key reaches the window, which would close or search.
+                                    cx.stop_propagation();
+                                    if event.keystroke.key == "escape"
+                                        && let Some(open) = page.open_more_menu().take()
+                                    {
+                                        open.close(window, cx);
+                                        cx.notify();
+                                    }
+                                },
+                            ))
                             .on_mouse_down_out(cx.listener(
-                                move |page, _: &gpui::MouseDownEvent, _window, cx| {
-                                    if page.open_more_menu().take().is_some() {
+                                move |page, _: &gpui::MouseDownEvent, window, cx| {
+                                    if let Some(open) = page.open_more_menu().take() {
                                         note_menu_closed(press_key.clone());
+                                        open.close(window, cx);
                                     }
                                     cx.notify();
                                 },
@@ -203,7 +247,9 @@ fn menu_row<V: HasMoreMenu>(
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(hover)))
                 .on_click(cx.listener(move |page, _: &gpui::ClickEvent, window, cx| {
-                    *page.open_more_menu() = None;
+                    if let Some(open) = page.open_more_menu().take() {
+                        open.close(window, cx);
+                    }
                     action(page, window, cx);
                     cx.notify();
                 }))

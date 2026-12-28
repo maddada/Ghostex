@@ -16,8 +16,8 @@ use super::super::fields::notice::{
     SERVICE_UNREACHABLE, service_unreachable_state, settings_notice_colors,
 };
 use super::super::fields::{
-    ButtonVariant, DropdownState, FieldStates, HasMoreMenu, SettingsPage, settings_button,
-    settings_note_row, settings_section,
+    ButtonVariant, DropdownState, FieldStates, HasMoreMenu, OpenMenu, SettingsPage,
+    settings_button, settings_note_row, settings_section,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -71,7 +71,7 @@ pub(crate) struct MediaGenTab {
     sign_in: Option<PlanSignIn>,
     menus: [DropdownState; models::MENU_COUNT],
     /// The key whose ⋯ menu is open.
-    more_menu: Option<String>,
+    more_menu: Option<OpenMenu>,
     /// The width of the models' table at the last frame.
     table_width: Rc<Cell<f32>>,
     was_active: bool,
@@ -115,7 +115,7 @@ impl SettingsPage for MediaGenTab {
 }
 
 impl HasMoreMenu for MediaGenTab {
-    fn open_more_menu(&mut self) -> &mut Option<String> {
+    fn open_more_menu(&mut self) -> &mut Option<OpenMenu> {
         &mut self.more_menu
     }
 }
