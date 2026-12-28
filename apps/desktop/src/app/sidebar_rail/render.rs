@@ -955,9 +955,11 @@ impl GhostexGpuiApp {
         // The chord goes last, where the tooltip draws a trailing "(⌘P)" as its key icons.
         let tooltip = match rail_item_hotkey(&key) {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
+            #[cfg(not(ghostex_web))]
             None if key == RAIL_FLOW_ITEM && self.flow_button_goes_to_classic() => {
                 ghostex_i18n::tr("Switch to Classic").to_string()
             }
+            #[cfg(not(ghostex_web))]
             None if key == RAIL_FLOW_ITEM && !self.islands_on() => {
                 ghostex_i18n::tr("Switch to Flow").to_string()
             }
