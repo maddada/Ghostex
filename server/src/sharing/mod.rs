@@ -1,5 +1,6 @@
 //! Built-in tunnel sharing for Live pages and localhost ports (`server/src/sharing/`).
 
+mod answer_box;
 mod blocklist;
 pub(crate) mod config;
 pub(crate) mod http;

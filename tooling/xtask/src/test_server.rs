@@ -1187,6 +1187,10 @@ fn is_inherited_variable(key: &str) -> bool {
     if key.starts_with("GHOSTEX_STORAGE_") {
         return false;
     }
+    // Where the answers of a page's copy online wait: a server/answer-box of its own.
+    if key == "GHOSTEX_ANSWER_BOX_URL" {
+        return false;
+    }
     // GHOSTEX_TRAY=on shows the tray icon for a test server, which has none by default, and
     // GHOSTEX_TRAY_HELPER points it at a helper build (server/src/tray/supervisor.rs).
     if key == "GHOSTEX_TRAY" || key == "GHOSTEX_TRAY_HELPER" {

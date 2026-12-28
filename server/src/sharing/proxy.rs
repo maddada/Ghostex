@@ -369,18 +369,24 @@ fn check_answers_rate_limit(state: &ProxyState) -> bool {
         .answer_timestamps
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    answer_may_come(&mut guard)
+}
+
+/// Whether one more answer may come in now after the ones `before`. What waited on the relay keeps to
+/// it as well (`answer_box.rs`).
+pub(super) fn answer_may_come(before: &mut VecDeque<Instant>) -> bool {
     let now = Instant::now();
     let window = Duration::from_secs(ANSWERS_RATE_LIMIT_WINDOW_SECS);
-    while guard
+    while before
         .front()
         .is_some_and(|ts| now.duration_since(*ts) > window)
     {
-        guard.pop_front();
+        before.pop_front();
     }
-    if guard.len() >= ANSWERS_RATE_LIMIT_MAX {
+    if before.len() >= ANSWERS_RATE_LIMIT_MAX {
         return false;
     }
-    guard.push_back(now);
+    before.push_back(now);
     true
 }
 

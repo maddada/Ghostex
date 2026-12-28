@@ -667,12 +667,13 @@ impl Render for ShareLinkPopoverWindow {
         let going_online = online
             .as_ref()
             .is_some_and(|online| online["state"] == "goingOnline");
-        let privacy_note: SharedString = match &self.target {
-            ShareLinkTarget::Page { .. } if online.is_some() => online_copy::note(),
-            ShareLinkTarget::Page { .. } => {
+        let copy = online.as_ref().map(online_copy::note);
+        let privacy_note: SharedString = match (&self.target, copy) {
+            (ShareLinkTarget::Page { .. }, Some(note)) => note,
+            (ShareLinkTarget::Page { .. }, None) => {
                 "Anyone with the link can view this Live page and answer its questions. Outside answers arrive in this chat labeled with their name.".into()
             }
-            ShareLinkTarget::Port { .. } => {
+            (ShareLinkTarget::Port { .. }, _) => {
                 "Anyone with the link can reach this local port while Ghostex is open on this computer.".into()
             }
         };
