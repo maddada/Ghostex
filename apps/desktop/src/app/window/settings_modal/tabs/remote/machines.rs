@@ -32,6 +32,9 @@ use gpui_component::input::InputState;
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
+mod dialog_view;
+pub(super) use dialog_view::machine_dialog;
+
 /// The open Add a machine / edit dialog (`RemoteMachineDialogContent`).
 pub(crate) struct MachineDialog {
     /// The saved machine being edited; `None` for Add a machine.

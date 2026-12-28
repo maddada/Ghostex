@@ -3,6 +3,7 @@
 //!
 //! CDXC:RemotePairing 2026-11-08 DECISION:
 //! User (GitHub #495 security decision): an empty Easy Connect allow-list means closed, replacing the 2026-10-25 on/off switch (its "off" emptied the list, which let in anyone with the code). "Only paired devices can connect" is always so: since 2026-11-10 the switch's line says it ("Only the devices in the list below get in") instead of a box of its own. Every paired phone's key goes on the list when its pairing is approved; phones paired before 11.0.1 must pair again (the Pair again line above). New phones still get in while the Connect a phone window shows its code (CDXC:RemotePairing in server/src/tailcat/supervisor.rs).
+use super::super::super::super::easy_fallback::{EASY_FALLBACK, EASY_FALLBACK_INFO};
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     RowSpec, card_inset, editor_switch_row, push_power_user_flags, settings_icon, switch_control,
@@ -11,7 +12,6 @@ use super::super::super::model::SettingsTabId;
 use super::super::super::page::PageBlock;
 use super::style::*;
 use super::{CURRENT_MACHINE_SSH, RemoteTab, search_page_sections};
-use crate::app::window::{EASY_FALLBACK, EASY_FALLBACK_INFO};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
