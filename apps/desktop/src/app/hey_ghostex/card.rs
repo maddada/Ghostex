@@ -1426,7 +1426,7 @@ impl Card<'_> {
             )
             .child(self.row(scene));
         let pressed = self.owner.clone();
-        let (over, left) = (self.owner.clone(), self.owner.clone());
+        let (over, left, scrolled) = (self.owner.clone(), self.owner.clone(), self.owner.clone());
         let card = div()
             .id("hey-ghostex-card")
             .absolute()
@@ -1441,6 +1441,9 @@ impl Card<'_> {
                 cx.stop_propagation();
                 // A click on the list is for the keys too.
                 let _ = pressed.update(cx, |app, cx| app.hey_ghostex_card_pressed(cx));
+            })
+            .on_scroll_wheel(move |_, _, cx| {
+                let _ = scrolled.update(cx, |app, _| app.hey_ghostex_touched());
             })
             .on_mouse_move(move |event, _, cx| {
                 let at = Some(event.position);

@@ -234,7 +234,7 @@ impl GhostexGpuiApp {
                 talk.recording = Some(recording);
                 talk.sound_began = now;
                 (talk.changed, talk.written, talk.loud) = (now, now, now);
-                talk.touched = now;
+                (talk.touched, talk.spoken) = (now, now);
                 talk.heard_to = Default::default();
             }
             Err(problem) => {

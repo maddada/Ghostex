@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use ghostex_hey_ghostex::by_itself::ByItself;
 use ghostex_hey_ghostex::{guess, words};
-use gpui::{AppContext as _, Context, RenderImage, Task};
+use gpui::{AppContext as _, Context, Pixels, Point, RenderImage, Task};
 use serde_json::{Value, json};
 
 use super::chats::MOST_LISTED;
@@ -33,7 +33,20 @@ pub(super) struct Shown {
 /// A message whose time to undo goes on while the user is saying the next thing, which may be "undo".
 pub(super) struct Held {
     message: Outgoing,
+    /// It goes without a word, so Ghostex offers the way back.
+    by_itself: bool,
     _timer: Task<()>,
+}
+
+/// What the microphone heard of the answer so far, for the list that opens meanwhile.
+struct Answering {
+    recording: recorder::ActiveRecording,
+    sound_began: Instant,
+    heard_to: Duration,
+    words: String,
+    /// `changed`, `written`, `spoken` and `loud`.
+    times: (Instant, Instant, Instant, Instant),
+    mouse: (bool, Option<Point<Pixels>>),
 }
 
 /// The card's pictures are sharp on every screen.
@@ -89,10 +102,13 @@ impl GhostexGpuiApp {
     /// Something else is about to take the card: a message that can still be undone keeps the
     /// time it has left and then goes out by itself.
     pub(super) fn hold_hey_ghostex_message(&mut self, cx: &mut Context<Self>) {
-        let Some(Stage::Going { message, at }) = self.hey_ghostex.talk.as_ref().map(|t| &t.stage)
-        else {
+        let Some(talk) = self.hey_ghostex.talk.as_ref() else {
             return;
         };
+        let Stage::Going { message, at } = &talk.stage else {
+            return;
+        };
+        let by_itself = talk.by_pause;
         let (message, left) = (
             message.clone(),
             at.saturating_duration_since(Instant::now()),
@@ -100,6 +116,7 @@ impl GhostexGpuiApp {
         self.send_held_hey_ghostex(cx);
         self.hey_ghostex.held = Some(Held {
             message,
+            by_itself,
             _timer: cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(left).await;
                 let _ = this.update(cx, |app, cx| app.send_held_hey_ghostex(cx));
@@ -109,7 +126,7 @@ impl GhostexGpuiApp {
 
     pub(super) fn send_held_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         if let Some(held) = self.hey_ghostex.held.take() {
-            self.hand_over_hey_ghostex(held.message, None, false, cx);
+            self.hand_over_hey_ghostex(held.message, None, held.by_itself, cx);
         }
     }
 
@@ -279,6 +296,7 @@ impl GhostexGpuiApp {
         let talk = self.hey_ghostex.talk.as_ref();
         let typed = talk.and_then(|talk| talk.typed.clone());
         let by_pause = talk.is_some_and(|talk| talk.by_pause);
+        let words_were_typed = talk.is_some_and(|talk| talk.words_were_typed);
         let (on_screen, (asked, likely)) = match self.hey_ghostex.talk.as_mut() {
             Some(talk) => (
                 talk.on_screen.take(),
@@ -289,7 +307,26 @@ impl GhostexGpuiApp {
             ),
             None => Default::default(),
         };
-        self.end_hey_ghostex_talk(cx);
+        // The user may be answering right now.
+        let answers = self
+            .hey_ghostex
+            .talk
+            .as_mut()
+            .filter(|talk| matches!(talk.stage, Stage::Finishing { .. } | Stage::Going { .. }))
+            .and_then(|talk| Some((talk.recording.take()?, talk)))
+            .map(|(recording, talk)| Answering {
+                recording,
+                sound_began: talk.sound_began,
+                heard_to: talk.heard_to,
+                words: std::mem::take(&mut talk.words),
+                times: (talk.changed, talk.written, talk.spoken, talk.loud),
+                mouse: (talk.pointed, talk.mouse),
+            });
+        if answers.is_some() {
+            self.close_hey_ghostex_talk(cx);
+        } else {
+            self.end_hey_ghostex_talk(cx);
+        }
         self.start_hey_ghostex_stage(Stage::Finishing { message: None }, String::new(), cx);
         self.hey_ghostex.card.keyboard = keyboard;
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
@@ -298,6 +335,18 @@ impl GhostexGpuiApp {
         talk.on_screen = on_screen.or(talk.on_screen.take());
         talk.typed = typed;
         talk.by_pause = by_pause;
+        talk.words_were_typed = words_were_typed;
+        if let Some(answers) = answers {
+            // Whatever opened the list for them answered these words.
+            if !matches!(why, Why::Unsure) {
+                talk.answered = answers.words.clone();
+                talk.went_on = matches!(why, Why::Held { went_on: true });
+            }
+            (talk.recording, talk.words) = (Some(answers.recording), answers.words);
+            (talk.sound_began, talk.heard_to) = (answers.sound_began, answers.heard_to);
+            (talk.changed, talk.written, talk.spoken, talk.loud) = answers.times;
+            (talk.pointed, talk.mouse) = answers.mouse;
+        }
         let began = talk.began;
         let had_it = match &why {
             Why::Moving(from) => Some(from.target.clone()),
@@ -347,7 +396,7 @@ impl GhostexGpuiApp {
             since: Instant::now(),
             why,
         };
-        self.listen_for_hey_ghostex_choice();
+        self.listen_for_hey_ghostex_choice(cx);
         self.show_hey_ghostex_card(cx);
         if keyboard {
             self.give_hey_ghostex_keyboard(cx);

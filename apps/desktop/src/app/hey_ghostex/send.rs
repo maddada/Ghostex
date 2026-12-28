@@ -256,6 +256,10 @@ impl GhostexGpuiApp {
             None => &said,
         };
         let request = Request::new(words, talk);
+        let doubt = talk.by_pause && words::ends_in_cancel(&said);
+        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            talk.doubt = doubt;
+        }
         match (named, asked) {
             (None, true) => {}
             (Some(target), true) => {
@@ -314,8 +318,13 @@ impl GhostexGpuiApp {
             return;
         };
         // No chat is known yet, as when a request is typed fast: the list would ask what the small model
-        // is about to say, so it has until the message is due.
-        let unknown = talk.pick.as_ref().is_some_and(Pick::waits) && talk.likely.is_none();
+        // is about to say, so it has until the message is due. After a pause nobody said "over", and what
+        // the first words were for isn't enough.
+        let likely = talk
+            .likely
+            .clone()
+            .filter(|_| !talk.by_pause || talk.at_once);
+        let unknown = talk.pick.as_ref().is_some_and(Pick::waits) && likely.is_none();
         let early = talk.due.is_some_and(|due| Instant::now() < due);
         if unknown && early && !talk.change {
             return;
@@ -333,7 +342,7 @@ impl GhostexGpuiApp {
             guess: None,
             likely: false,
         };
-        let picked = picked.unwrap_or_else(|| talk.likely.clone().map_or(ask, Picked::One));
+        let picked = picked.unwrap_or_else(|| likely.map_or(ask, Picked::One));
         if let Picked::One(target) = &picked
             && talk.change
         {
@@ -341,9 +350,16 @@ impl GhostexGpuiApp {
             aim(&mut message, target.clone());
             return self.ask_where_hey_ghostex_goes(message, Why::Back, cx);
         }
+        let why = if talk.doubt && !talk.at_once {
+            Why::Held { went_on: false }
+        } else {
+            Why::Unsure
+        };
         match picked {
             // Nobody said "over", and without a word it goes nowhere: it waits for "send it".
-            Picked::One(target) if talk.by_pause && !talk.at_once && talk.picked_wait.is_zero() => {
+            Picked::One(target)
+                if talk.by_pause && !talk.at_once && (talk.doubt || talk.picked_wait.is_zero()) =>
+            {
                 talk.pick = Some(Pick {
                     words: message.text.clone(),
                     drawings: talk.drawings.len(),
@@ -353,10 +369,10 @@ impl GhostexGpuiApp {
                     }),
                     _asking: Task::ready(()),
                 });
-                self.ask_where_hey_ghostex_goes(message, Why::Unsure, cx)
+                self.ask_where_hey_ghostex_goes(message, why, cx)
             }
             Picked::One(target) => self.send_hey_ghostex_to(target, message, cx),
-            Picked::Ask { .. } => self.ask_where_hey_ghostex_goes(message, Why::Unsure, cx),
+            Picked::Ask { .. } => self.ask_where_hey_ghostex_goes(message, why, cx),
         }
     }
 
@@ -417,7 +433,8 @@ impl GhostexGpuiApp {
         let (mut message, why) = (std::mem::take(message), why.clone());
         // The user knows better than an answer that comes now.
         talk.pick = None;
-        talk.by_pause = false;
+        // A name can be misheard, and nobody said "over": whoever goes on talking still stops it.
+        talk.by_pause &= heard;
         if corrected {
             self.hey_ghostex.saved.learn(&message.text, &target.id);
         }
@@ -463,7 +480,7 @@ impl GhostexGpuiApp {
         let now = Instant::now();
         let at = match talk.due {
             // The user learns only now that it is about to go, and where to.
-            Some(_) if talk.by_pause => now + talk.count_of_going(),
+            _ if talk.by_pause => now + talk.count_of_going(),
             Some(due) => {
                 talk.name_going_to(Some(message.target.clone()), now);
                 talk.goes_at(due)
@@ -480,7 +497,7 @@ impl GhostexGpuiApp {
         }
         talk.stage = Stage::Going { message, at };
         // "Change", or another chat's name.
-        self.listen_for_hey_ghostex_choice();
+        self.listen_for_hey_ghostex_choice(cx);
         self.show_hey_ghostex_tab(cx);
         self.show_hey_ghostex_card(cx);
     }

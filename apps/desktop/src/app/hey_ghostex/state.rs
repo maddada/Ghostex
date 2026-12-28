@@ -100,8 +100,15 @@ pub(super) struct Talk {
     pub(super) pointed: bool,
     /// Where the mouse was seen over the card first: it may only rest where the card came up.
     pub(super) mouse: Option<Point<Pixels>>,
-    /// How many of the words said to the picked chat were answered.
-    pub(super) answered: usize,
+    /// The words said to the picked chat that were answered already.
+    pub(super) answered: String,
+    /// The user went on with something that is no answer. It isn't in the message, so it is kept in
+    /// Past recordings.
+    pub(super) went_on: bool,
+    /// The message ends in a "cancel" that may have been meant.
+    pub(super) doubt: bool,
+    /// What a pause ended, while it is written down for good and `words` has the answer already.
+    pub(super) finished: Option<String>,
     /// When the message goes out, once the user is done talking.
     pub(super) due: Option<Instant>,
     /// The chat the card says it goes to, by its id, and since when.
@@ -113,6 +120,8 @@ pub(super) struct Talk {
     /// When the last words were spoken, at the latest, and when they appeared here.
     pub(super) changed: Instant,
     pub(super) written: Instant,
+    /// The same as `changed`, by the sound, also for an answer.
+    pub(super) spoken: Instant,
     /// Hex has written, or found empty, everything up to the last sound of a voice.
     pub(super) caught_up: bool,
     /// How far into the sound the words written so far reach.
@@ -232,7 +241,7 @@ impl Talk {
     /// What by_itself.rs goes by.
     pub(super) fn sound(&self) -> Sound {
         Sound {
-            word: self.changed,
+            word: self.spoken,
             loud: self.loud,
             written: self.sound_began + self.heard_to,
         }
@@ -274,6 +283,12 @@ impl Talk {
             return false;
         }
         wait.over_all_seen(&sound, since, now)
+    }
+
+    /// The answer to the picked chat is complete. Words come in pieces, so after "don't" the "send it"
+    /// may be on its way.
+    pub(super) fn answered_in_full(&self, now: Instant) -> bool {
+        self.sound().silent_to(self.changed, now)
     }
 
     /// The mouse is over the card, at `at`, or no more.

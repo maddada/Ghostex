@@ -242,7 +242,7 @@ impl Scene {
                     ),
                     Why::Held { went_on: true } => {
                         format!(
-                            "Nothing was sent, and what you said since isn\u{2019}t in it. {how}"
+                            "Nothing was sent. What you said since is only in Past recordings. {how}"
                         )
                     }
                     Why::Back | Why::Held { .. } => format!("Nothing was sent. {how}"),
@@ -337,9 +337,10 @@ impl Scene {
             "Say \u{201c}over\u{201d} to send"
         };
         // Without the "over", which would fill a line and go again.
-        let said = match talk.ending() {
-            Ending::Over(before) => before,
-            _ => &talk.words,
+        let said = match (&talk.finished, talk.ending()) {
+            (Some(finished), _) => finished,
+            (None, Ending::Over(before)) => before,
+            (None, _) => &talk.words,
         };
         let types = talk.types();
         let hint = match &talk.deaf {
@@ -414,7 +415,11 @@ impl Scene {
             Some(Picked::Ask { .. }) => Self {
                 title: Title::Note {
                     title: "Then you pick a chat".to_string(),
-                    detail: "Keep talking to add more".to_string(),
+                    detail: if talk.by_pause {
+                        "What you say now isn\u{2019}t added".to_string()
+                    } else {
+                        "Keep talking to add more".to_string()
+                    },
                 },
                 main: Some(Main::PickNow),
                 ..counting

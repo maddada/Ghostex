@@ -312,21 +312,79 @@ pub fn only_waits(text: &str) -> bool {
 /// What follows a "no" or "wait" at the start of `text`: "No, the Website Coordinator."
 pub fn after_no(text: &str) -> &str {
     let words = words(text);
-    let no = |word: &&Word| matches!(word.letters.as_str(), "no" | "nope" | "wait" | "not");
+    let no = |word: &&Word| matches!(word.letters.as_str(), "no" | "nope" | "wait");
     match words.iter().take_while(no).last() {
         Some(last) => text[last.end..].trim_start_matches(|char: char| !char.is_alphanumeric()),
         None => text,
     }
 }
 
-/// `text` without its first `count` words, which were answered already.
-pub fn after_words(text: &str, count: usize) -> &str {
-    match count.checked_sub(1) {
-        None => text,
-        Some(last) => words(text).get(last).map_or("", |word| {
-            text[word.end..].trim_start_matches(|char: char| !char.is_alphanumeric())
-        }),
+/// Whether `text` begins with a "not" or "don't". A chat's name after it is the wrong one: "Not the
+/// Website Coordinator."
+pub fn refuses(text: &str) -> bool {
+    let words = words(after_no(text));
+    let mut said = words.iter().map(|word| word.letters.as_str());
+    match said.next() {
+        Some("not" | "dont" | "never") => true,
+        Some("do") => said.next() == Some("not"),
+        _ => false,
     }
+}
+
+/// Whether `text` stops where more has to come: "Don't", and then "send it".
+pub fn stops_short(text: &str) -> bool {
+    words(text)
+        .last()
+        .is_some_and(|word| matches!(word.letters.as_str(), "dont" | "not" | "do" | "never"))
+}
+
+/// `text` without the words of `answered` at its start. Speech to text can write those anew ("No."
+/// becomes "Don't send it."): then all of it counts again.
+pub fn after_answered<'a>(text: &'a str, answered: &str) -> &'a str {
+    let (said, done) = (words(text), letters(answered));
+    let same = said.len() >= done.len()
+        && said
+            .iter()
+            .zip(&done)
+            .all(|(word, done)| word.letters == *done);
+    match done.len().checked_sub(1).filter(|_| same) {
+        Some(last) => {
+            text[said[last].end..].trim_start_matches(|char: char| !char.is_alphanumeric())
+        }
+        None => text,
+    }
+}
+
+/// Whether "cancel" is the last word of `text`. Without a pause before it that is no command, and
+/// yet such a message shouldn't go by itself.
+pub fn ends_in_cancel(text: &str) -> bool {
+    words(text)
+        .last()
+        .is_some_and(|word| word.letters == "cancel")
+}
+
+/// The chat on screen that `text` picks, when the user may just as well be going on with the message:
+/// by its whole name, "send it to" that name, or its place in the list. [`chosen`] takes any word of a
+/// name.
+pub fn answers<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
+    called(text, targets)
+        .or_else(|| {
+            let said = words(text);
+            let yes =
+                |word: &&Word| matches!(word.letters.as_str(), "yes" | "yeah" | "ok" | "okay");
+            let from = said
+                .iter()
+                .take_while(yes)
+                .last()
+                .map_or(0, |last| last.end);
+            let text = text[from..].trim_start_matches(|char: char| !char.is_alphanumeric());
+            let sent = targets.iter().any(|target| only_addresses(text, target));
+            sent.then(|| named(text, targets)).flatten()
+        })
+        .or_else(|| {
+            let said = heard(text, true);
+            (!said.is_empty()).then(|| place(&said, targets)).flatten()
+        })
 }
 
 /// Whether `text` has a word that means something. Speech to text makes an "um" or a "[noise]" of a
@@ -1101,16 +1159,8 @@ const AROUND_NAME: [&str; 24] = [
     "please", "send", "that", "the", "thread", "this", "to", "with", "yes", "ghostex",
 ];
 
-/// Which of the chats on screen the user said: by name, by its lane or project, or by its place.
-/// `None` while it could be more than one.
-pub fn chosen<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
-    let said = heard(text, true);
-    if said.is_empty() {
-        return None;
-    }
-    if let Some(target) = called(text, targets).or_else(|| named(text, targets)) {
-        return Some(target);
-    }
+/// "The second one", and nothing else.
+fn place<'a>(said: &[Word], targets: &'a [Target]) -> Option<&'a Target> {
     // From the back: "the second one" says "one" too.
     let place = ORDINALS.iter().rposition(|place| {
         said.iter()
@@ -1123,9 +1173,25 @@ pub fn chosen<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
                 .iter()
                 .any(|place| place.contains(&word.letters.as_str()))
     });
-    if let Some(place) = place.filter(|_| only_place) {
-        return targets.get(place);
+    place
+        .filter(|_| only_place)
+        .and_then(|place| targets.get(place))
+}
+
+/// Which of the chats on screen the user said: by name, by its lane or project, or by its place.
+/// `None` while it could be more than one.
+pub fn chosen<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
+    let said = heard(text, true);
+    if said.is_empty() {
+        return None;
     }
+    if let Some(target) = called(text, targets).or_else(|| named(text, targets)) {
+        return Some(target);
+    }
+    if let Some(target) = place(&said, targets) {
+        return Some(target);
+    }
+    let around = |word: &str| AROUND_NAME.contains(&word) || FILLER.contains(&word);
     // Only words that belong to one of them count.
     let names: Vec<Vec<String>> = targets
         .iter()
@@ -1200,8 +1266,37 @@ mod tests {
             after_no("No, wait, the Website Coordinator"),
             "the Website Coordinator"
         );
-        assert_eq!(after_words("No. Send it.", 1), "Send it.");
-        assert_eq!(after_words("No.", 1), "");
+        assert_eq!(after_answered("No. Send it.", "No"), "Send it.");
+        assert_eq!(after_answered("No.", "No."), "");
+        assert_eq!(after_answered("Send it.", ""), "Send it.");
+        assert_eq!(after_answered("Don't send it.", "No."), "Don't send it.");
+        assert!(refuses("No, not the Website Coordinator") && refuses("Do not"));
+        assert!(!refuses("No, the Website Coordinator") && !refuses("Do it"));
+        assert!(stops_short("No, don't") && !stops_short("Don't send it"));
+    }
+
+    /// Whoever goes on with the message after a pause must not pick a chat with it.
+    #[test]
+    fn going_on_is_no_answer() {
+        let chat = |id: &str, title: &str, project: &str| Target {
+            id: id.to_string(),
+            title: title.to_string(),
+            project: project.to_string(),
+            ..Default::default()
+        };
+        let chats = [
+            Target {
+                coordinator: true,
+                ..chat("1", "Website Coordinator", "website")
+            },
+            chat("2", "Settings page", "ghostex"),
+        ];
+        let id = |text: &str| answers(text, &chats).map(|chat| chat.id.as_str());
+        assert_eq!(id("and the settings page too"), None);
+        assert_eq!(id("the website needs it"), None);
+        assert_eq!(id("The Website Coordinator."), Some("1"));
+        assert_eq!(id("Yes, send it to the Website Coordinator"), Some("1"));
+        assert_eq!(id("The second one"), Some("2"));
     }
 
     #[test]
