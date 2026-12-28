@@ -33,6 +33,7 @@ mod scope_editor;
 mod sections;
 mod staff_picks;
 mod view_editor;
+mod view_extension_rows;
 mod view_order;
 mod views_data;
 
@@ -717,6 +718,13 @@ impl Render for ExtensionsTab {
         if views_shown && counts.custom_visible {
             let section = self.render_custom_views_section(&p, window, cx);
             blocks.push(PageBlock::section("customViews", section));
+        }
+        if tab == page_tabs::PageTab::Views
+            && !searching
+            && !dropdowns_active
+            && let Some(section) = self.render_extension_views(&p, cx)
+        {
+            blocks.push(PageBlock::section("extensionViews", section));
         }
         if matches!(
             tab,

@@ -15,6 +15,27 @@ pub const GEOM: Params = Params {
     response: 0.36,
     damping: 0.94,
 };
+/// How islands go to a new place.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pace {
+    pub(crate) params: Params,
+    /// How fast they set off: at 0 from rest, at 1 at their full speed.
+    pub(crate) push: f32,
+}
+
+pub(crate) const GLIDE: Pace = Pace {
+    params: GEOM,
+    push: 0.0,
+};
+/// CDXC:Islands 2026-12-28 DECISION:
+/// The user, on holding a dragged pane at the top or the side of another one: "it's animating, but there's a delay before it animates". Nothing waited: from rest the spring had gone a tenth of the way after 33 ms, which looks like waiting. So islands set off with a push while something is dragged.
+pub(crate) const MAKE_ROOM: Pace = Pace {
+    params: Params {
+        response: 0.3,
+        damping: 1.0,
+    },
+    push: 0.5,
+};
 /// Lanes and the overview: longer travel, no overshoot.
 pub const TRAVEL: Params = Params {
     response: 0.44,
@@ -56,6 +77,14 @@ impl Spring {
     }
 
     pub fn to(&mut self, target: f32) {
+        self.target = target;
+    }
+
+    /// `to` with a push. It goes by how far the target moved, so what moves together stays together
+    /// and a target that comes back takes its push back.
+    pub(crate) fn set_off(&mut self, target: f32, push: f32) {
+        let full = std::f32::consts::TAU / self.params.response;
+        self.velocity += (target - self.target) * full * push;
         self.target = target;
     }
 

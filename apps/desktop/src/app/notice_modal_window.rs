@@ -70,7 +70,7 @@ impl GhostexGpuiApp {
         let window = cx
             .open_window(options, move |window, cx| {
                 crate::app::window::popup_frame::frame_app_modal_window(window, window_border);
-                apply_frosted_menu_blur(window);
+                apply_frosted_dialog_blur(window);
                 // The notice names it once it draws; a main window opens titled `Ghostex`.
                 window.set_window_title("Notice");
                 crate::app::window_activation::activate_window_if_frontmost(

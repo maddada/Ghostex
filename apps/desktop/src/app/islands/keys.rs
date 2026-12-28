@@ -432,6 +432,26 @@ impl GhostexGpuiApp {
             let leaves = free && key == "escape" && !keys.modified();
             return leaves && self.islands_leave_inbox(cx);
         }
+        // An empty pane has its cards for the arrows, Enter and Delete.
+        if free
+            && !overview
+            && !keys.modified()
+            && let Some(pane) = self.focused_island_picker()
+            && self.view_picker_key(Some(pane.0), key, window, cx)
+        {
+            return true;
+        }
+        // The keyboard's menu key, or Shift+F10 where no text field or program has the keys.
+        let menu_key = key == "menu" && !keys.modified();
+        let menu_key = menu_key || free && key == "f10" && keys.shift && !command && !keys.alt;
+        if menu_key && !overview {
+            // The app has this key in hand, and the menu asks it what there is to open.
+            let stage = stage.clone();
+            window.defer(cx, move |window, cx| {
+                stage.update(cx, |stage, cx| stage.new_pane_menu_by_key(window, cx));
+            });
+            return true;
+        }
         if free
             && !overview
             && !keys.modified()

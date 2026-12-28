@@ -8,20 +8,21 @@ use std::rc::Rc;
 use ghostex_islands_core::ContentId;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, Styled as _, Subscription, WeakEntity, Window,
-    canvas, div,
+    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, canvas, div,
 };
 
 use crate::GhostexGpuiApp;
 use crate::app::element::cef_surface::CefSurface;
 use crate::app::model::TitlebarMode;
+use crate::app::render::view_picker::ViewPickerCards;
 use crate::cef;
 
 pub(crate) struct ViewPane {
     app: WeakEntity<GhostexGpuiApp>,
     content: ContentId,
     mode: Option<TitlebarMode>,
-    scroll: ScrollHandle,
+    /// The cards of its picker while it has no view.
+    cards: Rc<ViewPickerCards>,
     painted_focused: Cell<bool>,
     /// Around everything in it, to tell whether one of its fields has the keyboard.
     focus: FocusHandle,
@@ -52,13 +53,17 @@ impl ViewPane {
             app,
             content,
             mode,
-            scroll: ScrollHandle::new(),
+            cards: Rc::default(),
             painted_focused: Cell::default(),
             focus: cx.focus_handle(),
             page: None,
             area: Rc::default(),
             _app_changes: changes,
         }
+    }
+
+    pub(super) fn cards(&self) -> Option<Rc<ViewPickerCards>> {
+        self.mode.is_none().then(|| self.cards.clone())
     }
 
     pub(super) fn area(&self) -> Option<cef::NewPageFrame> {
@@ -159,10 +164,10 @@ impl Render for ViewPane {
         self.set_painted_focused(keyboard.is_some_and(|keyboard| keyboard.is_focused(window)));
         let content = self.content;
         let mode = self.mode;
-        let scroll = self.scroll.clone();
+        let cards = self.cards.clone();
         let body = self.app.update(cx, |app, cx| match mode {
             None if app.island_waits(content).is_some() => app.render_island_waiting(content),
-            None => Some(app.render_island_view_picker(content, &scroll, cx)),
+            None => Some(app.render_island_view_picker(content, &cards, cx)),
             Some(mode) => app.render_island_view_surface(content, mode, window, cx),
         });
         // A pane that was closed fades away with the page it had.

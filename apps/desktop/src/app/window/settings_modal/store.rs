@@ -378,8 +378,8 @@ pub(crate) struct SettingsStore {
     /// tabs/extensions/page_tabs.rs), reopened next time (User, Q2044).
     extensions_tab: String,
     /// Settings > Cloud Boxes (`cloudServices` in `settingsModalNavigation`): the services the last
-    /// visit found set up, and whether the user left the fold of the others open
-    /// (tabs/cloud_boxes/service_groups.rs).
+    /// visit found set up, and whether the user opened or closed the fold of the others during this
+    /// one (not saved, tabs/cloud_boxes/service_groups.rs).
     cloud_services_on: Option<Vec<String>>,
     cloud_services_open: Option<bool>,
     /// Bumped whenever page content may have changed (never on scroll-only updates), so
@@ -486,7 +486,6 @@ impl SettingsStore {
                 .map(str::to_string)
                 .collect()
         });
-        store.cloud_services_open = cloud_services["open"].as_bool();
         store.extensions_tab = store
             .value("settingsModalNavigation")
             .get("extensionsTab")
@@ -1824,10 +1823,9 @@ impl SettingsStore {
         if !self.dismissed_row_cards.is_empty() {
             state["dismissedRowCards"] = json!(self.dismissed_row_cards);
         }
-        if self.cloud_services_on.is_some() || self.cloud_services_open.is_some() {
+        if self.cloud_services_on.is_some() {
             state["cloudServices"] = json!({
                 "on": self.cloud_services_on,
-                "open": self.cloud_services_open,
             });
         }
         state
@@ -1894,14 +1892,14 @@ impl SettingsStore {
         self.persist_navigation(cx);
     }
 
-    /// The fold of the other services as the user left it; `None` until they touch it.
+    /// The fold of the other services as the user left it since Settings opened; `None` until they
+    /// touch it.
     pub(crate) fn cloud_services_open(&self) -> Option<bool> {
         self.cloud_services_open
     }
 
     pub(crate) fn set_cloud_services_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.cloud_services_open = Some(open);
-        self.persist_navigation(cx);
         self.notify_content(cx);
     }
 

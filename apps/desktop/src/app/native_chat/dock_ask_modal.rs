@@ -393,8 +393,7 @@ impl Render for DockAskPanel {
         let held = self.hold.get() == crate::app::window::popup_frame::PopupHold::Held;
         #[cfg(all(target_os = "macos", not(ghostex_web)))]
         if !held {
-            let light = crate::app::helpers::chrome_uses_light_appearance();
-            crate::app::helpers::apply_card_blur(window, light);
+            crate::app::helpers::apply_card_blur(window);
         }
         let measured = self.measured.clone();
         let content = self.chat.update(cx, |chat, cx| {

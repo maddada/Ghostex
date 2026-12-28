@@ -12,10 +12,11 @@ use crate::{
     domain::{DomainRepository, DomainStateError},
     logging::{GxserverLogInput, LogLevel},
     notification_feed::{
+        blocks::NEVER_MUTED_BLOCKS_MARK,
         broadcast_notification_feed_changed,
         store::{
             insert_notification_feed_row, notification_agent_icon, NewNotificationFeedRow,
-            NEVER_MUTED_MARK, NOTIFICATION_FEED_KIND_CUSTOM,
+            NOTIFICATION_FEED_KIND_CUSTOM,
         },
     },
     server::AppState,
@@ -515,7 +516,7 @@ pub(super) fn announce(
             "The login for {pname} {who} expired, so active chats switch to another ready account when one is available. Sign in again in Settings > Accounts to use it again."
         ),
         agent_name: notification_agent_icon(session),
-        attention_event_id: Some(NEVER_MUTED_MARK.to_string()),
+        attention_event_id: Some(NEVER_MUTED_BLOCKS_MARK.to_string()),
     };
     if insert_notification_feed_row(db, row).is_ok() {
         broadcast_notification_feed_changed(state);

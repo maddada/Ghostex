@@ -425,6 +425,7 @@ impl GhostexGpuiApp {
                                 .track_scroll(&self.native_sidebar.scroll)
                                 .on_scroll(cx.listener(|app, _, _, cx| {
                                     app.native_sidebar.scroll_animation = None;
+                                    app.native_sidebar.opened.scrolled_by_hand();
                                     app.native_sidebar_scroll_wheel_moved(cx);
                                 }))
                                 .on_mouse_down(
@@ -436,6 +437,7 @@ impl GhostexGpuiApp {
                                 .child(
                                     v_flex()
                                         // Every block but the trailing ungroup drop zone, which is empty list space.
+                                        // (The end the list scrolls to for what was opened is a block of no height.)
                                         .on_children_prepainted(move |bounds, _, cx| {
                                             blocks_view.update(cx, |app, _| {
                                                 app.native_sidebar.space_gesture.set_list_blocks(
@@ -612,6 +614,11 @@ impl GhostexGpuiApp {
                                                     }),
                                                 )
                                             },
+                                        )
+                                        .child(
+                                            self.native_sidebar
+                                                .opened
+                                                .content_end(&self.native_sidebar.scroll),
                                         )
                                         // The Unified list's cards drag only onto the panes: there
                                         // the zone would move a session into the classic list's last

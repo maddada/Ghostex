@@ -31,20 +31,6 @@ fn replies_newest_first<'a>(items: &'a [TranscriptItem], final_ids: &[Value]) ->
         // when empty holds nothing either way.
         let fields: Vec<&Value> = match item {
             TranscriptItem::Message { message } => vec![message],
-            TranscriptItem::Summary {
-                user,
-                final_message,
-                earlier_replies,
-                work,
-                outcome,
-                ..
-            } => std::iter::once(user)
-                .chain(final_message)
-                .chain(earlier_replies)
-                .chain(work)
-                .chain(outcome)
-                .map(|model| &**model)
-                .collect(),
             TranscriptItem::CompletedWork {
                 stats,
                 files_card,
