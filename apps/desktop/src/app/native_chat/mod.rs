@@ -21,6 +21,7 @@ mod api_error_card;
 mod approval;
 mod approval_text;
 mod ask_card;
+mod ask_piece;
 mod async_questions;
 mod attachment_previews;
 mod attachments;
