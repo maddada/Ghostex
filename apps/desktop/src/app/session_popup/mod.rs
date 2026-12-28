@@ -40,6 +40,7 @@
 //! placeholder), terminal_sync/gpui_engine_terminal_viewers.rs and session_chat_surfaces.rs (the
 //! on-screen checks), ghostex_capture/platform.rs (`set_window_stays_on_top`).
 
+mod keyboard;
 mod panes;
 mod render;
 mod saved;
@@ -114,6 +115,8 @@ pub(crate) struct SessionPopupWindow {
     /// The session whose saved frame, Pin and size the window takes and keeps (its first session,
     /// or the first one left once that one moved out).
     lead: String,
+    /// What it shows changed, and has not been given the window's keyboard yet (keyboard.rs).
+    wants_keyboard: bool,
     /// Bumped on each change to the tabs or the drag feedback, so the window redraws.
     pub(crate) revision: u64,
     /// The pane a dragged tab would split or join, and how (panes.rs).
@@ -174,6 +177,7 @@ impl SessionPopupWindow {
 
     /// Adds `key` as the focused pane's last tab and selects it.
     fn add(&mut self, key: SessionKey) {
+        self.wants_keyboard = true;
         if let Some(tab) = self.tab_for(&key) {
             if let Some(pane) = self.layout.pane_id_for_session(tab) {
                 self.layout.select_tab(pane, tab);
@@ -566,6 +570,7 @@ impl GhostexGpuiApp {
         };
         if let Some(pane) = popup.layout.pane_id_for_session(tab) {
             popup.layout.select_tab(pane, tab);
+            popup.wants_keyboard = true;
             popup.revision += 1;
         }
         self.session_popup_settle(cx);
@@ -843,6 +848,7 @@ impl GhostexGpuiApp {
                     layout: WorkspaceModel::empty_default(),
                     keys: HashMap::new(),
                     lead,
+                    wants_keyboard: true,
                     revision: 0,
                     drop: None,
                     strip_drop: None,
