@@ -5,6 +5,9 @@
 - **Share link… opens on the screen you are on.** With Ghostex on a second screen its window came up in the middle of the main one. The remote screen window and a web page's sign-in window did the same.
 - **A new user gets the new look on a computer that was a server first.** If the Ghostex server had run there before the app, the app took them for someone who updates and kept the old dark look and old views.
 - **How Ghostex Works says where your answer goes:** straight to the agent that made the page. It also calls Ghostex AI by the name it has in the sidebar.
+### 💬 Chat
+
+- **New chats open even when an agent's command hangs.** Ghostex asks Claude, Codex, Pi and OpenCode what they can do before it starts them, and a command that never answered held up every new chat. It now waits three seconds at most, remembers the answer, and ends a command that hangs.
 
 ## 15.0.0 - 2026-12-28
 

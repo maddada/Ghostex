@@ -1,9 +1,16 @@
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::agent_cli::answers::{self, Question};
 
 /// Pi 1.0.0 added `--session-id`; older releases reject it as an unknown option.
 const FIRST_VERSION_WITH_SESSION_ID: (u64, u64, u64) = (1, 0, 0);
-const VERSION_CACHE_TTL: Duration = Duration::from_secs(60);
+/// `pi --version`.
+const VERSION: Question = Question {
+    id: "pi-version",
+    stands: Duration::from_secs(60),
+    wait: answers::SHORT_WAIT,
+    can_mislead: false,
+};
 
 /// CDXC:SessionIdentity 2026-10-06 DECISION:
 /// User: "yes, pass the session ID at launch so restore/history work from the first message." A new local Pi session gets its id from Ghostex: the id is stored as the session's `agentSessionId` when the row is created and the launch runs `pi --session-id <id>`, so resume, chat and history know the conversation before Pi or its hooks report anything. A command that already chooses a session (`--session`, `--session-id`, `--fork`, `--continue`, `--resume`, `--no-session`), an AgentBox launch and a Pi older than 1.0 keep launching as before, and the hooks report the id.
@@ -67,50 +74,33 @@ fn command_chooses_pi_session(command: &str) -> bool {
     false
 }
 
-/// Successful probes are cached for a minute; a failed probe tries again on the next launch.
+/// Whether the installed Pi accepts `--session-id`; `false` while it has not said its version.
 fn installed_pi_supports_session_id() -> bool {
     // Unit tests assert exact commands, which must not depend on the Pi installed on the machine.
     if cfg!(test) {
         return false;
     }
-    static CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
-    {
-        let cached = CACHE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((checked_at, supported)) = *cached {
-            if checked_at.elapsed() < VERSION_CACHE_TTL {
-                return supported;
-            }
-        }
-    }
     let home = crate::resume_lookup::home_dir();
     let Some(program) = crate::agent_hooks::probing::resolve_probe_command("pi", &home) else {
         return false;
     };
-    let mut command = std::process::Command::new(program);
-    // Pi is a Node script (`#!/usr/bin/env node`): an nvm or fnm Pi needs the `node` beside it, which
-    // only the search PATH has (CDXC:AgentHooks 2026-11-07 FIX at `node_tool_dirs`). Without it the
-    // probe failed and every new chat started without `--session-id`.
-    command.arg("--version").current_dir(&home).env(
-        "PATH",
-        crate::agent_hooks::probing::normalize_gxserver_process_path(
-            std::env::var("PATH").ok().as_deref(),
-            &home,
-        ),
-    );
-    let Some(version) = crate::agent_hooks::probing::run_command_stdout_with_timeout(
-        command,
-        Duration::from_secs(3),
-    )
-    .and_then(|output| parse_pi_version(&output)) else {
-        return false;
-    };
-    let supported = version >= FIRST_VERSION_WITH_SESSION_ID;
-    *CACHE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((Instant::now(), supported));
-    supported
+    let asked = program.clone();
+    answers::ask(VERSION, program.as_ref(), move |limit| {
+        let mut command = std::process::Command::new(asked);
+        // Pi is a Node script (`#!/usr/bin/env node`): an nvm or fnm Pi needs the `node` beside it, which
+        // only the search PATH has (CDXC:AgentHooks 2026-11-07 FIX at `node_tool_dirs`). Without it the
+        // probe failed and every new chat started without `--session-id`.
+        command.arg("--version").current_dir(&home).env(
+            "PATH",
+            crate::agent_hooks::probing::normalize_gxserver_process_path(
+                std::env::var("PATH").ok().as_deref(),
+                &home,
+            ),
+        );
+        crate::agent_hooks::probing::run_command_stdout_with_timeout(command, limit)
+    })
+    .and_then(|output| parse_pi_version(&output))
+    .is_some_and(|version| version >= FIRST_VERSION_WITH_SESSION_ID)
 }
 
 /// `pi --version` prints `1.0.2`.

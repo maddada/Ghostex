@@ -23,7 +23,7 @@ use std::{
     collections::BTreeMap,
     io::{Read, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -227,30 +227,10 @@ pub(crate) fn picker_rows(
 /// The CLI's `--version` line, which keys the cached read.
 fn cli_version(program: &str, home: &Path) -> Option<String> {
     let mut command = Command::new(program);
-    command
-        .arg("--version")
-        .current_dir(home)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .env("NO_COLOR", "1");
-    let mut child = command.spawn().ok()?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < Duration::from_secs(20) => {
-                std::thread::sleep(Duration::from_millis(50))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-    let mut text = String::new();
-    child.stdout.take()?.read_to_string(&mut text).ok()?;
+    (command.arg("--version").current_dir(home)).env("NO_COLOR", "1");
+    let limit = Duration::from_secs(20);
+    let output = crate::managed_tools::run::output_within(command, limit).ok()?;
+    let text = output.stdout;
     let line = text.lines().find(|line| !line.trim().is_empty())?.trim();
     Some(line.to_string())
 }

@@ -25,10 +25,11 @@
 //! create), apps/desktop/src/app/window/settings_modal/tabs/agents/model.rs (the title command
 //! preview names the same features), packages/settings-catalog/src/pages/agents.rs (the row).
 
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Map, Value};
+
+use crate::agent_cli::answers::{self, Question};
 
 /// The Codex features a lean Codex runs without.
 pub(crate) const LEAN_CODEX_FEATURES: [&str; 11] = [
@@ -61,58 +62,21 @@ pub const COORDINATOR_THREAD_KEY: &str = "coordinatorThread";
 /// (agents/lead_links `link` with `startedForLead`).
 pub const LEAD_WORKER_KEY: &str = "leadLinkWorker";
 
-const VERSION_CHECK_INTERVAL: Duration = Duration::from_secs(60);
-const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// `codex features list`. Codex refuses to start with a `--disable` it no longer knows, so an
+/// older list can mislead.
+pub(super) const FEATURES: Question = Question {
+    id: "codex-features",
+    stands: Duration::from_secs(60),
+    wait: answers::SHORT_WAIT,
+    can_mislead: true,
+};
 
-struct KnownFeatures {
-    checked_at: Instant,
-    version: String,
-    known: Vec<String>,
-}
-
-/// First-column feature names from `codex features list`, cached once per installed Codex version.
-fn installed_codex_feature_names() -> Vec<String> {
-    installed_codex_features().1
-}
-
-/// The installed Codex's `--version` line (empty when it can't be asked) and its feature names.
-fn installed_codex_features() -> (String, Vec<String>) {
-    // Unit tests assert exact commands, which must not depend on the Codex installed here.
-    if cfg!(test) {
-        return (String::new(), Vec::new());
-    }
-    static CACHE: Mutex<Option<KnownFeatures>> = Mutex::new(None);
-    let mut cache = CACHE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(known) = cache
-        .as_ref()
-        .filter(|known| known.checked_at.elapsed() < VERSION_CHECK_INTERVAL)
-    {
-        return (known.version.clone(), known.known.clone());
-    }
-    let Some(version) = run_installed_codex(&["--version"])
-        .map(|output| output.trim().to_string())
-        .filter(|version| !version.is_empty())
-    else {
-        return (String::new(), Vec::new());
-    };
-    if let Some(known) = cache.as_mut().filter(|known| known.version == version) {
-        known.checked_at = Instant::now();
-        return (version, known.known.clone());
-    }
-    let Some(listed) = run_installed_codex(&["features", "list"]) else {
-        return (version, Vec::new());
-    };
-    let known = parse_codex_feature_names(&listed);
-    let lean_flags = format_disable_flags(&LEAN_CODEX_FEATURES, &known);
-    eprintln!("[codex-lean] {version}: background calls and lean workers run with{lean_flags}");
-    *cache = Some(KnownFeatures {
-        checked_at: Instant::now(),
-        version: version.clone(),
-        known: known.clone(),
-    });
-    (version, known)
+/// First-column feature names from the installed Codex's `codex features list`; none while it has
+/// not answered (agent_cli/answers.rs).
+pub(super) fn installed_codex_feature_names() -> Vec<String> {
+    super::codex_daemon::installed_codex_answer(FEATURES, "features list")
+        .map(|listed| parse_codex_feature_names(&listed))
+        .unwrap_or_default()
 }
 
 fn parse_codex_feature_names(listed: &str) -> Vec<String> {
@@ -233,34 +197,6 @@ pub(crate) fn with_lean_codex_worker(
     format!("{}{}", command.trim_end(), lean_codex_flags())
 }
 
-/// The installed `codex`'s stdout for `args`, the way the `--no-daemon` probe finds it
-/// (codex_daemon.rs): never through an install-on-demand wrapper.
-fn run_installed_codex(args: &[&str]) -> Option<String> {
-    #[cfg(windows)]
-    {
-        let executable = crate::platform::live_path::find("codex", &[]).and_then(|executable| {
-            crate::agent_hooks::on_demand::probe_target_path(
-                executable,
-                "codex",
-                &crate::resume_lookup::home_dir(),
-            )
-        })?;
-        let mut command = crate::platform::process::background_command(executable);
-        command.args(args);
-        crate::agent_hooks::probing::run_command_stdout_with_timeout(command, PROBE_TIMEOUT)
-    }
-    #[cfg(not(windows))]
-    {
-        let home = crate::resume_lookup::home_dir();
-        let codex = crate::agent_hooks::probing::resolve_probe_command("codex", &home)?;
-        let script = std::iter::once(crate::agent_hooks::plugin_sources::shell_quote(&codex))
-            .chain(args.iter().map(|arg| arg.to_string()))
-            .collect::<Vec<_>>()
-            .join(" ");
-        crate::agent_hooks::probing::cli_script_stdout(&script, &home, PROBE_TIMEOUT)
-    }
-}
-
 /// The flags that turn on Codex's own background compaction (`async_compaction`) for a Native
 /// Codex chat while Quick Compact is on, or none when the installed Codex lacks it.
 ///
@@ -277,7 +213,7 @@ pub(crate) fn codex_background_compaction_flags(
     codex_home: Option<&std::path::Path>,
     saved_on: bool,
 ) -> Vec<String> {
-    let (version, known) = installed_codex_features();
+    let known = installed_codex_feature_names();
     if !known.iter().any(|name| name == "async_compaction") {
         return Vec::new();
     }
@@ -287,7 +223,8 @@ pub(crate) fn codex_background_compaction_flags(
         .and_then(|home| std::fs::read_to_string(home.join("config.toml")).ok())
         .and_then(|config| config.parse::<toml_edit::DocumentMut>().ok())
         .is_some_and(|config| config.contains_key("model_auto_compact_token_limit"));
-    let feature = if !own_limit && codex_takes_compaction_threshold(&version) {
+    let version = super::codex_daemon::installed_codex_version();
+    let feature = if !own_limit && codex_takes_compaction_threshold(&version.unwrap_or_default()) {
         "features.async_compaction={enabled=true,model_async_compact_threshold_percent=85}"
     } else if !saved_on {
         return Vec::new();
