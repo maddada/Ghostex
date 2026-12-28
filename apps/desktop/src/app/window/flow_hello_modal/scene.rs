@@ -14,17 +14,21 @@ const ROW_STEP: f32 = 27.0;
 const SPACES_TALL: f32 = 28.0;
 const VIEW: f32 = WIDTH - SIDEBAR - MARGIN;
 const STEP: f32 = PANE + GAP;
-pub(super) const MENU_WIDE: f32 = 128.0;
-const MENU_ROW: f32 = 23.0;
-/// What the New pane button offers here, and the one that is picked.
-const MENU: [(&str, &str); 5] = [
+/// What an empty pane offers here, two in a row, and the one that is picked.
+const CARDS: [(&str, &str); 6] = [
     ("Chat", "titlebar/message-circle.svg"),
-    ("Terminal", "titlebar/terminal-2.svg"),
     ("Browser", "titlebar/browser.svg"),
     ("Files", "titlebar/file-code.svg"),
     ("Changes", "titlebar/file-diff.svg"),
+    ("Terminal", "titlebar/terminal-2.svg"),
+    ("Automate", "titlebar/bolt.svg"),
 ];
-const PICKED: usize = 3;
+const PICKED: usize = 2;
+const CARDS_LEFT: f32 = 11.0;
+const CARDS_TOP: f32 = BAR + 40.0;
+const CARD_GAP: f32 = 6.0;
+const CARD: f32 = (PANE - 2.0 * CARDS_LEFT - CARD_GAP) / 2.0;
+const CARD_TALL: f32 = 46.0;
 
 fn slot(index: usize) -> Rect {
     rect(index as f32 * STEP, MARGIN, PANE, TALL)
@@ -257,51 +261,79 @@ pub(super) fn new_pane_button() -> (f32, f32) {
     )
 }
 
-fn menu_at() -> Rect {
-    let (x, _) = new_pane_button();
-    let tall = MENU.len() as f32 * MENU_ROW + 8.0;
-    rect(x + 11.0 - MENU_WIDE, MARGIN + BAR, MENU_WIDE, tall)
-}
-
-/// The middle of the row that is picked.
-pub(super) fn menu_row() -> (f32, f32) {
-    let menu = menu_at();
-    (
-        menu.x + menu.w * 0.45,
-        menu.y + 4.0 + (PICKED as f32 + 0.55) * MENU_ROW,
+/// The card `index` in an empty pane.
+fn card_at(index: usize) -> Rect {
+    rect(
+        CARDS_LEFT + (index % 2) as f32 * (CARD + CARD_GAP),
+        CARDS_TOP + (index / 2) as f32 * (CARD_TALL + CARD_GAP),
+        CARD,
+        CARD_TALL,
     )
 }
 
-fn menu(c: &Colors, m: &Moment) -> Div {
+/// The middle of the card that is picked: its pane stands where the one with the button stood.
+pub(super) fn picked_card() -> (f32, f32) {
+    let card = card_at(PICKED);
+    (
+        DRAGGED_AT + card.x + card.w * 0.6,
+        MARGIN + card.y + card.h * 0.6,
+    )
+}
+
+/// An empty pane, before a view is picked in it.
+fn empty_pane(c: &Colors, r: Rect, m: &Moment) -> Div {
     let near = match m.hand {
-        Some(hand) if hand.to == Goal::MenuRow => ((hand.near - 0.75) / 0.25).max(0.0),
+        Some(hand) if hand.to == Goal::ViewCard => ((hand.near - 0.75) / 0.25).max(0.0),
         _ => 0.0,
     };
-    menu_at()
-        .place()
-        .p(px(4.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(hsla(c.line))
-        .bg(hsla(c.pane))
-        .shadow_lg()
-        .opacity(m.menu)
-        .children(MENU.into_iter().enumerate().map(|(index, (name, icon))| {
-            let lit = if index == PICKED { near } else { 0.0 };
-            div()
-                .w_full()
-                .h(px(MENU_ROW))
-                .px(px(7.0))
-                .flex()
-                .items_center()
-                .gap(px(7.0))
-                .rounded(px(5.0))
-                .bg(hsla(rgba_of(c.text, 0.1 * lit)))
-                .text_size(px(12.0))
-                .text_color(hsla(c.text))
-                .child(modal_icon(icon, 12.0, c.muted).flex_none())
-                .child(div().min_w_0().truncate().child(words::tr_text(name)))
-        }))
+    let roomy = ((r.w / PANE - 0.7) / 0.3).clamp(0.0, 1.0);
+    let line = |top: f32, size: f32| {
+        rect(0.0, top, PANE - 2.0, size + 4.0)
+            .place()
+            .px(px(CARDS_LEFT))
+            .text_center()
+            .truncate()
+            .text_size(px(size))
+            .line_height(px(size + 4.0))
+            .text_color(hsla(c.text))
+    };
+    let cards = CARDS.into_iter().enumerate().map(|(index, (name, icon))| {
+        let lit = if index == PICKED { near } else { 0.0 };
+        card_at(index)
+            .place()
+            .px(px(9.0))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(px(4.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(hsla(css_mix(c.focus, lit, c.line)))
+            .bg(hsla(rgba_of(c.text, 0.03 + 0.07 * lit)))
+            .child(modal_icon(icon, 12.0, css_mix(c.text, lit, c.muted)).flex_none())
+            .child(
+                div()
+                    .w_full()
+                    .truncate()
+                    .text_size(px(11.0))
+                    .line_height(px(14.0))
+                    .text_color(hsla(c.text))
+                    .child(words::tr_text(name)),
+            )
+    });
+    pane(c, r, m.focus[4], 1.0)
+        .child(
+            rect(12.0, (BAR - 16.0) / 2.0 - 1.0, PANE - 74.0, 16.0)
+                .place()
+                .child(label(c, &EMPTY, 12.0)),
+        )
+        .child(buttons(c, m.focus[4] * roomy, 0.0))
+        .child(
+            line(BAR + 10.0, 12.0)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(words::tr_text("Open a view")),
+        )
+        .children(cards)
 }
 
 /// The first project's panes side by side, as they open one after the other.
@@ -312,7 +344,6 @@ fn bakery(c: &Colors, m: &Moment) -> Vec<Div> {
         rect(at[index] - camera, MARGIN, w, TALL)
     };
     let chats = BAKERY.chats;
-    let menu_open = m.menu;
     let mut panes = vec![
         standing(c, opened(0, 1.0), &chats[0], 0.0, m.bars, 0.0),
         standing(c, opened(1, 1.0), &chats[1], m.focus[0], m.bars, 0.0),
@@ -336,13 +367,19 @@ fn bakery(c: &Colors, m: &Moment) -> Vec<Div> {
             );
         }
         if m.placed > 0.0 {
-            let pane = standing(c, r, &chats[DRAGGED], m.focus[3], 0.0, menu_open);
+            let pane = standing(c, r, &chats[DRAGGED], m.focus[3], 0.0, m.pressed);
             panes.push(pane.opacity(m.placed));
         }
     }
     if m.view > 0.0 {
-        let view = super::picture::VIEW;
-        panes.push(standing(c, opened(4, m.view), &view, m.focus[4], 0.0, 0.0));
+        let r = opened(4, m.view);
+        if m.picked < 1.0 {
+            panes.push(empty_pane(c, r, m));
+        }
+        if m.picked > 0.0 {
+            let view = standing(c, r, &super::picture::VIEW, m.focus[4], 0.0, 0.0);
+            panes.push(view.opacity(m.picked));
+        }
     }
     panes
 }
@@ -381,7 +418,6 @@ pub(super) fn strip(c: &Colors, m: &Moment) -> Div {
     .when(space > 0.0, |all| {
         all.child(layer(0.0, space).children(standing_project(c, TRIP.chats, 0.0)))
     })
-    .when(m.menu > 0.0, |all| all.child(menu(c, m)))
 }
 
 /// Classic turning into Flow: the chat you are in is a card with tabs and becomes the second pane,

@@ -113,6 +113,14 @@ pub(super) const VIEW: Chat = Chat {
     shows: Shows::Files,
 };
 
+/// A pane nothing is open in yet.
+pub(super) const EMPTY: Chat = Chat {
+    name: "New pane",
+    icon: "titlebar/layout-grid.svg",
+    brand: None,
+    shows: Shows::Files,
+};
+
 /// The first Space: a project with three chats open, and one with two.
 pub(super) const BAKERY: Project = Project {
     name: "Corner bakery",

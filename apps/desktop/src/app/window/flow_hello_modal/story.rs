@@ -33,7 +33,7 @@ pub(super) enum Step {
     Beside,
     /// A chat dragged out of the sidebar.
     DragOut,
-    /// The New pane button and its menu.
+    /// The New pane button, and a view picked in the empty pane it opens.
     NewPane,
     /// Two fingers sideways on the sidebar.
     Spaces,
@@ -48,7 +48,7 @@ const PICKED_UP: f32 = 1.5;
 const AT_THE_GAP: f32 = 2.9;
 const LET_GO: f32 = 3.5;
 const BUTTON_CLICK: f32 = 1.7;
-const MENU_PICK: f32 = 3.5;
+const CARD_PICK: f32 = 4.0;
 /// How long fingers slide.
 const SLIDE: f32 = 0.55;
 /// How long a pointer is on its way to its first place, and to the next one.
@@ -69,7 +69,7 @@ impl Step {
             Self::Projects => 6.4,
             Self::Beside => 4.6,
             Self::DragOut => 5.8,
-            Self::NewPane => 6.0,
+            Self::NewPane => 6.2,
             Self::Spaces => 4.4,
         }
     }
@@ -83,7 +83,7 @@ impl Step {
             Self::Projects => &[(0.0, SWIPE_BACK + SETTLED)],
             Self::Beside => &[(0.0, ROW_CLICK + SETTLED)],
             Self::DragOut => &[(0.0, LET_GO + LINGER + WORDS)],
-            Self::NewPane => &[(0.0, MENU_PICK + SETTLED)],
+            Self::NewPane => &[(0.0, CARD_PICK + LINGER + WORDS)],
         }
     }
 
@@ -97,7 +97,7 @@ impl Step {
             Self::Projects => (SWIPE_BACK - 0.1, SWIPE + SLIDE * 0.5),
             Self::Beside => (end, ROW_CLICK + 0.1),
             Self::DragOut => (LET_GO - 0.05, LET_GO - 0.05),
-            Self::NewPane => (MENU_PICK - 0.05, MENU_PICK - 0.05),
+            Self::NewPane => (CARD_PICK - 0.05, CARD_PICK - 0.05),
         }
     }
 }
@@ -119,8 +119,8 @@ pub(super) enum Goal {
     DragRow,
     Gap,
     NewPaneButton,
-    /// Files, in its menu.
-    MenuRow,
+    /// Files, in the pane it opens.
+    ViewCard,
     Sidebar,
 }
 
@@ -172,7 +172,10 @@ pub(super) struct Moment {
     pub focus: [f32; 5],
     /// The title bars are pointed out.
     pub bars: f32,
-    pub menu: f32,
+    /// The New pane button is lit.
+    pub pressed: f32,
+    /// The empty pane shows what was picked in it.
+    pub picked: f32,
     pub hand: Option<Hand>,
     pub step: Step,
     pub words: f32,
@@ -273,9 +276,9 @@ fn hand(step: Step, t: f32) -> Option<Hand> {
         Step::NewPane => {
             let goals = [
                 (Goal::NewPaneButton, BUTTON_CLICK),
-                (Goal::MenuRow, MENU_PICK - 0.1),
+                (Goal::ViewCard, CARD_PICK - 0.1),
             ];
-            pointer(t, &goals, &[BUTTON_CLICK, MENU_PICK], MENU_PICK)
+            pointer(t, &goals, &[BUTTON_CLICK, CARD_PICK], CARD_PICK)
         }
     }
 }
@@ -349,7 +352,7 @@ impl Story {
             done(Step::Sideways, SWIPE + 0.2),
             done(Step::Beside, ROW_CLICK),
             done(Step::DragOut, LET_GO),
-            done(Step::NewPane, MENU_PICK),
+            done(Step::NewPane, BUTTON_CLICK),
         ];
         let mut focus = goes_to;
         for (index, weight) in focus.iter_mut().enumerate() {
@@ -368,7 +371,8 @@ impl Story {
             along: sprung(since(Step::Sideways, SWIPE)),
             beside: sprung(since(Step::Beside, ROW_CLICK + 0.05)),
             room: sprung(since(Step::DragOut, AT_THE_GAP - 0.45)),
-            view: sprung(since(Step::NewPane, MENU_PICK + 0.1)),
+            view: sprung(since(Step::NewPane, BUTTON_CLICK + 0.05)),
+            picked: ramp(since(Step::NewPane, CARD_PICK), 0.1, 0.2),
             placed: ramp(since(Step::DragOut, LET_GO), 0.0, 0.2),
             project: sprung(since(Step::Projects, SWIPE))
                 - sprung(since(Step::Projects, SWIPE_BACK)),
@@ -380,10 +384,9 @@ impl Story {
                 }
                 _ => 0.0,
             },
-            menu: match step {
+            pressed: match step {
                 Step::NewPane => {
-                    ramp(local, BUTTON_CLICK + 0.08, 0.14)
-                        * (1.0 - ramp(local, MENU_PICK + 0.1, 0.12))
+                    ramp(local, BUTTON_CLICK - 0.2, 0.15) * (1.0 - ramp(local, BUTTON_CLICK, 0.25))
                 }
                 _ => 0.0,
             },

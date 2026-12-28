@@ -37,7 +37,7 @@ fn place_of(goal: Goal, spaces: bool) -> (f32, f32) {
         Goal::DragRow => on_row(DRAGGED),
         Goal::Gap => on_strip(scene::gap()),
         Goal::NewPaneButton => on_strip(scene::new_pane_button()),
-        Goal::MenuRow => on_strip(scene::menu_row()),
+        Goal::ViewCard => on_strip(scene::picked_card()),
         Goal::Sidebar => (SIDEBAR * 0.42, HEIGHT * 0.4),
     }
 }
