@@ -164,9 +164,12 @@ impl GhostexGpuiApp {
             return self.gx_store_flow_lane_project(list.lane(strip)?);
         }
         // With all of it closed it is still about the copy the user was in, on that computer.
-        let own = |project: &ProjectKey| {
-            self.gx_store_flow_lane_of_project(project).as_deref() == Some(strip)
-                || self.gx_store_flow_projects_of(strip).contains(project)
+        // Not about a worktree of it, whose work may be over: the strip only names the project.
+        let own = |project: &ProjectKey| match strip {
+            NO_PROJECT_STRIP => {
+                self.gx_store_flow_lane_of_project(project).as_deref() == Some(strip)
+            }
+            _ => self.gx_store_flow_projects_of(strip).contains(project),
         };
         let last = self.islands.last_chats.get(&lane.id);
         let last = last.map(|(_, last)| last).filter(|last| own(last));
