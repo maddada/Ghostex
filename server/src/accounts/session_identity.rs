@@ -210,29 +210,101 @@ fn transcript_home(session: &Value, provider: Provider) -> Option<PathBuf> {
 /// 2. Refresh-token (or full-credential) lineage match against saved slot credentials: the
 ///    labelled slot first (fast path), else another non-ruled-out slot when unique.
 /// 3. The `~/.claude.json` label (or `None` if step 1 explicitly ruled out the labelled slot).
-fn resolve_default_claude_identity(home: &Path, labelled: Option<String>) -> Option<String> {
-    resolve_default_claude_identity_in_root(home, &super::claude_resets::swap_root(home), labelled)
+///
+/// Memoized against the `(mtime, len)` stamps of `~/.claude.json`, `sequence.json`, and
+/// `~/.claude/.credentials.json`. On any cache miss (first call or after a `cswap switch`
+/// rewrites `~/.claude.json` / `sequence.json`), drops `claude_resets`'s kept macOS Keychain
+/// reads before reading so a switch from A to B can never be shadowed by a stale 5-minute
+/// Keychain cache entry for A.
+type DefaultClaudeStamp = (Option<LoginStamp>, Option<LoginStamp>, Option<LoginStamp>);
+type DefaultClaudeCacheMap =
+    std::collections::HashMap<(PathBuf, PathBuf), (DefaultClaudeStamp, Option<String>)>;
+
+static DEFAULT_CLAUDE_MEMO: std::sync::OnceLock<std::sync::Mutex<DefaultClaudeCacheMap>> =
+    std::sync::OnceLock::new();
+
+fn file_stamp(path: &Path) -> Option<LoginStamp> {
+    std::fs::metadata(path)
+        .ok()
+        .map(|meta| (meta.modified().ok(), meta.len()))
 }
 
-fn resolve_default_claude_identity_in_root(
+fn default_claude_stamp(home: &Path, swap_root: &Path) -> DefaultClaudeStamp {
+    (
+        file_stamp(&ghostex_paths::agent_homes::claude_json_path(home)),
+        file_stamp(&swap_root.join("sequence.json")),
+        file_stamp(
+            &ghostex_paths::agent_homes::claude_default_home(home).join(".credentials.json"),
+        ),
+    )
+}
+
+fn resolve_default_claude_identity(home: &Path, labelled: Option<String>) -> Option<String> {
+    let swap_root = super::claude_resets::swap_root(home);
+    let cache = DEFAULT_CLAUDE_MEMO.get_or_init(Default::default);
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    resolve_default_claude_identity_cached(
+        &mut guard,
+        home,
+        &swap_root,
+        labelled,
+        super::claude_resets::forget_keychain_reads,
+        || read_default_claude_live_credentials(home),
+        |num, email| super::restore::saved_login_in_root(&swap_root, num, email),
+    )
+}
+
+fn resolve_default_claude_identity_cached(
+    cache: &mut DefaultClaudeCacheMap,
     home: &Path,
     swap_root: &Path,
     labelled: Option<String>,
+    mut forget_keychain: impl FnMut(),
+    read_live: impl FnMut() -> Result<Option<String>, ()>,
+    read_saved: impl FnMut(&str, &str) -> Result<super::restore::SavedLogin, ()>,
 ) -> Option<String> {
-    let Some(live) = read_default_claude_live_credentials(home) else {
-        return labelled;
+    let key = (home.to_path_buf(), swap_root.to_path_buf());
+    let stamp = default_claude_stamp(home, swap_root);
+    if let Some((known_stamp, cached)) = cache.get(&key) {
+        if *known_stamp == stamp {
+            return cached.clone();
+        }
+    }
+    // Cache miss (first read in this process, or ~/.claude.json / sequence.json / .credentials.json
+    // changed since the previous read): drop any kept macOS Keychain reads before reading live or
+    // backup credentials so a switch from A to B is never shadowed by a stale Keychain cache entry.
+    forget_keychain();
+    let (resolved, cacheable) =
+        resolve_default_claude_identity_with(swap_root, labelled, read_live, read_saved);
+    if cacheable {
+        cache.insert(key, (stamp, resolved.clone()));
+    }
+    resolved
+}
+
+fn resolve_default_claude_identity_with(
+    swap_root: &Path,
+    labelled: Option<String>,
+    mut read_live: impl FnMut() -> Result<Option<String>, ()>,
+    mut read_saved: impl FnMut(&str, &str) -> Result<super::restore::SavedLogin, ()>,
+) -> (Option<String>, bool) {
+    let live = match read_live() {
+        Ok(Some(text)) => text,
+        Ok(None) => return (labelled, true),
+        // Locked / timed-out Keychain: fall back to the label without caching so unlocking recovers.
+        Err(()) => return (labelled, false),
     };
     let Ok(raw) = std::fs::read(swap_root.join("sequence.json")) else {
-        return labelled;
+        return (labelled, true);
     };
     let Ok(data) = serde_json::from_slice::<Value>(&raw) else {
-        return labelled;
+        return (labelled, true);
     };
     let Some(accounts) = data.get("accounts").and_then(Value::as_object) else {
-        return labelled;
+        return (labelled, true);
     };
     if accounts.is_empty() {
-        return labelled;
+        return (labelled, true);
     }
 
     let slot_identity = |account: &Value| -> Option<String> {
@@ -294,7 +366,7 @@ fn resolve_default_claude_identity_in_root(
         }
         if matched.len() == 1 {
             if let Some(id) = accounts.get(matched[0]).and_then(slot_identity) {
-                return Some(id);
+                return (Some(id), true);
             }
         }
         for (num, account) in accounts {
@@ -305,9 +377,10 @@ fn resolve_default_claude_identity_in_root(
     }
 
     let Some(live_fp) = credential_lineage_fingerprint(&live) else {
-        return labelled;
+        return (labelled, true);
     };
-    let holds = |num: &str| -> bool {
+    let mut cacheable = true;
+    let mut holds = |num: &str| -> bool {
         let Some(email) = accounts
             .get(num)
             .and_then(|a| a.get("email"))
@@ -316,17 +389,21 @@ fn resolve_default_claude_identity_in_root(
         else {
             return false;
         };
-        match super::restore::saved_login_in_root(swap_root, num, email) {
+        match read_saved(num, email) {
             Ok(super::restore::SavedLogin::Present(saved)) => {
                 saved == live || credential_lineage_fingerprint(&saved).as_deref() == Some(&live_fp)
             }
-            _ => false,
+            Ok(_) => false,
+            Err(()) => {
+                cacheable = false;
+                false
+            }
         }
     };
 
     if let Some(slot) = label_slot {
         if !ruled_out.contains(slot) && holds(slot) {
-            return labelled;
+            return (labelled, cacheable);
         }
     }
 
@@ -337,36 +414,45 @@ fn resolve_default_claude_identity_in_root(
         .collect();
     if holders.len() == 1 {
         if let Some(id) = accounts.get(holders.pop().unwrap()).and_then(slot_identity) {
-            return Some(id);
+            return (Some(id), cacheable);
         }
     }
 
-    if label_slot.is_some_and(|slot| ruled_out.contains(slot)) {
+    let fallback = if label_slot.is_some_and(|slot| ruled_out.contains(slot)) {
         None
     } else {
         labelled
-    }
+    };
+    (fallback, cacheable)
 }
 
-fn read_default_claude_live_credentials(home: &Path) -> Option<String> {
+fn read_default_claude_live_credentials(home: &Path) -> Result<Option<String>, ()> {
     #[cfg(target_os = "macos")]
     {
         if let Ok(user) = std::env::var("USER") {
             if !user.is_empty() {
-                if let Ok(Some(text)) =
-                    super::claude_resets::keychain_read("Claude Code-credentials", &user)
-                {
-                    if !text.trim().is_empty() {
-                        return Some(text);
+                match super::claude_resets::keychain_read("Claude Code-credentials", &user) {
+                    Ok(Some(text)) if !text.trim().is_empty() => return Ok(Some(text)),
+                    Ok(_) => {}
+                    Err(()) => {
+                        let path = ghostex_paths::agent_homes::claude_default_home(home)
+                            .join(".credentials.json");
+                        if let Some(text) = std::fs::read_to_string(path)
+                            .ok()
+                            .filter(|text| !text.trim().is_empty())
+                        {
+                            return Ok(Some(text));
+                        }
+                        return Err(());
                     }
                 }
             }
         }
     }
     let path = ghostex_paths::agent_homes::claude_default_home(home).join(".credentials.json");
-    std::fs::read_to_string(path)
+    Ok(std::fs::read_to_string(path)
         .ok()
-        .filter(|text| !text.trim().is_empty())
+        .filter(|text| !text.trim().is_empty()))
 }
 
 fn live_credential_account_ids(credentials: &str) -> Option<(String, String)> {
@@ -470,8 +556,21 @@ mod tests {
         let label_b = Some("bob@example.com:org-b".to_string());
         std::fs::write(default_dir.join(".credentials.json"), &creds_a).unwrap();
 
+        let resolve = |label: Option<String>| {
+            let mut cache = DefaultClaudeCacheMap::new();
+            resolve_default_claude_identity_cached(
+                &mut cache,
+                home,
+                &swap_root,
+                label,
+                || {},
+                || read_default_claude_live_credentials(home),
+                |num, email| super::super::restore::saved_login_in_root(&swap_root, num, email),
+            )
+        };
+
         assert_eq!(
-            resolve_default_claude_identity_in_root(home, &swap_root, label_b.clone()).as_deref(),
+            resolve(label_b.clone()).as_deref(),
             Some("alice@example.com:org-a")
         );
 
@@ -489,7 +588,7 @@ mod tests {
         .to_string();
         std::fs::write(default_dir.join(".credentials.json"), &rotated_a).unwrap();
         assert_eq!(
-            resolve_default_claude_identity_in_root(home, &swap_root, label_b.clone()).as_deref(),
+            resolve(label_b.clone()).as_deref(),
             Some("alice@example.com:org-a")
         );
 
@@ -505,17 +604,11 @@ mod tests {
         })
         .to_string();
         std::fs::write(default_dir.join(".credentials.json"), &unmanaged).unwrap();
-        assert_eq!(
-            resolve_default_claude_identity_in_root(home, &swap_root, label_b.clone()),
-            None
-        );
+        assert_eq!(resolve(label_b.clone()), None);
 
         // Without any live credential file, falls back to the ~/.claude.json label.
         std::fs::remove_file(default_dir.join(".credentials.json")).unwrap();
-        assert_eq!(
-            resolve_default_claude_identity_in_root(home, &swap_root, label_b.clone()),
-            label_b
-        );
+        assert_eq!(resolve(label_b.clone()), label_b);
 
         // Non-default profile reads its own .claude.json directly.
         let session_dir = swap_root.join("sessions/2-bob_example.com");
@@ -535,6 +628,188 @@ mod tests {
         assert_eq!(
             login_identity(Provider::Claude, &session_dir, home).as_deref(),
             Some("bob@example.com:org-b")
+        );
+    }
+
+    #[test]
+    fn default_claude_identity_invalidates_keychain_cache_after_switch_and_memoizes_repeats() {
+        use std::cell::RefCell;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let default_dir = ghostex_paths::agent_homes::claude_default_home(home);
+        std::fs::create_dir_all(&default_dir).unwrap();
+        let swap_root = home.join("claude-swap");
+        std::fs::create_dir_all(&swap_root).unwrap();
+
+        let creds_a = json!({
+            "claudeAiOauth": {
+                "accessToken": "sk-ant-oat-a",
+                "refreshToken": "sk-ant-ort-a",
+                "expiresAt": 2_000_000_000_000_i64
+            }
+        })
+        .to_string();
+        let creds_b = json!({
+            "claudeAiOauth": {
+                "accessToken": "sk-ant-oat-b",
+                "refreshToken": "sk-ant-ort-b",
+                "expiresAt": 2_000_000_000_000_i64
+            }
+        })
+        .to_string();
+
+        let claude_json = ghostex_paths::agent_homes::claude_json_path(home);
+        let seq_json = swap_root.join("sequence.json");
+
+        // Use distinct email lengths so ~/.claude.json and sequence.json sizes always differ
+        // across switches even within the same filesystem mtime tick.
+        let write_state = |active: u32, email: &str, org: &str, pad: &str| {
+            std::fs::write(
+                &claude_json,
+                json!({
+                    "oauthAccount": {
+                        "emailAddress": email,
+                        "organizationUuid": org
+                    },
+                    "pad": pad
+                })
+                .to_string(),
+            )
+            .unwrap();
+            std::fs::write(
+                &seq_json,
+                json!({
+                    "activeAccountNumber": active,
+                    "lastUpdated": pad,
+                    "accounts": {
+                        "1": { "email": "alice@example.com", "uuid": "uuid-a", "organizationUuid": "org-a" },
+                        "2": { "email": "bob-second@example.com", "uuid": "uuid-b", "organizationUuid": "org-b" }
+                    }
+                })
+                .to_string(),
+            )
+            .unwrap();
+        };
+
+        // Simulated macOS Keychain with a 5-minute TTL cache that holds stale values until
+        // `forget_keychain` clears it.
+        struct FakeKeychain {
+            real_live: String,
+            cached_live: Option<String>,
+            real_slots: std::collections::HashMap<String, String>,
+            cached_slots: std::collections::HashMap<String, String>,
+            forget_calls: usize,
+            live_reads: usize,
+            slot_reads: usize,
+        }
+        let kc = RefCell::new(FakeKeychain {
+            real_live: creds_a.clone(),
+            cached_live: None,
+            real_slots: [
+                ("1".to_string(), creds_a.clone()),
+                ("2".to_string(), creds_b.clone()),
+            ]
+            .into_iter()
+            .collect(),
+            cached_slots: std::collections::HashMap::new(),
+            forget_calls: 0,
+            live_reads: 0,
+            slot_reads: 0,
+        });
+
+        let call = |cache: &mut DefaultClaudeCacheMap, label: &str| {
+            resolve_default_claude_identity_cached(
+                cache,
+                home,
+                &swap_root,
+                Some(label.to_string()),
+                || {
+                    let mut kc = kc.borrow_mut();
+                    kc.forget_calls += 1;
+                    kc.cached_live = None;
+                    kc.cached_slots.clear();
+                },
+                || {
+                    let mut kc = kc.borrow_mut();
+                    kc.live_reads += 1;
+                    if let Some(cached) = &kc.cached_live {
+                        return Ok(Some(cached.clone()));
+                    }
+                    let fresh = kc.real_live.clone();
+                    kc.cached_live = Some(fresh.clone());
+                    Ok(Some(fresh))
+                },
+                |num, _email| {
+                    let mut kc = kc.borrow_mut();
+                    kc.slot_reads += 1;
+                    if let Some(cached) = kc.cached_slots.get(num) {
+                        return Ok(super::super::restore::SavedLogin::Present(cached.clone()));
+                    }
+                    match kc.real_slots.get(num).cloned() {
+                        Some(fresh) => {
+                            kc.cached_slots.insert(num.to_string(), fresh.clone());
+                            Ok(super::super::restore::SavedLogin::Present(fresh))
+                        }
+                        None => Ok(super::super::restore::SavedLogin::Absent),
+                    }
+                },
+            )
+        };
+
+        let mut cache = DefaultClaudeCacheMap::new();
+
+        // 1. Active account is A; first read forgets stale cache and resolves A.
+        write_state(1, "alice@example.com", "org-a", "t1");
+        assert_eq!(
+            call(&mut cache, "alice@example.com:org-a").as_deref(),
+            Some("alice@example.com:org-a")
+        );
+        assert_eq!(kc.borrow().forget_calls, 1);
+        assert_eq!(kc.borrow().live_reads, 1);
+        let slots_after_first = kc.borrow().slot_reads;
+
+        // 2. Repeated call with unchanged files hits memoization: zero extra Keychain or slot reads.
+        assert_eq!(
+            call(&mut cache, "alice@example.com:org-a").as_deref(),
+            Some("alice@example.com:org-a")
+        );
+        assert_eq!(kc.borrow().forget_calls, 1);
+        assert_eq!(kc.borrow().live_reads, 1);
+        assert_eq!(kc.borrow().slot_reads, slots_after_first);
+
+        // 3. `cswap switch B` on macOS: ~/.claude.json, sequence.json and real Keychain switch to B,
+        //    while the kept Keychain cache STILL holds stale A!
+        kc.borrow_mut().real_live = creds_b.clone();
+        write_state(2, "bob-second@example.com", "org-b", "t2-switched-to-b");
+        assert_eq!(
+            call(&mut cache, "bob-second@example.com:org-b").as_deref(),
+            Some("bob-second@example.com:org-b")
+        );
+        assert_eq!(kc.borrow().forget_calls, 2);
+        assert_eq!(kc.borrow().live_reads, 2);
+
+        // 4. First-call-after-switch case: another caller populated the Keychain cache with stale A
+        //    before this process ever populated DefaultClaudeCacheMap.
+        let mut fresh_cache = DefaultClaudeCacheMap::new();
+        kc.borrow_mut().cached_live = Some(creds_a.clone());
+        assert_eq!(
+            call(&mut fresh_cache, "bob-second@example.com:org-b").as_deref(),
+            Some("bob-second@example.com:org-b")
+        );
+        assert_eq!(kc.borrow().forget_calls, 3);
+
+        // 5. Claude Desktop Code tab relabels ~/.claude.json to B while real Keychain stays A.
+        kc.borrow_mut().real_live = creds_a.clone();
+        write_state(
+            2,
+            "bob-second@example.com",
+            "org-b",
+            "t3-desktop-relabelled-longer",
+        );
+        assert_eq!(
+            call(&mut cache, "bob-second@example.com:org-b").as_deref(),
+            Some("alice@example.com:org-a")
         );
     }
 }
