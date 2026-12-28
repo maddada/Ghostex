@@ -22,6 +22,7 @@
 
 mod capture;
 mod context;
+mod helper;
 mod native;
 mod record;
 mod report;
@@ -44,6 +45,7 @@ pub(crate) use context::{
     note_cef_phase, note_cef_pump, note_cef_trigger, note_cef_version, note_event, note_screen,
     note_ui_open,
 };
+pub(crate) use helper::{record_gpu_helper_crash, record_renderer_helper_crash};
 pub(crate) use record::{CrashRecord, SentCrash};
 pub(crate) use report::{CrashReport, build_report, summary_line};
 pub(crate) use system::{APP_VERSION, SystemFacts, os_description, read_system_facts};

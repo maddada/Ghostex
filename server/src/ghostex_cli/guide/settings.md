@@ -395,10 +395,10 @@ How to use this file:
 
 #### Size & Zoom
 
-- **Scale (%)** `interfaceScalePercent` (number 70 to 200 step 5 default 100): Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. The header, tabs, menus and dialogs keep their size. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.
+- **Scale (%)** `interfaceScalePercent` (number 70 to 200 step 5 default 100): Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. The top bar of Flow's panes and the notifications list follow it. Other menus, dialogs and Classic's header keep their size. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.
 - **Scale areas separately** `interfaceScaleAreasSeparately` (boolean, default false): Give the sidebar, chat, Files and terminal text their own sizes instead of one Scale. Cmd+= and Cmd+- then change only the area you are in. The terminal's own size is on the Terminal page. Default: off, or on when you had already changed one of those sizes.
 - **Sidebar zoom (%)** `agentManagerZoomPercent` (number 50 to 200 default 100): Scale the sidebar, from 50% to 200%, when Scale areas separately is on.
-- **Chat zoom (%)** `sessionChatZoomPercent` (number 70 to 200 step 5 default 100): Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%.
+- **Chat zoom (%)** `sessionChatZoomPercent` (number 70 to 200 step 5 default 100): Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. The top bar of Flow's panes and the notifications list follow it. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%.
 - **Files zoom (%)** `filesZoomPercent` (number 70 to 200 step 5 default 100): Scale the text of a file open in the Files view (Markdown, text and code, with its line numbers) and the Changes diff, from 70% to 200% in 5% steps, when Scale areas separately is on. Cmd+= and Cmd+- (Ctrl on Windows and Linux) in an open file change it too, and Cmd+0 sets 100%. Default: 100%.
 - **Sidebar width on double-click** `sidebarDefaultWidthPx` (number 150 to 520 default 275) [power user flag]: Width restored when double-clicking the sidebar resize handle.
 - **Display scale** `linuxDisplayScale` (one of auto | 100 | 125 | 150 | 175 | 200 | 250 | 300; default auto): Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). Scale applies on top. Default: Automatic. Option labels: auto = Automatic, 100 = 100%, 125 = 125%, 150 = 150%, 175 = 175%, 200 = 200%, 250 = 250%, 300 = 300%.
@@ -777,7 +777,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 
 - **Fast Computer Use** `cuaDriver` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, reinstall or uninstall Trycua's Cua Driver, which lets any agent use the apps on your computer: it looks at the screen, clicks and types. It also adds the cua-driver skill agents read. Start it with the Computer use Boost; it uses many more tokens than reading a page as text.
 - **SpaceO** `spaceo` (Settings UI row without a settings key; use `ghostex settings open`): SpaceO provides a separate display on Apple Silicon Macs running macOS 14 or later. Only on macOS.
-- **macOS permissions** `computerUsePermissions` (Settings UI row without a settings key; use `ghostex settings open`): Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > macOS Permissions. Only on macOS.
+- **Permissions** `computerUsePermissions` (Settings UI row without a settings key; use `ghostex settings open`): Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > System > Permissions. Only on macOS.
 ## Grok Bot (tab `grokBot`)
 
 ### Grok Bot Integration
@@ -1328,7 +1328,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 ### Warn
 
 - **Warn when a computer is low on space** `storageLowSpaceWarning` (boolean, default true): Under 20 GB free, a notice names the computer; clicking it starts an agent that frees up space.
-## macOS Permissions (tab `macPermissions`)
+## Permissions (tab `macPermissions`)
 
 ### Screen and apps
 

@@ -1,6 +1,8 @@
 //! gxserver HTTP server unit tests, grouped by what they cover. Shared fixtures
 //! (`test_app_state`, git helpers, RPC helpers) live in `helpers.rs`.
 mod account_login_thread;
+mod acp_channel_state_cache;
+mod acp_cpu_bench;
 mod agent_controls;
 mod agent_default_model_saves;
 mod approval_cards;
@@ -21,6 +23,7 @@ mod file_link_routes;
 mod freefall_remote_routes;
 mod headless_settings_routes;
 pub(crate) mod helpers;
+mod hook_ingest_locking;
 mod inbox_after_start;
 mod limit_carry_on;
 mod limit_hold;
@@ -33,6 +36,7 @@ mod notification_failures;
 mod omp_screen_approval;
 mod omp_subagent_viewer;
 mod omp_waits;
+mod presentation_snapshot_cache;
 mod project_chat;
 mod project_directories;
 mod protocol_and_routes;
@@ -53,6 +57,7 @@ mod theme_save;
 mod tracker_sign_in_gate;
 mod unattended_chat;
 mod voice_remote_sessions;
+mod work_item_number_race;
 #[cfg(unix)]
 mod work_mode_pass;
 mod worktree_projects;

@@ -114,7 +114,8 @@ if [[ "$DISTRIBUTION" == play ]]; then
 		exit 1
 	}
 	java -jar "$GHOSTEX_BUNDLETOOL_JAR" validate --bundle="$AAB_SOURCE" >/dev/null
-	AAB_CERT="$(keytool -printcert -jarfile "$AAB_SOURCE" | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d ': ' | tr '[:upper:]' '[:lower:]')"
+	AAB_CERT="$(keytool -printcert -jarfile "$AAB_SOURCE" | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ': ' | tr '[:upper:]' '[:lower:]')"
+	AAB_CERT="${AAB_CERT%%$'\n'*}"
 	if [[ -z "$AAB_CERT" || "$AAB_CERT" != "$KEYSTORE_CERT" ]]; then
 		echo "Bundle signing certificate does not match the established Ghostex keystore ($AAB_CERT != $KEYSTORE_CERT)" >&2
 		exit 1
@@ -138,7 +139,10 @@ fi
 	echo "React Native release APK was not produced" >&2
 	exit 1
 }
-BADGING="$($AAPT dump badging "$APK_SOURCE" | head -n 1)"
+# CDXC:Release 2026-12-28 WHY: no `| head -n 1` here. head closes the pipe after its first line, aapt then dies
+# writing the rest, and with pipefail the script ended right here without a message, after a good build.
+BADGING="$($AAPT dump badging "$APK_SOURCE")"
+BADGING="${BADGING%%$'\n'*}"
 [[ "$BADGING" == *"name='io.ghostex'"* ]] || {
 	echo "APK package is not io.ghostex: $BADGING" >&2
 	exit 1

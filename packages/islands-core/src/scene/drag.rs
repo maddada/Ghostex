@@ -419,7 +419,7 @@ impl Scene {
                     continue;
                 }
                 let y = ((p.y - r.y) / r.h).clamp(0.0, 1.0);
-                if p.y - r.y < HEADER_H || (0.32..0.68).contains(&y) {
+                if p.y - r.y < self.header || (0.32..0.68).contains(&y) {
                     return (own_tab != Some(t.id))
                         .then_some(Drop::Tabs { tile: t.id })
                         .and_then(at);

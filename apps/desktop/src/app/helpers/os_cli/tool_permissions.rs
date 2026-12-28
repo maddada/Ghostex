@@ -1,5 +1,5 @@
 //! The Accessibility and Screen Recording grants of the desktop-control tools (SpaceO and Fast
-//! Computer Use) for Settings > macOS Permissions: each grant's state, SpaceO's real system
+//! Computer Use) for Settings > System > Permissions: each grant's state, SpaceO's real system
 //! request from its own identity, and each tool's restart once a grant lands.
 
 use std::{
@@ -15,7 +15,7 @@ use crate::app::helpers::os_cli::spaceo_status::*;
 use crate::prelude::*;
 
 /// CDXC:ManagedTools 2026-10-14 DECISION:
-/// User: "We should always show the status of each permission after it's done." Its live status stays visible after the grant (Allowed, Not allowed, Needs restart); Settings re-checks from a fresh process, since a running process never sees a new grant. Since 2026-12-24 (Q2566) that is one row per tool on Settings > macOS Permissions (CDXC:MacPermissions in packages/gx-protocol/src/mac_permissions.rs), and Computer Use keeps one line that opens it; before, each tool had two rows with a Grant button there.
+/// User: "We should always show the status of each permission after it's done." Its live status stays visible after the grant (Allowed, Not allowed, Needs restart); Settings re-checks from a fresh process, since a running process never sees a new grant. Since 2026-12-24 (Q2566) that is one row per tool on Settings > System > Permissions (CDXC:MacPermissions in packages/gx-protocol/src/mac_permissions.rs), and Computer Use keeps one line that opens it; before, each tool had two rows with a Grant button there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum GpuiToolPermissionState {
     Granted,

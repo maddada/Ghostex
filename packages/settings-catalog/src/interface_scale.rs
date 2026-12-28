@@ -3,10 +3,12 @@
 //!
 //! CDXC:Settings 2026-11-05 DECISION:
 //! User (issue #425, option B): Settings > Appearance gets an Interface scale section with one Scale slider and a Scale areas separately switch, off by default, that reveals Sidebar, Chat, Files and Terminal (font size) sliders. Only those four areas scale; the header, tabs, menus and dialogs keep their size (no window-wide zoom). Off, Scale sets all four together; on, each area uses only its own slider. Off, Cmd/Ctrl + = / - / 0 step Scale everywhere; on, they keep each area's own zoom.
+//! CDXC:Settings 2026-12-28 DECISION:
+//! User: "flow title and buttons on the top right of flow pane and notifications dropdown aren't affected in the main window of ghostex by me doing cmd + = and cmd + - please fix". So those two follow the zoom as well, at the chat's size (`chat_scale`), which narrows what the 2026-11-05 decision above keeps at its size: Classic's header and tabs, the other menus, and dialogs.
 //! The per-area values stay in their old keys (`agentManagerZoomPercent`, `sessionChatZoomPercent`, `filesZoomPercent`, `terminalFontSize`), so a settings file that never saved the switch reads it as on when any of them differs from its default: nobody's sizes change on update.
 //! CDXC:PlatformSupport 2026-11-08 DECISION:
 //! User (issue #503, option B): on Linux, Interface scale sits on top of a Display scale the app takes from the desktop (COSMIC included, which announces it only through XSETTINGS). Settings shows a Linux-only Display scale row with what Ghostex detected, and Automatic or a fixed scale; a fixed one wins after a restart. Interface scale keeps its 70% to 200% range.
-//! SEE-ALSO: packages/gx-core/src/hud/settings.rs (sidebar), apps/desktop/src/app/native_chat/zoom.rs (chat), apps/desktop/src/ui_fonts.rs (Files), apps/desktop/src/shared_settings/ghostty_config_values.rs and snapshot.rs (terminal), apps/desktop/src/app/interface_scale_zoom.rs (the zoom keys), apps/desktop/src/app/window/settings_modal/tabs/theme/interface_scale.rs (the section).
+//! SEE-ALSO: packages/gx-core/src/hud/settings.rs (sidebar), apps/desktop/src/app/native_chat/zoom.rs (chat, Flow's bars, the notifications dropdown), apps/desktop/src/ui_fonts.rs (Files), apps/desktop/src/shared_settings/ghostty_config_values.rs and snapshot.rs (terminal), apps/desktop/src/app/interface_scale_zoom.rs (the zoom keys), apps/desktop/src/app/window/settings_modal/tabs/theme/interface_scale.rs (the section).
 
 use serde_json::{Map, Value};
 

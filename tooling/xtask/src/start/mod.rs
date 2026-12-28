@@ -268,6 +268,9 @@ impl Start {
         }
         self.ensure_reference_checkouts()?;
         self.log.detail("Reference checkouts are ready.");
+        if !self.targets_windows {
+            self.install_pinned_toolchains()?;
+        }
 
         let windows_runtime = if self.targets_windows {
             Some(windows::RuntimeArchives::resolve(require_wsl_runtime)?)
@@ -515,6 +518,17 @@ impl Start {
         let mut command = util::command(program);
         command.envs(self.build_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         command
+    }
+
+    /// CDXC:Build 2026-12-28 WHY: rustup installs a missing pinned toolchain on first use, and the gxserver and desktop builds start side by side. After a Rust bump both downloaded the same toolchain at once: one start failed, another left a toolchain without `cargo`. Asking for the version first installs it once. Windows gets its toolchains from prepare-windows-build.ps1.
+    fn install_pinned_toolchains(&self) -> Res {
+        for project in ["server", "apps/desktop"] {
+            let mut version = util::command("cargo");
+            version.arg("--version").current_dir(root().join(project));
+            self.log
+                .run(&mut version, "pinned Rust toolchain", Summary::None)?;
+        }
+        Ok(())
     }
 
     /// CDXC:Build 2026-08-02:

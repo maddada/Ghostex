@@ -150,8 +150,10 @@ pub(crate) async fn run_git_ship_workflow(
         .ok_or_else(|| failure("projectId is required."))?;
     let flag = |key: &str| params.get(key).and_then(Value::as_bool) == Some(true);
     let commit = read_commit_request(params.get("commit"))?;
-    let projects = crate::server::blocking_section(|| {
-        operation_projects(state, params, "/api/runGitShipWorkflow")
+    let ship_state = state.clone();
+    let ship_params = params.clone();
+    let projects = crate::server::blocking_section(move || {
+        operation_projects(&ship_state, &ship_params, "/api/runGitShipWorkflow")
     })
     .await?;
     // CDXC:MultiRepo 2026-11-27: a project with several repos commits, pushes and opens a pull

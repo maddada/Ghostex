@@ -57,7 +57,7 @@ impl NativeChatView {
         };
         // The core's words are English; a sentence with no translation shows as it came.
         let words = |value: &Value| ghostex_i18n::tr(value.as_str().unwrap_or_default()).to_owned();
-        let title = words(&card["title"]);
+        let title = ghostex_i18n::tr_sent(card["title"].as_str().unwrap_or_default());
         let sentence = ghostex_i18n::tr_sent(card["sentence"].as_str().unwrap_or_default());
         let details = card["details"].as_str().map(str::to_string);
         let menu: Vec<Value> = card["menu"]

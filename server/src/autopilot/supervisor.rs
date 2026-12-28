@@ -78,7 +78,9 @@ pub fn write_record(paths: &GxserverPaths, record: &SupervisorRecord) {
         paths.app_state_dir.join(SUPERVISOR_FILE),
         serde_json::to_string_pretty(record).unwrap_or_default(),
     );
-    *cache().lock().unwrap_or_else(PoisonError::into_inner) = Some(Some(record.clone()));
+    let mut cached = cache().lock().unwrap_or_else(PoisonError::into_inner);
+    *cached = Some(Some(record.clone()));
+    super::bump_presentation_generation();
 }
 
 #[cfg(not(test))]
