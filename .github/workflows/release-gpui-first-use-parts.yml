@@ -23,6 +23,33 @@ on:
         required: false
         default: true
         type: boolean
+    secrets:
+      APPLE_DEVELOPER_ID_P12_BASE64:
+        required: false
+      APPLE_DEVELOPER_ID_P12_PASSWORD:
+        required: false
+      APPLE_KEYCHAIN_PASSWORD:
+        required: false
+      APPLE_NOTARY_KEY_BASE64:
+        required: false
+      APPLE_NOTARY_KEY_ID:
+        required: false
+      APPLE_NOTARY_ISSUER_ID:
+        required: false
+      APPLE_NOTARY_APPLE_ID:
+        required: false
+      APPLE_NOTARY_TEAM_ID:
+        required: false
+      APPLE_NOTARY_APP_PASSWORD:
+        required: false
+      CERTUM_SIMPLYSIGN_EMAIL:
+        required: false
+      CERTUM_SIMPLYSIGN_TOTP:
+        required: false
+      GHOSTEX_COMPONENT_SIGNING_KEY:
+        required: false
+      COMPONENTS_GITHUB_TOKEN:
+        required: false
   workflow_dispatch:
     inputs:
       publish:
@@ -31,14 +58,10 @@ on:
         default: false
         type: boolean
 
+# Permissions come from the caller job (read-only for build-only runs; attestations + id-token for releases).
 # The component signing key is set only on the step that publishes, never workflow-wide.
 env:
   GHOSTEX_REQUIRE_COMPONENT_SIGNATURES: '1'
-
-permissions:
-  attestations: write
-  contents: write
-  id-token: write
 
 jobs:
   plan:
@@ -191,7 +214,7 @@ jobs:
           name: first-use-part-${{ matrix.part }}-${{ matrix.platform }}
           path: ${{ env.OUTPUT_DIR }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.publish && 14 || 3 }}
 
   # What built is published even when another part failed: the packages wait for each part they need.
   publish:
