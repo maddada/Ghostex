@@ -11,7 +11,8 @@
 # CDXC:Build 2026-12-28 DECISION: "why are we waiting on github?" The user wants an ordinary change
 # tested on a cloud box and merged without waiting for GitHub, which tests main afterwards. So a pull
 # request of ours runs these jobs only when it touches a path in `careful` below. Pull requests from
-# forks always run them. A draft of ours runs none until it is ready.
+# forks always run them, and so does one that goes into another branch than main, because that branch's
+# own changes may be untested. A draft of ours runs none until it is ready.
 set -euo pipefail
 
 event="${EVENT:?EVENT is required}"
@@ -20,12 +21,15 @@ head_ref="${HEAD_REF:-HEAD}"
 
 # Data, chats, sync, pairing, sign-in, security, installers, releases and workflows: a mistake there is
 # hard to take back, so these wait for GitHub (AGENTS.md). A change here changes what is merged untested.
-careful='^(\.github/|tooling/(release|install|packaging|pick-test-jobs|check-|package-age|client-storage|storage)|deny\.toml$'
-careful+='|server/src/(storage|settings_sync|team_sync|security|remote_access|connected_computers|accounts|sharing|secret_|updates/|app_update|session_chat_(queue|send|draft|delivered|decode|history|rewind|fork))'
-careful+='|server/src/(auth|identity|vault|sealed_copy|session_approval|agent_sign_in|agent_message_deliveries|delayed_sends)'
-careful+='|server/(collab|push-relay|share-relay)/'
-careful+='|packages/(agent-sync|client-storage|client-storage-native|owner-keys|pair-route|team-sync)/|packages/gx-core/src/(settings_sync|doc_sync)'
-careful+='|apps/desktop/src/app/(terminal_sync|owner_security|updates)|\.dependencies/(zmx|wmx)$)'
+careful='^(\.github/|deny\.toml$|appcast\.xml$|\.dependencies/(zmx|wmx)$'
+careful+='|tooling/(release|install|packaging|pick-test-jobs|check-|package-age|client-storage|storage)'
+careful+='|server/src/(storage|settings_sync|team_sync|security|remote_access|connected_computers|accounts|sharing|secret_|updates/|app_update|project_folder_move)'
+careful+='|server/src/(auth|identity|vault|sealed_copy|session_approval|agent_sign_in|agent_message_deliveries|delayed_sends|coordinators/delivery|platform/owner_only)'
+careful+='|server/src/session_chat_(queue|send|draft|delivered|decode|history|rewind|fork)|server/src/server/(security_|session_state_sync)'
+careful+='|server/(collab|push-relay|share-relay)/|packages/(agent-sync|client-storage|client-storage-native|owner-keys|pair-route|team-sync)/'
+careful+='|packages/(gx-core/src/(settings_sync|doc_sync)|gx-chat-core/src/(composer|session)/|gx-protocol/src/pairing|shared/ghostex-remote-pairing)'
+careful+='|apps/desktop/src/app/(terminal_sync|owner_security|updates|gx_chat/outbox|gx_store/settings_sync)'
+careful+='|apps/desktop/(scripts/|src/(linux|windows)_updater|src/(bin/ghostex_)?windows_installer))'
 
 emit() {
   echo "$1"
@@ -120,14 +124,14 @@ fi
 changed=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/tests-changed-XXXXXX")
 trap 'rm -f "$changed"' EXIT
 
-if ! git diff --name-only "$base" "$head_sha" > "$changed"; then
+if ! git diff --name-only --no-renames "$base" "$head_sha" > "$changed"; then
   echo "Could not diff $base..$head_sha; running all test jobs."
   run_all
 fi
 
 cat "$changed"
 
-if [[ "$event" == pull_request && "${FORK:-true}" == false ]]; then
+if [[ "$event" == pull_request && "${FORK:-true}" == false && "${BASE:-}" == main ]]; then
   if [[ "${DRAFT:-false}" == true ]] || ! grep -qE "$careful" "$changed"; then
     echo "An ordinary change or a draft: tested on a cloud box, and by this workflow once it is on main."
     echo "To run every job here anyway: gh workflow run tests.yml --ref <branch>"
@@ -142,5 +146,5 @@ needs() {
 }
 shared='^(\.cargo/|\.dependencies/markdown-rs/|\.github/workflows/tests\.yml$|tooling/pick-test-jobs\.sh$|packages/|package\.json$|apps/mobile/app$)'
 needs server "$shared|^(server/|skills/|agent-model-catalog\.json$)"
-needs crates "$shared|^(server/(collab|push-relay|share-relay)/|apps/(history-cli|screen-helper)/|tooling/xtask/|\.dependencies/disktree$)"
+needs crates "$shared|^(server/(collab|push-relay|share-relay|storage-scan)/|apps/(history-cli|screen-helper)/|tooling/xtask/|\.dependencies/disktree$)"
 needs desktop "$shared|^(apps/(desktop|gpui-web)/|\.dependencies/)"

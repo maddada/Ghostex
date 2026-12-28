@@ -70,9 +70,22 @@ jobs:
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
           FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           DRAFT: ${{ github.event.pull_request.draft || false }}
+          BASE: ${{ github.base_ref }}
         run: tooling/pick-test-jobs.sh
-      - name: No library goes back to an older version
-        if: ${{ github.event_name == 'pull_request' }}
+
+  # A job of its own: every pull request runs it, and a fault here doesn't stop the tests.
+  pins:
+    name: No library goes back to an older version
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+      - name: Compare the pinned libraries with main
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -311,7 +324,7 @@ jobs:
   # skipped, not green, for an ordinary pull request, because nothing was tested here.
   result:
     name: Tests passed
-    needs: [changes, checks, server, crates, desktop]
+    needs: [changes, pins, checks, server, crates, desktop]
     if: ${{ always() && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
