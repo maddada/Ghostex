@@ -995,6 +995,11 @@ fn queued_from(id: &str, cx: &App) -> Option<PageSentFrom> {
         .and_then(|queued| queued.from.clone())
 }
 
+/// Whether the action is being sent now, and has not failed.
+pub(crate) fn is_on_its_way(id: &str, cx: &App) -> bool {
+    queued_action(id, cx).is_some_and(|action| action.failure.is_none())
+}
+
 fn queued_action(id: &str, cx: &App) -> Option<PendingAction> {
     cx.try_global::<PendingActions>()?
         .queued
@@ -1137,6 +1142,9 @@ fn settle(id: &str, outcome: PendingActionOutcome, cx: &mut App) -> Option<Durat
     action.failure = Some(failed.clone());
     let action = action.clone();
     notify_chats_for_page_action(&action, PageActionPhase::Failed(&failed), cx);
+    if action.kind == PendingActionKind::ShareLink {
+        crate::app::window::share_link_popover::share_link_failed(&action.id, &failed, cx);
+    }
     let generation = next_persist_generation(&action.id);
     cx.spawn(async move |cx| keep(&action, generation, cx).await)
         .detach();
