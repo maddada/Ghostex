@@ -188,25 +188,84 @@ pub(crate) struct ActiveBranchScan {
 }
 
 /// The last tree row a transcript holds.
+const MAX_NEWEST_ROW_TIPS: usize = 16;
+
 #[derive(Clone, Debug)]
 pub(crate) struct NewestRow {
-    id: String,
+    /// Row ids that a subsequent branch prompt may hang off without retracting any decoded chat
+    /// message: the newest tree row plus (when trailing non-decoded metadata rows such as
+    /// `system`/`turn_duration` or `progress` hang off it) their decoded parent tip.
+    ids: Vec<String>,
+    /// While `ActiveBranchScan` walks newest-first, the parent id of the trailing non-decoded
+    /// metadata chain still being traced back to its decoded tip.
+    chase_parent: Option<String>,
     start_hook: bool,
 }
 
 impl NewestRow {
-    pub(crate) fn of(lineage: &TranscriptLineage) -> Self {
+    pub(crate) fn of(lineage: &TranscriptLineage, has_message: bool) -> Self {
         Self {
-            id: lineage.id.clone(),
+            ids: vec![lineage.id.clone()],
+            chase_parent: (!has_message && !lineage.start_hook)
+                .then(|| lineage.parent_id.clone())
+                .flatten(),
             start_hook: lineage.start_hook,
         }
     }
 
-    /// Whether a prompt with this lineage, the next tree row after this one, leaves every row
-    /// before it on the branch: nothing else can hang off the last row yet. A start hook's row does
-    /// not count, since its prompt hangs off what the hook hangs off.
+    /// Extends the tip set during a newest-first scan (`ActiveBranchScan::observe`) across
+    /// trailing non-decoded metadata rows until reaching their decoded parent tip. Stops as soon
+    /// as any other decoded message is seen, so a prompt hanging off an earlier tip cannot
+    /// silently retract that decoded message.
+    pub(crate) fn note_earlier(&mut self, lineage: &TranscriptLineage, has_message: bool) {
+        if self.start_hook {
+            return;
+        }
+        let Some(expected) = self.chase_parent.as_deref() else {
+            return;
+        };
+        if lineage.id == expected {
+            if lineage.start_hook {
+                self.start_hook = true;
+                self.chase_parent = None;
+                return;
+            }
+            if self.ids.len() < MAX_NEWEST_ROW_TIPS && !self.ids.contains(&lineage.id) {
+                self.ids.push(lineage.id.clone());
+            }
+            if has_message || self.ids.len() >= MAX_NEWEST_ROW_TIPS {
+                self.chase_parent = None;
+            } else {
+                self.chase_parent = lineage.parent_id.clone();
+            }
+        } else if has_message {
+            self.chase_parent = None;
+        }
+    }
+
+    /// Advances the tip set during a forward incremental read (`grown_page`): a trailing
+    /// non-decoded metadata row hanging off a current tip keeps the decoded tip valid, while any
+    /// decoded message or start hook resets the tip to the new row.
+    pub(crate) fn advance(&mut self, lineage: &TranscriptLineage, has_message: bool) {
+        if !has_message && !lineage.start_hook && !self.start_hook && self.is_continued_by(lineage)
+        {
+            if self.ids.len() < MAX_NEWEST_ROW_TIPS && !self.ids.contains(&lineage.id) {
+                self.ids.push(lineage.id.clone());
+            }
+            return;
+        }
+        *self = Self::of(lineage, has_message);
+    }
+
+    /// Whether a prompt with this lineage, the next tree row after this one, leaves every decoded
+    /// row before it on the branch: nothing decoded can hang off a valid tip yet. A start hook's
+    /// row does not count, since its prompt hangs off what the hook hangs off.
     pub(crate) fn is_continued_by(&self, prompt: &TranscriptLineage) -> bool {
-        !self.start_hook && prompt.parent_id.as_ref() == Some(&self.id)
+        !self.start_hook
+            && prompt
+                .parent_id
+                .as_ref()
+                .is_some_and(|parent| self.ids.contains(parent))
     }
 }
 
@@ -290,8 +349,10 @@ impl ActiveBranchScan {
             return BranchVerdict::Keep;
         }
         self.tree_rows_seen += 1;
-        self.newest_row
-            .get_or_insert_with(|| NewestRow::of(lineage));
+        match self.newest_row.as_mut() {
+            None => self.newest_row = Some(NewestRow::of(lineage, message.is_some())),
+            Some(newest) => newest.note_earlier(lineage, message.is_some()),
+        }
         self.row_offset.insert(lineage.id.clone(), offset);
         self.unresolved.remove(&lineage.id);
         if let Some(parent_id) = lineage.parent_id.as_ref() {
@@ -730,12 +791,26 @@ impl Facts {
 
 /// Scans kept, most recently used last; each holds the ids above one page, so only a few. Tests
 /// share the list across threads, so they keep more and never lose a scan to another test.
-const BOUNDARY_SCANS_KEPT: usize = if cfg!(test) { 256 } else { 4 };
+const BOUNDARY_SCANS_KEPT: usize = if cfg!(test) { 256 } else { 32 };
 const BOUNDARY_SCAN_TAIL_BYTES: usize = 64;
+const BOUNDARY_SCAN_SLOTS: usize = 128;
 
 fn boundary_scans() -> &'static Mutex<Vec<BoundaryScan>> {
     static SCANS: OnceLock<Mutex<Vec<BoundaryScan>>> = OnceLock::new();
     SCANS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn boundary_scan_slot(path: &Path) -> std::sync::Arc<Mutex<()>> {
+    static SLOTS: OnceLock<Mutex<crate::transcript_incremental::PathSlots<()>>> = OnceLock::new();
+    SLOTS
+        .get_or_init(|| {
+            Mutex::new(crate::transcript_incremental::PathSlots::new(
+                BOUNDARY_SCAN_SLOTS,
+            ))
+        })
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .slot(path)
 }
 
 impl BoundaryScan {
@@ -915,6 +990,10 @@ fn scan_session_chat_branch_boundary(
     end_offset: u64,
     decode: SessionChatLineDecoder,
 ) -> std::io::Result<SessionChatBranchBoundary> {
+    let slot = boundary_scan_slot(file_path);
+    let _path_guard = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut file = std::fs::File::open(file_path)?;
     let mut facts = Facts {
         known: crate::session_chat_branch_facts::take(file_path, version, decode, &mut file),
@@ -1029,7 +1108,10 @@ fn scan_forward(
         let mut read = facts.reading();
         file.seek(SeekFrom::Start(scan.scanned_to))?;
         let limit = next_known.unwrap_or(stop).saturating_sub(scan.scanned_to);
-        let mut reader = BufReader::new(std::io::Read::take(file, limit));
+        let mut reader = BufReader::with_capacity(
+            crate::transcript_incremental::adaptive_buf_reader_capacity(limit),
+            std::io::Read::take(file, limit),
+        );
         let mut offset = scan.scanned_to;
         let unfinished = loop {
             let line_offset = offset;

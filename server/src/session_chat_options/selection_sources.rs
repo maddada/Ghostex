@@ -857,18 +857,20 @@ pub(super) fn merge_session_chat_option_selections(
 /// reads its last cache write to know the session's prompt cache life).
 pub(crate) fn claude_session_transcript_path(
     repository: &DomainRepository<'_>,
-    hook_state_directory: &Path,
+    _hook_state_directory: &Path,
     project_id: &str,
     session_id: &str,
 ) -> Option<String> {
-    read_session_chat_stored_selections(
-        repository,
-        hook_state_directory,
-        project_id,
-        session_id,
-        Some(SessionChatOptionAgent::Claude),
-    )
-    .3
+    repository
+        .get_session(project_id, session_id)
+        .ok()
+        .flatten()?
+        .get("runtimeSettings")
+        .and_then(|runtime| runtime.get("agentSessionPath"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
 }
 
 /// Until Claude measures its context again (after a start or a resume), the size its transcript last

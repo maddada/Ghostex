@@ -553,6 +553,8 @@ pub struct SidebarSettings {
     /// a Power User Flag, off by default; sidebar_menu/session.rs `move_to_group_item`).
     pub subproject_session_groups: bool,
     pub show_coordinator_links: bool,
+    /// Rows show nothing of their links (`sidebarSessionLinks` Off), so the row's menu has them.
+    pub session_links_off: bool,
     /// The Bots extension (`botsHidden` false) is on, so the sidebar offers its Bots mode.
     pub bots_enabled: bool,
     /// The Bot automations extension is on (`botAutomationsHidden` is false). It needs Bots too.
@@ -646,6 +648,7 @@ impl Default for SidebarSettings {
             group_working_sessions: false,
             subproject_session_groups: false,
             show_coordinator_links: false,
+            session_links_off: false,
             bots_enabled: false,
             bot_automations_enabled: false,
             gbots_enabled: false,
@@ -812,6 +815,8 @@ impl SidebarSettings {
                 super::links::SessionLinksDisplay::COORDINATOR_KEY,
                 false,
             ),
+            session_links_off: super::links::SessionLinksDisplay::from_settings_json(settings)
+                == super::links::SessionLinksDisplay::Off,
             subproject_session_groups: boolean(SUBPROJECT_SESSION_GROUPS_SETTING_KEY, false),
             pinned_session_order: PinnedSessionOrder::from_setting(
                 settings

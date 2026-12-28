@@ -16,6 +16,7 @@ pub(crate) mod dev_servers;
 pub(crate) mod download_names;
 pub(crate) mod drag_ghost;
 pub(crate) mod even_tabs;
+pub(crate) mod file_dialog;
 pub(crate) mod floating_glass;
 pub(crate) mod frozen_glass;
 pub(crate) mod indicator_animation;
