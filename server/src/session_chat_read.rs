@@ -864,7 +864,7 @@ pub(crate) async fn handle_read_session_chat_http(
         json!(ghostex_gx_protocol::ChatQuietViewSettings {
             coordinators: quiet_switch("chatQuietViewCoordinators", true),
             chats: quiet_switch("chatQuietViewChats", true),
-            expand_last: quiet_switch("chatQuietViewExpandLast", true),
+            expand_last: quiet_switch("chatQuietViewExpandLast", false),
             // Calm Quiet View (`chatQuietViewCalm`); an older phone's core ignores it.
             calm: quiet_switch("chatQuietViewCalm", false),
         }),
