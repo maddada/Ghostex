@@ -56,8 +56,6 @@ impl ToolServer {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
         let url = format!("http://{}", listener.local_addr().expect("address"));
         thread::spawn(move || listener.incoming().flatten().for_each(serve));
-        let token = home.join("token");
-        fs::write(&token, "test-token").expect("token");
         let mut child = Command::new(cli)
             .args(["tools", "mcp"])
             .env_clear()
@@ -67,7 +65,7 @@ impl ToolServer {
             .env("PATH", "/usr/bin:/bin")
             .env("GHOSTEX_GLOBAL_SESSION_REF", "S1:P1:G1")
             .env("GHOSTEX_GXSERVER_BASE_URL", url)
-            .env("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE", token)
+            .env("GHOSTEX_SESSION_TOKEN", "gxs_test")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

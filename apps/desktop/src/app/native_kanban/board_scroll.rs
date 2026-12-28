@@ -18,7 +18,7 @@ const DRAG_AUTOSCROLL_FRAME: Duration = Duration::from_millis(16);
 
 /// The board's scrollbars (under the lanes and in each lane): the app's hairline and show rule
 /// (CDXC:DesignSystem 2026-12-05 in native_modal_kit/app_scrollbar.rs), so the board follows
-/// Settings > Interface > Window & layout > Scrollbars like every other list.
+/// Settings > General > Power User Flags > Scrollbars like every other list.
 ///
 /// CDXC:ProjectBoard 2026-10-10 WHY:
 /// The lanes row has scrolled sideways since the native board arrived, but nothing showed it: a

@@ -442,6 +442,8 @@ impl GhostexGpuiApp {
             self.gx_store_space_stays_for(&session);
             self.gx_store_select_opened_session(&session, cx);
         } else if let Some(session) = self.strips_last_session() {
+            // Classic has a side chat beside its main chat, never in its place.
+            let session = self.gx_store_main_chat_of(&session).unwrap_or(session);
             self.gx_store_space_stays_for(&session);
             self.gx_store_focus_session_row(
                 &session.to_sidebar_session_id(),

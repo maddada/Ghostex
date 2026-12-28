@@ -1,5 +1,5 @@
-//! Size & Zoom's Panel sizes (the sidebar's width on double-click), Window & Layout's Panels
-//! (Animations, Close side panel with its last tab), and the Commands pane's side and height for
+//! Panel sizes (the sidebar's width on double-click) and Panels (Animations, Close side panel with
+//! its last tab) in General's Power User Flags (general_page.rs), and the Commands pane's side and height for
 //! Settings > Terminal (CDXC:Settings 2026-12-27 in the settings catalog's general/terminal.rs).
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
@@ -25,7 +25,7 @@ fn number(name: &str) -> f64 {
 }
 
 impl ThemeTab {
-    /// Size & Zoom's Panel sizes.
+    /// Panel sizes.
     pub(super) fn panel_sizes_section(
         &mut self,
         t: &ThemeCx,
@@ -58,7 +58,7 @@ impl ThemeTab {
         settings_section(&p, "Panel sizes", None, None, rows).map(IntoElement::into_any_element)
     }
 
-    /// Window & Layout's Scrollbars: System, Always or While scrolling (CDXC:DesignSystem 2026-12-05
+    /// Scrollbars: System, Always or While scrolling (CDXC:DesignSystem 2026-12-05
     /// in native_modal_kit/app_scrollbar.rs). The Window frame section draws it.
     pub(super) fn scrollbars_row(&mut self, t: &ThemeCx, cx: &mut Context<Self>) -> AnyElement {
         let options = settings_catalog().options(module::SETTINGS, "SCROLLBARS_OPTIONS");
@@ -68,8 +68,7 @@ impl ThemeTab {
             SCROLLBARS_KEY,
             RowSpec::new("Scrollbars")
                 .subtitle("System does what your computer's settings ask; otherwise they show always, or only while you scroll or point at them.")
-                .keyed(&t.values, SCROLLBARS_KEY)
-                .marker_after_label(),
+                .keyed(&t.values, SCROLLBARS_KEY),
             Some(reset_key::<Self>(SCROLLBARS_KEY)),
             &options,
             Some(t.values.choice(SCROLLBARS_KEY, &allowed).as_str()),
@@ -79,7 +78,7 @@ impl ThemeTab {
         )
     }
 
-    /// Window & Layout's Panels.
+    /// Panels.
     pub(super) fn panels_section(
         &mut self,
         t: &ThemeCx,
@@ -184,8 +183,7 @@ impl ThemeTab {
                 cx,
             ));
         }
-        settings_section(&p, t.section_title("panels", "Panels"), None, None, rows)
-            .map(IntoElement::into_any_element)
+        settings_section(&p, "Panels", None, None, rows).map(IntoElement::into_any_element)
     }
     /// Settings > Terminal's Commands pane: where it docks and how tall it opens.
     pub(super) fn commands_pane_look_rows(

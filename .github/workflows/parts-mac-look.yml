@@ -25,6 +25,7 @@ jobs:
       - run: /bin/bash $JOB check
       - run: /bin/bash $JOB up
       - run: /bin/bash $JOB desktop
+      - run: /bin/bash $JOB press
       - run: /bin/bash $JOB server
       - run: /bin/bash $JOB video
       - if: ${{ always() }}

@@ -2,12 +2,13 @@
 //! per page: Chat; Chat Box and Chat Transcript (chat_look/: each beside a preview); Sidebar (sidebar_look/: the sidebar's look beside a preview); Sidebar & Sessions (Sidebar, Session Cards, Sidebar Tags, Sleeping Sessions);
 //! Terminal (the font, its size and the cursor in front; Colors, Text and cursor, Width and padding, Behavior, Scrolling, Commands pane and Config file in its fold); Notifications (Sounds); Files &
 //! Links (File opening, Editor, Dev Servers); Grok Bot Embed (the Grok Bot view's rows); Browser (Agents, Links, Pages, Web runtime,
-//! Sign-ins: browser.rs); Power & Sleep (When your computer starts, Memory, Auto Sleep, Power). They
+//! Sign-ins: browser.rs, and Browser Profiles: browser_profiles.rs); Power & Sleep (Memory, Auto Sleep, Power). They
 //! share the General search (`GeneralSearch`). Each page's Power User Flags render in a second pass
 //! into a collapsed Power User Flags fold at its bottom (CDXC:Settings 2026-12-27 in
 //! packages/settings-catalog power_user_flags.rs).
 //! Experimental and Reset to defaults moved to About.
 mod browser;
+mod browser_profiles;
 mod chat_look;
 mod chat_tools;
 mod commands_pane;
@@ -38,8 +39,8 @@ use super::super::search::{GeneralSearch, RowTier};
 use super::super::store::{SettingsStore, SettingsValues};
 use super::theme::ThemeTab;
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Window, div,
+    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Window, div,
 };
 use serde_json::{Value, json};
 
@@ -64,9 +65,11 @@ pub(crate) struct GeneralTab {
     /// The preview the Sidebar, Chat Box or Chat Transcript page drew this frame, kept
     /// in view while only the rows scroll (`PinnedPreview`, page.rs).
     pinned: Option<PinnedPreview>,
-    /// The Terminal page's font, size, colour, text and Commands pane rows, which the Interface
-    /// pages' view draws (theme/terminal_page.rs).
-    terminal_rows: Option<Entity<ThemeTab>>,
+    /// The rows the Interface view draws here: Terminal's font, size, colour, text and Commands pane
+    /// (theme/terminal_page.rs), and General's font, size, window and panels (theme/general_page.rs).
+    look_rows: Option<Entity<ThemeTab>>,
+    /// The Browser page's Browser Profiles group (browser_profiles.rs).
+    browser_profiles: Option<Entity<browser_profiles::BrowserProfiles>>,
     /// The Notifications page's Muted list (muted.rs): the Inbox's answer, once asked for.
     muted: muted::MutedList,
 }
@@ -82,10 +85,16 @@ impl GeneralTab {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let preview_state = store.read(cx).request().preview_state.clone();
         let chat = tab == SettingsTabId::Chat;
-        let terminal_rows = (tab == SettingsTabId::Terminal)
-            .then(|| super::theme::terminal_rows_view(&store, window, cx));
-        if let Some(rows) = &terminal_rows {
+        let look_rows = matches!(tab, SettingsTabId::Terminal | SettingsTabId::Experience)
+            .then(|| super::theme::look_rows_view(&store, tab, window, cx));
+        if let Some(rows) = &look_rows {
             cx.observe(rows, |_, _, cx| cx.notify()).detach();
+        }
+        let browser_profiles = (tab == SettingsTabId::Browser).then(|| {
+            cx.new(|cx| browser_profiles::BrowserProfiles::new(store.clone(), window, cx))
+        });
+        if let Some(profiles) = &browser_profiles {
+            cx.observe(profiles, |_, _, cx| cx.notify()).detach();
         }
         let mut page = Self {
             store,
@@ -104,7 +113,8 @@ impl GeneralTab {
             sidebar_look: Default::default(),
             chat_look: Default::default(),
             pinned: None,
-            terminal_rows,
+            look_rows,
+            browser_profiles,
         };
         if tab == SettingsTabId::Terminal
             && settings_catalog().flag(module::SEARCH_CATALOG, "IS_WINDOWS_HOST")
@@ -126,6 +136,15 @@ impl SettingsPage for GeneralTab {
 
     fn field_states(&mut self) -> &mut FieldStates {
         &mut self.fields
+    }
+}
+
+impl super::HoldsUnsavedInput for GeneralTab {
+    /// A Browser profile is being named, or its Delete waits for an answer.
+    fn holds_unsaved_input(&self, cx: &gpui::App) -> bool {
+        self.browser_profiles
+            .as_ref()
+            .is_some_and(|profiles| profiles.read(cx).holds_unsaved_input())
     }
 }
 
@@ -543,7 +562,7 @@ impl Render for GeneralTab {
             .store
             .update(cx, |store, _| store.request_mut().open_color_picker.take());
         if picker.as_deref() == Some("workspaceBackgroundColor")
-            && let Some(rows) = self.terminal_rows.clone()
+            && let Some(rows) = self.look_rows.clone()
         {
             rows.update(cx, |rows, cx| {
                 rows.open_terminal_background_picker(window, cx)
@@ -553,6 +572,10 @@ impl Render for GeneralTab {
         let uninstall_dialog = (tab == SettingsTabId::Browser)
             .then(|| self.web_runtime_uninstall_dialog(&g.p, window, cx))
             .flatten();
+        let profile_dialog = self
+            .browser_profiles
+            .clone()
+            .and_then(|profiles| profiles.update(cx, |page, cx| page.dialog(&g.p, window, cx)));
         div()
             .size_full()
             .child(settings_page_pinned(
@@ -565,5 +588,6 @@ impl Render for GeneralTab {
             ))
             .children(preview)
             .children(uninstall_dialog)
+            .children(profile_dialog)
     }
 }
