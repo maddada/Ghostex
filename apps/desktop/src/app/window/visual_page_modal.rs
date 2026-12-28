@@ -173,8 +173,8 @@ pub(crate) enum VisualPageModalCommand {
     /// Prints the page `surface` shows to a PDF (app/visual_page_pdf.rs), and keeps the window open.
     ExportPdf { surface: Option<Entity<CefSurface>> },
     /// A link the page opened (a new window or `target=_blank`), for the app to route by the
-    /// machine the page came from.
-    OpenLink { url: String },
+    /// machine the page came from. `outside`: its menu's Open link in default browser.
+    OpenLink { url: String, outside: bool },
     /// Publishing the page's changed file again failed (`source.rs`); the app says why.
     RefreshFailed { message: String },
     /// A right-click on the page: the app opens its rows in the shared context menu over this
@@ -576,7 +576,7 @@ impl GpuiVisualPageModalWindow {
             let modal = cx.weak_entity();
             let async_cx = cx.to_async();
             let foreground = cx.foreground_executor().clone();
-            Rc::new(move |requested_url, _| {
+            Rc::new(move |requested_url, placement| {
                 let modal = modal.clone();
                 let mut async_cx = async_cx.clone();
                 // Run on the next turn: this is called from inside CEF's message pump.
@@ -584,7 +584,11 @@ impl GpuiVisualPageModalWindow {
                     .spawn(async move {
                         let _ = modal.update(&mut async_cx, |this, cx| {
                             (this.host)(
-                                VisualPageModalCommand::OpenLink { url: requested_url },
+                                VisualPageModalCommand::OpenLink {
+                                    url: requested_url,
+                                    outside: placement
+                                        == cef::BrowserPopupPlacement::DefaultBrowser,
+                                },
                                 cx,
                             );
                         });

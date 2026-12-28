@@ -136,6 +136,9 @@ impl GhostexGpuiApp {
 /// How long a chat that is being opened may take to show before the moment it was opened for is
 /// given up.
 const MOMENT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a chat that was only just listed again is waited for.
+#[cfg(not(ghostex_web))]
+const ROW_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl GhostexGpuiApp {
     /// Scrolls the chat of `session`, which was just opened, to what was going on at `at` (epoch
@@ -256,8 +259,7 @@ impl GhostexGpuiApp {
                     if let Some(at) = at {
                         this.show_moment_once_open(opened, at, cx);
                     }
-                    this.note_row_click(&row_id, beside);
-                    this.open_listed_chat_to_read(row_id, cx);
+                    this.open_chat_to_read(row_id, beside, cx);
                 }
                 Err(_) => this.gx_store_create_toast(
                     "warning",
@@ -266,6 +268,50 @@ impl GhostexGpuiApp {
                     cx,
                 ),
             });
+        })
+        .detach();
+    }
+
+    /// Opens a chat to be read, as a click on its row would, once its row is here: one that was
+    /// closed was only just listed again.
+    #[cfg(not(ghostex_web))]
+    fn open_chat_to_read(&mut self, row_id: String, beside: bool, cx: &mut gpui::Context<Self>) {
+        let session = SessionKey::parse_sidebar_session_id(&row_id);
+        cx.spawn(async move |this, cx| {
+            let started = web_time::Instant::now();
+            loop {
+                let opened = this.update(cx, |this, cx| {
+                    let rows = this.gx_store.core.presentation();
+                    let coming = session.as_ref().is_some_and(|session| {
+                        rows.loaded_live(&session.machine).is_some()
+                            && rows.session(session).is_none()
+                    });
+                    if coming && started.elapsed() < ROW_WAIT {
+                        return false;
+                    }
+                    this.note_row_click(&row_id, beside);
+                    if this.focus_session_to_read(&row_id, cx) {
+                        let row = row_id.clone();
+                        this.run_in_session_window(&row_id, cx, move |app, cx| {
+                            app.reveal_sidebar_session(&row, cx);
+                        });
+                    } else {
+                        this.gx_store_create_toast(
+                            "warning",
+                            "Couldn't open the chat",
+                            Some("It may have been deleted."),
+                            cx,
+                        );
+                    }
+                    true
+                });
+                if !matches!(opened, Ok(false)) {
+                    return;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+            }
         })
         .detach();
     }
