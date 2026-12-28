@@ -154,6 +154,20 @@ impl GhostexGpuiApp {
         if at.is_none() && back.is_none() {
             return;
         }
+        // In the window that takes the chat, which can be another one.
+        let row_id = session.to_sidebar_session_id();
+        self.run_in_session_window(&row_id, cx, move |app, cx| {
+            app.wait_to_show_moment(session, at, back, cx);
+        });
+    }
+
+    fn wait_to_show_moment(
+        &mut self,
+        session: ghostex_gx_core::SessionKey,
+        at: Option<i64>,
+        back: Option<crate::app::native_chat::item_sender::WayBack>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             let started = web_time::Instant::now();
             loop {
@@ -381,6 +395,17 @@ impl GhostexGpuiApp {
         self.web_open_session_in_work_area(session.clone(), false, cx);
         #[cfg(not(ghostex_web))]
         self.focus_session_to_read(&chat, cx);
+        self.run_in_session_window(&chat, cx, move |app, cx| {
+            app.wait_to_return_to_inbox_item(session, key, cx);
+        });
+    }
+
+    fn wait_to_return_to_inbox_item(
+        &mut self,
+        session: SessionKey,
+        key: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             let started = web_time::Instant::now();
             loop {

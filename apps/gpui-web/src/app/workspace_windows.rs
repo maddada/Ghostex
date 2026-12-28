@@ -31,5 +31,15 @@ impl GhostexGpuiApp {
         ProjectWindowRoute::Switched
     }
 
+    /// Runs `f` here: a page has no other window that could show the session.
+    pub(crate) fn run_in_session_window(
+        &mut self,
+        _row_id: &str,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        f(self, cx);
+    }
+
     pub(crate) fn settle_routed_window_workspace(&mut self, _cx: &mut Context<Self>) {}
 }
