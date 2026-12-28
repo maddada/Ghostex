@@ -1,36 +1,181 @@
 name: Mac installer trial
 
-# For one commit only: the permission check's reading, on pictures from earlier runs.
+# Builds the small Mac installer (ai/mac-installer.md) from a published release's own app, signs it, has Apple approve
+# it, installs it on the runner and keeps the disk image for the test on a real Mac. It publishes nothing: no release,
+# no update feed, no website.
+#
+# It starts on a push to a mac-installer-trial/<version> branch, because GitHub only offers "Run workflow" for a file
+# that is already on main.
+
 on:
   push:
     branches: ['mac-installer-trial/**']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published release whose app is packed, such as 14.3.0
+        required: true
+        type: string
 
 permissions:
-  actions: read
   contents: read
 
+concurrency:
+  group: mac-installer-trial-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  reading:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [xcode-27, macos-26]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 8
+  trial:
+    # For this commit only: the permission check alone.
+    if: false
+    runs-on: macos-15
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
-      GH_TOKEN: ${{ github.token }}
+      REQUESTED_VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: false
           persist-credentials: false
-      - name: Read them
+      - name: Read the version
+        id: version
         run: |
-          awk '/<<.SWIFT.$/{f=1;next}/^SWIFT$/{f=0}f' tooling/release-gpui/macos-installer-permission-check.sh >"$RUNNER_TEMP/words.swift"
-          cd "$RUNNER_TEMP"
-          swiftc -O -o words words.swift 2>&1 | grep error || true
-          gh run download 52252842893 --repo maddada/Ghostex -n ghostex-14.3.0-mac-installer-permissions-macos-26 -D page
-          gh run download 52246888828 --repo maddada/Ghostex -n ghostex-14.3.0-mac-installer-permissions-xcode-27 -D welcome
-          for f in welcome/last.png page/permissions-page.png page/macos-answered.png page/after.png page/started-again.png page/control.png; do
-            echo "== $f"; ./words "$f" | grep -iE 'skip|micro|allow'; echo "skip: $(./words "$f" 'Skip for now' 'Skip for now')  allow: $(./words "$f" Microphone Allow)"
-          done
+          VERSION="${REQUESTED_VERSION:-${GITHUB_REF_NAME#mac-installer-trial/}}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a version: $VERSION"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      # Here, so that no library's build script runs while the certificate is unlocked. The build below finds it done.
+      - name: Build the installer's program
+        working-directory: apps/mac-installer
+        run: cargo build --release --locked --target aarch64-apple-darwin
+      # The two steps below are release-gpui-macos.yml's own.
+      - name: Import Developer ID certificate
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+        run: |
+          CERTIFICATE_PATH="$RUNNER_TEMP/developer-id.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/ghostex-signing.keychain-db"
+          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          rm -f "$CERTIFICATE_PATH"
+      - name: Configure App Store Connect notarization key
+        env:
+          NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+        run: |
+          if [[ -n "$NOTARY_KEY_BASE64" && -n "$NOTARY_KEY_ID" && -n "$NOTARY_ISSUER_ID" ]]; then
+            NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey_${NOTARY_KEY_ID}.p8"
+            printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$NOTARY_KEY_PATH"
+            xcrun notarytool store-credentials notarytool-profile \
+              --key "$NOTARY_KEY_PATH" \
+              --key-id "$NOTARY_KEY_ID" \
+              --issuer "$NOTARY_ISSUER_ID"
+          elif [[ -n "$NOTARY_APPLE_ID" && -n "$NOTARY_TEAM_ID" && -n "$NOTARY_APP_PASSWORD" ]]; then
+            xcrun notarytool store-credentials notarytool-profile \
+              --apple-id "$NOTARY_APPLE_ID" \
+              --team-id "$NOTARY_TEAM_ID" \
+              --password "$NOTARY_APP_PASSWORD"
+          else
+            echo "Configure either App Store Connect API-key or Apple ID notarization secrets" >&2
+            exit 1
+          fi
+      - name: Build, sign and get Apple's approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tooling/release-gpui/macos-installer.sh "$VERSION"
+      - name: Keep the disk image for the test on a real Mac
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostex-${{ env.VERSION }}-mac-installer-trial
+          path: build/release-gpui/${{ env.VERSION }}/macos-installer/ghostex-${{ env.VERSION }}-arm64-installer.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  # On Macs that never saw the installer, one for each macOS Ghostex runs on.
+  look:
+    # For this commit only: the permission check alone.
+    if: false
+    needs: trial
+    strategy:
+      fail-fast: false
+      matrix:
+        # xcode-27 is GitHub's name for its macOS 27.
+        runner: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.trial.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ghostex-${{ env.VERSION }}-mac-installer-trial
+          path: ${{ runner.temp }}/trial
+      - name: Install it here and look at the result
+        run: |
+          PUBLISHED="$RUNNER_TEMP/ghostex-$VERSION-arm64.dmg"
+          curl -fsSL --retry 4 -o "$PUBLISHED" "https://github.com/maddada/Ghostex/releases/download/v$VERSION/ghostex-$VERSION-arm64.dmg"
+          tooling/release-gpui/macos-installer-check.sh "$PUBLISHED" "$RUNNER_TEMP/trial/ghostex-$VERSION-arm64-installer.dmg" "$RUNNER_TEMP/installer-report"
+      - name: Keep the report and pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostex-${{ env.VERSION }}-mac-installer-report-${{ matrix.runner }}
+          path: ${{ runner.temp }}/installer-report
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # A permission given to the release before this one has to live through the installer.
+  permissions_kept:
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      OLDER: 14.2.0
+      VERSION: 14.3.0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ghostex-${{ env.VERSION }}-mac-installer-trial
+          path: ${{ runner.temp }}/trial
+          run-id: 52246888828
+          github-token: ${{ github.token }}
+      - name: Give Ghostex a permission, install over it and look again
+        run: |
+          PUBLISHED="$RUNNER_TEMP/ghostex-$OLDER-arm64.dmg"
+          curl -fsSL --retry 4 -o "$PUBLISHED" "https://github.com/maddada/Ghostex/releases/download/v$OLDER/ghostex-$OLDER-arm64.dmg"
+          tooling/release-gpui/macos-installer-permission-check.sh "$PUBLISHED" "$RUNNER_TEMP/trial/ghostex-$VERSION-arm64-installer.dmg" "$RUNNER_TEMP/permission-report"
+      - name: Keep the report and pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ghostex-${{ env.VERSION }}-mac-installer-permissions-${{ matrix.runner }}
+          path: ${{ runner.temp }}/permission-report
+          if-no-files-found: ignore
+          retention-days: 14
