@@ -55,6 +55,8 @@ struct Book {
     /// Sessions the guard already acted on in this stretch: the next step on one is a stop.
     acted: HashSet<Key>,
     restarted: HashMap<Key, Instant>,
+    /// When an agent that Linux ended was last asked to carry on ([`may_carry_on`]).
+    carried_on: HashMap<Key, Instant>,
     /// Sessions known to carry a `memoryGuardStopped` runtime record, seeded once from SQLite so
     /// the 5-second tick does not full-scan the `sessions` table when no session is guard-stopped.
     stopped_records_seeded: bool,
@@ -222,6 +224,8 @@ fn plan(state: &AppState) -> Option<Plan> {
             );
         }
         let restarted = std::mem::take(&mut book.restarted);
+        // Linux ends an agent and the pressure is normal at once, so this outlives that.
+        let carried_on = std::mem::take(&mut book.carried_on);
         let last_warned = book.last_warned;
         let stopped_records_seeded = book.stopped_records_seeded;
         let stopped_records = std::mem::take(&mut book.stopped_records);
@@ -231,6 +235,7 @@ fn plan(state: &AppState) -> Option<Plan> {
                 .into_iter()
                 .filter(|(_, at)| now.duration_since(*at) < RESTART_WINDOW)
                 .collect(),
+            carried_on,
             stopped_records_seeded,
             stopped_records,
             ..Book::default()
@@ -469,8 +474,28 @@ async fn restart_agent(state: &Arc<AppState>, candidate: Candidate) {
     }
 }
 
+/// Whether an agent that Linux just ended in the middle of its work is asked to carry on.
+///
+/// CDXC:MemoryGuard 2026-12-29 WHY: work that needs more memory than the computer has fills it again each time, and every round costs the user tokens. So it is asked once in [`RESTART_WINDOW`], the guard's own limit for restarts, which count too; after that the chat waits for the user. In a shared Codex this is asked for each of its chats.
+fn may_carry_on(key: &Key) -> bool {
+    let mut book = book();
+    let now = Instant::now();
+    book.carried_on
+        .retain(|_, at| now.duration_since(*at) < RESTART_WINDOW);
+    let restarted = book
+        .restarted
+        .get(key)
+        .is_some_and(|at| now.duration_since(*at) < RESTART_WINDOW);
+    if restarted || book.carried_on.contains_key(key) {
+        return false;
+    }
+    book.carried_on.insert(key.clone(), now);
+    true
+}
+
 /// Linux ended a chat's agent before the guard could step in (acp/out_of_memory.rs): the card, the
-/// notification when it was working, and the word to carry on when its host started it again.
+/// notification when it was working, and the word to carry on when its host started it again
+/// ([`may_carry_on`]).
 pub(crate) fn agent_ended_by_kernel(
     state: &AppState,
     key: Key,
@@ -493,7 +518,13 @@ pub(crate) fn agent_ended_by_kernel(
             }),
         );
         let agent = guard::agent_name(family.as_deref());
-        let words = guard::ended_by_kernel_card(&agent, was_working, started_again);
+        let next = match (started_again, was_working) {
+            (true, true) if may_carry_on(&key) => guard::AfterKernel::CarriesOn,
+            (true, true) => guard::AfterKernel::WaitsAgain,
+            (true, false) => guard::AfterKernel::Started,
+            (false, _) => guard::AfterKernel::Stopped,
+        };
+        let words = guard::ended_by_kernel_card(&agent, next);
         show_card(
             &state,
             &key,
@@ -505,7 +536,7 @@ pub(crate) fn agent_ended_by_kernel(
             return;
         }
         notify(&state, &key, &words.detail).await;
-        if !started_again {
+        if next != guard::AfterKernel::CarriesOn {
             return;
         }
         let request = Uuid::new_v4().to_string();

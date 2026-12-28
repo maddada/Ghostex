@@ -108,16 +108,26 @@ pub(crate) fn restarted_agent_message(usage: &SessionUsage) -> String {
     )
 }
 
+/// What an agent that Linux ended does now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AfterKernel {
+    /// It was working, runs again and was asked to carry on.
+    CarriesOn,
+    /// The same, but it was already asked to carry on a moment ago.
+    WaitsAgain,
+    /// It had nothing to do and runs again.
+    Started,
+    /// Its host stopped too.
+    Stopped,
+}
+
 /// The card of an agent Linux ended itself (acp/out_of_memory.rs).
-pub(crate) fn ended_by_kernel_card(
-    agent: &str,
-    was_working: bool,
-    started_again: bool,
-) -> CardWords {
-    let next = match (started_again, was_working) {
-        (true, true) => "It was started again where it left off and asked to carry on.",
-        (true, false) => "It was started again where it left off.",
-        (false, _) => "Your next message starts it again where it left off.",
+pub(crate) fn ended_by_kernel_card(agent: &str, next: AfterKernel) -> CardWords {
+    let next = match next {
+        AfterKernel::CarriesOn => "It was started again where it left off and asked to carry on.",
+        AfterKernel::WaitsAgain => "This happened for the second time within 10 minutes, so it was started again but waits for your message.",
+        AfterKernel::Started => "It was started again where it left off.",
+        AfterKernel::Stopped => "Your next message starts it again where it left off.",
     };
     CardWords {
         title: format!("{agent} ran out of memory"),
