@@ -102,6 +102,7 @@
 - **Cmd and + makes all of Ghostex bigger** (Ctrl on Windows and Linux): menus, dialogs, Settings and every title too. Cmd and - makes it smaller, Cmd and 0 is the normal size.
 - **Spaces are tabs at the top of the sidebar.** The open one has a line under it, and the others are quieter.
 - **Active projects leaves out old projects.** A chat that waits for you keeps its project there for 24 hours. After that the project comes back when a chat works in it or you use it. What waits is still in the Inbox and on the project itself.
+- **A small blue dot instead of a number in a circle.** It is on a chat's icon while the agent doesn't have your message yet, like the dot of an unsent draft. Point at the row to see how many messages wait. The numbers of folders, links and extensions are plain too. In the light look the dot is darker, so you can see it. On the phone too.
 - **Toggle sidebar pins the one you opened by pointing at the edge,** right where it stands, and the sidebar no longer shifts while it slides.
 - **Every window has its own name** in the taskbar, the Dock, Alt+Tab and Mission Control: a Live page's title, a chat's name.
 - **On a Mac, menus, dialogs and Inbox cards show your theme's artwork behind them,** and look the same in screenshots.
