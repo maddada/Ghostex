@@ -5,8 +5,8 @@ use super::model::*;
 use super::widgets::*;
 use super::window::GpuiAgentsHubModalWindow;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
+    px,
 };
 use gpui_component::v_flex;
 

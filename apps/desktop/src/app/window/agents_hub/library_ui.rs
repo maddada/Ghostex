@@ -6,11 +6,10 @@ use super::palette::HubPalette;
 use super::widgets::{ICON_CHEVRON_RIGHT, agent_logo, icon};
 use super::window::GpuiAgentsHubModalWindow;
 use crate::app::element::on_screen;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 use gpui_component::{h_flex, v_flex};
 
