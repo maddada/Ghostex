@@ -317,40 +317,67 @@ fn spawn(paths: &GxserverPaths, run: Run) {
     });
 }
 
-fn thread_worktree_path(
+fn canonical_worktree_top(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(proj) = project::of_folder(trimmed) {
+        let top = std::fs::canonicalize(&proj.worktree).unwrap_or(proj.worktree);
+        return Some(
+            top.to_string_lossy()
+                .trim_end_matches(['/', '\\'])
+                .to_string(),
+        );
+    }
+    let resolved = std::fs::canonicalize(trimmed)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| trimmed.to_string());
+    let norm = resolved.trim().trim_end_matches(['/', '\\']).to_string();
+    (!norm.is_empty()).then_some(norm)
+}
+
+/// Returns `(canonical_worktree_top, recorded_worktree)` for a local thread.
+///
+/// `recorded_worktree` is `true` only when Ghostex recorded a worktree marker for the session
+/// (`read_worktree_session_marker`), which scopes bare `--on cloud` waits strictly to that
+/// worktree. A plain start folder (`cwd`) still matches directly (including subfolders and
+/// symlinks), but leaves the project fallback enabled when the thread created its own worktree
+/// manually.
+fn thread_worktree_info(
     repo: &crate::domain::DomainRepository,
     thread_rows: &[serde_json::Value],
     wt: &crate::coordinators::WorkThread,
-) -> Option<String> {
-    if let Some(path) = thread_rows.iter().find_map(|row| {
+) -> Option<(String, bool)> {
+    if !wt.server_id.is_empty() {
+        return None;
+    }
+    if let Some(session) = repo
+        .get_session(&wt.project_id, &wt.session_id)
+        .ok()
+        .flatten()
+    {
+        if let Some(marker) = crate::worktree_sessions::read_worktree_session_marker(&session) {
+            return canonical_worktree_top(&marker.path).map(|path| (path, true));
+        }
+        let cwd = session.get("cwd").and_then(|v| v.as_str())?;
+        return canonical_worktree_top(cwd).map(|path| (path, false));
+    }
+    thread_rows.iter().find_map(|row| {
         if row["projectId"].as_str() == Some(wt.project_id.as_str())
             && row["sessionId"].as_str() == Some(wt.session_id.as_str())
             && row["serverId"].as_str().unwrap_or("") == wt.server_id.as_str()
         {
-            row["worktreePath"]
-                .as_str()
-                .map(|p| p.trim().trim_end_matches('/').to_string())
-                .filter(|p| !p.is_empty())
+            let raw = row["worktreePath"].as_str()?;
+            let recorded = row
+                .get("branch")
+                .and_then(|v| v.as_str())
+                .is_some_and(|b| !b.trim().is_empty());
+            canonical_worktree_top(raw).map(|path| (path, recorded))
         } else {
             None
         }
-    }) {
-        return Some(path);
-    }
-    if !wt.server_id.is_empty() {
-        return None;
-    }
-    let session = repo.get_session(&wt.project_id, &wt.session_id).ok()??;
-    let raw = crate::worktree_sessions::read_worktree_session_marker(&session)
-        .map(|marker| marker.path)
-        .or_else(|| {
-            session
-                .get("cwd")
-                .and_then(|v| v.as_str())
-                .map(str::to_string)
-        })?;
-    let norm = raw.trim().trim_end_matches('/').to_string();
-    (!norm.is_empty()).then_some(norm)
+    })
 }
 
 /// Wakes any v2 coordinator whose open work item was waiting on this cloud run (`--on cloud:<id>`
@@ -384,7 +411,7 @@ fn notify_coordinators_cloud_run_ended_in_db(
     } else {
         "ended".to_string()
     };
-    let norm_run_wt = run.worktree.trim().trim_end_matches('/');
+    let run_wt_top = canonical_worktree_top(&run.worktree);
     let repo = crate::domain::DomainRepository::new(db, "");
     let mut woke_any = false;
     let mut explicit_projects: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -411,28 +438,33 @@ fn notify_coordinators_cloud_run_ended_in_db(
                     && crate::coordinators::parse_targeted_external_wait(&w.on)
                         .is_some_and(|(kind, tid, _)| kind == "cloud" && tid == run.id)
             });
-            let mut item_has_known_worktree = false;
+            let mut item_has_recorded_worktree = false;
             let mut worktree_match = false;
             for wt in &item.threads {
-                let wt_path = thread_worktree_path(&repo, &thread_rows, wt);
-                if wt_path.is_some() || !wt.server_id.is_empty() {
-                    item_has_known_worktree = true;
+                if !wt.server_id.is_empty() {
+                    item_has_recorded_worktree = true;
+                    continue;
                 }
-                if wt.server_id.is_empty()
-                    && !norm_run_wt.is_empty()
-                    && wt_path.as_deref() == Some(norm_run_wt)
+                if let Some((wt_top, recorded_worktree)) =
+                    thread_worktree_info(&repo, &thread_rows, wt)
                 {
-                    worktree_match = true;
+                    if recorded_worktree {
+                        item_has_recorded_worktree = true;
+                    }
+                    if run_wt_top.as_deref() == Some(wt_top.as_str()) {
+                        worktree_match = true;
+                    }
                 }
             }
             let has_open_bare_cloud_wait = item.waits.iter().any(|w| {
                 w.over.is_empty() && crate::coordinators::wait_event(&w.on) == Some("cloud")
             });
-            // Match bare `--on cloud` by the item's own worktree; fall back to the project only
-            // when none of the item's threads has a known worktree so runs in other worktrees do
-            // not close unrelated items' waits.
+            // Match bare `--on cloud` by the item's own worktree; fall back to the project when
+            // none of the item's threads has a Ghostex-recorded worktree marker (so plain-cwd
+            // threads that create their own worktree still wake, while dedicated worktree threads
+            // stay isolated from unrelated runs).
             let bare_cloud_wait = has_open_bare_cloud_wait
-                && (worktree_match || (!item_has_known_worktree && project_matches_run));
+                && (worktree_match || (!item_has_recorded_worktree && project_matches_run));
             if explicit_id_wait || bare_cloud_wait {
                 let _ = crate::coordinators::settle_cloud_wait_on_item(
                     db,
@@ -1053,6 +1085,37 @@ mod cloud_wait_tests {
         }
     }
 
+    fn insert_session(
+        db: &rusqlite::Connection,
+        session_id: &str,
+        cwd: &Path,
+        worktree_marker: Option<(&str, &Path)>,
+    ) {
+        let runtime_settings = match worktree_marker {
+            Some((branch, wt_path)) => json!({
+                "worktreeSession": {
+                    "branch": branch,
+                    "createdAt": "2026-12-28T00:00:00Z",
+                    "initialTitle": session_id,
+                    "path": wt_path.to_string_lossy(),
+                }
+            }),
+            None => json!({}),
+        };
+        db.execute(
+            "INSERT INTO sessions (projectId, sessionId, kind, title, cwd, lifecycleState, \
+             providerStateJson, zmxName, runtimeSettingsJson, createdAt, updatedAt) \
+             VALUES ('P1', ?1, 'agent', ?1, ?2, 'running', '{}', ?3, ?4, 'x', 'x')",
+            rusqlite::params![
+                session_id,
+                cwd.to_string_lossy().as_ref(),
+                format!("z-{session_id}"),
+                runtime_settings.to_string(),
+            ],
+        )
+        .unwrap();
+    }
+
     #[test]
     fn bare_cloud_wait_matches_item_worktree_and_never_wakes_unrelated_items_or_repeats() {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -1080,6 +1143,8 @@ mod cloud_wait_tests {
             &main_repo,
             &["worktree", "add", "-b", "branch-c", wt_c.to_str().unwrap()],
         );
+        let wt_b_sub = wt_b.join("packages").join("sub");
+        std::fs::create_dir_all(&wt_b_sub).unwrap();
 
         let proj = project::of_folder(main_repo.to_str().unwrap()).expect("project info");
         let mut db = rusqlite::Connection::open_in_memory().unwrap();
@@ -1089,6 +1154,11 @@ mod cloud_wait_tests {
             rusqlite::params![main_repo.to_string_lossy().as_ref()],
         )
         .unwrap();
+
+        insert_session(&db, "TA_CW", &wt_a, Some(("branch-a", &wt_a)));
+        insert_session(&db, "TB_CW", &wt_b, Some(("branch-b", &wt_b)));
+        insert_session(&db, "TMAIN_CW", &main_repo, None);
+        insert_session(&db, "TSUB_CW", &wt_b_sub, None);
 
         let coord: SessionKey = ("P1".into(), "G_CLOUD_WAIT_TEST".into());
         mark_coordinator_v2(&db, &coord).unwrap();
@@ -1111,7 +1181,7 @@ mod cloud_wait_tests {
                 threads: vec![WorkThread {
                     server_id: String::new(),
                     project_id: "P1".into(),
-                    session_id: "TA".into(),
+                    session_id: "TA_CW".into(),
                 }],
                 waits: vec![make_bare_wait()],
                 ..WorkItem::default()
@@ -1128,7 +1198,7 @@ mod cloud_wait_tests {
                 threads: vec![WorkThread {
                     server_id: String::new(),
                     project_id: "P1".into(),
-                    session_id: "TB".into(),
+                    session_id: "TB_CW".into(),
                 }],
                 waits: vec![make_bare_wait()],
                 ..WorkItem::default()
@@ -1136,16 +1206,30 @@ mod cloud_wait_tests {
         )
         .unwrap();
 
+        // Mirrors panel.rs: marker threads have `branch` + `worktreePath`, plain-cwd threads have
+        // `worktreePath` = `cwd` without `branch`.
         let thread_rows = vec![
             json!({
                 "projectId": "P1",
-                "sessionId": "TA",
+                "sessionId": "TA_CW",
+                "branch": "branch-a",
                 "worktreePath": wt_a.to_string_lossy(),
             }),
             json!({
                 "projectId": "P1",
-                "sessionId": "TB",
+                "sessionId": "TB_CW",
+                "branch": "branch-b",
                 "worktreePath": wt_b.to_string_lossy(),
+            }),
+            json!({
+                "projectId": "P1",
+                "sessionId": "TMAIN_CW",
+                "worktreePath": main_repo.to_string_lossy(),
+            }),
+            json!({
+                "projectId": "P1",
+                "sessionId": "TSUB_CW",
+                "worktreePath": wt_b_sub.to_string_lossy(),
             }),
         ];
 
@@ -1211,16 +1295,21 @@ mod cloud_wait_tests {
             "settled bare wait must not wake coordinator on later runs"
         );
 
-        // 4. An item with no threads falls back to project match, settling only itself while W2
-        // (which has a known worktree B) remains untouched.
+        // 4. A thread whose start folder is the main checkout (no Ghostex worktree marker) keeps
+        // the project fallback so a run from another worktree it created still wakes it, while W2
+        // (recorded worktree B) stays untouched.
         write_work_item(
             &db,
             &coord,
             &WorkItem {
                 number: 3,
-                title: "Item No Thread".into(),
+                title: "Item Main Cwd".into(),
                 status: "waiting".into(),
-                threads: Vec::new(),
+                threads: vec![WorkThread {
+                    server_id: String::new(),
+                    project_id: "P1".into(),
+                    session_id: "TMAIN_CW".into(),
+                }],
                 waits: vec![make_bare_wait()],
                 ..WorkItem::default()
             },
@@ -1229,7 +1318,7 @@ mod cloud_wait_tests {
         let run_c2 = ended_run("run-c-2", &proj.key, &wt_c);
         notify_coordinators_cloud_run_ended_in_db(&db, &run_c2, |_| thread_rows.clone());
         let wake_c2 = pending_send_message(&db, &coord.1, "run-c-2")
-            .expect("item with no thread should fall back to project match");
+            .expect("plain-cwd main-checkout thread should fall back to project match");
         assert!(wake_c2.contains("W3"), "expected W3 in wake: {wake_c2}");
         assert!(
             !wake_c2.contains("W2"),
@@ -1240,5 +1329,93 @@ mod cloud_wait_tests {
         let w3 = after_c2.iter().find(|it| it.number == 3).unwrap();
         assert!(w2.waits[0].over.is_empty());
         assert_eq!(w3.waits[0].over, "run-c-2");
+
+        // 5. A thread whose start folder is a subfolder below worktree B matches worktree B
+        // directly (canonical top-level resolution) — verified both by a failed run without waits
+        // (which only wakes on direct worktree match) and by settling a bare wait.
+        write_work_item(
+            &db,
+            &coord,
+            &WorkItem {
+                number: 4,
+                title: "Item Subfolder No Wait".into(),
+                status: "moving".into(),
+                threads: vec![WorkThread {
+                    server_id: String::new(),
+                    project_id: "P1".into(),
+                    session_id: "TSUB_CW".into(),
+                }],
+                waits: Vec::new(),
+                ..WorkItem::default()
+            },
+        )
+        .unwrap();
+        write_work_item(
+            &db,
+            &coord,
+            &WorkItem {
+                number: 5,
+                title: "Item Subfolder Bare Wait".into(),
+                status: "waiting".into(),
+                threads: vec![WorkThread {
+                    server_id: String::new(),
+                    project_id: "P1".into(),
+                    session_id: "TSUB_CW".into(),
+                }],
+                waits: vec![make_bare_wait()],
+                ..WorkItem::default()
+            },
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            let wt_b_link = temp.path().join("wt-b-link");
+            std::os::unix::fs::symlink(&wt_b, &wt_b_link).unwrap();
+            insert_session(&db, "TLINK_CW", &wt_b_link, Some(("branch-b", &wt_b_link)));
+            write_work_item(
+                &db,
+                &coord,
+                &WorkItem {
+                    number: 6,
+                    title: "Item Symlink Marker".into(),
+                    status: "waiting".into(),
+                    threads: vec![WorkThread {
+                        server_id: String::new(),
+                        project_id: "P1".into(),
+                        session_id: "TLINK_CW".into(),
+                    }],
+                    waits: vec![make_bare_wait()],
+                    ..WorkItem::default()
+                },
+            )
+            .unwrap();
+        }
+        let mut run_b_fail = ended_run("run-b-fail", &proj.key, &wt_b);
+        run_b_fail.exit_code = Some(1);
+        notify_coordinators_cloud_run_ended_in_db(&db, &run_b_fail, |_| thread_rows.clone());
+        let wake_b = pending_send_message(&db, &coord.1, "run-b-fail")
+            .expect("worktree B run should wake W2, W4 (subfolder), and W5");
+        assert!(wake_b.contains("W2"), "expected W2 in wake: {wake_b}");
+        assert!(
+            wake_b.contains("W4"),
+            "subfolder cwd should match worktree directly on failed run: {wake_b}"
+        );
+        assert!(wake_b.contains("W5"), "expected W5 in wake: {wake_b}");
+        let after_b = list_work_items(&db, &coord).unwrap();
+        assert_eq!(
+            after_b.iter().find(|it| it.number == 5).unwrap().waits[0].over,
+            "run-b-fail"
+        );
+        #[cfg(unix)]
+        {
+            assert!(
+                wake_b.contains("W6"),
+                "symlinked worktree marker should match canonical worktree: {wake_b}"
+            );
+            assert_eq!(
+                after_b.iter().find(|it| it.number == 6).unwrap().waits[0].over,
+                "run-b-fail"
+            );
+        }
     }
 }
