@@ -5,9 +5,8 @@ set -euo pipefail
 #
 # Usage: macos-installer-check.sh <published ghostex-<version>-arm64.dmg> <installer.dmg> <report folder>
 #
-# For a throwaway Mac only (the trial workflow's runner): it installs, closes and replaces /Applications/Ghostex.app.
-# What it can't see is on the real-Mac list in ai/mac-installer.md: permissions a person already gave Ghostex, and a
-# restart of the computer.
+# For a throwaway Mac only (the installer workflow's runner): it installs, closes and replaces /Applications/Ghostex.app.
+# What it can't see is in the update test in ai/mac-installer.md: folder permissions, and a restart of the computer.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
@@ -254,6 +253,64 @@ look_at_the_kept_session() {
 	fail "$name: its session is gone from Ghostex"
 }
 
+# A Ghostex someone built from source has another identifier and another signature. The installer has to notice that it is
+# open all the same, and close it before it puts the released one in its place. The developer build makes Ghostex's own
+# keys here, as it does on the Mac of somebody who works on Ghostex. macOS then asks for the keychain password when the
+# released one reads them, whatever put it there; that question is noted and never answered.
+look_at_a_developer_build() {
+	local name=over-a-developer-build before asked inode started=$SECONDS
+	osascript -e 'tell application id "com.madda.ghostex.host" to quit' >>"$REPORT/details.txt" 2>&1 || true
+	while ((SECONDS - started < 20)) && [[ -n "$(main_pid)" ]]; do sleep 1; done
+	if [[ -n "$(main_pid)" ]]; then
+		note "$name: not tested, Ghostex could not be closed first"
+		return 0
+	fi
+	rm -rf "$HOME/Applications/Ghostex.app"
+	while security delete-generic-password -s dev.ghostex.keys >/dev/null 2>&1; do :; done
+	if ! {
+		/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.madda.ghostex.gpui' "$APP/Contents/Info.plist" &&
+			codesign --force --sign - "$APP" &&
+			open "$APP"
+	} >>"$REPORT/details.txt" 2>&1; then
+		note "$name: not tested, this Mac does not allow changing the app"
+		return 0
+	fi
+	started=$SECONDS
+	while ((SECONDS - started < 60)) && [[ -z "$(main_pid)" ]]; do sleep 1; done
+	before="$(main_pid)"
+	if [[ -z "$before" ]] || ! sleep 12 || ! homebrew_finds com.madda.ghostex.gpui; then
+		fail "$name: the developer build did not open"
+		return 0
+	fi
+	inode="$(stat -f %i "$APP")"
+	open "$INSTALLER"
+	sleep 5
+	screencapture -x "$REPORT/developer-build-question.png" 2>/dev/null || true
+	asked="$(osascript -e "tell application \"System Events\" to get name of buttons of window 1 of process \"$NAME\"" 2>>"$REPORT/details.txt" || true)"
+	if [[ "$asked" == *'Close and install'* && "$(main_pid)" == "$before" && "$(stat -f %i "$APP")" == "$inode" ]]; then
+		pass "$name: the installer asks before it closes it, and changed nothing yet"
+	else
+		fail "$name: the installer did not ask first (its buttons: ${asked:-none})"
+	fi
+	# The button itself, not Return: another question of macOS may be in front.
+	osascript -e "tell application \"System Events\" to click button \"Close and install\" of window 1 of process \"$NAME\"" >>"$REPORT/details.txt" 2>&1 || true
+	if wait_for_ghostex "$before" "$name"; then
+		if ps -p "$before" >/dev/null; then
+			fail "$name: the developer build still runs"
+		else
+			pass "$name: the developer build was closed"
+		fi
+		look_at_installed_app "$name"
+		sleep 10
+		screencapture -x "$REPORT/over-a-developer-build-afterwards.png" 2>/dev/null || true
+		if pgrep -xq SecurityAgent; then
+			note "$name: afterwards macOS asks for a password (over-a-developer-build-afterwards.png)"
+		else
+			note "$name: afterwards macOS asks for no password"
+		fi
+	fi
+}
+
 # What an account without administrator rights meets: it can't change Applications, where Ghostex already is.
 look_at_locked_applications() {
 	local name=for-me-only shared="$APP" inode
@@ -389,6 +446,7 @@ try "installer: macOS would let it open" spctl --assess --type execute -vv "$INS
 # Near the end, because it closes Ghostex.
 look_at_homebrew_quit
 look_at_locked_applications
+look_at_a_developer_build
 
 cat "$REPORT/report.txt"
 exit "$FAILED"

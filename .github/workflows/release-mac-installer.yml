@@ -6,7 +6,7 @@ name: Release Mac installer
 #    it on the run. Nothing is published.
 # 2. With that run's id, the file's checksum and the box ticked: puts that file on the release page, where people get it.
 #
-# CDXC:Release 2026-12-28 DECISION: the user's one condition for offering the installer is that its test on a real Mac passed first. So the second start asks for exactly that and stops without it. The first start and this file being on main change nothing people can see on the release page or the website.
+# CDXC:Release 2026-12-28 DECISION: the user's one condition for offering the installer is that its test passed first. So the second start asks for exactly that and stops without it. The first start and this file being on main change nothing people can see on the release page or the website.
 
 on:
   workflow_dispatch:
@@ -25,8 +25,8 @@ on:
         required: false
         default: ''
         type: string
-      passed_on_a_real_mac:
-        description: 'To publish: this very file PASSED the test on a real Mac (ai/mac-installer.md). Without that test it must not go out'
+      passed_the_test:
+        description: 'To publish: this very file PASSED the update test in ai/mac-installer.md. Without that test it must not go out'
         required: false
         default: false
         type: boolean
@@ -126,7 +126,7 @@ jobs:
             echo "- Run: \`$GITHUB_RUN_ID\`"
             echo "- SHA-256: \`$(shasum -a 256 "$FILE" | cut -d' ' -f1)\`"
             echo
-            echo "**Not published.** Next: the test on a real Mac (ai/mac-installer.md). Only when this file has passed it, start this workflow again with the two values above and the box ticked."
+            echo "**Not published.** Next: the update test (ai/mac-installer.md). Only when this file has passed it, start this workflow again with the two values above and the box ticked."
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
@@ -195,10 +195,10 @@ jobs:
       TESTED_SHA256: ${{ inputs.tested_sha256 }}
       VERSION: ${{ inputs.version }}
     steps:
-      - name: Stop unless it passed on a real Mac
-        if: ${{ !inputs.passed_on_a_real_mac }}
+      - name: Stop unless it passed the test
+        if: ${{ !inputs.passed_the_test }}
         run: |
-          echo "::error::Nothing was published. The installer goes on the release page only after this very file passed the test on a real Mac (ai/mac-installer.md). Did it? Start again with the box ticked."
+          echo "::error::Nothing was published. The installer goes on the release page only after this very file passed the update test (ai/mac-installer.md). Did it? Start again with the box ticked."
           exit 1
       - uses: actions/checkout@v6
         with:

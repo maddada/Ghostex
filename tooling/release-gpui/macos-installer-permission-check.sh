@@ -5,10 +5,14 @@ set -euo pipefail
 #
 # Usage: macos-installer-permission-check.sh <older published .dmg> <installer.dmg> <report folder>
 #
-# For a throwaway Mac only (the trial workflow's runner). The older release comes first, because over the same version
-# the installer would put back the very same app. A program in a Ghostex terminal reads Documents, macOS asks, Allow is
-# pressed, the installer replaces Ghostex, and the same read has to work without a question. Desktop, which nobody
-# allowed, has to bring the question up again: without that, "no question" would prove nothing.
+# For a throwaway Mac only (the installer workflow's runner). The older release comes first, because over the same
+# version the installer would put back the very same app. Settings > System > macOS Permissions has Allow pressed for the
+# microphone, then Allow in macOS's own question. After the installer replaced Ghostex, the new one has to find the
+# microphone allowed without a question. Taking the permission away at the end has to show too: without that, "allowed"
+# would prove nothing.
+#
+# The microphone, not folders: GitHub's Macs run without System Integrity Protection, and there any program may open
+# Documents.
 
 [[ $# -eq 3 ]] || {
 	echo "Usage: macos-installer-permission-check.sh <older.dmg> <installer.dmg> <report folder>" >&2
@@ -24,7 +28,6 @@ REPORT="$3"
 APP=/Applications/Ghostex.app
 CLI="$APP/Contents/Resources/CLI/ghostex"
 WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/permission-check-XXXXXX")"
-MARKER="ghostex-permission-check.txt"
 mkdir -p "$REPORT" "$WORK/older" "$WORK/installer" "$WORK/project"
 FAILED=0
 
@@ -41,12 +44,10 @@ picture() { screencapture -x "$REPORT/$1.png" 2>/dev/null || true; }
 
 cleanup() {
 	picture last
-	who_is_responsible
+	find "$HOME/Library/Application Support/Ghostex" -name mac-permissions.json -print -exec cat {} \; >>"$REPORT/details.txt" 2>&1 || true
+	words >>"$REPORT/words-at-the-end.txt" 2>/dev/null || true
 	log show --last 10m --style compact --info --predicate 'subsystem == "com.apple.TCC"' 2>/dev/null |
-		grep -iE 'ghostex|zmx|gxserver|SystemPolicyD(ocuments|esktop)' | cut -c1-600 | tail -400 >"$REPORT/permissions-macos-log.txt" || true
-	sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" \
-		"select service, client, client_type, auth_value, hex(csreq) from access where client like '%ghostex%'" \
-		>"$REPORT/permissions-macos-stored.txt" 2>&1 || true
+		grep -E 'Microphone|AUTHREQ_RESULT' | cut -c1-500 | tail -300 >"$REPORT/permissions-macos-log.txt" || true
 	hdiutil detach -quiet -force "$WORK/older" 2>/dev/null || true
 	hdiutil detach -quiet -force "$WORK/installer" 2>/dev/null || true
 	rm -rf "$WORK"
@@ -56,17 +57,14 @@ trap cleanup EXIT
 version() { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist"; }
 main_pid() { pgrep -xo Ghostex || true; }
 
-# Waits for a Ghostex with another pid than $1 whose own server answers. The command line would start a server itself,
-# and that one would belong to this script's bash, which GitHub lets read everything. So it is asked only once the app's
-# server runs.
+# Waits for a Ghostex with another pid than $1 whose own server answers. The command line would start a server itself, so
+# it is asked only once the app's server runs.
 wait_for_ghostex() {
 	local before="$1" started=$SECONDS pid
 	while ((SECONDS - started < 120)); do
 		pid="$(main_pid)"
 		if [[ -n "$pid" && "$pid" != "$before" ]] && pgrep -xq gxserver && sleep 3 &&
 			"$CLI" sessions >>"$REPORT/details.txt" 2>&1; then
-			who_is_responsible
-			sleep 5
 			return 0
 		fi
 		sleep 1
@@ -74,44 +72,110 @@ wait_for_ghostex() {
 	return 1
 }
 
-# Which program macOS holds responsible for Ghostex, its server and its terminals.
-who_is_responsible() {
-	local pid
-	date +%T >>"$REPORT/responsible.txt"
-	for pid in $(pgrep -x 'Ghostex|gxserver|zmx' || true); do
-		ps -o pid=,ppid=,command= -p "$pid" | cut -c1-240 >>"$REPORT/responsible.txt" || true
-		sudo launchctl procinfo "$pid" 2>/dev/null | grep -iE 'responsible' >>"$REPORT/responsible.txt" || true
-	done
+# Reads the words on the screen. `words` prints them with their middles; `words <row> <button>` prints the middle of the
+# button in the line of the row that begins with <row>.
+cat >"$WORK/words.swift" <<'SWIFT'
+import AppKit
+import Vision
+
+let arguments = CommandLine.arguments
+let shot = NSImage(contentsOfFile: arguments[1])!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+let screen = CGDisplayBounds(CGMainDisplayID())
+
+// Larger, because the fast reading below misses small letters.
+let large = CGContext(
+	data: nil, width: shot.width * 3, height: shot.height * 3, bitsPerComponent: 8, bytesPerRow: 0,
+	space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+large.interpolationQuality = .high
+large.draw(shot, in: CGRect(x: 0, y: 0, width: large.width, height: large.height))
+
+func read(_ level: VNRequestTextRecognitionLevel) throws -> [VNRecognizedText] {
+	let request = VNRecognizeTextRequest()
+	request.recognitionLevel = level
+	request.usesLanguageCorrection = false
+	try VNImageRequestHandler(cgImage: large.makeImage()!).perform([request])
+	return (request.results ?? []).compactMap { $0.topCandidates(1).first }
 }
 
-# Finds macOS's permission question. With a button's name it presses that button too, and says what the question was.
+// GitHub's macOS 27 can't load the accurate reading (seen on 27.0.1, 2026-12-28).
+let texts = try (try? read(.accurate)) ?? read(.fast)
+
+func middle(_ text: VNRecognizedText, _ part: Range<String.Index>) -> CGPoint? {
+	guard let box = try? text.boundingBox(for: part)?.boundingBox else { return nil }
+	return CGPoint(x: box.midX * screen.width, y: (1 - box.midY) * screen.height)
+}
+
+if arguments.count < 4 {
+	for text in texts {
+		if let at = middle(text, text.string.startIndex..<text.string.endIndex) { print("\(Int(at.x)) \(Int(at.y)) \(text.string)") }
+	}
+} else {
+	let row = texts.lazy.filter { $0.string.hasPrefix(arguments[2]) }
+		.compactMap { middle($0, $0.string.startIndex..<$0.string.endIndex) }.first
+	let buttons = texts.compactMap { text in
+		text.string.range(of: arguments[3], options: .backwards).flatMap { middle(text, $0) }
+	}
+	if let row, let button = buttons.min(by: { abs($0.y - row.y) < abs($1.y - row.y) }), abs(button.y - row.y) < 30 {
+		print("\(Int(button.x)) \(Int(button.y))")
+	}
+}
+SWIFT
+words() {
+	screencapture -x "$WORK/words.png"
+	"$WORK/words" "$WORK/words.png" "$@"
+}
+
+# What the Permissions page says about the microphone, once it says "$1" or after 60 s. The page asks macOS again every
+# two seconds.
+microphone() {
+	local started=$SECONDS state=""
+	while ((SECONDS - started < 60)); do
+		state="$(words | awk '
+			$3 == "Microphone" { row = $2 }
+			{ line[NR] = $2; text[NR] = $0 }
+			END {
+				for (i = 1; i <= NR; i++)
+					if (row && line[i] > row - 25 && line[i] < row + 25 && match(text[i], /(Not allowed|Allowed|Needs restart|Out of date|Can.t check)/))
+						print substr(text[i], RSTART, RLENGTH)
+			}' | head -1 || true)"
+		[[ "$state" != "$1" ]] || break
+		sleep 1
+	done
+	echo "${state:-not on the page}"
+}
+
+click() {
+	osascript -l JavaScript -e '
+		ObjC.import("CoreGraphics")
+		function run(argv) {
+			var at = $.CGPointMake(Number(argv[0]), Number(argv[1]))
+			;[$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp].forEach(function (kind) {
+				$.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), kind, at, $.kCGMouseButtonLeft))
+				delay(0.2)
+			})
+		}' "$1" "$2" >>"$REPORT/details.txt" 2>&1
+}
+
+# macOS's own permission question: its words, or nothing. With "press", its Allow is pressed.
 question() {
 	osascript -l JavaScript - "${1:-}" 2>>"$REPORT/details.txt" <<'JS'
 function run(argv) {
-	const events = Application('System Events')
-	for (const name of ['UserNotificationCenter', 'CoreServicesUIAgent', 'tccd']) {
-		const found = events.processes.whose({ name })
-		for (let i = 0; i < found.length; i++) {
-			for (const window of found[i].windows()) {
-				const left = window.uiElements()
-				const texts = []
-				const buttons = {}
-				while (left.length) {
-					const part = left.shift()
-					const role = part.role()
-					if (role === 'AXStaticText') texts.push(part.value())
-					if (role === 'AXButton') buttons[part.name() || part.title()] = part
-					try { left.push(...part.uiElements()) } catch (err) {}
-				}
-				if (!('Allow' in buttons)) continue
-				if (argv[0]) {
-					const at = buttons[argv[0]].position()
-					const size = buttons[argv[0]].size()
-					console.log(argv[0] + ' is at ' + (at[0] + size[0] / 2) + ',' + (at[1] + size[1] / 2))
-					buttons[argv[0]].actions.byName('AXPress').perform()
-				}
-				return texts.join(' / ')
+	const found = Application('System Events').processes.whose({ name: 'UserNotificationCenter' })
+	for (let i = 0; i < found.length; i++) {
+		for (const window of found[i].windows()) {
+			const left = window.uiElements()
+			const texts = []
+			let allow = null
+			while (left.length) {
+				const part = left.shift()
+				const role = part.role()
+				if (role === 'AXStaticText') texts.push(part.value())
+				if (role === 'AXButton' && ['Allow', 'OK'].includes(part.name() || part.title())) allow = part
+				try { left.push(...part.uiElements()) } catch (err) {}
 			}
+			if (!allow) continue
+			if (argv[0] === 'press') allow.actions.byName('AXPress').perform()
+			return texts.join(' ')
 		}
 	}
 	return ''
@@ -119,43 +183,40 @@ function run(argv) {
 JS
 }
 
-# Reads folder $3 in the Ghostex terminal $2 and waits for the answer or a question from macOS: "read", "question: …",
-# "refused" or "nothing".
-read_folder() {
-	local step="$1" session="$2" folder="$3" started=$SECONDS text
-	"$CLI" send-text "$session" "ls ~/$folder >'$WORK/$step.txt' 2>&1; echo \$? >'$WORK/$step.code'" >>"$REPORT/details.txt" 2>&1
-	"$CLI" send-enter "$session" >>"$REPORT/details.txt" 2>&1
-	while ((SECONDS - started < 25)); do
-		if [[ -s "$WORK/$step.code" ]]; then
-			if grep -qxF "$MARKER" "$WORK/$step.txt"; then echo read; else echo refused; fi
-			cat "$WORK/$step.txt" >>"$REPORT/details.txt"
-			return 0
-		fi
-		text="$(question || true)"
-		if [[ -n "$text" ]]; then
-			echo "question: $text"
-			return 0
-		fi
+# The welcome of a first start keeps the Permissions page's answers to itself while it is open. It can take a while to come.
+close_welcome() {
+	local started=$SECONDS skip=""
+	while [[ -z "$skip" ]] && ((SECONDS - started < 60)); do
 		sleep 1
+		skip="$(words 'Skip for now' 'Skip for now' || true)"
 	done
-	echo nothing
+	# shellcheck disable=SC2086
+	[[ -z "$skip" ]] || { click $skip; sleep 2; }
 }
 
-new_terminal() {
-	"$CLI" create-session "$1" --no-project --start --cwd "$WORK/project" >>"$REPORT/details.txt" 2>&1
-	sleep 4
+open_permissions_page() {
+	"$CLI" settings open --tab macPermissions >>"$REPORT/details.txt" 2>&1
+	sleep 2
+	osascript -e 'tell application id "com.madda.ghostex.host" to activate' -e 'delay 1' \
+		-e 'tell application "System Events" to keystroke "j" using {command down, shift down}' >>"$REPORT/details.txt" 2>&1
 }
 
-# $1 step, $2 terminal, $3 what it shows
+# $1 is the step's name: Ghostex has to find the microphone allowed, and nothing may ask.
 still_allowed() {
-	local answer
-	answer="$(read_folder "$1" "$2" Documents)"
+	local state asked
+	open_permissions_page || true
+	state="$(microphone Allowed)"
+	asked="$(question || true)"
 	picture "$1"
-	if [[ "$answer" == read ]]; then pass "$3"; else fail "$3 (macOS: $answer)"; fi
+	if [[ "$state" == Allowed && -z "$asked" ]]; then
+		pass "$1: Ghostex $(version) may use the microphone, and macOS asks nothing"
+	else
+		fail "$1: the page says \"$state\" in Ghostex $(version); macOS asks: ${asked:-nothing}"
+	fi
 }
 
 sw_vers | tee -a "$REPORT/details.txt"
-touch "$HOME/Documents/$MARKER" "$HOME/Desktop/$MARKER"
+swiftc -O -o "$WORK/words" "$WORK/words.swift" >>"$REPORT/details.txt" 2>&1 || give_up "the screen reader did not build"
 
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$WORK/older" "$OLDER"
 rm -rf "$APP"
@@ -163,16 +224,38 @@ ditto "$WORK/older/Ghostex.app" "$APP"
 open "$APP"
 wait_for_ghostex "" || give_up "before: the older Ghostex did not open"
 OLD_VERSION="$(version)"
-new_terminal before
-ANSWER="$(read_folder first-read before Documents)"
-picture first-question
-[[ "$ANSWER" == question:* ]] || give_up "before: macOS did not ask about Documents (it said: $ANSWER)"
-pass "before: Ghostex $OLD_VERSION reads Documents, and macOS asks: ${ANSWER#question: }"
-question Allow >>"$REPORT/details.txt" 2>&1 || true
-sleep 3
-picture first-question-answered
-[[ "$(cat "$WORK/first-read.code" 2>/dev/null || true)" == 0 ]] || give_up "before: Allow could not be pressed"
-pass "before: Allow lets it read Documents"
+"$CLI" create-session kept --no-project --start --cwd "$WORK/project" >>"$REPORT/details.txt" 2>&1
+close_welcome
+open_permissions_page
+STATE="$(microphone 'Not allowed')"
+[[ "$STATE" == 'Not allowed' ]] || give_up "before: the page says \"$STATE\" about the microphone in Ghostex $OLD_VERSION"
+pass "before: Ghostex $OLD_VERSION may not use the microphone yet"
+
+STARTED=$SECONDS
+BUTTON=""
+while [[ -z "$BUTTON" ]] && ((SECONDS - STARTED < 40)); do
+	sleep 2
+	BUTTON="$(words Microphone Allow || true)"
+done
+picture permissions-page
+words >>"$REPORT/words-on-the-page.txt" || true
+[[ -n "$BUTTON" ]] || give_up "before: no Allow for the microphone on the Permissions page"
+# shellcheck disable=SC2086
+click $BUTTON
+STARTED=$SECONDS
+ASKED=""
+while [[ -z "$ASKED" ]] && ((SECONDS - STARTED < 20)); do
+	sleep 1
+	ASKED="$(question || true)"
+done
+picture macos-asks
+[[ -n "$ASKED" ]] || give_up "before: macOS did not ask about the microphone"
+pass "before: macOS asks: $ASKED"
+question press >>"$REPORT/details.txt" || true
+STATE="$(microphone Allowed)"
+picture macos-answered
+[[ "$STATE" == Allowed ]] || give_up "before: Allow was pressed, and the page still says \"$STATE\""
+pass "before: Allow lets Ghostex $OLD_VERSION use the microphone"
 
 hdiutil attach -quiet -noautoopen -readonly -mountpoint "$WORK/installer" "$INSTALLER_DMG"
 BEFORE="$(main_pid)"
@@ -181,50 +264,49 @@ sleep 5
 picture close-and-install
 osascript -e 'tell application "System Events" to keystroke return' >>"$REPORT/details.txt" 2>&1
 wait_for_ghostex "$BEFORE" || give_up "after: Ghostex did not come back within 120 s"
-NEW_VERSION="$(version)"
-if [[ "$NEW_VERSION" != "$OLD_VERSION" ]]; then
-	pass "after: the installer replaced $OLD_VERSION with $NEW_VERSION"
+if [[ "$(version)" != "$OLD_VERSION" ]]; then
+	pass "after: the installer replaced $OLD_VERSION with $(version)"
 else
 	fail "after: Ghostex is still $OLD_VERSION"
 fi
-still_allowed after-open-terminal before "after: a terminal that stayed open reads Documents without a question"
-new_terminal after
-still_allowed after-new-terminal after "after: a new terminal reads Documents without a question"
+still_allowed after
 
 # What a restart of the Mac does to Ghostex, as far as this Mac allows: every program of it ends, and macOS's own
 # permission service starts afresh from what it stored.
-osascript -e 'tell application id "com.madda.ghostex.host" to quit' >>"$REPORT/details.txt" 2>&1 || true
-sleep 5
-launchctl list | awk 'tolower($3) ~ /ghostex|zmx/ { print $3 }' | while read -r job; do
-	launchctl bootout "gui/$(id -u)/$job" >>"$REPORT/details.txt" 2>&1 || true
-done
-pkill -9 -x gxserver || true
-pkill -9 -x zmx || true
-pkill -9 -x Ghostex || true
-killall tccd 2>/dev/null || true
-sudo killall tccd 2>/dev/null || true
-sleep 3
-ps -axo pid,command | grep -iE 'zmx|gxserver|Ghostex.app' | grep -v grep >>"$REPORT/details.txt" || true
-open "$APP"
-if wait_for_ghostex ""; then
+start_again() {
+	osascript -e 'tell application id "com.madda.ghostex.host" to quit' >>"$REPORT/details.txt" 2>&1 || true
+	sleep 5
+	launchctl list | awk 'tolower($3) ~ /ghostex|zmx/ { print $3 }' | while read -r job; do
+		launchctl bootout "gui/$(id -u)/$job" >>"$REPORT/details.txt" 2>&1 || true
+	done
+	pkill -9 -x gxserver || true
+	pkill -9 -x zmx || true
+	pkill -9 -x Ghostex || true
+	killall tccd 2>/dev/null || true
+	sudo killall tccd 2>/dev/null || true
+	sleep 3
+	open "$APP"
+	wait_for_ghostex ""
+}
+if start_again; then
 	SESSIONS="$("$CLI" sessions 2>&1 || true)"
 	printf '%s\n' "$SESSIONS" >>"$REPORT/details.txt"
-	if grep -qw before <<<"$SESSIONS" && grep -qw after <<<"$SESSIONS"; then
-		pass "started again: both terminals are still listed"
+	if grep -qw kept <<<"$SESSIONS"; then
+		pass "started-again: the terminal is still listed"
 	else
-		fail "started again: a terminal is missing from Ghostex"
+		fail "started-again: the terminal is gone from Ghostex"
 	fi
-	new_terminal again
-	still_allowed started-again again "started again: reads Documents without a question"
-	ANSWER="$(read_folder control again Desktop)"
-	picture control-question
-	if [[ "$ANSWER" == question:* ]]; then
-		pass "control: macOS still asks about Desktop, which nobody allowed: ${ANSWER#question: }"
-	else
-		fail "control: macOS did not ask about Desktop, so the lines above prove nothing (it said: $ANSWER)"
-	fi
+	still_allowed started-again
 else
-	fail "started again: Ghostex did not open"
+	fail "started-again: Ghostex did not open"
+fi
+
+tccutil reset Microphone com.madda.ghostex.host >>"$REPORT/details.txt" 2>&1 || true
+if start_again && open_permissions_page && [[ "$(microphone 'Not allowed')" == 'Not allowed' ]]; then
+	picture control
+	pass "control: with the permission taken away, Ghostex says so"
+else
+	fail "control: with the permission taken away, Ghostex still finds it allowed, so the lines above prove nothing"
 fi
 
 cat "$REPORT/report.txt"
