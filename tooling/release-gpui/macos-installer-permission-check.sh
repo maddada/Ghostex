@@ -27,7 +27,6 @@ INSTALLER_DMG="$2"
 REPORT="$3"
 APP=/Applications/Ghostex.app
 CLI="$APP/Contents/Resources/CLI/ghostex"
-STATES="$HOME/Library/Application Support/Ghostex/State/mac-permissions.json"
 WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/permission-check-XXXXXX")"
 mkdir -p "$REPORT" "$WORK/older" "$WORK/installer" "$WORK/project"
 FAILED=0
@@ -45,6 +44,8 @@ picture() { screencapture -x "$REPORT/$1.png" 2>/dev/null || true; }
 
 cleanup() {
 	picture last
+	find "$HOME/Library/Application Support/Ghostex" -name mac-permissions.json -print -exec cat {} \; >>"$REPORT/details.txt" 2>&1 || true
+	words >>"$REPORT/words-at-the-end.txt" 2>/dev/null || true
 	log show --last 10m --style compact --info --predicate 'subsystem == "com.apple.TCC"' 2>/dev/null |
 		grep -E 'Microphone|AUTHREQ_RESULT' | cut -c1-500 | tail -300 >"$REPORT/permissions-macos-log.txt" || true
 	hdiutil detach -quiet -force "$WORK/older" 2>/dev/null || true
@@ -71,25 +72,8 @@ wait_for_ghostex() {
 	return 1
 }
 
-# What Ghostex reads from macOS about the microphone. It reads again every two seconds while its Permissions page is open.
-# Its server writes the file only when something changed, so it is removed before each start (forget_states).
-forget_states() { rm -f "$STATES"; }
-microphone() {
-	local started=$SECONDS state
-	while ((SECONDS - started < ${1:-60})); do
-		state="$(plutil -convert json -o - "$STATES" 2>/dev/null |
-			python3 -c 'import json,sys; print(next((r["state"] for r in json.load(sys.stdin)["rows"] if r["id"] == "microphone"), ""))' 2>/dev/null || true)"
-		if [[ -n "$state" && ( -z "${2:-}" || "$state" == "$2" ) ]]; then
-			echo "$state"
-			return 0
-		fi
-		sleep 1
-	done
-	echo "${state:-no answer}"
-}
-
 # Reads the words on the screen. `words` prints them with their middles; `words <row> <button>` prints the middle of the
-# button in the line of the row that begins with $1.
+# button in the line of the row that begins with <row>.
 cat >"$WORK/words.swift" <<'SWIFT'
 import AppKit
 import Vision
@@ -116,6 +100,25 @@ SWIFT
 words() {
 	screencapture -x "$WORK/words.png"
 	"$WORK/words" "$WORK/words.png" "$@"
+}
+
+# What the Permissions page says about the microphone, once it says "$1" or after 60 s. The page asks macOS again every
+# two seconds.
+microphone() {
+	local started=$SECONDS state=""
+	while ((SECONDS - started < 60)); do
+		state="$(words | awk '
+			$3 == "Microphone" { row = $2 }
+			{ line[NR] = $2; text[NR] = $0 }
+			END {
+				for (i = 1; i <= NR; i++)
+					if (row && line[i] > row - 25 && line[i] < row + 25 && match(text[i], /(Not allowed|Allowed|Needs restart|Out of date|Can.t check)/))
+						print substr(text[i], RSTART, RLENGTH)
+			}' | head -1 || true)"
+		[[ "$state" != "$1" ]] || break
+		sleep 1
+	done
+	echo "${state:-not on the page}"
 }
 
 click() {
@@ -173,14 +176,13 @@ open_permissions_page() {
 still_allowed() {
 	local state asked
 	open_permissions_page || true
-	state="$(microphone 60)"
-	sleep 2
+	state="$(microphone Allowed)"
 	asked="$(question || true)"
 	picture "$1"
-	if [[ "$state" == allowed && -z "$asked" ]]; then
+	if [[ "$state" == Allowed && -z "$asked" ]]; then
 		pass "$1: Ghostex $(version) may use the microphone, and macOS asks nothing"
 	else
-		fail "$1: the microphone is $state in Ghostex $(version); macOS asks: ${asked:-nothing}"
+		fail "$1: the page says \"$state\" in Ghostex $(version); macOS asks: ${asked:-nothing}"
 	fi
 }
 
@@ -190,14 +192,13 @@ swiftc -O -o "$WORK/words" "$WORK/words.swift" >>"$REPORT/details.txt" 2>&1 || g
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$WORK/older" "$OLDER"
 rm -rf "$APP"
 ditto "$WORK/older/Ghostex.app" "$APP"
-forget_states
 open "$APP"
 wait_for_ghostex "" || give_up "before: the older Ghostex did not open"
 OLD_VERSION="$(version)"
 "$CLI" create-session kept --no-project --start --cwd "$WORK/project" >>"$REPORT/details.txt" 2>&1
 open_permissions_page
-STATE="$(microphone 60)"
-[[ "$STATE" == notAllowed ]] || give_up "before: the microphone is $STATE in Ghostex $OLD_VERSION, expected notAllowed"
+STATE="$(microphone 'Not allowed')"
+[[ "$STATE" == 'Not allowed' ]] || give_up "before: the page says \"$STATE\" about the microphone in Ghostex $OLD_VERSION"
 pass "before: Ghostex $OLD_VERSION may not use the microphone yet"
 
 STARTED=$SECONDS
@@ -221,9 +222,9 @@ picture macos-asks
 [[ -n "$ASKED" ]] || give_up "before: macOS did not ask about the microphone"
 pass "before: macOS asks: $ASKED"
 question press >>"$REPORT/details.txt" || true
-STATE="$(microphone 30 allowed)"
+STATE="$(microphone Allowed)"
 picture macos-answered
-[[ "$STATE" == allowed ]] || give_up "before: Allow was pressed, and the microphone is still $STATE"
+[[ "$STATE" == Allowed ]] || give_up "before: Allow was pressed, and the page still says \"$STATE\""
 pass "before: Allow lets Ghostex $OLD_VERSION use the microphone"
 
 hdiutil attach -quiet -noautoopen -readonly -mountpoint "$WORK/installer" "$INSTALLER_DMG"
@@ -231,7 +232,6 @@ BEFORE="$(main_pid)"
 open "$WORK/installer/Install Ghostex.app"
 sleep 5
 picture close-and-install
-forget_states
 osascript -e 'tell application "System Events" to keystroke return' >>"$REPORT/details.txt" 2>&1
 wait_for_ghostex "$BEFORE" || give_up "after: Ghostex did not come back within 120 s"
 if [[ "$(version)" != "$OLD_VERSION" ]]; then
@@ -255,7 +255,6 @@ start_again() {
 	killall tccd 2>/dev/null || true
 	sudo killall tccd 2>/dev/null || true
 	sleep 3
-	forget_states
 	open "$APP"
 	wait_for_ghostex ""
 }
@@ -273,7 +272,8 @@ else
 fi
 
 tccutil reset Microphone com.madda.ghostex.host >>"$REPORT/details.txt" 2>&1 || true
-if start_again && open_permissions_page && [[ "$(microphone 60)" == notAllowed ]]; then
+if start_again && open_permissions_page && [[ "$(microphone 'Not allowed')" == 'Not allowed' ]]; then
+	picture control
 	pass "control: with the permission taken away, Ghostex says so"
 else
 	fail "control: with the permission taken away, Ghostex still finds it allowed, so the lines above prove nothing"
