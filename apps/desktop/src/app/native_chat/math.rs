@@ -11,11 +11,11 @@
 
 use super::appearance::ChatAppearance;
 use crate::app::native_chat::cursor::ChatCursor as _;
-use crate::app::window::native_modal_kit::sideways_room::sideways_scroller;
 use gpui::{
     App, ClipboardItem, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Rgba,
     ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div, img, px, svg,
 };
+use gpui_base::horizontal_scroller;
 use gpui_component::text::{
     InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode, MarkdownParseContext,
     MarkdownPlugin, markdown_ast,
@@ -274,7 +274,7 @@ impl MarkdownPlugin for MathPlugin {
                                     .h(px(typeset.height)),
                             ),
                     )
-                    .child(sideways_scroller(&scroll)),
+                    .child(horizontal_scroller(&scroll)),
             )
             .into_any_element()
     }
