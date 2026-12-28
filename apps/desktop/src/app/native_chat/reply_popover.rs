@@ -86,6 +86,12 @@ pub(in crate::app::native_chat) struct ReplyPopoverState {
     pub(super) handle: Option<gpui::WindowHandle<Root>>,
     /// The open card's field, for Dictate and the pictures saved into it (reply_attachments.rs).
     pub(super) input: Option<WeakEntity<TextareaState>>,
+    /// The draft that field writes to, once it closed too, until its words are sent; the session's
+    /// one when `None`.
+    row: Option<String>,
+    /// gxserver keeps a suggestion's own drafts apart (`ownDrafts`). An older one would hand them to
+    /// every app and phone as the session's Reply, so it gets none.
+    keeps_own: bool,
     /// Pictures being saved into it, and why the last one could not be.
     pub(super) pending: usize,
     pub(super) attach_error: Option<String>,
@@ -743,6 +749,10 @@ impl NativeChatView {
                 }
                 return;
             };
+            let own = answer
+                .as_ref()
+                .and_then(|answer| answer["ownDrafts"].as_object());
+            chat.reply_popover.keeps_own = own.is_some();
             let scope = chat.kept_reply_key("");
             // A draft kept per row before one draft per session becomes the session's one when it
             // has none yet, and the old rows go.
@@ -763,18 +773,17 @@ impl NativeChatView {
                         seen: false,
                     });
                 }
+                for (row, text) in own.into_iter().flatten() {
+                    if let Some(text) = text.as_str() {
+                        kept.entry(format!("{scope}{row}"))
+                            .or_insert_with(|| KeptReply {
+                                text: text.to_owned(),
+                                seen: false,
+                            });
+                    }
+                }
                 for (row, text) in drafts {
                     if row == SESSION_REPLY_ROW {
-                        continue;
-                    }
-                    if ghostex_gx_chat_core::extras::suggestion_queue::is_own_draft(row) {
-                        if let Some(text) = text.as_str() {
-                            kept.entry(format!("{scope}{row}"))
-                                .or_insert_with(|| KeptReply {
-                                    text: text.to_owned(),
-                                    seen: false,
-                                });
-                        }
                         continue;
                     }
                     legacy.push(row.clone());
@@ -815,6 +824,27 @@ impl NativeChatView {
             .unwrap_or_default()
     }
 
+    /// The draft of the Reply card's field, open or just closed: the session's one, or a
+    /// suggestion's own (`ReplyPopoverState::row`).
+    pub(super) fn kept_field_reply(&self) -> String {
+        let row = (self.reply_popover.row.as_deref()).unwrap_or(SESSION_REPLY_ROW);
+        kept_replies()
+            .get(&self.kept_reply_key(row))
+            .map(|draft| draft.text.clone())
+            .unwrap_or_default()
+    }
+
+    /// [`Self::keep_session_reply`] for the draft that field writes to.
+    pub(super) fn keep_field_reply(&mut self, text: &str, cx: &mut Context<Self>) {
+        match self.reply_popover.row.clone() {
+            Some(row) if row != SESSION_REPLY_ROW => {
+                keep_reply(&self.kept_reply_key(&row), text, false);
+                self.note_reply_edit(row, cx);
+            }
+            _ => self.keep_session_reply(text, cx),
+        }
+    }
+
     /// Whether the session currently has unsent text in its Reply draft, driving the top-right dot
     /// on inline Reply buttons under questions (never on the Inbox dock's Reply buttons).
     pub(super) fn has_reply_draft(&self) -> bool {
@@ -837,9 +867,8 @@ impl NativeChatView {
     /// the session's one draft and a suggestion's own ones (any other row read back becomes the
     /// session's).
     fn note_reply_edit(&mut self, row: String, cx: &mut Context<Self>) {
-        if row != SESSION_REPLY_ROW
-            && !ghostex_gx_chat_core::extras::suggestion_queue::is_own_draft(&row)
-        {
+        let own = ghostex_gx_chat_core::extras::suggestion_queue::is_own_draft(&row);
+        if row != SESSION_REPLY_ROW && !(own && self.reply_popover.keeps_own) {
             return;
         }
         self.reply_popover.unsaved.insert(row);
@@ -1470,8 +1499,10 @@ impl ReplyPopover {
         // redraws as they change.
         let mut observers = Vec::new();
         if let Some(view) = chat.upgrade() {
+            let row = kept.as_ref().map(|(_, row, _)| row.clone());
             view.update(cx, |view, _| {
                 view.reply_popover.input = Some(input.downgrade());
+                view.reply_popover.row = row;
                 view.reply_popover.pending = 0;
                 view.reply_popover.attach_error = None;
             });
@@ -1582,6 +1613,7 @@ impl ReplyPopover {
             let sent = action.is_some() && !reply.trim().is_empty();
             let _ = self.chat.update(cx, |chat, cx| {
                 if sent {
+                    chat.reply_popover.row = None;
                     chat.forget_kept_replies(vec![row], cx);
                 } else {
                     // Closed without sending: saved now rather than after the pause.

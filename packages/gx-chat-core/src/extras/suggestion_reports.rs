@@ -9,6 +9,7 @@
 //! apps/mobile/app/src/chat/native/cards/SuggestionReports.tsx (the phone's).
 
 use ghostex_gx_protocol::suggestion_types;
+use ghostex_gx_protocol::suggestion_types::WHY_DRAFT;
 use serde_json::{json, Value};
 
 use super::inbox_statuses::sent_label;
@@ -103,9 +104,6 @@ pub(super) fn count_label(note: &Value) -> String {
     .collect::<Vec<_>>()
     .join(" ")
 }
-
-/// What follows a suggestion's key in the row the reason's draft is kept under.
-pub(super) const WHY_DRAFT: &str = ":why";
 
 /// The Reply box that dismisses a suggestion with the user's reason, which the next agent that
 /// comes across the same thing reads. `null` while gxserver keeps none.

@@ -8,6 +8,7 @@
 //! row and its popup) and apps/mobile/app/src/chat/native/composer/QueueList.tsx (the phone's).
 
 use ghostex_gx_protocol::suggestion_types;
+use ghostex_gx_protocol::suggestion_types::COMMENT_DRAFT;
 use serde_json::{json, Map, Value};
 
 use super::inbox_statuses::{note_key, notes};
@@ -37,19 +38,12 @@ pub(super) fn do_it_label(state: &ChatState) -> &'static str {
     }
 }
 
-/// What follows a suggestion's key in the row its comment's draft is kept under.
-const COMMENT_DRAFT: &str = ":comment";
-
 /// Where the comment typed for the suggestion with row key `key` is kept until it is queued.
 pub(super) fn comment_key(key: &str) -> String {
     format!("{key}{COMMENT_DRAFT}")
 }
 
-/// Whether the Reply draft row `row` is one suggestion's own (its comment, or why it is
-/// dismissed), which never becomes the session's one Reply draft.
-pub fn is_own_draft(row: &str) -> bool {
-    row.ends_with(COMMENT_DRAFT) || row.ends_with(super::suggestion_reports::WHY_DRAFT)
-}
+pub use ghostex_gx_protocol::suggestion_types::is_own_draft;
 
 /// The Reply box that queues suggestion `id` with the user's words about it, both in one message.
 /// `null` while gxserver takes none: an older one would queue it and drop the words.

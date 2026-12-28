@@ -616,6 +616,8 @@ impl InboxPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The other box may be open with words in it (Reply, then Comment + queue).
+        self.close_run_reply(cx);
         let InboxStepId(key) = on;
         let unsent = (self.app.upgrade())
             .and_then(|app| app.update(cx, |app, _| app.take_unsent_inbox_words(on, write)));

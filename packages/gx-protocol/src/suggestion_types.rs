@@ -66,6 +66,17 @@ pub const COMMENT_AND_QUEUE: &str = "Comment + queue";
 pub const COMMENT_HINT: &str = "Your comment goes to the agent with this suggestion\u{2026}";
 /// How the queue's message starts the user's comment, on a line of its own after the suggestion.
 pub const COMMENT_LINE: &str = "The user's comment on this suggestion:";
+
+/// What the draft rows of a suggestion's own words end in: a comment that goes with it, and why it
+/// is dismissed.
+pub const COMMENT_DRAFT: &str = ":comment";
+pub const WHY_DRAFT: &str = ":why";
+
+/// Whether the Reply draft row `row` is one suggestion's own, which never becomes the session's one
+/// Reply draft. gxserver keeps and answers these apart (`ownDrafts`, session_reply_drafts.rs).
+pub fn is_own_draft(row: &str) -> bool {
+    row.ends_with(COMMENT_DRAFT) || row.ends_with(WHY_DRAFT)
+}
 /// What was done with one after [`QUEUE_IT`], and its way out of the queue at the chat box.
 pub const QUEUED: &str = "Queued";
 pub const TAKE_BACK: &str = "Take back";

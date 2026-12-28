@@ -935,6 +935,16 @@ pub(crate) fn handle_needs_you_request_with_window(
                 let _lock = store::write_lock();
                 let session = session_of(repository, &owner.0, &owner.1)?;
                 let mut record = NeedsYouRecord::of(&session);
+                // The user's words are about what the card says now, so it stays until they went.
+                if (record.statuses.iter()).any(|note| {
+                    note.id.eq_ignore_ascii_case(&tag)
+                        && note.is_queued()
+                        && !note.comment.is_empty()
+                }) {
+                    return Err(bad(format!(
+                        "The user queued {tag} with a comment, so it stays and goes to the agent with their words."
+                    )));
+                }
                 let session = format!("{project_id}:{session_id}");
                 match record.withdraw(&tag, &session, owner == key) {
                     None => return Err(bad(format!("{tag} is not a status of this session."))),

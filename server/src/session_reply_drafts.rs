@@ -18,8 +18,13 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use crate::domain::DomainStateError;
+use ghostex_gx_protocol::suggestion_types::is_own_draft;
 
 const KEY_PREFIX: &str = "sessionReplyDrafts:";
+/// Where a suggestion's own words are kept (`is_own_draft`), answered as `ownDrafts`. Apart from the
+/// rest, because an app or phone from before them takes every row it reads in `drafts` into the
+/// session's one Reply draft and drops it here.
+const OWN_KEY_PREFIX: &str = "sessionOwnReplyDrafts:";
 /// A draft's longest text, and the most rows one session keeps (the oldest go first).
 const MAX_TEXT_CHARS: usize = 20_000;
 const MAX_ROWS: usize = 200;
@@ -86,7 +91,7 @@ fn updated_at(draft: &Value) -> Option<DateTime<Utc>> {
 }
 
 /// `/api/sessionReplyDrafts`: `{ projectId, sessionId, op }`.
-/// - `list` (the default): answers `{ drafts: { <row>: <text> } }`.
+/// - `list` (the default): answers `{ drafts: { <row>: <text> }, ownDrafts: { <row>: <text> } }`.
 /// - `set`: `{ row, text }` keeps `text` as the row's draft, an empty `text` drops it.
 /// - `drop`: `{ rows: [<row>] }` drops those rows' drafts (sent, or their question gone).
 ///
@@ -100,7 +105,9 @@ pub fn handle(db: &Connection, params: &Map<String, Value>) -> Result<Value, Dom
         ));
     };
     let key = format!("{KEY_PREFIX}{project_id}:{session_id}");
+    let own_key = format!("{OWN_KEY_PREFIX}{project_id}:{session_id}");
     let mut drafts = read(db, &key)?;
+    drafts.extend(read(db, &own_key)?);
     let before = drafts.len();
     let mut changed = false;
     // Stale ones go whenever the session's drafts are read.
@@ -152,12 +159,50 @@ pub fn handle(db: &Connection, params: &Map<String, Value>) -> Result<Value, Dom
             )))
         }
     }
+    let (own, drafts): (Map<String, Value>, Map<String, Value>) =
+        drafts.into_iter().partition(|(row, _)| is_own_draft(row));
     if changed {
         write(db, &key, &drafts)?;
+        write(db, &own_key, &own)?;
     }
-    let texts: Map<String, Value> = drafts
-        .iter()
-        .map(|(row, draft)| (row.clone(), draft.get("text").cloned().unwrap_or_default()))
-        .collect();
-    Ok(json!({ "drafts": texts }))
+    let texts = |drafts: Map<String, Value>| -> Map<String, Value> {
+        drafts
+            .into_iter()
+            .map(|(row, draft)| (row, draft.get("text").cloned().unwrap_or_default()))
+            .collect()
+    };
+    Ok(json!({ "drafts": texts(drafts), "ownDrafts": texts(own) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An installed phone moves every row in `drafts` into its one Reply draft and drops the row.
+    #[test]
+    fn a_suggestions_own_words_stay_out_of_what_older_apps_take() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT, updatedAt TEXT)",
+        )
+        .unwrap();
+        let call = |extra: Value| {
+            let mut params = json!({ "projectId": "P1", "sessionId": "G1" });
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            handle(&db, params.as_object().unwrap()).unwrap()
+        };
+        let comment = "status-note:S3:comment";
+        call(json!({ "op": "set", "row": "reply", "text": "A reply" }));
+        call(json!({ "op": "set", "row": comment, "text": "Only gusts" }));
+        let both =
+            json!({ "drafts": { "reply": "A reply" }, "ownDrafts": { comment: "Only gusts" } });
+        assert_eq!(call(json!({ "op": "list" })), both);
+        assert_eq!(
+            call(json!({ "op": "drop", "rows": [comment] })),
+            json!({ "drafts": { "reply": "A reply" }, "ownDrafts": {} })
+        );
+    }
 }
