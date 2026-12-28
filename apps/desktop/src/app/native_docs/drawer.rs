@@ -147,6 +147,7 @@ impl GhostexGpuiApp {
             self.native_docs.drawer_focus = None;
             #[cfg(not(target_os = "macos"))]
             if slide_away && view.size.width > px(0.0) && self.native_docs_drawer_sliding_away() {
+                self.native_docs.drawer_synced = true;
                 if let Some(drawer) = self.native_docs.drawer.as_mut() {
                     drawer.shown = false;
                 }
@@ -464,12 +465,6 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (Some(p), Some(frame)) = (
-            self.native_docs.palette.clone(),
-            self.native_docs.drawer_frame,
-        ) else {
-            return div().into_any_element();
-        };
         if self
             .native_docs
             .drawer
@@ -481,6 +476,12 @@ impl GhostexGpuiApp {
             window.set_background_wallpaper(false);
             return div().into_any_element();
         }
+        let (Some(p), Some(frame)) = (
+            self.native_docs.palette.clone(),
+            self.native_docs.drawer_frame,
+        ) else {
+            return div().into_any_element();
+        };
         let origin = self.native_docs_drawer_origin();
         sync_overlay_window_glass(window, point(-origin.x, -origin.y));
         if let Some(input) = self.native_docs.drawer_focus.take() {
