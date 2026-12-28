@@ -69,6 +69,18 @@ struct Picture {
     stale: bool,
 }
 
+impl Picture {
+    /// Whether it still shows what the chat drew. On Linux and Windows it reads the images in it
+    /// from where the window keeps them, and once one is let go another can take its place, also
+    /// one of another chat.
+    fn is_whole(&self) -> bool {
+        self.group
+            .borrow()
+            .as_ref()
+            .is_none_or(PaintedGroup::is_whole)
+    }
+}
+
 /// Who is listened to for changes of a picture's chat.
 struct Watched {
     view: EntityId,
@@ -389,6 +401,9 @@ impl Pictures {
             return How::Picture;
         }
         if let Some(picture) = self.kept.get(&look.id) {
+            if !picture.is_whole() {
+                return How::Live;
+            }
             let fits = same_size(picture.place.size, look.place.size);
             if self.sliding && !fits {
                 self.due_in(self.turn_in());
@@ -479,11 +494,14 @@ impl Pictures {
                 return;
             };
             picture.stale = true;
+            let whole = picture.is_whole();
             let fresh = if small { FRESH_SMALL } else { FRESH };
             let wait = fresh.saturating_sub(picture.taken.elapsed());
             drop(pictures);
             // Nothing may move for a while with an island or a gap in hand.
-            if small || sliding {
+            if !whole {
+                cx.notify();
+            } else if small || sliding {
                 stage.draw_again_in(wait, cx);
             }
         });
