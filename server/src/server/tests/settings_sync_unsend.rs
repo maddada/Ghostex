@@ -25,7 +25,7 @@ fn started_off() -> Value {
     }))
 }
 
-fn synced(computer: &Computer, key: &str) -> Option<Value> {
+fn sync_state(computer: &Computer) -> Value {
     let db = crate::storage::open_gxserver_database(&computer.state.paths).expect("database");
     let saved: String = db
         .query_row(
@@ -34,8 +34,33 @@ fn synced(computer: &Computer, key: &str) -> Option<Value> {
             |row| row.get(0),
         )
         .expect("sync state");
-    let saved: Value = serde_json::from_str(&saved).expect("sync state");
-    let entry = &saved["entries"][key];
+    serde_json::from_str(&saved).expect("sync state")
+}
+
+fn change_sync_state(computer: &Computer, change: impl FnOnce(&mut Value)) {
+    let mut state = sync_state(computer);
+    change(&mut state);
+    let db = crate::storage::open_gxserver_database(&computer.state.paths).expect("database");
+    db.execute(
+        "UPDATE metadata SET value = ?1 WHERE key = 'settingsSync'",
+        [state.to_string()],
+    )
+    .expect("sync state");
+}
+
+/// What a version from before Unsend leaves of this computer's baseline.
+fn forget_unsend(state: &mut Value) {
+    let baseline = state["valueBaselines"]["always"]
+        .as_object_mut()
+        .expect("baseline");
+    let before = baseline.len();
+    baseline.retain(|key, _| !key.contains("chatUnsend"));
+    assert!(baseline.len() < before);
+}
+
+fn synced(computer: &Computer, key: &str) -> Option<Value> {
+    let state = sync_state(computer);
+    let entry = &state["entries"][key];
     (!entry["value"].is_null()).then(|| entry["value"].clone())
 }
 
@@ -120,4 +145,42 @@ async fn a_new_users_computers_stay_off_until_they_turn_it_on() {
     desk.write(on);
     meet(&mut desk, &mut laptop).await;
     assert_eq!(laptop.settings()["chatUnsend"], json!(true));
+}
+
+#[tokio::test]
+async fn a_new_computer_that_went_back_a_version_and_updated_never_turns_it_off() {
+    let mut desk = Computer::new("S1a", existing(json!({}))).await;
+    let mut laptop = Computer::new("S2b", started_off()).await;
+    meet(&mut desk, &mut laptop).await;
+    change_sync_state(&laptop, forget_unsend);
+    meet(&mut desk, &mut laptop).await;
+    assert_eq!(synced(&laptop, "always/setting/chatUnsend"), None);
+    assert_ne!(desk.settings()["chatUnsend"], json!(false));
+    assert_ne!(desk.settings()["chatUnsendAsked"], json!(true));
+}
+
+#[tokio::test]
+async fn a_new_computer_never_answers_a_deletion_with_how_it_started() {
+    let mut desk = Computer::new("S1a", existing(json!({}))).await;
+    let mut old = Computer::new("S3c", existing(json!({}))).await;
+    meet(&mut desk, &mut old).await;
+    desk.write(existing(json!({ "chatUnsendSeconds": 9 })));
+    meet(&mut desk, &mut old).await;
+    // The deletion a version from before Unsend sent, as new as the edit it is made from.
+    for computer in [&desk, &old] {
+        change_sync_state(computer, |state| {
+            let mut entry = state["entries"]["always/setting/chatUnsendSeconds"].clone();
+            assert!(entry["hlc"].is_string());
+            entry["key"] = json!("always/setting/chatUnsend");
+            entry["value"] = Value::Null;
+            state["entries"]["always/setting/chatUnsend"] = entry;
+        });
+    }
+    let mut laptop = Computer::new("S2b", started_off()).await;
+    meet(&mut desk, &mut laptop).await;
+    assert_ne!(
+        synced(&desk, "always/setting/chatUnsend"),
+        Some(json!(false))
+    );
+    assert_ne!(desk.settings()["chatUnsend"], json!(false));
 }

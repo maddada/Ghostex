@@ -188,7 +188,7 @@ fn is_dropped_setting(entry: &SyncEntry) -> bool {
 
 impl Engine<'_> {
     /// The settings `incoming` deletes, each with the value to keep: the synced one, else what this
-    /// computer has.
+    /// computer has, unless that is only how Unsend started here (unsend_start.rs).
     pub(super) fn settings_dropped_by(&self, incoming: &[SyncEntry]) -> Vec<(String, Value)> {
         incoming
             .iter()
@@ -200,6 +200,9 @@ impl Engine<'_> {
                     .get(&entry.key)
                     .and_then(|known| known.value.clone());
                 let value = synced.or_else(|| {
+                    if self.unsend_only_started_so(&entry.key) {
+                        return None;
+                    }
                     let (mut own, _) =
                         category_setting_values(key_category(&entry.key), self.settings());
                     own.remove(&entry.key)
@@ -504,16 +507,15 @@ impl Engine<'_> {
                     defaults.remove(&key);
                 }
             }
-            let first_sync = !self.store.value_baselines.contains_key(prefix);
-            if prefix == ALWAYS_CATEGORY && first_sync {
-                self.unsend_before_first_sync(&mut defaults);
+            if prefix == ALWAYS_CATEGORY {
+                self.unsend_start_is_no_choice(&mut defaults);
             }
             // The Session Tags list an older app saved without the status entries went in with
             // them put back; the baseline still takes the list as saved here (sidebar_tags.rs).
             let repaired_key = (prefix == SIDEBAR_ORGANIZATION
                 && self.keep_status_entries_exported(&current))
             .then(super::sidebar_tags::tag_list_key);
-            if first_sync {
+            if !self.store.value_baselines.contains_key(prefix) {
                 self.start_copy_over(prefix, &current)?;
             }
             match self.store.value_baselines.get(prefix).cloned() {

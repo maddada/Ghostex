@@ -5,7 +5,8 @@
 use std::collections::BTreeSet;
 
 use ghostex_gx_core::settings_sync::{
-    is_seed_hlc, seed_hlc, seed_hlc_since, setting_sync_key, SyncEntry, ALWAYS_CATEGORY,
+    is_seed_hlc, seed_hlc, seed_hlc_since, setting_of_sync_key, setting_sync_key, SyncEntry,
+    ALWAYS_CATEGORY,
 };
 use ghostex_settings_catalog::unsend::{self, ASKED_KEY, SWITCH_KEY};
 use serde_json::{json, Value};
@@ -18,11 +19,12 @@ use super::engine::{now_ms, Engine};
 pub(super) const STARTED_KEY: &str = "always/unsendStarted";
 
 impl Engine<'_> {
-    /// Before this computer's first sync: what it saved at its first start counts as a default, and
-    /// an answer already given counts as a choice.
+    /// For what this computer seeds, which only its first sync and a setting new to its baseline
+    /// do: what it saved at its first start counts as a default, and an answer already given counts
+    /// as a choice.
     ///
-    /// CDXC:SessionChat 2026-12-28 WHY: `chatUnsend` always syncs, and an existing user who never touched it has synced nothing. The off a new install saves would have filled that gap and turned Unsend off on all of their computers the day they added one.
-    pub(super) fn unsend_before_first_sync(&self, defaults: &mut BTreeSet<String>) {
+    /// CDXC:SessionChat 2026-12-28 WHY: `chatUnsend` always syncs, and an existing user who never touched it has synced nothing. The off a new install saves would have filled that gap and turned Unsend off on all of their computers the day they added one. That holds after the first sync too: a computer that went back to a version without Unsend loses the two keys from its baseline, and seeds them again once it updates.
+    pub(super) fn unsend_start_is_no_choice(&self, defaults: &mut BTreeSet<String>) {
         let Some(settings) = self.settings().and_then(Value::as_object) else {
             return;
         };
@@ -40,6 +42,19 @@ impl Engine<'_> {
         } else if settings.get(ASKED_KEY) == Some(&Value::Bool(true)) {
             defaults.remove(&switch);
         }
+    }
+
+    /// Whether this computer has nothing to say about `key` but how Unsend started here.
+    pub(super) fn unsend_only_started_so(&self, key: &str) -> bool {
+        let Some(settings) = self.settings().and_then(Value::as_object) else {
+            return false;
+        };
+        unsend::started_off(settings)
+            && match setting_of_sync_key(key) {
+                Some(SWITCH_KEY) => !unsend::is_on(settings),
+                Some(ASKED_KEY) => true,
+                _ => false,
+            }
     }
 
     /// After this computer's edits: "Keep it on" changes no setting, so the answer takes the switch
