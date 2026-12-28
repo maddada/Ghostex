@@ -74,6 +74,11 @@ fn settle_with_ids(
                 RpcOutcome::Ok { result } => Ok(result),
                 RpcOutcome::Err { message, .. } => Err(message.clone()),
             };
+            crate::session::sends::settle_press_message(
+                state,
+                *request_id,
+                answer.as_ref().map(|result| *result).map_err(|_| ()),
+            );
             if let Some(more) = crate::extras::session_details::settle::settle_rpc(
                 state,
                 *request_id,

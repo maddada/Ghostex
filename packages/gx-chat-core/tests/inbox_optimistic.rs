@@ -2526,3 +2526,72 @@ fn a_reply_to_a_card_answered_elsewhere_gives_its_words_back() {
         }
     }
 }
+
+fn queue_row(id: &str, state: &str, error: Value) -> Value {
+    json!({
+        "id": id, "text": format!("Message {id}"), "state": state, "errorMessage": error,
+        "createdAt": "2026-12-20T10:00:00Z", "updatedAt": "2026-12-20T10:00:00Z",
+    })
+}
+
+/// Retry and Edit on a waiting message show on the press, and a refusal puts the row back.
+#[test]
+fn retry_and_edit_on_a_waiting_message_show_on_the_press() {
+    let failed = queue_row("a", "failed", json!("No answer"));
+    let waits = queue_row("a", "queued", Value::Null);
+    let edit = json!({ "type": "removeQueue", "promptId": "a", "edit": true });
+    let retry = json!({ "type": "retryQueue", "promptId": "a" });
+    for (row, press, state, label) in [
+        (failed, retry, "queued", ""),
+        (waits, edit, "queued", "Back to the chat box\u{2026}"),
+    ] {
+        let mut host = TestHost::new("local");
+        host.send_snapshot_frame(1, Some("agent-1"), json!({}));
+        host.send_state_frame(json!({ "queue": [row] }));
+        host.clear_rpcs();
+        let shown = |host: &TestHost| {
+            let prompts = serde_json::to_value(&host.core.document().queue.prompts).unwrap();
+            let row = prompts[0].clone();
+            (
+                row["state"].as_str().unwrap_or_default().to_string(),
+                row["waitLabel"].as_str().unwrap_or_default().to_string(),
+            )
+        };
+        let before = shown(&host);
+        assert!(!before.0.is_empty(), "the row is there");
+        host.action(press);
+        assert_eq!(shown(&host), (state.to_string(), label.to_string()));
+        let call = host.pending_rpcs[0].0;
+        host.settle_rpc_err(call, Some("badRequest"), "Not now.");
+        assert_eq!(shown(&host), before, "refused");
+    }
+}
+
+/// A deleted side chat leaves its menu on the press and comes back when it could not be deleted.
+#[test]
+fn a_deleted_side_chat_leaves_on_the_press() {
+    let mut host = TestHost::new("local");
+    host.send_snapshot_frame(
+        1,
+        Some("agent-1"),
+        json!({ "sideChats": [
+            { "projectId": "proj-1", "sessionId": "G7", "title": "One", "lifecycleState": "running" },
+            { "projectId": "proj-1", "sessionId": "G8", "title": "Two", "lifecycleState": "running" },
+        ] }),
+    );
+    host.clear_rpcs();
+    let titles = |host: &TestHost| {
+        let document = serde_json::to_value(host.core.document()).unwrap();
+        let rows = document["sideChatsPanel"]["rows"].as_array().cloned();
+        rows.unwrap_or_default()
+            .iter()
+            .map(|row| row["title"].as_str().unwrap_or_default().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&host), ["One", "Two"]);
+    host.action(json!({ "type": "deleteSideChat", "sessionId": "G7" }));
+    assert_eq!(titles(&host), ["Two"]);
+    let call = host.pending_rpcs[0].0;
+    host.settle_rpc_err(call, Some("badRequest"), "Not now.");
+    assert_eq!(titles(&host), ["One", "Two"]);
+}

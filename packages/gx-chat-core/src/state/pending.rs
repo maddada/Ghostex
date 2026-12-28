@@ -34,6 +34,9 @@ pub struct PendingState {
     /// The bubbles of the answer that leaves its Undo right now, for the send it makes to take
     /// over (`session/sends.rs` `release_cards`). Empty between turns.
     pub leaving_cards: Vec<String>,
+    /// The bubbles of messages a press outside the chat box sent, by their call's id
+    /// (`session/sends.rs` `begin_press_message`).
+    pub press_messages: std::collections::BTreeMap<u64, String>,
     /// Since when the agent has been idle with an accepted send still not in the transcript
     /// (`session/unrecorded.rs`).
     pub unrecorded_idle_since_ms: Option<i64>,

@@ -210,13 +210,15 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         }
         ActionKind::RetryQueue => {
             crate::composer::delivery_card::note_retry(state, string_param(action, "promptId"));
-            queue_rpc(
+            let prompt_id = string_param(action, "promptId");
+            let effects = queue_rpc(
                 state,
                 ChatRpcMethod::UpdateSessionChatQueuedPrompt,
-                json!({ "promptId": string_param(action, "promptId"), "retry": true }),
+                json!({ "promptId": prompt_id, "retry": true }),
                 state.composer.transport.update_queued_prompt,
                 None,
-            )
+            );
+            show_press(state, effects, |_| queue_press::retry(prompt_id))
         }
         ActionKind::PauseQueue => {
             let prompt_id = string_param(action, "promptId");
@@ -1305,7 +1307,7 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         // Edit's row leaves with the answer that brings its words.
         (Some(original), Some(request_id)) => {
             crate::composer::queue_edit::begin(state, request_id, original);
-            effects
+            show_press(state, effects, |_| queue_press::take_back(&prompt_id))
         }
         _ => show_press(state, effects, |state| {
             queue_press::delete(state, &prompt_id)
