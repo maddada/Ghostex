@@ -6,8 +6,7 @@
 //! User: "i want "New session" to have a dropdown next to it", and of its menu: "make the width of this dropdown match the actual button if possible (if the text of those won't be cut off)". The rows are gx-core's `new_session_menu`. This brings back the arrow the user had removed on 2026-11-24; what they said then of the button itself stays:
 //! Clicking it (and Cmd+N) creates a Native draft directly in the open session's project (or Main Hub when none is
 //! open), selects it under that project's Drafts, and opens its empty chat, with no picker.
-//! The button keeps the usage cards' neutral fills (`usage_card_fills`, native_sidebar/usage.rs)
-//! and shows its shortcut on hover or keyboard focus so resting width never shifts.
+//! The button has no fill at rest (since 2026-12-28, top_rows.rs) and shows its shortcut on hover or keyboard focus so resting width never shifts.
 //! SEE-ALSO: native_sidebar/render.rs and selectors.rs (where the row goes), native_sidebar/unified/header.rs, apps/gpui-web/src/app/web_host/new_thread_picker.rs (the web build's `start_new_agent_session`).
 //!
 //! CDXC:Sidebar 2026-12-24 DECISION:
@@ -23,8 +22,7 @@ use ghostex_gx_core::{menu_to_json, new_session_menu};
 
 use super::appearance::SidebarAppearance;
 use super::top_rows::{
-    TOP_ROW_END_GAP, TOP_ROW_ICON, TOP_ROW_ICON_GAP, TOP_ROW_PADDING, TOP_ROW_TEXT,
-    top_row_in_sidebar,
+    TOP_ROW_ICON, TOP_ROW_ICON_GAP, TOP_ROW_PADDING, TOP_ROW_TEXT, top_row_in_sidebar,
 };
 use crate::GhostexGpuiApp;
 
@@ -50,7 +48,7 @@ fn button_width(
     arrow: f32,
     scale: f32,
 ) -> f32 {
-    (sidebar_width - insets.left - insets.right) / scale - arrow - TOP_ROW_END_GAP
+    (sidebar_width - insets.left - insets.right) / scale - arrow
 }
 
 /// Whether the sidebar draws the New session row (`sidebarShowNewSessionButton`, on by default).
@@ -86,7 +84,7 @@ impl GhostexGpuiApp {
         };
         let insets = self.native_sidebar_side_insets(scale);
         let label = ghostex_i18n::tr(LABEL);
-        let row = self.top_row(appearance, true);
+        let row = self.top_row(appearance);
         let width = button_width(sidebar_width, insets, row.end_width(), scale);
         let configured_key = start_shortcut();
         let key_size = 11.5 * scale;
@@ -120,7 +118,7 @@ impl GhostexGpuiApp {
                 .handle(&gpui::SharedString::new_static(START_STOP), cx)
                 .is_focused(window);
         let start = row
-            .button("native-sidebar-new-session", "titlebar/plus.svg", true)
+            .button("native-sidebar-new-session", "titlebar/plus.svg")
             .group(START_GROUP)
             .role(gpui::Role::Button)
             .aria_label(aria)
