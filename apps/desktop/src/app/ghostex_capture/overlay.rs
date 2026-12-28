@@ -508,8 +508,8 @@ impl Render for AreaOverlayView {
                             .text_color(rgb(0xe8e8e8))
                             .child(format!(
                                 "{} × {}",
-                                selection.width().round(),
-                                selection.height().round()
+                                crate::app::app_zoom::system_points(selection.width()).round(),
+                                crate::app::app_zoom::system_points(selection.height()).round()
                             )),
                     );
                 for handle in BOX_HANDLES {

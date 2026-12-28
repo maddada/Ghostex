@@ -16,6 +16,23 @@ pub(crate) fn set(zoom: f32) {
     APP_ZOOM.store(zoom.to_bits(), Ordering::Relaxed);
 }
 
+/// How many pixels one of the display's own points is where the main window is.
+static DISPLAY_SCALE: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+
+/// Each frame of the main window tells it.
+#[allow(dead_code)] // The demos have no main window.
+pub(crate) fn set_display_scale(window: &gpui::Window) {
+    let scale = window.scale_factor() / window.zoom();
+    DISPLAY_SCALE.store(scale.to_bits(), Ordering::Relaxed);
+}
+
+/// The main window's `scale_factor`, for what reads the pointer or the screen while no window of
+/// its own is open to ask.
+#[allow(dead_code)]
+pub(crate) fn main_window_scale() -> f32 {
+    f32::from_bits(DISPLAY_SCALE.load(Ordering::Relaxed)) * app_zoom()
+}
+
 /// A length or position of ours in the display's own points, for AppKit and other system calls
 /// that know nothing of the app's zoom. What takes the window's `scale_factor` has the zoom in it.
 #[cfg_attr(target_os = "linux", allow(dead_code))]

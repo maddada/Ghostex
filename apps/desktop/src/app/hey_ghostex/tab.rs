@@ -120,13 +120,16 @@ fn stands_still(cx: &App) -> bool {
 }
 
 impl GhostexGpuiApp {
-    /// How many pixels a point is on the tab's screen.
+    /// How many pixels a point is on the tab's screen. The tab has no window while only the shortcut
+    /// opens Hey Ghostex.
     pub(super) fn hey_ghostex_scale(&self) -> f32 {
         self.hey_ghostex
             .tab
             .window
             .as_ref()
-            .map_or(1.0, |window| window.scale)
+            .map_or_else(crate::app::app_zoom::main_window_scale, |window| {
+                window.scale
+            })
     }
 
     pub(super) fn hey_ghostex_tab_window(&self) -> Option<(NativeWindow, f32)> {
