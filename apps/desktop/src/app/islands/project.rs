@@ -42,6 +42,14 @@ impl GhostexGpuiApp {
         views.any(|view| view.mode == Some(mode))
     }
 
+    /// A name for where the user is while the strip has nothing open, so one empty project is not
+    /// taken for another.
+    pub(crate) fn islands_empty_stop(&self) -> Option<String> {
+        let project = gpui_active_project_id_from_snapshot(self.islands.project.as_ref())?;
+        let nothing = self.islands.focused.is_none();
+        nothing.then(|| format!("empty:{project}"))
+    }
+
     /// The user went to another chat or lane, or the projects changed.
     pub(crate) fn islands_follow_project(&mut self, cx: &mut Context<Self>) {
         let chat = self.islands.chat_in_front;

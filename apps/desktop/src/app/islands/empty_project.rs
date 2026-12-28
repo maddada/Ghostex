@@ -113,7 +113,10 @@ impl GhostexGpuiApp {
             let strip = self.islands.lanes.flow(lane.id).unwrap_or_default();
             let chats = self.gx_store_flow_last_used(strip, RECENT).into_iter();
             let chats = chats.map(|(session, used_ms)| Recent {
-                face: self.island_face(&session, None),
+                face: Face {
+                    terminal: self.session_chat_agent(&session).is_none(),
+                    ..self.island_face(&session, None)
+                },
                 session: session.to_sidebar_session_id(),
                 used_ms,
             });
@@ -495,7 +498,12 @@ impl Recent {
         if self.used_ms <= 0 {
             return SharedString::default();
         }
-        match age_label(now_ms, self.used_ms).as_str() {
+        // In days from the first one on, as on its row in the sidebar.
+        let age = match (now_ms - self.used_ms) / 3_600_000 {
+            24..48 => "1d".to_string(),
+            _ => age_label(now_ms, self.used_ms),
+        };
+        match age.as_str() {
             "now" => ghostex_i18n::tr("Last used just now").to_string().into(),
             age => ghostex_i18n::tr_args("Last used {age} ago", &[("age", age)]).into(),
         }
