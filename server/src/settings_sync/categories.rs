@@ -504,12 +504,16 @@ impl Engine<'_> {
                     defaults.remove(&key);
                 }
             }
+            let first_sync = !self.store.value_baselines.contains_key(prefix);
+            if prefix == ALWAYS_CATEGORY && first_sync {
+                self.unsend_before_first_sync(&mut defaults);
+            }
             // The Session Tags list an older app saved without the status entries went in with
             // them put back; the baseline still takes the list as saved here (sidebar_tags.rs).
             let repaired_key = (prefix == SIDEBAR_ORGANIZATION
                 && self.keep_status_entries_exported(&current))
             .then(super::sidebar_tags::tag_list_key);
-            if !self.store.value_baselines.contains_key(prefix) {
+            if first_sync {
                 self.start_copy_over(prefix, &current)?;
             }
             match self.store.value_baselines.get(prefix).cloned() {
@@ -553,8 +557,11 @@ impl Engine<'_> {
                         if baseline.contains_key(key) || setting_of_sync_key(key).is_none() {
                             if baseline.get(key) != Some(value)
                                 && !drops_sign_ins_choice(key, value)
+                                && self.edit(key, Some(value.clone()))
+                                && setting_of_sync_key(key)
+                                    == Some(ghostex_settings_catalog::unsend::ASKED_KEY)
                             {
-                                self.edit(key, Some(value.clone()));
+                                self.unsend_follows_its_answer();
                             }
                             continue;
                         }
@@ -618,6 +625,7 @@ impl Engine<'_> {
                 .entries
                 .values()
                 .filter(|entry| key_category(&entry.key) == prefix && value_key(prefix, &entry.key))
+                .filter(|entry| entry.key != super::unsend_start::STARTED_KEY)
                 .filter(|entry| current.get(&entry.key) != entry.value.as_ref())
                 .filter(|entry| !is_dropped_setting(entry))
                 .filter(|entry| !self.playbook_entry_ignored(entry, &current))
