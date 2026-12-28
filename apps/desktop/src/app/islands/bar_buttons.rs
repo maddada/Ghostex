@@ -71,6 +71,8 @@ pub(super) type SlotLook = (HeaderSlot, HeaderSlotState, Option<SharedString>);
 pub(super) struct DrawnBar {
     /// It had the button that opens its page in the default browser.
     pub(super) outside: bool,
+    /// Where that button is.
+    pub(super) outside_at: MenuOwner,
     pub(super) slots: Vec<HeaderSlot>,
     /// Its three dots.
     pub(super) more: MenuOwner,

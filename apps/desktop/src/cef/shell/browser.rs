@@ -1179,6 +1179,11 @@ impl CefBrowser {
         }
     }
 
+    /// Whether it shows Chromium's error page instead of the page.
+    pub fn page_load_failed(&self) -> bool {
+        page_load_failed(self.identifier())
+    }
+
     pub fn execute_java_script_in_main_frame(&self, script: &str) -> bool {
         let browser = self.browser.borrow();
         let Some(frame) = browser.main_frame() else {
@@ -1412,6 +1417,7 @@ impl Drop for CefBrowser {
         self.app_initiated_close.set(true);
         self.docked_dev_tools.page_closing();
         forget_page_keep_awake_probe(self.identifier());
+        forget_page_load_failed(self.identifier());
         forget_claude_cloud_page_probe(self.identifier());
         forget_first_paint_hold(self.identifier());
         forget_page_bridge_wait(self.identifier());

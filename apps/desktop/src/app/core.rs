@@ -1090,6 +1090,12 @@ pub struct GhostexGpuiApp {
     pub(crate) titlebar_popup_menu: Option<GpuiTitlebarPopupState>,
     pub(crate) context_menu: Option<crate::app::context_menu::GpuiContextMenu>,
     pub(crate) titlebar_popup_window: Option<WindowHandle<GpuiTitlebarPopupWindow>>,
+    /// The page of another computer that was asked to open outside (open_outside_notice.rs).
+    pub(crate) outside_ask: Option<crate::app::open_outside_notice::OutsideAsk>,
+    pub(crate) outside_asks: u64,
+    /// Where each Browser pane's Open Externally is, and in which window.
+    pub(crate) browser_outside_buttons:
+        Rc<std::cell::RefCell<HashMap<BrowserPaneId, (gpui::WindowId, Bounds<Pixels>)>>>,
     /// A menu dropdown drawn inside the main window instead of `titlebar_popup_window`
     /// (titlebar/in_window_popup.rs).
     pub(crate) titlebar_popup_in_window:

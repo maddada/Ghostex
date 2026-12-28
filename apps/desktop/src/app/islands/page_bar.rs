@@ -3,14 +3,14 @@
 
 use ghostex_islands_core::{Action, ContentId, TileId};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _,
-    InteractiveElement as _, IntoElement, MouseButton, MouseUpEvent, ParentElement as _, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, MouseButton, MouseUpEvent, ParentElement as _, Pixels,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::ElementExt as _;
 use gpui_component::input::{Escape, Input, InputEvent, InputState};
-use gpui_component::notification::Notification;
-use gpui_component::{Sizable as _, Size as ComponentSize, WindowExt as _};
+use gpui_component::{Sizable as _, Size as ComponentSize};
 
 use super::bar::{FAINT, button, button_that_says, still_button, text_width};
 use super::page_cover::shown_address;
@@ -29,6 +29,7 @@ use crate::app::element::cef_surface::CefSurface;
 use crate::app::helpers::*;
 use crate::app::hotkeys::gpui_platform_hotkey_for_action;
 use crate::app::model::{BrowserTab, GpuiFocusedSurfaceZoomCommand, TabSound};
+use crate::app::open_outside_notice::{OutsideFrom, OutsidePage};
 use crate::app::page_find_bar::PageFindCommand;
 use crate::app::titlebar::browser_toolbar_buttons::show_address_field_menu;
 
@@ -91,7 +92,11 @@ pub(super) enum PageWish {
     Annotate,
     History,
     ToggleMuted,
-    OpenOutside,
+    OpenOutside {
+        from: OutsideFrom,
+        /// The address in the field of a page that has none itself.
+        typed: Option<String>,
+    },
     OpenInClassic,
 }
 
@@ -129,7 +134,7 @@ impl PageFace {
             },
             site: crate::app::screenshot_mode::masked_string(short(&address)).into(),
             address: address.into(),
-            web: tab.url.starts_with("http://") || tab.url.starts_with("https://"),
+            web: is_web(&tab.url),
             covered,
             back: tab.runtime_can_go_back,
             forward: tab.runtime_can_go_forward,
@@ -138,6 +143,10 @@ impl PageFace {
             sound: tab_sound(tab, runs),
         }
     }
+}
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
 }
 
 fn short(address: &str) -> &str {
@@ -204,15 +213,18 @@ impl IslandsStage {
         };
         let editing = self.address.as_ref().filter(|address| address.page == page);
         let outside = outside.then(|| {
-            let icon = TITLEBAR_ICON_EXTERNAL_LINK;
-            press(
-                "open-outside",
-                icon,
-                OPEN_OUTSIDE,
-                "",
-                PageWish::OpenOutside,
-                true,
-            )
+            let (id, icon) = ("open-outside", TITLEBAR_ICON_EXTERNAL_LINK);
+            let wish = PageWish::OpenOutside {
+                from: OutsideFrom::Button,
+                typed: self.typed_address(page, face, cx),
+            };
+            let bars = self.bars.borrow();
+            let at = bars.get(&island).map(|bar| bar.outside_at.clone());
+            press(id, icon, OPEN_OUTSIDE, "", wish, true).on_prepaint(move |bounds, _, _| {
+                if let Some(at) = &at {
+                    at.set(Some(bounds));
+                }
+            })
         });
         let outside_room = outside.as_ref().map_or(0.0, |_| OUTSIDE);
         let room = buttons_width(annotate) + ADDRESS_SHORTEST + outside_room;
@@ -395,7 +407,9 @@ impl IslandsStage {
             |stage, _, event: &InputEvent, window, cx| match event {
                 InputEvent::PressEnter { .. } => stage.go_to_address(cx),
                 InputEvent::Blur => stage.keyboard_left_address(window, cx),
-                InputEvent::Focus | InputEvent::Change => {}
+                // A new page's outside button comes with the address.
+                InputEvent::Change => cx.notify(),
+                InputEvent::Focus => {}
             },
         );
         input.update(cx, |input, cx| {
@@ -410,6 +424,18 @@ impl IslandsStage {
         });
         cx.notify();
         true
+    }
+
+    /// The web address typed for a page that has none itself.
+    pub(super) fn typed_address(
+        &self,
+        page: ContentId,
+        face: &PageFace,
+        cx: &App,
+    ) -> Option<String> {
+        let address = self.address.as_ref();
+        let address = address.filter(|address| address.page == page && !face.web)?;
+        normalize_address(address.input.read(cx).value().as_ref()).filter(|url| is_web(url))
     }
 
     fn go_to_address(&mut self, cx: &mut Context<Self>) {
@@ -492,7 +518,9 @@ impl GhostexGpuiApp {
             PageWish::Go(url) => self.go_island_page_to(&page, url, cx),
             PageWish::History => self.show_island_page_history(asked.page, cx),
             PageWish::ToggleMuted => self.toggle_island_page_muted(&page, surface.as_ref(), cx),
-            PageWish::OpenOutside => self.open_island_page_outside(&page, cx),
+            PageWish::OpenOutside { from, typed } => {
+                self.open_island_page_outside(&page, *from, typed.clone(), cx);
+            }
             PageWish::OpenInClassic => self.open_island_page_in_classic(&page, cx),
             PageWish::Annotate => self.annotate_island_page(&page, surface.as_ref(), cx),
             _ => {}
@@ -516,7 +544,7 @@ impl GhostexGpuiApp {
             | PageWish::Annotate
             | PageWish::History
             | PageWish::ToggleMuted
-            | PageWish::OpenOutside
+            | PageWish::OpenOutside { .. }
             | PageWish::OpenInClassic => {}
             PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::In) => surface.zoom_in(),
             PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::Out) => surface.zoom_out(),
@@ -542,15 +570,7 @@ impl GhostexGpuiApp {
             })
         });
         if !injected {
-            self.defer_in_main_window(cx, |_, window, cx| {
-                let label = BROWSER_FEEDBACK_TOOL_AGENTATION_LABEL;
-                window.push_notification(
-                    Notification::warning(format!(
-                        "{label} feedback is not ready on this Browser page."
-                    )),
-                    cx,
-                );
-            });
+            self.say_nothing_to_annotate(cx);
         }
     }
 
@@ -581,6 +601,39 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         self.island_page_asked(&PageAsked { page, wish }, cx);
+    }
+
+    fn island_of_outside_page_id(&self, page: &OutsidePage) -> Option<ContentId> {
+        let key = PageKey {
+            project: page.project.clone()?,
+            tab: page.tab,
+        };
+        self.islands.contents.id_of_page(&key)
+    }
+
+    pub(crate) fn island_shows_outside_page(&self, page: &OutsidePage) -> bool {
+        self.island_of_outside_page_id(page).is_some()
+    }
+
+    /// The button a notice about opening `page` outside hangs from. `None` when none is drawn.
+    pub(crate) fn island_outside_button(
+        &self,
+        page: &OutsidePage,
+        from: OutsideFrom,
+        cx: &App,
+    ) -> Option<Bounds<Pixels>> {
+        let page = self.island_of_outside_page_id(page)?;
+        let stage = self.islands.stage.as_ref()?.read(cx);
+        if stage.scene.in_overview() || !stage.on_screen().contains(&page) {
+            return None;
+        }
+        let place = stage.scene.lanes.place(page)?;
+        let bars = stage.bars.borrow();
+        let bar = bars.get(&place.tile)?;
+        match from {
+            OutsideFrom::Button => bar.outside_at.get().filter(|_| bar.outside),
+            OutsideFrom::Menu => bar.more.get(),
+        }
     }
 
     /// The address of the page that has the focus, ready to be typed over.

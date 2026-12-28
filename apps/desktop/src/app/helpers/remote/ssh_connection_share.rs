@@ -388,6 +388,27 @@ pub(crate) fn gpui_remote_ssh_reuse_control_socket(
     Err("Reusing an SSH connection needs macOS or Linux.".to_string())
 }
 
+/// The host the machine's SSH connection goes to, with an alias of the user's SSH config looked up.
+#[cfg(not(ghostex_web))]
+pub(crate) fn gpui_remote_ssh_host_name(config: &GpuiRemoteMachineConfig) -> Option<String> {
+    use crate::app::helpers::remote::ssh_process::gpui_run_remote_process;
+    use std::time::Duration;
+
+    let mut arguments = vec!["-G".to_string()];
+    arguments.extend(gpui_remote_ssh_target_arguments(config).ok()?);
+    let result = gpui_run_remote_process(
+        &gpui_remote_ssh_executable(),
+        &arguments,
+        None,
+        Duration::from_secs(2),
+    );
+    let name = |line: &str| Some(line.strip_prefix("hostname ")?.trim().to_string());
+    (result.exit_code == 0)
+        .then(|| result.stdout.lines().find_map(name))
+        .flatten()
+        .filter(|name| !name.is_empty())
+}
+
 /// The `controlpath` line of `ssh -G` output (tokens and `~` already expanded), unless it is unset.
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn gpui_remote_ssh_config_control_path(ssh_g_output: &str) -> Option<PathBuf> {
