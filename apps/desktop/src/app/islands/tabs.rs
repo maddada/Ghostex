@@ -59,7 +59,13 @@ impl IslandsStage {
             let before = drawn.revealed;
             // It scrolls to a tab by the width it had in the frame before, so a new width takes
             // another frame to show the tab whole, and a strip that was never laid out has none.
+            // Its edges snap to whole pixels, so while the pane slides it measures a pixel more or
+            // less, which is no new width: tabs scrolled by hand would jump back.
             let laid = drawn.scroll.bounds().size.width;
+            let laid = before
+                .map(|(.., before)| before)
+                .filter(|before| (*before - laid).abs() < px(1.5))
+                .unwrap_or(laid);
             drawn.revealed = shown.map(|id| (id, tile.active, room, laid));
             if before != drawn.revealed {
                 window.request_animation_frame();
