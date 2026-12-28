@@ -579,13 +579,15 @@ impl AccountsTab {
                                     .text_color(hsla(p.foreground))
                                     .child(title),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .line_height(px(17.0))
-                                    .text_color(hsla(p.muted))
-                                    .child(detail),
-                            ),
+                            .when(!detail.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .line_height(px(17.0))
+                                        .text_color(hsla(p.muted))
+                                        .child(detail),
+                                )
+                            }),
                     )
                     .children(note.map(|(note, strong)| {
                         div()
@@ -649,7 +651,8 @@ impl AccountsTab {
                 ticked,
                 self.year_badge(p, account),
                 account_text(&account.shown_name(), hide),
-                account_text(&account.email(), hide),
+                email_beside_name(account)
+                    .map_or_else(String::new, |email| account_text(&email, hide)),
                 note,
                 (!has).then(|| -> Press {
                     Box::new(move |page, _window, _cx| {
@@ -1083,11 +1086,8 @@ impl AccountsTab {
                     Some(status),
                     None,
                     account_text(&account.shown_name(), hide),
-                    Some(
-                        div()
-                            .child(account_text(&account.email(), hide))
-                            .into_any_element(),
-                    ),
+                    email_beside_name(account)
+                        .map(|email| div().child(account_text(&email, hide)).into_any_element()),
                     Some(
                         div()
                             .text_size(px(12.5))
@@ -1314,25 +1314,25 @@ impl AccountsTab {
                         ),
                 )
             });
-            let email = account_text(&account.email(), hide);
-            let about = match &row.from {
-                Some(from) => format!("{email} · Approved on {from}"),
-                None => email,
-            };
+            let email = email_beside_name(account).map(|email| account_text(&email, hide));
+            let from = row.from.as_ref().map(|from| format!("Approved on {from}"));
+            let about: Vec<String> = email.into_iter().chain(from).collect();
             v_flex()
                 .w_full()
                 .pl(px(44.0))
                 .pr(px(16.0))
                 .pb(px(14.0))
                 .gap(px(5.0))
-                .child(
-                    div()
-                        .pb(px(3.0))
-                        .text_size(px(12.5))
-                        .line_height(px(18.0))
-                        .text_color(hsla(p.muted))
-                        .child(about),
-                )
+                .when(!about.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .pb(px(3.0))
+                            .text_size(px(12.5))
+                            .line_height(px(18.0))
+                            .text_color(hsla(p.muted))
+                            .child(about.join(" · ")),
+                    )
+                })
                 .children(rows)
                 .when(ready, |this| {
                     this.child(
@@ -1869,6 +1869,12 @@ impl AccountsTab {
         }
         parts
     }
+}
+
+/// An account without a name of its own is shown by its email, which then isn't said twice.
+fn email_beside_name(account: &Account) -> Option<String> {
+    let email = account.email();
+    (!email.is_empty() && email != account.shown_name()).then_some(email)
 }
 
 /// Whether something is still going on with the computer, so the last screen has a line for it.

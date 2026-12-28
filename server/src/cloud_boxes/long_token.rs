@@ -84,6 +84,10 @@ pub(crate) struct TokenComputer {
     /// The day the token was made that its answer was about.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) answered_for: Option<String>,
+    /// The day the token was made that was sent last. It names the token once it is taken back,
+    /// when nothing else of it is left here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sent_made_at: Option<String>,
     /// Its last answer.
     pub(crate) state: ComputerState,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -237,6 +241,9 @@ pub(crate) fn note_trying(
         if let Some(computer) = computer_mut(store, account_id, server_id).filter(|_| still_wanted)
         {
             had = Some(std::mem::replace(&mut computer.tried, true));
+            if let Errand::Send { made_at, .. } = errand {
+                computer.sent_made_at = Some(made_at.clone());
+            }
         }
     })?;
     Ok(had)
@@ -693,6 +700,29 @@ pub(crate) fn cover_token(paths: &GxserverPaths, account_id: &str) -> Option<Cov
         sealed: token.sealed,
         made_at: token.made_at,
     })
+}
+
+/// The day the account's token was made, which tells it from the one before.
+pub(crate) fn made_at(paths: &GxserverPaths, account_id: &str) -> Option<String> {
+    Some(read_store(paths).token(account_id)?.made_at)
+}
+
+/// [`made_at`] of the token that was last sent to the computer.
+pub(crate) fn sent_made_at(
+    paths: &GxserverPaths,
+    account_id: &str,
+    server_id: &str,
+) -> Option<String> {
+    let store = read_store(paths);
+    let computer = store
+        .long_tokens
+        .get(account_id)?
+        .computers
+        .get(server_id)?;
+    computer
+        .sent_made_at
+        .clone()
+        .or_else(|| computer.answered_for.clone())
 }
 
 /// The account's sealed token, ended or not.

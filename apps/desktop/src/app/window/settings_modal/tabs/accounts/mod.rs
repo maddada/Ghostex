@@ -1055,8 +1055,10 @@ impl Render for AccountsTab {
         {
             blocks.push(PageBlock::section("followMain", note));
         }
+        // The wizard's steps stand alone.
         if self.shown_machine.is_none()
             && !searching
+            && !matches!(self.pane, Some(Pane::YearSignIn))
             && let Some(row) = super::follow_main::follow_main_section(
                 self,
                 &p,

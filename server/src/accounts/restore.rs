@@ -384,27 +384,47 @@ pub(super) fn lineage(credentials: &str) -> Option<String> {
     Some(Generation::read(credentials)?.fingerprint)
 }
 
-/// The sign-ins a one-year token took the place of since gxserver started, by [`lineage`].
+/// The sign-ins a one-year token took the place of, by [`lineage`] (kept by night_cover.rs).
 static REPLACED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
-pub(super) fn note_replaced(lineage: &str) {
+pub(super) fn note_replaced(lineages: impl IntoIterator<Item = String>) {
     REPLACED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(lineage.to_string());
+        .extend(lineages);
 }
 
-/// A sign-in in a profile whose slot got something else, made there since: Claude renews it while
-/// it runs, and the ended one that was replaced has no access key that still works.
+/// A sign-in in a profile whose slot got something else, made there since. Its access key says
+/// nothing: that one ends after hours without use, and Claude then renews it.
 fn is_new_sign_in(profile: &str) -> bool {
-    let now = chrono::Utc::now().timestamp_millis();
-    Generation::read(profile).is_some_and(|login| login.expires_at > now)
+    let value: Value = serde_json::from_str(profile).unwrap_or_default();
+    let is_over = value["claudeAiOauth"]["refreshTokenExpiresAt"]
+        .as_i64()
+        .is_some_and(|at| at <= chrono::Utc::now().timestamp_millis());
+    !is_over
         && lineage(profile).is_some_and(|lineage| {
             !REPLACED
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .contains(&lineage)
         })
+}
+
+/// Whether the account's newest sign-in is only in its session profile. [`bring_home`] saves it
+/// into the slot as soon as no Claude runs there.
+pub(super) fn is_only_in_profile(home: &Path, selector: &str, email: &str) -> Result<bool, ()> {
+    super::claude_resets::forget_keychain_reads();
+    let newest = newest_login(home, selector, email)?;
+    Ok(newest
+        .as_deref()
+        .is_some_and(|newest| lineage(newest).is_some())
+        && newest != saved_login(home, selector, email)?)
+}
+
+/// The credentials in slot `selector`'s session profile, whoever's they are.
+pub(super) fn profile_credentials(home: &Path, selector: &str) -> Option<String> {
+    let slot = ClaudeSlot::read(home, selector).ok()?;
+    profile_text(Path::new(&slot.session_dir()), None).ok()?
 }
 
 /// Saves a sign-in that only the slot's session profile has into the slot, as [`restore`] does:
@@ -415,14 +435,7 @@ fn is_new_sign_in(profile: &str) -> bool {
 /// the next `cswap run` delete it. A `/login` typed in a chat is only in the profile, so without
 /// this a one-year token went over a sign-in the user had just made.
 pub(super) fn bring_home(home: &Path, selector: &str, email: &str) -> Result<bool, ()> {
-    super::claude_resets::forget_keychain_reads();
-    let Some(newest) = newest_login(home, selector, email)? else {
-        return Ok(false);
-    };
-    if lineage(&newest).is_none()
-        || saved_login(home, selector, email)?.as_deref() == Some(newest.as_str())
-        || claudes_on_profile(home, selector) > 0
-    {
+    if !is_only_in_profile(home, selector, email)? || claudes_on_profile(home, selector) > 0 {
         return Ok(false);
     }
     let slot = ClaudeSlot::read(home, selector).map_err(|_| ())?;
@@ -442,9 +455,17 @@ pub(super) fn rescue(home: &Path, selector: &str) -> bool {
     {
         return false;
     }
-    // Whoever changes a login now looks for such a sign-in itself.
-    let Some(_changing) = super::long_token::try_changing() else {
-        return false;
+    // Another account's login may be changing now, which takes a moment. Who changes this one looks
+    // for such a sign-in itself.
+    let started = Instant::now();
+    let _changing = loop {
+        if let Some(changing) = super::long_token::try_changing() {
+            break changing;
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     };
     let renews = match saved_login(home, selector, slot.email()) {
         Ok(saved) => saved.is_none_or(|saved| lineage(&saved).is_some()),
@@ -865,14 +886,14 @@ mod tests {
         // A token took the slot while a Claude still ran on the profile: that copy is what the
         // token replaced.
         save(&login("", 0));
+        note_replaced(lineage(&login("new", 9)));
         let name = session.file_name().unwrap().to_str().unwrap();
         let mark = session.with_file_name(format!(".{name}.cswap-stale-credentials"));
         std::fs::write(&mark, "").unwrap();
         assert_eq!(newest(), Ok(Some(login("", 0))));
-        // Signed in again in that Claude since.
-        let tomorrow = chrono::Utc::now().timestamp_millis() + 86_400_000;
-        std::fs::write(session.join(".credentials.json"), login("again", tomorrow)).unwrap();
-        assert_eq!(newest(), Ok(Some(login("again", tomorrow))));
+        // Signed in again in that Claude since, and not used for hours.
+        std::fs::write(session.join(".credentials.json"), login("again", 7)).unwrap();
+        assert_eq!(newest(), Ok(Some(login("again", 7))));
 
         // Unreadable is not the same as none.
         std::fs::write(&vault, "not a login").unwrap();

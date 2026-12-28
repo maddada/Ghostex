@@ -217,6 +217,14 @@ pub(super) fn bring_home(home: &Path, row: &SwapRow) -> Result<bool, DomainState
     restore::bring_home(home, &row.slot, &row.email).map_err(|()| unread())
 }
 
+/// Whether the account's newest sign-in is only in a chat's Claude so far.
+pub(super) fn is_only_in_chat(home: &Path, row: &SwapRow) -> Result<bool, DomainStateError> {
+    if row.slot.is_empty() {
+        return Ok(false);
+    }
+    restore::is_only_in_profile(home, &row.slot, &row.email).map_err(|()| unread())
+}
+
 /// The login never leaves this function.
 pub(super) fn kind(login: Option<String>) -> Login {
     let Some(login) = login else {
@@ -338,6 +346,13 @@ fn save(
             } else {
                 "standsBy"
             });
+        }
+    }
+    // Claude Swap looks at its own copy only, and would delete a sign-in made in a chat.
+    if let Some(row) = &existing {
+        if bring_home(home, row)? || is_only_in_chat(home, row)? {
+            state.accounts.invalidate();
+            return Ok("signedInThere");
         }
     }
     match &holds {
@@ -552,7 +567,7 @@ fn drop_kept(
             Some(from) => from.server_id == server_id,
             // A Ghostex from before the wizard ran here since and dropped the sender's name.
             None => {
-                view.has_token && !made_at.is_empty() && view.added_at.as_deref() == Some(made_at)
+                !made_at.is_empty() && tokens::made_at(&state.paths, id).as_deref() == Some(made_at)
             }
         });
     if !sent {
@@ -570,16 +585,31 @@ fn drop_kept(
     Ok(Some(if gone { "dropped" } else { "inUse" }))
 }
 
+/// Whether these credentials are the token `sha256`.
+fn is_token(login: &str, sha256: &str) -> bool {
+    serde_json::from_str::<Value>(login).is_ok_and(|login| {
+        login["claudeAiOauth"]["accessToken"]
+            .as_str()
+            .is_some_and(|token| held::fingerprint(token) == sha256)
+    })
+}
+
 /// Deletes Claude Swap's copy of the slot's login before this one, if it is the token `sha256`.
 pub(super) fn forget_previous(home: &Path, row: &SwapRow, sha256: &str) {
     claude_resets::forget_keychain_reads();
-    restore::forget_previous_login(home, &row.slot, &row.email, |login| {
-        serde_json::from_str::<Value>(login).is_ok_and(|login| {
-            login["claudeAiOauth"]["accessToken"]
-                .as_str()
-                .is_some_and(|token| held::fingerprint(token) == sha256)
-        })
-    });
+    restore::forget_previous_login(home, &row.slot, &row.email, |login| is_token(login, sha256));
+}
+
+/// Whether the token `sha256` is still in the slot's session profile, where a Claude that started
+/// on it has it from.
+pub(super) fn on_profile(home: &Path, row: &SwapRow, sha256: &str) -> bool {
+    restore::profile_credentials(home, &row.slot).is_some_and(|login| is_token(&login, sha256))
+}
+
+/// Whether the computer's own `~/.claude` login is the token `sha256`: `cswap switch` copies a
+/// slot's login there, and Ghostex never changes that one.
+pub(super) fn on_default(home: &Path, sha256: &str) -> bool {
+    restore::default_login(home).is_some_and(|login| is_token(&login, sha256))
 }
 
 fn drop_token(
@@ -594,9 +624,13 @@ fn drop_token(
     };
     let swap = swap_allowed(home)?;
     let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
+    let on_default = on_default(home, &held.token_sha256);
     let Some(row) = row else {
+        if on_default {
+            return Ok("inUse");
+        }
         held::keep(&db, id, None)?;
-        return Ok("notHeld");
+        return Ok("dropped");
     };
     bring_home(home, &row)?;
     match login(home, &row)? {
@@ -605,6 +639,7 @@ fn drop_token(
         Login::SignIn if saved(home, &row)? == Login::Token(held.token_sha256.clone()) => {
             return Ok("inUse");
         }
+        _ if on_default => return Ok("inUse"),
         // The user signed in here since, or put a token of their own there.
         Login::Token(_) | Login::SignIn | Login::SignedOut => {
             forget_previous(home, &row, &held.token_sha256);
@@ -627,8 +662,11 @@ fn drop_token(
             "Claude Swap there couldn't remove the token.",
         ));
     }
-    held::keep(&db, id, None)?;
     sign_out(state, &db, &held, &row)?;
+    if on_default {
+        return Ok("inUse");
+    }
+    held::keep(&db, id, None)?;
     Ok("dropped")
 }
 

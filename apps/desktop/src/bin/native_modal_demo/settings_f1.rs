@@ -291,7 +291,7 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
 
 /// The other computer's accounts in the `machines-which-*` previews.
 pub(super) fn studio_accounts() -> Value {
-    let mut data = accounts();
+    let mut data = fixture_accounts();
     let names = [
         ("Studio", "sam.studio@example.com"),
         ("Render farm", "render@example.com"),

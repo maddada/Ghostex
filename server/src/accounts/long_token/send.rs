@@ -241,7 +241,7 @@ fn run(
         Errand::Drop => json!({
             "op": "drop",
             "accountId": account_id,
-            "madeAt": tokens::views(&state.paths).remove(account_id).and_then(|view| view.added_at),
+            "madeAt": tokens::sent_made_at(&state.paths, account_id, &computer.server_id),
         }),
         Errand::Send {
             made_at,

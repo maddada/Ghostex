@@ -86,6 +86,8 @@ const TRY_AGAIN_AFTER_MINUTES: i64 = 60;
 const SLOT_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How long "is signed out" waits for a cover that would say it better.
 const BELL_HELD_SECONDS: i64 = 90;
+/// How many replaced sign-ins are remembered, of all accounts together.
+const MAX_REPLACED: usize = 60;
 /// A chat the user opens during the check is stopped again at most this often.
 const MAX_STOPS: u8 = 3;
 
@@ -201,7 +203,11 @@ struct Saved {
     /// The day the token was made that stopped working here: it is not tried again.
     refused: BTreeMap<String, String>,
     not_before: BTreeMap<String, DateTime<Utc>>,
+    /// How often the change had to wait after its chats were put to sleep.
+    waits: BTreeMap<String, u32>,
     bells: BTreeMap<String, HeldBell>,
+    /// The sign-ins a token took the place of, newest last (`restore::lineage`).
+    replaced: Vec<String>,
 }
 
 /// As stored, for the readers that have no database.
@@ -225,10 +231,11 @@ fn load(db: &Connection) {
         .optional()
         .ok()
         .flatten();
-    *saved() = Some(
-        raw.and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default(),
-    );
+    let stored: Saved = raw
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    restore::note_replaced(stored.replaced.iter().cloned());
+    *saved() = Some(stored);
 }
 
 /// Changes what is stored. The in-memory copy follows only when the write worked.
@@ -410,15 +417,62 @@ fn waits_for_chats(saved: &Option<Saved>) -> bool {
 /// The token that may take over for the account now: sealed, the day it was made and the day it ends.
 fn usable_token(state: &AppState, id: &str) -> Option<tokens::CoverToken> {
     let token = tokens::cover_token(&state.paths, id)?;
-    let saved = saved();
-    let saved = saved.as_ref()?;
-    let refused = saved.refused.get(id) == Some(&token.made_at);
-    let too_soon = saved.not_before.get(id).is_some_and(|at| *at > Utc::now());
-    let free = saved
+    let free = saved()
+        .as_ref()?
         .covers
         .get(id)
         .is_none_or(|cover| matches!(cover.phase, Phase::Checking | Phase::Changing));
-    (!refused && !too_soon && free).then_some(token)
+    (free && may_try(id, &token)).then_some(token)
+}
+
+/// Whether the token wasn't refused here, and nothing has to be waited for.
+fn may_try(id: &str, token: &tokens::CoverToken) -> bool {
+    saved().as_ref().is_some_and(|saved| {
+        saved.refused.get(id) != Some(&token.made_at)
+            && saved.not_before.get(id).is_none_or(|at| *at <= Utc::now())
+    })
+}
+
+/// The tokens Claude said to be the account's since gxserver started, sealed as they are stored.
+static RIGHT: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Claude itself says that the token is this account's, before the account's chats run on it: `None`
+/// when it can't be asked now. One made on this computer was asked about when it was made.
+///
+/// CDXC:Security 2026-12-28 WHY:
+/// The token and the pick can both come from another computer of the user. If somebody got hold of
+/// that one, this keeps them from moving this computer's chats to a Claude account of theirs. A
+/// Claude Code that is too old to say whose a token is passes, or its user could never change over.
+fn is_right(
+    state: &AppState,
+    db: &Connection,
+    account: &SavedAccount,
+    token: &tokens::CoverToken,
+) -> Result<Option<bool>, DomainStateError> {
+    let id = &account.id;
+    let made_here = tokens::here(id).is_some_and(|here| here.from.is_none());
+    let known = || RIGHT.lock().unwrap_or_else(|e| e.into_inner());
+    if (made_here && tokens::is_sure(&state.paths, id)) || known().contains(&token.sealed) {
+        return Ok(Some(true));
+    }
+    let organization = account.identity.split_once(':').unwrap_or_default().1;
+    let right = crate::cloud_boxes::pasted_token::belongs(state, &token.sealed, organization);
+    match right {
+        Some(true) => {
+            known().insert(token.sealed.clone());
+        }
+        Some(false) => {
+            change(db, |saved| {
+                saved.refused.insert(id.to_string(), token.made_at.clone())
+            })?;
+        }
+        None => {}
+    }
+    if right != Some(true) {
+        let said = Some(format!("Claude said: {right:?}"));
+        log(state, "yearSignInNotRight", id, said);
+    }
+    Ok(right)
 }
 
 /// A chat's sign-in ended and no other account can take it: true when the token may take over, and
@@ -563,7 +617,10 @@ pub(crate) fn note_login_error(db: &Connection, id: &str) {
 /// The user switched it on again: the next ended sign-in is checked at once.
 pub(super) fn lift_pause(state: &AppState, id: &str) {
     if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-        let _ = change(&db, |saved| saved.not_before.remove(id));
+        let _ = change(&db, |saved| {
+            saved.not_before.remove(id);
+            saved.waits.remove(id);
+        });
     }
 }
 
@@ -775,6 +832,24 @@ fn check(
     id: &str,
     cover: &Cover,
 ) -> Result<(), DomainStateError> {
+    let too_long = Utc::now() - cover.since > chrono::Duration::minutes(CHECK_FOR_MINUTES);
+    match judge(state, db, id, cover, too_long) {
+        // Its chats must not sleep for good.
+        Err(error) if too_long => {
+            log(state, "nightCoverFailed", id, Some(error.message));
+            give_up(state, db, id)
+        }
+        other => other,
+    }
+}
+
+fn judge(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+    cover: &Cover,
+    too_long: bool,
+) -> Result<(), DomainStateError> {
     let repo = DomainRepository::new(db, &state.metadata.server_id);
     let registry = store::read(db)?;
     let Some(account) = registry
@@ -785,7 +860,6 @@ fn check(
     else {
         return give_up(state, db, id);
     };
-    let too_long = Utc::now() - cover.since > chrono::Duration::minutes(CHECK_FOR_MINUTES);
     let since = cover.since.timestamp_millis();
     if login_expired::proven_since(&account, since) {
         return renewed(state, db, id);
@@ -800,6 +874,11 @@ fn check(
         } else {
             Ok(())
         };
+    }
+    match is_right(state, db, &account, &token)? {
+        Some(true) => {}
+        None if !too_long => return Ok(()),
+        _ => return give_up(state, db, id),
     }
     let mut stopped = false;
     for (session, _) in &running {
@@ -840,6 +919,15 @@ fn check(
             restore::wait_until_quiet(&state.paths.home_dir, &row.slot);
         }
     }
+    // Somebody signed in in a Claude outside Ghostex that still runs: only there is it known to
+    // work, and nothing may replace it. The chats go on with it.
+    if let Some(row) = receive::swap_row(&state.paths.home_dir, &account.identity) {
+        if restore::claudes_on_profile(&state.paths.home_dir, &row.slot) > 0
+            && receive::is_only_in_chat(&state.paths.home_dir, &row)?
+        {
+            return give_up(state, db, id);
+        }
+    }
     // The user picked the one-year sign-in here, so nothing has to prove that the normal one is over.
     if change_over::can_replace(state, &account)? {
         change_cover(db, id, |cover| cover.phase = Phase::Changing)?;
@@ -858,7 +946,7 @@ fn check(
             return renewed(state, db, id);
         }
     }
-    match put_token(state, &account, &token)? {
+    match put_token(state, db, &account, &token)? {
         Some(fingerprint) => take_over(state, db, &account, &token, fingerprint),
         None if too_long => give_up(state, db, id),
         None => Ok(()),
@@ -873,10 +961,18 @@ fn runs_on_default_login(home: &std::path::Path, account: &SavedAccount) -> bool
         && !default_login::default_login_signed_out(home)
 }
 
+/// The computer's own login is a normal sign-in of this account, and not its token, which
+/// `cswap switch` can put there too.
+fn has_own_sign_in(home: &std::path::Path, account: &SavedAccount) -> bool {
+    runs_on_default_login(home, account)
+        && restore::default_login(home).is_some_and(|own| restore::lineage(&own).is_some())
+}
+
 /// Puts the token into the account's slot unless the sign-in there could still renew: its SHA-256
 /// once the slot holds it.
 fn put_token(
     state: &AppState,
+    db: &Connection,
     account: &SavedAccount,
     token: &tokens::CoverToken,
 ) -> Result<Option<String>, DomainStateError> {
@@ -893,6 +989,9 @@ fn put_token(
             // The user signed in in a chat: that one is judged first.
             if receive::bring_home(home, &row)? {
                 state.accounts.invalidate();
+                return Ok(None);
+            }
+            if receive::is_only_in_chat(home, &row)? {
                 return Ok(None);
             }
             let holds = receive::login(home, &row)?;
@@ -918,7 +1017,14 @@ fn put_token(
     } else {
         None
     };
-    write_token(home, &row, &plain, holds != Login::SignIn, ended.as_deref())?;
+    write_token(
+        home,
+        db,
+        &row,
+        &plain,
+        holds != Login::SignIn,
+        ended.as_deref(),
+    )?;
     let Some(row) = receive::swap_row(home, &account.identity) else {
         return Ok(None);
     };
@@ -934,14 +1040,25 @@ fn is_still_saved(state: &AppState, id: &str, token: &tokens::CoverToken) -> boo
 /// The caller holds [`receive::changing`], as for the next two.
 fn write_token(
     home: &std::path::Path,
+    db: &Connection,
     row: &SwapRow,
     token: &str,
     force: bool,
     replaces: Option<&str>,
 ) -> Result<(), DomainStateError> {
     write_slot(home, row, receive::token_login(token), force, replaces)?;
-    if let Some(replaced) = replaces {
-        restore::note_replaced(replaced);
+    let Some(replaced) = replaces.map(str::to_string) else {
+        return Ok(());
+    };
+    // Without force Claude Swap may have kept the sign-in.
+    if receive::saved(home, row)? == Login::Token(held::fingerprint(token)) {
+        restore::note_replaced([replaced.clone()]);
+        change(db, |saved| {
+            saved.replaced.retain(|other| *other != replaced);
+            saved.replaced.push(replaced);
+            let too_many = saved.replaced.len().saturating_sub(MAX_REPLACED);
+            saved.replaced.drain(..too_many);
+        })?;
     }
     Ok(())
 }
@@ -993,7 +1110,7 @@ fn write_slot(
         return Ok(());
     }
     if let Ok(newer) = serde_json::from_str::<Map<String, Value>>(&replaced) {
-        import(home, row, newer, true)?;
+        import(home, row, newer.clone(), true).or_else(|_| import(home, row, newer, true))?;
     }
     Err(DomainStateError::bad_request(
         "Somebody signed in to this account just now.",
@@ -1040,6 +1157,7 @@ fn take_over(
         .remove(id);
     let wanted = change(db, |saved| {
         saved.bells.remove(id);
+        saved.waits.remove(id);
         let cover = saved.covers.get_mut(id);
         // The user went back or signed in while the token was put there.
         let cover = cover.filter(|cover| matches!(cover.phase, Phase::Checking | Phase::Changing));
@@ -1344,8 +1462,8 @@ fn keep(
         return move_chats(state, db, id, true);
     }
     let home = &state.paths.home_dir;
-    let newer =
-        tokens::cover_token(&state.paths, id).filter(|token| token.made_at != cover.token_made_at);
+    let newer = tokens::cover_token(&state.paths, id)
+        .filter(|token| token.made_at != cover.token_made_at && may_try(id, token));
     if !read_slot && newer.is_none() {
         return Ok(());
     }
@@ -1359,16 +1477,17 @@ fn keep(
     match holds {
         Some(Login::Token(sha)) if sha == cover.token_sha256 => {
             // `~/.claude` can also hold this very token (`cswap switch`).
-            if runs_on_default_login(home, &account)
-                && restore::default_login(home).is_some_and(|own| restore::lineage(&own).is_some())
-            {
+            if has_own_sign_in(home, &account) {
                 leave_for_sign_in(state, db, id)?;
                 return move_chats(state, db, id, true);
             }
             let Some(token) = newer else {
                 return Ok(());
             };
-            if let Some(fingerprint) = put_token(state, &account, &token)? {
+            if is_right(state, db, &account, &token)? != Some(true) {
+                return Ok(());
+            }
+            if let Some(fingerprint) = put_token(state, db, &account, &token)? {
                 let failed = cover.failed;
                 change_cover(db, id, |cover| {
                     cover.token_sha256 = fingerprint;
@@ -1426,48 +1545,119 @@ fn move_chats(
     let Some(before) = cover(id).filter(|cover| cover.phase == Phase::Leaving) else {
         return Ok(());
     };
-    if before.moved && !read_slot {
-        return Ok(());
-    }
-    if !before.moved {
-        let repo = DomainRepository::new(db, &state.metadata.server_id);
-        let registry = store::read(db)?;
-        let running = running_chats(state, &repo, &registry, id)?;
-        let owed = before.chats.iter().any(|chat| chat.stopped);
-        if !owed && running.iter().any(|(_, busy)| *busy) {
-            return Ok(());
-        }
-        for (session, _) in &running {
-            change_cover(db, id, |cover| chat_mut(cover, session).stopped = true)?;
-            endpoint::cycle(state, &repo, session, "/api/sleepSession")?;
-        }
+    if before.moved {
+        return if read_slot {
+            finish_leaving(state, db, id, &before.token_sha256)
+        } else {
+            Ok(())
+        };
     }
     let home = &state.paths.home_dir;
-    let mut gone = true;
-    if let Some(row) = receive::slot_of(home, id) {
+    let repo = DomainRepository::new(db, &state.metadata.server_id);
+    let registry = store::read(db)?;
+    let running = running_chats(state, &repo, &registry, id)?;
+    let owed = before.chats.iter().any(|chat| chat.stopped);
+    if !owed && running.iter().any(|(_, busy)| *busy) {
+        return Ok(());
+    }
+    let row = receive::slot_of(home, id);
+    let mut quiet = true;
+    if let Some(row) = &row {
+        // While a Claude outside Ghostex runs on the profile, a restarted chat would get the token
+        // from there again. It goes on with the one it has.
+        if !owed && !before.failed && restore::claudes_on_profile(home, &row.slot) > running.len() {
+            return Ok(());
+        }
+    }
+    for (session, _) in &running {
+        change_cover(db, id, |cover| chat_mut(cover, session).stopped = true)?;
+        endpoint::cycle(state, &repo, session, "/api/sleepSession")?;
+    }
+    let mut settled = Ok(true);
+    if let Some(row) = &row {
         // Before the chats start: Claude Swap then deletes a sign-in only their profile has.
-        if !before.moved {
-            restore::wait_until_quiet(home, &row.slot);
+        quiet = restore::wait_until_quiet(home, &row.slot);
+        if !quiet && !owed && !running.is_empty() {
+            // The next look starts them, whatever it finds.
+            return Ok(());
         }
         let _changing = receive::changing();
-        receive::bring_home(home, &row)?;
-        gone = settle(home, db, id, &row, &before.token_sha256)?;
+        settled = receive::bring_home(home, row)
+            .and_then(|_| settle(home, db, id, row, &before.token_sha256));
     }
     start_chats(state, db, id, Start::OnSignIn)?;
-    if !gone {
-        // A Claude outside Ghostex has the new sign-in, and Claude Swap's copy stays the token
-        // until that one is closed.
-        return change_cover(db, id, |cover| cover.moved = true);
+    if matches!(settled, Ok(true)) && quiet {
+        return left(state, db, id);
     }
+    // Something here still has the token: from now on only that is looked after.
+    change_cover(db, id, |cover| cover.moved = true)?;
+    settled.map(|_| ())
+}
+
+fn left(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateError> {
     change(db, |saved| saved.covers.remove(id))?;
     log(state, "nightCoverEnded", id, None);
     endpoint::meters_changed(state);
     Ok(())
 }
 
-/// After a sign-in came back: false while Claude Swap's own copy is still the token `sha`. With the
-/// sign-in there, the older one that was locked away and the copy before it aren't needed any more.
-/// The caller holds [`receive::changing`].
+/// The chats run on the sign-in, and the token was still somewhere: in Claude Swap's copy, with a
+/// Claude outside Ghostex, or in `~/.claude`.
+fn finish_leaving(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+    sha: &str,
+) -> Result<(), DomainStateError> {
+    let home = &state.paths.home_dir;
+    let Some(row) = receive::slot_of(home, id) else {
+        return left(state, db, id);
+    };
+    let account = account(db, id)?;
+    let next = {
+        let _changing = receive::changing();
+        receive::bring_home(home, &row)?;
+        if settle(home, db, id, &row, sha)? {
+            None
+        } else if receive::login(home, &row)? == Login::Token(sha.to_string())
+            && !account.is_some_and(|account| has_own_sign_in(home, &account))
+        {
+            // The computer's own sign-in was what the chats ran on, and it is another account's
+            // now. The slot's login counts again, which is the token.
+            Some(
+                if tokens::here(id).is_some_and(|here| here.uses.is_some()) {
+                    Phase::On
+                } else if kept::until(id).is_some() {
+                    Phase::Returning
+                } else {
+                    Phase::Ending
+                },
+            )
+        } else {
+            return Ok(());
+        }
+    };
+    let Some(phase) = next else {
+        return left(state, db, id);
+    };
+    if phase == Phase::On {
+        LEFT_TOKEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+    }
+    change_cover(db, id, |cover| {
+        cover.phase = phase;
+        cover.since = Utc::now();
+        cover.moved = false;
+    })?;
+    state.accounts.invalidate();
+    Ok(())
+}
+
+/// After a sign-in came back: true once the token `sha` is nowhere on this computer any more. The
+/// older sign-in that was locked away stays until then: `cswap switch` can put a token it doesn't
+/// know from `~/.claude` over the account's sign-in. The caller holds [`receive::changing`].
 fn settle(
     home: &std::path::Path,
     db: &Connection,
@@ -1476,11 +1666,28 @@ fn settle(
     sha: &str,
 ) -> Result<bool, DomainStateError> {
     let saved = receive::saved(home, row)?;
-    if saved == Login::SignIn {
-        kept::forget(db, id);
+    // Claude Swap clears a profile's old login only while it writes the slot and no Claude runs.
+    if saved == Login::SignIn
+        && receive::on_profile(home, row, sha)
+        && restore::claudes_on_profile(home, &row.slot) == 0
+    {
+        let login = restore::saved_login(home, &row.slot, &row.email)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if let Ok(mut again) = serde_json::from_str::<Map<String, Value>>(&login) {
+            again.retain(|key, _| matches!(key.as_str(), "claudeAiOauth" | "trustedDeviceToken"));
+            write_slot(home, row, again, true, restore::lineage(&login).as_deref())?;
+        }
     }
     receive::forget_previous(home, row, sha);
-    Ok(saved != Login::Token(sha.to_string()))
+    let gone = saved != Login::Token(sha.to_string())
+        && !receive::on_profile(home, row, sha)
+        && !receive::on_default(home, sha);
+    if gone && saved == Login::SignIn {
+        kept::forget(db, id);
+    }
+    Ok(gone)
 }
 
 /// The user takes the token back, or no longer lets it take over: `forget` notes that, and this
@@ -1522,7 +1729,8 @@ pub(super) fn end(
                     || [holds, saved]
                         .into_iter()
                         .flatten()
-                        .any(|login| login == Login::Token(sha.clone())));
+                        .any(|login| login == Login::Token(sha.clone()))
+                    || receive::on_default(home, &sha));
             receive::forget_previous(home, &row, &sha);
         }
         let phase = before.map(|cover| cover.phase);
@@ -1531,7 +1739,9 @@ pub(super) fn end(
             Some(Phase::Checking) if !has_it => Some(Phase::Checking),
             _ if signed_in && (has_it || phase.is_some()) => Some(Phase::Leaving),
             _ if kept::until(id).is_some() => Some(Phase::Returning),
-            Some(Phase::Leaving) => Some(Phase::Leaving),
+            Some(Phase::Leaving) if !has_it => Some(Phase::Leaving),
+            // Also from Leaving, where the chats run on the computer's own sign-in: only Ending
+            // takes a token out of the slot.
             Some(_) => Some(Phase::Ending),
             None => has_it.then_some(Phase::Ending),
         };
@@ -1631,13 +1841,11 @@ fn take_out(state: &AppState, id: &str) -> Result<Out, DomainStateError> {
             return Ok(Out::InUse);
         }
     }
-    // `cswap switch` copies a slot's login to `~/.claude`, which Ghostex never changes.
-    let own = restore::default_login(home).unwrap_or_default();
-    let own: Value = serde_json::from_str(&own).unwrap_or_default();
-    let own_is_it = own["claudeAiOauth"]["accessToken"]
-        .as_str()
-        .is_some_and(|token| held::fingerprint(token) == sha);
-    Ok(if own_is_it { Out::InUse } else { Out::Gone })
+    Ok(if receive::on_default(home, &sha) {
+        Out::InUse
+    } else {
+        Out::Gone
+    })
 }
 
 fn finish_ending(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateError> {
@@ -1648,7 +1856,14 @@ fn finish_ending(state: &AppState, db: &Connection, id: &str) -> Result<(), Doma
             return move_chats(state, db, id, true);
         }
         Out::Gone => {
-            start_chats(state, db, id, Start::SignedOut)?;
+            let has_own = account(db, id)?
+                .is_some_and(|account| has_own_sign_in(&state.paths.home_dir, &account));
+            let why = if has_own {
+                Start::OnSignIn
+            } else {
+                Start::SignedOut
+            };
+            start_chats(state, db, id, why)?;
             change(db, |saved| {
                 if saved
                     .covers

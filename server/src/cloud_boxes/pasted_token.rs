@@ -212,11 +212,10 @@ pub(crate) fn make_sure(
     }
 }
 
-/// Whether Claude says that the account's saved token belongs to `organization` and still works.
-/// `None` when that can't be told now. BLOCKING.
-pub(crate) fn belongs(state: &AppState, account_id: &str, organization: &str) -> Option<bool> {
-    let sealed = super::long_token::sealed_token(&state.paths, account_id)?;
-    let token = crate::vault::unseal(&state.paths, &sealed).ok()?;
+/// Whether Claude says that the token `sealed` belongs to `organization` and still works. `None`
+/// when that can't be told now. BLOCKING.
+pub(crate) fn belongs(state: &AppState, sealed: &str, organization: &str) -> Option<bool> {
+    let token = crate::vault::unseal(&state.paths, sealed).ok()?;
     match check(&state.paths.home_dir, &token) {
         // An older Claude Code doesn't tell whose it is.
         Ok(checked) => Some(
