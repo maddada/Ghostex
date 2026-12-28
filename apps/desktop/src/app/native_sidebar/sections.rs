@@ -42,11 +42,11 @@ pub(super) const SECTION_HEADING_GAP_BELOW: f32 = 2.0;
 /// Above a heading under another section, open or folded.
 pub(super) const SECTION_GAP_ABOVE: f32 = 6.0;
 
-/// A section's heading text: its id in sentence case ("pinned" → "Pinned"), except No project's
-/// "sessions" section which reads "Chats" (2026-11-24 Main Hub Part 2 option A, moved with the
-/// chats to No project on 2026-11-27, Q5260 C).
-pub(super) fn section_heading_title(id: &str, is_no_project: bool) -> String {
-    if is_no_project && id == "sessions" {
+/// A section's heading text: its id in sentence case ("pinned" → "Pinned"), except the "sessions" of a
+/// chat's own line, which reads "Chats". The list of the chats without a project is called Chats
+/// itself (CDXC:Projects 2026-12-28 in gx-core selectors.rs), so its sections read like a project's.
+pub(super) fn section_heading_title(id: &str, own_line: bool) -> String {
+    if own_line && id == "sessions" {
         return "Chats".to_string();
     }
     // What a chat's own line has beside a project's sections (gx-core `sidebar_view/lanes.rs`).
@@ -112,7 +112,7 @@ impl GhostexGpuiApp {
         let owner = super::menus::MenuOwner::default();
         let menu_owner = owner.clone();
         let stop_key = format!("section:{key}");
-        let title = section_heading_title(&section.id, group.is_no_project || group.lane.is_some());
+        let title = section_heading_title(&section.id, group.lane.is_some());
         h_flex()
             .id(format!("native-sidebar-section-{key}"))
             .on_prepaint(super::menus::record_menu_owner(&owner))

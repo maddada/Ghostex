@@ -381,7 +381,7 @@ fn look_over(
                 })
                 .map(|project| {
                     let name = if crate::no_project::is_no_project_project(project) {
-                        ghostex_gx_core::NO_PROJECT_NAME
+                        ghostex_gx_core::CHATS_NAME
                     } else {
                         text(project, "name")
                     };

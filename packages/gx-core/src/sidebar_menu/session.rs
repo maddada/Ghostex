@@ -290,6 +290,9 @@ fn action_rows(
     // shelves; a row still on one (sent by an older gxserver) keeps its way back (Unpin, Unpark,
     // Unsnooze). CDXC:Coordinators 2026-11-25 in server/src/coordinators/thread_shelves.rs.
     let thread = row.stays_under_coordinator();
+    // Ghostex AI is always its one row, first in the list (sidebar_view/chief.rs), so nothing here
+    // unpins it or puts it on a shelf.
+    let shelves = !row.is_chief;
     let rows = ActionRows {
         close: Some(layout_row(
             "close",
@@ -308,18 +311,21 @@ fn action_rows(
                 MenuCommand::command(message::set_session_sleeping(id, !sleeping)),
             )
         }),
-        pin: (caps.can_pin_session && (!thread || row.is_pinned)).then(|| {
+        pin: (shelves && caps.can_pin_session && (!thread || row.is_pinned)).then(|| {
             layout_row(
                 "pin",
                 row.is_pinned,
                 MenuCommand::command(message::set_session_pinned(id, !row.is_pinned)),
             )
         }),
-        park: (!caps.is_browser_session && settings.enable_session_parking && (!thread || parked))
+        park: (shelves
+            && !caps.is_browser_session
+            && settings.enable_session_parking
+            && (!thread || parked))
             .then_some(park),
         tag: (caps.can_tag_session && !tags.is_empty())
             .then(|| layout_submenu("tagAs", tags.clone())),
-        snooze: (!caps.is_browser_session && (!thread || snoozed)).then(|| {
+        snooze: (shelves && !caps.is_browser_session && (!thread || snoozed)).then(|| {
             if snoozed {
                 layout_row(
                     "snooze",

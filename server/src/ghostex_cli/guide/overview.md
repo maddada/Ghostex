@@ -48,7 +48,7 @@ Run `ghostex guide <chapter>` for the installed chapters:
 
 ## Key concepts
 
-- **Project**: A folder (single-repo, multi-repo, or git worktree) in the sidebar with its own sessions, views, extra folders, and defaults. Chats outside any repo live in **No project**.
+- **Project**: A folder (single-repo, multi-repo, or git worktree) in the sidebar with its own sessions, views, extra folders, and defaults. Chats outside any repo are under **Chats**.
 - **Session & Session Chat**: One persistent chat or terminal running an agent conversation (survives app restarts). Native chats render directly in Session Chat; Terminal-based sessions toggle between chat and terminal (`Option/Alt+G`). Agents can render **Ghostex visuals** (charts/tables/stats), **Ghostex forms** (structured questions), and **Live pages** (interactive HTML pages).
 - **Spaces vs. Workspaces**:
   - **Spaces** (**Settings > Sidebar**, `ghostex spaces`) are lightweight visual tabs in the sidebar for grouping projects (e.g., by area or focus), alongside **Home** and **Active projects**. Projects in different Spaces still share the same workspace settings.

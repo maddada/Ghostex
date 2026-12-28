@@ -513,18 +513,40 @@ impl SidebarViewModel {
         // offers before it reads them, so a filter whose tag was turned off in settings (or whose
         // custom tag the daemon dropped) filters nothing.
         let enabled_filters = inputs.settings.enabled_tag_filters(&filter_catalog);
-        let effective_inputs: Cow<'_, SidebarInputs> =
-            if inputs.ui.selected_tag_filters.iter().all(|tag| {
+        // Chats has no Hide (CDXC:Projects 2026-12-28 in sidebar_menu/project.rs), so one hidden by
+        // an older version shows, and counts, like any other.
+        let hidden_chats: Vec<String> = match inputs.ui.hidden_items.group_ids.is_empty() {
+            true => Vec::new(),
+            false => store
+                .machines()
+                .filter_map(|(machine, entry)| Some((machine, entry.loaded()?)))
+                .flat_map(|(machine, loaded)| {
+                    let chats = loaded.projects().iter().filter(|row| row.is_no_project);
+                    chats.map(|project| {
+                        ProjectKey {
+                            machine: machine.clone(),
+                            project_id: project.project_id.clone(),
+                        }
+                        .to_sidebar_group_id()
+                    })
+                })
+                .filter(|group_id| inputs.ui.hidden_items.group_ids.contains(group_id))
+                .collect(),
+        };
+        let effective_inputs: Cow<'_, SidebarInputs> = if hidden_chats.is_empty()
+            && inputs.ui.selected_tag_filters.iter().all(|tag| {
                 enabled_filters.contains(tag) || tag == crate::cloud_boxes::CLOUD_BOX_FILTER
             }) {
-                Cow::Borrowed(inputs)
-            } else {
-                let mut pruned = inputs.clone();
-                pruned.ui.selected_tag_filters.retain(|tag| {
-                    enabled_filters.contains(tag) || tag == crate::cloud_boxes::CLOUD_BOX_FILTER
-                });
-                Cow::Owned(pruned)
-            };
+            Cow::Borrowed(inputs)
+        } else {
+            let mut pruned = inputs.clone();
+            pruned.ui.selected_tag_filters.retain(|tag| {
+                enabled_filters.contains(tag) || tag == crate::cloud_boxes::CLOUD_BOX_FILTER
+            });
+            let hidden = &mut pruned.ui.hidden_items.group_ids;
+            hidden.retain(|group_id| !hidden_chats.contains(group_id));
+            Cow::Owned(pruned)
+        };
         let effective = effective_inputs.as_ref();
         let side_chat_needs = super::rows::side_chat_needs(store, &machine);
         let row_context = RowContext {
@@ -1008,6 +1030,10 @@ impl SidebarViewModel {
         // Autopilot's rows leave the Ghostex AI entry, or are all the list shows in its mode
         // (`chief.rs`).
         let autopilot = super::chief::split_autopilot_rows(&mut plans, effective);
+        // Ghostex AI is one row, and every other chat without a project is in Chats (`chief.rs`).
+        if !effective.settings.unified_sidebar && !autopilot.mode {
+            super::chief::one_ghostex_ai_row(&mut plans, &mut drawn_focus, store, effective);
+        }
 
         // Every coordinator's threads, wherever they are drawn: a worktree thread is in its
         // worktree's group, not its coordinator's.
@@ -1792,7 +1818,7 @@ pub(super) fn group_key(
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| row.row.folds_threads())
+            .filter(|(_, row)| row.row.folds_threads() || row.row.is_chief)
             .filter_map(|(index, row)| {
                 let key = row.row.key.as_ref()?;
                 Some((index, thread_tallies.get(key).copied()?))

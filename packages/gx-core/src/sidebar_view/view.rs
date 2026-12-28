@@ -812,6 +812,8 @@ pub struct ThreadTally {
     pub working: u16,
     /// Sessions under the coordinator, at any depth, stuck on an approval only the user can grant.
     pub approval: u16,
+    /// A worker directly under it waits on something only the user can fix (`worker_needs_you`).
+    pub needs_you: bool,
 }
 
 /// What a coordinator row's badge shows.
@@ -888,8 +890,10 @@ impl SessionRow {
     ///
     /// CDXC:LeadLinks 2026-11-22 DECISION:
     /// User: a lead session "can be collapsed/expanded in the sidebar, exactly like a coordinator's threads collapse (same control, same remembered state behaviour)", and "its child-count indicator uses exactly the coordinator's icon and style"; "The link icon is reserved for links (PRs, issues, Linear tickets), never for linked sessions." A lead folds from the coordinator's chevron, starts folded on each launch like a coordinator, and shows the crew badge with the coordinator's tones; its row keeps its agent's logo, and it still lists every linked session (no "N older threads" row). This supersedes the 2026-11-20 link-icon badge and always-open tree.
+    ///
+    /// Ghostex AI folds none (CDXC:Chief 2026-12-28 in chief.rs `one_ghostex_ai_row`).
     pub fn folds_threads(&self) -> bool {
-        self.is_coordinator || self.is_lead
+        !self.is_chief && (self.is_coordinator || self.is_lead)
     }
 
     /// Whether the row only reports to `coordinator_parent`, which neither started it nor owns it: it
@@ -1188,6 +1192,8 @@ pub struct SessionRow {
     /// A computer's Chief of Staff (gxserver's `isChief`): pinned first in its group, ahead of
     /// every other pinned row (ordering.rs `sort_pinned`).
     pub is_chief: bool,
+    /// A chat Ghostex AI had before its current one, listed in Earlier Chats while it sleeps.
+    pub is_earlier_chief: bool,
     /// A session in an Autopilot supervisor system project (`autopilotSupervisorProject`), listed
     /// under Main Hub's Autopilot section (`SectionId::Autopilot`).
     pub is_autopilot_supervisor: bool,
@@ -1558,6 +1564,7 @@ mod tests {
                 total,
                 working,
                 approval,
+                needs_you: false,
             },
             ..RowNesting::default()
         }

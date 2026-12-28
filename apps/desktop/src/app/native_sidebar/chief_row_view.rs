@@ -63,7 +63,7 @@ pub(crate) enum ChiefFold {
     Unfolded,
 }
 
-fn flower(size: f32, color: Hsla) -> impl IntoElement {
+pub(super) fn flower(size: f32, color: Hsla) -> impl IntoElement {
     svg()
         .size(px(size))
         .flex_shrink_0()
@@ -186,8 +186,8 @@ pub(crate) const MAIN_HUB_TOOLTIP_WIDTH: f32 = 264.0;
 /// What the Main Hub card says under its title.
 pub(crate) fn main_hub_tooltip_lines() -> [&'static str; 2] {
     [
-        "The agent that sees and steers every Ghostex agent on this computer, and talks to Ghostex AI on your other computers. Each computer has its own row.",
-        "GBots and Autopilot have their own buttons on the rail. Chats, terminals and coordinators started without a project are under No project.",
+        "The agent that sees and steers all your Ghostex agents, on this computer and your other ones. With several computers it runs on your main computer.",
+        "GBots and Autopilot have their own buttons on the rail. Chats, terminals and coordinators started without a project are under Chats.",
     ]
 }
 
@@ -247,8 +247,8 @@ pub(crate) fn main_hub_tooltip_content(scale: f32, foreground: Hsla, secondary: 
                 .gap(px(10.0 * scale))
                 .text_size(px(11.0 * scale))
                 .text_color(secondary)
-                .child(hint("Click", "fold"))
-                .child(hint("Right-click", "Ghostex AI settings")),
+                .child(hint("Click", "talk to it"))
+                .child(hint("Right-click", "earlier chats and more")),
         )
 }
 

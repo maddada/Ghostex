@@ -399,6 +399,7 @@ pub(crate) fn session_row(
         is_native_chat: session.non_cli_mode,
         is_pinned: session.is_pinned || session.is_chief,
         is_chief: session.is_chief,
+        is_earlier_chief: session.chief_earlier,
         is_autopilot_supervisor: false,
         muted: false,
         named_by_computer: false,

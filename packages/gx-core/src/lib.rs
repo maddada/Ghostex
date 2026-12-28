@@ -175,8 +175,8 @@ pub use crate::quick_access::{
 pub use crate::renderer_commands::*;
 pub use crate::row_work::RowWork;
 pub use crate::selectors::{
-    Loadable, TabDirection, TabSession, DEFAULT_TERMINAL_SESSION_TITLE, NO_PROJECT_NAME,
-    QUICK_AUTOMATIONS_PROJECT_ID, TAB_SESSION_TITLE_MAX_UTF16,
+    Loadable, TabDirection, TabSession, CHATS_NAME, CHATS_TOOLTIP, DEFAULT_TERMINAL_SESSION_TITLE,
+    NO_PROJECT_NAME, QUICK_AUTOMATIONS_PROJECT_ID, TAB_SESSION_TITLE_MAX_UTF16,
 };
 pub use crate::session_create::*;
 pub use crate::session_deep_link::*;

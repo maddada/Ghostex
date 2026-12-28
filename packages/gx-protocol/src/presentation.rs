@@ -349,6 +349,10 @@ pub struct PresentationProject {
     /// (server/src/no_project/project.rs). Absent for every other project and from an older daemon.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_no_project: bool,
+    /// On the home project: the server id of the main computer (Settings > Sync), whose Ghostex AI
+    /// the sidebar's one row opens. Absent while none is picked and from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_computer_id: Option<String>,
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1424,6 +1428,10 @@ pub struct PresentationSession {
     /// (gx-core `SessionRow::is_chief`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_chief: bool,
+    /// A chat Ghostex AI had before its current one (server/src/chief/presentation.rs), listed in
+    /// the row's Earlier Chats.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub chief_earlier: bool,
     /// The session runs in Non-CLI mode (through a structured host such as `server/src/acp/`)
     /// rather than an interactive terminal CLI. Absent for Agent CLI sessions and older gxservers.
     #[serde(default, alias = "acpMode", skip_serializing_if = "is_false")]
