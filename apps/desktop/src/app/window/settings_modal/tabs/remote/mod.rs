@@ -1159,6 +1159,8 @@ impl RemoteTab {
                 CURRENT_MACHINE_SSH => self.show_current_machine_ssh(cx),
                 "currentMachine" => self.this_computer_open = true,
                 "advancedRemote" => self.scroll_to("remoteAdvanced", cx),
+                // The page's own name is its first group's too: opened by it, it starts at its title.
+                "easyConnect" => {}
                 name if self.page == SettingsTabId::DevicesPairing => {
                     let name = name.to_owned();
                     self.scroll_to(&name, cx);
