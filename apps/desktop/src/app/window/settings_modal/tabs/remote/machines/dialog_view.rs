@@ -124,31 +124,51 @@ pub(in super::super) fn machine_dialog(
 
     // What it can do: agents, the sidebar.
     let mut can_do: Vec<AnyElement> = Vec::new();
+    let mut this_connection: Option<AnyElement> = None;
     if let Some(machine_id) = machine_id
         .as_deref()
         .filter(|id| !tab.this_computer.contains(*id))
     {
         // One in the user's group of computers has the group's switch, which changes at once; for any
-        // other the saved entry says it.
-        can_do.push(match tab.agents_row(t, machine_id, cx) {
-            Some(row) => row,
-            None => {
-                let on = !draft.agent_access_off;
-                list_switch_row(dialog_switch_row(
-                    t,
-                    "remote-machine-dialog-agents",
-                    super::super::your_devices::AGENTS_TITLE,
-                    super::super::your_devices::AGENTS_INFO,
-                    on,
-                    move |tab, _| {
-                        if let Some(dialog) = tab.machine_dialog.as_mut() {
-                            dialog.draft.agent_access_off = on;
-                        }
-                    },
-                    cx,
-                ))
-            }
-        });
+        // other the saved entry says it. That one can also keep agents off a single connection of the
+        // group: it stands beside the group's where it does, and else under Power User Flags.
+        let on = !draft.agent_access_off;
+        let group = tab.agents_row(t, machine_id, cx);
+        let (title, info) = if group.is_some() {
+            (
+                "Agents between it and this computer",
+                "Turn off to keep only this computer’s agents and that computer’s apart. The switch for all your computers stays as it is.",
+            )
+        } else {
+            (
+                super::super::your_devices::AGENTS_TITLE,
+                super::super::your_devices::AGENTS_INFO,
+            )
+        };
+        let saved = list_switch_row(dialog_switch_row(
+            t,
+            "remote-machine-dialog-agents",
+            title,
+            info,
+            on,
+            move |tab, _| {
+                if let Some(dialog) = tab.machine_dialog.as_mut() {
+                    dialog.draft.agent_access_off = on;
+                }
+            },
+            cx,
+        ));
+        let kept_off = tab
+            .remote_machines(cx)
+            .iter()
+            .any(|machine| machine["id"] == machine_id && machine["agentAccess"] == false);
+        if group.is_some() && on && !kept_off {
+            this_connection = Some(saved);
+            can_do.extend(group);
+        } else {
+            can_do.extend(group);
+            can_do.push(saved);
+        }
     }
     if !is_new {
         let visible = !draft.disabled;
@@ -415,6 +435,7 @@ pub(in super::super) fn machine_dialog(
         .into_any_element();
     let mut advanced_rows: Vec<AnyElement> = Vec::new();
     if advanced_open {
+        advanced_rows.extend(this_connection);
         if !easy_connect {
             advanced_rows.push(list_row(
                 t,

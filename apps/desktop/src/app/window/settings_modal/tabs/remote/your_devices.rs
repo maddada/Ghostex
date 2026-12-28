@@ -69,7 +69,10 @@ pub(crate) struct LetIn {
     pub(crate) name: String,
     /// The name as it may be shown (Broadcast mode).
     pub(crate) shown: String,
+    /// Its gxserver, where that is certain: never told by its name.
     pub(crate) server: Option<String>,
+    /// The id of the key it pairs with, by which the app can be certain too.
+    pub(crate) key: Option<String>,
     /// Paired before 11.0.1: it can't connect until it is paired again.
     pub(crate) legacy: bool,
 }
@@ -96,6 +99,7 @@ impl RemoteTab {
                         Some(index),
                     ),
                     server: device.server_id.clone(),
+                    key: device.key_id.clone(),
                     legacy: device.legacy,
                 })
                 .collect(),
@@ -158,6 +162,9 @@ impl RemoteTab {
         // The browser has no list of its own, and changes no saved computer.
         if cfg!(ghostex_web) {
             parts.below.push(machines::machines_section(self, &t, cx));
+            parts
+                .below
+                .extend(self.computers_let_in_section(&t, rpc, cx));
             parts.below.push(
                 detail(
                     &t,
@@ -203,6 +210,7 @@ impl RemoteTab {
             .gap(px(SECTION_GAP))
             .children(self.waiting_parts(t, rpc, cx))
             .child(machines::machines_section(self, t, cx))
+            .children(self.computers_let_in_section(t, rpc, cx))
             .children(self.parts_below(t, rpc, cx))
             .into_any_element()
     }
@@ -249,6 +257,16 @@ impl RemoteTab {
         let waiting = paired_devices::waiting_rows(self, t, rpc, cx);
         parts.extend(devices_section(t, "Waiting for you", None, None, waiting));
         parts
+    }
+
+    fn computers_let_in_section(
+        &mut self,
+        t: &RemoteTokens,
+        rpc: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let rows = paired_devices::computer_rows(self, t, rpc, cx);
+        devices_section(t, "Can open this computer", None, None, rows)
     }
 
     fn phones_section(

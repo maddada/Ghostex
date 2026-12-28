@@ -34,7 +34,7 @@ const ABOUT: &[(&str, &str)] = &[
     ),
     (
         "Removing a computer",
-        "It ends everything between that computer and yours. Computers that are online cut it off right away. One that’s offline still trusts it until it’s back. An SSH password or key of its own stays.",
+        "It ends everything between that computer and this one, and its agents can’t reach any of your computers any more. One that’s offline still trusts it until it’s back. If you connected it to another of your computers by itself, remove it there too. An SSH password or key of its own stays.",
     ),
     (
         "Who can change this",
@@ -585,7 +585,8 @@ impl GhostexGpuiApp {
         if off_here {
             menu.push(allow_again(&server));
         }
-        if shown.may_change() {
+        // Where the group can't be changed, this computer can still forget one it saved.
+        if shown.may_change() || (!me && machine.is_some()) {
             if !menu.is_empty() {
                 menu.push(MenuRow::Line);
             }
@@ -675,13 +676,15 @@ impl GhostexGpuiApp {
         row_frame().child(body).children(self.readings(c, server))
     }
 
-    /// A computer that can open this one and that this one can't open: nothing here says which saved
-    /// computer it is, so it stands by itself with its own Remove.
-    fn let_in_row(&self, one: LetIn, index: usize, cx: &mut Context<Self>) -> Row {
+    /// A computer that can open this one and that nothing here shows to be one of the others in the
+    /// list, so it stands by itself with its own Remove. `one_way`: it certainly is none of them.
+    fn let_in_row(&self, one: LetIn, one_way: bool, index: usize, cx: &mut Context<Self>) -> Row {
         let line = if one.legacy {
-            "Has to be paired again before it can get in here"
+            "Has to be paired again before it can open this computer"
+        } else if one_way {
+            "Can open this computer, but not the other way yet"
         } else {
-            "Can get in here, but not the other way yet"
+            "Can open this computer"
         };
         let remove = one.clone();
         Row {
@@ -694,7 +697,7 @@ impl GhostexGpuiApp {
             dot: None,
             main: false,
             opens: None,
-            button: Some(
+            button: one_way.then(|| {
                 button("Connect back", 9700 + index, Look::Secondary, None)
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.open_app_modal_from_bridge(
@@ -702,8 +705,8 @@ impl GhostexGpuiApp {
                             cx,
                         )
                     }))
-                    .into_any_element(),
-            ),
+                    .into_any_element()
+            }),
             menu: vec![
                 item("Remove…", move |app, _, cx| {
                     app.review_removal(super::removal::What::pairing(&remove), cx)
@@ -928,15 +931,25 @@ impl GhostexGpuiApp {
                 menu,
             });
         }
-        // Computers that can get in here and are neither: matched by their own id, never by name.
+        // Computers that can get in here and are neither: matched by their key, never by name.
         let view = c.controls.view.as_ref();
         let let_in = view.and_then(|view| view.read(cx).computers_let_in());
-        for one in let_in.into_iter().flatten().filter(|_| !c.air) {
-            let shown = one.server.as_deref();
-            if shown.is_some_and(|server| in_mesh(server) || seen.iter().any(|s| s == server)) {
+        let keys = c.keys.as_ref();
+        let proved = |server: &str| keys.is_some_and(|keys| keys.key_of(server).is_some());
+        // A computer above that never proved its key may be any of these.
+        let all_proved = machines
+            .iter()
+            .filter(|(computer, _)| !self.is_this_computer(&computer.id))
+            .all(|(_, server)| server.as_deref().is_some_and(proved));
+        for mut one in let_in.into_iter().flatten().filter(|_| !c.air) {
+            one.server = super::removal::whose(keys, one.key.as_deref(), one.server.as_deref())
+                .map(str::to_owned);
+            let is = one.server.as_deref();
+            if is.is_some_and(|server| in_mesh(server) || seen.iter().any(|s| s == server)) {
                 continue;
             }
-            let row = self.let_in_row(one, drawn.len(), cx);
+            let one_way = !one.legacy && (is.is_some() || all_proved);
+            let row = self.let_in_row(one, one_way, drawn.len(), cx);
             drawn.push(row);
         }
         // Each kind in the order it came: this computer first, then by name.

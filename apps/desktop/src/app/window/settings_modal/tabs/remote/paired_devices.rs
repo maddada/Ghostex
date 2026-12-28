@@ -176,7 +176,7 @@ pub(super) fn phone_rows(
             } else {
                 phones
                     .into_iter()
-                    .map(|(index, device)| phone_row(tab, t, rpc, index, &device, cx))
+                    .map(|(index, device)| paired_row(tab, t, rpc, index, &device, cx))
                     .collect()
             }
         }
@@ -195,7 +195,24 @@ pub(super) fn phone_rows(
     rows
 }
 
-fn phone_row(
+/// The computers that can open this one, where the app doesn't draw them into its list of computers
+/// (the browser). Empty while there are none.
+pub(super) fn computer_rows(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    rpc: bool,
+    cx: &mut Context<RemoteTab>,
+) -> Vec<AnyElement> {
+    let devices = tab.paired_devices.clone().unwrap_or_default();
+    devices
+        .iter()
+        .enumerate()
+        .filter(|(_, device)| !is_phone_platform(&device.platform))
+        .map(|(index, device)| paired_row(tab, t, rpc, index, device, cx))
+        .collect()
+}
+
+fn paired_row(
     tab: &RemoteTab,
     t: &RemoteTokens,
     rpc: bool,
@@ -227,7 +244,16 @@ fn phone_row(
     );
     let row = device_row(
         t,
-        settings_icon(ICON_DEVICE_MOBILE, 18.0, t.foreground).into_any_element(),
+        settings_icon(
+            if is_phone_platform(&device.platform) {
+                ICON_DEVICE_MOBILE
+            } else {
+                ICON_DEVICE_LAPTOP
+            },
+            18.0,
+            t.foreground,
+        )
+        .into_any_element(),
         row_name(t, name.clone()),
         connected.then_some(t.success),
         line,
@@ -289,9 +315,11 @@ fn phone_row(
         .into_any_element()
 }
 
-/// What Remove ends for a phone, and what it can't.
+/// What Remove ends for a phone or a computer, and what it can't.
 fn what_stops(device: &PairedDevice, name: &str) -> String {
-    let ends = if device.out_everywhere {
+    let ends = if !is_phone_platform(&device.platform) {
+        "{name} can’t open this computer any more. To come back, it has to be paired again. To take it out of your computers, use the Ghostex app."
+    } else if device.out_everywhere {
         "{name} can’t open any of your computers any more: its sign-in, its notifications and its view of your screens end. To come back, it has to be paired again."
     } else {
         "{name} can’t open this computer any more: its sign-in, its notifications and its view of this screen end. To come back, it has to be paired again."

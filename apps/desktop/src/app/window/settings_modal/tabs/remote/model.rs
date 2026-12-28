@@ -289,6 +289,8 @@ pub(crate) struct PairedDevice {
     /// The server id pinned to a paired computer; `None` for a phone, and for a computer whose id
     /// isn't known for sure.
     pub(super) server_id: Option<String>,
+    /// The id of the key it pairs with.
+    pub(super) key_id: Option<String>,
 }
 
 /// `GxserverPendingDevice`: a phone that scanned the QR and waits for the owner's approval
@@ -427,6 +429,7 @@ pub(super) fn read_paired_devices_result(value: &Value) -> Result<Vec<PairedDevi
             out_everywhere: device.get("outEverywhere").and_then(Value::as_bool) == Some(true),
             keeps_own_ssh: device.get("keepsOwnSsh").and_then(Value::as_bool) == Some(true),
             server_id: non_empty(device, "serverId"),
+            key_id: non_empty(device, "deviceKeyId"),
         })
         .collect())
 }
