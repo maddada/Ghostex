@@ -11,7 +11,7 @@ use ghostex_gx_core::{
 };
 use ghostex_islands_core::{Action, Content, ContentId, ContentKind};
 use ghostex_settings_catalog::agents_in_terminal;
-use gpui::{AppContext as _, Context, Entity, Hsla, SharedString, Window, rgb};
+use gpui::{AppContext as _, Context, Entity, Hsla, Window, rgb};
 
 use super::body::Body;
 use super::saved::Listing;
