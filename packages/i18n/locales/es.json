@@ -10127,11 +10127,12 @@
  "Your other computers can now use {computer}'s settings for chats, the sidebar, the terminal and more. Nothing changes until you say yes.": "Tus otros ordenadores ya pueden usar los ajustes de {computer} para los chats, la barra lateral, la terminal y más. Nada cambia hasta que digas que sí.",
  "Your settings from before {computer}": "Tus ajustes de antes de {computer}",
  "not known yet": "aún no se sabe",
- "nothing is replaced": "no se reemplaza nada",
  "the same": "igual",
  "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.": "{computer} tiene un Ghostex más antiguo o no se ha encendido últimamente, así que aún no se sabe qué cambia. Actualiza Ghostex allí primero para verlo.",
  "{count} settings": "{count} ajustes",
  "{count} settings changed on this computer.": "{count} ajustes cambiaron en este ordenador.",
  "{count} settings on {computers} change.": "Cambian {count} ajustes en {computers}.",
- "See what changed": "Ver qué cambió"
+ "See what changed": "Ver qué cambió",
+ "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.": "{categories}: lo que tienen tus ordenadores se reúne. Donde dos difieren, se usa lo de {computer}.",
+ "put together": "se reúne"
 }

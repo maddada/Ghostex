@@ -10127,11 +10127,12 @@
  "Your other computers can now use {computer}'s settings for chats, the sidebar, the terminal and more. Nothing changes until you say yes.": "Diğer bilgisayarlarınız artık sohbetler, kenar çubuğu, terminal ve daha fazlası için {computer} ayarlarını kullanabilir. Siz evet diyene kadar hiçbir şey değişmez.",
  "Your settings from before {computer}": "{computer} öncesindeki ayarlarınız",
  "not known yet": "henüz bilinmiyor",
- "nothing is replaced": "hiçbir şey değiştirilmez",
  "the same": "aynı",
  "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.": "{computer} eski bir Ghostex kullanıyor ya da son zamanlarda açılmadı, bu yüzden nelerin değişeceği henüz bilinmiyor. Görmek için önce orada Ghostex'i güncelleyin.",
  "{count} settings": "{count} ayar",
  "{count} settings changed on this computer.": "Bu bilgisayarda {count} ayar değişti.",
  "{count} settings on {computers} change.": "{computers} bilgisayarlarında {count} ayar değişecek.",
- "See what changed": "Nelerin değiştiğini gör"
+ "See what changed": "Nelerin değiştiğini gör",
+ "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.": "{categories}: bilgisayarlarınızdakiler birleştirilir. Farklı olanlarda {computer} bilgisayarındaki kullanılır.",
+ "put together": "birleştirilir"
 }

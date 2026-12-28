@@ -17,7 +17,7 @@ use crate::domain::DomainStateError;
 use super::engine::Engine;
 
 /// Sidebar organization merges documents of its own rules, with its own copy (spaces_bridge.rs).
-/// Accounts are only added to each other's lists, and their keys come from who signed in.
+/// Accounts are put together too, and their keys come from who signed in.
 const NOT_REPORTED: [&str; 2] = ["spaces", "accounts"];
 /// How often a round reads again what isn't in the settings file (accounts, playbooks, Boosts), and
 /// every skill's files. A step that shows the report reads them all.
@@ -47,7 +47,9 @@ impl Engine<'_> {
         let known = OwnReport::of(&self.store.entries, &self.server_id);
         let mut report = OwnReport {
             system: os_name().to_string(),
-            switches: reported()
+            switches: SYNC_CATEGORIES
+                .iter()
+                .filter(|category| category.available)
                 .filter(|category| category_enabled(category, self.settings()))
                 .map(|category| category.prefix.to_string())
                 .collect(),
@@ -188,6 +190,7 @@ impl Engine<'_> {
                 _ => keys.iter().any(|key| key == category.setting_key),
             })
             .map(|category| {
+                let merged = NOT_REPORTED.contains(&category.prefix);
                 let computers: Vec<Value> = self
                     .other_computers()
                     .into_iter()
@@ -196,8 +199,7 @@ impl Engine<'_> {
                         name: self.name.clone(),
                     }))
                     .filter(|other| other.server_id != main_id)
-                    // Merged, never replaced: nothing to say about any computer.
-                    .filter(|_| !NOT_REPORTED.contains(&category.prefix))
+                    .filter(|_| !merged)
                     .map(|other| {
                         let changes = main_report.as_ref().and_then(|main| {
                             let theirs = OwnReport::of(&self.store.entries, &other.server_id)?;
@@ -224,6 +226,8 @@ impl Engine<'_> {
                 json!({
                     "settingKey": category.setting_key,
                     "label": category.label,
+                    // Put together from every computer; not told apart one by one.
+                    "merged": merged && !self.other_computers().is_empty(),
                     "computers": computers,
                 })
             })

@@ -469,7 +469,7 @@ impl Engine<'_> {
         for prefix in value_categories() {
             if !self.enabled(&format!("{prefix}/")) {
                 // Turned off: the next time it is on, this computer's values seed again.
-                self.store.value_baselines.remove(prefix);
+                self.forget_baseline(prefix);
                 continue;
             }
             if !self.category_ready(prefix)? {
@@ -510,7 +510,7 @@ impl Engine<'_> {
                 && self.keep_status_entries_exported(&current))
             .then(super::sidebar_tags::tag_list_key);
             if !self.store.value_baselines.contains_key(prefix) {
-                self.start_copy_over(prefix, &current);
+                self.start_copy_over(prefix, &current)?;
             }
             match self.store.value_baselines.get(prefix).cloned() {
                 None if self.takes_over(prefix) => {

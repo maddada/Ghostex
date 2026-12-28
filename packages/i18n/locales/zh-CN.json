@@ -10132,11 +10132,12 @@
  "Your other computers can now use {computer}'s settings for chats, the sidebar, the terminal and more. Nothing changes until you say yes.": "你的其他电脑现在可以对聊天、侧边栏、终端等使用 {computer} 的设置。在你同意之前不会有任何更改。",
  "Your settings from before {computer}": "使用 {computer} 之前的设置",
  "not known yet": "尚不清楚",
- "nothing is replaced": "不会替换任何内容",
  "the same": "相同",
  "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.": "{computer} 的 Ghostex 版本较旧，或最近没有开机，因此尚不清楚会更改什么。请先更新那里的 Ghostex 再查看。",
  "{count} settings": "{count} 项设置",
  "{count} settings changed on this computer.": "此电脑上有 {count} 项设置已更改。",
  "{count} settings on {computers} change.": "{computers} 上有 {count} 项设置会更改。",
- "See what changed": "查看更改内容"
+ "See what changed": "查看更改内容",
+ "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.": "{categories}：你各台电脑上的内容会合并。如有不同，以 {computer} 的为准。",
+ "put together": "合并"
 }

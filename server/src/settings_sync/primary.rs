@@ -103,12 +103,13 @@ impl Engine<'_> {
             return;
         }
         // The settings that always sync keep today's rules (and an edit not yet exported here).
-        self.store
-            .value_baselines
-            .retain(|prefix, _| prefix == ALWAYS_CATEGORY);
+        let prefixes: Vec<String> = self.store.value_baselines.keys().cloned().collect();
+        for prefix in prefixes {
+            if prefix != ALWAYS_CATEGORY {
+                self.forget_baseline(&prefix);
+            }
+        }
         self.store.primary_taken = pick;
-        // This computer's settings are everyone's now, so the next time it follows another one
-        // its copy starts over (follow_main.rs).
         if let Some(copy) = &mut self.store.follow_backup {
             copy.closed = true;
         }

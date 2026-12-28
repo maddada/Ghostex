@@ -97,15 +97,17 @@ pub(crate) struct FollowBackup {
     /// the settings file: agents, skills, playbooks, remembered models, Autopilot's answers.
     #[serde(skip)]
     pub(crate) items: BTreeMap<String, Value>,
-    /// Setting or synced key → a fingerprint of what the main computer's sync last put there, so
-    /// a copy kept while a switch was off and on again is dropped only for what the user changed.
+    /// Setting or synced key → fingerprints of what sync put there lately, newest last, so a copy
+    /// kept while a switch was off and on again is dropped only for what the user changed. More
+    /// than one: a closed app still has an earlier one in its file.
     #[serde(skip)]
-    pub(crate) applied: BTreeMap<String, String>,
+    pub(crate) applied: BTreeMap<String, Vec<String>>,
     pub(crate) restored_at_ms: Option<u64>,
     /// Categories that just started following, until the main computer's first values arrive.
     #[serde(skip)]
     pub(crate) starting: BTreeSet<String>,
-    /// This computer became the main one since: the next time it follows, the copy starts over.
+    /// This computer became the main one since: when it follows again, what the user changed in
+    /// between is its own now (follow_main.rs `reopen_copy`).
     #[serde(skip)]
     pub(crate) closed: bool,
 }
@@ -122,7 +124,7 @@ struct FollowExtra {
     going_back: BTreeMap<String, GoingBack>,
     untold: usize,
     items: BTreeMap<String, Value>,
-    applied: BTreeMap<String, String>,
+    applied: BTreeMap<String, Vec<String>>,
     starting: BTreeSet<String>,
     closed: bool,
     /// The copy they belong to was put back.
@@ -201,7 +203,13 @@ impl SyncStore {
         store.going_back = extra.going_back;
         store.untold = extra.untold;
         if let Some(copy) = &mut store.follow_backup {
-            // An older Ghostex started a new copy after this one was put back.
+            // An older Ghostex's Restore puts back settings only: the agents and the rest in the
+            // copy can still go back.
+            if copy.restored_at_ms.is_some() && !extra.restored && !extra.items.is_empty() {
+                copy.values.clear();
+                copy.restored_at_ms = None;
+            }
+            // Otherwise it started a new copy after this one was put back.
             if !extra.restored || copy.restored_at_ms.is_some() {
                 copy.items = extra.items;
                 copy.applied = extra.applied;
@@ -262,19 +270,27 @@ impl SyncStore {
     pub(crate) fn save(&self, db: &Connection) -> Result<(), DomainStateError> {
         let (entries, follow) = self.saved_text()?;
         let now = chrono::Utc::now().to_rfc3339();
-        // The copy first: stopped in between, a copy without its entries does no harm.
-        for (key, text) in [(FOLLOW_KEY, follow), (METADATA_KEY, entries)] {
-            db.execute(
-                r#"
-                INSERT INTO metadata (key, value, updatedAt)
-                VALUES (?1, ?2, ?3)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt
-                "#,
-                rusqlite::params![key, text, now],
-            )
+        // Both or neither: a Go back with only one of them saved would look like edits made here.
+        db.execute_batch("SAVEPOINT settings_sync_save")
             .map_err(sql_error)?;
+        let saved = [(FOLLOW_KEY, follow), (METADATA_KEY, entries)]
+            .iter()
+            .try_for_each(|(key, text)| {
+                db.execute(
+                    r#"
+                    INSERT INTO metadata (key, value, updatedAt)
+                    VALUES (?1, ?2, ?3)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt
+                    "#,
+                    rusqlite::params![key, text, now],
+                )
+                .map(|_| ())
+            })
+            .and_then(|()| db.execute_batch("RELEASE settings_sync_save"));
+        if saved.is_err() {
+            let _ = db.execute_batch("ROLLBACK TO settings_sync_save; RELEASE settings_sync_save");
         }
-        Ok(())
+        saved.map_err(sql_error)
     }
 
     /// Adds a moved-projects line, keeping the newest.

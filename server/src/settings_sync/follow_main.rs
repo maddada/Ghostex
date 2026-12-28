@@ -14,7 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_core::settings_sync::{
     category_setting_keys, is_seed_hlc, item_by_item, key_category, own_title, setting_change,
-    shared_switch_key, SyncCategory, EVERYTHING_ELSE_CATEGORY, SYNC_CATEGORIES,
+    setting_of_sync_key, shared_switch_key, SyncCategory, EVERYTHING_ELSE_CATEGORY,
+    SYNC_CATEGORIES,
 };
 use serde_json::{json, Map, Value};
 
@@ -120,35 +121,97 @@ impl Engine<'_> {
     /// Category `prefix` starts syncing here, with `current` in it: what an earlier time kept of it
     /// stays while this computer still has what the main computer put there (the switch was off
     /// and on again), and is dropped where the user has changed it since: that is their own now.
-    pub(super) fn start_copy_over(&mut self, prefix: &str, current: &BTreeMap<String, Value>) {
+    pub(super) fn start_copy_over(
+        &mut self,
+        prefix: &str,
+        current: &BTreeMap<String, Value>,
+    ) -> Result<(), DomainStateError> {
         let Some(primary) = self.primary() else {
-            return;
+            return Ok(());
         };
         if primary.server_id == self.server_id
             || !SYNC_CATEGORIES
                 .iter()
                 .any(|category| category.prefix == prefix)
         {
-            return;
+            return Ok(());
         }
+        self.reopen_copy()?;
         let settings = category_setting_keys(prefix);
         let file = self.settings.clone();
         let copy = self.follow_copy(&primary.name);
-        let applied = std::mem::take(&mut copy.applied);
-        let still_there =
-            |key: &str, now: Option<&Value>| applied.get(key).is_none_or(|put| *put == print(now));
+        let applied = &copy.applied;
         copy.values.retain(|key, _| {
             !settings.contains(&key.as_str())
-                || still_there(key, file.as_ref().and_then(|file| file.get(key)))
+                || still_there(applied, key, file.as_ref().and_then(|file| file.get(key)))
         });
-        copy.items
-            .retain(|key, _| key_category(key) != prefix || still_there(key, current.get(key)));
-        copy.applied = applied;
+        copy.items.retain(|key, _| {
+            key_category(key) != prefix || still_there(applied, key, current.get(key))
+        });
+        if copy.values.is_empty() && copy.items.is_empty() {
+            copy.at_ms = now_ms();
+        }
         copy.starting.insert(prefix.to_string());
+        Ok(())
     }
 
-    /// The copy of this computer's own things being kept, a new one after it was put back or this
-    /// computer was the main one.
+    /// This computer was the main one for a while and follows again: what it still has as sync
+    /// left it keeps its older copy, what the user changed meanwhile is copied anew.
+    fn reopen_copy(&mut self) -> Result<(), DomainStateError> {
+        let Some(copy) = self
+            .store
+            .follow_backup
+            .as_ref()
+            .filter(|copy| copy.closed && copy.restored_at_ms.is_none())
+        else {
+            return Ok(());
+        };
+        let prefixes: BTreeSet<String> = copy
+            .items
+            .keys()
+            .map(|key| key_category(key).to_string())
+            .collect();
+        let mut current = BTreeMap::new();
+        let mut read = BTreeSet::new();
+        for prefix in prefixes {
+            if self.category_ready(&prefix)? {
+                current.extend(self.category_values(&prefix)?.0);
+                read.insert(prefix);
+            }
+        }
+        let file = self.settings.clone();
+        if let Some(copy) = &mut self.store.follow_backup {
+            let applied = &copy.applied;
+            copy.values.retain(|key, _| {
+                still_there(applied, key, file.as_ref().and_then(|file| file.get(key)))
+            });
+            copy.items.retain(|key, _| {
+                !read.contains(key_category(key)) || still_there(applied, key, current.get(key))
+            });
+            copy.closed = false;
+        }
+        Ok(())
+    }
+
+    /// Category `prefix` stops being compared here (its switch went off, or this computer became
+    /// the main one): what the last sync left of the things in the copy counts as put there by
+    /// sync, also where the app saved it in its own way.
+    pub(super) fn forget_baseline(&mut self, prefix: &str) {
+        let Some(baseline) = self.store.value_baselines.remove(prefix) else {
+            return;
+        };
+        let Some(copy) = &mut self.store.follow_backup else {
+            return;
+        };
+        for (key, value) in baseline {
+            let name = setting_of_sync_key(&key).unwrap_or(&key);
+            if copy.values.contains_key(name) || copy.items.contains_key(name) {
+                remember(&mut copy.applied, name, Some(&value));
+            }
+        }
+    }
+
+    /// The copy of this computer's own things being kept, a new one after it was put back.
     fn follow_copy(&mut self, main_name: &str) -> &mut FollowBackup {
         let pick = self
             .store
@@ -158,7 +221,7 @@ impl Engine<'_> {
             .unwrap_or_default();
         // Another main computer picked meanwhile keeps the copy: it is from before any of them.
         match &mut self.store.follow_backup {
-            Some(copy) if copy.restored_at_ms.is_none() && !copy.closed => {
+            Some(copy) if copy.restored_at_ms.is_none() => {
                 copy.pick = pick;
                 copy.main_name = main_name.to_string();
             }
@@ -195,41 +258,49 @@ impl Engine<'_> {
         }
         let items: Vec<(&String, Option<&Value>, Option<&Value>)> = wanted
             .iter()
-            .filter(|(key, _, _)| {
-                ghostex_gx_core::settings_sync::setting_of_sync_key(key).is_none()
-            })
+            .filter(|(key, _, _)| setting_of_sync_key(key).is_none())
             .map(|(key, value, _)| (key, value.as_ref(), current.get(key)))
             .collect();
         if items.is_empty() {
             return Ok(());
         }
+        self.reopen_copy()?;
         let copy = self.follow_copy(&primary.name);
-        let mut replaced = 0;
+        let (mut replaced, mut changed) = (0, false);
         for (key, value, own) in items {
             if own.is_some() && copy.starting.contains(prefix) {
                 replaced += 1;
             }
-            copy.applied.insert(key.clone(), print(value));
+            changed |= remember(&mut copy.applied, key, value);
             if !copy.items.contains_key(key) {
+                changed = true;
                 copy.items
                     .insert(key.clone(), own.cloned().unwrap_or(Value::Null));
             }
         }
         self.store.untold += replaced;
+        // A playbook of a project this computer doesn't have is wanted again every time.
+        if !changed {
+            return Ok(());
+        }
         // Kept before they are written over: a step that fails halfway saves nothing at its end.
         self.store.save(self.db)
     }
 
     /// Before values from the main computer replace this computer's own settings, keeps each one
     /// it had, the first time.
-    pub(super) fn back_up_before_following(&mut self, patch: &Map<String, Value>) {
+    pub(super) fn back_up_before_following(
+        &mut self,
+        patch: &Map<String, Value>,
+    ) -> Result<(), DomainStateError> {
         let Some(primary) = self.primary() else {
-            return;
+            return Ok(());
         };
         if primary.server_id == self.server_id {
-            return;
+            return Ok(());
         }
         if !patch.is_empty() {
+            self.reopen_copy()?;
             let current = self.settings.clone();
             let always = category_setting_keys(ghostex_gx_core::settings_sync::ALWAYS_CATEGORY);
             let copy = self.follow_copy(&primary.name);
@@ -252,7 +323,7 @@ impl Engine<'_> {
                 if starting.contains(key.as_str()) {
                     replaced += 1;
                 }
-                copy.applied.insert(key.clone(), print(patch.get(key)));
+                remember(&mut copy.applied, key, patch.get(key));
                 if copy.values.contains_key(key) {
                     continue;
                 }
@@ -277,6 +348,7 @@ impl Engine<'_> {
                 })
             });
         }
+        Ok(())
     }
 
     /// What to tell this computer's app once the step is saved: it now uses the main computer's
@@ -309,28 +381,53 @@ impl Engine<'_> {
         else {
             return Ok(false);
         };
+        let mut categories = Vec::new();
         for category in SYNC_CATEGORIES {
-            let prefix = category.prefix;
-            let settings = category_setting_keys(prefix);
+            let settings = category_setting_keys(category.prefix);
             let kept = copy
                 .values
                 .keys()
                 .any(|key| settings.contains(&key.as_str()))
-                || copy.items.keys().any(|key| key_category(key) == prefix);
+                || copy
+                    .items
+                    .keys()
+                    .any(|key| key_category(key) == category.prefix);
             if !kept {
                 continue;
             }
-            if !self.category_ready(prefix)? {
+            if !self.category_ready(category.prefix)? {
                 return Err(DomainStateError::bad_request(
                     "Ghostex can't read everything it has to put back on this computer yet. Try again in a moment.",
                 ));
             }
-            if self.enabled(&format!("{prefix}/")) {
+            categories.push(category);
+        }
+        // The switches first, and saved: with one still on, a Go back that stops halfway would
+        // look like this computer's edits and reach every other one. Pressed again, it goes on.
+        for category in &categories {
+            if self.enabled(&format!("{}/", category.prefix)) {
                 if self.primary().is_some() {
                     self.edit(&shared_switch_key(category), Some(Value::Bool(false)));
                 }
                 self.want_back(category.setting_key, Value::Bool(false));
             }
+            self.forget_baseline(category.prefix);
+        }
+        for (key, own) in &copy.values {
+            let own = if own.is_null() {
+                default_json(key)
+            } else {
+                Some(own.clone())
+            };
+            if let Some(own) =
+                own.filter(|own| ghostex_gx_core::settings_patch_value_allowed(key, own))
+            {
+                self.want_back(key, own);
+            }
+        }
+        self.store.save(self.db)?;
+        for category in &categories {
+            let prefix = category.prefix;
             let wanted: Vec<(String, Option<Value>, String)> = copy
                 .items
                 .iter()
@@ -352,19 +449,6 @@ impl Engine<'_> {
                 self.write_category(prefix, &wanted, &mut Map::new())?;
             }
             self.store.value_baselines.remove(prefix);
-        }
-        for (key, own) in &copy.values {
-            let own = if own.is_null() {
-                ghostex_settings_catalog::default_value(key)
-                    .map(|default| ghostex_settings_catalog::ToJson::to_json(default).to_value())
-            } else {
-                Some(own.clone())
-            };
-            if let Some(own) =
-                own.filter(|own| ghostex_gx_core::settings_patch_value_allowed(key, own))
-            {
-                self.want_back(key, own);
-            }
         }
         if let Some(copy) = &mut self.store.follow_backup {
             copy.restored_at_ms = Some(now_ms());
@@ -400,6 +484,27 @@ impl Engine<'_> {
         };
         settings.insert(key.to_string(), value);
         self.settings = Some(Value::Object(settings));
+    }
+
+    /// Turned on again since Go back was pressed: the shared value of `key` is the newer choice.
+    /// What the file still says from before then is no edit made here.
+    pub(super) fn stop_going_back(&mut self, key: &str) {
+        let Some(wanted) = self.store.going_back.remove(key) else {
+            return;
+        };
+        let was = if wanted.was.is_null() {
+            default_json(key)
+        } else {
+            Some(wanted.was)
+        };
+        let Some(was) = was else { return };
+        for baseline in self.store.value_baselines.values_mut() {
+            for (synced, value) in baseline.iter_mut() {
+                if setting_of_sync_key(synced) == Some(key) {
+                    *value = was.clone();
+                }
+            }
+        }
     }
 
     /// At the start of a step: what Go back wants and the app hasn't saved yet counts as this
@@ -453,19 +558,15 @@ impl Engine<'_> {
 
     /// What Go back would change here: each kept thing that is different now.
     fn replaced_things(&self, copy: &FollowBackup) -> Vec<Value> {
-        let default = |key: &str| {
-            ghostex_settings_catalog::default_value(key)
-                .map(|default| ghostex_settings_catalog::ToJson::to_json(default).to_value())
-        };
         let settings = copy.values.iter().filter_map(|(key, own)| {
             let own = (!own.is_null())
                 .then(|| own.clone())
-                .or_else(|| default(key));
+                .or_else(|| default_json(key));
             let now = self
                 .settings()
                 .and_then(|settings| settings.get(key))
                 .cloned()
-                .or_else(|| default(key));
+                .or_else(|| default_json(key));
             (own != now).then(|| {
                 let (title, from, to) = setting_change(key, own.as_ref(), now.as_ref());
                 json!({ "title": title, "from": from, "to": to })
@@ -484,6 +585,36 @@ impl Engine<'_> {
             });
         settings.chain(items).collect()
     }
+}
+
+fn default_json(key: &str) -> Option<Value> {
+    ghostex_settings_catalog::default_value(key)
+        .map(|default| ghostex_settings_catalog::ToJson::to_json(default).to_value())
+}
+
+/// How many fingerprints `FollowBackup::applied` keeps of one thing.
+const APPLIED_KEPT: usize = 4;
+
+/// Notes that sync put `value` under `key`; whether that is news.
+fn remember(applied: &mut BTreeMap<String, Vec<String>>, key: &str, value: Option<&Value>) -> bool {
+    let put = print(value);
+    let known = applied.entry(key.to_string()).or_default();
+    if known.last() == Some(&put) {
+        return false;
+    }
+    known.retain(|earlier| *earlier != put);
+    known.push(put);
+    let extra = known.len().saturating_sub(APPLIED_KEPT);
+    known.drain(..extra);
+    true
+}
+
+/// Whether `now` is something sync put under `key`; also when nothing was noted, as in a copy an
+/// older Ghostex made.
+fn still_there(applied: &BTreeMap<String, Vec<String>>, key: &str, now: Option<&Value>) -> bool {
+    applied
+        .get(key)
+        .is_none_or(|puts| puts.contains(&print(now)))
 }
 
 /// A fingerprint of one value (`None`: nothing there). The app may save 5 where 5.0 came in.

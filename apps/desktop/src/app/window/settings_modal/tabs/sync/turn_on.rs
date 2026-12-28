@@ -147,6 +147,9 @@ impl Pending {
     /// Nothing would change on any computer, and every one of them is known.
     fn changes_nothing(&self) -> bool {
         flag(&self.answer["main"], "known")
+            && !list(&self.answer, "categories")
+                .iter()
+                .any(|category| flag(category, "merged"))
             && self
                 .computers()
                 .iter()
@@ -332,6 +335,11 @@ impl SyncTab {
             .map(|computer| computer.changes.len())
             .sum();
         let main_known = flag(&pending.answer["main"], "known");
+        // Put together from every computer: no list of changes, so said in words.
+        let merged: Vec<&Value> = categories
+            .iter()
+            .filter(|category| flag(category, "merged"))
+            .collect();
         let first = if !main_known {
             tr_args(
                 "Your other computers and phones will use {computer}'s settings for what syncs.",
@@ -339,6 +347,7 @@ impl SyncTab {
             )
         } else {
             match count {
+                0 if !merged.is_empty() => String::new(),
                 0 => tr("Nothing changes on the computers Ghostex knows about.").into(),
                 1 => tr_args(
                     "1 setting on {computer} changes.",
@@ -350,12 +359,29 @@ impl SyncTab {
                 ),
             }
         };
-        let description = format!(
-            "{first} {}",
-            tr(
-                "Each computer keeps a copy of its own first, and Go back in Settings > Sync brings it back."
-            )
-        );
+        let mut description = vec![first.to_string()];
+        if !merged.is_empty() {
+            let names: Vec<String> = merged
+                .iter()
+                .map(|category| tr_sent(&text(category, "label")))
+                .collect();
+            description.push(tr_args(
+                "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.",
+                &[("categories", &names.join(", ")), ("computer", &main)],
+            ));
+        }
+        // Spaces have a backup file of their own instead (server spaces_bridge.rs).
+        if categories
+            .iter()
+            .any(|category| text(category, "settingKey") != "syncSpaces")
+        {
+            description.push(
+                tr("Each computer keeps a copy of its own first, and Go back in Settings > Sync brings it back.")
+                    .to_string(),
+            );
+        }
+        description.retain(|sentence| !sentence.is_empty());
+        let description = description.join(" ");
         let unknown: Vec<String> = computers
             .iter()
             .filter(|computer| !computer.known)
@@ -411,7 +437,7 @@ impl SyncTab {
                             .text_size(px(13.0))
                             .text_color(Hsla::from(p.muted))
                             .child(match count {
-                                0 if there.is_empty() => tr("nothing is replaced").to_string(),
+                                0 if flag(category, "merged") => tr("put together").to_string(),
                                 // A computer that hasn't said what it has.
                                 0 if !there.iter().all(|computer| flag(computer, "known")) => {
                                     tr("not known yet").to_string()

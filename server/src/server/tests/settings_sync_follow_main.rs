@@ -450,3 +450,65 @@ async fn without_a_main_computer_everything_else_stays_on_each_computer() {
     assert_eq!(one.settings()["chatCopyOnSelect"], json!(true));
     assert_eq!(other.settings()["chatCopyOnSelect"], json!(false));
 }
+
+#[tokio::test]
+async fn a_closed_app_keeps_its_own_copy_when_the_main_one_changes_and_the_switch_goes_off_and_on()
+{
+    let mut main = Computer::new("S1a", existing(json!({ "completionSound": "glass" }))).await;
+    let mut laptop = Computer::new("S2b", existing(json!({ "completionSound": "ping" }))).await;
+    follow(&mut main, &mut laptop).await;
+    let sounds = json!({ "switches": ["syncSoundsAndNotifications"] });
+    main.call("/api/turnOnSettingsSync", sounds.clone()).await;
+    meet(&mut main, &mut laptop).await;
+    assert_eq!(laptop.settings()["completionSound"], json!("glass"));
+
+    // The laptop's app is closed: the main computer's next choice reaches it, but no file.
+    let mut settings = main.settings();
+    settings["completionSound"] = json!("arcade");
+    main.write(settings);
+    for _ in 0..2 {
+        let from_main = exchange(&laptop, &main, json!([])).await;
+        main.app_saves().await;
+        let from_laptop = exchange(&main, &laptop, from_main).await;
+        exchange(&laptop, &main, from_laptop).await;
+    }
+    assert_eq!(laptop.settings()["completionSound"], json!("glass"));
+
+    let mut settings = main.settings();
+    settings["syncSoundsAndNotifications"] = json!(false);
+    main.write(settings);
+    meet(&mut main, &mut laptop).await;
+    main.call("/api/turnOnSettingsSync", sounds).await;
+    meet(&mut main, &mut laptop).await;
+    laptop
+        .call("/api/restoreSettingsSyncBackup", json!({}))
+        .await;
+    laptop.app_saves().await;
+    assert_eq!(laptop.settings()["completionSound"], json!("ping"));
+}
+
+#[tokio::test]
+async fn a_computer_made_the_main_one_by_mistake_keeps_its_own_copy() {
+    let mut main = Computer::new("S1a", existing(json!({ "chatCopyOnSelect": true }))).await;
+    let mut laptop = Computer::new("S2b", existing(json!({ "chatCopyOnSelect": false }))).await;
+    follow(&mut main, &mut laptop).await;
+    main.call(
+        "/api/turnOnSettingsSync",
+        json!({ "switches": ["syncEverythingElse"] }),
+    )
+    .await;
+    meet(&mut main, &mut laptop).await;
+    assert_eq!(laptop.settings()["chatCopyOnSelect"], json!(true));
+    for id in ["S2b", "S1a"] {
+        main.call("/api/setSettingsSyncPrimary", json!({ "serverId": id }))
+            .await;
+        meet(&mut main, &mut laptop).await;
+    }
+    laptop
+        .call("/api/restoreSettingsSyncBackup", json!({}))
+        .await;
+    laptop.app_saves().await;
+    assert_eq!(laptop.settings()["chatCopyOnSelect"], json!(false));
+    meet(&mut main, &mut laptop).await;
+    assert_eq!(main.settings()["chatCopyOnSelect"], json!(true));
+}

@@ -10129,11 +10129,12 @@
  "Your other computers can now use {computer}'s settings for chats, the sidebar, the terminal and more. Nothing changes until you say yes.": "Другие ваши компьютеры теперь могут использовать настройки {computer} для чатов, боковой панели, терминала и другого. Ничего не изменится без вашего согласия.",
  "Your settings from before {computer}": "Ваши настройки до {computer}",
  "not known yet": "пока неизвестно",
- "nothing is replaced": "ничего не заменяется",
  "the same": "без изменений",
  "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.": "На {computer} старая версия Ghostex, или он давно не включался, поэтому пока неизвестно, что изменится. Сначала обновите там Ghostex, чтобы это увидеть.",
  "{count} settings": "Настроек: {count}",
  "{count} settings changed on this computer.": "Изменено настроек на этом компьютере: {count}.",
  "{count} settings on {computers} change.": "Изменится настроек на {computers}: {count}.",
- "See what changed": "Посмотреть, что изменилось"
+ "See what changed": "Посмотреть, что изменилось",
+ "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.": "{categories}: содержимое ваших компьютеров объединяется. При различиях используется вариант {computer}.",
+ "put together": "объединяется"
 }

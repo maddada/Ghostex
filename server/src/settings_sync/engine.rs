@@ -600,12 +600,11 @@ impl Engine<'_> {
     pub(super) fn import(&mut self) -> Result<(), DomainStateError> {
         self.export()?;
         let patch = self.import_values()?;
-        self.back_up_before_following(&patch);
+        self.back_up_before_following(&patch)?;
         // A new value from this step is no retry.
         for key in patch.keys() {
             self.retry_keys.remove(key);
-            // Turned on again since Go back was pressed: that is the newer choice.
-            self.store.going_back.remove(key);
+            self.stop_going_back(key);
         }
         self.settings_patch.extend(patch);
         self.apply_spaces()
