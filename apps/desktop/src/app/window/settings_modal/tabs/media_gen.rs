@@ -1120,7 +1120,7 @@ impl Render for MediaGenTab {
         if let Some((message, line)) = extension_place(self, "mediaGen", cx) {
             let open = open_button(&p, "media-gen-open", message, cx);
             let spec = RowSpec::new("Media Gen")
-                .description("Your gallery, and where you make a picture or video.")
+                .description("Your gallery, and where you make a picture, video or sound.")
                 .hint(line);
             let row = setting_row(&p, "mediaGenOpen", spec, None, open, cx);
             blocks.extend(
