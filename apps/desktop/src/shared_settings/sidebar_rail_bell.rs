@@ -242,9 +242,18 @@ pub(crate) fn sidebar_rail_flow_marker_file() -> std::path::PathBuf {
 /// Pins All panes right under Flow on `sidebarRailPins` in an existing settings file, once, when Flow's
 /// overview got its button (`pin_all_panes_on_saved_rail_pins` in packages/settings-catalog/src/lib.rs).
 pub fn migrate_sidebar_rail_all_panes_once() {
+    // The marker of builds of 2026-12-28: whoever unpinned it since keeps it unpinned.
+    let pinned_before = ghostex_storage_paths()
+        .state_dir
+        .join("sidebar-rail-all-panes-pinned")
+        .exists();
     edit_rail_pins_once(
         sidebar_rail_all_panes_marker_file(),
-        ghostex_settings_catalog::pin_all_panes_on_saved_rail_pins,
+        if pinned_before {
+            ghostex_settings_catalog::move_all_panes_under_flow_on_saved_rail_pins
+        } else {
+            ghostex_settings_catalog::pin_all_panes_on_saved_rail_pins
+        },
         (
             "saved rail pins, all panes pinned",
             "no saved rail pins without all panes",
