@@ -1271,8 +1271,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // around a result, and the names of closed chats, Live pages and automations (chat_search/,
         // search_names.rs). The same words and titles `/api/listPreviousSessions` with `chatSearch`
         // and a chat's own transcript already give them.
+        // Live pages by their words and the user's answers (page_search/), which these devices open.
         crate::chat_search::SEARCH_ENDPOINT
         | crate::chat_search::PREVIEW_ENDPOINT
+        | crate::page_search::SEARCH_ENDPOINT
         | crate::search_names::SEARCH_NAMES_ENDPOINT => remote_allowed(path),
         // One question by its tag, read by the `ghostex question show` an agent runs on this
         // computer (chat_item_quotes/).

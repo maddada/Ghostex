@@ -170,8 +170,8 @@ pub use crate::quick_access::{
     QuickAccessCollection, QuickAccessContext, QuickAccessController, QuickAccessData,
     QuickAccessEffect, QuickAccessExtension, QuickAccessHiddenItems, QuickAccessInboxItem,
     QuickAccessMachine, QuickAccessOpenTarget, QuickAccessRecoveredDraft, QuickAccessRemoteScreen,
-    QuickAccessRunState, QuickAccessSession, QuickAccessStorage, QuickAccessStoreGroup,
-    QuickAccessTab, QuickAccessUpdate,
+    QuickAccessRunState, QuickAccessSession, QuickAccessSpace, QuickAccessStorage,
+    QuickAccessStoreGroup, QuickAccessTab, QuickAccessUpdate,
 };
 pub use crate::renderer_commands::*;
 pub use crate::row_work::RowWork;

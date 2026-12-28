@@ -1,5 +1,5 @@
-//! Opening what the search found that no other list opens: a Live page, an Inbox item, a GBot or an
-//! automation. Chats, projects, files, commands, settings and prompts go the way their
+//! Opening what the search found that no other list opens: a Live page, an Inbox item, the chat of a
+//! work item or an answered question, a Space, a GBot or an automation. Chats, projects, files, commands, settings and prompts go the way their
 //! own rows always went. The GPUI web build compiles this file too.
 
 #[cfg(not(ghostex_web))]
@@ -12,9 +12,11 @@ use serde_json::{Map, Value};
 use crate::GhostexGpuiApp;
 
 /// The `sidebarCommand` types this file answers.
-pub(crate) const QUICK_ACCESS_FOUND_TYPES: [&str; 4] = [
+pub(crate) const QUICK_ACCESS_FOUND_TYPES: [&str; 6] = [
     "openSearchPage",
     "openSearchInboxItem",
+    "openSearchChat",
+    "openSearchSpace",
     "openSearchBot",
     "openSearchAutomation",
 ];
@@ -45,6 +47,18 @@ impl GhostexGpuiApp {
         match command_type {
             "openSearchPage" => self.open_found_page(&machine_id, text("url"), cx),
             "openSearchInboxItem" => self.open_found_inbox_item(&text("itemId"), cx),
+            "openSearchChat" => {
+                let session = SessionKey {
+                    machine: machine_of(&machine_id),
+                    project_id: text("projectId"),
+                    session_id: text("sessionId"),
+                };
+                self.open_inbox_chat(&session, None, cx);
+            }
+            "openSearchSpace" => self.dispatch_native_sidebar_ui(
+                serde_json::json!({ "type": "selectSpace", "spaceId": text("spaceId") }),
+                cx,
+            ),
             "openSearchBot" => {
                 let machine = if machine_id.is_empty() {
                     ghostex_gx_core::LOCAL_MACHINE_ID.to_string()
@@ -64,7 +78,13 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn open_found_page(&mut self, machine_id: &str, url: String, cx: &mut gpui::Context<Self>) {
+    /// Opens a page of the computer `machine_id`, empty for this one, where a link to a page opens.
+    pub(crate) fn open_found_page(
+        &mut self,
+        machine_id: &str,
+        url: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
         #[cfg(not(ghostex_web))]
         {
             let remote =
@@ -84,17 +104,20 @@ impl GhostexGpuiApp {
     /// A page opens as a page; anything else opens its chat, at the question when it asks one.
     fn open_found_inbox_item(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
         let list = self.gx_store.inbox.list();
-        let Some((session, row)) = list.shown().find_map(|project| {
-            let row = project
-                .rows()
-                .find(|row| inbox_row_id(&project.machine, row) == id)?;
-            let session = SessionKey {
-                machine: project.machine.clone(),
-                project_id: project.project_id.clone(),
-                session_id: row["sessionId"].as_str()?.to_string(),
-            };
-            Some((session, row))
-        }) else {
+        let rows = (list.shown())
+            .flat_map(|project| project.rows().map(move |row| (project, row)))
+            .chain(list.snoozed());
+        let Some((session, row)) = rows
+            .filter(|(project, row)| inbox_row_id(&project.machine, row) == id)
+            .find_map(|(project, row)| {
+                let session = SessionKey {
+                    machine: project.machine.clone(),
+                    project_id: project.project_id.clone(),
+                    session_id: row["sessionId"].as_str()?.to_string(),
+                };
+                Some((session, row))
+            })
+        else {
             return;
         };
         if let Some(url) = row["page"]["url"].as_str().filter(|url| !url.is_empty()) {
@@ -143,7 +166,7 @@ impl GhostexGpuiApp {
             return;
         }
         let workspace_id = ghostex_gx_core::ProjectKey {
-            machine: machine.clone().map_or(MachineId::Local, MachineId::Remote),
+            machine: machine_of(machine.as_deref().unwrap_or_default()),
             project_id: project_id.clone(),
         }
         .to_workspace_project_id();
@@ -184,6 +207,14 @@ impl GhostexGpuiApp {
             }
         })
         .detach();
+    }
+}
+
+fn machine_of(machine_id: &str) -> MachineId {
+    if machine_id.is_empty() {
+        MachineId::Local
+    } else {
+        MachineId::Remote(machine_id.to_string())
     }
 }
 

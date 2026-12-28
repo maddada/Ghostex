@@ -661,7 +661,7 @@ fn decode(text: &str) -> String {
 }
 
 /// An attribute's value in a start tag's text (`tag="Q1"` or `tag='Q1'`).
-fn attribute(head: &str, name: &str) -> Option<String> {
+pub(super) fn attribute(head: &str, name: &str) -> Option<String> {
     let mut search = head;
     while let Some(at) = search.find(name) {
         let before = search[..at].chars().next_back();

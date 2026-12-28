@@ -943,6 +943,7 @@ pub async fn run_gxserver_foreground(
                 crate::zmx::remove_unused_session_hosts();
             });
             crate::chat_search::start_with_gxserver(&deferred_state);
+            crate::page_search::start_with_gxserver(&deferred_state);
             let lanes_state = deferred_state.clone();
             tokio::task::spawn_blocking(move || {
                 crate::flow_lanes::drop_gone_chats(&lanes_state);

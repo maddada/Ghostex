@@ -166,6 +166,7 @@ impl GpuiQuickAccessWindow {
             use crate::app::window::frosted_host::{FrostedHostKind, hide_frosted_host};
             hide_frosted_host(FrostedHostKind::QuickAccessPicker, cx);
             hide_frosted_host(FrostedHostKind::QuickAccessActions, cx);
+            crate::app::page_pictures::forget(crate::app::page_pictures::PictureSize::Row, cx);
         });
         search.update(cx, |input, cx| input.focus(window, cx));
         let list_state = ListState::new(0, ListAlignment::Top, px(240.0));

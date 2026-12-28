@@ -1235,10 +1235,12 @@ pub(super) async fn route_sessions_http(
             ).await
         }
         // The one search and `ghostex sessions search`: every chat's messages, a preview of one
-        // chat (chat_search/) and the names to look through (search_names.rs). Off the async
+        // chat (chat_search/), the Live pages by their words (page_search/) and the names to look
+        // through (search_names.rs). Off the async
         // workers: a search reads the disk for some milliseconds at every key press.
         crate::chat_search::SEARCH_ENDPOINT
         | crate::chat_search::PREVIEW_ENDPOINT
+        | crate::page_search::SEARCH_ENDPOINT
         | crate::search_names::SEARCH_NAMES_ENDPOINT => {
             let (path, id) = (endpoint.path.clone(), request_id.clone());
             tokio::task::spawn_blocking(move || {
@@ -1249,6 +1251,9 @@ pub(super) async fn route_sessions_http(
                         }
                         crate::chat_search::PREVIEW_ENDPOINT => {
                             Ok(crate::chat_search::preview(&state, db, params))
+                        }
+                        crate::page_search::SEARCH_ENDPOINT => {
+                            crate::page_search::search(&state, db, params)
                         }
                         _ => crate::search_names::read(&state, db, params),
                     }

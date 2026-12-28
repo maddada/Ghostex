@@ -10,8 +10,9 @@
 
 use ghostex_gx_core::{
     ChangeSummary, HotkeyPlatformWire, MachineId, QuickAccessData, QuickAccessInboxItem,
-    QuickAccessMachine, QuickAccessOpenTarget, QuickAccessRunState, QuickAccessStoreGroup,
-    SidebarViewModel, project_sidebar_icon_data_url, quick_access_store_groups,
+    QuickAccessMachine, QuickAccessOpenTarget, QuickAccessRunState, QuickAccessSpace,
+    QuickAccessStoreGroup, SidebarViewModel, project_sidebar_icon_data_url,
+    quick_access_store_groups,
 };
 use serde_json::Value;
 
@@ -171,6 +172,14 @@ impl GhostexGpuiApp {
             built_in_browser_missing: false,
             machines: self.quick_access_machines(),
             inbox: self.quick_access_inbox(),
+            spaces: (self.gx_store.sidebar_list.view().spaces.iter())
+                .map(|space| QuickAccessSpace {
+                    id: space.id.clone(),
+                    name: space.name.clone(),
+                    color: space.color.clone(),
+                    logo: space.logo.clone(),
+                })
+                .collect(),
         }
     }
 
@@ -257,40 +266,42 @@ impl GhostexGpuiApp {
             .collect()
     }
 
-    /// Everything open in the Inbox, as its page lists it.
+    /// Everything open in the Inbox, as its page lists it, and what is snoozed.
     fn quick_access_inbox(&self) -> Vec<QuickAccessInboxItem> {
         let list = self.gx_store.inbox.list();
         let mut items = Vec::new();
-        for project in list.shown() {
-            for row in project.rows() {
-                let text = |value: &Value| value.as_str().unwrap_or_default().trim().to_string();
-                let title = text(&row["title"]);
-                if title.is_empty() {
-                    continue;
-                }
-                let detail = [
-                    project.name.as_str(),
-                    project.computer.as_deref().unwrap_or_default(),
-                    row["chat"].as_str().unwrap_or_default(),
-                ]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
-                items.push(QuickAccessInboxItem {
-                    id: crate::app::quick_access::open_found::inbox_row_id(&project.machine, row),
-                    title,
-                    detail,
-                    icon: crate::app::native_inbox::row_icon(row).to_string(),
-                    at: row["at"].as_i64().unwrap_or(0),
-                    waiting: row["finished"] != true && row["kind"] != "savedAnswer",
-                    page_id: row["page"]["url"]
-                        .as_str()
-                        .and_then(|url| url.trim_end_matches('/').rsplit('/').next())
-                        .unwrap_or_default()
-                        .to_string(),
-                });
+        let open =
+            (list.shown()).flat_map(|project| project.rows().map(move |row| (project, row, false)));
+        let snoozed = list.snoozed().map(|(project, row)| (project, row, true));
+        for (project, row, snoozed) in open.chain(snoozed) {
+            let text = |value: &Value| value.as_str().unwrap_or_default().trim().to_string();
+            let title = text(&row["title"]);
+            if title.is_empty() {
+                continue;
             }
+            let detail = [
+                project.name.as_str(),
+                project.computer.as_deref().unwrap_or_default(),
+                row["chat"].as_str().unwrap_or_default(),
+            ]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+            items.push(QuickAccessInboxItem {
+                id: crate::app::quick_access::open_found::inbox_row_id(&project.machine, row),
+                title,
+                detail,
+                icon: crate::app::native_inbox::row_icon(row).to_string(),
+                at: row["at"].as_i64().unwrap_or(0),
+                waiting: !snoozed && row["finished"] != true && row["kind"] != "savedAnswer",
+                page_id: row["page"]["url"]
+                    .as_str()
+                    .and_then(|url| url.trim_end_matches('/').rsplit('/').next())
+                    .unwrap_or_default()
+                    .to_string(),
+                snoozed,
+            });
         }
         items
     }
