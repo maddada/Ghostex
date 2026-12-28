@@ -969,7 +969,7 @@ impl SettingsOpenRequest {
     }
 }
 
-/// What the Default agent row asks for before it reads the facts again.
+/// What the New chats start with row asks for before it reads the facts again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DefaultAgentAction {
     Read,
@@ -980,7 +980,7 @@ pub(crate) enum DefaultAgentAction {
     UseEverywhere,
 }
 
-/// What the Default agent row shows.
+/// What the New chats start with row shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DefaultAgentFacts {
     /// The agent a project without its own pick starts now.
@@ -1045,7 +1045,7 @@ pub(crate) enum SettingsModalCommand {
         reply: GxserverRpcReply,
     },
     /// The agent new chats start with and the projects that keep another one, for Settings > Agents
-    /// > Default agent, after doing `action` (gx_store/default_agent.rs).
+    /// > New chats start with, after doing `action` (gx_store/default_agent.rs).
     DefaultAgent {
         action: DefaultAgentAction,
         reply: Box<dyn FnOnce(DefaultAgentFacts, &mut gpui::App)>,

@@ -52,7 +52,7 @@ fn exceptions() -> Section {
         vec![
             row("agentPermissionLevelProjects", "Project levels", "Give a project its own level; its worktrees follow it. Projects without one use this computer's level."),
             row("permissionsGbotLevels", "GBot levels", "How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions) or pick This computer's level to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile."),
-            row("permissionsAgentModes", "Agent modes", "An agent's own permission mode, set in its row under Settings > Agents, wins over the level for that agent."),
+            row("permissionsAgentModes", "Agent modes", "An agent's own answer, set with What it may do on Settings > Agents, wins over the level for that agent."),
         ],
     )
 }

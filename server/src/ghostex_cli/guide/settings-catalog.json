@@ -462,28 +462,6 @@
       "agentWritable": true
     },
     {
-      "key": "preferredAgentInterface",
-      "title": "Default view for compatible agents",
-      "subtitle": "Automatically switch to chat as soon as Ghostex detects that an agent session supports it.",
-      "tab": "chat",
-      "tabTitle": "Chat",
-      "section": "chat",
-      "sectionTitle": "Chat",
-      "type": "enum",
-      "default": "chat",
-      "options": [
-        {
-          "label": "Terminal",
-          "value": "terminal"
-        },
-        {
-          "label": "Chat",
-          "value": "chat"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
       "key": "chatModelPickScope",
       "title": "Picking a model",
       "subtitle": "What picking a model or reasoning effort in a chat's model picker does: make it the default for new chats too, or change it for this chat only. Right-click a pick (on the phone, the other button) to do the opposite. Agents that can't keep a pick to one chat always save it as their default. The phone follows this too.",
@@ -12264,7 +12242,7 @@
     {
       "key": "permissionsAgentModes",
       "title": "Agent modes",
-      "subtitle": "An agent's own permission mode, set in its row under Settings > Agents, wins over the level for that agent.",
+      "subtitle": "An agent's own answer, set with What it may do on Settings > Agents, wins over the level for that agent.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "overrides",
@@ -12588,8 +12566,8 @@
     },
     {
       "key": "defaultAgentId",
-      "title": "Default agent",
-      "subtitle": "New chats start with this agent, in every project where you haven't picked another one.",
+      "title": "New chats start with",
+      "subtitle": "The default agent: new chats start with it, in every project where you haven't picked another one.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12601,7 +12579,7 @@
     {
       "key": "defaultPromptAgent",
       "title": "Agent for Ghostex's own prompts",
-      "subtitle": "The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with Default agent until you pick another one here.",
+      "subtitle": "The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with the agent new chats start with, until you pick another one here.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12613,7 +12591,7 @@
     {
       "key": "newSessionAgentScope",
       "title": "Remember the agent you pick",
-      "subtitle": "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your Default agent.",
+      "subtitle": "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your default agent.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12640,7 +12618,7 @@
     {
       "key": "defaultPromptAgentId",
       "title": "Agent for Ghostex's own prompts",
-      "subtitle": "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with Default agent (defaultAgentId) until it is set to another one. Use an id from the configured agents.",
+      "subtitle": "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with New chats start with (defaultAgentId) until it is set to another one. Use an id from the configured agents.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12653,136 +12631,33 @@
     {
       "key": "agentSwitches",
       "title": "Turn agents on or off",
-      "subtitle": "Turn on the agents you use; they appear in a new chat's agent list, a project header's chat menu, and on your phone. Drag to set their order. Agents you turned off but used before stay dimmed in the list; agents you never used wait under More agents. Expand an agent that is on to edit its command, permission mode and default view; a turned-off agent's row keeps only its CLI install and update, Duplicate and, for a custom agent, Delete.",
+      "subtitle": "Turn on the agents you use; they appear in a new chat's agent list, a project header's chat menu, and on your phone. Drag to set their order. Agents you turned off but used before stay dimmed in the list; agents you never used are under Add an agent. The arrow at the end of an agent's row opens its page with its other settings: long chats, memory, skills, its program and, under Power User Flags, its name and command.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "ui",
-      "options": [
-        {
-          "label": "Codex",
-          "value": "Codex"
-        },
-        {
-          "label": "Claude",
-          "value": "Claude"
-        },
-        {
-          "label": "Claude (cloud)",
-          "value": "Claude (cloud)"
-        },
-        {
-          "label": "Pi Agent",
-          "value": "Pi Agent"
-        },
-        {
-          "label": "OpenCode",
-          "value": "OpenCode"
-        },
-        {
-          "label": "Copilot",
-          "value": "Copilot"
-        },
-        {
-          "label": "Factory Droid",
-          "value": "Factory Droid"
-        },
-        {
-          "label": "Grok Build",
-          "value": "Grok Build"
-        },
-        {
-          "label": "Antigravity",
-          "value": "Antigravity"
-        },
-        {
-          "label": "Amp CLI",
-          "value": "Amp CLI"
-        },
-        {
-          "label": "Hermes Agent",
-          "value": "Hermes Agent"
-        },
-        {
-          "label": "Rovo Dev",
-          "value": "Rovo Dev"
-        },
-        {
-          "label": "CodeBuddy",
-          "value": "CodeBuddy"
-        },
-        {
-          "label": "Qoder",
-          "value": "Qoder"
-        },
-        {
-          "label": "Kiro CLI",
-          "value": "Kiro CLI"
-        },
-        {
-          "label": "fx",
-          "value": "fx"
-        },
-        {
-          "label": "OMP",
-          "value": "OMP"
-        },
-        {
-          "label": "Muse Code",
-          "value": "Muse Code"
-        },
-        {
-          "label": "Kimi Code",
-          "value": "Kimi Code"
-        },
-        {
-          "label": "OpenClaude",
-          "value": "OpenClaude"
-        },
-        {
-          "label": "Command Code",
-          "value": "Command Code"
-        },
-        {
-          "label": "Devin",
-          "value": "Devin"
-        },
-        {
-          "label": "Mastra Code",
-          "value": "Mastra Code"
-        },
-        {
-          "label": "ZCode",
-          "value": "ZCode"
-        },
-        {
-          "label": "Freebuff",
-          "value": "Freebuff"
-        },
-        {
-          "label": "Empryo",
-          "value": "Empryo"
-        },
-        {
-          "label": "DeepSeek Harness",
-          "value": "DeepSeek Harness"
-        },
-        {
-          "label": "Neon Hub",
-          "value": "Neon Hub"
-        }
-      ],
+      "agentWritable": false
+    },
+    {
+      "key": "agentPermissionModes",
+      "title": "What it may do",
+      "subtitle": "What one agent does without asking you: the same as every agent (Settings > Agent Permissions), Ask for everything, Ask for risky things (Claude Code, Codex and Antigravity) or Skip permissions.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Your agents",
+      "type": "ui",
       "agentWritable": false
     },
     {
       "key": "addCustomAgent",
-      "title": "Add custom agent",
+      "title": "Your own agent",
       "subtitle": "Add your own command, or a variant of a built-in agent with other flags. Works like gives it that agent's logo, chat view, resume hook and permission handling. Custom agents can be turned off or deleted.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "ui",
       "agentWritable": false
     },
@@ -12793,7 +12668,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "agentWritable": true
@@ -12801,11 +12676,11 @@
     {
       "key": "claudeCodeIdleCompactAbove",
       "title": "Compact Claude Code chats above",
-      "subtitle": "The size at and above which Claude Code compacts an idle chat. Inherit follows Compact chats above under Defaults. In Claude Code's row, shown while its Compact idle chats is on. Applies to Claude sessions started or resumed after you change it.",
+      "subtitle": "The size at and above which Claude Code compacts an idle chat. Inherit follows Compact chats above under For every agent. On Claude Code's page, shown while its Compact idle chats is on. Applies to Claude sessions started or resumed after you change it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "enum",
       "default": "inherit",
       "options": [
@@ -12839,11 +12714,11 @@
     {
       "key": "compactWorkersBeforeReturn",
       "title": "Compact workers before giving them more work",
-      "subtitle": "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under Defaults, are compacted.",
+      "subtitle": "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under For every agent, are compacted.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
@@ -12856,7 +12731,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
@@ -12869,7 +12744,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
@@ -12882,7 +12757,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
@@ -12895,7 +12770,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
@@ -12908,7 +12783,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "string",
       "default": "",
       "powerUserFlag": true,
@@ -12917,22 +12792,22 @@
     {
       "key": "claudeMemory",
       "title": "Claude memory",
-      "subtitle": "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nIn Claude Code's row. The switch counts for every Claude account on the computer picked at the top, also outside Ghostex. While memory is on, the row shows a yellow triangle.",
+      "subtitle": "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nOn Claude Code's page. The switch counts for every Claude account on the computer picked at the top, also outside Ghostex. While memory is on, the agent's row says so.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "codexMemory",
       "title": "Codex memories",
-      "subtitle": "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nIn Codex's row. The switch counts for every Codex account on the computer picked at the top, also outside Ghostex. While memory is on, the row shows a yellow triangle.",
+      "subtitle": "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nOn Codex's page. The switch counts for every Codex account on the computer picked at the top, also outside Ghostex. While memory is on, the agent's row says so.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "ui",
       "agentWritable": false
     },
@@ -12943,7 +12818,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
@@ -12952,11 +12827,11 @@
     {
       "key": "antigravityIdleCompactAbove",
       "title": "Compact Antigravity chats above",
-      "subtitle": "The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact chats above under Defaults. In Antigravity's row, shown while its Compact idle chats is on.",
+      "subtitle": "The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact chats above under For every agent. On Antigravity's page, shown while its Compact idle chats is on.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "enum",
       "default": "inherit",
       "options": [
@@ -12995,7 +12870,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
@@ -13004,11 +12879,11 @@
     {
       "key": "opencodeIdleCompactAbove",
       "title": "Compact OpenCode chats above",
-      "subtitle": "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under Defaults. In OpenCode's row, shown while its Compact idle chats is on.",
+      "subtitle": "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under For every agent. On OpenCode's page, shown while its Compact idle chats is on.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "enum",
       "default": "inherit",
       "options": [
@@ -13047,7 +12922,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
@@ -13056,11 +12931,11 @@
     {
       "key": "grokIdleCompactAbove",
       "title": "Compact Grok Build chats above",
-      "subtitle": "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under Defaults. In Grok Build's row, shown while its Compact idle chats is on.",
+      "subtitle": "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under For every agent. On Grok Build's page, shown while its Compact idle chats is on.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "enum",
       "default": "inherit",
       "options": [
@@ -13095,11 +12970,11 @@
     {
       "key": "piMessagesWhileWorking",
       "title": "Messages sent while it works",
-      "subtitle": "What a message you send to a working OMP or Pi does. Steer hands it over at the agent's next step, as Enter does in its own terminal. After yield waits until it finishes its turn. In the row of OMP, Pi and every agent that works like them; one setting for all of them.",
+      "subtitle": "What a message you send to a working OMP or Pi does. Steer hands it over at the agent's next step, as Enter does in its own terminal. After yield waits until it finishes its turn. On the page of OMP, Pi and every agent that works like them; one setting for all of them.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "enum",
       "default": "steer",
       "options": [
@@ -13117,12 +12992,12 @@
     },
     {
       "key": "agentSessionMode",
-      "title": "Session mode",
-      "subtitle": "Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default.\n\nTerminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions.",
+      "title": "Runs as",
+      "subtitle": "Session mode: as a normal chat (Native) or in the terminal (Terminal-based). Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default.\n\nTerminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "json",
       "default": {},
       "agentWritable": false
@@ -13134,7 +13009,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "agentWritable": true
@@ -13146,7 +13021,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "json",
       "default": {},
       "agentWritable": false
@@ -13158,19 +13033,19 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "json",
       "default": {},
       "agentWritable": false
     },
     {
       "key": "preferredAgentInterfaceOverrides",
-      "title": "Default view per agent",
-      "subtitle": "Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.",
+      "title": "Opens as",
+      "subtitle": "Default view per agent. Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "json",
       "default": {},
       "agentWritable": false
@@ -13182,7 +13057,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
-      "sectionTitle": "Defaults",
+      "sectionTitle": "For every agent",
       "type": "boolean",
       "default": true,
       "agentWritable": true
@@ -13194,7 +13069,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
-      "sectionTitle": "Defaults",
+      "sectionTitle": "For every agent",
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
@@ -13207,7 +13082,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
-      "sectionTitle": "Defaults",
+      "sectionTitle": "For every agent",
       "type": "enum",
       "default": "200000",
       "options": [
@@ -13241,7 +13116,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
-      "sectionTitle": "Defaults",
+      "sectionTitle": "For every agent",
       "type": "enum",
       "default": "auto",
       "options": [
@@ -13293,13 +13168,35 @@
       "agentWritable": true
     },
     {
-      "key": "agentResumeHooks",
-      "title": "Session resume hooks",
-      "subtitle": "Claude Code, Codex and OpenCode need no hook: Ghostex follows them from the files they write themselves. Other agents use a hook so Ghostex can capture their native session id and resume the exact conversation after sleep, reload, or app restart. Install one agent's hook from its row, fix every agent that is on with Fix all, install every missing hook with Install all (shown only when a hook is missing), or remove every Ghostex hook with Uninstall all in the ⋯ menu.",
+      "key": "preferredAgentInterface",
+      "title": "Open their chats in",
+      "subtitle": "The default view for compatible agents: Chat switches on automatically as soon as Ghostex detects that an agent session supports it. The terminal stays live in the background.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentHooks",
-      "sectionTitle": "Session resume hooks",
+      "sectionTitle": "Agents in the terminal",
+      "type": "enum",
+      "default": "chat",
+      "options": [
+        {
+          "label": "Terminal",
+          "value": "terminal"
+        },
+        {
+          "label": "Chat",
+          "value": "chat"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "agentResumeHooks",
+      "title": "Pick up where you left off after a restart",
+      "subtitle": "Session resume hooks. Claude Code, Codex and OpenCode need no hook: Ghostex follows them from the files they write themselves. Other agents use a hook so Ghostex can capture their native session id and resume the exact conversation after sleep, reload, or app restart. Install one agent's hook on its own page, every missing one here with Install, or remove every Ghostex hook with Uninstall all in the ⋯ menu.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentHooks",
+      "sectionTitle": "Agents in the terminal",
       "type": "ui",
       "options": [
         {
@@ -13391,7 +13288,6 @@
           "value": "Empryo"
         }
       ],
-      "powerUserFlag": true,
       "agentWritable": false
     },
     {

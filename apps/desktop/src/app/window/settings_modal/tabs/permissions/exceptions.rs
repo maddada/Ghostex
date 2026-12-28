@@ -404,6 +404,7 @@ impl PermissionsTab {
             Some(LEVEL_SELECT_WIDTH),
             false,
             None,
+            None,
             move |page: &mut Self, value, window, cx| {
                 page.set_exception(&follower, value, window, cx)
             },

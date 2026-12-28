@@ -39,7 +39,7 @@ impl AgentButton {
         self.last_used_at.is_some()
     }
 
-    /// The row lives in the list (on, used before, or the user's own) rather than in More agents.
+    /// The row lives in the list (on, used before, or the user's own) rather than under Add an agent.
     pub(super) fn listed(&self) -> bool {
         self.enabled || self.used_before() || !self.is_default
     }
@@ -104,20 +104,28 @@ pub(super) fn roster_from_hud_answer(answer: &Value) -> Option<Vec<AgentButton>>
 /// "3 weeks ago" for a session time (RFC 3339).
 pub(super) fn last_used_label(at: &str) -> String {
     let Ok(time) = chrono::DateTime::parse_from_rfc3339(at) else {
-        return "Used before".to_string();
+        return ghostex_i18n::tr("Used before").to_string();
     };
     let days = (chrono::Utc::now() - time.with_timezone(&chrono::Utc))
         .num_days()
         .max(0);
-    let ago = match days {
-        0 => return "Last used today".to_string(),
-        1 => return "Last used yesterday".to_string(),
-        2..=13 => format!("{days} days"),
-        14..=59 => format!("{} weeks", days / 7),
-        60..=364 => format!("{} months", days / 30),
-        _ => return "Last used over a year ago".to_string(),
-    };
-    format!("Last used {ago} ago")
+    match days {
+        0 => ghostex_i18n::tr("Last used today").to_string(),
+        1 => ghostex_i18n::tr("Last used yesterday").to_string(),
+        2..=13 => ghostex_i18n::tr_args(
+            "Last used {count} days ago",
+            &[("count", &days.to_string())],
+        ),
+        14..=59 => ghostex_i18n::tr_args(
+            "Last used {count} weeks ago",
+            &[("count", &(days / 7).to_string())],
+        ),
+        60..=364 => ghostex_i18n::tr_args(
+            "Last used {count} months ago",
+            &[("count", &(days / 30).to_string())],
+        ),
+        _ => ghostex_i18n::tr("Last used over a year ago").to_string(),
+    }
 }
 
 /// One entry of `DEFAULT_SIDEBAR_AGENTS`.
@@ -226,63 +234,67 @@ pub(in super::super) fn supports_accept_all(agent_id: &str, icon: Option<&str>) 
         .is_some_and(|agent| accept_all_spec_is_set(cli_agent_of(&agent.agent_id)))
 }
 
-/// Per-agent Permission mode options (with muted descriptions). Claude Code, Codex and Antigravity
-/// offer Auto in addition to Use app default, Keep default, and Full permissions.
+/// What an agent may do without asking, in the words of Settings > Agent Permissions: the same
+/// answer as every agent (`every_agent`), or its own. Only Claude Code, Codex and Antigravity have
+/// a mode of their own that asks for risky things.
+///
+/// CDXC:Settings 2026-12-28 DECISION:
+/// User, on the Agents page layouts ("Inside the open agent, in other words than on the Agent
+/// Permissions page"), picked layout A, whose rows read Ask for everything, Ask for risky things
+/// and Skip permissions, with grey for "same as for every agent". They replace Use app default,
+/// Keep default, Auto and Full permissions; the saved values stay the same.
 pub(super) fn permission_mode_options(
     agent_id: &str,
     icon: Option<&str>,
+    every_agent: &str,
 ) -> Vec<(SettingOption, Option<String>)> {
+    use ghostex_settings_catalog::permission_level::PermissionLevel;
     let family = auto_permission_family(agent_id, icon);
-    let keep_default_desc = match family {
-        Some("claude") => "Uses Claude's own permissions.defaultMode setting.",
-        Some("codex") => "Uses Codex's own config.toml approval policy and sandbox.",
-        _ => "Keeps this agent's default approval mode.",
+    let option = |label: &str, value: &str, note: String| {
+        (
+            SettingOption {
+                label: label.to_string(),
+                value: value.to_string(),
+            },
+            Some(note),
+        )
     };
     let mut options = vec![
-        (
-            SettingOption {
-                label: "Use app default".to_string(),
-                value: "inherit".to_string(),
-            },
-            Some("Follows Settings > Agent Permissions.".to_string()),
+        option(
+            "Same for every agent",
+            "inherit",
+            format!(
+                "{} now. Set it on Settings > Agent Permissions.",
+                ghostex_i18n::tr(every_agent)
+            ),
         ),
-        (
-            SettingOption {
-                label: "Keep default".to_string(),
-                value: "disabled".to_string(),
-            },
-            Some(keep_default_desc.to_string()),
+        option(
+            PermissionLevel::AskEverything.label(),
+            "disabled",
+            match family {
+                Some("claude") => "Claude asks as its own permissions.defaultMode says.",
+                Some("codex") => "Codex asks as its own config.toml says.",
+                _ => "The agent asks the way it does by itself.",
+            }
+            .to_string(),
         ),
     ];
-    if let Some(auto_desc) = match family {
-        Some("claude") => {
-            Some("Starts new sessions in Claude Auto mode (Native and Terminal-based).")
-        }
-        Some("codex") => Some(
-            "Approve for me (on-request with auto review in Native; --approve-for-me in Terminal-based).",
-        ),
-        Some("antigravity") => {
-            Some("Starts new sessions in Antigravity Auto mode (Native and Terminal-based).")
-        }
+    if let Some(note) = match family {
+        Some("claude") => Some("Claude's Auto mode: it asks before risky steps."),
+        Some("codex") => Some("Codex's Approve for me: a second look at each risky step."),
+        Some("antigravity") => Some("Antigravity's Auto mode: it asks before risky steps."),
         _ => None,
     } {
-        options.push((
-            SettingOption {
-                label: "Auto".to_string(),
-                value: "auto".to_string(),
-            },
-            Some(auto_desc.to_string()),
+        options.push(option(
+            PermissionLevel::AskRisky.label(),
+            "auto",
+            note.to_string(),
         ));
     }
-    options.push((
-        SettingOption {
-            label: "Full permissions".to_string(),
-            value: "enabled".to_string(),
-        },
-        Some(
-            "The agent won't ask for permission before edits or commands. At your own risk."
-                .to_string(),
-        ),
+    options.push(option(
+        PermissionLevel::SkipPermissions.label(),
+        "enabled",
+        "The agent never asks before it edits or runs something. At your own risk.".to_string(),
     ));
     options
 }
@@ -332,17 +344,34 @@ pub(super) fn non_cli_mode_family(agent_id: &str, icon: Option<&str>) -> Option<
 }
 
 /// The two choices for Settings > Agents > Session mode (`agentSessionMode`).
-pub(super) fn session_mode_options() -> Vec<SettingOption> {
-    vec![
-        SettingOption {
-            label: "Terminal-based".to_string(),
-            value: "agent-cli".to_string(),
-        },
-        SettingOption {
-            label: "Native".to_string(),
-            value: "non-cli".to_string(),
-        },
+///
+/// CDXC:Settings 2026-12-28 DECISION in roster.rs: the picked drawing calls the row "Runs as" and
+/// Native "Normal chat". The chat's own menu still says Native and Terminal-based, so each choice
+/// names its word there.
+pub(super) fn session_mode_options() -> Vec<(SettingOption, Option<String>)> {
+    [
+        (
+            "Normal chat",
+            "non-cli",
+            "Native: Ghostex talks to the agent directly. Best for most people.",
+        ),
+        (
+            "In the terminal",
+            "agent-cli",
+            "Terminal-based: runs the agent's own CLI with all its options.",
+        ),
     ]
+    .into_iter()
+    .map(|(label, value, note)| {
+        (
+            SettingOption {
+                label: label.to_string(),
+                value: value.to_string(),
+            },
+            Some(note.to_string()),
+        )
+    })
+    .collect()
 }
 
 /// `getPreferredAgentInterfaceOverrideOptions(global)`: Inherit (the global choice's label), then
