@@ -21,7 +21,7 @@ use super::tone_card::{ToneButton, draw_square_icon_button, draw_tone_button};
 use crate::app::window::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE, TOP_BAND_HEIGHT};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, BoxShadow, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement as _,
     MouseDownEvent, ParentElement as _, Pixels, ScrollHandle, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
@@ -36,17 +36,17 @@ pub(crate) const CARD_MAX_SHARE: f32 = 0.85;
 /// Between the card's edge and its words.
 pub(crate) const CARD_PAD_X: f32 = 20.0;
 /// The corners of a card drawn inside the app's window, those its own window has.
-pub(crate) const CARD_RADIUS: f32 = 18.0;
+pub(crate) const CARD_RADIUS: f32 = 16.0;
 /// The card's title.
-pub(crate) const CARD_TITLE_SIZE: f32 = 15.0;
-pub(crate) const CARD_TITLE_LINE: f32 = 22.0;
-pub(crate) const CARD_TITLE_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
+pub(crate) const CARD_TITLE_SIZE: f32 = 16.0;
+pub(crate) const CARD_TITLE_LINE: f32 = 24.0;
+pub(crate) const CARD_TITLE_WEIGHT: FontWeight = FontWeight::MEDIUM;
 /// The card's buttons: their height, the room beside their words, their corners (its text boxes'
 /// too) and what stands between two of them.
-pub(super) const CARD_BUTTON_HEIGHT: f32 = 34.0;
-pub(super) const CARD_BUTTON_PAD_X: f32 = 14.0;
-pub(crate) const CARD_CONTROL_RADIUS: f32 = 10.0;
-const CARD_BUTTON_GAP: f32 = 8.0;
+pub(super) const CARD_BUTTON_HEIGHT: f32 = 30.0;
+pub(super) const CARD_BUTTON_PAD_X: f32 = 12.0;
+pub(crate) const CARD_CONTROL_RADIUS: f32 = 8.0;
+const CARD_BUTTON_GAP: f32 = 6.0;
 /// What a button is wider than its words.
 pub(crate) const CARD_BUTTON_ROOM: f32 = 2.0 * CARD_BUTTON_PAD_X + 2.0;
 
@@ -58,107 +58,72 @@ impl ChatAppearance {
     }
 }
 
-/// A button of the card, enabled or not: a fill of its own that gets lighter under the pointer. It
+/// A button of the card, enabled or not: a flat fill with a thin line, stronger under the pointer. It
 /// sets the button's hover style, so the button must not call `hover` itself.
 ///
 /// CDXC:Inbox 2026-12-28 DECISION:
-/// User (Q3360) picked a frosted card with a bright rim for the question cards and this card alike
-/// (Q3349). Of this card's answers, drawn as one soft tray with a lighter piece sliding under the
-/// pointer: "for this one, let's make them 3 buttons not 1 button like this, it doesn't look like he
-/// can click on just a button". Each answer is a button of its own, and only the one under the
-/// pointer gets lighter.
-/// SEE-ALSO: server/src/visual_pages/kit.rs (the question cards of Live pages).
+/// User picked one look for the question cards and this card alike (Q3349), first a frosted card
+/// with a bright rim, then of that look "can we make it less 3d maybe? and the bg more like the old
+/// one", and of the flat ones "A box for every answer" (Q3368). So the card has its old glass, line
+/// and title, and nothing on it is raised. Of this card's answers, once drawn as one soft tray with a
+/// lighter piece sliding under the pointer: "for this one, let's make them 3 buttons not 1 button
+/// like this, it doesn't look like he can click on just a button". Each answer is a button of its
+/// own.
+/// SEE-ALSO: server/src/visual_pages/kit.rs (the question cards of Live pages) and ask_card.rs.
 pub(super) fn card_button_look(
     button: Stateful<Div>,
     enabled: bool,
     p: &ChatAppearance,
 ) -> Stateful<Div> {
     let s = p.scale;
-    let button = button
+    let hover = p.foreground.opacity(0.17);
+    button
         .h(px(CARD_BUTTON_HEIGHT * s))
         .px(px(CARD_BUTTON_PAD_X * s))
         .rounded(px(CARD_CONTROL_RADIUS * s))
         .border_1()
+        .border_color(card_line(p.light))
+        .bg(p.foreground.opacity(0.10))
         .text_size(px(PROSE_SIZE * s))
-        .font_weight(FontWeight::NORMAL);
-    if p.light {
-        let raised = |y: f32, blur: f32, shade: f32| {
-            vec![
-                BoxShadow::new(px(0.0), px(0.0), card_ink(0.14)).spread_radius(px(0.5)),
-                BoxShadow::new(px(0.0), px(y), card_ink(shade)).blur_radius(px(blur)),
-            ]
-        };
-        return button
-            .border_color(gpui::transparent_black())
-            .bg(gpui::white())
-            .shadow(raised(1.0, 3.0, 0.16))
-            .when(enabled, |button| {
-                button.hover(move |style| style.shadow(raised(2.0, 7.0, 0.22)))
-            });
-    }
-    let fill = |top: f32, bottom: f32| {
-        gpui::linear_gradient(
-            180.0,
-            gpui::linear_color_stop(gpui::white().opacity(top), 0.0),
-            gpui::linear_color_stop(gpui::white().opacity(bottom), 1.0),
-        )
-    };
-    button
-        .border_color(gpui::white().opacity(0.10))
-        .bg(fill(0.13, 0.09))
-        .when(enabled, |button| {
-            button.hover(move |style| style.bg(fill(0.22, 0.17)))
-        })
+        .font_weight(FontWeight::NORMAL)
+        .when(enabled, |button| button.hover(move |style| style.bg(hover)))
 }
 
-/// The ink the light card's lines and shadows are mixed from.
-fn card_ink(alpha: f32) -> Hsla {
-    Hsla::from(gpui::rgb(0x18181b)).opacity(alpha)
+/// The thin line around the card, its buttons and its text boxes.
+pub(crate) fn card_line(light: bool) -> Hsla {
+    if light {
+        Hsla::from(gpui::rgb(0x434343)).opacity(0.13)
+    } else {
+        Hsla::from(gpui::rgb(0xe9e9e9)).opacity(0.13)
+    }
 }
 
 /// The fill of a text box on the card.
 pub(crate) fn card_well(light: bool) -> Hsla {
     if light {
-        card_ink(0.055)
+        gpui::white().opacity(0.5)
     } else {
-        gpui::white().opacity(0.07)
+        Hsla::from(gpui::rgb(0xf6f6f6)).opacity(0.035)
     }
 }
 
-/// A text box on the card, around its bare input: no line until it has the keyboard.
+/// A text box on the card, around its bare input: a stronger line while it has the keyboard.
 pub(super) fn card_text_box(focused: bool, p: &ChatAppearance) -> Div {
     div()
         .rounded(px(CARD_CONTROL_RADIUS * p.scale))
         .border_1()
-        .border_color(if focused {
-            p.muted
-        } else {
-            gpui::transparent_black()
-        })
+        .border_color(if focused { p.muted } else { card_line(p.light) })
         .bg(card_well(p.light))
 }
 
-/// The bright rim around the card, over everything else in it. `radius`: the card's corners.
+/// The line around the card, over everything else in it. `radius`: the card's corners.
 pub(crate) fn card_rim(radius: Pixels, light: bool) -> AnyElement {
-    let line = |radius: Pixels| div().absolute().inset_0().rounded(radius);
-    if light {
-        return line(radius)
-            .border_1()
-            .border_color(card_ink(0.13))
-            .child(
-                line((radius - px(1.0)).max(px(0.0)))
-                    .border(px(1.5))
-                    .border_color(gpui::white()),
-            )
-            .into_any_element();
-    }
-    line(radius)
-        .shadow(vec![
-            BoxShadow::new(px(0.0), px(0.0), gpui::white().opacity(0.15))
-                .spread_radius(px(1.0))
-                .inset(),
-            BoxShadow::new(px(0.0), px(1.0), gpui::white().opacity(0.48)).inset(),
-        ])
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(radius)
+        .border_1()
+        .border_color(card_line(light))
         .into_any_element()
 }
 
@@ -524,9 +489,6 @@ fn foot(
                 .flex()
                 .items_center()
                 .gap(px(CARD_BUTTON_GAP * s))
-                // Room for the shadow of a light button, which the cut would take off.
-                .p(px(3.0))
-                .m(px(-3.0))
                 .children(lead),
         )
         .child(
