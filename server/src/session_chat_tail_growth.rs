@@ -133,7 +133,10 @@ pub(crate) fn grown_page(
             if moves_the_queue || place.leaf_marker.is_some() || may_retract {
                 return None;
             }
-            newest_row = Some(NewestRow::of(&place));
+            match newest_row.as_mut() {
+                Some(newest) => newest.advance(&place, message.is_some()),
+                None => newest_row = Some(NewestRow::of(&place, message.is_some())),
+            }
         }
         if message.as_ref().is_some_and(|message| message.queued) {
             return None;
@@ -217,4 +220,142 @@ pub(crate) fn page_bytes(page: &SessionChatTailPage) -> u64 {
                     .sum::<usize>()
         })
         .sum::<usize>() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_tail::{
+        read_session_chat_tail_page, read_session_chat_transcript_tail_file,
+    };
+    use serde_json::json;
+    use std::io::Write;
+
+    #[test]
+    fn grown_page_survives_turn_duration_and_still_catches_real_rewind() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("claude-growth.jsonl");
+        let write_turn = |f: &mut File,
+                          u: &str,
+                          parent: Option<&str>,
+                          a: &str,
+                          td: &str,
+                          text: &str| {
+            let u_row = json!({
+                "type": "user",
+                "uuid": u,
+                "parentUuid": parent,
+                "timestamp": "2026-12-28T10:00:00.000Z",
+                "message": {"role": "user", "content": text},
+            });
+            let a_row = json!({
+                "type": "assistant",
+                "uuid": a,
+                "parentUuid": u,
+                "timestamp": "2026-12-28T10:00:01.000Z",
+                "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": format!("reply {text}")}]},
+            });
+            let td_row = json!({
+                "type": "system",
+                "subtype": "turn_duration",
+                "uuid": td,
+                "parentUuid": a,
+                "timestamp": "2026-12-28T10:00:02.000Z",
+                "durationMs": 400,
+            });
+            writeln!(f, "{u_row}\n{a_row}\n{td_row}").unwrap();
+        };
+
+        {
+            let mut f = File::create(&path).unwrap();
+            write_turn(&mut f, "u1", None, "a1", "td1", "turn one");
+            write_turn(&mut f, "u2", Some("a1"), "a2", "td2", "turn two");
+        }
+        let agent = SessionChatTranscriptAgent::Claude;
+        let initial = read_session_chat_transcript_tail_file(
+            &path,
+            2,
+            session_chat_line_decoder(agent),
+            true,
+            None,
+            session_chat_lifecycle_decoder(agent),
+            session_chat_lineage_extractor(agent),
+        )
+        .unwrap();
+        let growth1 = initial.growth.expect("initial TailGrowth");
+        let from1 = initial.consumed_to;
+        let page1 = SessionChatTailPage::Page {
+            codex_stats: None,
+            messages: initial.messages,
+            lifecycle: initial.lifecycle,
+            has_more: initial.has_more,
+            before_offset: initial.before_offset,
+        };
+
+        // Append turn 3 whose prompt hangs off `a2` (past `td2`): `grown_page` must succeed
+        // incrementally with zero dependency on global cache/rewind state.
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            write_turn(&mut f, "u3", Some("a2"), "a3", "td3", "turn three");
+        }
+        let to2 = std::fs::metadata(&path).unwrap().len();
+        let (page2, growth2) = grown_page(agent, &path, &page1, &growth1, 2, from1, to2)
+            .expect("linear append after turn_duration must grow in-place");
+        let SessionChatTailPage::Page { messages, .. } = &page2 else {
+            panic!("expected Page");
+        };
+        assert_eq!(messages.len(), 2);
+        let grown_texts: Vec<&str> = messages
+            .iter()
+            .filter_map(|m| {
+                m.blocks.iter().find_map(|b| match b {
+                    SessionChatBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+            })
+            .collect();
+        assert_eq!(grown_texts, vec!["turn three", "reply turn three"]);
+
+        // Now append a real rewind prompt hanging off `a1` (retracting u2/a2/u3/a3):
+        // `grown_page` must return `None` so full branch retraction runs and drops u2/u3!
+        {
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            write_turn(
+                &mut f,
+                "u2-new",
+                Some("a1"),
+                "a2-new",
+                "td2-new",
+                "rewound branch",
+            );
+        }
+        let to3 = std::fs::metadata(&path).unwrap().len();
+        assert!(
+            grown_page(agent, &path, &page2, &growth2, 2, to2, to3).is_none(),
+            "real rewind must bail out of grown_page"
+        );
+        let live3 = read_session_chat_tail_page(agent, &path, 10, None).unwrap();
+        let SessionChatTailPage::Page { messages, .. } = &*live3 else {
+            panic!("expected page");
+        };
+        let texts: Vec<&str> = messages
+            .iter()
+            .filter_map(|m| {
+                m.blocks.iter().find_map(|b| match b {
+                    SessionChatBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+            })
+            .collect();
+        assert!(texts.contains(&"turn one"), "{texts:?}");
+        assert!(texts.contains(&"rewound branch"), "{texts:?}");
+        assert!(!texts.contains(&"turn two"), "{texts:?}");
+        assert!(!texts.contains(&"turn three"), "{texts:?}");
+    }
 }

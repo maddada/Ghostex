@@ -459,6 +459,7 @@ mod tests {
                 "capabilities": { "attentionNotificationId": true, "sessionSettlement": true },
                 "ok": true,
                 "product": "gxserver",
+                "sidebarSessionLinks": "off",
                 "revision": "r1",
                 "projects": [ { "name": "Alpha", "path": "/a", "projectId": "P1" } ],
                 "recentProjects": [],
@@ -957,21 +958,21 @@ mod tests {
     }
 
     #[test]
-    fn mobile_summary_carries_sidebar_session_links_only_when_not_badge() {
+    fn mobile_summary_always_carries_sidebar_session_links() {
+        // A phone reads a missing value as Badge, the old default.
         let result = json!({ "ok": true, "projects": [], "sessions": [] });
-        let unset = to_mobile_session_list(&result, &serde_json::Map::new());
-        assert!(unset.get("sidebarSessionLinks").is_none());
         let mut settings = serde_json::Map::new();
-        settings.insert("sidebarSessionLinks".to_string(), json!("badge"));
-        assert!(to_mobile_session_list(&result, &settings)
-            .get("sidebarSessionLinks")
-            .is_none());
-        // A person who picked Always keeps it on the phone too.
-        settings.insert("sidebarSessionLinks".to_string(), json!("always"));
         assert_eq!(
             to_mobile_session_list(&result, &settings)["sidebarSessionLinks"],
-            json!("always")
+            json!("off")
         );
+        for picked in ["badge", "always"] {
+            settings.insert("sidebarSessionLinks".to_string(), json!(picked));
+            assert_eq!(
+                to_mobile_session_list(&result, &settings)["sidebarSessionLinks"],
+                json!(picked)
+            );
+        }
     }
 
     #[test]

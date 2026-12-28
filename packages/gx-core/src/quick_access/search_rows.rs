@@ -785,7 +785,8 @@ impl QuickAccessController {
         data: &QuickAccessData,
         armed: Option<&str>,
     ) -> Block {
-        let found = found_commands(data, armed, |title, words| matcher.score_text(title, words))
+        let score = |title: &str, words: &str| matcher.score_text(title, words);
+        let found = found_commands(&self.query, data, armed, score)
             .into_iter()
             .map(|(score, row)| Ranked {
                 score,
