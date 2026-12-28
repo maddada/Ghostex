@@ -21,7 +21,9 @@ use super::tabs::machine_picker::{
     MachineChoice, THIS_COMPUTER, machine_status, states_known, store_choices,
 };
 use ghostex_gx_core::settings_sync::{ALWAYS_CATEGORY, SYNC_CATEGORIES, category_setting_keys};
-use ghostex_settings_catalog::{Platform, general_sections, layout::general_group};
+use ghostex_settings_catalog::{
+    Platform, defaults, extra_pages, general_sections, layout::general_group,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Entity, Global, IntoElement, ParentElement as _, Styled as _, Window,
@@ -74,10 +76,21 @@ fn reach(store: &SettingsStore, tab: SettingsTabId) -> Reach {
 /// Whether the window draws `tab`'s title, with its computer, so the page leaves its own out.
 /// Devices names its computers in its own bar, and Permissions picks among Macs only.
 pub(crate) fn draws_title(store: &SettingsStore, tab: SettingsTabId) -> bool {
-    !store.request().air
-        && !tab.is_devices_page()
+    // The simple settings name a computer only while it is another one, in their own title.
+    if store.request().air {
+        return super::air::page_title(tab).is_none() && other_computer(store, tab).is_some();
+    }
+    true && !tab.is_devices_page()
         && tab != SettingsTabId::MacPermissions
         && store_choices(store).len() > 1
+}
+
+/// The name of the other computer `tab` changes; `None` while it changes this one.
+pub(crate) fn other_computer(store: &SettingsStore, tab: SettingsTabId) -> Option<String> {
+    if reach(store, tab) != Reach::Picked {
+        return None;
+    }
+    machine_status(store, store.picked_machine()?).map(|(name, _)| name)
 }
 
 /// The picked computer's name while `tab` changes it and it can't be reached.
@@ -139,6 +152,18 @@ fn page_settings(tab: SettingsTabId) -> Vec<&'static str> {
         .collect()
 }
 
+/// The same for a page the catalog lists by itself (Grok Bot, Broadcast Mode). Its rows that are no
+/// setting, such as a button, are left out.
+fn own_page_settings(tab: SettingsTabId) -> Vec<&'static str> {
+    extra_pages(Platform::current())
+        .iter()
+        .filter(|page| page.id == tab.id())
+        .flat_map(|page| page.sections.iter())
+        .flat_map(|section| section.settings.iter().map(|row| row.key))
+        .filter(|key| defaults().iter().any(|(setting, _)| setting == key))
+        .collect()
+}
+
 fn read_rows_elsewhere(store: &Entity<SettingsStore>, tab: SettingsTabId, cx: &mut App) {
     let (reach, switches) = {
         let store = store.read(cx);
@@ -161,7 +186,11 @@ fn read_rows_elsewhere(store: &Entity<SettingsStore>, tab: SettingsTabId, cx: &m
         .flat_map(|(category, _)| category_setting_keys(category.prefix))
         .chain(category_setting_keys(ALWAYS_CATEGORY))
         .collect();
-    let settings = page_settings(tab).into_iter();
+    // Cloud Boxes, Media Gen and Sync name the computer of each row themselves.
+    let own = reach == Some(Reach::ThisComputer) || tab.id() == "broadcastMode";
+    let settings = page_settings(tab)
+        .into_iter()
+        .chain(own.then(|| own_page_settings(tab)).unwrap_or_default());
     let (rows, says) = match reach {
         Some(Reach::ThisComputer) => (
             settings.filter(|key| synced.contains(key)).collect(),
@@ -204,6 +233,15 @@ pub(crate) fn back_to_this_computer<V: 'static>(
     )
 }
 
+/// "on" or "for" between a page's name and its computer. Other languages put such a word elsewhere
+/// in the sentence or bend the name, so they get a dot.
+pub(crate) fn title_word(word: &'static str) -> &'static str {
+    match ghostex_i18n::language() {
+        ghostex_i18n::Language::English => word,
+        _ => "\u{b7}",
+    }
+}
+
 /// The title line: the page's name, "on" or "for", the computer, and what stands at the right.
 pub(crate) fn title_line(
     p: &SettingsPalette,
@@ -233,11 +271,7 @@ pub(crate) fn title_line(
                 .child(ghostex_i18n::tr(tab.title())),
         )
         .when_some(tab.badge(), |line, badge| line.child(title_badge(badge, p)))
-        .child(
-            text()
-                .text_color(hsla(p.muted))
-                .child(ghostex_i18n::tr(word)),
-        )
+        .child(text().text_color(hsla(p.muted)).child(title_word(word)))
         .child(div().min_w_0().child(computer))
         .child(div().flex_1())
         .children(right)
@@ -263,12 +297,14 @@ impl GpuiSettingsModalWindow {
         }
         if away {
             // Accounts keeps its page: a sign-in may be running there, and it says itself that the
-            // computer can't be reached (Q2781).
+            // computer can't be reached (Q2781). Connectors keeps its own: only its Sign-ins are the
+            // picked computer's, and a page opened anew starts on this computer's list.
             let pages: Vec<SettingsTabId> = {
                 let store = store.read(cx);
                 self.open_tabs()
                     .filter(|tab| {
-                        *tab != SettingsTabId::Accounts && reach(store, *tab) == Reach::Picked
+                        !matches!(tab, SettingsTabId::Accounts | SettingsTabId::Connectors)
+                            && reach(store, *tab) == Reach::Picked
                     })
                     .collect()
             };

@@ -1,12 +1,11 @@
 //! The frame of the simple settings: the list of pages, the page's title, and the way back to Gx Max.
 
 use super::super::super::native_modal_kit::*;
-use super::super::computer_title::back_to_this_computer;
+use super::super::computer_title::{back_to_this_computer, other_computer, title_word};
 use super::super::fields::{icon, settings_icon};
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
 use super::super::shell::{GpuiSettingsModalWindow, settings_surface};
-use super::super::tabs::machine_picker::machine_status;
 use super::main_computer::MainComputerView;
 use super::{GENERAL, PAGES, page_title};
 use crate::app::render::window_drag_region::child_window_move_region;
@@ -147,22 +146,19 @@ impl GpuiSettingsModalWindow {
                 press,
             )
         });
-        // Accounts can be another computer's (its sign-in, opened from a chat): the title says whose.
-        let other = {
-            let store = self.store.read(cx);
-            store
-                .picked_machine()
-                .filter(|_| tab == SettingsTabId::Accounts)
-                .and_then(|picked| machine_status(store, picked))
-                .map(|(name, _)| name)
-        };
+        // A page can be another computer's (a sign-in or an update opened from a chat): the title says
+        // whose, also of Gx Max's own pages, which then leave theirs out (`draws_title`).
+        let other = other_computer(self.store.read(cx), tab);
         let here = other
             .is_some()
             .then(|| back_to_this_computer(p, &self.store.clone(), cx));
-        let title_text = title.map(|title| match &other {
-            Some(name) => format!("{} {} {name}", tr_text(title), tr_text("on")).into(),
-            None => tr_text(title),
-        });
+        let title_text = match &other {
+            Some(name) => {
+                let title = tr_text(title.unwrap_or(tab.title()));
+                Some(format!("{title} {} {name}", title_word("on")).into())
+            }
+            None => title.map(tr_text),
+        };
         let close = round_button(
             p,
             "air-settings-close",

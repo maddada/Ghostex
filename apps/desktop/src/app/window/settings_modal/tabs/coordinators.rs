@@ -334,6 +334,10 @@ impl CoordinatorsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<PageBlock> {
+        // With one computer there is none to copy from, also when Sync still names a main one.
+        if machine_picker::store_choices(self.store.read(cx)).len() < 2 {
+            return None;
+        }
         let action = self.copy_action(p, window, cx);
         let mut rows = Vec::new();
         if let Some(action) = action {

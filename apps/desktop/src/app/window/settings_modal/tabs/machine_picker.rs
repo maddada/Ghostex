@@ -177,18 +177,26 @@ pub(crate) fn this_computer_among_others(store: &SettingsStore) -> Option<String
 }
 
 /// `question` with where it happens before its question mark: "Remove Hex?" becomes "Remove Hex
-/// from Studio?".
+/// from Studio?". A translated one keeps its own order and names the computer after it. `question`
+/// is the English text.
 pub(crate) fn question_naming(question: &str, word: &str, computer: Option<&str>) -> String {
     match computer {
+        Some(computer) if ghostex_i18n::is_translated(question) => {
+            format!("{} ({computer})", ghostex_i18n::tr(question))
+        }
         Some(computer) => format!("{} {word} {computer}?", question.trim_end_matches('?')),
-        None => question.to_string(),
+        None => ghostex_i18n::tr(question).to_string(),
     }
 }
 
-/// `label` with where it happens: "Sign out" becomes "Sign out on Studio".
+/// `label` with where it happens: "Sign out" becomes "Sign out on Studio", or its translation with
+/// the computer after it.
 pub(crate) fn label_naming(label: &str, word: &str, computer: Option<&str>) -> String {
     match computer {
-        Some(computer) => format!("{} {word} {computer}", ghostex_i18n::tr(label)),
+        Some(computer) if ghostex_i18n::is_translated(label) => {
+            format!("{} ({computer})", ghostex_i18n::tr(label))
+        }
+        Some(computer) => format!("{label} {word} {computer}"),
         None => label.to_string(),
     }
 }

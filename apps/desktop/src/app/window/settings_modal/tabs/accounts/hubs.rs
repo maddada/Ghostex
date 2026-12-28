@@ -1741,7 +1741,7 @@ impl AccountsTab {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(p.foreground))
                     .child(super::super::machine_picker::question_naming(
-                        &ghostex_i18n::tr("Remove this hub?"),
+                        "Remove this hub?",
                         "from",
                         super::super::machine_picker::changed_computer(self.store.read(cx))
                             .as_deref(),
@@ -1970,7 +1970,7 @@ impl AccountsTab {
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
                                 .child(super::super::machine_picker::question_naming(
-                                    &ghostex_i18n::tr("Remove this account from the hub?"),
+                                    "Remove this account from the hub?",
                                     "on",
                                     super::super::machine_picker::changed_computer(
                                         self.store.read(cx),

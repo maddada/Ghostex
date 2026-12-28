@@ -374,11 +374,11 @@ impl UpdatesTab {
                         p,
                         "updates-update-all",
                         {
-                            let words = match machine_picker::changed_computer(self.store.read(cx))
-                            {
-                                Some(computer) => format!("Update all on {computer}"),
-                                None => "Update all".to_string(),
-                            };
+                            let words = machine_picker::label_naming(
+                                "Update all",
+                                "on",
+                                machine_picker::changed_computer(self.store.read(cx)).as_deref(),
+                            );
                             if update_all > 0 {
                                 format!("{words} · {update_all}")
                             } else {

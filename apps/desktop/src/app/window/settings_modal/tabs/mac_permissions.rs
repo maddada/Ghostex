@@ -378,7 +378,7 @@ impl MacPermissionsTab {
                         .text_size(px(13.5))
                         .line_height(px(19.0))
                         .text_color(hsla(p.muted))
-                        .child(intro),
+                        .child(ghostex_i18n::tr(&intro).to_string()),
                 )
                 .into_any_element();
         }

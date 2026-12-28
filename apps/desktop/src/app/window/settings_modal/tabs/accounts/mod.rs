@@ -396,10 +396,9 @@ impl AccountsTab {
     fn sync_machine(&mut self, cx: &mut Context<Self>) -> MachineShown {
         let picked = self.store.read(cx).picked_machine().map(str::to_string);
         if picked != self.shown_machine {
-            // A sign-in asked for on the computer left behind never starts on this one.
-            if self.shown_machine.is_some() {
-                self.pending_reconnect = None;
-            }
+            // A sign-in asked for on the computer left behind never starts on this one: both can have
+            // an account of the same id.
+            self.pending_reconnect = None;
             self.shown_machine = picked.clone();
             self.pane = None;
             self.pending_job = None;

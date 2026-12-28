@@ -8242,6 +8242,7 @@
  "The hooks folder is not linked to your shared hook scripts yet.",
  "The hooks folder links somewhere else, which Agent Sync leaves alone.",
  "The host and IP appear once Tailscale is running on this computer.",
+ "The hotkey, microphone and spacing are each computer's own. Go back to this computer to change them.",
  "The hub answers.",
  "The hub keeps this account's login and decides when to use it. Add a management key on the hub to enable, disable, or remove it from Ghostex.",
  "The hub sign-in failed.",

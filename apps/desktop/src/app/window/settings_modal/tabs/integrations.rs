@@ -1256,10 +1256,11 @@ impl IntegrationsTab {
             .child(settings_button(
                 p,
                 "integrations-skills-uninstall-all",
-                match machine_picker::changed_computer(self.store.read(cx)) {
-                    Some(computer) => format!("Uninstall all from {computer}"),
-                    None => "Uninstall all".to_string(),
-                },
+                machine_picker::label_naming(
+                    "Uninstall all",
+                    "from",
+                    machine_picker::changed_computer(self.store.read(cx)).as_deref(),
+                ),
                 Some(ICON_TRASH),
                 ButtonVariant::Ghost,
                 checking || !any_installed,
