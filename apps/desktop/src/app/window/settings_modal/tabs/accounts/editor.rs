@@ -258,7 +258,7 @@ impl AccountsTab {
             cx,
         );
         let mut blocks: Vec<AnyElement> =
-            vec![self.render_detail_header(p, account, &draft, connected, hide, more)];
+            vec![self.render_detail_header(p, account, &draft, connected, hide, more, cx)];
         if draft.editing {
             let name = setting_row(
                 p,
@@ -428,6 +428,7 @@ impl AccountsTab {
         connected: bool,
         hide: bool,
         more: AnyElement,
+        cx: &gpui::App,
     ) -> AnyElement {
         let id = account.id();
         let badge = if draft.indicator.is_empty() {
