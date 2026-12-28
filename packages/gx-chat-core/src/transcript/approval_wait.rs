@@ -65,8 +65,6 @@ struct Target {
 enum Spot {
     /// The item is the row.
     Row,
-    /// A summary turn's work, at this index.
-    SummaryWork(usize),
     /// A finished turn's reply.
     Final,
     /// A finished turn's row drawn outside its fold, at this index.
@@ -182,11 +180,6 @@ fn rows_newest_first(items: &[TranscriptItem]) -> Vec<(usize, Spot, &Value)> {
     for (item_index, item) in items.iter().enumerate().rev() {
         match item {
             TranscriptItem::Message { message } => rows.push((item_index, Spot::Row, &**message)),
-            TranscriptItem::Summary { work, .. } => {
-                for (work_index, message) in work.iter().enumerate().rev() {
-                    rows.push((item_index, Spot::SummaryWork(work_index), &**message));
-                }
-            }
             TranscriptItem::CompletedWork {
                 work,
                 artifacts,
@@ -335,15 +328,6 @@ fn mark_waiting_call(items: &mut [TranscriptItem], target: Target) {
     }
     let message = match (&mut items[target.item], target.work) {
         (TranscriptItem::Message { message }, Spot::Row) => message,
-        (
-            TranscriptItem::Summary {
-                work, work_open, ..
-            },
-            Spot::SummaryWork(index),
-        ) => {
-            *work_open = true;
-            &mut work[index]
-        }
         (
             TranscriptItem::CompletedWork {
                 final_message: Some(message),

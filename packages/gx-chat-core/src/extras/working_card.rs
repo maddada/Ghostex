@@ -189,9 +189,6 @@ fn default_shows_running_call(state: &ChatState) -> bool {
             TranscriptItem::Message { message } => vec![&**message],
             // Newest first below: `work` holds the rows in the order they came, `cards` the
             // copies drawn outside its fold.
-            TranscriptItem::Summary { work, cards, .. } => {
-                cards.iter().chain(work.iter()).map(|row| &**row).collect()
-            }
             _ => Vec::new(),
         };
         rows.into_iter().rev().find_map(|row| {
@@ -258,18 +255,6 @@ fn reduced_shows_running_call(state: &ChatState) -> bool {
         .iter()
         .filter_map(|item| match item {
             TranscriptItem::Message { message } if runs(&message) => Some(line_open(message)),
-            TranscriptItem::Summary {
-                id,
-                work,
-                work_open,
-                cards,
-                ..
-            } => work.iter().rev().find(runs).map(|row| {
-                match cards.iter().find(|card| card["id"] == row["id"]) {
-                    Some(card) => line_open(card),
-                    None => folds.open(&format!("active-work:{id}"), *work_open) && line_open(row),
-                }
-            }),
             _ => None,
         })
         .last()
