@@ -140,6 +140,8 @@ pub(crate) struct AgentsTab {
     roster_hud_signature: Option<String>,
     /// Switches flipped here whose write has not come back yet.
     pending_enabled: HashMap<String, bool>,
+    /// The same for What it may do, so a pick shows at once.
+    pending_modes: HashMap<String, String>,
     /// The inline step a row shows right after it was turned on (install its CLI, or the
     /// one-time resume hook question).
     turn_on: HashMap<String, turn_on::TurnOnStep>,
@@ -256,6 +258,7 @@ impl AgentsTab {
             roster_seq: 0,
             roster_hud_signature: None,
             pending_enabled: HashMap::new(),
+            pending_modes: HashMap::new(),
             turn_on: HashMap::new(),
             hook_after_cli: HashSet::new(),
             inline_inputs: HashMap::new(),
@@ -310,6 +313,7 @@ impl AgentsTab {
             self.draft_agent_ids = None;
             self.roster_hud_signature = None;
             self.pending_enabled.clear();
+            self.pending_modes.clear();
             self.turn_on.clear();
             self.inline_inputs.clear();
             self.inline_committed.clear();

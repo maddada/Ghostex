@@ -132,6 +132,9 @@ impl AgentsTab {
         mode: String,
         cx: &mut Context<Self>,
     ) {
+        self.pending_modes
+            .insert(agent.agent_id.clone(), mode.clone());
+        self.settle_after_write(vec![agent.agent_id.clone()], cx);
         let mut message = json!({
             "acceptAllMode": mode,
             "agentId": agent.agent_id,

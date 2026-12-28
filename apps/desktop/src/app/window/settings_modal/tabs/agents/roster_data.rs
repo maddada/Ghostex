@@ -6,6 +6,7 @@ use super::AgentsTab;
 use super::model::{
     AgentButton, agents_from_hud, merge_ids, reconcile_draft_ids, roster_from_hud_answer,
 };
+use super::row_controls::permission_mode;
 use gpui::Context;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -21,8 +22,8 @@ impl AgentsTab {
         self.roster_refresh_with(Vec::new(), cx);
     }
 
-    /// `settle`: the agents of a write that had time to land; their switches show what gxserver
-    /// stored afterwards (a write that failed snaps back).
+    /// `settle`: the agents of a write that had time to land; their switches and What it may do
+    /// show what gxserver stored afterwards (a write that failed snaps back).
     fn roster_refresh_with(&mut self, settle: Vec<String>, cx: &mut Context<Self>) {
         if !self.active || !self.cli_connected(cx) {
             return;
@@ -47,7 +48,14 @@ impl AgentsTab {
                     {
                         for agent_id in &settle {
                             page.pending_enabled.remove(agent_id);
+                            page.pending_modes.remove(agent_id);
                         }
+                        page.pending_modes.retain(|agent_id, mode| {
+                            roster
+                                .iter()
+                                .find(|agent| &agent.agent_id == agent_id)
+                                .is_some_and(|agent| permission_mode(agent) != mode)
+                        });
                         page.pending_enabled.retain(|agent_id, enabled| {
                             roster
                                 .iter()
@@ -105,7 +113,7 @@ impl AgentsTab {
             .shows_agents_in_terminal()
     }
 
-    /// Every agent in the shared order, with the switches flipped here applied.
+    /// Every agent in the shared order, with what was just changed here applied.
     pub(super) fn all_agents(&self, cx: &Context<Self>) -> Vec<AgentButton> {
         let mut agents = match &self.roster {
             Some(roster) => roster.clone(),
@@ -121,6 +129,9 @@ impl AgentsTab {
         for agent in &mut agents {
             if let Some(enabled) = self.pending_enabled.get(&agent.agent_id) {
                 agent.enabled = *enabled;
+            }
+            if let Some(mode) = self.pending_modes.get(&agent.agent_id) {
+                agent.accept_all_mode = Some(mode.clone());
             }
         }
         agents
@@ -225,11 +236,16 @@ impl AgentsTab {
             json!({ "agentIds": agent_ids.clone(), "enabled": enabled, "type": "setSidebarAgentsEnabled" }),
             cx,
         );
+        self.settle_after_write(agent_ids, cx);
+        cx.notify();
+    }
+
+    /// Reads the roster again once a write for `agent_ids` had time to land.
+    pub(super) fn settle_after_write(&self, agent_ids: Vec<String>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLE_AFTER).await;
             let _ = this.update(cx, |page, cx| page.roster_refresh_with(agent_ids, cx));
         })
         .detach();
-        cx.notify();
     }
 }

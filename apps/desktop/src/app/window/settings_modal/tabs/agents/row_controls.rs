@@ -26,12 +26,18 @@ pub(super) enum ModelControl {
     NoNeonModels,
 }
 
-/// The agent has no answer of its own to what it may do, so it follows Agent Permissions.
-pub(super) fn follows_every_agent(agent: &AgentButton) -> bool {
+/// What the agent may do as it is saved, `inherit` when it has no answer of its own.
+pub(super) fn permission_mode(agent: &AgentButton) -> &str {
     agent
         .accept_all_mode
         .as_deref()
-        .is_none_or(|mode| mode.is_empty() || mode == "inherit")
+        .filter(|mode| !mode.is_empty())
+        .unwrap_or("inherit")
+}
+
+/// The agent has no answer of its own to what it may do, so it follows Agent Permissions.
+pub(super) fn follows_every_agent(agent: &AgentButton) -> bool {
+    permission_mode(agent) == "inherit"
 }
 
 impl AgentsTab {
@@ -54,11 +60,7 @@ impl AgentsTab {
     ) -> AnyElement {
         let every_agent = self.every_agents_permission(cx);
         let inherits = follows_every_agent(agent);
-        let mode = if inherits {
-            "inherit".to_string()
-        } else {
-            agent.accept_all_mode.clone().unwrap_or_default()
-        };
+        let mode = permission_mode(agent).to_string();
         let save_agent = agent.clone();
         settings_select_described(
             self,

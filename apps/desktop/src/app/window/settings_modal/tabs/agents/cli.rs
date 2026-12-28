@@ -120,6 +120,13 @@ impl CliMethod {
             .unwrap_or_else(|| self.command.clone())
     }
 
+    /// The command id of a package manager's update, which asks for this computer's password.
+    fn password_update(&self) -> Option<String> {
+        self.run_in_terminal
+            .clone()
+            .filter(|id| id.starts_with("agentSystemUpdate:"))
+    }
+
     /// `agentCliPrerequisiteSuffix`.
     pub(super) fn prerequisite_suffix(&self) -> Option<String> {
         match self.prerequisite.as_deref()? {
@@ -291,6 +298,19 @@ impl CliState {
 
     fn job_active(&self) -> bool {
         self.job.as_ref().is_some_and(CliJobInfo::active)
+    }
+
+    /// The command of an update that needs this computer's password: the popup that asks for it
+    /// (app/agent_update_password_modal_lifecycle.rs) runs it.
+    fn password_update(&self) -> Option<String> {
+        if !self.update_available || self.update_held_back.is_some() {
+            return None;
+        }
+        let detected = self.detected_method_id.as_deref()?;
+        self.methods
+            .iter()
+            .find(|method| method.id == detected)
+            .and_then(CliMethod::password_update)
     }
 
     /// An update Ghostex can run now: not one mise holds back, and its method has a command to run.
@@ -912,7 +932,8 @@ impl AgentsTab {
         let detected = state.detected_method_id.clone()?;
         // A failed update is offered again even while nothing says which version is out.
         let update_failed = self.cli_update_failed(agent_id);
-        if !state.update_offered() && !update_failed {
+        let password_update = state.password_update();
+        if !state.update_offered() && password_update.is_none() && !update_failed {
             return None;
         }
         let title = error.clone().unwrap_or_else(|| {
@@ -945,7 +966,10 @@ impl AgentsTab {
                 "Try again",
                 icons::REFRESH,
                 title,
-                move |page: &mut Self, _window, cx| page.cli_retry_update(&agent, cx),
+                move |page: &mut Self, _window, cx| match &password_update {
+                    Some(command_id) => page.cli_update_with_password(command_id, cx),
+                    None => page.cli_retry_update(&agent, cx),
+                },
                 cx,
             ));
         }
@@ -962,8 +986,9 @@ impl AgentsTab {
                 "Update"
             },
             title,
-            move |page: &mut Self, _window, cx| {
-                page.cli_start(CliSlot::Row, &agent, "update", &detected, cx)
+            move |page: &mut Self, _window, cx| match &password_update {
+                Some(command_id) => page.cli_update_with_password(command_id, cx),
+                None => page.cli_start(CliSlot::Row, &agent, "update", &detected, cx),
             },
             cx,
         ))
@@ -985,7 +1010,10 @@ impl AgentsTab {
             None => "Installed".to_string(),
         };
         Some(
-            match state.latest_version.filter(|_| state.update_available) {
+            match state
+                .latest_version
+                .filter(|_| state.update_available && state.update_held_back.is_none())
+            {
                 Some(latest) => format!("{version} · {latest} is out"),
                 None => version,
             },
@@ -1165,6 +1193,18 @@ impl AgentsTab {
         cli_missing
             || list.is_some_and(|state| state.path_directory.is_some())
             || list.is_some_and(CliState::update_offered)
+            || list.is_some_and(|state| state.password_update().is_some())
+    }
+
+    /// Opens the popup that asks for this computer's password and updates.
+    fn cli_update_with_password(&mut self, command_id: &str, cx: &mut Context<Self>) {
+        self.cli.asked_for_password = true;
+        let message = json!({
+            "type": "openShownCommandTerminal",
+            "commandId": command_id,
+            "machineId": self.shown_machine,
+        });
+        post_store_message(&self.store, message, cx);
     }
 
     /// `cliMissing` of a row: the list's answer, else the hook status.
@@ -1494,10 +1534,7 @@ impl AgentsTab {
             };
             // An update that needs the password asks for it in a popup
             // (app/agent_update_password_modal_lifecycle.rs), so the same Update button starts it.
-            let password_update = method
-                .as_ref()
-                .and_then(|method| method.run_in_terminal.clone())
-                .filter(|id| id.starts_with("agentSystemUpdate:"));
+            let password_update = method.as_ref().and_then(CliMethod::password_update);
             let start_disabled = running
                 || loading
                 || !connected
@@ -1556,13 +1593,7 @@ impl AgentsTab {
                                         .get(&(CliSlot::Panel, start_agent.clone()))
                                         .is_some_and(CliJob::running);
                                     if let Some(command_id) = &password_update {
-                                        page.cli.asked_for_password = true;
-                                        let message = json!({
-                                            "type": "openShownCommandTerminal",
-                                            "commandId": command_id,
-                                            "machineId": page.shown_machine,
-                                        });
-                                        post_store_message(&page.store, message, cx);
+                                        page.cli_update_with_password(command_id, cx);
                                     } else if let Some(method_id) = start_method.clone()
                                         && !running
                                     {
