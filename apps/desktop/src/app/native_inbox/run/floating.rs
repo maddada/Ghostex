@@ -87,7 +87,8 @@ impl InboxPage {
         let margin = px(CARD_MARGIN);
         let width = at(CARD_WIDTH).min(page.width - margin * 2.0).max(px(0.0));
 
-        let writes = self.run_reply_row(boxes, CARD_CONTROL_RADIUS * chat_scale(), window, cx);
+        let writes =
+            self.run_reply_row(boxes, CARD_CONTROL_RADIUS * chat_scale(), false, window, cx);
         let mut body = Vec::new();
         let from = text(row, "from");
         if !from.is_empty() {

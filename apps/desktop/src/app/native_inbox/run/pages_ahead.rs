@@ -19,6 +19,7 @@ use gpui::{
 };
 use serde_json::json;
 
+use super::bar::BAR_HEIGHT;
 use super::live_page::{PageView, Shown, base_of, load_url};
 use crate::app::element::{CefSurface, decode_page_picture};
 use crate::app::helpers::cef_parent_native_view;
@@ -152,13 +153,14 @@ struct Place {
     seen: bool,
 }
 
-/// What `Place` depends on: the Inbox's own size and text size, and whether a page has the list's
-/// room.
+/// What `Place` depends on: the Inbox's own size and text size, whether a list stands beside a page,
+/// and whether the page is alone in the window.
 #[derive(Clone, Copy, PartialEq)]
 struct Layout {
     inbox: Size<Pixels>,
     text: Pixels,
     list: bool,
+    alone: bool,
 }
 
 thread_local! {
@@ -668,7 +670,8 @@ impl InboxPage {
         Some(Layout {
             inbox: self.page_bounds.get()?.size,
             text: at(1.0),
-            list: self.has_run_list() && !self.look().is_whole(),
+            list: self.has_run_list() && !self.look().is_bare(),
+            alone: self.look().is_bare(),
         })
     }
 
@@ -703,7 +706,7 @@ impl InboxPage {
             if then == layout {
                 return Some(place);
             }
-            if (then.text, then.list) == (layout.text, layout.list) {
+            if (then.text, then.list, then.alone) == (layout.text, layout.list, layout.alone) {
                 // The room around a page is as wide as it was.
                 return Some(Place {
                     size: size(
@@ -723,12 +726,16 @@ impl InboxPage {
         } else {
             0.0
         });
+        let (over, under) = match layout.alone {
+            true => (px(0.0), px(0.0)),
+            false => (self.top_height() + px(1.0), at(BAR_HEIGHT)),
+        };
         Some(Place {
             size: size(
-                (layout.inbox.width - list - at(20.0)).floor(),
-                (layout.inbox.height - at(164.0)).floor(),
+                (layout.inbox.width - list - px(1.0)).floor(),
+                (layout.inbox.height - over - under).floor(),
             ),
-            at: point(origin.x + list + at(8.0), (origin.y + at(97.0)).round()),
+            at: point(origin.x + list + px(1.0), (origin.y + over).round()),
             seen: false,
         })
     }

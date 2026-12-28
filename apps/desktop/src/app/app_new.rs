@@ -520,6 +520,7 @@ impl GhostexGpuiApp {
                 sidebar_collapsed: restored_sidebar_collapsed,
                 sidebar_hidden_for_narrow_window: false,
                 main_window_fullscreen: false,
+                window_lights_away: false,
                 sidebar_drag: None,
                 sidebar_divider_hovering: false,
                 sidebar_divider_hover_visible: false,

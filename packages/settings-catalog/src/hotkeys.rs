@@ -109,6 +109,7 @@ pub const VIEW_SCOPED_HOTKEY_IDS: &[&str] = &[
     "catchUpLater",
     "catchUpRead",
     "catchUpOpenLink",
+    "catchUpFullPage",
     "catchUpReply",
     "catchUpDetails",
     "catchUpUndo",

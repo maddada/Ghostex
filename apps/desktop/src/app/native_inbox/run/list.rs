@@ -17,7 +17,7 @@ use gpui::{
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 
-use super::bar::{BAR_FOOT, NoticePlace};
+use super::bar::{NOTICE_FOOT, NoticePlace};
 use super::parts::{key_of, tick_box};
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::{RowHeights, RowKinds, count_badge, on_screen, rows_on_screen};
@@ -155,7 +155,7 @@ impl InboxPage {
             );
         }
         let notice = self.run_notice(NoticePlace::List, run, p, window, cx);
-        let foot = notice.is_some().then(|| BAR_FOOT * chat_scale());
+        let foot = notice.is_some().then(|| NOTICE_FOOT * chat_scale());
         div()
             .relative()
             .flex_shrink_0()

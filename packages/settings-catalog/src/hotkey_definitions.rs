@@ -198,6 +198,18 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("catchUpOpenLink")), ("kind", J::Str("chatAction"))]),
     },
+    // CDXC:Hotkeys 2026-12-28 DECISION:
+    // User, on the page "Catch up: more height for the page": "yes" to "Full page: ⤢ or F gives the page the whole window" (Q3485).
+    HotkeyDefinition {
+        id: "catchUpFullPage",
+        title: "Catch up: Full Page",
+        description: "While Catch up is open in the Inbox, give the current item's Live page the whole window, or go back.",
+        default_key: "f",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("catchUpFullPage")), ("kind", J::Str("chatAction"))]),
+    },
     HotkeyDefinition {
         id: "catchUpReply",
         title: "Catch up: Reply",
