@@ -439,6 +439,10 @@ const QUEUE_WAIT_FALLBACK_LABEL: &str = "Waiting";
 /// `document::assemble` runs family b before family d. Family b reads this predicate over
 /// `ChatState`, never the half-built document.
 pub fn send_blocked(state: &ChatState, _context: &ChatContext) -> Option<String> {
+    // The message is for the chat in the worktree, whatever this draft's own terminal shows.
+    if crate::menus::draft_worktree_along::goes_along(state) {
+        return None;
+    }
     send_blocked_reason(&send_gate(state)).map(str::to_string)
 }
 
