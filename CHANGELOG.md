@@ -155,6 +155,9 @@
 
 ### 🩹 Fixes and polish
 
+- **Share link… opens on the screen you are on.** With Ghostex on a second screen its window came up in the middle of the main one. The remote screen window and a web page's sign-in window did the same.
+- **A new user gets the new look on a computer that was a server first.** If the Ghostex server had run there before the app, the app took them for someone who updates and kept the old dark look and old views.
+- **How Ghostex Works says where your answer goes:** straight to the agent that made the page. It also calls Ghostex AI by the name it has in the sidebar.
 - **Text for the chat no longer goes into the terminal at the bottom** after you close Settings in Classic, thanks to @roypadina for reporting it.
 - **A web page has the right size after you change your display's scale** or move the window to another monitor, with Windowless web views on.
 - **Mac: Ghostex is listed once under Notifications in System Settings.**

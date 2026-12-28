@@ -71,9 +71,15 @@ fn close_page(browser: &::cef::Browser) {
 
 fn open_window(popup: DrawnSignInPopup, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
     let (width, height, _) = popup.view.size();
-    let bounds = Bounds::centered(None, size(px(width as f32), px(height as f32)), cx);
+    // The page asked from the window in use.
+    let (bounds, display_id) = crate::app::window::opener_screen::centered_over(
+        cx.active_window(),
+        size(px(width as f32), px(height as f32)),
+        cx,
+    );
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         window_min_size: Some(size(px(320.0), px(320.0))),
         app_id: crate::gpui_platform_window_app_id(),
         icon: crate::gpui_platform_window_icon(),
