@@ -311,30 +311,66 @@ fn read_state(home: &Path, slot: &ClaudeSlot) -> SlotState {
 /// cswap's saved copy of the slot's login: its file store first (`.enc` wins on macOS too,
 /// including for >2 KB logins in claude-swap 1.7.0+), else its `claude-swap` Keychain item.
 fn saved_copy(home: &Path, slot: &ClaudeSlot) -> Result<Option<Generation>, ()> {
-    Ok(saved_login(home, slot.selector(), slot.email())?
-        .as_deref()
-        .and_then(Generation::read))
+    Ok(match saved_login(home, slot.selector(), slot.email())? {
+        SavedLogin::Present(text) => Generation::read(&text),
+        SavedLogin::Absent | SavedLogin::PresentUnreadableContent => None,
+    })
+}
+
+/// Result of reading a slot's saved login from `.enc` and (on macOS) the `claude-swap` Keychain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum SavedLogin {
+    /// Neither `.enc` nor the Keychain holds an entry for this slot.
+    Absent,
+    /// A `.enc` file exists on disk and was readable, but its contents were empty or undecodable,
+    /// and the Keychain held no fallback copy either. Callers that compare token generations treat
+    /// it as no valid backup, while callers deciding whether to pass `cswap import --force` treat
+    /// it as occupied so a live login in the slot's session profile is never overwritten.
+    PresentUnreadableContent,
+    /// Valid decoded credential text (from `.enc`, or from Keychain fallback).
+    Present(String),
 }
 
 /// The credentials text of cswap's saved copy for `selector`, filed under `email`.
-/// Follows claude-swap's own `.enc`-wins precedence: the file store is checked before the
-/// `claude-swap` Keychain item so a large login (>2 KB on macOS in 1.7.0+) or a fallback file
-/// written while the Keychain was locked is never shadowed by a stale Keychain entry.
-pub(super) fn saved_login(home: &Path, selector: &str, email: &str) -> Result<Option<String>, ()> {
-    let vault = super::claude_resets::swap_root(home)
-        .join(format!("credentials/.creds-{selector}-{email}.enc"));
-    if let Some(text) = std::fs::read_to_string(vault).ok().and_then(|text| {
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(text.trim())
-            .ok()?;
-        String::from_utf8(bytes)
-            .ok()
-            .filter(|decoded| !decoded.is_empty())
-    }) {
-        return Ok(Some(text));
+/// Follows claude-swap's own `.enc`-wins precedence (`credentials.py:_read_account_credentials`):
+/// the file store is checked before the `claude-swap` Keychain item so a large login (>2 KB on
+/// macOS in 1.7.0+) or a fallback file written while the Keychain was locked is never shadowed by
+/// a stale Keychain entry. Only `NotFound` counts as absent; any other I/O error returns `Err(())`
+/// so an unreadable file is never mistaken for an empty slot.
+pub(super) fn saved_login(home: &Path, selector: &str, email: &str) -> Result<SavedLogin, ()> {
+    saved_login_in_root(&super::claude_resets::swap_root(home), selector, email)
+}
+
+pub(super) fn saved_login_in_root(
+    swap_root: &Path,
+    selector: &str,
+    email: &str,
+) -> Result<SavedLogin, ()> {
+    let vault = swap_root.join(format!("credentials/.creds-{selector}-{email}.enc"));
+    let enc_present = match std::fs::read(&vault) {
+        Ok(bytes) => {
+            let decoded = std::str::from_utf8(&bytes).ok().and_then(|text| {
+                use base64::Engine;
+                let raw = base64::engine::general_purpose::STANDARD
+                    .decode(text.trim())
+                    .ok()?;
+                String::from_utf8(raw)
+                    .ok()
+                    .filter(|decoded| !decoded.is_empty())
+            });
+            if let Some(text) = decoded {
+                return Ok(SavedLogin::Present(text));
+            }
+            true
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => return Err(()),
+    };
+    match keychain("claude-swap", &format!("account-{selector}-{email}"))? {
+        Some(text) => Ok(SavedLogin::Present(text)),
+        None if enc_present => Ok(SavedLogin::PresentUnreadableContent),
+        None => Ok(SavedLogin::Absent),
     }
-    keychain("claude-swap", &format!("account-{selector}-{email}"))
 }
 
 /// The login Claude reads for config folder `dir`: its Keychain item (named after the folder, or
@@ -602,28 +638,57 @@ mod tests {
     }
 
     #[test]
-    fn saved_login_reads_non_empty_enc_and_ignores_empty_or_corrupt_enc() {
+    fn saved_login_distinguishes_absent_unreadable_empty_corrupt_and_valid_enc() {
         use base64::Engine;
         let tmp = tempfile::tempdir().unwrap();
-        let creds_dir = super::super::claude_resets::swap_root(tmp.path()).join("credentials");
+        let swap_root = tmp.path().join("claude-swap");
+        let creds_dir = swap_root.join("credentials");
         std::fs::create_dir_all(&creds_dir).unwrap();
         let enc = creds_dir.join(".creds-1-a@example.com.enc");
 
-        // Empty/whitespace .enc must fall through (not return Some("")).
+        // Missing file -> Absent.
+        assert_eq!(
+            saved_login_in_root(&swap_root, "1", "a@example.com").unwrap(),
+            SavedLogin::Absent
+        );
+
+        // Empty/whitespace .enc -> PresentUnreadableContent (falls through to Keychain on macOS,
+        // never collapses to Absent when Keychain also has nothing).
         std::fs::write(&enc, "   \n").unwrap();
-        assert_eq!(saved_login(tmp.path(), "1", "a@example.com").unwrap(), None);
+        assert_eq!(
+            saved_login_in_root(&swap_root, "1", "a@example.com").unwrap(),
+            SavedLogin::PresentUnreadableContent
+        );
 
-        // Corrupt base64 .enc must fall through.
+        // Corrupt base64 .enc -> PresentUnreadableContent.
         std::fs::write(&enc, "not!!valid!!base64").unwrap();
-        assert_eq!(saved_login(tmp.path(), "1", "a@example.com").unwrap(), None);
+        assert_eq!(
+            saved_login_in_root(&swap_root, "1", "a@example.com").unwrap(),
+            SavedLogin::PresentUnreadableContent
+        );
 
-        // Valid base64 .enc returns decoded credentials.
+        // Garbled non-UTF-8 bytes -> PresentUnreadableContent (content error, not I/O error).
+        std::fs::write(&enc, [0xff_u8, 0xfe, 0xfd]).unwrap();
+        assert_eq!(
+            saved_login_in_root(&swap_root, "1", "a@example.com").unwrap(),
+            SavedLogin::PresentUnreadableContent
+        );
+
+        // Valid base64 .enc -> Present(decoded).
         let payload = r#"{"claudeAiOauth":{"accessToken":"tok"}}"#;
         let encoded = base64::engine::general_purpose::STANDARD.encode(payload);
         std::fs::write(&enc, encoded).unwrap();
         assert_eq!(
-            saved_login(tmp.path(), "1", "a@example.com").unwrap(),
-            Some(payload.to_string())
+            saved_login_in_root(&swap_root, "1", "a@example.com").unwrap(),
+            SavedLogin::Present(payload.to_string())
+        );
+
+        // Non-NotFound read error (directory at .enc path is portable across every OS) -> Err(()).
+        std::fs::remove_file(&enc).unwrap();
+        std::fs::create_dir(&enc).unwrap();
+        assert_eq!(
+            saved_login_in_root(&swap_root, "1", "a@example.com"),
+            Err(())
         );
     }
 }

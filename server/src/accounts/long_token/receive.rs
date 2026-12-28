@@ -127,14 +127,23 @@ pub(super) enum Login {
 
 /// Reads the slot's saved login afresh. The login never leaves this function.
 pub(super) fn login(home: &Path, row: &SwapRow) -> Result<Login, DomainStateError> {
+    login_in_root(&claude_resets::swap_root(home), row)
+}
+
+fn login_in_root(swap_root: &Path, row: &SwapRow) -> Result<Login, DomainStateError> {
     claude_resets::forget_keychain_reads();
-    let saved = restore::saved_login(home, &row.slot, &row.email).map_err(|()| {
+    let saved = restore::saved_login_in_root(swap_root, &row.slot, &row.email).map_err(|()| {
         DomainStateError::bad_request(
-            "The account's saved login couldn't be read from the Keychain. Unlock the computer, then try again.",
+            "The account's saved login couldn't be read. Unlock the computer or check permissions, then try again.",
         )
     })?;
-    let Some(saved) = saved else {
-        return Ok(Login::Nothing);
+    let saved = match saved {
+        restore::SavedLogin::Absent => return Ok(Login::Nothing),
+        // An empty or undecodable .enc file still exists on disk: treat it as a sign-in rather
+        // than Nothing so `save()` never passes `--force` over a slot whose session profile may
+        // still hold a live login.
+        restore::SavedLogin::PresentUnreadableContent => return Ok(Login::SignIn),
+        restore::SavedLogin::Present(text) => text,
     };
     let value: Value = serde_json::from_str(&saved).unwrap_or(Value::Null);
     let oauth = &value["claudeAiOauth"];
@@ -545,4 +554,73 @@ pub(super) fn run_swap(home: &Path, swap: &Path, arguments: &[&str], input: &[u8
         ok: status.success(),
         output,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row() -> SwapRow {
+        SwapRow {
+            slot: "1".to_string(),
+            email: "a@example.com".to_string(),
+            organization: "org-1".to_string(),
+            organization_name: "Org".to_string(),
+            account_uuid: "uuid-1".to_string(),
+        }
+    }
+
+    #[test]
+    fn login_never_reports_nothing_for_unreadable_empty_or_corrupt_enc() {
+        use base64::Engine;
+        let tmp = tempfile::tempdir().unwrap();
+        let swap_root = tmp.path().join("claude-swap");
+        let creds_dir = swap_root.join("credentials");
+        std::fs::create_dir_all(&creds_dir).unwrap();
+        let enc = creds_dir.join(".creds-1-a@example.com.enc");
+        let r = row();
+
+        // Missing .enc -> Login::Nothing.
+        assert_eq!(login_in_root(&swap_root, &r).unwrap(), Login::Nothing);
+
+        // Empty .enc -> Login::SignIn (must NOT lead to `cswap import --force`).
+        std::fs::write(&enc, "  \n").unwrap();
+        assert_eq!(login_in_root(&swap_root, &r).unwrap(), Login::SignIn);
+
+        // Corrupt base64 .enc -> Login::SignIn (must NOT lead to `--force`).
+        std::fs::write(&enc, "!!!not-base64!!!").unwrap();
+        assert_eq!(login_in_root(&swap_root, &r).unwrap(), Login::SignIn);
+
+        // Valid setup token -> Login::Token(_).
+        let token_json =
+            r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat-12345","scopes":["user:inference"]}}"#;
+        std::fs::write(
+            &enc,
+            base64::engine::general_purpose::STANDARD.encode(token_json),
+        )
+        .unwrap();
+        assert_eq!(
+            login_in_root(&swap_root, &r).unwrap(),
+            Login::Token(held::fingerprint("sk-ant-oat-12345"))
+        );
+
+        // Unreadable .enc (directory at path, plus chmod 000 on Unix) -> Err (must NOT lead to `--force`).
+        std::fs::remove_file(&enc).unwrap();
+        std::fs::create_dir(&enc).unwrap();
+        assert!(login_in_root(&swap_root, &r).is_err());
+        std::fs::remove_dir(&enc).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&enc, "e30=").unwrap();
+            std::fs::set_permissions(&enc, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let result = login_in_root(&swap_root, &r);
+            std::fs::set_permissions(&enc, std::fs::Permissions::from_mode(0o600)).unwrap();
+            // Skip assertion only if running as root where mode 000 stays readable.
+            if unsafe { libc::geteuid() } != 0 {
+                assert!(result.is_err());
+            }
+        }
+    }
 }
