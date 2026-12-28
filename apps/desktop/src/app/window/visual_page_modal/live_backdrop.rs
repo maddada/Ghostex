@@ -121,6 +121,9 @@ fn add3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
+// The number as `live_backdrop.metal` has it. `FRAC_1_PI` differs in the last bit, and this hash turns
+// that into another picture than the backdrop's.
+#[allow(clippy::approx_constant)]
 #[inline]
 fn live_hash(p: [f32; 3]) -> f32 {
     let px = fract(p[0] * 0.3183099 + 0.71) * 17.0;
