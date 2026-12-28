@@ -163,14 +163,15 @@ impl GhostexGpuiApp {
         let others = self.panel_motion.view_panel.frame().animating
             || self.panel_motion.agents_column.frame().animating
             || self.panel_motion.command_pane.frame().animating;
-        set_sidebar_slide((sidebar.animating && !others).then_some(SidebarSlide {
+        let slide = (sidebar.animating && !others).then_some(SidebarSlide {
             opening: sidebar.opening,
             done: if sidebar.opening {
                 sidebar.opened
             } else {
                 1.0 - sidebar.opened
             },
-        }));
+        });
+        set_sidebar_slide(window, slide);
         VIEW_PANEL_SLIDING.store(
             self.panel_motion.view_panel.frame().animating,
             Ordering::Relaxed,

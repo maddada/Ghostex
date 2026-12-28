@@ -21,6 +21,8 @@ use crate::app::panel_motion::{SidebarSlide, sidebar_slide};
 
 /// How visible text is in the moment its lines break anew.
 const FADES_FROM: f32 = 0.5;
+/// For how many frames a slide that turned round waits for the rows' new width.
+const WAITS_FOR_WIDTH: u8 = 3;
 /// The furthest a row or part comes from, in points. What was further away starts there.
 const FURTHEST: f32 = 160.0;
 
@@ -74,10 +76,13 @@ struct Run {
     read: Option<Read>,
     /// How far along it is, 0 to 1.
     done: f32,
-    /// Where the column's left edge and the rows were shown last.
+    /// Where the column's left edge, the rows and the parts were shown last.
     shown_left: f32,
     shown_x: f32,
     shown_rows: HashMap<usize, f32>,
+    shown_parts: HashMap<Part, f32>,
+    /// The frames since the sidebar turned round in which the rows still had their width.
+    waited: u8,
 }
 
 /// The card a chat lies in in Flow.
@@ -300,6 +305,7 @@ impl Run {
         shift: f32,
     ) -> (f32, f32) {
         let Some((old, old_height)) = self.old_parts.get(&part).copied() else {
+            self.shown_parts.insert(part, bounds.top().as_f32());
             return (0.0, 1.0);
         };
         let (natural, height) = (bounds.top().as_f32() - shift, bounds.size.height.as_f32());
@@ -312,7 +318,9 @@ impl Run {
             true => FADES_FROM + (1.0 - FADES_FROM) * smooth(self.done),
             false => 1.0,
         };
-        (way * (1.0 - self.done) - shift, opacity)
+        let y = way * (1.0 - self.done);
+        self.shown_parts.insert(part, natural + y);
+        (y - shift, opacity)
     }
 }
 
@@ -324,7 +332,8 @@ struct Before {
 }
 
 impl NativeChatView {
-    fn before_glide(&self, shown_rows: Option<&HashMap<usize, f32>>) -> Before {
+    /// `last` is the run that is cut short, whose rows and parts are still on their way.
+    fn before_glide(&self, last: Option<&Run>) -> Before {
         let view = self.list.viewport_bounds();
         let count = self.list.item_count();
         let mut before = Before {
@@ -342,7 +351,7 @@ impl NativeChatView {
                 continue;
             };
             if row.bottom() > view.top() && row.top() < view.bottom() {
-                let shown = shown_rows.and_then(|rows| rows.get(&index)).copied();
+                let shown = last.and_then(|last| last.shown_rows.get(&index)).copied();
                 let top = shown.unwrap_or(row.top().as_f32());
                 tops.insert(index, top);
                 before.rows.insert(index, top);
@@ -355,7 +364,8 @@ impl NativeChatView {
             let Some(row) = tops.get(&mark.row) else {
                 continue;
             };
-            let top = row + mark.top;
+            let shown = last.and_then(|last| last.shown_parts.get(part)).copied();
+            let top = shown.unwrap_or(row + mark.top);
             before.parts.insert(*part, (top, mark.height));
             for (bottom, at) in [(false, top), (true, top + mark.height)] {
                 if (at - line).abs() < nearest && at > view.top().as_f32() {
@@ -404,7 +414,7 @@ impl NativeChatView {
     /// the rows have in it. `before` is the width they had in the last one.
     pub(super) fn sync_glide(&mut self, before: Option<f32>, window: &mut Window) {
         let glide = self.glide.clone();
-        let slide = sidebar_slide();
+        let slide = sidebar_slide(window);
         if slide.is_none() {
             glide.stopped.set(false);
         }
@@ -442,8 +452,18 @@ impl NativeChatView {
                 fresh: false,
                 ..last
             },
+            // Classic tells the chat its new width a frame after the sidebar turned. Until then
+            // everything stays where it is shown.
+            (Some(last), None) if last.waited < WAITS_FOR_WIDTH => {
+                return Some(Run {
+                    fresh: false,
+                    waited: last.waited + 1,
+                    ..last
+                });
+            }
             (Some(last), _) => {
-                self.start_glide(slide, last.width, width, first_row(), Some(&last))?
+                let shown_width = last.width + (last.old_width - last.width) * (1.0 - last.done);
+                self.start_glide(slide, shown_width, width, first_row(), Some(&last))?
             }
             (None, Some(before)) => self.start_glide(slide, before, width, first_row(), None)?,
             (None, None) => return None,
@@ -476,7 +496,7 @@ impl NativeChatView {
         first_row: Option<String>,
         last: Option<&Run>,
     ) -> Option<Run> {
-        if (old_width - width).abs() <= 0.5 {
+        if last.is_none() && (old_width - width).abs() <= 0.5 {
             return None;
         }
         let view = self.list.viewport_bounds();
@@ -489,7 +509,7 @@ impl NativeChatView {
             ((card.width - card.pane) * 0.5 - beside).max(0.0).ceil()
         });
         let old_left = last.map_or(natural, |last| last.shown_left);
-        let before = self.before_glide(last.map(|last| &last.shown_rows));
+        let before = self.before_glide(last);
         Some(Run {
             slide,
             old_width,
@@ -509,6 +529,8 @@ impl NativeChatView {
             shown_left: old_left,
             shown_x: 0.0,
             shown_rows: HashMap::new(),
+            shown_parts: HashMap::new(),
+            waited: 0,
         })
     }
 }

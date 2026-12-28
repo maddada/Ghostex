@@ -105,15 +105,25 @@ pub(crate) struct SidebarSlide {
     pub(crate) done: f32,
 }
 
-static SIDEBAR_SLIDE: std::sync::Mutex<Option<SidebarSlide>> = std::sync::Mutex::new(None);
+/// Each window has a sidebar of its own.
+static SIDEBAR_SLIDES: std::sync::Mutex<Vec<(gpui::WindowId, SidebarSlide)>> =
+    std::sync::Mutex::new(Vec::new());
 
-pub(crate) fn sidebar_slide() -> Option<SidebarSlide> {
-    *SIDEBAR_SLIDE.lock().unwrap()
+pub(crate) fn sidebar_slide(window: &gpui::Window) -> Option<SidebarSlide> {
+    let window = window.window_handle().window_id();
+    let slides = SIDEBAR_SLIDES.lock().unwrap();
+    slides
+        .iter()
+        .find(|(id, _)| *id == window)
+        .map(|(_, slide)| *slide)
 }
 
 #[cfg(not(ghostex_web))]
-pub(crate) fn set_sidebar_slide(slide: Option<SidebarSlide>) {
-    *SIDEBAR_SLIDE.lock().unwrap() = slide;
+pub(crate) fn set_sidebar_slide(window: &gpui::Window, slide: Option<SidebarSlide>) {
+    let window = window.window_handle().window_id();
+    let mut slides = SIDEBAR_SLIDES.lock().unwrap();
+    slides.retain(|(id, _)| *id != window);
+    slides.extend(slide.map(|slide| (window, slide)));
 }
 
 /// One frame of a panel: how much of it is on screen, and how big its content is laid out.
