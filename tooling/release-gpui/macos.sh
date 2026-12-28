@@ -201,7 +201,7 @@ phase_build_server() {
 	(
 		cd "$gxserver_root"
 		GHOSTEX_GPUI_MARKETING_VERSION="$VERSION" \
-			"$cargo_bin" build --release --bin gxserver --manifest-path "$gxserver_root/Cargo.toml" --target aarch64-apple-darwin --config "$gxserver_root/release-size.toml" ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
+			"$cargo_bin" build --release --bin gxserver --bin ghostex-mcp --manifest-path "$gxserver_root/Cargo.toml" --target aarch64-apple-darwin --config "$gxserver_root/release-size.toml" ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
 	)
 }
 
@@ -228,6 +228,7 @@ phase_stage_runtime() {
 			"$PREPARED_WEB/bin/zmx" \
 			"$PREPARED_WEB/on-demand-resources.json" \
 			"$PREPARED_WEB/gxserver/bin/gxserver" \
+			"$PREPARED_WEB/gxserver/bin/ghostex-mcp" \
 			"$REPO_ROOT/apps/desktop/runtime/macos/CLI/ghostex" \
 			"$REPO_ROOT/build/on-demand-components/components.json" \
 			"$REPO_ROOT/build/on-demand-assets/$VERSION/gxserver-linux-x64.tar.gz" \

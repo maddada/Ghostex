@@ -141,6 +141,10 @@ enum Owner {
     SshLogin,
     /// Nothing listens.
     Nobody,
+    /// The computer doesn't say who listens: on Linux a sandbox that forbids both the kernel's
+    /// socket diagnostics and /proc, on Windows a listener table that can't be read.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    Unknown,
 }
 
 /// The pid last found listening on each port, checked first next time. Never a verdict.
@@ -160,6 +164,15 @@ pub fn check_url(url: &str) -> Result<(), ForeignListener> {
 
 /// Refuses when `host` is a loopback address and another account listens on `port`.
 pub fn check_host_port(host: &str, port: u16) -> Result<(), ForeignListener> {
+    check(host, port, false).map(|_| ())
+}
+
+/// For a client connected to `host`:`port`, right before it sends the token: `false` when nobody
+/// listens there any more, so the connection is not known to be this account's.
+///
+/// CDXC:Security 2026-12-28 WHY:
+/// `check_host_port` lets "nobody listens" pass, because the request then fails on its own. It doesn't when the client is already connected: while gxserver is down, another account can take the port, accept the connection and close its listener, and the token would go down that open connection. A client that waits for gxserver to come back asks before it connects and again here.
+pub fn listener_is_ours(host: &str, port: u16) -> Result<bool, ForeignListener> {
     check(host, port, false)
 }
 
@@ -186,12 +199,13 @@ pub fn check_ssh_way_back_url(url: &str) -> Result<(), ForeignListener> {
     let Some((host, port)) = url_host_port(url) else {
         return Ok(());
     };
-    check(&host, port, true)
+    check(&host, port, true).map(|_| ())
 }
 
-fn check(host: &str, port: u16, accept_ssh_login: bool) -> Result<(), ForeignListener> {
+/// Whether anyone listens, when it is no other account.
+fn check(host: &str, port: u16, accept_ssh_login: bool) -> Result<bool, ForeignListener> {
     if !is_loopback_host(host) {
-        return Ok(());
+        return Ok(true);
     }
     let known = known_pids()
         .lock()
@@ -205,8 +219,9 @@ fn check(host: &str, port: u16, accept_ssh_login: bool) -> Result<(), ForeignLis
         };
     }
     let listener = match owner {
-        Owner::Ours(_) | Owner::Nobody => return Ok(()),
-        Owner::SshLogin if accept_ssh_login => return Ok(()),
+        Owner::Ours(_) | Owner::Unknown => return Ok(true),
+        Owner::Nobody => return Ok(false),
+        Owner::SshLogin if accept_ssh_login => return Ok(true),
         Owner::SshLogin => Listener::SshLogin,
         Owner::Hidden => Listener::Hidden,
         Owner::Other if runs_as_root(port) => Listener::RootService,
@@ -247,7 +262,7 @@ fn url_host_port(url: &str) -> Option<(String, u16)> {
     Some((host.to_string(), port.parse().ok()?))
 }
 
-fn is_loopback_host(host: &str) -> bool {
+pub fn is_loopback_host(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     host.eq_ignore_ascii_case("localhost")
         || host
@@ -329,11 +344,12 @@ fn listener_owner(port: u16, _known_pid: Option<u32>, _accept_ssh_login: bool) -
     if let Some(listeners) = netlink::tcp_listeners() {
         return owner_among_listeners(listeners, port, uid);
     }
-    let mut owner = Owner::Nobody;
+    let mut owner = Owner::Unknown;
     for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
         match std::fs::read_to_string(table).map(|text| owner_in_proc_net_tcp(&text, port, uid)) {
             Ok(Owner::Other) => return Owner::Other,
             Ok(Owner::Ours(pid)) => owner = Owner::Ours(pid),
+            Ok(_) if owner == Owner::Unknown => owner = Owner::Nobody,
             _ => {}
         }
     }
@@ -502,8 +518,10 @@ fn listener_owner(port: u16, known_pid: Option<u32>, _accept_ssh_login: bool) ->
 fn listener_owner(port: u16, _known_pid: Option<u32>, accept_ssh_login: bool) -> Owner {
     // No IPv4 listener there, or the table could not be read: the request goes ahead and fails
     // on its own ("didn't answer"), never as another account's.
-    let Some(socket) = windows::listening_socket(port) else {
-        return Owner::Nobody;
+    let socket = match windows::listening_socket(port) {
+        Ok(Some(socket)) => socket,
+        Ok(None) => return Owner::Nobody,
+        Err(_) => return Owner::Unknown,
     };
     match windows::process_user(socket.pid) {
         windows::ProcessUser::Trusted => Owner::Ours(Some(socket.pid)),
@@ -544,7 +562,10 @@ pub(crate) fn own_listener_pid(port: u16) -> Option<u32> {
         .find(|pid| macos::pid_listens_on(*pid, port))
         .and_then(|pid| u32::try_from(pid).ok());
     #[cfg(windows)]
-    return windows::listening_socket(port).map(|socket| socket.pid);
+    return windows::listening_socket(port)
+        .ok()
+        .flatten()
+        .map(|socket| socket.pid);
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = port;
@@ -857,9 +878,9 @@ mod windows {
     }
 
     /// The pid and socket creation timestamp listening on 127.0.0.1 or 0.0.0.0 at `port`, from the
-    /// IPv4 listener table. Uses an adaptive initial buffer so the common case makes one kernel
-    /// call instead of two.
-    pub(super) fn listening_socket(port: u16) -> Option<ListeningSocket> {
+    /// IPv4 listener table; an error when the table can't be read. Uses an adaptive initial buffer
+    /// so the common case makes one kernel call instead of two.
+    pub(super) fn listening_socket(port: u16) -> std::io::Result<Option<ListeningSocket>> {
         static LAST_TABLE_BYTES: AtomicU32 = AtomicU32::new(16 * 1024);
         let mut size = LAST_TABLE_BYTES.load(Ordering::Relaxed).max(4 * 1024);
         for _ in 0..4 {
@@ -881,18 +902,18 @@ mod windows {
                 continue;
             }
             if result != NO_ERROR {
-                return None;
+                return Err(std::io::Error::from_raw_os_error(result as i32));
             }
             let next_hint = capacity.saturating_add(4 * 1024).max(16 * 1024);
             LAST_TABLE_BYTES.store(next_hint, Ordering::Relaxed);
             let table_offset = std::mem::offset_of!(MIB_TCPTABLE_OWNER_MODULE, table);
             let row_size = std::mem::size_of::<MIB_TCPROW_OWNER_MODULE>();
             if (capacity as usize) < table_offset {
-                return None;
+                return Err(std::io::ErrorKind::InvalidData.into());
             }
             // SAFETY: the table starts with its entry count, followed at `table_offset` by that
             // many `MIB_TCPROW_OWNER_MODULE` rows within `capacity` bytes.
-            return unsafe {
+            let socket = unsafe {
                 let base = buffer.as_ptr() as *const u8;
                 let count = *(base as *const u32) as usize;
                 let max_rows = (capacity as usize - table_offset) / row_size;
@@ -906,8 +927,11 @@ mod windows {
                         created: row.liCreateTimestamp,
                     })
             };
+            return Ok(socket);
         }
-        None
+        Err(std::io::Error::from_raw_os_error(
+            ERROR_INSUFFICIENT_BUFFER as i32,
+        ))
     }
 
     /// Whose process `pid` is, as far as Windows shows this account.
