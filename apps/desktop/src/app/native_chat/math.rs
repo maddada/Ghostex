@@ -11,9 +11,10 @@
 
 use super::appearance::ChatAppearance;
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::native_modal_kit::sideways_scroller;
 use gpui::{
     App, ClipboardItem, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Rgba,
-    StatefulInteractiveElement as _, Styled as _, Window, div, img, px, svg,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div, img, px, svg,
 };
 use gpui_component::text::{
     InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode, MarkdownParseContext,
@@ -149,7 +150,7 @@ impl MarkdownPlugin for MathPlugin {
         )
     }
 
-    fn render(&self, node: &MarkdownNode, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(&self, node: &MarkdownNode, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let s = self.scale;
         let latex = node
             .data::<MathSource>()
@@ -178,6 +179,10 @@ impl MarkdownPlugin for MathPlugin {
         let id = hash.finish();
         let copied = real.unwrap_or_else(|| latex.clone());
         let hover = self.border;
+        let scroll = window
+            .use_keyed_state(("chat-math-scroll", id), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
         // The card a fenced code block sits in (`markdown_style::text_style`): the code fill, the
         // chat's border, 12px corners, and a header row with its label and Copy
         // (`code_block::header`).
@@ -243,19 +248,26 @@ impl MarkdownPlugin for MathPlugin {
             .child(
                 // A formula wider than the card scrolls sideways inside it.
                 div()
-                    .id(("chat-math-body", id))
+                    .relative()
                     .w_full()
-                    .overflow_x_scroll()
-                    .px(px(12.0 * s))
-                    .py(px(10.0 * s))
-                    .flex()
-                    .justify_center()
                     .child(
-                        img(typeset.image.clone())
-                            .flex_none()
-                            .w(px(typeset.width))
-                            .h(px(typeset.height)),
-                    ),
+                        div()
+                            .id(("chat-math-body", id))
+                            .w_full()
+                            .overflow_x_scroll()
+                            .track_scroll(&scroll)
+                            .px(px(12.0 * s))
+                            .py(px(10.0 * s))
+                            .flex()
+                            .justify_center()
+                            .child(
+                                img(typeset.image.clone())
+                                    .flex_none()
+                                    .w(px(typeset.width))
+                                    .h(px(typeset.height)),
+                            ),
+                    )
+                    .child(sideways_scroller(&scroll)),
             )
             .into_any_element()
     }

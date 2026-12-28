@@ -15,6 +15,7 @@ use super::palette::KanbanPalette;
 use super::state::KanbanPanel;
 use crate::GhostexGpuiApp;
 use crate::app::model::TitlebarMode;
+use crate::app::window::native_modal_kit::sideways_scroller;
 
 impl GhostexGpuiApp {
     /// CDXC:ProjectBoard 2026-09-30 DECISION:
@@ -171,6 +172,7 @@ impl GhostexGpuiApp {
                             .children(lanes),
                     ),
             )
+            .child(sideways_scroller(&scroll))
             .child(kanban_scrollbar(Scrollbar::horizontal(&scroll), &p))
             .into_any_element()
     }

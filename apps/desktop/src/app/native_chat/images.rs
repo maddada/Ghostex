@@ -11,6 +11,7 @@ use super::file_actions::{FileMenuExt as _, image_file_path};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::native_modal_kit::sideways_scroller;
 use base64::Engine as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -1629,19 +1630,26 @@ impl NativeChatView {
         } else {
             (VISUAL.strip_height, VISUAL.strip_max_width)
         };
+        let key = gpui::SharedString::from(format!("chat-image-strip:{id}"));
+        let scroll = self
+            .nested_scrolls
+            .borrow_mut()
+            .entry(key.clone())
+            .or_default()
+            .clone();
         let row =
             div()
-                .id(gpui::SharedString::from(format!("chat-image-strip:{id}")))
+                .id(key)
                 .flex()
                 .items_start()
                 .gap(px(VISUAL.strip_gap * s))
-                .min_w_0()
-                .flex_1()
+                .w_full()
                 .pb(px(VISUAL.strip_padding_bottom * s))
                 .overflow_x_scroll()
                 // A wheel turned over the strip still scrolls the transcript; only a sideways swipe
                 // moves the strip.
                 .restrict_scroll_to_axis()
+                .track_scroll(&scroll)
                 .children((0..strip.images.len()).map(|index| {
                     self.strip_tile(id, &strip.images, index, height, max_width, p, cx)
                 }));
@@ -1665,7 +1673,14 @@ impl NativeChatView {
                         .child(marker),
                 )
             })
-            .child(row)
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .flex_1()
+                    .child(row)
+                    .child(sideways_scroller(&scroll)),
+            )
             .into_any_element()
     }
 

@@ -11,6 +11,7 @@
 use super::pills_strip::{PILLS_FADE, edge_fade};
 use super::tool_run::{ROW_PAD_X, TILE};
 use super::{appearance::ChatAppearance, images::VISUAL, state::NativeChatView};
+use crate::app::window::native_modal_kit::sideways_scroller;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, DispatchPhase, Hsla, InteractiveElement as _, IntoElement,
@@ -119,6 +120,7 @@ impl NativeChatView {
                         .track_scroll(&handle)
                         .child(row),
                 )
+                .child(sideways_scroller(&handle))
                 .when(fade && shown.0, |strip| {
                     strip.child(edge_fade(true, edge, PILLS_FADE * s))
                 })
