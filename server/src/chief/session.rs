@@ -164,12 +164,19 @@ pub(super) fn open_chief(
         });
     };
     let agent_id = agent_id.as_str();
-    // A Chief whose session was removed keeps its earlier chats.
+    // A Chief whose session was closed or removed keeps its earlier chats, and a closed one joins them.
     let old = read_record(&db);
     let hand_pick = old.as_ref().and_then(|record| record.model.clone());
     let earlier = old
         .as_ref()
-        .map(|record| live_earlier(&repository, record.earlier.clone()))
+        .map(|record| {
+            let closed = EarlierChat {
+                project_id: record.project_id.clone(),
+                session_id: record.session_id.clone(),
+            };
+            let chats = std::iter::once(closed).chain(record.earlier.clone());
+            kept_earlier(&repository, chats.collect())
+        })
         .unwrap_or_default();
     let closed = old.as_ref().map(ChiefRecord::key);
     let record = create_chief_session(
@@ -273,14 +280,12 @@ fn replace_pinned(
         ));
     }
     let old_alive = session_open(&repository, &old);
-    let mut earlier = Vec::new();
-    if old_alive {
-        earlier.push(EarlierChat {
-            project_id: old.project_id.clone(),
-            session_id: old.session_id.clone(),
-        });
-    }
-    earlier.extend(live_earlier(&repository, old.earlier.clone()));
+    let mut earlier = vec![EarlierChat {
+        project_id: old.project_id.clone(),
+        session_id: old.session_id.clone(),
+    }];
+    earlier.extend(old.earlier.clone());
+    let earlier = kept_earlier(&repository, earlier);
     let hand_pick = if picked.model.is_none() && picked.effort.is_none() {
         old.model.clone()
     } else {
@@ -358,44 +363,75 @@ fn put_earlier_chat_to_sleep(state: &AppState, old: &ChiefRecord) {
     );
 }
 
-/// The earlier chats that still exist (the user may have closed or removed some).
-fn live_earlier(repository: &DomainRepository<'_>, chats: Vec<EarlierChat>) -> Vec<EarlierChat> {
-    chats
+/// How many past chats the record keeps, the newest first.
+const EARLIER_KEPT: usize = 200;
+
+/// The earlier chats that still exist, closed ones too (the user may have deleted some).
+fn kept_earlier(repository: &DomainRepository<'_>, chats: Vec<EarlierChat>) -> Vec<EarlierChat> {
+    let mut chats: Vec<EarlierChat> = chats
         .into_iter()
         .filter(|chat| {
             repository
                 .get_session(&chat.project_id, &chat.session_id)
                 .ok()
                 .flatten()
-                .is_some_and(|session| crate::presentation::session_attributes::is_active(&session))
+                .is_some()
         })
-        .collect()
+        .collect();
+    chats.truncate(EARLIER_KEPT);
+    chats
 }
 
-/// Ghostex AI's earlier chats that are still open, newest first: `projectId`, `sessionId`, `title`
-/// and `lastActiveAt`. Closed ones are in the home's History (Previous Sessions).
+/// Ghostex AI's past chats, newest first: `projectId`, `sessionId`, `title`, `lastActiveAt`, and
+/// `closed` on one that has to be restored to open it.
 ///
-/// CDXC:Chief 2026-11-22 WHY: New Chat keeps the old chat asleep as an earlier chat (the 2026-11-08
-/// decision above: "earlier Chief chats stay under the row ... one click away"), and gxserver marked
-/// them `chiefEarlier`, but no client ever listed them, so they sat among Main Hub's other sleeping
-/// sessions where the user could not find them. The row's Earlier Chats reads this list.
-pub(super) fn earlier_chats(repository: &DomainRepository<'_>, db: &Connection) -> Vec<Value> {
+/// CDXC:Chief 2026-12-28 DECISION:
+/// User (Q3465): "in history we show all past ones from all sessinos". Earlier Chats lists every past Ghostex AI chat of every connected computer, the closed ones too; it used to list only those still open (asleep). A chat closed before this was dropped from the record, so the home project's chats still named after Ghostex AI are read as well.
+/// SEE-ALSO: apps/desktop/src/app/native_sidebar/chief.rs `chief_earlier_menu_items`, apps/mobile/app/src/contract/chief.ts `earlierChiefRows`.
+pub(super) fn past_chats(repository: &DomainRepository<'_>, db: &Connection) -> Vec<Value> {
     let Some(record) = read_record(db) else {
         return Vec::new();
     };
-    let mut chats: Vec<Value> = live_earlier(repository, record.earlier)
+    let current = session_open(repository, &record).then(|| record.key());
+    let mut seen = std::collections::HashSet::new();
+    let recorded = std::iter::once(record.key())
+        .chain(
+            record
+                .earlier
+                .iter()
+                .map(|chat| (chat.project_id.clone(), chat.session_id.clone())),
+        )
+        .filter_map(|key| repository.get_session(&key.0, &key.1).ok().flatten());
+    let named = repository
+        .list_sessions(Some(&record.project_id))
+        .unwrap_or_default()
         .into_iter()
-        .filter_map(|chat| {
-            let session = repository
-                .get_session(&chat.project_id, &chat.session_id)
-                .ok()
-                .flatten()?;
+        .filter(|session| {
+            session
+                .get("title")
+                .and_then(Value::as_str)
+                .is_some_and(is_ghostex_ai_title)
+        });
+    let mut chats: Vec<Value> = recorded
+        .chain(named)
+        .filter_map(|session| {
             let text = |key: &str| session.get(key).and_then(Value::as_str).map(str::to_string);
+            let key = (text("projectId")?, text("sessionId")?);
+            if Some(&key) == current.as_ref() || !seen.insert(key.clone()) {
+                return None;
+            }
+            let title = text("title").unwrap_or_else(|| super::CHIEF_TITLE.to_string());
+            // One closed while it was the current chat was never renamed after its day.
+            let title = match text("createdAt") {
+                Some(at) if title == super::CHIEF_TITLE => dated_title(&title, &at),
+                _ => title,
+            };
             Some(json!({
-                "projectId": chat.project_id,
-                "sessionId": chat.session_id,
-                "title": text("title").unwrap_or_else(|| super::CHIEF_TITLE.to_string()),
+                "projectId": key.0,
+                "sessionId": key.1,
+                "title": title,
                 "lastActiveAt": text("lastActiveAt").or_else(|| text("createdAt")),
+                "closed": !crate::presentation::session_attributes::is_active(&session),
             }))
         })
         .collect();
@@ -405,7 +441,41 @@ pub(super) fn earlier_chats(repository: &DomainRepository<'_>, db: &Connection) 
             .unwrap_or_default()
             .cmp(a["lastActiveAt"].as_str().unwrap_or_default())
     });
+    chats.truncate(EARLIER_KEPT);
     chats
+}
+
+/// Whether `title` is one Ghostex gave a Ghostex AI chat: its name, or that name and its day
+/// ([`dated_title`]).
+fn is_ghostex_ai_title(title: &str) -> bool {
+    std::iter::once(&super::CHIEF_TITLE)
+        .chain(super::OLD_CHIEF_TITLES.iter())
+        .any(|name| {
+            title
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(" \u{b7} "))
+        })
+}
+
+/// A closed Ghostex AI chat came back as a new session (previous_session_restore.rs), which takes
+/// its place among the earlier chats; it never becomes the current one.
+pub(crate) fn carry_restored_chat(db: &Connection, old: &SessionKey, new: &SessionKey) {
+    let Some(mut record) = read_record(db).filter(|record| record.owns(old)) else {
+        return;
+    };
+    let restored = EarlierChat {
+        project_id: new.0.clone(),
+        session_id: new.1.clone(),
+    };
+    let place = record
+        .earlier
+        .iter_mut()
+        .find(|chat| chat.project_id == old.0 && chat.session_id == old.1);
+    match place {
+        Some(place) => *place = restored,
+        None => record.earlier.insert(0, restored),
+    }
+    let _ = super::record::store_record(db, &record);
 }
 
 /// What a chat called `title` is called once a new one took its place: "Ghostex AI · 8 Nov, 13:30",

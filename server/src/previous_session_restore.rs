@@ -254,6 +254,11 @@ pub fn restore_previous_session_with_db(
             (project_id, session_id),
             (&restored_project, &restored_id),
         );
+        crate::chief::carry_restored_chat(
+            db,
+            &(project_id.to_string(), session_id.to_string()),
+            &(restored_project.clone(), restored_id.clone()),
+        );
         crate::session_chat_draft_versions::carry_unsent(
             db,
             (project_id, session_id),

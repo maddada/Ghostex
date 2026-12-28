@@ -7,7 +7,7 @@
 //! User (Q1734, Q1735, Q1740, Q1743, Q1747): "own row but under spaces bar please (stays static while switching space)", with the Ghostex flower; "ask which agent on first open"; the menu's Close is "Disable Extension", which turns the extension off (hides the row, stops the agent, keeps its chat and memory); with computers combined "this computer's row plus a count", whose "+N" unfolds the other computers' Chief rows the way a coordinator's threads fold.
 //! CDXC:Chief 2026-11-08 DECISION:
 //! User (Q1911, Q1910, Q1991, Q1993): the row is now the header of the home project (gx-core `home_headers`, drawn by project_header.rs in the project header's place): its click opens Chief's chat, its chevron folds the home's sessions, its menu is Chief's items over the project's own (Move to Space included). With computers combined the homes are one list under this one header, each other computer's chat with its chip (Q1993, gx-core merged.rs). Resting on the row opens its card beside the sidebar (Q1991, window/main_hub_card.rs). The row under the Spaces bar stays only for a computer with no home project (an older gxserver) and in the Unified sidebar. New Chat asks first (window/chief_new_chat_modal.rs); Change Agent keeps the chat (`change_native_sidebar_chief_agent`).
-//! Since 2026-12-28 (Q3448 B, the DECISION at `one_ghostex_ai_row` in gx-core chief.rs) the home project has no header: its one session row stands there, drawn like any chat with the flower (rows.rs, sessions.rs), and the other computers' Ghostex AI are in its Earlier Chats.
+//! Since 2026-12-28 (Q3448 B, the DECISION at `one_ghostex_ai_row` in gx-core chief.rs) the home project has no header: its one session row stands there, drawn like any chat with the flower (rows.rs, sessions.rs), and the other computers' Ghostex AI open from the pill above the chat box (native_chat/where_pill.rs).
 //! SEE-ALSO: packages/gx-core/src/sidebar_view/chief.rs (which rows), server/src/chief/ (the session and `/api/chief`).
 
 use gpui::AppContext as _;
@@ -562,6 +562,19 @@ impl GhostexGpuiApp {
                     self.focus_native_sidebar_chief(id, cx);
                 }
             }
+            // A closed one comes back as a new session (`/api/restorePreviousSession`).
+            "restoreEarlier" => {
+                let id = command.get("sidebarSessionId").and_then(Value::as_str);
+                if let Some(key) =
+                    id.and_then(ghostex_gx_core::SessionKey::parse_sidebar_session_id)
+                {
+                    let history_id = ghostex_gx_core::session_history_id(&key);
+                    #[cfg(not(ghostex_web))]
+                    self.restore_previous_session_from_history(history_id, cx);
+                    #[cfg(ghostex_web)]
+                    self.web_restore_previous_session_from_history(history_id, None, None, cx);
+                }
+            }
             op @ ("pickAgent" | "setAgent" | "newChat") => {
                 let op = if op == "pickAgent" { "open" } else { op };
                 let mut params = json!({ "op": op });
@@ -901,48 +914,43 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Earlier Chats' rows from what is known now: `machine`'s earlier chats, then each other
-    /// computer's Ghostex AI and its earlier chats under that computer's name.
+    /// Earlier Chats' rows from what is known now: every connected computer's past Ghostex AI
+    /// chats in one list, newest first, each with its computer's name while there is more than one
+    /// (the user's decision is in server/src/chief/session.rs `past_chats`).
     fn chief_earlier_menu_items(&self, machine: &str) -> Vec<Value> {
-        let row = |machine: &str, title: &str, row_id: String| {
-            json!({
-                "label": title,
-                "icon": "message-circle",
-                "command": { "type": "chief", "op": "focusOther", "sidebarSessionId": row_id, "machineId": machine },
+        let computers = self.chief_computers(machine);
+        let several = computers.len() > 1;
+        let mut chats: Vec<_> = computers
+            .iter()
+            .filter_map(|(id, label)| {
+                let known = self.native_sidebar.chief_agents.get(id)?;
+                let chats = known.earlier_chats.as_deref()?;
+                Some(chats.iter().map(move |chat| (id, label, chat)))
             })
-        };
-        let earlier = |machine: &str| -> Vec<Value> {
-            let known = self.native_sidebar.chief_agents.get(machine);
-            let chats = known.and_then(|known| known.earlier_chats.as_deref());
-            chats
-                .unwrap_or_default()
-                .iter()
-                .map(|chat| {
-                    let id = Self::native_sidebar_chief_row_id(
-                        machine,
-                        &chat.project_id,
-                        &chat.session_id,
-                    );
-                    row(machine, &chat.title, id)
-                })
-                .collect()
-        };
+            .flatten()
+            .collect();
+        chats.sort_by(|a, b| b.2.last_active_at.cmp(&a.2.last_active_at));
         let mut items = vec![json!({ "label": "Earlier chats", "disabled": true })];
-        let own = earlier(machine);
-        if own.is_empty() {
+        if chats.is_empty() {
             items.push(json!({ "label": "No earlier chats yet", "disabled": true }));
         }
-        items.extend(own);
-        for chief in self.other_native_sidebar_chiefs(machine) {
-            items.push(json!({ "separator": true }));
-            items.push(json!({ "label": chief.machine_label, "disabled": true }));
-            items.push(row(
-                &chief.machine_id,
-                super::chief_row_view::HOME_LABEL,
-                chief.sidebar_session_id.clone(),
-            ));
-            items.extend(earlier(&chief.machine_id));
-        }
+        items.extend(chats.into_iter().map(|(id, label, chat)| {
+            let mut row = json!({
+                "label": chat.title,
+                "icon": "message-circle",
+                "command": {
+                    "type": "chief",
+                    "op": if chat.closed { "restoreEarlier" } else { "focusOther" },
+                    "sidebarSessionId":
+                        Self::native_sidebar_chief_row_id(id, &chat.project_id, &chat.session_id),
+                    "machineId": id,
+                },
+            });
+            if several {
+                row["detail"] = json!(label);
+            }
+            row
+        }));
         let history_group = self.native_sidebar.snapshot.as_ref().and_then(|snapshot| {
             let mut homes = snapshot.home_headers.iter();
             homes.find(|home| home.machine_id == machine)
@@ -958,17 +966,20 @@ impl GhostexGpuiApp {
         items
     }
 
-    /// The other computers' Ghostex AI, which the one row doesn't show (gx-core
-    /// sidebar_view/chief.rs `one_ghostex_ai_row`); none with Separate by machine.
-    fn other_native_sidebar_chiefs(&self, machine: &str) -> Vec<NativeSidebarChief> {
-        let snapshot = self.native_sidebar.snapshot.as_ref();
-        snapshot
-            .map(|snapshot| snapshot.chiefs.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .filter(|chief| chief.machine_id != machine)
-            .cloned()
-            .collect()
+    /// `machine`, then the other connected computers, each with its name: whose past chats Earlier
+    /// Chats lists.
+    fn chief_computers(&self, machine: &str) -> Vec<(String, String)> {
+        let Some(snapshot) = self.native_sidebar.snapshot.as_ref() else {
+            return vec![(machine.to_string(), String::new())];
+        };
+        let label = |id: &str| {
+            let tab = snapshot.machines.iter().find(|tab| tab.id == id);
+            tab.map(|tab| tab.label.clone()).unwrap_or_default()
+        };
+        let mut computers = vec![(machine.to_string(), label(machine))];
+        let named = crate::app::gx_chat::session_directory::ghostex_ai_computers();
+        computers.extend(named.into_iter().filter(|(id, _)| id != machine));
+        computers
     }
 
     /// Earlier Chats: shows what is known from `/api/chief` status right away (read when the menu
@@ -992,10 +1003,10 @@ impl GhostexGpuiApp {
             self.open_native_sidebar_chief_earlier(machine_id, &trigger, window, cx);
         }
         // A computer that isn't connected keeps what it said last.
-        let others = self.other_native_sidebar_chiefs(machine_id);
-        let others = others.into_iter().filter_map(|chief| {
-            let target = self.native_sidebar_chief_target(&chief.machine_id).ok()?;
-            Some((chief.machine_id, target))
+        let others = self.chief_computers(machine_id);
+        let others = others.into_iter().skip(1).filter_map(|(id, _)| {
+            let target = self.native_sidebar_chief_target(&id).ok()?;
+            Some((id, target))
         });
         let asked: Vec<_> = std::iter::once((machine_id.to_string(), target))
             .chain(others)

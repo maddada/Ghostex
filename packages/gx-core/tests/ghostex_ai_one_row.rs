@@ -3,8 +3,8 @@
 //! so every chat here is checked to stand in exactly one place.
 
 use ghostex_gx_core::{
-    Core, MachineId, MachineTabInput, SidebarInputs, SidebarView, SidebarViewModel,
-    MACHINE_STATE_CONNECTED,
+    Core, Event, Intent, MachineId, MachineTabInput, SessionKey, SidebarInputs, SidebarView,
+    SidebarViewModel, MACHINE_STATE_CONNECTED,
 };
 use serde_json::{json, Value};
 
@@ -234,7 +234,6 @@ fn combined_computers_have_one_row_the_main_computers() {
         assert_eq!(listed(&view, "Chats"), chats, "main {main:?}");
         assert_eq!(view.home_headers.len(), 1);
         assert_eq!(view.home_headers[0].machine_id, machine);
-        // Earlier Chats finds the other computer's Ghostex AI here.
         assert_eq!(view.chiefs.len(), 2);
     }
 }
@@ -290,4 +289,19 @@ fn a_parked_ghostex_ai_is_still_the_row() {
     let sections = &home.expect("Ghostex AI").core.sections;
     assert_eq!(sections.len(), 1);
     assert_eq!(format!("{:?}", sections[0].id), "Pinned");
+}
+
+#[test]
+fn another_computers_ghostex_ai_is_the_row_while_it_is_open() {
+    let mut core = two_computers(Some("S1"));
+    let session = SessionKey::remote("m2", "HOME2", "AI2");
+    core.handle(
+        Event::Intent(Intent::FocusSession {
+            session,
+            visible: None,
+        }),
+        NOW_MS + 1_000,
+    );
+    let view = build(&core, &inputs(Some(MACHINE_STATE_CONNECTED)));
+    assert_eq!(listed(&view, "Ghostex AI"), ["AI2"]);
 }

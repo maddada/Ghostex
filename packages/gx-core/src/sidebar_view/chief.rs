@@ -554,7 +554,7 @@ fn ghostex_ai_machine(
 /// chats without a project.
 ///
 /// CDXC:Chief 2026-12-28 DECISION:
-/// User (Q3448, picked "B. Ghostex AI is one row, and there is one list"): "Ghostex AI becomes a single row you click to talk to it. It has no list under it. All chats without a project are in Chats." It keeps two answers of 2026-12-24: "Ghostex AI is always exactly one row" with its workers "in the project they work in" (Q84), and the other computers' chats under Earlier Chats (Q83). So with computers combined the row is the main computer's ([`ghostex_ai_machine`]); the other computers' Ghostex AI and its sleeping earlier chats are in the row's Earlier Chats (apps/desktop native_sidebar/chief.rs); an earlier chat that is awake or open is in Chats, so nothing that runs is out of sight. Supersedes a row per computer (Q5287 B, 2026-11-27), the "Sessions" of Ghostex Help under Ghostex AI, and Ghostex AI's threads under its row (2026-12-01 in thread_fold.rs). The Unified sidebar and Autopilot's own list are as before. A computer from before No project has no Chats, so its chats stay under the row.
+/// User (Q3448, picked "B. Ghostex AI is one row, and there is one list"): "Ghostex AI becomes a single row you click to talk to it. It has no list under it. All chats without a project are in Chats." It keeps two answers of 2026-12-24: "Ghostex AI is always exactly one row" with its workers "in the project they work in" (Q84), and the other computers' chats under Earlier Chats (Q83). So with computers combined the row is the main computer's ([`ghostex_ai_machine`]); the other computers' Ghostex AI open from the pill above the chat box (Q3465, apps/desktop native_chat/where_pill.rs) and are the row while they are open; sleeping earlier chats are in the row's Earlier Chats (apps/desktop native_sidebar/chief.rs); an earlier chat that is awake or open is in Chats, so nothing that runs is out of sight. Supersedes a row per computer (Q5287 B, 2026-11-27), the "Sessions" of Ghostex Help under Ghostex AI, and Ghostex AI's threads under its row (2026-12-01 in thread_fold.rs). The Unified sidebar and Autopilot's own list are as before. A computer from before No project has no Chats, so its chats stay under the row.
 /// SEE-ALSO: apps/mobile/app/src/components/sessions/drawerModel.ts (the phone's twin).
 pub(crate) fn one_ghostex_ai_row(
     plans: &mut [super::groups::GroupPlan],
@@ -597,7 +597,16 @@ pub(crate) fn one_ghostex_ai_row(
             .iter()
             .position(|plan| is_chats(plan) && machine_of(plan) == own)
             .or_else(|| combined.then(|| plans.iter().position(is_chats)).flatten());
-        let shown_id = shown.remote_id().unwrap_or(LOCAL_MACHINE_ID);
+        // Another computer's Ghostex AI, opened from the pill above the chat box, is the row while
+        // it is the open chat, so the open chat always has a row.
+        let opened = plans[home].rows.iter().find(|row| {
+            let session = row.row.key.as_ref().map(|key| key.session_id.as_str());
+            row.row.is_chief && session.is_some() && session == focus.focused_session_id.as_deref()
+        });
+        let opened = opened.map(|row| row_machine_id(&row.row).to_string());
+        let shown_id = opened
+            .as_deref()
+            .unwrap_or_else(|| shown.remote_id().unwrap_or(LOCAL_MACHINE_ID));
         let mut kept = Vec::new();
         let mut moved = Vec::new();
         let mut rows = std::mem::take(&mut plans[home].rows);
