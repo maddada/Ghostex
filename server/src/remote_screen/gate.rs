@@ -7,7 +7,8 @@ use serde_json::Value;
 
 use crate::paths::GxserverPaths;
 
-/// The master switch in the shared settings file (off by default).
+/// The master switch in the shared settings file: off until somebody turns it on, or until another
+/// of the user's computers connects (`switch.rs`, `byDefault`).
 pub(crate) const REMOTE_SCREEN_SETTING: &str = "remoteScreenEnabled";
 /// Ask once per remote device before sharing (defaults to true).
 pub(crate) const REMOTE_SCREEN_ASK_ONCE_SETTING: &str = "remoteScreenAskOnce";
@@ -57,6 +58,17 @@ pub(crate) fn remote_screen_enabled_checked(paths: &GxserverPaths) -> std::io::R
         .and_then(|s| s.get(REMOTE_SCREEN_SETTING))
         .and_then(Value::as_bool)
         .unwrap_or(false))
+}
+
+/// Nobody has turned the switch on or off yet. A settings file that can't be read answers `false`,
+/// so what may be an "off" is never taken for "not chosen".
+pub(crate) fn remote_screen_never_chosen(paths: &GxserverPaths) -> bool {
+    crate::shared_settings_file::read_shared_settings_checked(paths).is_ok_and(|settings| {
+        settings
+            .as_ref()
+            .and_then(|settings| settings.get(REMOTE_SCREEN_SETTING))
+            .is_none()
+    })
 }
 
 pub(crate) fn remote_screen_ask_once(paths: &GxserverPaths) -> bool {
@@ -379,5 +391,31 @@ mod tests {
         let refused = remote_screen_enabled_checked(&paths);
         std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(refused.is_err());
+    }
+
+    /// The computer that connects turns Remote screen on only while nobody chose: an "off", and a
+    /// file it can't read, must never count as that.
+    #[cfg(unix)]
+    #[test]
+    fn an_off_somebody_chose_is_never_taken_for_not_chosen() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_owned()));
+        std::fs::create_dir_all(&paths.app_config_dir).unwrap();
+        let settings_path = crate::shared_settings_file::shared_settings_path(&paths);
+        assert!(remote_screen_never_chosen(&paths));
+        for (saved, never) in [
+            (r#"{"remoteScreenQuality":"sharp"}"#, true),
+            (r#"{"remoteScreenEnabled":false}"#, false),
+            (r#"{"remoteScreenEnabled":true}"#, false),
+        ] {
+            std::fs::write(&settings_path, saved).unwrap();
+            assert_eq!(remote_screen_never_chosen(&paths), never, "{saved}");
+        }
+        std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = remote_screen_never_chosen(&paths);
+        std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!unreadable);
     }
 }

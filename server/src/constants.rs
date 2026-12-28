@@ -126,7 +126,7 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     "shareLinks",
     // `/api/remoteScreenStart|Stop|Status` and the `/api/remoteScreen/<ticket>/` viewer (CDXC:RemoteScreen
     // 2026-11-26 in remote_screen/). Supported is not on: clients ask `/api/remoteScreenStatus`, whose
-    // `enabled` follows this computer's off-by-default `remoteScreenEnabled` setting.
+    // `enabled` follows this computer's `remoteScreenEnabled` setting.
     "remoteScreen",
     // `/api/remoteScreenSwitch`: Remote screen turned on or off from another of your computers
     // (CDXC:RemoteScreen 2026-12-14 in remote_screen/switch.rs); older daemons have no such route.

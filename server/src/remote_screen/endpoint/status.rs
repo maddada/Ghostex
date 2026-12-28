@@ -170,6 +170,10 @@ pub(in crate::remote_screen) fn status_json(state: &AppState) -> Value {
         if let Some(download) = helper::helper_download() {
             fields.insert("helperDownload".into(), json!(download));
         }
+        fields.insert(
+            "neverChosen".into(),
+            json!(gate::remote_screen_never_chosen(&state.paths)),
+        );
         // This Mac's macOS version (`27.3`), null elsewhere: the phone names what macOS 15 and
         // later may be asking at the Mac when the picture does not come.
         fields.insert("macosVersion".into(), json!(gate::macos_product_version()));
