@@ -1592,7 +1592,7 @@
       "section": "sidebarLook",
       "sectionTitle": "Sidebar look",
       "type": "enum",
-      "default": "badge",
+      "default": "off",
       "options": [
         {
           "label": "Always",
