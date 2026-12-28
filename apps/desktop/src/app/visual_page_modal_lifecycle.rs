@@ -15,7 +15,6 @@ use crate::app::model::app_modal_kind::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::native_chat::minimized_pages::PageOwnerChat;
-use crate::app::open_link_outside::LinkIn;
 use crate::app::visual_page_hidden::same_page;
 use crate::app::window::titlebar_panels::*;
 use crate::app::window::visual_page_modal;
@@ -164,10 +163,6 @@ impl GhostexGpuiApp {
                 url,
                 remote_project,
             } => {
-                if target == ChatPageOpenTarget::SystemBrowser {
-                    self.open_link_outside(&url, Some(&remote_project.remote_machine_id), cx);
-                    return;
-                }
                 self.open_remote_machine_loopback_link(&url, remote_project, cx);
             }
             ResolvedVisualPageUrl::Disconnected { machine_name } => {
@@ -211,7 +206,7 @@ impl GhostexGpuiApp {
                 ResolvedVisualPageUrl::MachineLoopback {
                     url,
                     remote_project,
-                } => self.open_link_outside(&url, Some(&remote_project.remote_machine_id), cx),
+                } => self.open_remote_machine_loopback_link(&url, remote_project, cx),
                 ResolvedVisualPageUrl::Disconnected { machine_name } => self
                     .dispatch_gpui_app_modal_toast(
                         "warning",
@@ -358,13 +353,6 @@ impl GhostexGpuiApp {
                 match gpui_remote_machine_page_link_url(&url, &target) {
                     GpuiRemoteMachineUrl::Gxserver(url) => url,
                     GpuiRemoteMachineUrl::MachineLoopback => {
-                        if !shared_settings::shared_sidebar_settings_snapshot()
-                            .web_links_open_in_app()
-                        {
-                            let machine = &remote_project.remote_machine_id;
-                            self.open_link_outside(&url, Some(machine), cx);
-                            return;
-                        }
                         self.open_remote_machine_loopback_link(&url, remote_project, cx);
                         return;
                     }
@@ -379,30 +367,6 @@ impl GhostexGpuiApp {
             return;
         }
         self.open_visual_page_web_link(url, cx);
-    }
-
-    /// A Live page's link that goes to the default browser. One on this computer's own tunnel to the
-    /// page's machine already is an address the browser reaches.
-    pub(crate) fn open_page_link_outside(
-        &mut self,
-        from: LinkIn,
-        url: &str,
-        remote_project: Option<&GpuiRemoteProjectReference>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let machine_id = remote_project.map(|project| project.remote_machine_id.as_str());
-        let reached = machine_id
-            .and_then(|machine_id| self.gpui_remote_gxserver_request_target(machine_id))
-            .and_then(
-                |target| match gpui_remote_machine_page_link_url(url, &target) {
-                    GpuiRemoteMachineUrl::Gxserver(url) => Some(url),
-                    GpuiRemoteMachineUrl::MachineLoopback | GpuiRemoteMachineUrl::AsWritten => None,
-                },
-            );
-        match reached {
-            Some(url) => self.open_link_outside_from(from, &url, None, cx),
-            None => self.open_link_outside_from(from, url, machine_id, cx),
-        }
     }
 
     /// A link from one Live page to another (`…/visual/<32 hex>`), its address already made one
@@ -692,6 +656,21 @@ impl GhostexGpuiApp {
                     self.open_visual_page_outside(url, key, cx);
                     return;
                 }
+                VisualPageModalCommand::OpenSender {
+                    project_id,
+                    session_id,
+                    open,
+                    beside,
+                } => {
+                    self.open_page_sender(
+                        remote_project,
+                        (project_id, session_id),
+                        open,
+                        beside,
+                        cx,
+                    );
+                    return;
+                }
                 _ => {}
             }
         }
@@ -743,6 +722,17 @@ impl GhostexGpuiApp {
                 self.open_visual_page_outside(url, key, cx);
                 return;
             }
+            // The page stays at hand as its pill while its sender's chat is read.
+            VisualPageModalCommand::OpenSender {
+                project_id,
+                session_id,
+                open,
+                beside,
+            } => {
+                self.hide_visual_page_modal(cx);
+                self.open_page_sender(remote_project, (project_id, session_id), open, beside, cx);
+                return;
+            }
             // The exported page is saved where the reader picks; the page stays open.
             VisualPageModalCommand::ExportPage { url } => {
                 self.export_visual_page_to_file(url, cx);
@@ -787,12 +777,7 @@ impl GhostexGpuiApp {
             // A link the page opened opens where a chat link opens (`open_visual_page_web_link`)
             // and leaves the page open, unless it names the page's machine's own localhost, which
             // only the Browser on that machine's network reaches.
-            VisualPageModalCommand::OpenLink { url, outside } => {
-                let remote = remote_project.as_ref();
-                if outside {
-                    self.open_page_link_outside(LinkIn::PagePopup, &url, remote, cx);
-                    return;
-                }
+            VisualPageModalCommand::OpenLink { url } => {
                 let target = remote_project.as_ref().and_then(|remote_project| {
                     self.gpui_remote_gxserver_request_target(&remote_project.remote_machine_id)
                 });
@@ -801,17 +786,6 @@ impl GhostexGpuiApp {
                         match gpui_remote_machine_page_link_url(&url, &target) {
                             GpuiRemoteMachineUrl::Gxserver(url) => url,
                             GpuiRemoteMachineUrl::MachineLoopback => {
-                                if !shared_settings::shared_sidebar_settings_snapshot()
-                                    .web_links_open_in_app()
-                                {
-                                    self.open_page_link_outside(
-                                        LinkIn::PagePopup,
-                                        &url,
-                                        Some(&remote_project),
-                                        cx,
-                                    );
-                                    return;
-                                }
                                 // It opens in the app's Browser, so the page steps aside.
                                 self.hide_visual_page_modal(cx);
                                 self.open_remote_machine_loopback_link(&url, remote_project, cx);

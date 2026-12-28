@@ -176,6 +176,100 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// The chat that sent a Live page, from the page window's bar (window/visual_page_modal/sender.rs):
+    /// where the page was sent, without waking it. The page's own chat published it; `open` names the
+    /// worker a coordinator's chat got it from, and when.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn open_page_sender(
+        &mut self,
+        remote: Option<crate::app::helpers::GpuiRemoteProjectReference>,
+        (project_id, session_id): (String, String),
+        open: serde_json::Value,
+        beside: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let session = SessionKey {
+            machine: match remote {
+                Some(remote) => MachineId::Remote(remote.remote_machine_id),
+                None => MachineId::Local,
+            },
+            project_id,
+            session_id,
+        };
+        let field = |name: &str| open[name].as_str().unwrap_or_default().to_string();
+        let (server_id, thread) = (field("serverId"), field("sessionId"));
+        let at = open["at"].as_i64();
+        // `None` inside is this computer.
+        let target = match session.machine.remote_id() {
+            None => Some(None),
+            Some(machine_id) => self
+                .gpui_remote_gxserver_request_target(machine_id)
+                .map(Some),
+        };
+        // A closed chat is listed again first, asleep.
+        let (opened, endpoint, params) = if thread.is_empty() {
+            let params = json!({
+                "projectId": session.project_id,
+                "sessionId": session.session_id,
+                "asleep": true,
+            });
+            (Some(session), "/api/wakeSession", params)
+        } else {
+            let project_id = field("projectId");
+            let machine = if server_id.is_empty() {
+                Some(session.machine.clone())
+            } else {
+                let store = self.gx_store.core.presentation();
+                store.machine_for_server_session(&server_id, &project_id, &thread)
+            };
+            let params = json!({
+                "projectId": session.project_id,
+                "sessionId": session.session_id,
+                "threadServerId": server_id,
+                "threadProjectId": project_id,
+                "threadSessionId": thread,
+                "read": true,
+            });
+            let opened = machine.map(|machine| SessionKey {
+                machine,
+                project_id,
+                session_id: thread,
+            });
+            (opened, "/api/openCoordinatorThread", params)
+        };
+        let (Some(opened), Some(target)) = (opened, target) else {
+            self.gx_store_create_toast(
+                "warning",
+                "Couldn't open the chat",
+                Some(
+                    "Ghostex here isn't connected to its computer. Connect to it, then try again.",
+                ),
+                cx,
+            );
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let answer = gx_rpc(target, endpoint, params).await;
+            let _ = this.update(cx, |this, cx| match answer {
+                Ok(_) => {
+                    let row_id = opened.to_sidebar_session_id();
+                    if let Some(at) = at {
+                        this.show_moment_once_open(opened, at, cx);
+                    }
+                    this.note_row_click(&row_id, beside);
+                    this.open_listed_chat_to_read(row_id, cx);
+                }
+                Err(_) => this.gx_store_create_toast(
+                    "warning",
+                    "Couldn't open the chat",
+                    Some("It may have been deleted."),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
     #[cfg(ghostex_web)]
     fn open_chat_of(
         &self,
