@@ -181,6 +181,8 @@ pub(super) fn answer(
                     Some(delivery) => delivery.message.clone(),
                     None => reply_message(note, &id, &words, &format!("{project_id}:{session_id}")),
                 });
+            } else {
+                suggestion_queue::with_queue(&mut answer, db, (&project_id, &session_id));
             }
             return Ok(answer);
         }
