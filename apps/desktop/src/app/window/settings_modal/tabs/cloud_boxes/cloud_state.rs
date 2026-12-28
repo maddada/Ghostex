@@ -161,6 +161,8 @@ impl CloudBoxesTab {
         if self.store.read(cx).request().air {
             self.toast("error", title, error, cx);
         }
+        // What follows is for an agent that got this answer: which command to run.
+        let error = error.split(" Run `ghostex").next().unwrap_or(error);
         let error = ghostex_i18n::tr_sent(error);
         self.cloud.failed = Some((id.to_string(), format!("{title}: {error}")));
         cx.notify();
