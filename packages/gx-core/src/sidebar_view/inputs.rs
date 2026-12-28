@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::tags::{TagCatalog, TagListItem};
 use super::view::SessionView;
-use crate::keys::SessionKey;
+use crate::keys::{ProjectKey, SessionKey};
 
 /// The machine tab id of this computer's daemon.
 pub const LOCAL_MACHINE_ID: &str = "local";
@@ -405,14 +405,23 @@ impl OpenedLast {
     pub(crate) fn stay(&self, owner: &str, rows: &[SessionView], here: bool) -> Stay {
         let opened = match self {
             Self::OnScreen => here,
-            Self::Flow { group, .. } => {
+            Self::Flow { session, group } => {
+                // The project of a session that ended since is still the one the user opened.
+                let project = session.as_ref().map(|session| session.project_key());
+                let is_owner = group.as_deref() == Some(owner)
+                    || (project.as_ref()).is_some_and(|it| it.to_sidebar_group_id() == owner);
                 // A project on several computers has an id of its own in the list.
+                let went = group
+                    .as_deref()
+                    .and_then(ProjectKey::parse_sidebar_group_id);
                 let copy = |row: &SessionView| {
-                    let project = row.row.key.as_ref().map(|key| key.project_key());
-                    group.is_some() && project.map(|it| it.to_sidebar_group_id()) == *group
+                    let mut opened = project.iter().chain(&went);
+                    row.row.key.as_ref().is_some_and(|key| {
+                        opened
+                            .any(|it| it.machine == key.machine && it.project_id == key.project_id)
+                    })
                 };
-                group.as_deref() == Some(owner)
-                    || rows.iter().any(|row| self.lists(row) || copy(row))
+                is_owner || rows.iter().any(|row| self.lists(row) || copy(row))
             }
         };
         match (opened, here) {
