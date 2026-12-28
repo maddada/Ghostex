@@ -30,7 +30,14 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
         return Ok(());
     }
     if verb == Some("mcp") {
-        ghostex_agent_tools::tools::run(super::launchers::running_program()?);
+        let cli = super::launchers::running_program()?;
+        super::launchers::become_agent_tools(&[
+            "tools".as_ref(),
+            "mcp".as_ref(),
+            "--cli".as_ref(),
+            cli.as_os_str(),
+        ]);
+        ghostex_agent_tools::tools::run(cli);
         return Ok(());
     }
     let mut params = json!({});

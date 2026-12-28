@@ -8,21 +8,7 @@ use serde_json::{json, Value};
 
 use ghostex_agent_tools::catalog::MCP_SERVER_NAME;
 
-/// The program that serves the tools and its arguments: the small `ghostex-mcp` shipped beside this
-/// gxserver, told which `ghostex` runs the commands, else that CLI itself. A full path, or
-/// `ghostex` from the agent's PATH when this install has no CLI beside gxserver.
-fn tools_server() -> (String, Vec<String>) {
-    use crate::ghostex_cli::launchers::{sibling_agent_tools_executable, sibling_cli_executable};
-    let cli = sibling_cli_executable();
-    let mut args = vec!["tools".to_string(), "mcp".to_string()];
-    match sibling_agent_tools_executable().filter(|_| Path::new(&cli).is_absolute()) {
-        Some(program) => {
-            args.extend(["--cli".to_string(), cli]);
-            (program, args)
-        }
-        None => (cli, args),
-    }
-}
+const MCP_ARGS: [&str; 2] = ["tools", "mcp"];
 
 /// The families whose Native host opens an ACP session that takes `mcpServers` for Ghostex's own
 /// tools (`ghostex tools mcp`).
@@ -90,11 +76,11 @@ pub(crate) fn acp_ghostex_mcp_server(family: &str) -> Option<Value> {
     if cfg!(test) || !ACP_GHOSTEX_TOOLS_FAMILIES.contains(&family) {
         return None;
     }
-    let (program, args) = tools_server();
+    let cli = crate::ghostex_cli::launchers::sibling_cli_executable();
     Some(json!({
         "name": MCP_SERVER_NAME,
-        "command": program,
-        "args": args,
+        "command": cli,
+        "args": MCP_ARGS,
         "env": session_env_values(),
     }))
 }
@@ -270,15 +256,15 @@ pub(crate) fn native_tool_args(family: &str) -> Vec<String> {
     if cfg!(test) || family != "codex" {
         return Vec::new();
     }
-    let (program, args) = tools_server();
+    let cli = crate::ghostex_cli::launchers::sibling_cli_executable();
     let text = |value: Value| serde_json::to_string(&value).unwrap_or_default();
     let mut settings = vec![
-        ("command", text(json!(program))),
-        ("args", text(json!(args))),
+        ("command", text(json!(cli))),
+        ("args", text(json!(MCP_ARGS))),
         ("env_vars", text(json!(session_env()))),
         ("tool_timeout_sec", TOOL_TIMEOUT_SECONDS.to_string()),
     ];
-    if Path::new(&program).is_absolute() {
+    if Path::new(&cli).is_absolute() {
         settings.push(("default_tools_approval_mode", text(json!("approve"))));
     }
     settings

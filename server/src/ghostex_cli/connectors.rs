@@ -244,6 +244,7 @@ pub fn connectors_command(args: &[String]) -> CliResult<()> {
         "gh" | "gws" => cli_command(subcommand, rest, params, flags, open),
         "executor" => super::connectors_executor::executor_command(rest, params, flags, open_in_browser),
         "mcp" => {
+            super::launchers::become_agent_tools(&["connectors".as_ref(), "mcp".as_ref()]);
             ghostex_agent_tools::connectors::run();
             Ok(())
         }
