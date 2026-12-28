@@ -367,6 +367,7 @@ impl Scene {
         anim.go(
             Rect::new(r.x + r.w * 0.03, r.y + r.h * 0.03, r.w * 0.94, r.h * 0.94),
             Motion::Glide,
+            GLIDE,
         );
         anim.opacity.to(0.0);
         let map = self.lane_map(lane);

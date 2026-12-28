@@ -149,6 +149,21 @@ impl GhostexGpuiApp {
             self.gx_store_drop_sidebar_command_before_ready(&command);
             return;
         }
+        // What opens low in the list scrolls into view (scroll.rs).
+        match command["type"].as_str() {
+            Some("toggleGroup") => self.note_native_sidebar_opening(true),
+            Some(
+                "toggleSection"
+                | "toggleCoordinator"
+                | "toggleCoordinatorOlder"
+                | "toggleProjectFolders"
+                | "toggleMachineFold",
+            ) => self.note_native_sidebar_opening(false),
+            Some("collectionAction") if command["action"] == "toggle" => {
+                self.note_native_sidebar_opening(false)
+            }
+            _ => {}
+        }
         // The session menu's Open in a Popup, a desktop-only row (app/session_popup/).
         if command["type"] == "sessionAction"
             && command["action"] == crate::app::session_popup::OPEN_IN_NEW_WINDOW_ACTION

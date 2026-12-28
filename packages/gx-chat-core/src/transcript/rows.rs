@@ -99,7 +99,6 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         working: crate::transcript::foreign::is_working(state),
         hides_running: crate::session::working::hides_running_response(state),
         quiet_finished_before: crate::session::working::quiet_finished_before(state),
-        summary: state.transcript_view.summary_mode,
         detail_revision: state.transcript_view.detail_revision,
         backfill_revision: state.transcript_view.backfill_revision,
         queue: (*state.session.queue_prompts).clone(),

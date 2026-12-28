@@ -1,6 +1,6 @@
 //! The keyboard for Hey Ghostex's card, and back to the window that had it.
 //!
-//! CDXC:HeyGhostex 2026-12-26 WHY: the card is an XWayland window no window manager looks after, and asks X11 for the keyboard itself. With a Wayland app in front Hyprland never hears of that: the card showed a cursor while everything typed went into the user's terminal. So Hyprland is asked. Its focus dispatcher also puts the mouse in the middle of the window, so the mouse is put back in the same request.
+//! CDXC:HeyGhostex 2026-12-26 WHY: the card is an XWayland window no window manager looks after, and asks X11 for the keyboard itself. With a Wayland app in front Hyprland never hears of that: the card showed a cursor while everything typed went into the user's terminal. So Hyprland is asked. Its focus dispatcher also puts the mouse in the middle of the window, so that is off for this request. Putting the mouse back afterwards counted as a move, and gave the keyboard to the window under it again.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -31,7 +31,7 @@ fn active(directory: &PathBuf) -> Option<(String, String)> {
 /// `window` is a selector of Hyprland's.
 fn focus(directory: &PathBuf, window: &str) {
     let lua = format!(
-        r#"eval local at = hl.get_cursor_pos(); hl.dispatch(hl.dsp.focus({{ window = "{window}" }})); hl.dispatch(hl.dsp.cursor.move({{ x = at.x, y = at.y }}))"#
+        r#"eval local was = hl.get_config("cursor.no_warps"); hl.config({{ cursor = {{ no_warps = true }} }}); hl.dispatch(hl.dsp.focus({{ window = "{window}" }})); hl.config({{ cursor = {{ no_warps = was }} }})"#
     );
     if !send_request(directory, &lua).is_ok_and(|answer| answer.trim() == "ok") {
         let _ = send_request(directory, &format!("dispatch focuswindow {window}"));

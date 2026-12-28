@@ -583,6 +583,7 @@ Tracks session state (working, waiting, needs-you, failed, done) across local an
 - **Gotchas**:
   - Android push notifications are not available yet (uses an ongoing notification while running).
   - An iPhone app that takes its pushes straight from Apple shows names and text only on the phone: the computer encrypts them, and Ghostex's push relay and Apple see fixed words such as **Finished** plus the ids and links a tap needs.
+  - The bell's number (also on the app icon) counts only what stops your work: an agent waiting for a permission or an answer, stuck or stopped on an error; blocked work; a message not sent; a limit running low with no account to take over, or every account at its limit; an account signed out; a banked reset lost within a day; a disk almost full or low memory; a new device or other security notice; a failed update of Ghostex or an agent; a computer that can't be reached for 10 minutes while a coordinator's agents worked there. Finished chats and the rest stay in the list under **Read**, without a number. The latest-unread hotkey goes to what blocks first, then to finished chats. Sounds, OS notifications and phone pushes don't follow this rule.
   - Pending approval rows stay red/unread until answered—focusing or clicking Clear all never dismisses them.
   - A muted project tells you nothing, permission requests included: its agent waits in its chat until you look.
 

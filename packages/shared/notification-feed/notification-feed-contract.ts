@@ -78,6 +78,8 @@ export type NotificationFeedItem = {
   computerLoad?: boolean;
   /** Set on coordinator-owned `needsInput` rows fired directly from a worker question in Inbox. */
   coordinatorAsk?: boolean;
+  /** Whether it stops the user's work and so counts in the bell's number (server/src/notification_feed/blocks.rs); an older daemon never sends it. */
+  blocks?: boolean;
   /** ISO timestamp. */
   createdAt: string;
   read: boolean;
@@ -89,7 +91,7 @@ export type NotificationFeedState = {
   /** Newest first. */
   items: NotificationFeedItem[];
   unreadCount: number;
-  /** Unread rows not yet seen in the bell panel; drives the bell badge count. */
+  /** Unread rows that block something and weren't seen in the bell panel yet: the bell's number. */
   unseenCount?: number;
   /**
    * The row a "jump to latest unread" key should open: the newest unread row, except that rows pushed back with deferUnread come last, oldest deferral first.
@@ -176,10 +178,16 @@ export function normalizeNotificationFeedItem(value: unknown): NotificationFeedI
     ...(typeof raw.securityEntry === 'number' ? { securityEntry: raw.securityEntry } : {}),
     ...(raw.computerLoad === true ? { computerLoad: true } : {}),
     ...(raw.coordinatorAsk === true ? { coordinatorAsk: true } : {}),
+    ...(typeof raw.blocks === 'boolean' ? { blocks: raw.blocks } : {}),
     sessionId,
     subtitle: readString(raw.subtitle) ?? '',
     title: readString(raw.title) ?? '',
   };
+}
+
+/** As gx-core's `blocks_work` (packages/gx-core/src/notification_feed.rs). */
+function blocksWork(item: NotificationFeedItem): boolean {
+  return item.blocks ?? !['finished', 'bell', 'resetRedeemed'].includes(item.kind);
 }
 
 export function normalizeNotificationFeedState(value: unknown): NotificationFeedState {
@@ -193,7 +201,7 @@ export function normalizeNotificationFeedState(value: unknown): NotificationFeed
   // The count is the unread rows kept here, never the daemon's number, so a row a client cannot
   // show never lights the bell (gx-core notification_feed.rs, 2026-11-08).
   const unread = items.filter((item) => !item.read);
-  const unseen = unread.filter((item) => item.seen !== true);
+  const unseen = unread.filter((item) => item.seen !== true && blocksWork(item));
   const nextUnreadId = readString(raw.nextUnreadId);
   const nextIsListed = nextUnreadId !== undefined && unread.some((item) => item.id === nextUnreadId);
   return {

@@ -41,23 +41,6 @@ pub(super) fn fill_stretch(
     }
 }
 
-/// Sets `line.open_inner` to the last collapsible inner group inside a Summary view Active work
-/// quiet line's rows (`work[line.start..line.end]`).
-pub(super) fn fill_summary_stretch(
-    line: &mut QuietStretch,
-    work: &[ProjectedMessage],
-    ctx: InnerContext,
-) {
-    let mut last: Option<String> = None;
-    let end = line.end.min(work.len());
-    for row in &work[line.start..end] {
-        for key in message_groups(row, false, false, false, ctx) {
-            last = Some(key);
-        }
-    }
-    line.open_inner = last;
-}
-
 fn push_msg(
     msg: &Value,
     boxed: bool,
@@ -240,7 +223,7 @@ fn item_groups(
                 }
             }
         }
-        TranscriptItem::Summary { .. } | TranscriptItem::Unknown(_) => {}
+        TranscriptItem::Unknown(_) => {}
     }
 }
 
