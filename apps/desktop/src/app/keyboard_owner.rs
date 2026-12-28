@@ -437,7 +437,11 @@ impl GhostexGpuiApp {
         // So does an open menu. A right-click on the bar of an island that isn't in front opens its
         // menu and brings the island forward; its page then got the keyboard, and Escape never
         // reached the menu. It lands when the menu has closed, unless the picked row opened a field.
-        if self.islands_on() && self.native_sidebar.menu.is_some() {
+        // So the menu gives nothing back: the field that had the keyboard before would look like one.
+        if self.islands_on()
+            && let Some(menu) = self.native_sidebar.menu.as_mut()
+        {
+            menu.previous_focus = None;
             self.pending_keyboard_handoff_returns_from_modal = true;
             return;
         }
