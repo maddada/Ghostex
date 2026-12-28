@@ -370,6 +370,14 @@ impl ChatHostHandle {
         }
     }
 
+    /// Restarts this view's document and waits, `most` at the longest, until it was sent what it
+    /// missed.
+    pub(crate) fn resume_within(&self, most: Duration) {
+        self.set_paused(false);
+        // Behind it in the same queue, so its answer, which is none, says that one is done.
+        let _ = self.query_for_gesture("", Vec::new(), most);
+    }
+
     /// Tells the chat core whether this view is focused in an active window.
     pub(crate) fn set_focused(&self, focused: bool) {
         if let Some(commands) = COMMANDS.get() {
