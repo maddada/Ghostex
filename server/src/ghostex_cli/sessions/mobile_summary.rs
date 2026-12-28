@@ -180,14 +180,12 @@ pub(crate) fn mobile_session_list_with_preview(
     {
         map.insert("sessionLinkOpenTarget".to_string(), json!("external"));
     }
-    // CDXC:SessionLinks 2026-10-27 SEE-ALSO: `SessionLinksDisplay` in packages/gx-core/src/sidebar_view/links.rs; the phone's session list draws its rows by the computer's "Session links in the sidebar" (apps/mobile/app/src/chat/native/sessionLinks.ts). Sent only when it is not the default (`badge`, since 2026-10-27).
-    if let Some(display) = settings
+    // CDXC:SessionLinks 2026-10-27 SEE-ALSO: `SessionLinksDisplay` in packages/gx-core/src/sidebar_view/links.rs; the phone's session list draws its rows by the computer's "Session links in the sidebar" (apps/mobile/app/src/chat/native/sessionLinks.ts). Always sent, also when nobody chose: a phone reads a missing value as `badge`, the default until 2026-12-28.
+    let session_links = settings
         .get("sidebarSessionLinks")
         .and_then(Value::as_str)
-        .filter(|display| *display != "badge")
-    {
-        map.insert("sidebarSessionLinks".to_string(), json!(display));
-    }
+        .unwrap_or("off");
+    map.insert("sidebarSessionLinks".to_string(), json!(session_links));
     // Like sidebarSessionLinks, this is the computer's choice. Older phones ignore it.
     if settings
         .get("showCoordinatorLinks")
@@ -1065,11 +1063,12 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_non_null(&mut map, "cloudBox", s("cloudBox"));
     /*
      * CDXC:SessionChat 2026-08-21-b:
-     * The phone's session-row queue badge reads these two. This compactor is a
+     * The dot of waiting messages on the phone's session row reads the first. This compactor is a
      * SECOND whitelist after `to_cli_session`'s: forwarding them there only is
      * not enough, because everything not named here is dropped again before the
-     * summary reaches the phone. `queuedPromptCount` includes `failed` rows and
-     * `queuedPromptFailedCount` turns the badge red; both absent means no badge.
+     * summary reaches the phone. `queuedPromptCount` includes `failed` rows; absent
+     * means no dot. Phones before 2026-12-28 draw a badge with the number, which
+     * `queuedPromptFailedCount` turns red.
      */
     insert_js(
         &mut map,

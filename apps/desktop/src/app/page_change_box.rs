@@ -570,26 +570,42 @@ impl PageChangeBox {
 
     #[cfg(not(ghostex_web))]
     fn pick_files(&mut self, selection: Option<&str>, cx: &mut Context<Self>) {
+        use crate::app::helpers::file_dialog::*;
+
         let folders = match selection {
             Some("folders") => Some(true),
             Some("files") => Some(false),
             _ => None,
         };
+        let kind = if folders == Some(true) {
+            FileDialogKind::Folder
+        } else {
+            FileDialogKind::File
+        };
         let picked = cx.prompt_for_paths(crate::GhostexGpuiApp::attachment_path_prompt_options(
             true, folders,
         ));
         let view = self.view.downgrade();
-        cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
-                return;
-            };
-            let paths = paths
-                .iter()
-                .map(|path| path.to_string_lossy().into_owned())
-                .collect();
-            let _ = view.update(cx, |view, cx| {
-                view.attach_picked_paths(paths, cx);
-            });
+        cx.spawn(async move |_, cx| match await_file_dialog(picked).await {
+            FileDialogOutcome::Picked(paths) => {
+                let paths = paths
+                    .iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                let _ = view.update(cx, |view, cx| {
+                    view.attach_picked_paths(paths, cx);
+                });
+            }
+            FileDialogOutcome::Cancelled => {}
+            FileDialogOutcome::Unavailable(reason) => {
+                log_file_dialog_unavailable("pageChangeBox.pickAttachments", &reason);
+                let instead = if folders == Some(true) {
+                    "Drag folders onto the box instead."
+                } else {
+                    "Drag files onto the box, or paste them instead."
+                };
+                cx.update(|cx| toast("warning", kind.title(), instead, cx));
+            }
         })
         .detach();
     }
