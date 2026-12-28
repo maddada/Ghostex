@@ -207,6 +207,7 @@ impl AccountsTab {
                 if let Some((step, now, approved)) = pane {
                     (year.step, year.now, year.approved) = (step, now, approved);
                     self.pane = Some(Pane::YearSignIn);
+                    year.open = (state == "accounts-year-done-open").then(|| "claude-1".into());
                 }
             }
             "accounts-hub-wizard" => self.pane = Some(Pane::HubWizard),

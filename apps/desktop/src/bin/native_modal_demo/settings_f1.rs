@@ -392,6 +392,31 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
     if state.starts_with("accounts-year")
         && let Some(accounts) = data["accounts"].as_array_mut()
     {
+        // Eight accounts, to see that the screen after the wizard stays calm.
+        if matches!(state, "accounts-year-done-8" | "accounts-year-done-mixed")
+            && let Some(first) = accounts.iter().find(|a| a["provider"] == "claude").cloned()
+        {
+            for (at, name) in ["Agency", "Open source", "Research", "Spare"]
+                .iter()
+                .enumerate()
+            {
+                let mut more = first.clone();
+                more["id"] = json!(format!("claude-more-{at}"));
+                more["name"] = json!(name);
+                more["selector"] = json!((at + 6).to_string());
+                more["email"] = json!(format!("more{}@example.com", at + 1));
+                // One was approved earlier, and one was skipped.
+                if state == "accounts-year-done-mixed" {
+                    more["yearUntil"] = if at == 1 {
+                        json!("14 Nov 2027")
+                    } else {
+                        Value::Null
+                    };
+                    more["yearWaits"] = json!(at == 2);
+                }
+                accounts.push(more);
+            }
+        }
         let year = matches!(state, "accounts-year-on" | "accounts-year-ends");
         let days = match state {
             "accounts-year-on" => [365, 365, 365, 365],

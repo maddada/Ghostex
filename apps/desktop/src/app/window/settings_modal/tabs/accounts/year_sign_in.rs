@@ -121,6 +121,8 @@ pub(crate) struct YearSignIn {
     /// The computer that keeps the normal sign-in; "none" for no computer.
     keep: Option<String>,
     lost: Option<String>,
+    /// The account whose computers are open on [`Step::Done`].
+    pub(super) open: Option<String>,
 }
 
 type Press = Box<dyn Fn(&mut AccountsTab, &mut Window, &mut Context<AccountsTab>)>;
@@ -852,38 +854,221 @@ impl AccountsTab {
         parts
     }
 
-    /// One computer's standing under an account.
-    fn year_standing(
+    /// One calm line on the screen after the wizard: a mark, a name and, only when there is
+    /// something to say, a note.
+    fn year_line(
         &self,
         p: &SettingsPalette,
-        name: &str,
-        said: &str,
-        icon: &'static str,
-        color: gpui::Rgba,
-    ) -> AnyElement {
+        ready: bool,
+        name: impl Into<SharedString>,
+        note: Option<SharedString>,
+        trailing: Vec<AnyElement>,
+    ) -> gpui::Div {
+        let (icon, color) = if ready {
+            let green = if p.light { 0x059669 } else { 0x34d399 };
+            ("modals/settings/check.svg", gpui::rgb(green))
+        } else {
+            ("modals/settings/alarm.svg", p.muted)
+        };
         h_flex()
-            .gap(px(6.0))
+            .w_full()
+            .min_h(px(42.0))
+            .px(px(16.0))
+            .py(px(6.0))
+            .gap(px(12.0))
             .items_center()
-            .child(settings_icon(icon, 14.0, color))
+            .child(settings_icon(icon, 16.0, color))
             .child(
-                div()
-                    .text_size(px(12.5))
-                    .line_height(px(17.0))
-                    .text_color(hsla(p.foreground))
-                    .child(name.to_string()),
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_x(px(12.0))
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .line_height(px(20.0))
+                            .text_color(hsla(p.foreground))
+                            .child(name.into()),
+                    )
+                    .children(note.map(|note| {
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(18.0))
+                            .text_color(hsla(p.muted))
+                            .child(note)
+                    })),
             )
-            .when(!said.is_empty(), |this| {
-                this.child(
+            .children(trailing)
+    }
+
+    /// One account after the wizard: its name, and its day only when it is not everyone's. A
+    /// click opens what each computer has.
+    fn render_year_done_account(
+        &self,
+        p: &SettingsPalette,
+        account: &Account,
+        hide: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = account.id();
+        let open = self.year.open.as_deref() == Some(id.as_str());
+        let waits = account.raw["yearWaits"] == true;
+        let note = if waits {
+            Some("Not approved yet".into())
+        } else {
+            account.raw["yearUntil"]
+                .as_str()
+                .map(|day| SharedString::from(format!("Until {day}")))
+        };
+        let mut trailing = Vec::new();
+        if waits {
+            trailing.push(self.year_button(
+                p,
+                format!("accounts-year-finish-{id}"),
+                "Approve…",
+                false,
+                Self::year_step(Step::Approve),
+                cx,
+            ));
+        }
+        trailing.push(
+            settings_icon(
+                if open {
+                    "modals/settings/chevron-down.svg"
+                } else {
+                    "modals/settings/chevron-right.svg"
+                },
+                14.0,
+                p.muted,
+            )
+            .into_any_element(),
+        );
+        let hover = hsla(p.foreground_alpha(0.03));
+        let press = id.clone();
+        let line = self
+            .year_line(
+                p,
+                !waits,
+                account_text(&account.shown_name(), hide),
+                note,
+                trailing,
+            )
+            .id(SharedString::from(format!("accounts-year-done-{id}")))
+            .cursor_pointer()
+            .hover(move |this| this.bg(hover))
+            .on_click(cx.listener(move |page, _: &ClickEvent, _window, cx| {
+                page.year.open =
+                    (page.year.open.as_deref() != Some(press.as_str())).then(|| press.clone());
+                cx.notify();
+            }));
+        let details = open.then(|| {
+            let rows = COMPUTERS.iter().map(|computer| {
+                let said = match computer.reach {
+                    // Signed out here before, so there was no normal sign-in to keep.
+                    _ if computer.this && !account.needs_sign_in() => {
+                        "Normal sign-in, the one-year one steps in when it ends"
+                    }
+                    Reach::On => "One-year sign-in",
+                    Reach::Off => "Waits until it's on again",
+                    Reach::Older => "Waits for its Ghostex update",
+                };
+                h_flex()
+                    .w_full()
+                    .gap(px(12.0))
+                    .items_start()
+                    .text_size(px(12.5))
+                    .line_height(px(18.0))
+                    .child(
+                        div()
+                            .w(px(104.0))
+                            .flex_shrink_0()
+                            .text_color(hsla(p.foreground))
+                            .child(computer.name),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(hsla(p.muted))
+                            .child(said),
+                    )
+            });
+            v_flex()
+                .w_full()
+                .pl(px(44.0))
+                .pr(px(16.0))
+                .pb(px(14.0))
+                .gap(px(5.0))
+                .child(
                     div()
+                        .pb(px(3.0))
                         .text_size(px(12.5))
-                        .line_height(px(17.0))
+                        .line_height(px(18.0))
                         .text_color(hsla(p.muted))
-                        .child(said.to_string()),
+                        .child(account_text(&account.email(), hide)),
                 )
-            })
+                .children(rows)
+                .child(
+                    h_flex()
+                        .pt(px(7.0))
+                        .gap(px(8.0))
+                        .flex_wrap()
+                        .child(self.year_button(
+                            p,
+                            "accounts-year-one-again",
+                            "Approve again…",
+                            false,
+                            Self::year_step(Step::Approve),
+                            cx,
+                        ))
+                        .child(self.year_button(
+                            p,
+                            "accounts-year-one-back",
+                            "Back to normal sign-in…",
+                            false,
+                            Self::year_step(Step::GoBack),
+                            cx,
+                        )),
+                )
+        });
+        v_flex()
+            .w_full()
+            .child(line)
+            .children(details)
             .into_any_element()
     }
 
+    /// A quiet way out under the lists: words only, no box.
+    fn year_quiet_link(
+        &self,
+        p: &SettingsPalette,
+        id: &'static str,
+        label: &'static str,
+        step: Step,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let press = Self::year_step(step);
+        let hover = hsla(p.foreground);
+        div()
+            .id(id)
+            .py(px(4.0))
+            .text_size(px(12.5))
+            .line_height(px(18.0))
+            .text_color(hsla(p.muted))
+            .cursor_pointer()
+            .hover(move |this| this.text_color(hover))
+            .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| press(page, window, cx)))
+            .child(label)
+            .into_any_element()
+    }
+
+    /// CDXC:AgentProviders 2026-12-28 DECISION: User, on the first drawing, where every account
+    /// repeated the same computers: "improve this part, it's crowded now". So one line per
+    /// account, the computers once for all of them, and a line says more only where it differs or
+    /// waits; the rest opens on a click.
     fn render_year_done(
         &mut self,
         p: &SettingsPalette,
@@ -891,160 +1076,74 @@ impl AccountsTab {
         hide: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let green = if p.light {
-            gpui::rgb(0x059669)
-        } else {
-            gpui::rgb(0x34d399)
-        };
-        let rows: Vec<AnyElement> = accounts
+        let all = accounts.len();
+        let done = accounts
             .iter()
-            .map(|account| {
-                let id = account.id();
-                let standings: Vec<AnyElement> = COMPUTERS
-                    .iter()
-                    .map(|computer| match computer.reach {
-                        // It was signed out here, so there is no normal sign-in to keep.
-                        _ if computer.this && !account.needs_sign_in() => self.year_standing(
-                            p,
-                            computer.name,
-                            "keeps its normal sign-in",
-                            "modals/settings/key.svg",
-                            p.muted,
-                        ),
-                        Reach::On => self.year_standing(
-                            p,
-                            computer.name,
-                            "",
-                            "modals/settings/check.svg",
-                            green,
-                        ),
-                        Reach::Off => self.year_standing(
-                            p,
-                            computer.name,
-                            "when it's on",
-                            "modals/settings/alarm.svg",
-                            p.muted,
-                        ),
-                        Reach::Older => self.year_standing(
-                            p,
-                            computer.name,
-                            "after its update",
-                            "modals/settings/alarm.svg",
-                            p.muted,
-                        ),
-                    })
-                    .collect();
-                h_flex()
-                    .w_full()
-                    .px(px(16.0))
-                    .py(px(12.0))
-                    .gap(px(12.0))
-                    .items_start()
-                    .child(self.year_badge(p, account))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(7.0))
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .flex_wrap()
-                                    .gap_x(px(10.0))
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .text_size(px(14.0))
-                                            .line_height(px(19.0))
-                                            .text_color(hsla(p.foreground))
-                                            .child(account_text(&account.shown_name(), hide)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(12.5))
-                                            .line_height(px(17.0))
-                                            .text_color(hsla(p.muted))
-                                            .child("Until 28 Dec 2027"),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .flex_wrap()
-                                    .gap_x(px(18.0))
-                                    .gap_y(px(5.0))
-                                    .children(standings),
-                            ),
-                    )
-                    .child(settings_square_button(
-                        p,
-                        SharedString::from(format!("accounts-year-menu-{id}")),
-                        "modals/settings/dots.svg",
-                        None,
-                        SizedButtonVariant::Ghost,
-                        28.0,
-                        Some("Approve again, go back or end it".into()),
-                        false,
-                        None,
-                        |_page: &mut Self, _window, _cx| {},
-                        cx,
-                    ))
-                    .into_any_element()
-            })
+            .filter(|account| account.raw["yearWaits"] != true)
+            .count();
+        let title = if done == all {
+            format!("{all} accounts, signed in for a year")
+        } else {
+            format!("{done} of {all} accounts, signed in for a year")
+        };
+        let account_rows: Vec<AnyElement> = accounts
+            .iter()
+            .map(|account| self.render_year_done_account(p, account, hide, cx))
             .collect();
-        let back = self.year_button(
-            p,
-            "accounts-year-back",
-            "Go back…",
-            false,
-            Self::year_step(Step::GoBack),
-            cx,
-        );
-        let lost = self.year_button(
-            p,
-            "accounts-year-lost",
-            "Lost a computer…",
-            false,
-            Self::year_step(Step::Lost),
-            cx,
-        );
+        let ready: Vec<&str> = COMPUTERS
+            .iter()
+            .filter(|computer| computer.this || matches!(computer.reach, Reach::On))
+            .map(|computer| computer.name)
+            .collect();
+        let mut computer_rows = vec![
+            self.year_line(p, true, ready.join(", "), None, Vec::new())
+                .into_any_element(),
+        ];
+        computer_rows.extend(COMPUTERS.iter().filter_map(|computer| {
+            let note = match computer.reach {
+                Reach::On => return None,
+                Reach::Off => "Gets them when it's on again",
+                Reach::Older => "Gets them after its Ghostex update",
+            };
+            Some(
+                self.year_line(p, false, computer.name, Some(note.into()), Vec::new())
+                    .into_any_element(),
+            )
+        }));
         let mut parts = vec![self.year_heading(
             p,
-            format!("{} accounts, signed in for a year", accounts.len()),
+            title,
             None,
-            "Two computers still wait and get everything by themselves. Ghostex reminds you a month before the end.",
+            "Until 28 Dec 2027. Ghostex reminds you a month before.",
         )];
         parts.extend(
-            settings_section(p, "Claude accounts", None, None, rows)
-                .map(IntoElement::into_any_element),
+            settings_section(p, "", None, None, account_rows).map(IntoElement::into_any_element),
         );
         parts.extend(
-            settings_section(
-                p,
-                "If something changes",
-                None,
-                None,
-                vec![
-                    settings_list_item_wrapped(
-                        p,
-                        "Back to normal sign-ins",
-                        div()
-                            .child("For one account or all of them, on every computer.")
-                            .into_any_element(),
-                        Some(back),
-                    ),
-                    settings_list_item_wrapped(
-                        p,
-                        "A computer is lost or sold",
-                        div()
-                            .child("Ends these sign-ins at Claude, then gives your other computers new ones.")
-                            .into_any_element(),
-                        Some(lost),
-                    ),
-                ],
-            )
-            .map(IntoElement::into_any_element),
+            settings_section(p, "Computers", None, None, computer_rows)
+                .map(IntoElement::into_any_element),
+        );
+        parts.push(
+            h_flex()
+                .w_full()
+                .px(px(4.0))
+                .gap_x(px(20.0))
+                .flex_wrap()
+                .child(self.year_quiet_link(
+                    p,
+                    "accounts-year-back",
+                    "Go back to normal sign-ins",
+                    Step::GoBack,
+                    cx,
+                ))
+                .child(self.year_quiet_link(
+                    p,
+                    "accounts-year-lost",
+                    "Lost a computer?",
+                    Step::Lost,
+                    cx,
+                ))
+                .into_any_element(),
         );
         parts
     }
