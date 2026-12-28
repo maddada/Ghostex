@@ -26,6 +26,8 @@ concurrency:
 
 jobs:
   trial:
+    # For this commit only: the checks run on the disk image of run 52246888828.
+    if: false
     runs-on: macos-15
     timeout-minutes: 90
     outputs:
@@ -104,7 +106,9 @@ jobs:
 
   # On Macs that never saw the installer, one for each macOS Ghostex runs on.
   look:
-    needs: trial
+    permissions:
+      actions: read
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -113,7 +117,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      VERSION: ${{ needs.trial.outputs.version }}
+      VERSION: 14.3.0
     steps:
       - uses: actions/checkout@v6
         with:
@@ -123,6 +127,8 @@ jobs:
         with:
           name: ghostex-${{ env.VERSION }}-mac-installer-trial
           path: ${{ runner.temp }}/trial
+          run-id: 52246888828
+          github-token: ${{ github.token }}
       - name: Install it here and look at the result
         run: |
           PUBLISHED="$RUNNER_TEMP/ghostex-$VERSION-arm64.dmg"
@@ -160,7 +166,7 @@ jobs:
         with:
           name: ghostex-${{ env.VERSION }}-mac-installer-trial
           path: ${{ runner.temp }}/trial
-          run-id: 52108983275
+          run-id: 52246888828
           github-token: ${{ github.token }}
       - name: Give Ghostex a permission, install over it and look again
         run: |

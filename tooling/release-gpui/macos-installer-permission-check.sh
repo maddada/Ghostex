@@ -71,8 +71,8 @@ wait_for_ghostex() {
 	return 1
 }
 
-# What Ghostex reads from macOS about the microphone, about 12 s after its start. Its server writes the file only when
-# something changed, so it is removed before each start (forget_states).
+# What Ghostex reads from macOS about the microphone. It reads again every two seconds while its Permissions page is open.
+# Its server writes the file only when something changed, so it is removed before each start (forget_states).
 forget_states() { rm -f "$STATES"; }
 microphone() {
 	local started=$SECONDS state
@@ -89,7 +89,7 @@ microphone() {
 }
 
 # Reads the words on the screen. `words` prints them with their middles; `words <row> <button>` prints the middle of the
-# button in the line of that row.
+# button in the line of the row that begins with $1.
 cat >"$WORK/words.swift" <<'SWIFT'
 import AppKit
 import Vision
@@ -106,7 +106,7 @@ let words = (request.results ?? []).compactMap { found -> (String, CGFloat, CGFl
 }
 if CommandLine.arguments.count < 4 {
 	for (text, x, y) in words { print("\(Int(x)) \(Int(y)) \(text)") }
-} else if let row = words.first(where: { $0.0 == CommandLine.arguments[2] }),
+} else if let row = words.first(where: { $0.0.hasPrefix(CommandLine.arguments[2]) }),
 	let button = words.filter({ $0.0 == CommandLine.arguments[3] }).min(by: { abs($0.2 - row.2) < abs($1.2 - row.2) }),
 	abs(button.2 - row.2) < 30
 {
@@ -158,6 +158,11 @@ JS
 }
 
 open_permissions_page() {
+	local skip
+	# The welcome of a first start keeps the page's answers to itself while it is open.
+	skip="$(words 'Skip for now' 'Skip for now' || true)"
+	# shellcheck disable=SC2086
+	[[ -z "$skip" ]] || { click $skip; sleep 2; }
 	"$CLI" settings open --tab macPermissions >>"$REPORT/details.txt" 2>&1
 	sleep 2
 	osascript -e 'tell application id "com.madda.ghostex.host" to activate' -e 'delay 1' \
@@ -167,7 +172,9 @@ open_permissions_page() {
 # $1 is the step's name: Ghostex has to find the microphone allowed, and nothing may ask.
 still_allowed() {
 	local state asked
+	open_permissions_page || true
 	state="$(microphone 60)"
+	sleep 2
 	asked="$(question || true)"
 	picture "$1"
 	if [[ "$state" == allowed && -z "$asked" ]]; then
@@ -188,15 +195,11 @@ open "$APP"
 wait_for_ghostex "" || give_up "before: the older Ghostex did not open"
 OLD_VERSION="$(version)"
 "$CLI" create-session kept --no-project --start --cwd "$WORK/project" >>"$REPORT/details.txt" 2>&1
+open_permissions_page
 STATE="$(microphone 60)"
 [[ "$STATE" == notAllowed ]] || give_up "before: the microphone is $STATE in Ghostex $OLD_VERSION, expected notAllowed"
 pass "before: Ghostex $OLD_VERSION may not use the microphone yet"
 
-# The welcome of a first start keeps the page's answers to itself while it is open.
-SKIP="$(words 'Skip for now' 'Skip for now' || true)"
-# shellcheck disable=SC2086
-[[ -z "$SKIP" ]] || { click $SKIP; sleep 2; }
-open_permissions_page
 STARTED=$SECONDS
 BUTTON=""
 while [[ -z "$BUTTON" ]] && ((SECONDS - STARTED < 40)); do
@@ -270,7 +273,7 @@ else
 fi
 
 tccutil reset Microphone com.madda.ghostex.host >>"$REPORT/details.txt" 2>&1 || true
-if start_again && [[ "$(microphone 60)" == notAllowed ]]; then
+if start_again && open_permissions_page && [[ "$(microphone 60)" == notAllowed ]]; then
 	pass "control: with the permission taken away, Ghostex says so"
 else
 	fail "control: with the permission taken away, Ghostex still finds it allowed, so the lines above prove nothing"

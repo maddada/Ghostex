@@ -254,14 +254,20 @@ look_at_the_kept_session() {
 	fail "$name: its session is gone from Ghostex"
 }
 
-# A Ghostex someone built from source has another identifier and no Developer ID signature. The installer has to notice
-# that it is open all the same, and close it before it puts the released one in its place.
+# A Ghostex someone built from source has another identifier and another signature. The installer has to notice that it is
+# open all the same, and close it before it puts the released one in its place. The developer build makes Ghostex's own
+# keys here, as it does on the Mac of somebody who works on Ghostex. macOS then asks for the keychain password when the
+# released one reads them, whatever put it there; that question is noted and never answered.
 look_at_a_developer_build() {
 	local name=over-a-developer-build before asked inode started=$SECONDS
+	osascript -e 'tell application id "com.madda.ghostex.host" to quit' >>"$REPORT/details.txt" 2>&1 || true
+	while ((SECONDS - started < 20)) && [[ -n "$(main_pid)" ]]; do sleep 1; done
 	if [[ -n "$(main_pid)" ]]; then
 		note "$name: not tested, Ghostex could not be closed first"
 		return 0
 	fi
+	rm -rf "$HOME/Applications/Ghostex.app"
+	while security delete-generic-password -s dev.ghostex.keys >/dev/null 2>&1; do :; done
 	if ! {
 		/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.madda.ghostex.gpui' "$APP/Contents/Info.plist" &&
 			codesign --force --sign - "$APP" &&
@@ -270,9 +276,10 @@ look_at_a_developer_build() {
 		note "$name: not tested, this Mac does not allow changing the app"
 		return 0
 	fi
+	started=$SECONDS
 	while ((SECONDS - started < 60)) && [[ -z "$(main_pid)" ]]; do sleep 1; done
 	before="$(main_pid)"
-	if [[ -z "$before" ]] || ! sleep 8 || ! homebrew_finds com.madda.ghostex.gpui; then
+	if [[ -z "$before" ]] || ! sleep 12 || ! homebrew_finds com.madda.ghostex.gpui; then
 		fail "$name: the developer build did not open"
 		return 0
 	fi
@@ -286,7 +293,8 @@ look_at_a_developer_build() {
 	else
 		fail "$name: the installer did not ask first (its buttons: ${asked:-none})"
 	fi
-	osascript -e 'tell application "System Events" to keystroke return' >>"$REPORT/details.txt" 2>&1 || true
+	# The button itself, not Return: another question of macOS may be in front.
+	osascript -e "tell application \"System Events\" to click button \"Close and install\" of window 1 of process \"$NAME\"" >>"$REPORT/details.txt" 2>&1 || true
 	if wait_for_ghostex "$before" "$name"; then
 		if ps -p "$before" >/dev/null; then
 			fail "$name: the developer build still runs"
@@ -294,6 +302,13 @@ look_at_a_developer_build() {
 			pass "$name: the developer build was closed"
 		fi
 		look_at_installed_app "$name"
+		sleep 10
+		screencapture -x "$REPORT/over-a-developer-build-afterwards.png" 2>/dev/null || true
+		if pgrep -xq SecurityAgent; then
+			note "$name: afterwards macOS asks for a password (over-a-developer-build-afterwards.png)"
+		else
+			note "$name: afterwards macOS asks for no password"
+		fi
 	fi
 }
 
@@ -431,8 +446,8 @@ try "installer: macOS would let it open" spctl --assess --type execute -vv "$INS
 
 # Near the end, because it closes Ghostex.
 look_at_homebrew_quit
-look_at_a_developer_build
 look_at_locked_applications
+look_at_a_developer_build
 
 cat "$REPORT/report.txt"
 exit "$FAILED"
