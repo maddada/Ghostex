@@ -753,6 +753,8 @@ pub(super) fn submit_now(
             text_param(action),
             &image_paths,
         ) {
+            let mut effects = effects;
+            crate::menus::draft_worktree_along::name_version(&mut effects, draft_version(action));
             return effects;
         }
     }

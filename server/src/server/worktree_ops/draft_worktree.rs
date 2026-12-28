@@ -34,8 +34,10 @@ pub(crate) const DRAFT_WORKTREE_MEMORY_KEY: &str = "newChatWorktree";
 const DRAFT_MOVED_CLOSE_REASON: &str = "movedToWorktree";
 /// How long a finished move waits for its client's `finish` before closing the draft itself.
 const DRAFT_CLOSE_GRACE: Duration = Duration::from_secs(60);
-/// How long a finished or failed move stays readable.
+/// How long a failed move stays readable.
 const MOVE_RESULT_TTL: Duration = Duration::from_secs(600);
+/// How long a finished one does: a tab of the draft opened again leads to the chat it became.
+const MOVED_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Where a new chat runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,6 +152,11 @@ impl DraftMoveStatus {
 struct DraftMove {
     status: DraftMoveStatus,
     updated: Instant,
+    /// What is still written in the draft goes on with the chat (draft_move_messages.rs). A Cloud
+    /// Box start leads to another computer and takes only its first message.
+    takes_messages: bool,
+    /// The first message's row, held in the draft's queue until the move is over.
+    first_row: Option<String>,
 }
 
 /// Every move this gxserver ran recently, by the draft's `projectId:sessionId`.
@@ -165,8 +172,12 @@ fn move_key(project_id: &str, session_id: &str) -> String {
 fn read_move(project_id: &str, session_id: &str) -> Option<DraftMoveStatus> {
     let mut moves = moves().lock().ok()?;
     moves.retain(|_, entry| {
-        matches!(entry.status, DraftMoveStatus::Creating { .. })
-            || entry.updated.elapsed() < MOVE_RESULT_TTL
+        let age = entry.updated.elapsed();
+        match entry.status {
+            DraftMoveStatus::Creating { .. } => true,
+            DraftMoveStatus::Failed { .. } => age < MOVE_RESULT_TTL,
+            DraftMoveStatus::Done { .. } => age < MOVED_TTL,
+        }
     });
     moves
         .get(&move_key(project_id, session_id))
@@ -175,18 +186,73 @@ fn read_move(project_id: &str, session_id: &str) -> Option<DraftMoveStatus> {
 
 fn write_move(project_id: &str, session_id: &str, status: DraftMoveStatus) {
     if let Ok(mut moves) = moves().lock() {
+        let key = move_key(project_id, session_id);
+        let before = moves.get(&key);
+        let takes_messages = before.is_some_and(|entry| entry.takes_messages);
+        let first_row = before.and_then(|entry| entry.first_row.clone());
         moves.insert(
-            move_key(project_id, session_id),
+            key,
             DraftMove {
                 status,
                 updated: Instant::now(),
+                takes_messages,
+                first_row,
             },
         );
     }
 }
 
+/// The first message of the draft's move, when it waits in the draft's queue.
+pub(super) fn first_row(project_id: &str, session_id: &str) -> Option<String> {
+    let moves = moves().lock().ok()?;
+    moves
+        .get(&move_key(project_id, session_id))?
+        .first_row
+        .clone()
+}
+
+/// Puts the first message in the queue of the draft that was just claimed; the claim goes when the
+/// queue refuses it (a picture that can't be kept).
+fn hold_first_message(
+    state: &AppState,
+    request: &mut DraftMoveRequest,
+) -> std::result::Result<(), DomainStateError> {
+    let key = move_key(&request.project_id, &request.session_id);
+    let held = super::draft_move_messages::hold_first(state, request);
+    let Ok(mut moves) = moves().lock() else {
+        return Ok(());
+    };
+    match held {
+        Ok(row) => {
+            if let Some(entry) = moves.get_mut(&key) {
+                entry.first_row = Some(row.clone());
+            }
+            request.first_row = Some(row);
+            Ok(())
+        }
+        Err(error) => {
+            moves.remove(&key);
+            Err(error)
+        }
+    }
+}
+
+/// How the move of a draft into a worktree stands; `None` for a Cloud Box start.
+pub(super) fn worktree_move(project_id: &str, session_id: &str) -> Option<DraftMoveStatus> {
+    let status = read_move(project_id, session_id)?;
+    takes_messages(project_id, session_id).then_some(status)
+}
+
+fn takes_messages(project_id: &str, session_id: &str) -> bool {
+    moves().lock().is_ok_and(|moves| {
+        moves
+            .get(&move_key(project_id, session_id))
+            .is_some_and(|entry| entry.takes_messages)
+    })
+}
+
 /// Claims the draft for one move; `false` while another is creating.
-fn begin_move(project_id: &str, session_id: &str, label: String) -> bool {
+fn begin_move(project_id: &str, session_id: &str, label: String, takes_messages: bool) -> bool {
     let Ok(mut moves) = moves().lock() else {
         return false;
     };
@@ -202,6 +268,8 @@ fn begin_move(project_id: &str, session_id: &str, label: String) -> bool {
         DraftMove {
             status: DraftMoveStatus::Creating { label },
             updated: Instant::now(),
+            takes_messages,
+            first_row: None,
         },
     );
     true
@@ -220,6 +288,12 @@ pub(crate) struct DraftMoveRequest {
     /// For a project with several repos: the `rel` of each repo to put in the session folder
     /// (`None`: the default pick).
     pub(crate) repos: Option<Vec<String>>,
+    /// The chat box finds the first message in the draft's queue while the move runs. An older one
+    /// keeps it itself and would show it twice.
+    pub(crate) holds_first: bool,
+    pub(crate) draft_version: Option<Value>,
+    /// Its row there.
+    pub(crate) first_row: Option<String>,
 }
 
 fn text_param(params: &Map<String, Value>, key: &str) -> Option<String> {
@@ -305,6 +379,9 @@ impl DraftMoveRequest {
                 .collect()
         });
         Ok(Self {
+            holds_first: start.get("holdsFirst").and_then(Value::as_bool) == Some(true),
+            draft_version: start.get("draftVersion").cloned(),
+            first_row: None,
             repos,
             project_id: read_project_id(params)?,
             session_id: read_session_id(params)?,
@@ -317,7 +394,7 @@ impl DraftMoveRequest {
     }
 }
 
-fn open_repository(
+pub(super) fn open_repository(
     state: &AppState,
 ) -> std::result::Result<crate::storage::GxserverDatabase, DomainStateError> {
     open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -415,7 +492,9 @@ pub(crate) async fn draft_worktree(
         // `moved`: the host started this draft's replacement in another project or machine, which
         // no move on this gxserver knows about.
         let moved = params.get("moved").and_then(Value::as_bool) == Some(true);
-        let closed = finish_draft_move(state, &project_id, &session_id, moved);
+        // What the chat box still holds, so the last letters need no save of their own first.
+        let typed = params.get("typed").and_then(Value::as_object);
+        let closed = finish_draft_move(state, &project_id, &session_id, moved, typed);
         return Ok(json!({ "closed": closed }));
     }
     let starts_cloud_box = params
@@ -493,6 +572,16 @@ fn move_value(project_id: &str, session_id: &str) -> Value {
     read_move(project_id, session_id)
         .map(|status| {
             let mut value = status.to_value();
+            // A chat box from before this keeps back what is sent meanwhile.
+            if let Some(object) = value.as_object_mut() {
+                object.insert(
+                    "takesMessages".to_string(),
+                    json!(takes_messages(project_id, session_id)),
+                );
+                if let Some(row) = first_row(project_id, session_id) {
+                    object.insert("firstPromptId".to_string(), json!(row));
+                }
+            }
             // The setup card's steps (draft_move_steps.rs); a Cloud Box start has none.
             if let (Some(steps), Some(object)) = (
                 super::draft_move_steps::steps_value(project_id, session_id),
@@ -524,7 +613,7 @@ pub(crate) fn read_draft_for_cloud_box(
 
 /// Claims the draft for a Cloud Box start (`false` while another move runs).
 pub(crate) fn begin_cloud_box_move(project_id: &str, session_id: &str, label: String) -> bool {
-    begin_move(project_id, session_id, label)
+    begin_move(project_id, session_id, label, false)
 }
 
 /// Records how a Cloud Box start ended.
@@ -546,7 +635,7 @@ pub(crate) async fn close_cloud_box_draft_later(
         session_id.to_string(),
     );
     let _ = tokio::task::spawn_blocking(move || {
-        finish_draft_move(&state, &project_id, &session_id, false)
+        finish_draft_move(&state, &project_id, &session_id, false, None)
     })
     .await;
 }
@@ -718,7 +807,7 @@ pub(super) async fn read_tray(
 
 fn start_draft_move(
     state: &AppState,
-    request: DraftMoveRequest,
+    mut request: DraftMoveRequest,
     from_user: bool,
 ) -> std::result::Result<(), DomainStateError> {
     let (project, session) = read_draft(state, &request.project_id, &request.session_id)?;
@@ -736,11 +825,14 @@ fn start_draft_move(
             None => "Creating a worktree…".to_string(),
         },
     };
-    if !begin_move(&request.project_id, &request.session_id, label) {
+    if !begin_move(&request.project_id, &request.session_id, label, true) {
         return Err(DomainStateError {
             code: "invalidState",
             message: "This chat is already moving to a worktree.".to_string(),
         });
+    }
+    if request.holds_first {
+        hold_first_message(state, &mut request)?;
     }
     let state = state.clone();
     tokio::spawn(async move {
@@ -758,19 +850,56 @@ fn start_draft_move(
                 DraftMoveStatus::Failed { message }
             }
         };
-        let done = matches!(status, DraftMoveStatus::Done { .. });
-        write_move(&project_id, &session_id, status);
+        let moved_to = match &status {
+            DraftMoveStatus::Done {
+                project_id,
+                session_id,
+                ..
+            } => Some((project_id.clone(), session_id.clone())),
+            _ => None,
+        };
+        let done = moved_to.is_some();
+        end_worktree_move(&state, (&project_id, &session_id), moved_to, status).await;
         if done {
             // No client may be watching (a CLI call, a closed window): close the draft anyway.
             tokio::time::sleep(DRAFT_CLOSE_GRACE).await;
             let state = state.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                finish_draft_move(&state, &project_id, &session_id, false)
+                finish_draft_move(&state, &project_id, &session_id, false, None)
             })
             .await;
         }
     });
     Ok(())
+}
+
+/// Records how a move ended. The messages written meanwhile are in the new chat's queue before any
+/// client reads that it is done.
+async fn end_worktree_move(
+    state: &AppState,
+    from: (&str, &str),
+    to: Option<(String, String)>,
+    status: DraftMoveStatus,
+) {
+    let (state, project_id, session_id) = (state.clone(), from.0.to_string(), from.1.to_string());
+    let _ = tokio::task::spawn_blocking(move || {
+        let write = || write_move(&project_id, &session_id, status);
+        let Some((to_project, to_session)) = to else {
+            return write();
+        };
+        let from = (project_id.as_str(), session_id.as_str());
+        let to = (to_project.as_str(), to_session.as_str());
+        if let Err(error) = super::draft_move_messages::take_along(&state, from, to, write) {
+            log_worktree_session_failure(
+                &state,
+                "draftWorktree.messagesNotMoved",
+                to.0,
+                to.1,
+                &error.message,
+            );
+        }
+    })
+    .await;
 }
 
 /// The message a failure shows: one line, never a path.
@@ -1063,8 +1192,15 @@ pub(crate) async fn start_moved_session(
     let draft = draft.clone();
     let text = request.text.clone();
     let images = request.image_paths.clone();
+    let held = request.first_row.clone();
     let moved = tokio::task::spawn_blocking(move || {
-        create_and_start_moved_session(&blocking_state, &project, &draft, &text, &images, from_user)
+        let first = FirstMessage {
+            text: &text,
+            images: &images,
+            from_user,
+            held,
+        };
+        create_and_start_moved_session(&blocking_state, &project, &draft, first)
     })
     .await
     .map_err(|error| DomainStateError {
@@ -1090,15 +1226,28 @@ survives a gxserver restart. A message the queue refuses (a picture that can't b
 move, so it goes back to the chat box instead of being lost.
 SEE-ALSO: packages/gx-chat-core/src/menus/draft_worktree.rs (its bubble in the chat it left).
 */
+struct FirstMessage<'a> {
+    text: &'a str,
+    images: &'a [String],
+    from_user: bool,
+    /// Its row in the draft's queue, which comes over when the move is done
+    /// (`draft_move_messages::take_along`).
+    held: Option<String>,
+}
+
 /// Puts the first message in the moved session's queue and answers its row's id.
 fn queue_first_message(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    text: &str,
-    images: &[String],
-    from_user: bool,
+    first: FirstMessage<'_>,
 ) -> std::result::Result<Option<String>, DomainStateError> {
+    let FirstMessage {
+        text,
+        images,
+        from_user,
+        held,
+    } = first;
     // The user's own first message: its pills and Boosts go with it as from the chat box
     // (session_chat_queue_runtime/send.rs `users_own_words`).
     if from_user {
@@ -1108,6 +1257,16 @@ fn queue_first_message(
             session_id,
             text,
         );
+    }
+    if held.is_some() {
+        let db = open_repository(state)?;
+        crate::agents::note_first_message_words(
+            &DomainRepository::new(&db, state.metadata.server_id.as_str()),
+            project_id,
+            session_id,
+            text,
+        )?;
+        return Ok(held);
     }
     let params = Map::from_iter([
         ("projectId".into(), json!(project_id)),
@@ -1137,9 +1296,7 @@ fn create_and_start_moved_session(
     state: &AppState,
     worktree_project: &Value,
     draft: &Value,
-    text: &str,
-    images: &[String],
-    from_user: bool,
+    first: FirstMessage<'_>,
 ) -> std::result::Result<MovedSession, ProjectWorktreeOperationError> {
     let db = open_repository(state)?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -1152,8 +1309,13 @@ fn create_and_start_moved_session(
             worktree_project.get("path").cloned().unwrap_or(Value::Null),
         );
     }
-    let mut create_params =
-        crate::agents::rebuild_draft_for_location(&db, worktree_project, &moved, None, Some(text))?;
+    let mut create_params = crate::agents::rebuild_draft_for_location(
+        &db,
+        worktree_project,
+        &moved,
+        None,
+        Some(first.text),
+    )?;
     create_params.insert("projectId".to_string(), json!(project_id));
     create_params.insert(
         "cwd".to_string(),
@@ -1221,14 +1383,13 @@ fn create_and_start_moved_session(
     }
     // The first message follows the startup model through the same queue.
     crate::session_chat_opencode::queue_start_model(&db, worktree_project, &session);
-    let first_prompt_id =
-        match queue_first_message(state, &project_id, &session_id, text, images, from_user) {
-            Ok(prompt_id) => prompt_id,
-            Err(error) => {
-                take_back();
-                return Err(error.into());
-            }
-        };
+    let first_prompt_id = match queue_first_message(state, &project_id, &session_id, first) {
+        Ok(prompt_id) => prompt_id,
+        Err(error) => {
+            take_back();
+            return Err(error.into());
+        }
+    };
     let _ = schedule_presentation_session_delta(state, &db, &repository, &project_id, &session_id);
     Ok(MovedSession {
         project_id,
@@ -1286,7 +1447,14 @@ pub(crate) async fn rollback_draft_move(
 }
 
 /// Closes the draft a finished move left behind; `false` when there is none to close.
-fn finish_draft_move(state: &AppState, project_id: &str, session_id: &str, moved: bool) -> bool {
+/// `typed`: what its chat box still holds, as `draft_move_messages::carry_typed_text` reads it.
+fn finish_draft_move(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    moved: bool,
+    typed: Option<&Map<String, Value>>,
+) -> bool {
     if !moved
         && !matches!(
             read_move(project_id, session_id),
@@ -1301,6 +1469,26 @@ fn finish_draft_move(state: &AppState, project_id: &str, session_id: &str, moved
     // A draft someone prompted after all (typed in its terminal) is theirs: leave it.
     if !crate::agents::session_is_draft(&session) {
         return false;
+    }
+    if let Some(DraftMoveStatus::Done {
+        project_id: to_project,
+        session_id: to_session,
+        ..
+    }) = worktree_move(project_id, session_id)
+    {
+        let from = (project_id, session_id);
+        let to = (to_project.as_str(), to_session.as_str());
+        if let Err(error) = super::draft_move_messages::carry_typed_text(state, from, to, typed) {
+            log_worktree_session_failure(
+                state,
+                "draftWorktree.typedTextNotMoved",
+                to.0,
+                to.1,
+                &error.message,
+            );
+            // The draft keeps it: closed, nobody would find it again.
+            return false;
+        }
     }
     let mut params = lifecycle_params(project_id, session_id);
     params.insert("action".into(), json!("close"));
@@ -1416,8 +1604,8 @@ mod tests {
     #[test]
     fn one_move_at_a_time_and_its_result_stays_readable() {
         let (project, session) = ("Ptest-move", "Stest-move");
-        assert!(begin_move(project, session, "Creating…".to_string()));
-        assert!(!begin_move(project, session, "Creating…".to_string()));
+        assert!(begin_move(project, session, "Creating…".to_string(), true));
+        assert!(!begin_move(project, session, "Creating…".to_string(), true));
         write_move(
             project,
             session,
@@ -1430,7 +1618,7 @@ mod tests {
             json!({ "status": "failed", "message": "nope" })
         );
         // A failed move can be tried again.
-        assert!(begin_move(project, session, "Creating…".to_string()));
+        assert!(begin_move(project, session, "Creating…".to_string(), true));
         write_move(
             project,
             session,

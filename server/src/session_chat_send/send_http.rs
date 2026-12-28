@@ -283,6 +283,9 @@ async fn send_message_attempt(
     {
         return passed_on_response(endpoint_path, request_id, passed);
     }
+    if let Some(passed) = crate::server::draft_move_messages::pass_on(state, &params).await {
+        return passed_on_response(endpoint_path, request_id, passed);
+    }
     let target = match resolve_session_chat_send_target(state, &params, "sendSessionChatMessage") {
         Ok(target) => target,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
