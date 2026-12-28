@@ -277,7 +277,12 @@ impl Router {
                     return Ok(());
                 }
                 Some(holder) if holder == host => return Ok(()),
-                Some(holder) if state.stuck.contains(&holder) => {
+                // Once nobody works, Codex is ended within seconds, and this chat goes on in the next one.
+                Some(holder)
+                    if state.stuck.contains(&holder)
+                        && state.end.is_none()
+                        && state.others_work(holder) =>
+                {
                     return refused(NOT_STOPPED.to_string());
                 }
                 Some(holder) if state.leaving.contains(&holder) => {
@@ -353,7 +358,7 @@ impl Router {
     /// With a Codex of its own a closed, slept or killed chat stopped working because its Codex went with it, and that end also freed the conversation for ChatGPT's Archive, a terminal or another computer (driver_codex/run.rs, session_native_release.rs `codex_writer_due`). A shared Codex goes on: measured with codex-cli 0.180.0, a turn ran to its end after its client was gone. So the running turn is interrupted first, the subagents' ones too, and then the conversations are let go. Codex is started with `thread_unload_delay_secs=0` (acp/spec.rs), so it closes them at once (2 to 8 ms) instead of half an hour later.
     ///
     /// CDXC:AgentProviders 2026-12-28 WHY:
-    /// A chat's own Codex was killed when it did not stop a turn. Here that would stop the others too, and a turn that was only forgotten ran on with nobody to stop it, while the chat came back into it. So the conversation stays taken for as long as its turn runs. After `STOP_LIMIT` Codex is ended as soon as no other chat works in it: every chat comes back by itself, and none loses anything. Until then the chat that wants to go on hears why it can't ([`Self::claim`]).
+    /// A chat's own Codex was killed when it did not stop a turn. Here that would stop the others too, and a turn that was only forgotten ran on with nobody to stop it, while the chat came back into it. So the conversation stays taken for as long as its turn runs. After `STOP_LIMIT` Codex is ended as soon as no other chat works in it: every chat comes back by itself, and none loses anything. Until then the chat that wants to go on hears why it can't; when no other chat works it waits those seconds instead ([`Self::claim`]).
     pub(super) fn leave(&self, host: HostId) {
         self.state().leaving.insert(host);
         let since = Instant::now();

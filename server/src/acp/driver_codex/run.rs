@@ -565,18 +565,22 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             // hand the queued prompt to the normal sign-in flow, then stop polling
             // (another poll would clear the startup error).
             let first_open = process_gen.load(Ordering::Acquire) == 0;
-            let mut open_failed = |err: &str| {
-                if first_open {
+            // Whether the host ends. Not while the chat's last reply still runs in the shared Codex:
+            // the chat says so, and its next message tries again.
+            let mut open_failed = |err: &str| -> bool {
+                let ends = first_open && err != codex_share::NOT_STOPPED;
+                if ends {
                     let auth = super::startup_error::looks_like_auth_error(err);
                     ep.close_channel();
                     ep.report_startup_error(spec.family, err, auth);
                     ep.defer_batched_commands_on_restart(cmd_iter.by_ref());
                     if auth && matches!(kind, "send" | "steer") {
                         ep.ack(id, false, Value::Null, Some("ACP_AGENT_RESTARTING"));
-                        return;
+                        return ends;
                     }
                 }
                 ep.ack(id, false, Value::Null, Some(err));
+                ends
             };
             match kind {
                 "state" => {
@@ -942,8 +946,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            open_failed(&err);
-                            if first_open {
+                            if open_failed(&err) {
                                 break 'host;
                             }
                             continue;
@@ -1081,8 +1084,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            open_failed(&err);
-                            if first_open {
+                            if open_failed(&err) {
                                 break 'host;
                             }
                             continue;
@@ -1107,8 +1109,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            open_failed(&err);
-                            if first_open {
+                            if open_failed(&err) {
                                 break 'host;
                             }
                             continue;
@@ -1329,8 +1330,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            open_failed(&err);
-                            if first_open {
+                            if open_failed(&err) {
                                 break 'host;
                             }
                             continue;
