@@ -152,6 +152,9 @@ fn normalize_item(value: &Value) -> Option<Value> {
     if let Some(blocks) = raw.get("blocks").and_then(Value::as_bool) {
         item.insert("blocks".into(), Value::Bool(blocks));
     }
+    if raw.get("limit") == Some(&Value::Bool(true)) {
+        item.insert("limit".into(), Value::Bool(true));
+    }
     if raw.get("muted") == Some(&Value::Bool(true)) {
         item.insert("muted".into(), Value::Bool(true));
     }

@@ -22,7 +22,8 @@ mod thread_scope;
 
 pub use held_sends::read_known_computers;
 pub(crate) use held_sends::{
-    handle_held_sends_http, known_name, start_held_send_delivery, HELD_SEND_ENDPOINTS,
+    handle_held_sends_http, known_laptop, known_name, note_laptop, start_held_send_delivery,
+    HELD_SEND_ENDPOINTS,
 };
 pub use http::this_computer_name;
 pub(crate) use http::{handle_connected_computers_http, CONNECTED_COMPUTER_ENDPOINTS};

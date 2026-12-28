@@ -102,6 +102,17 @@ pub(crate) const STORAGE_NOTIFICATION_PROJECT_ID: &str = "storage";
 pub(crate) const SHARE_LINKS_NOTIFICATION_SESSION_PREFIX: &str = "account:share-links:";
 /// The `projectId` share link rows are stored under.
 pub(crate) const SHARE_LINKS_NOTIFICATION_PROJECT_ID: &str = "sharing";
+/// Rows about an account that runs low (accounts/usage_warning.rs) or a pool of accounts at its limit
+/// (accounts/limit_wait.rs): clients head them "Limit".
+fn is_limit_row(session_id: &str) -> bool {
+    session_id
+        .strip_prefix(ACCOUNT_NOTIFICATION_SESSION_PREFIX)
+        .is_some_and(|account| {
+            account.starts_with(crate::accounts::usage_warning::BELL_ACCOUNT_PREFIX)
+                || account.starts_with("pool:")
+        })
+}
+
 /// A failed update and a computer that can't be reached (standing_still.rs), with the account prefix
 /// for the same reason; `openView` is `updates` and `computers`.
 pub(crate) const UPDATE_NOTIFICATION_SESSION_PREFIX: &str = "account:update:";
@@ -875,6 +886,10 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     });
     if let Some(agent_name) = agent_name.filter(|value| !value.trim().is_empty()) {
         item["agentName"] = Value::String(agent_name);
+    }
+    // Its kind on the wire stays `failed`, for the apps that drop a kind they don't know.
+    if item["sessionId"].as_str().is_some_and(is_limit_row) {
+        item["limit"] = Value::Bool(true);
     }
     item["blocks"] = Value::Bool(super::blocks::row_blocks(
         item["kind"].as_str().unwrap_or_default(),

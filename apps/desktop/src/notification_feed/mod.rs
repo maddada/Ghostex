@@ -283,6 +283,8 @@ pub(crate) struct GpuiNotificationFeedItem {
     pub(crate) created_at: String,
     pub(crate) created_at_epoch_secs: Option<i64>,
     pub(crate) read: bool,
+    /// An account runs low or is at its limit (gxserver's `limit`): the card is headed "Limit".
+    limit: bool,
     /// It stops the user's work (gx-core `blocks_work`); see [`Self::waits`].
     pub(crate) blocks: bool,
     /// Whether the bell panel has already shown this row (badge cleared), even while still unread.
@@ -337,6 +339,7 @@ impl GpuiNotificationFeedItem {
                 .filter(|id| !id.is_empty())
                 .map(str::to_string),
             read: value.get("read")?.as_bool()?,
+            limit: value["limit"] == Value::Bool(true),
             blocks: ghostex_gx_core::blocks_work(value),
             seen: value
                 .get("seen")
@@ -360,6 +363,16 @@ impl GpuiNotificationFeedItem {
             ),
             id,
         })
+    }
+
+    /// The card's heading. A limit warning isn't a failure, though its kind on the wire is `failed`:
+    /// older apps drop a kind they don't know.
+    pub(crate) fn label(&self) -> &'static str {
+        if self.limit {
+            "Limit"
+        } else {
+            self.kind.label()
+        }
     }
 
     /// Whether the row is drawn as unread and counts in the bell's number. An unread row that

@@ -4708,6 +4708,7 @@
  "FRI": "CUM",
  "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.": "Tüm oturumları uyuyorsa veya kapalıysa, hiçbiri çalışmıyorsa ve hiçbiri sizi beklemiyorsa kenar çubuğundaki bir projeyi soluklaştırın; böylece kullanmadığınız projeler ayrışır. Oturumu olmayan bir proje etkin değil sayılır.",
  "Fade sleeping sessions in the sidebar so they stand apart from awake ones.": "Kenar çubuğunda uyuyan oturumları soluklaştırın, böylece uyanık olanlardan ayrışırlar.",
+ "Limit": "Sınır",
  "Failed": "Başarısız",
  "Failed to add project.": "Proje eklenemedi.",
  "Failed to create the folder.": "Klasör oluşturulamadı.",

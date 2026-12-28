@@ -4751,6 +4751,7 @@
  "FRI": "JUM",
  "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.": "Pudarkan proyek di bilah sisi saat semua sesinya tidur atau ditutup, tidak ada yang bekerja, dan tidak ada yang menunggu Anda, sehingga proyek yang tidak Anda pakai terlihat berbeda. Proyek tanpa sesi dihitung tidak aktif.",
  "Fade sleeping sessions in the sidebar so they stand apart from awake ones.": "Pudarkan sesi yang tidur di bilah sisi agar terlihat berbeda dari yang bangun.",
+ "Limit": "Batas",
  "Failed": "Gagal",
  "Failed to add project.": "Gagal menambahkan proyek.",
  "Failed to create the folder.": "Gagal membuat folder.",

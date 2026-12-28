@@ -80,6 +80,8 @@ export type NotificationFeedItem = {
   coordinatorAsk?: boolean;
   /** Whether it stops the user's work and so counts in the bell's number (server/src/notification_feed/blocks.rs); an older daemon never sends it. */
   blocks?: boolean;
+  /** An account runs low or is at its limit: the row is headed "Limit". */
+  limit?: boolean;
   /** ISO timestamp. */
   createdAt: string;
   read: boolean;
@@ -179,6 +181,7 @@ export function normalizeNotificationFeedItem(value: unknown): NotificationFeedI
     ...(raw.computerLoad === true ? { computerLoad: true } : {}),
     ...(raw.coordinatorAsk === true ? { coordinatorAsk: true } : {}),
     ...(typeof raw.blocks === 'boolean' ? { blocks: raw.blocks } : {}),
+    ...(raw.limit === true ? { limit: true } : {}),
     sessionId,
     subtitle: readString(raw.subtitle) ?? '',
     title: readString(raw.title) ?? '',

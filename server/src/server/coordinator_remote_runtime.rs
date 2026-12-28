@@ -1073,7 +1073,7 @@ fn tick_computer(
         }
         return Vec::new();
     };
-    crate::notification_feed::standing_still::computer_answers(state, server_id);
+    crate::notification_feed::standing_still::computer_answers(state, &computer);
     let sessions = if snapshot.get("unchanged").and_then(Value::as_bool) == Some(true) {
         if let Some(cached) = cached_poll {
             cached.sessions

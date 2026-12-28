@@ -4710,6 +4710,7 @@
  "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.": "Przyciemniaj projekt na pasku bocznym, gdy wszystkie jego sesje są uśpione lub zamknięte, żadna nie pracuje i żadna nie czeka na Ciebie, aby nieużywane projekty się wyróżniały. Projekt bez sesji liczy się jako nieaktywny.",
  "Fade sleeping sessions in the sidebar so they stand apart from awake ones.": "Przyciemniaj uśpione sesje na pasku bocznym, aby wyróżniały się spośród aktywnych.",
  "Fahrenheit": "Fahrenheita",
+ "Limit": "Limit",
  "Failed": "Niepowodzenie",
  "Failed to add project.": "Nie udało się dodać projektu.",
  "Failed to create the folder.": "Nie udało się utworzyć folderu.",
