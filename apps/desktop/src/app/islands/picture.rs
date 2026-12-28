@@ -407,6 +407,13 @@ impl Pictures {
             return How::Picture;
         }
         if let Some(picture) = self.kept.get(&look.id) {
+            static TRY_SWAP: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("TRY_SWAP").is_some());
+            thread_local! { static LAST: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) }; }
+            if *TRY_SWAP && self.sliding && LAST.get().is_none_or(|t| t.elapsed() > Duration::from_millis(300)) {
+                LAST.set(Some(Instant::now()));
+                let gone = picture.group.borrow().as_ref().map_or(0, |g| g.try_swap());
+                eprintln!("TRY_SWAP {} images of {:?} taken away, whole now: {}", gone, look.id, picture.group.borrow().as_ref().is_none_or(PaintedGroup::is_whole));
+            }
             if !picture.is_whole() || picture.factor != window.scale_factor() {
                 return How::Live;
             }
