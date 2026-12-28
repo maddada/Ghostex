@@ -2,9 +2,6 @@
 
 ## Unreleased
 
-- **The sidebar no longer shows pull request and ticket numbers.** Names get the whole row, and no card opens when you point at one. A session's links are in the Links pill on its chat box and under More > Links in its right-click menu. To bring the numbers back, open Settings > Interface > Sidebar > Power User Flags > Session links in the sidebar. If you picked an option there before, it stays. The phone follows your computer.
-- **Session links in the sidebar has a new choice, Badge while open.** The number goes away once everything is merged or closed.
-
 ## 15.0.0 - 2026-12-28
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.
@@ -102,6 +99,8 @@
 
 ### 🎨 Sidebar, size and themes
 
+- **The sidebar no longer shows pull request and ticket numbers.** Names get the whole row, and no card opens when you point at one. A session's links are in the Links pill on its chat box and under More > Links in its right-click menu. To bring the numbers back, open Settings > Interface > Sidebar > Power User Flags > Session links in the sidebar. If you picked an option there before, it stays. The phone follows your computer.
+- **Session links in the sidebar has a new choice, Badge while open.** The number goes away once everything is merged or closed.
 - **Cmd and + makes all of Ghostex bigger** (Ctrl on Windows and Linux): menus, dialogs, Settings and every title too. Cmd and - makes it smaller, Cmd and 0 is the normal size.
 - **Spaces are tabs at the top of the sidebar.** The open one has a line under it, and the others are quieter.
 - **Active projects leaves out old projects.** A chat that waits for you keeps its project there for 24 hours. After that the project comes back when a chat works in it or you use it. What waits is still in the Inbox and on the project itself.
