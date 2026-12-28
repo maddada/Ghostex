@@ -69,6 +69,8 @@ pub mod shared;
 pub mod side_state;
 /// The Snooze menu's lengths and how a snooze's end is sent and stored; used module-qualified.
 pub mod snooze;
+/// Which files are sounds, how long they play and the names they are saved under; used module-qualified.
+pub mod sound_file;
 pub mod space_icon;
 pub mod starting;
 pub mod storage_component;
