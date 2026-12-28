@@ -950,7 +950,7 @@ pub fn apply_setting(
 fn what_to_press(entry: &CatalogEntry, previous: &Value, value: &Value) -> Option<&'static str> {
     let turned_on = previous != &Value::Bool(true) && value == &Value::Bool(true);
     (entry.key == ghostex_settings_catalog::flow::SWITCH_KEY && turned_on).then_some(
-        "The open window stays in Classic. Press Flow at the top of the rail to switch it.",
+        "The open window stays in Classic. Press Flow near the top of the rail to switch it.",
     )
 }
 
