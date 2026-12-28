@@ -37,14 +37,34 @@ impl Body {
         }
     }
 
+    /// A chat's message box. Its text cursor blinks, and its text changes, without the chat hearing
+    /// of it.
+    pub(super) fn message_box(&self, cx: &App) -> Option<EntityId> {
+        match self {
+            Self::Chat(chat) => chat.read(cx).input.as_ref().map(Entity::entity_id),
+            Self::Terminal(_) | Self::Page(_) | Self::View(_) => None,
+        }
+    }
+
     /// Runs `changed` whenever it looks different.
     pub(super) fn watch(
         &self,
         cx: &mut Context<IslandsStage>,
-        mut changed: impl FnMut(&mut IslandsStage, &mut Context<IslandsStage>) + 'static,
+        changed: impl Fn(&mut IslandsStage, &mut Context<IslandsStage>) + Clone + 'static,
     ) -> Subscription {
         match self {
-            Self::Chat(chat) => cx.observe(chat, move |stage, _, cx| changed(stage, cx)),
+            Self::Chat(chat) => {
+                let text = chat.read(cx).input.clone();
+                let again = changed.clone();
+                let chat = cx.observe(chat, move |stage, _, cx| changed(stage, cx));
+                match text {
+                    Some(text) => {
+                        let text = cx.observe(&text, move |stage, _, cx| again(stage, cx));
+                        Subscription::join(chat, text)
+                    }
+                    None => chat,
+                }
+            }
             Self::Terminal(pane) => cx.observe(pane, move |stage, _, cx| changed(stage, cx)),
             Self::Page(pane) => cx.observe(pane, move |stage, _, cx| changed(stage, cx)),
             Self::View(pane) => cx.observe(pane, move |stage, _, cx| changed(stage, cx)),

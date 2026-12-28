@@ -69,6 +69,13 @@ struct Picture {
     stale: bool,
 }
 
+/// Who is listened to for changes of a picture's chat.
+struct Watched {
+    view: EntityId,
+    message_box: Option<EntityId>,
+    _watch: Subscription,
+}
+
 /// One chat or terminal to draw.
 pub(super) struct Look<'a> {
     pub(super) id: ContentId,
@@ -150,7 +157,7 @@ pub(super) struct Pictures {
     due: Option<Duration>,
     /// Draws the strip again although nothing moves (`draw_again_in`).
     again: Option<Task<()>>,
-    watched: HashMap<ContentId, (EntityId, Subscription)>,
+    watched: HashMap<ContentId, Watched>,
     bars: BarPictures,
 }
 
@@ -444,9 +451,11 @@ impl Pictures {
     }
 
     fn watch(&mut self, id: ContentId, body: &Body, cx: &mut Context<IslandsStage>) {
-        let view = body.id();
+        let (view, message_box) = (body.id(), body.message_box(cx));
         match self.watched.get(&id) {
-            Some((at, _)) if *at == view => return,
+            Some(now) if now.view == view && now.message_box == message_box => return,
+            // Its message box is made when it is first drawn.
+            Some(now) if now.view == view => {}
             // The island shows its session's other view now.
             Some(_) => {
                 self.leaving.extend(self.kept.remove(&id));
@@ -469,7 +478,12 @@ impl Pictures {
                 stage.draw_again_in(wait, cx);
             }
         });
-        self.watched.insert(id, (view, watch));
+        let watched = Watched {
+            view,
+            message_box,
+            _watch: watch,
+        };
+        self.watched.insert(id, watched);
     }
 }
 
