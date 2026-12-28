@@ -22,7 +22,7 @@ use crate::hotkey_label::terminal_overlay_hotkey_chord_label;
 /// What a picked row says it is for (native_sidebar/actions.rs).
 pub(super) const TYPE: &str = "islandsMenu";
 
-fn pin_command(slot: HeaderSlot, pinned: bool) -> Value {
+pub(super) fn pin_command(slot: HeaderSlot, pinned: bool) -> Value {
     json!({ "type": TYPE, "do": "pin", "slot": slot.key(), "pinned": pinned })
 }
 
@@ -62,11 +62,24 @@ impl IslandsStage {
         let app = app.read(cx);
         let pinned = app.header_slot_pinned(slot);
         let in_use = app.island_slot_state(tile.content().id, slot, cx).in_use;
-        let mut items = vec![json!({
+        let unpin = json!({
             "label": header_pin_label(pinned, in_use),
             "icon": "pin-outline",
             "command": pin_command(slot, !pinned),
-        })];
+        });
+        self.show_menu_with(id, unpin, position, window, cx);
+    }
+
+    /// The pane's menu with `first` over its rows.
+    pub(super) fn show_menu_with(
+        &mut self,
+        id: TileId,
+        first: Value,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut items = vec![first];
         if let Some(Value::Array(rest)) = self.menu_items(DragSource::Tile(id), cx) {
             items.push(json!({ "separator": true }));
             items.extend(rest);
@@ -191,6 +204,7 @@ impl IslandsStage {
         let buttons = !bare && tab.is_none();
         if buttons && let Some(content) = content {
             groups.extend(self.slot_rows(tile, content.id, row, cx));
+            groups.push(self.view_rows_without_room(tile));
         } else if let Some(content) =
             content.filter(|content| !matches!(content.kind, ContentKind::Page | ContentKind::View))
             && let Some(popout) = ghostex_gx_core::session_menu_layout::entry("popout")
@@ -340,6 +354,8 @@ impl GhostexGpuiApp {
                 self.run_island_slot(command, window, cx);
             }
             Some("newPane") => self.run_new_pane_menu(command, cx),
+            Some("views") => self.open_gpui_settings_views(Some(window), cx),
+            Some("pinView") => _ = self.run_new_pane_menu_part(command, cx),
             // Unpin, the first row of a control's right-click menu.
             Some("pin") => _ = self.run_islands_menu_pin(command, cx),
             Some("customize") => self.open_gpui_settings_header_buttons(Some(window), cx),
@@ -352,10 +368,17 @@ impl GhostexGpuiApp {
     }
 
     /// The pin of a row was pressed, or a control's Unpin: it goes to the bar or to the three dots,
-    /// as Classic's goes to its header or menu.
+    /// as Classic's goes to its header or menu. Or the pin or the x of a row of New pane's menu.
     /// Returns whether `command` was that.
     pub(crate) fn run_islands_menu_pin(&mut self, command: &Value, cx: &mut Context<Self>) -> bool {
-        if command["type"] != TYPE || command["do"] != "pin" {
+        if command["type"] != TYPE {
+            return false;
+        }
+        // The menu of New pane stays open for more.
+        if self.run_new_pane_menu_part(command, cx) {
+            return true;
+        }
+        if command["do"] != "pin" {
             return false;
         }
         if let Some(slot) = command["slot"].as_str().and_then(HeaderSlot::from_key) {

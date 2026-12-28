@@ -33,10 +33,12 @@ use serde_json::Value;
 use super::bar::{BUTTON, GAP, text_width};
 use super::chats::shell_id;
 use super::middle_click::BarButton;
+use super::new_pane_menu::PinnedView;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_BUTTON_HORIZONTAL_PADDING, WORKAREA_HEADER_COMPACT_WIDTH};
 use crate::app::helpers::{HEADER_ICON_BOX, HeaderSlot, TabStrip};
+use crate::app::model::TitlebarMode;
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::render::workarea_header::header_pins::HeaderSlotState;
 
@@ -74,8 +76,12 @@ pub(super) struct DrawnBar {
     /// Where that button is.
     pub(super) outside_at: MenuOwner,
     pub(super) slots: Vec<HeaderSlot>,
+    /// The pinned views it had room for.
+    pub(super) views: Vec<TitlebarMode>,
     /// Its three dots.
     pub(super) more: MenuOwner,
+    /// Its New pane.
+    pub(super) new_pane: MenuOwner,
     /// Where each of its tabs is.
     pub(super) tabs: Rc<RefCell<Vec<(TabId, Bounds<Pixels>)>>>,
     /// Where it is itself, and what in it a middle click leaves alone (middle_click.rs).
@@ -183,17 +189,24 @@ impl IslandsStage {
         (slots, false)
     }
 
+    /// The first of the pinned views, as many as fit into `room`. The rest are rows of the three
+    /// dots.
+    pub(super) fn bar_views(&self, tile: &Tile, room: f32) -> &[PinnedView] {
+        let views = &self.pinned_views;
+        let fit = (room / (BUTTON + GAP)).max(0.0) as usize;
+        let fit = if self.is_current(tile) { fit } else { 0 };
+        &views[..fit.min(views.len())]
+    }
+
     pub(super) fn render_bar_slots(
         &self,
         tile: &Tile,
         slots: &[SlotLook],
+        views: &[PinnedView],
         named: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if slots.is_empty() {
-            return Vec::new();
-        }
         let session = shell_id(tile.content().id);
         let scale = self.scale;
         let buttons = self.app.update(cx, |app, cx| {
@@ -218,23 +231,47 @@ impl IslandsStage {
         });
         let buttons = buttons.unwrap_or_default().into_iter();
         let id = tile.id;
+        let new_pane = {
+            let bars = self.bars.borrow();
+            bars.get(&id)
+                .map(|bar| bar.new_pane.clone())
+                .unwrap_or_default()
+        };
+        // The pinned views are between what else is pinned and the context %.
+        let last = [HeaderSlot::SessionDetails, HeaderSlot::NewPane];
+        let before = slots.iter().take_while(|(slot, ..)| !last.contains(slot));
+        let before = before.count();
+        let views = views
+            .iter()
+            .map(|view| self.pinned_view_button(id, view, cx));
+        let views = views.collect::<Vec<_>>();
         let buttons = buttons.filter_map(|(slot, button)| {
             let button = match slot {
-                HeaderSlot::NewPane => self.new_pane_button(id, cx),
+                HeaderSlot::NewPane => self.new_pane_button(id, &new_pane, cx),
                 _ => button?,
             };
             // Before the button's own right-click, which is Classic's.
+            let new_pane = new_pane.clone();
             let menu = cx.listener(move |stage, press: &MouseDownEvent, window, cx| {
                 if press.button == MouseButton::Right {
                     window.prevent_default();
                     cx.stop_propagation();
-                    stage.show_slot_menu(id, slot, press.position, window, cx);
+                    if slot == HeaderSlot::NewPane {
+                        let press = Some(press.position);
+                        stage.ask_new_pane_menu(Some(id), new_pane.get(), press, window, cx);
+                    } else {
+                        stage.show_slot_menu(id, slot, press.position, window, cx);
+                    }
                 }
             });
             let button = div().flex_none().child(button);
             Some(button.capture_any_mouse_down(menu).into_any_element())
         });
-        buttons.collect()
+        let mut buttons = buttons.collect::<Vec<_>>();
+        // A button that could not be drawn is not among them.
+        let before = before.min(buttons.len());
+        buttons.splice(before..before, views);
+        buttons
     }
 
     /// The Work card, and the Session details card without its button in the bar, hang from the
@@ -360,7 +397,7 @@ impl GhostexGpuiApp {
         let stage = self.islands.stage.as_ref();
         let dots = stage.and_then(|stage| stage.read(cx).dots_of(asked.tile));
         if asked.slot == HeaderSlot::NewPane {
-            return self.show_new_pane_menu(Some(asked.tile), dots, None, window, cx);
+            return self.islands_open_new_pane(cx);
         }
         self.header_pins.hang_from(dots);
         self.run_header_slot(asked.slot, window, cx);

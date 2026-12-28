@@ -224,6 +224,14 @@ impl GhostexGpuiApp {
                 .unwrap_or(usize::MAX)
             });
         }
+        // An extension leaves as it is turned off here, before gxserver has answered.
+        let installed = &self.extensions_snapshot.installed;
+        items.retain(|item| match item.mode {
+            TitlebarMode::Extension(id) if installed.contains_key(id.as_str()) => {
+                self.rail_extension_on(id.as_str(), true)
+            }
+            _ => true,
+        });
         items.retain(|item| !self.titlebar_mode_hidden_without_built_in_browser(item.mode));
         if items.len() == 1 && items[0].mode == TitlebarMode::Agents {
             items.clear();

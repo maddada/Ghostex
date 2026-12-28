@@ -200,10 +200,8 @@ pub(crate) fn titlebar_mode_view_tab_hidden_settings_key(
         TitlebarMode::Changes => Some(CHANGES_VIEW_TAB_HIDDEN_SETTINGS_KEY),
         TitlebarMode::Terminal => Some(TERMINAL_VIEW_TAB_HIDDEN_SETTINGS_KEY),
         TitlebarMode::BotFeed => Some(BOT_AUTOMATIONS_HIDDEN_SETTINGS_KEY),
-        TitlebarMode::Agents
-        | TitlebarMode::Work
-        | TitlebarMode::SideChat
-        | TitlebarMode::Extension(_) => None,
+        TitlebarMode::Work => Some(ISSUES_VIEW_TAB_HIDDEN_SETTINGS_KEY),
+        TitlebarMode::Agents | TitlebarMode::SideChat | TitlebarMode::Extension(_) => None,
     }
 }
 
@@ -214,6 +212,9 @@ fn titlebar_mode_required_hidden_settings_key(mode: TitlebarMode) -> Option<&'st
 }
 
 /// A view whose switch is off until the user turns it on, so a settings file without the key hides it.
+///
+/// CDXC:Workarea 2026-12-27 DECISION:
+/// User, on "Four views at first": "disable vs code by default in views i dont think ppl would use it much show automations instead and let's make it 6 views by default add linear and github in the views too as links". The six are Files, Changes, Browser, Automate, Linear and GitHub (on a GitHub project). Terminal, and Issues where there are tickets, are on too.
 fn titlebar_mode_hidden_by_default(mode: TitlebarMode) -> bool {
     matches!(
         mode,
@@ -241,28 +242,4 @@ pub(crate) fn gpui_titlebar_mode_hidden_from_settings(mode: TitlebarMode) -> boo
     let required_off = titlebar_mode_required_hidden_settings_key(mode)
         .is_some_and(|key| hidden(key) != Some(false));
     required_off || hidden(settings_key).unwrap_or_else(|| titlebar_mode_hidden_by_default(mode))
-}
-
-/// Whether `Open a view` and the `+` menu show the view at once, not under More views.
-///
-/// CDXC:Workarea 2026-12-27 DECISION:
-/// User, on "Four views at first": "disable vs code by default in views i dont think ppl would use it much show automations instead and let's make it 6 views by default add linear and github in the views too as links". The six are Files, Changes, Browser, Automate, Linear and GitHub (on a GitHub project). A view the user turned on by hand, one they added and an extension's stand with them; the others are one click away under More views.
-pub(crate) fn view_shown_at_once(mode: TitlebarMode) -> bool {
-    if let Some(provider) = mode.website_provider()
-        && matches!(provider.id.as_str(), "linear" | "github")
-    {
-        return true;
-    }
-    matches!(
-        mode,
-        // A chat, in what a pane of Flow can be (`pane_choices`).
-        TitlebarMode::Agents
-            | TitlebarMode::Manage
-            | TitlebarMode::Changes
-            | TitlebarMode::Browser
-            | TitlebarMode::Automate
-            | TitlebarMode::SideChat
-    ) || mode.is_addon_view()
-        // Off until the user turns it on, so listed only then.
-        || titlebar_mode_hidden_by_default(mode)
 }
