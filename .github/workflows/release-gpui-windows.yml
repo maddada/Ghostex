@@ -761,8 +761,24 @@ jobs:
         env:
           GHOSTEX_RELEASE_PLAN: ${{ inputs.plan }}
         run: node tooling/release-gpui/write-provenance.mjs --dir "$OUTPUT_DIR"
-      - name: Attest build provenance
+      - name: Check attestation permission
+        id: attest_ready
         if: ${{ !inputs.build_only }}
+        shell: bash
+        env:
+          HAS_PLAN: ${{ inputs.plan != '' && '1' || '' }}
+        run: |
+          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$HAS_PLAN" ]]; then
+            echo "::error::Build provenance attestation requires id-token: write permission."
+            exit 1
+          else
+            echo "::notice::Skipping build provenance attestation on standalone dispatch without id-token: write."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Attest build provenance
+        if: ${{ !inputs.build_only && steps.attest_ready.outputs.enabled == 'true' }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |

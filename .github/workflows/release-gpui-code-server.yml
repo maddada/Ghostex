@@ -164,6 +164,10 @@ jobs:
             echo "::error::COMPONENTS_GITHUB_TOKEN is not configured; component tags are published to $(node tooling/release-gpui/components-repo.mjs) and github.token cannot write there. See tooling/release-gpui/components-repo-setup.md."
             exit 1
           fi
+          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "::error::Publishing a code-server component requires id-token: write and attestations: write permissions (dispatch via release-gpui.yml, not standalone)."
+            exit 1
+          fi
       - name: Reuse the published component asset
         if: ${{ steps.probe.outputs.action == 'reuse' }}
         env:
@@ -268,6 +272,11 @@ jobs:
             --archive "$ARCHIVE" \
             --version '${{ steps.code_server_identity.outputs.component_version }}' \
             --platform "linux-${{ inputs.arch }}"
+      - name: Attest build provenance
+        if: ${{ !inputs.build_only && steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ env.OUTPUT_DIR }}/${{ steps.code_server_identity.outputs.archive_name }}
       - name: Publish the immutable component
         if: ${{ !inputs.build_only && steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
         env:
@@ -283,11 +292,6 @@ jobs:
             --version '${{ steps.code_server_identity.outputs.component_version }}' \
             --asset-dir "$OUTPUT_DIR" \
             --output build/on-demand-components/components.json
-      - name: Attest build provenance
-        if: ${{ !inputs.build_only && steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: ${{ env.OUTPUT_DIR }}/${{ steps.code_server_identity.outputs.archive_name }}
       - name: Record job observability
         if: ${{ always() }}
         run: |

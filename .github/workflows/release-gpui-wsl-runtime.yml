@@ -87,8 +87,24 @@ jobs:
           "${{ inputs.version }}"
           "${{ inputs.arch }}"
           "build/runtime-artifacts/${{ inputs.arch }}/gxserver-linux-${{ inputs.arch }}.tar.gz"
-      - name: Attest build provenance
+      - name: Check attestation permission
+        id: attest_ready
         if: ${{ !inputs.build_only }}
+        shell: bash
+        env:
+          HAS_PLAN: ${{ inputs.plan != '' && '1' || '' }}
+        run: |
+          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$HAS_PLAN" ]]; then
+            echo "::error::Build provenance attestation requires id-token: write permission."
+            exit 1
+          else
+            echo "::notice::Skipping build provenance attestation on standalone dispatch without id-token: write."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Attest build provenance
+        if: ${{ !inputs.build_only && steps.attest_ready.outputs.enabled == 'true' }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: build/release-gpui/${{ inputs.version }}/gxserver-wsl-windows-${{ inputs.arch }}/gxserver-wsl-windows-${{ inputs.arch }}.zip

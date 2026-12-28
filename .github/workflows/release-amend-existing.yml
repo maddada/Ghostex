@@ -505,6 +505,9 @@ jobs:
       - android
       - gxserver_wsl_windows_x64
       - gxserver_wsl_windows_arm64
+    permissions:
+      actions: read
+      contents: write
     uses: ./.github/workflows/release-gpui-publish.yml
     with:
       version: ${{ inputs.version }}

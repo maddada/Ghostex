@@ -2,8 +2,9 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
+import { listRunArtifacts, listRunJobs } from './release-gpui/await-run-artifacts.mjs';
 import { COMPONENTS_GITHUB_TOKEN_ENV, componentsGithubRepo } from './release-gpui/components-repo.mjs';
-import { resolvePublishRecoveryInputs } from './release-gpui/publish-provenance.mjs';
+import { assertSourceRunNotBuildOnly, resolvePublishRecoveryInputs } from './release-gpui/publish-provenance.mjs';
 import { PUBLISH_STAGE_NAMES } from './release-gpui/publish-stage.mjs';
 import { isAllowedReleaseWorkflowName } from './release-gpui/provenance.mjs';
 import { windowsSigningDecision } from './release-gpui/windows-signing.mjs';
@@ -723,6 +724,7 @@ if (command === 'start') {
   if (!isAllowedReleaseWorkflowName(sourceRun.workflowName) || sourceRun.event !== 'workflow_dispatch') {
     throw new Error(`Source run is not a dispatched Ghostex release workflow: ${sourceRun.url}`);
   }
+  assertSourceRunNotBuildOnly(listRunJobs({ repo, runId: options.sourceRunId }), { runId: options.sourceRunId });
   run('git', ['merge-base', '--is-ancestor', sourceRun.headSha, head]);
   /*
    * Publish-only recovery reuses exactly what the source run resolved. Re-typing
@@ -731,6 +733,11 @@ if (command === 'start') {
    * unreadable plan is a hard stop.
    */
   const recordedPlan = recordedPlanFor(options.sourceRunId);
+  if (recordedPlan.buildOnly) {
+    throw new Error(
+      `Refusing to publish source run ${options.sourceRunId}: its recorded plan came from a build-only run.`
+    );
+  }
   if (recordedPlan.version !== version) {
     throw new Error(`Source run ${options.sourceRunId} released ${recordedPlan.version}, not ${version}`);
   }
@@ -743,12 +750,7 @@ if (command === 'start') {
         `${recordedPlatforms.join(', ')}. Publishing the recorded plan.`
     );
   }
-  const sourceArtifacts =
-    JSON.parse(run('gh', ['api', `repos/${repo}/actions/runs/${options.sourceRunId}/artifacts?per_page=100`]))
-      .artifacts ?? [];
-  const availableArtifacts = new Set(
-    sourceArtifacts.filter((artifact) => !artifact.expired).map((artifact) => artifact.name)
-  );
+  const availableArtifacts = listRunArtifacts({ repo, runId: options.sourceRunId });
   const missingArtifacts = recordedPlatforms
     .map((platform) => `release-${platform}`)
     .filter((name) => !availableArtifacts.has(name));

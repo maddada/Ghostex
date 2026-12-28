@@ -8,6 +8,13 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { artifactsFor, archiveName, namesFor, versionOf } from '../first-use-parts/parts.mjs';
 import { parseWorkflowYaml } from '../release-workflow-yaml.mjs';
 import { PRODUCT_IDS, productDefinition } from './product-inputs.mjs';
+import {
+  assertPlansAgree,
+  assertSourceRunNotBuildOnly,
+  readPublishPlan,
+  resolvePublishRecoveryInputs,
+} from './publish-provenance.mjs';
+import { validatePlan } from './plan.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -462,8 +469,10 @@ describe('preflight.mjs build-only validation', () => {
   }
 
   function allPlatformsEnv(extra = {}) {
-    return {
+    const env = {
       ...process.env,
+      GITHUB_REF: 'refs/heads/main',
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
       GHOSTEX_RELEASE_BUILD_ONLY: 'true',
       GHOSTEX_RELEASE_UPDATE_SPARKLE: 'false',
       GHOSTEX_RELEASE_PRERELEASE: 'false',
@@ -486,6 +495,8 @@ describe('preflight.mjs build-only validation', () => {
       GHOSTEX_RELEASE_GXSERVER_WSL_WINDOWS_ARM64: 'true',
       ...extra,
     };
+    delete env.GITHUB_SHA;
+    return env;
   }
 
   test('accepts an all-platform build-only plan when code-server is reused', () => {
@@ -493,7 +504,6 @@ describe('preflight.mjs build-only validation', () => {
     const planPath = path.join(root, 'plan.json');
     writeFileSync(planPath, JSON.stringify(makePlan('reuse')));
     const env = allPlatformsEnv();
-    delete env.GITHUB_SHA;
     const result = spawnSync(process.execPath, [preflightScript, pkgVersion, '--only-plan', '--plan', planPath], {
       cwd: repoRoot,
       encoding: 'utf8',
@@ -509,7 +519,6 @@ describe('preflight.mjs build-only validation', () => {
     const planPath = path.join(root, 'plan.json');
     writeFileSync(planPath, JSON.stringify(makePlan('build')));
     const env = allPlatformsEnv();
-    delete env.GITHUB_SHA;
     const result = spawnSync(process.execPath, [preflightScript, pkgVersion, '--only-plan', '--plan', planPath], {
       cwd: repoRoot,
       encoding: 'utf8',
@@ -540,5 +549,112 @@ describe('preflight.mjs build-only validation', () => {
   test('sanity check: PRODUCT_IDS covers every desktop, server, WSL and Android product', () => {
     expect(PRODUCT_IDS.length).toBeGreaterThanOrEqual(16);
     expect(productDefinition('macos-arm64')).toBeTruthy();
+  });
+
+  test('refuses publishing a build-only plan or a source run with non-skipped *_build_only jobs', () => {
+    const buildOnlyPlan = validatePlan({ ...makePlan('reuse'), buildOnly: true });
+    const normalPlan = validatePlan(makePlan('reuse'));
+    const root = temporaryRoot();
+    const planFile = path.join(root, 'release-plan', 'release-plan.json');
+    mkdirSync(path.dirname(planFile), { recursive: true });
+    writeFileSync(planFile, JSON.stringify(buildOnlyPlan));
+
+    expect(() =>
+      readPublishPlan({
+        artifactsRoot: root,
+        env: {},
+        fileExists: existsSync,
+        readTextFile: (file) => readFileSync(file, 'utf8'),
+      })
+    ).toThrow(/build-only/u);
+    expect(() => resolvePublishRecoveryInputs({ flags: {}, plan: buildOnlyPlan })).toThrow(/build-only/u);
+    expect(() => assertPlansAgree(normalPlan, buildOnlyPlan)).toThrow(/buildOnly/u);
+
+    expect(() =>
+      assertSourceRunNotBuildOnly(
+        [
+          { conclusion: 'success', name: 'prepare', status: 'completed' },
+          { conclusion: 'success', name: 'macos_build_only / build', status: 'completed' },
+        ],
+        { runId: '999' }
+      )
+    ).toThrow(/999.*macos_build_only/u);
+
+    expect(
+      assertSourceRunNotBuildOnly(
+        [
+          { conclusion: 'success', name: 'prepare', status: 'completed' },
+          { conclusion: 'success', name: 'macos / build', status: 'completed' },
+          { conclusion: 'skipped', name: 'macos_build_only / build', status: 'completed' },
+        ],
+        { runId: '1000' }
+      )
+    ).toBe(true);
+  });
+
+  test('release-gpui-publish.yml and release-gpui-actions.mjs refuse build-only source runs', () => {
+    const publishWorkflow = loadWorkflow('.github/workflows/release-gpui-publish.yml');
+    expect(publishWorkflow.permissions).toEqual({ actions: 'read', contents: 'write' });
+    const steps = publishWorkflow.jobs.publish.steps;
+    const guardIndex = steps.findIndex((step) => step.name === 'Refuse to publish a build-only source run');
+    const downloadIndex = steps.findIndex((step) => String(step.uses ?? '').startsWith('actions/download-artifact'));
+    expect(guardIndex).toBeGreaterThan(0);
+    expect(guardIndex).toBeLessThan(downloadIndex);
+    expect(String(steps[guardIndex].run)).toContain('assertSourceRunNotBuildOnly');
+
+    const amendWorkflow = loadWorkflow('.github/workflows/release-amend-existing.yml');
+    expect(amendWorkflow.jobs.publish.permissions).toEqual({ actions: 'read', contents: 'write' });
+
+    const releaseWorkflow = loadWorkflow('.github/workflows/release-gpui.yml');
+    const planStep = releaseWorkflow.jobs.prepare.steps.find((step) => step.id === 'plan');
+    expect(String(planStep?.run ?? '')).toContain('--build-only');
+  });
+
+  test('code-server workflows attest before publishing and fail fast without id-token permission', () => {
+    for (const file of [
+      '.github/workflows/release-gpui-code-server.yml',
+      '.github/workflows/release-gpui-code-server-macos.yml',
+      '.github/workflows/release-gpui-code-server-windows.yml',
+    ]) {
+      const wf = loadWorkflow(file);
+      const job = Object.values(wf.jobs).find((candidate) => Array.isArray(candidate?.steps));
+      const steps = job.steps;
+      const requireStep = steps.find((step) => step.name === 'Require the components publishing token');
+      expect(String(requireStep?.run ?? ''), `${file} require step`).toContain('ACTIONS_ID_TOKEN_REQUEST_URL');
+      const attestIndex = steps.findIndex((step) =>
+        String(step.uses ?? '').startsWith('actions/attest-build-provenance')
+      );
+      const publishIndex = steps.findIndex((step) => step.name === 'Publish the immutable component');
+      expect(attestIndex, `${file} attest step`).toBeGreaterThan(-1);
+      expect(publishIndex, `${file} publish step`).toBeGreaterThan(-1);
+      expect(attestIndex, `${file} must attest before publishing`).toBeLessThan(publishIndex);
+    }
+  });
+
+  test('build workflows require id-token on planned releases and skip attestation only on standalone dispatch', () => {
+    for (const file of [
+      '.github/workflows/release-gpui-macos.yml',
+      '.github/workflows/release-gpui-windows.yml',
+      '.github/workflows/release-gpui-linux.yml',
+      '.github/workflows/release-gpui-android.yml',
+      '.github/workflows/release-gpui-gxserver.yml',
+      '.github/workflows/release-gpui-wsl-runtime.yml',
+    ]) {
+      const wf = loadWorkflow(file);
+      const job = Object.values(wf.jobs).find((candidate) =>
+        candidate?.steps?.some((step) => String(step.uses ?? '').startsWith('actions/attest-build-provenance'))
+      );
+      expect(job, `${file} missing attesting job`).toBeTruthy();
+      const steps = job.steps;
+      const checkStep = steps.find((step) => step.id === 'attest_ready');
+      expect(checkStep, `${file} missing attest_ready check`).toBeTruthy();
+      expect(String(checkStep.run)).toContain('ACTIONS_ID_TOKEN_REQUEST_URL');
+      expect(String(checkStep.run)).toContain('HAS_PLAN');
+      const attestSteps = steps.filter((step) => String(step.uses ?? '').startsWith('actions/attest-build-provenance'));
+      expect(attestSteps.length, `${file} missing attest step`).toBeGreaterThan(0);
+      for (const step of attestSteps) {
+        expect(String(step.if), `${file} ${step.name}`).toContain("steps.attest_ready.outputs.enabled == 'true'");
+      }
+    }
   });
 });
