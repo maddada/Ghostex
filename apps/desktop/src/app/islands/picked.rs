@@ -15,7 +15,7 @@ use gpui::{
     ParentElement as _, Styled as _, div, px,
 };
 
-use super::chats::shell_id;
+use super::chats::{shell_id, workspace_key};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
 use crate::app::model::GpuiPreferredAgentInterface;
@@ -114,6 +114,13 @@ impl GhostexGpuiApp {
     /// Whether `pane` waits, and for a terminal.
     pub(super) fn island_waits(&self, pane: ContentId) -> Option<bool> {
         self.picked_in(pane).map(|picked| picked.terminal)
+    }
+
+    /// The pane that waits for `row`.
+    pub(super) fn island_waiting_for(&self, row: &SessionKey) -> Option<ContentId> {
+        let mut picked = self.islands.picked.iter();
+        let picked = picked.find(|picked| picked.row.as_ref() == Some(row));
+        picked.map(|picked| picked.pane)
     }
 
     /// The row whose name the waiting pane has.
@@ -230,6 +237,19 @@ impl GhostexGpuiApp {
         picked.is_some_and(|picked| !picked.typed.trim().is_empty())
     }
 
+    /// Whether something typed for `chat` waits for its message box, which is not there yet or can't
+    /// take it.
+    pub(crate) fn island_text_waits_for_box(&self, chat: &SessionKey) -> bool {
+        let key = workspace_key(chat);
+        let opening = self.session_chat_openings.get(&key);
+        let texts = opening.map(|opening| [&opening.starts, &opening.typed]);
+        let keys = self.islands.contents.id_of(chat).map(shell_id);
+        self.island_typed_for(chat)
+            || texts.is_some_and(|texts| texts.iter().any(|text| !text.trim().is_empty()))
+            || self.pending_session_chat_composer_insert.contains_key(&key)
+            || keys.is_some_and(|keys| self.pending_session_chat_typed_keys.contains_key(&keys))
+    }
+
     /// Keeps what is typed in a pane that waits for a chat. Whether it is one.
     ///
     /// CDXC:Islands 2026-12-28 WHY:
@@ -338,9 +358,7 @@ impl GhostexGpuiApp {
         asked: Option<RowOpen>,
         cx: &mut Context<Self>,
     ) {
-        let mut picked = self.islands.picked.iter();
-        let waits = picked.find(|picked| picked.row.as_ref() == Some(row));
-        if let Some(pane) = waits.map(|picked| picked.pane) {
+        if let Some(pane) = self.island_waiting_for(row) {
             self.islands_go_to(pane, cx);
             return;
         }
@@ -386,7 +404,8 @@ impl GhostexGpuiApp {
             Some(RowOpen::Beside) | None => Vec::new(),
         };
         stage.update(cx, |stage, cx| {
-            stage.open_content(content, &place, &order, &over, cx)
+            stage.open_content(content, &place, &order, &over, cx);
+            stage.as_wide_as(content.id, Some(ContentKind::Chat), cx);
         });
         self.islands_reconcile(cx);
     }

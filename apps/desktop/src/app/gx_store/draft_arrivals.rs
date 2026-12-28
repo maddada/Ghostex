@@ -28,7 +28,7 @@ struct TrackedUntouchedDraft {
     /// Whatever session was selected before this draft opened, so a transient focus state before
     /// the brand-new draft arrives does not discard it prematurely.
     opened_from: Option<SessionKey>,
-    /// True once this draft has become the selected session at least once.
+    /// True once this draft has become the selected session at least once, or in Flow a pane.
     has_been_focused: bool,
 }
 
@@ -137,9 +137,15 @@ impl GhostexGpuiApp {
     }
 
     /// Whether `session` is still displayed in any visible pane (e.g. side-by-side split).
-    fn gx_store_draft_is_visible(&self, session: &SessionKey) -> bool {
+    ///
+    /// CDXC:Drafts 2026-12-29 DECISION:
+    /// User: "if I open a new chat, it closes right away when I click away from it. Don't do this, please, in Flow, because it breaks. It shouldn't do that because it's already showing in Flow, so we shouldn't close it automatically. We should only close automatically if we navigate away from it and it's completely empty, like we agreed before. If it's showing in Flow as one of the panes, we shouldn't close the draft chat." So in Flow every pane of the project in view shows, wherever the focus is and also while the strip is scrolled past it or the Inbox or a page covers it, and so does a chat popped out into a window of its own. Navigating away is going to another project, putting another chat in the pane, or closing the pane.
+    fn gx_store_draft_is_visible(&self, session: &SessionKey, cx: &gpui::Context<Self>) -> bool {
         #[cfg(not(ghostex_web))]
         {
+            if self.islands_on() {
+                return self.islands_show_draft(session, cx);
+            }
             self.gx_store
                 .core
                 .focus()
@@ -148,12 +154,14 @@ impl GhostexGpuiApp {
         }
         #[cfg(ghostex_web)]
         {
+            let _ = cx;
             self.open_session.as_ref() == Some(session)
         }
     }
 
     /// Checks the open `NativeChatView` for `session` (when mounted) to see whether the user has
-    /// typed text, attached anything, sent/queued a message, or changed any setup option.
+    /// typed text, attached anything, sent/queued a message, or changed any setup option. What was
+    /// typed before it had a message box counts too.
     pub(crate) fn gx_store_draft_chat_view_untouched(
         &self,
         session: &SessionKey,
@@ -161,6 +169,9 @@ impl GhostexGpuiApp {
     ) -> bool {
         #[cfg(not(ghostex_web))]
         {
+            if self.island_text_waits_for_box(session) {
+                return false;
+            }
             let machine_id = match &session.machine {
                 MachineId::Local => LOCAL_MACHINE_ID,
                 MachineId::Remote(id) => id.as_str(),
@@ -250,9 +261,9 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Runs whenever focus moves to another session (or Quick Automations): any tracked draft that
-    /// is no longer focused or visible is checked, kept if the user typed or changed anything, and
-    /// quietly removed otherwise.
+    /// Runs whenever focus moves to another session (or Quick Automations), and in Flow when a pane
+    /// goes: any tracked draft that is no longer focused or visible is checked, kept if the user
+    /// typed or changed anything, and quietly removed otherwise.
     pub(crate) fn gx_store_prune_untouched_drafts(&mut self, cx: &mut gpui::Context<Self>) {
         if self.gx_store.draft_arrivals.untouched_drafts.is_empty() {
             return;
@@ -280,13 +291,25 @@ impl GhostexGpuiApp {
             {
                 continue;
             }
-            if self.gx_store_draft_is_visible(&entry.session) {
+            if self.gx_store_draft_is_visible(&entry.session, cx) {
+                #[cfg(not(ghostex_web))]
+                {
+                    entry.has_been_focused |= self.islands_on();
+                }
                 keep.push(entry);
                 continue;
             }
             // Wait until either the draft has been focused at least once, or the user moved to a
-            // third session different from the one they started from.
-            if !entry.has_been_focused && selected == entry.opened_from && selected.is_some() {
+            // third session different from the one they started from. In Flow the user may have
+            // started from a page, which is no session.
+            #[cfg(not(ghostex_web))]
+            let from_page = self.islands_on();
+            #[cfg(ghostex_web)]
+            let from_page = false;
+            if !entry.has_been_focused
+                && selected == entry.opened_from
+                && (selected.is_some() || from_page)
+            {
                 keep.push(entry);
                 continue;
             }

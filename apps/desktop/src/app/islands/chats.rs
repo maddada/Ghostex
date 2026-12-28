@@ -358,6 +358,10 @@ impl GhostexGpuiApp {
         });
         self.persist_shell_layout_state();
         cx.notify();
+        if self.islands_on() {
+            // The pane of a draft may have closed beside the one with the focus.
+            self.gx_store_prune_untouched_drafts(cx);
+        }
     }
 
     /// Islands left the screen: its chats keep what they hold and stop working, and its terminals say
