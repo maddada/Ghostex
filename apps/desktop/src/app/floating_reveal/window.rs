@@ -68,6 +68,16 @@ impl Render for FloatingRevealWindow {
                 0.0
             };
             let sidebar_width = app.sidebar_width;
+            // Being pinned, the sidebar is drawn at the docked one's place in the main window, frame
+            // by frame with it (pin.rs).
+            let docked_place = app.floating_sidebar_drawn_docked().then(|| {
+                window.request_animation_frame();
+                let window_height = app.main_window_bounds.size.height.as_f32();
+                (
+                    WORK_AREA_FRAME_MARGIN - app.floating_reveal_top(content),
+                    window_height - WORK_AREA_FRAME_MARGIN,
+                )
+            });
             sync_overlay_window_glass(
                 window,
                 app.main_window_bounds.origin - app.floating_reveal_frame(width).origin,
@@ -109,6 +119,9 @@ impl Render for FloatingRevealWindow {
                                     .w(px(sidebar_width))
                                     .flex_shrink_0()
                                     .h_full()
+                                    .when_some(docked_place, |this, (top, height)| {
+                                        this.mt(px(top)).h(px(height))
+                                    })
                                     .child(app.render_native_sidebar_in_reveal(window, cx)),
                             )
                         })
@@ -265,6 +278,8 @@ impl GhostexGpuiApp {
     ) -> bool {
         #[cfg(target_os = "macos")]
         self.sync_floating_reveal_native_edge();
+        self.release_held_reveal(window);
+        self.finish_pinning_sidebar(cx);
         if !self.floating_reveal_eligible() {
             self.close_floating_reveal(cx);
             return false;
@@ -288,7 +303,6 @@ impl GhostexGpuiApp {
                 return false;
             }
         }
-        let _ = window;
         self.update_floating_reveal(false, false, cx);
         // An armed edge counts as active too: the panel opens on a deferred task, so the sweep that
         // asked for it has nothing to show yet and the slide would otherwise start a beat late.
@@ -626,6 +640,9 @@ impl GhostexGpuiApp {
         self.floating_reveal.edge_hovered = false;
         self.floating_reveal.requested_until = None;
         self.floating_reveal.want = FloatingRevealContent::default();
+        self.floating_reveal.pinning = false;
+        self.floating_reveal.docked_drawn = false;
+        self.floating_reveal.leaving = false;
         #[cfg(not(target_os = "macos"))]
         {
             self.floating_reveal.outside_since = None;

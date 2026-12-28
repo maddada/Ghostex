@@ -54,6 +54,29 @@ impl Computer {
         self.send(path, json!({ "params": params })).await
     }
 
+    async fn refuses(&self, path: &str) -> bool {
+        let routed = route_http(
+            self.state.clone(),
+            rpc_request(path, &self.state.auth_token, json!({ "params": {} })),
+            "follow-main".to_string(),
+        )
+        .await;
+        routed.response.status() != StatusCode::OK
+    }
+
+    fn skill(&self) -> std::path::PathBuf {
+        self.state
+            .paths
+            .agent_config_home_dir()
+            .join(".agents/skills/tidy-notes/SKILL.md")
+    }
+
+    fn write_skill(&self, words: &str) {
+        fs::create_dir_all(self.skill().parent().expect("folder")).expect("skill folder");
+        let text = format!("---\nname: tidy-notes\ndescription: Tidies notes.\n---\n{words}\n");
+        fs::write(self.skill(), text).expect("skill");
+    }
+
     async fn send(&self, path: &str, body: Value) -> Value {
         let routed = route_http(
             self.state.clone(),
@@ -511,4 +534,50 @@ async fn a_computer_made_the_main_one_by_mistake_keeps_its_own_copy() {
     assert_eq!(laptop.settings()["chatCopyOnSelect"], json!(false));
     meet(&mut main, &mut laptop).await;
     assert_eq!(main.settings()["chatCopyOnSelect"], json!(true));
+}
+
+#[tokio::test]
+async fn a_refused_go_back_changes_nothing_on_any_computer() {
+    let mut main = Computer::new("S1a", existing(json!({ "completionSound": "glass" }))).await;
+    let mut laptop = Computer::new("S2b", existing(json!({ "completionSound": "ping" }))).await;
+    main.write_skill("The office's words.");
+    laptop.write_skill("My own words.");
+    let words = |computer: &Computer| fs::read_to_string(computer.skill()).expect("skill");
+    follow(&mut main, &mut laptop).await;
+    main.call(
+        "/api/turnOnSettingsSync",
+        json!({ "switches": ["syncSoundsAndNotifications", "syncSkills"] }),
+    )
+    .await;
+    meet(&mut main, &mut laptop).await;
+    assert!(words(&laptop).contains("The office's words."));
+
+    // The skills folder can't be read right now.
+    let skills = laptop
+        .state
+        .paths
+        .agent_config_home_dir()
+        .join(".agents/skills");
+    let aside = skills.with_file_name("skills-aside");
+    fs::rename(&skills, &aside).expect("aside");
+    fs::write(&skills, "not a folder").expect("in the way");
+    assert!(laptop.refuses("/api/restoreSettingsSyncBackup").await);
+    fs::remove_file(&skills).expect("out of the way");
+    fs::rename(&aside, &skills).expect("back");
+    meet(&mut main, &mut laptop).await;
+    for computer in [&main, &laptop] {
+        assert_eq!(computer.settings()["completionSound"], json!("glass"));
+        assert_eq!(computer.settings()["syncSkills"], json!(true));
+        assert!(words(computer).contains("The office's words."));
+    }
+
+    laptop
+        .call("/api/restoreSettingsSyncBackup", json!({}))
+        .await;
+    laptop.app_saves().await;
+    meet(&mut main, &mut laptop).await;
+    assert_eq!(laptop.settings()["completionSound"], json!("ping"));
+    assert!(words(&laptop).contains("My own words."));
+    assert_eq!(main.settings()["completionSound"], json!("glass"));
+    assert!(words(&main).contains("The office's words."));
 }

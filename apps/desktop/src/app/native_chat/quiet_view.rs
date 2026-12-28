@@ -398,7 +398,9 @@ impl NativeChatView {
         let open: HashSet<&str> = new
             .iter()
             .filter(|next| {
-                next["empty"] != true && self.is_expanded(key(next), next["open"] == true)
+                next["empty"] != true
+                    && (self.is_expanded(key(next), next["open"] == true)
+                        || self.held_quiet_lines.contains(key(next)))
             })
             .map(key)
             .collect();
@@ -490,7 +492,9 @@ impl NativeChatView {
     }
 
     fn quiet_open(&self, line: &QuietStretch) -> bool {
-        !line.empty && self.is_expanded(&line.key, line.open)
+        !line.empty
+            && (self.is_expanded(&line.key, line.open)
+                || self.held_quiet_lines.contains(line.key.as_str()))
     }
 
     /// The gap row `index` keeps below it when a line changes it (transcript.rs): none on an opened

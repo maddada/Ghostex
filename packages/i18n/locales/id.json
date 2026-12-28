@@ -7803,7 +7803,7 @@
  "Show the unread notification count on the app icon in the Dock or taskbar.": "Tampilkan jumlah notifikasi belum dibaca di ikon aplikasi di Dock atau taskbar.",
  "Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).": "Tampilkan jumlah notifikasi belum dibaca di ikon aplikasi di Dock atau taskbar. Membutuhkan lonceng Notifikasi, mati secara default (Pengaturan > Ekstensi).",
  "Show the window buttons when the sidebar is collapsed": "Tampilkan tombol jendela saat bilah sisi diciutkan",
- "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.": "Tampilkan pekerjaan setelah balasan terbaru, atau giliran yang sedang berjalan, dalam keadaan terbuka alih-alih sebagai satu baris. Bagian ini terlipat saat balasan yang lebih baru datang.",
+ "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.": "Selama agen bekerja, tampilkan giliran yang sedang berjalan dalam keadaan terbuka alih-alih sebagai satu baris. Bagian ini terlipat begitu agen berhenti.",
  "Show them": "Tampilkan",
  "Show thinking in grey": "Tampilkan pemikiran dengan warna abu-abu",
  "Show this account's stats in the sidebar": "Tampilkan statistik akun ini di bilah sisi",

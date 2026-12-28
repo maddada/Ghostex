@@ -7797,7 +7797,7 @@
  "Show the unread notification count on the app icon in the Dock or taskbar.": "Okunmamış bildirim sayısını Dock'taki veya görev çubuğundaki uygulama simgesinde gösterin.",
  "Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).": "Okunmamış bildirim sayısını Dock'taki veya görev çubuğundaki uygulama simgesinde gösterin. Varsayılan olarak kapalı olan Bildirimler zilini gerektirir (Ayarlar > Eklentiler).",
  "Show the window buttons when the sidebar is collapsed": "Kenar çubuğu daraltıldığında pencere düğmelerini göster",
- "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.": "En yeni yanıttan sonraki işi veya çalışan turu tek satır yerine açık gösterin. Daha yeni bir yanıt geldiğinde katlanır.",
+ "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.": "Ajan çalışırken, süren turu tek satır yerine açık gösterin. Ajan durur durmaz katlanır.",
  "Show them": "Göster",
  "Show thinking in grey": "Düşünmeyi gri göster",
  "Show this account's stats in the sidebar": "Bu hesabın istatistiklerini kenar çubuğunda göster",

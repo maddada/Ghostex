@@ -7818,7 +7818,7 @@
  "Show the unread notification count on the app icon in the Dock or taskbar.": "Die Zahl ungelesener Benachrichtigungen am App-Symbol im Dock oder in der Taskleiste anzeigen.",
  "Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).": "Die Zahl ungelesener Benachrichtigungen am App-Symbol im Dock oder in der Taskleiste anzeigen. Erfordert die Benachrichtigungsglocke, standardmäßig aus (Einstellungen > Erweiterungen).",
  "Show the window buttons when the sidebar is collapsed": "Die Fensterschaltflächen anzeigen, wenn die Seitenleiste eingeklappt ist",
- "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.": "Die Arbeit nach der neuesten Antwort oder den laufenden Turn geöffnet statt als eine Zeile anzeigen. Sobald eine neuere Antwort kommt, wird sie eingeklappt.",
+ "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.": "Solange der Agent arbeitet, den laufenden Turn geöffnet statt als eine Zeile anzeigen. Sobald der Agent aufhört, wird er eingeklappt.",
  "Show them": "Anzeigen",
  "Show thinking in grey": "Denken in Grau anzeigen",
  "Show this account's stats in the sidebar": "Die Statistiken dieses Kontos in der Seitenleiste anzeigen",

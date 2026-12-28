@@ -721,7 +721,7 @@
     {
       "key": "chatQuietViewExpandLast",
       "title": "Expand the last turn in Quiet View",
-      "subtitle": "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.",
+      "subtitle": "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
       "section": "chatTranscript",

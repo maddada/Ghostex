@@ -200,7 +200,13 @@ impl Engine<'_> {
         let Some(baseline) = self.store.value_baselines.remove(prefix) else {
             return;
         };
-        let Some(copy) = &mut self.store.follow_backup else {
+        // While this computer is the main one, what it has is the user's own choice.
+        let Some(copy) = self
+            .store
+            .follow_backup
+            .as_mut()
+            .filter(|copy| !copy.closed)
+        else {
             return;
         };
         for (key, value) in baseline {

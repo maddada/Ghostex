@@ -1141,6 +1141,9 @@ fn main() {
             .join("cef-app.exe.manifest");
         println!("cargo:rerun-if-changed={}", windows_manifest.display());
         println!("cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFEST:EMBED");
+        // Our manifest already says asInvoker. Without this, LLD 19 joins its own copy into
+        // `ms_asmv1:level`, and Windows then refuses to start the helper.
+        println!("cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFESTUAC:NO");
         println!(
             "cargo:rustc-link-arg-bin=ghostex-gpui-cef-helper=/MANIFESTINPUT:{}",
             windows_manifest.display()

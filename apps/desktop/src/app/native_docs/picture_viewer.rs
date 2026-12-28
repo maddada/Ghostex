@@ -350,6 +350,8 @@ impl DocsPictureViewer {
 impl Render for DocsPictureViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ChatAppearance::current(&serde_json::Value::Null);
+        use crate::app::window::window_name::{file_name, name_window};
+        name_window(window, file_name(&self.path), cx);
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
