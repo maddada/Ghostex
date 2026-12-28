@@ -100,7 +100,14 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
     .map_err(|error| error.to_string())?;
     let body = json!({ "protocolVersion": 1, "params": params });
     let output = std::process::Command::new("curl")
-        .args(["-s", "-X", "POST", &format!("{base}{path}")])
+        .args([
+            "-s",
+            "--max-time",
+            "15",
+            "-X",
+            "POST",
+            &format!("{base}{path}"),
+        ])
         .args(["-H", &format!("authorization: Bearer {}", token.trim())])
         .args(["-H", "content-type: application/json"])
         .args(["-H", "x-gxserver-protocol-version: 1"])

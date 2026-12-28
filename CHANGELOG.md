@@ -4,7 +4,7 @@
 
 ### ⚙️ Settings
 
-- **Agent Permissions is easier to read.** Settings > Agent Permissions now goes from what agents may do, through what they did, to what always asks you. Each level says with a ✓ or a ? what runs and what asks, and its switches are behind one row, Fine-tune this level. Exceptions lists only the projects, GBots and agents with a level of their own: Add exception gives one its own level, and This computer's level takes it off again. Nothing about your permissions changes.
+- **Agent Permissions is easier to read.** Settings > Agent Permissions now goes from what agents may do, through what they did, to what always asks you. Each level says with a ✓ or a ? what runs and what asks, and its switches are behind one row, Fine-tune this level. Exceptions lists only the projects, GBots and agents with a level of their own: Add exception gives a project or GBot its own level, and the first choice in its menu takes it off again. An agent's own mode is still changed in Settings > Agents. Nothing about your permissions changes.
 
 ## 15.0.0 - 2026-12-28
 

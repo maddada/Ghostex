@@ -570,12 +570,24 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     .detach();
                     return;
                 }
-                // Another computer's Agent Permissions, answered by the same gxserver as this one's.
+                // Another computer's Agent Permissions, read from the same gxserver as this one's.
+                // A save would change that server under another computer's name, so it is refused.
                 if host_state.starts_with("machines-which-permissions")
                     && settings_sync::gxserver_rpc_available()
                 {
-                    let result = settings_sync::rpc(&path, &params);
-                    cx.defer(move |cx| reply(result, cx));
+                    if params["op"] != "read" {
+                        let refused = "This preview only reads another computer's settings.";
+                        cx.defer(move |cx| reply(Err(refused.to_string()), cx));
+                        return;
+                    }
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result = background
+                            .spawn(async move { settings_sync::rpc(&path, &params) })
+                            .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
                     return;
                 }
                 let result = settings_mac_permissions::remote_rpc(&host_state, &path, &params)

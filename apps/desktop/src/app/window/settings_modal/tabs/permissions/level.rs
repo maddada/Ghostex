@@ -91,10 +91,18 @@ impl PermissionsTab {
     ) -> AnyElement {
         let values = self.values(cx);
         let current = computer_level(values.map());
-        let deletes_checked = delete_check_on(values.map());
         let cards = PermissionLevel::ALL
             .into_iter()
-            .map(|level| self.level_card(p, level, level == current, deletes_checked, cx))
+            .map(|level| {
+                let selected = level == current;
+                // A card that isn't picked says what picking it sets.
+                let deletes_checked = if selected {
+                    delete_check_on(values.map())
+                } else {
+                    delete_check_on(&level.preset_patch(""))
+                };
+                self.level_card(p, level, selected, deletes_checked, cx)
+            })
             .collect::<Vec<_>>();
         let description = match &self.machine_name {
             Some(name) if self.machine.is_some() => ghostex_i18n::tr_args(

@@ -10,7 +10,7 @@ use super::super::super::super::gbot_settings_modal::{
 };
 use super::super::super::fields::{
     DropdownAlign, DropdownRow, DropdownState, description_info_button, searchable_dropdown,
-    settings_list_item, settings_note_row, settings_select, toggle_dropdown,
+    settings_list_item, settings_note_row, settings_select_described, toggle_dropdown,
 };
 use super::super::agents::logos::agent_icon;
 use super::super::agents::model::{AgentButton, agents_from_hud, supports_accept_all};
@@ -42,10 +42,53 @@ struct Candidate {
     name: String,
     /// The level's word in its own dropdown; `None` follows the computer.
     own: Option<String>,
+    /// A level picked for it that isn't confirmed yet, in the same words.
+    saving: Option<String>,
     /// How much it may do, to sort by.
     rank: usize,
-    /// A GBot that runs on another computer.
-    elsewhere: bool,
+    /// Where its level comes from while it has none of its own.
+    follows: Follows,
+}
+
+/// Where the level of something with none of its own comes from.
+#[derive(Clone, Copy)]
+enum Follows {
+    ThisComputer(PermissionLevel),
+    Agent(PermissionLevel),
+    Project(PermissionLevel),
+    /// A GBot that runs on another computer, whose level isn't known here.
+    ItsComputer,
+}
+
+impl Follows {
+    fn label(self) -> &'static str {
+        match self {
+            Follows::ThisComputer(_) => "This computer's level",
+            Follows::Agent(_) => "Its agent's level",
+            Follows::Project(_) => "Its project's level",
+            Follows::ItsComputer => "Its computer's level",
+        }
+    }
+
+    fn level(self) -> Option<PermissionLevel> {
+        match self {
+            Follows::ThisComputer(level) | Follows::Agent(level) | Follows::Project(level) => {
+                Some(level)
+            }
+            Follows::ItsComputer => None,
+        }
+    }
+
+    fn this_computer(self) -> bool {
+        matches!(self, Follows::ThisComputer(_))
+    }
+}
+
+impl Candidate {
+    /// It has a level of its own, or one that is being saved or taken off.
+    fn listed(&self) -> bool {
+        self.own.is_some() || self.saving.is_some()
+    }
 }
 
 /// A GBot's own levels beside the computer's, by how much they allow.
@@ -63,15 +106,71 @@ fn add_exception_state(page: &mut PermissionsTab) -> &mut DropdownState {
 
 impl PermissionsTab {
     pub(super) fn read_gbots(&mut self, cx: &mut Context<Self>) {
-        self.gbots_call(json!({ "op": "list" }), cx);
+        self.load_gbots(false, cx);
     }
 
-    /// One `/api/gbots` call on this computer; a change reads the list again after it.
-    fn gbots_call(&mut self, params: Value, cx: &mut Context<Self>) {
+    fn load_gbots(&mut self, after_save: bool, cx: &mut Context<Self>) {
+        let level = computer_level(self.values(cx).map());
+        self.gbots_call(
+            json!({ "op": "list" }),
+            move |page, result, _cx| match result {
+                Ok(answer) => {
+                    page.gbots = answer["bots"].as_array().cloned().unwrap_or_default();
+                    page.gbots_level = Some(level);
+                }
+                // The list from before the save stays: it still names every level of a GBot's own.
+                Err(error) if after_save => {
+                    page.error.get_or_insert(error);
+                }
+                // GBots are off here: there is nothing to list.
+                Err(_) => {
+                    page.gbots.clear();
+                    page.gbots_level = None;
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Saves a GBot's level. Its row stays, with the level picked, until gxserver confirms it.
+    fn save_gbot_level(&mut self, bot_id: String, approval: String, cx: &mut Context<Self>) {
+        self.gbot_saves.insert(bot_id.clone(), approval.clone());
+        self.gbots_call(
+            json!({ "op": "edit", "bot": bot_id, "approval": approval }),
+            move |page, result, cx| {
+                // A level picked since then is still being saved.
+                if page.gbot_saves.get(&bot_id) == Some(&approval) {
+                    page.gbot_saves.remove(&bot_id);
+                }
+                match result {
+                    Ok(answer) => {
+                        page.error = None;
+                        let saved = &answer["bot"];
+                        let listed = page.gbots.iter_mut().find(|bot| bot["botId"] == *bot_id);
+                        if let Some(bot) = listed
+                            && saved.is_object()
+                        {
+                            *bot = saved.clone();
+                        }
+                    }
+                    Err(error) => page.error = Some(error),
+                }
+                page.load_gbots(true, cx);
+            },
+            cx,
+        );
+    }
+
+    /// One `/api/gbots` call on this computer.
+    fn gbots_call(
+        &mut self,
+        params: Value,
+        answered: impl FnOnce(&mut Self, Result<Value, String>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if !self.store.read(cx).request().gxserver_rpc_available {
             return;
         }
-        let read = params["op"] == "list";
         let this = cx.weak_entity();
         store_machine_gxserver_rpc(
             &self.store.clone(),
@@ -81,21 +180,7 @@ impl PermissionsTab {
             CALL_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    match result {
-                        Ok(answer) if read => {
-                            page.gbots = answer["bots"].as_array().cloned().unwrap_or_default();
-                        }
-                        Ok(_) => {
-                            page.error = None;
-                            page.read_gbots(cx);
-                        }
-                        // GBots are off here: there is nothing to list.
-                        Err(_) if read => page.gbots.clear(),
-                        Err(error) => {
-                            page.error = Some(error);
-                            page.read_gbots(cx);
-                        }
-                    }
+                    answered(page, result, cx);
                     cx.notify();
                 });
             },
@@ -103,8 +188,48 @@ impl PermissionsTab {
         );
     }
 
+    /// Where a GBot's new chats get their level when it has none of its own, and that level: its
+    /// agent's before its project's before this computer's (`followed_level` in
+    /// server/src/gbots/level.rs).
+    fn gbot_follows(
+        &self,
+        bot: &Value,
+        agents: &[(AgentButton, PermissionLevel)],
+        cx: &App,
+    ) -> Follows {
+        if bot["computer"]
+            .as_str()
+            .is_some_and(|computer| computer != "this")
+        {
+            return Follows::ItsComputer;
+        }
+        let values = self.values(cx);
+        let agent = agents
+            .iter()
+            .find(|(agent, _)| bot["agentId"] == *agent.agent_id);
+        if let Some((_, level)) = agent {
+            return Follows::Agent(*level);
+        }
+        let project = bot["projectId"].as_str().unwrap_or_default();
+        if let Some(level) = project_override(values.map(), project) {
+            return Follows::Project(level);
+        }
+        // An agent whose own command skips asking has no mode to read here; gxserver knows it.
+        let answered = bot["followedLevel"]
+            .as_str()
+            .and_then(PermissionLevel::parse);
+        match answered {
+            Some(level) if self.gbots_level.is_some_and(|read| read != level) => {
+                Follows::Agent(level)
+            }
+            _ => Follows::ThisComputer(computer_level(values.map())),
+        }
+    }
+
     fn candidates(&self, cx: &App) -> Vec<Candidate> {
         let values = self.values(cx);
+        let agents = self.agents_with_a_level(cx);
+        let computer = computer_level(values.map());
         let projects = self
             .autopilot
             .iter()
@@ -117,8 +242,9 @@ impl PermissionsTab {
                     follower: Follower::Project(id.to_string()),
                     name: project["name"].as_str().unwrap_or(id).to_string(),
                     own: own.map(|level| level.as_str().to_string()),
+                    saving: None,
                     rank: own.map_or(0, |level| level as usize),
-                    elsewhere: false,
+                    follows: Follows::ThisComputer(computer),
                 })
             });
         // A gxserver that can't follow the computer answers no level to follow.
@@ -128,14 +254,14 @@ impl PermissionsTab {
             .filter(|bot| bot["followedLevelLabel"].is_string());
         let gbots = gbots.filter_map(|bot| {
             let approval = gbot_approval_of(bot);
+            let id = bot["botId"].as_str()?;
             Some(Candidate {
-                follower: Follower::Gbot(bot["botId"].as_str()?.to_string()),
+                follower: Follower::Gbot(id.to_string()),
+                saving: self.gbot_saves.get(id).cloned(),
                 name: bot["name"].as_str().unwrap_or("GBot").to_string(),
                 rank: gbot_rank(&approval),
                 own: (approval != GBOT_FOLLOW).then_some(approval),
-                elsewhere: bot["computer"]
-                    .as_str()
-                    .is_some_and(|computer| computer != "this"),
+                follows: self.gbot_follows(bot, &agents, cx),
             })
         });
         projects.chain(gbots).collect()
@@ -167,15 +293,15 @@ impl PermissionsTab {
         let follows = |gbots: bool| {
             candidates
                 .iter()
-                .filter(|candidate| candidate.own.is_none() && !is_adding(candidate))
-                .filter(|candidate| !candidate.elsewhere)
+                .filter(|candidate| !candidate.listed() && !is_adding(candidate))
+                .filter(|candidate| candidate.follows.this_computer())
                 .filter(|candidate| matches!(candidate.follower, Follower::Gbot(_)) == gbots)
                 .count()
         };
         let following = following_line(follows(false), follows(true));
         let mut listed: Vec<(bool, usize, AnyElement)> = Vec::new();
         for candidate in &candidates {
-            if candidate.own.is_some() || is_adding(candidate) {
+            if candidate.listed() || is_adding(candidate) {
                 let row = self.exception_row(p, candidate, window, cx);
                 listed.push((candidate.own.is_none(), candidate.rank, row));
             }
@@ -194,9 +320,16 @@ impl PermissionsTab {
                 "Your projects show here once Ghostex's background service answers.",
             ));
         } else if none {
+            // GBots that couldn't be read, or follow something else, are not in that claim.
+            let gbots_follow = self.gbots_level.is_some()
+                && candidates.iter().all(|it| it.follows.this_computer());
             rows.push(settings_note_row(
                 p,
-                "None. All your projects and GBots follow this computer.",
+                if gbots_follow {
+                    "None. All your projects and GBots follow this computer."
+                } else {
+                    "None. All your projects follow this computer."
+                },
             ));
         } else if let Some(following) = following {
             rows.push(settings_note_row(p, following));
@@ -219,11 +352,7 @@ impl PermissionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = candidate.follower.row_id();
-        let follow = if candidate.elsewhere {
-            "Its computer's level"
-        } else {
-            "This computer's level"
-        };
+        let follow = candidate.follows.label();
         let (icon, detail, info, options) = match &candidate.follower {
             Follower::Project(_) => (
                 PROJECT_ICON,
@@ -251,11 +380,22 @@ impl PermissionsTab {
             ),
         };
         let current = candidate
-            .own
+            .saving
             .clone()
+            .or_else(|| candidate.own.clone())
             .unwrap_or_else(|| options[0].value.clone());
+        // Under a GBot's first choice: the level it gets from there.
+        let from_there = matches!(candidate.follower, Follower::Gbot(_))
+            .then(|| candidate.follows.level())
+            .flatten()
+            .map(|level| level.label().to_string());
+        let options = options
+            .into_iter()
+            .enumerate()
+            .map(|(index, it)| (it, from_there.clone().filter(|_| index == 0)))
+            .collect::<Vec<_>>();
         let follower = candidate.follower.clone();
-        let select = settings_select(
+        let select = settings_select_described(
             self,
             p,
             id,
@@ -329,28 +469,19 @@ impl PermissionsTab {
         cx: &mut Context<Self>,
     ) {
         let follows = value.is_empty() || value == GBOT_FOLLOW;
-        let listed = |candidate: &Candidate| candidate.follower == *follower;
-        let own = self
+        let only_added = self
             .candidates(cx)
-            .into_iter()
-            .find(listed)
-            .and_then(|it| it.own);
+            .iter()
+            .any(|candidate| candidate.follower == *follower && !candidate.listed());
         // Nothing to take off: it was only being added.
-        if follows && own.is_none() {
+        if follows && only_added {
             self.adding_exception = None;
             cx.notify();
             return;
         }
         match follower {
             Follower::Project(id) => self.set_project_level(id.clone(), value, window, cx),
-            Follower::Gbot(id) => {
-                // In the list at once; the answer reads the GBots again.
-                if let Some(bot) = self.gbots.iter_mut().find(|bot| bot["botId"] == **id) {
-                    bot["followsLevel"] = json!(follows);
-                    bot["approval"] = json!(value);
-                }
-                self.gbots_call(json!({ "op": "edit", "bot": id, "approval": value }), cx)
-            }
+            Follower::Gbot(id) => self.save_gbot_level(id.clone(), value, cx),
         }
         cx.notify();
     }
@@ -364,10 +495,10 @@ impl PermissionsTab {
         let menu_open = [&self.fields.open_select, &self.fields.pending_open_select]
             .into_iter()
             .any(|open| open.as_deref() == Some(id));
-        let has_own = candidates
+        let listed = candidates
             .iter()
-            .any(|candidate| candidate.follower == *follower && candidate.own.is_some());
-        if has_own || (!menu_open && self.notice == Notice::Closed) {
+            .any(|candidate| candidate.follower == *follower && candidate.listed());
+        if listed || (!menu_open && self.notice == Notice::Closed) {
             self.adding_exception = None;
         }
     }
@@ -382,7 +513,7 @@ impl PermissionsTab {
         let query = self.add_exception.query(cx);
         let mut free = candidates
             .iter()
-            .filter(|candidate| candidate.own.is_none())
+            .filter(|candidate| !candidate.listed())
             .peekable();
         free.peek()?;
         let (kept, rows): (Vec<Follower>, Vec<DropdownRow>) = free

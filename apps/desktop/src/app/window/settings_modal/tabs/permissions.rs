@@ -61,6 +61,7 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -123,6 +124,10 @@ pub(crate) struct PermissionsTab {
     security: Entity<super::security::SecurityTab>,
     /// This computer's GBots as `/api/gbots {op:"list"}` answered them (exceptions.rs).
     gbots: Vec<Value>,
+    /// This computer's level when that list was read; `None` before the first answer.
+    gbots_level: Option<PermissionLevel>,
+    /// The levels picked for GBots that gxserver hasn't confirmed yet, by GBot (exceptions.rs).
+    gbot_saves: BTreeMap<String, String>,
     /// The menu of Add exception, and the project or GBot picked there that has no level yet.
     add_exception: DropdownState,
     adding_exception: Option<exceptions::Follower>,
@@ -264,6 +269,8 @@ impl PermissionsTab {
             steps_open: false,
             security,
             gbots: Vec::new(),
+            gbots_level: None,
+            gbot_saves: BTreeMap::new(),
             add_exception: DropdownState::default(),
             adding_exception: None,
             raise_refused: false,
@@ -1081,8 +1088,8 @@ impl Render for PermissionsTab {
         // A search that matches the switches of a closed row shows them in place.
         let searching = search.tab.is_searching;
         let remote = self.machine.is_some();
-        // What is wrong comes first.
-        if !remote && !searching {
+        // What is wrong comes first; a search that finds the log keeps the warning with it.
+        if !remote && shown("agentChanges") {
             let warning = self
                 .security
                 .update(cx, |security, cx| security.log_changed_card(&p, cx));
