@@ -5,14 +5,14 @@
    A page that asks nothing has this same bar with Seen in Submit's place and no count (the LivePages 2026-12-27 DECISION on SEEN_FOOTER in kit.rs).
    Where it is drawn (`data-gx-bar` on <html>): `window`, the page's window draws it in its own row of round buttons (`__ghostexHostBar`, apps/desktop/src/app/window/visual_page_modal/send_bar.js); `top`, a thin row the page draws itself where there is no such row (a browser, the Files view, Catch up, and the page windows of older apps); `bottom`, flat on the bottom edge of a phone.
    The buttons in the page stay the real ones wherever they are drawn: the window shows a copy of the bar's children (`items`) and presses them through `barPress`, so a button added to the bar shows up in every place, the installed apps included. Give it `data-gx-item="<id>"`, and its words through `barText(el, long, short)`.
-   What gives way when the row is tight (`data-gx-fold`, one step at a time): the (i), Ask for changes into the ⋯ menu (on a phone, after the count's long words; it floats beside Submit elsewhere since 2026-12-26, the DECISION in kit/setup.js), nothing at step 3 (Skip all's until 2026-12-24; the windows of installed apps count it), the count's long words, the main button's long words.
+   What gives way when the row is tight (`data-gx-fold`, one step at a time): nothing at step 1 (the (i)'s until 2026-12-28), Ask for changes into the ⋯ menu (on a phone, after the count's long words; it floats beside Submit elsewhere since 2026-12-26, the DECISION in kit/setup.js), nothing at step 3 (Skip all's until 2026-12-24); the windows of installed apps count both, the count's long words, the main button's long words.
    SEE-ALSO: apps/desktop/src/app/window/visual_page_modal/send_bar.rs (the window's drawing and the same steps). */
 function barText(e,long,short){
   if(short==null)short=long;
   if(e.__gxLong===long&&e.__gxShort===short)return;
   e.__gxLong=long;e.__gxShort=short;e.textContent=long;
 }
-function sendBar(root,bar,send,label,count,status,info,panels){
+function sendBar(root,bar,send,label,count,status,panels){
   var html=document.documentElement,host=typeof window.__ghostexHostBar==="function"?window.__ghostexHostBar:null;
   var phoneApp=!!window.ReactNativeWebView;
   /* A phone app whose own ⋯ menu has Ask for changes says so on <html>, and the page leaves it there; phones that never say keep it in the page. One that says `data-gx-ask-bar` as well wants it left of Submit, and asks `askInBar` whether the page has it. */
@@ -45,8 +45,7 @@ function sendBar(root,bar,send,label,count,status,info,panels){
     if(!menu.hidden){e.preventDefault();e.stopPropagation();menu.hidden=true;more.focus();}
     else if(!noteCard.hidden){e.preventDefault();e.stopPropagation();noteCard.hidden=true;}
   },true);
-  function note(text,error,isInfo){noteCard.textContent=text||"";noteCard.__gxInfo=!!isInfo;noteCard.classList.toggle("gx-error",!!error);noteCard.hidden=!text;}
-  info.addEventListener("click",function(){if(!noteCard.hidden&&noteCard.__gxInfo){noteCard.hidden=true;return;}hideTip();menu.hidden=true;note(info.getAttribute("aria-label"),false,true);});
+  function note(text,error){noteCard.textContent=text||"";noteCard.classList.toggle("gx-error",!!error);noteCard.hidden=!text;}
   /* What the row says instead of the count: a few words, with the whole sentence under it when there is more to say. */
   function say(long,short,full,error){
     barText(status,long||"",short==null?long||"":short);
@@ -99,20 +98,21 @@ function sendBar(root,bar,send,label,count,status,info,panels){
       var at=parseFloat(cs[side]);if(!(at>=0&&at<60))return;
       if(cs.position==="fixed"){if(side==="top"?e.getBoundingClientRect().top>60:e.getBoundingClientRect().bottom<innerHeight-60)return;}
       else for(var p=e.parentElement;p&&p!==document.body;p=p.parentElement){var o=getComputedStyle(p).overflowY;if(o==="auto"||o==="scroll"||o==="hidden")return;}
-      e.__gxEdge=[side,e.style.getPropertyValue(side),e.style.getPropertyPriority(side)];e.setAttribute("data-gx-edge","");e.style.setProperty(side,"calc("+at+"px + var(--gx-bar-"+side+",0px))","important");
+      e.__gxEdge=[side,e.style.getPropertyValue(side),e.style.getPropertyPriority(side)];e.setAttribute("data-gx-edge","");e.style.setProperty(side,"calc("+at+"px + "+(side==="top"?"var(--gx-bar-over,var(--gx-bar-top,0px))":"var(--gx-bar-bottom,0px)")+")","important");
     });
   }
   /* The bar's children as the window draws them. */
   function items(){
     if(bar.hasAttribute("data-gx-preview-hidden"))return[];
-    var said=bar.classList.contains("gx-said");
-    return Array.prototype.map.call(bar.children,function(c){
-      if(c===more||c.hidden||c===count&&(said||!count.__gxLong)||c===status&&!said||c===info&&(said||closed))return null;
+    var said=bar.classList.contains("gx-said"),all=Array.prototype.map.call(bar.children,function(c){
+      if(c===more||c.hidden||c===count&&(said||!count.__gxLong)||c===status&&!said)return null;
       var button=c.tagName==="BUTTON"||c.classList.contains("gx-opens"),long=c.__gxLong!=null?c.__gxLong:c.textContent.trim();
-      return{id:c.getAttribute("data-gx-item"),kind:c===info?"info":button?"button":"text",label:c===info?c.getAttribute("aria-label"):long,short:c.__gxShort!=null?c.__gxShort:long,
+      return{id:c.getAttribute("data-gx-item"),kind:button?"button":"text",label:long,short:c.__gxShort!=null?c.__gxShort:long,
         tone:c.classList.contains("gx-error")?"error":c.classList.contains("gx-all")?"good":"",disabled:!!c.disabled,tip:c.getAttribute("data-gx-tip")||"",keys:c.getAttribute("data-gx-tip-keys")||"",
         focused:document.activeElement===c&&c.matches(":focus-visible")};
     }).filter(function(i){return i&&i.id;});
+    /* A page without questions has nothing to say here until it is seen. The window takes no items at all for a page without a bar, and would offer Ask for changes in its own menu beside the page's button, so it gets a count without words, which it does not draw. */
+    return all.length?all:[{id:"count",kind:"text",label:"",short:""}];
   }
   /* The window's own round buttons come after the bar for the Tab key too: the page has the keyboard, so it holds a button for each, unseen, and the window draws the focus on the real one and presses it. */
   var windowKeys=null;
@@ -138,7 +138,7 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   if(window.ResizeObserver){var sized=new ResizeObserver(column);[html,document.body,root,float].forEach(function(e){sized.observe(e);});}
   /* Submit floats in the middle of the page's column (`column`) with Ask for changes left of it, or both sit in a phone's bar. The rest of the row is in the order the reader sees it, so the Tab key follows it: the count is always furthest from the window's edge. Nothing is moved that is in its place already, which would take the focus from it. */
   function seat(){
-    var low=place==="bottom",ask=askButton(),order=[count,status,info,low?ask:null,more].filter(Boolean),held=document.activeElement;
+    var low=place==="bottom",ask=askButton(),order=[count,status,low?ask:null,more].filter(Boolean),held=document.activeElement;
     if(!low&&html.getAttribute("data-gx-controls")==="right")order.reverse();
     if(low)order.push(send);else [ask,send].filter(Boolean).forEach(function(b,i){if(float.children[i]!==b)float.insertBefore(b,float.children[i]||null);});
     if(order.some(function(c,i){return bar.children[i]!==c;}))bar.append.apply(bar,order);
@@ -157,6 +157,8 @@ function sendBar(root,bar,send,label,count,status,info,panels){
       var from=p==="bottom"?(foldable().length?1:2):0;for(var n=from;n<=LAST;n++){setFold(n);if(fits())break;}
       if(!menu.hidden&&!bar.classList.contains("gx-has-more"))menu.hidden=true;}
     else shorten();
+    /* A row with nothing to say yet covers nothing of the page that scrolls under it. */
+    set("data-gx-bar-empty",p==="top"&&!bar.classList.contains("gx-said")&&!count.__gxLong?"":null);
     if(p==="bottom")html.style.setProperty("--gx-bar-bottom",bar.offsetHeight+"px");else html.style.removeProperty("--gx-bar-bottom");
     if(moved){paint();clearEdge();}
     tell();

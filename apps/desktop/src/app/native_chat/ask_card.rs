@@ -946,14 +946,14 @@ impl NativeChatView {
 }
 
 /// What a question form's footer says about the questions left blank; the footer shows it behind an
-/// (i) icon (`ask_info_hint`). The phone's copy is QuestionForm.tsx `SKIPPED_HINT`, the page kit's
-/// is server/src/visual_pages/kit.rs.
+/// (i) icon (`ask_info_hint`). The phone's copy is QuestionForm.tsx `SKIPPED_HINT`; a Live page says
+/// it in its Submit button's tooltip (server/src/visual_pages/kit/setup.js `sendTip`).
 pub(super) const SKIPPED_HINT: &str = "Questions you leave blank are sent as skipped.";
 
 /// A small (i) icon whose quick tooltip says `hint`, for a footer note that is not worth a line of its
 /// own.
 ///
-/// CDXC:SessionChat 2026-10-24 DECISION: User: "remove the text about skipped (add i icon there for that)". The question form's footer no longer prints "Questions you leave blank are sent as skipped." (five lines on the phone); a small (i) icon stands in its place, before the buttons, and shows the sentence in a tooltip on hover here, on a tap on the phone (QuestionForm.tsx `InfoHint`) and on the HTML question pages (server/src/visual_pages/kit.rs `.gx-send-info`). The buttons keep their size and place. Status messages (Sending, Queued, a send error) still print as text.
+/// CDXC:SessionChat 2026-10-24 DECISION: User: "remove the text about skipped (add i icon there for that)". The question form's footer no longer prints "Questions you leave blank are sent as skipped." (five lines on the phone); a small (i) icon stands in its place, before the buttons, and shows the sentence in a tooltip on hover here, on a tap on the phone (QuestionForm.tsx `InfoHint`). Live pages had the same icon until the LivePages 2026-12-28 DECISION in server/src/visual_pages/kit/setup.js. The buttons keep their size and place. Status messages (Sending, Queued, a send error) still print as text.
 pub(super) fn ask_info_hint(hint: &'static str, p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
     div()
