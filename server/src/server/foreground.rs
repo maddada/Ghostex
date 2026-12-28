@@ -381,6 +381,7 @@ pub async fn run_gxserver_foreground(
         repository_clone_jobs: RepositoryCloneJobManager::default(),
         session_chat_followers: Arc::new(Mutex::new(HashMap::new())),
         session_chat_option_cache: Arc::new(Mutex::new(HashMap::new())),
+        sessions_list_cache: Arc::new(super::sessions_list_stream::SessionsListCache::default()),
         settings_patch_queue: Default::default(),
         share_manager: Arc::new(crate::sharing::ShareManager::new(
             paths.root_dir.clone(),
@@ -624,6 +625,8 @@ pub async fn run_gxserver_foreground(
     // What the first snapshots show of Issues Workflow, so the first pass sends only real changes.
     super::work_mode_sync::record_work_mode_baseline_at_startup(&state);
     startup_gate.step("starting its background runtimes");
+    // Before anything below can tell the user something.
+    super::inbox_http::publish_mutes(&state);
     state.automation_runtime.attach_app_state(&state);
     state.automation_runtime.start(shutdown_tx.subscribe());
     state.delayed_send_runtime.start(

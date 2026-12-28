@@ -13,8 +13,8 @@ use gpui_component::ElementExt as _;
 use gpui_component::v_flex;
 
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_ALL_PANES_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection, is_rail_foot_item,
-    is_rail_window_item, rail_item,
+    RAIL_ALL_PANES_ITEM, RAIL_FLOW_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection,
+    is_rail_foot_item, is_rail_window_item, rail_item,
 };
 
 use super::fold::{rail_attention_dot, rail_fold_clip};
@@ -120,7 +120,7 @@ pub(crate) fn window_lights_tab(left: f32, top: f32) -> crate::app::element::Wor
     }
 }
 
-/// The straight 2px horizontal drop-reorder line (matching `native_sidebar/drag.rs::drop_line`).
+/// The straight 2px horizontal drop-reorder line (matching `native_sidebar/drop_lines.rs`).
 const RAIL_DROP_LINE_HEIGHT: f32 = 2.0;
 const RAIL_DROP_LINE_COLOR: u32 = 0x60a5fa;
 /// Padding above and below each rail slot so `pb + border_t + pt == RAIL_GAP` and the 2px drop
@@ -146,7 +146,7 @@ const RAIL_DASHED_LINE: f32 = 7.0;
 /// CDXC:Sidebar 2026-11-22 DECISION:
 /// User: the curved drop-position line (from `border_t_2` on a rounded rail button) looked wrong;
 /// use a plain straight horizontal line between icons (and separators), matching the sidebar's
-/// drag-reorder line (`native_sidebar/drag.rs::drop_line`).
+/// drag-reorder line (`native_sidebar/drop_lines.rs`).
 pub(super) fn rail_drop_slot(
     child: AnyElement,
     drop_target: Option<RailDropTarget>,
@@ -966,6 +966,14 @@ impl GhostexGpuiApp {
         // The chord goes last, where the tooltip draws a trailing "(⌘P)" as its key icons.
         let tooltip = match rail_item_hotkey(&key) {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
+            #[cfg(not(ghostex_web))]
+            None if key == RAIL_FLOW_ITEM && self.flow_button_goes_to_classic() => {
+                ghostex_i18n::tr("Switch to Classic").to_string()
+            }
+            #[cfg(not(ghostex_web))]
+            None if key == RAIL_FLOW_ITEM && !self.islands_on() => {
+                ghostex_i18n::tr("Switch to Flow").to_string()
+            }
             // The web build has no Flow, so no overview.
             #[cfg(not(ghostex_web))]
             None if key == RAIL_ALL_PANES_ITEM => {

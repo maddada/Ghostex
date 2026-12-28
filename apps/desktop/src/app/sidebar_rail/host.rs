@@ -405,7 +405,9 @@ impl GhostexGpuiApp {
                 .dispatch_native_sidebar_ui(sidebar_action(ghostex_gx_core::COMMANDS_ACTION), cx),
             "agentsHub" => self.toggle_takeover_page(TakeoverPage::AgentsHub, window, cx),
             "classic" => self.choose_window_kind(false, cx),
-            "flow" => self.choose_window_kind(true, cx),
+            // In Flow already, and no Classic to go to: not even the notice about the way back.
+            "flow" if self.islands_on() && !self.flow_button_goes_to_classic() => {}
+            "flow" => self.choose_window_kind(!self.flow_button_goes_to_classic(), cx),
             "allPanes" => self.toggle_islands_overview(cx),
             "allAutomations" => self.toggle_takeover_page(TakeoverPage::AllAutomations, window, cx),
             "remote" => self.toggle_remote_from_rail(window, cx),
@@ -497,6 +499,7 @@ impl GhostexGpuiApp {
             return;
         };
         if self.sidebar_rail.reveal_held
+            || self.floating_reveal.held.is_some()
             || !self.sidebar_layout_collapsed()
             || self.floating_reveal.panel.is_some()
             || self.sidebar_rail_holds_reveal()
@@ -508,6 +511,7 @@ impl GhostexGpuiApp {
             cx.background_executor().timer(RAIL_REVEAL_DWELL).await;
             let _ = app.update(cx, |app, cx| {
                 if app.sidebar_rail.reveal_held
+                    || app.floating_reveal.held.is_some()
                     || app.sidebar_rail.reveal_generation != generation
                     || app.sidebar_rail.reveal_half != Some(half)
                     || !app.sidebar_layout_collapsed()

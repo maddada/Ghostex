@@ -2,8 +2,10 @@
 //! mode, comparing and removing copies, adding skills and the one-click fixes. Each is one
 //! gxserver call (server/src/agents_hub/), then the library is read again.
 use super::model::*;
-use super::window::{AddStep, GpuiAgentsHubModalWindow, HubAddDialog, HubDialog, HubFileState};
-use gpui::{Context, Window, point, px};
+use super::window::{
+    AddStep, GpuiAgentsHubModalWindow, HubAddDialog, HubDialog, HubFileState, LeftAt,
+};
+use gpui::{Context, FocusHandle, Focusable as _, Window, point, px};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -39,10 +41,17 @@ impl GpuiAgentsHubModalWindow {
         match &view {
             HubView::Skill(name) => self.load_skill(name.clone(), cx),
             HubView::File(target) => self.load_file(target.clone(), window, cx),
+            HubView::BuiltInSkill(target) => self.load_reading(target, cx),
             _ => {}
         }
         let sharing = view == HubView::Sharing;
+        self.left_at.push(LeftAt {
+            scroll: self.page_scroll.offset(),
+            focus: self.lasting_focus(window, cx),
+        });
         self.views.push(view);
+        // What had the keyboard may leave the screen with its view, and Escape would go with it.
+        self.focus_handle.focus(window, cx);
         if sharing {
             self.request_sync_report_if_needed(cx);
             self.ensure_sync_filter();
@@ -50,6 +59,15 @@ impl GpuiAgentsHubModalWindow {
         self.copied_at = None;
         self.page_scroll.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
+    }
+
+    /// What has the keyboard, when Back can give it that again: a row the Hub keeps the handle of, or
+    /// Home's search.
+    fn lasting_focus(&self, window: &Window, cx: &Context<Self>) -> Option<FocusHandle> {
+        let focused = window.focused(cx)?;
+        let search = self.inputs.search.focus_handle(cx);
+        let rows = self.row_focus.borrow();
+        (focused == search || rows.values().any(|row| *row == focused)).then_some(focused)
     }
 
     /// Back one view; an edited file asks first.
@@ -68,6 +86,7 @@ impl GpuiAgentsHubModalWindow {
         }
         match self.views.pop() {
             Some(HubView::File(_)) => self.file = None,
+            Some(HubView::BuiltInSkill(_)) => self.reading = None,
             Some(HubView::Sharing) => {
                 self.sync.reset_view();
                 self.sync_search
@@ -80,7 +99,14 @@ impl GpuiAgentsHubModalWindow {
             self.load_skill(name, cx);
         }
         self.copied_at = None;
-        self.page_scroll.set_offset(point(px(0.0), px(0.0)));
+        // The view shows where it was left, with the keyboard on what opened the one above it.
+        let left = self.left_at.pop();
+        let scroll = left.as_ref().map(|left| left.scroll);
+        self.page_scroll
+            .set_offset(scroll.unwrap_or_else(|| point(px(0.0), px(0.0))));
+        left.and_then(|left| left.focus)
+            .unwrap_or_else(|| self.focus_handle.clone())
+            .focus(window, cx);
         cx.notify();
     }
 

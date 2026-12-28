@@ -42,6 +42,15 @@ fn set_extension_view_runtime_state(id: ExtensionId, state: ExtensionViewRuntime
     }
 }
 
+/// A pane opens this extension anew, so a server that could not start is tried once more.
+pub(crate) fn forget_failed_extension_start(id: ExtensionId) {
+    if let Ok(mut states) = extension_view_runtime_states().lock()
+        && matches!(states.get(&id), Some(ExtensionViewRuntimeState::Failed(_)))
+    {
+        states.remove(&id);
+    }
+}
+
 impl GhostexGpuiApp {
     /// CDXC:Extensions 2026-12-10 WHY:
     /// Each extension view's server address was kept for the life of the app, so once gxserver stopped that server (reinstall, update, switched off and on) the view's tab kept loading the dead address and said "refused to connect" until the app restarted. After every read of the installed extensions, an address is forgotten when its extension is gone, off, or has no running server, and a view on screen starts its server again and loads the new address. A failed start is forgotten only when the extension is gone or off, so a server that cannot start is not retried in a loop.

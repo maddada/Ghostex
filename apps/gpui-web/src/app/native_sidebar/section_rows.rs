@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_sidebar/section_rows.rs

@@ -70,7 +70,7 @@ How to use this file:
 - **Show file edit previews** `sessionChatFileEditPreviews` (boolean, default false) [power user flag]: Show the first seven code lines in each file edit. Turn off to show only the path and change counts.
 - **New chats open in** `sessionChatDetailedView` (boolean, default false): Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat.
 - **Other chats open in Quiet View** `chatQuietViewChats` (boolean, default true): Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.
-- **Expand the last turn in Quiet View** `chatQuietViewExpandLast` (boolean, default true): Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.
+- **Expand the last turn in Quiet View** `chatQuietViewExpandLast` (boolean, default true): While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.
 - **Calm Quiet View** `chatQuietViewCalm` (boolean, default false) [power user flag]: Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it.
 - **Varied thinking words** `chatVariedWorkingWords` (boolean, default false) [power user flag]: While the agent works, show a different playful word each turn (Pondering, Brewing and the like) instead of Thinking.
 - **Copy on select** `chatCopyOnSelect` (boolean, default false) [power user flag]: Selecting text in a chat message copies it to the clipboard, as Copy on select does in the terminal. The chat box is not affected.
@@ -395,7 +395,7 @@ How to use this file:
 
 #### Size & Zoom
 
-- **Scale (%)** `interfaceScalePercent` (number 70 to 200 step 5 default 100): Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. The top bar of Flow's panes and the notifications list follow it. Other menus, dialogs and Classic's header keep their size. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.
+- **Scale (%)** `interfaceScalePercent` (number 70 to 200 step 5 default 100): Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. Menus, dialogs, panels and headers follow it. Web pages keep their own zoom. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%.
 - **Scale areas separately** `interfaceScaleAreasSeparately` (boolean, default false): Give the sidebar, chat, Files and terminal text their own sizes instead of one Scale. Cmd+= and Cmd+- then change only the area you are in. The terminal's own size is on the Terminal page. Default: off, or on when you had already changed one of those sizes.
 - **Sidebar zoom (%)** `agentManagerZoomPercent` (number 50 to 200 default 100): Scale the sidebar, from 50% to 200%, when Scale areas separately is on.
 - **Chat zoom (%)** `sessionChatZoomPercent` (number 70 to 200 step 5 default 100): Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. The top bar of Flow's panes and the notifications list follow it. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%.
@@ -422,7 +422,7 @@ How to use this file:
 
 ### Updates
 
-- **Update all** `updatesUpdateAll` (Settings UI row without a settings key; use `ghostex settings open`): Updates everything the shown machine lists that has an update (Update all machines, beside the machine picker, updates every connected machine): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.
+- **Update all** `updatesUpdateAll` (Settings UI row without a settings key; use `ghostex settings open`): Updates everything the shown machine lists that has an update (Update all computers, at the top, updates every connected computer): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.
 - **Auto-update** `updatesAutoUpdate` (Settings UI row without a settings key; use `ghostex settings open`): A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.
 - **Check now** `updatesCheckNow` (Settings UI row without a settings key; use `ghostex settings open`): Checks everything for a newer version now (Ghostex, agents, tools and extensions), whatever Checking for updates says.
 ### Up to date
@@ -1150,6 +1150,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Keybindings** `syncKeybindings` (boolean, default false): Keep keyboard shortcuts the same on your computers of the same system (a Mac with a Mac, Windows with Windows). On for new installs.
 - **Coordinator** `syncCoordinator` (boolean, default false): Keep coordinator settings and your playbook overrides the same on your computers. On for new installs.
 - **Autopilot** `syncAutopilot` (boolean, default false): Keep Autopilot's settings the same on your computers: what it answers and after how long, its hard limits, GitHub commands and the supervisor model. Turning Autopilot on, which projects and sessions it covers, its allowed folders and using limit resets stay on each computer. On for new installs.
+- **Everything else** `syncEverythingElse` (boolean, default false): Keep the settings no switch above covers the same on your computers: how chats look and behave, the sidebar's look, sessions, the terminal, the browser, the voice agent and which extensions are on. Agent permissions, power and startup, storage clean-up, folders, programs, the microphone and other things of one computer stay on each. On for new installs, and once you have a main computer Ghostex shows what would change on the others before turning it on.
 ### Your computers
 
 - **Computers that sync** `syncComputerList` (Settings UI row without a settings key; use `ghostex settings open`): Every computer connected to this one (Remote machines, Easy Connect, Tailscale) joins. Remove one to stop syncing with it; Add back lets it sync again.
@@ -1262,9 +1263,11 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Insert with spacing** `dictateInsertSpacing` (boolean, default true): Adds a space before or after the text when the characters next to the caret need one.
 ### Hey Ghostex
 
-- **Listen for “Hey Ghostex”** `heyGhostexEnabled` (boolean, default false) [not agent-writable]: Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over”. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.
+- **Listen for “Hey Ghostex”** `heyGhostexEnabled` (boolean, default false) [not agent-writable]: Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over” or just stop talking. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.
 - **Open with a shortcut** `heyGhostexShortcutOn` (boolean, default false): Press it in any app and type what you want. Enter sends it, and nothing you say goes into it until you press the microphone button. Works without listening for the name.
 - **Shortcut** `heyGhostexShortcut` (text, default cmd+ctrl+d): Click it and press the keys you want.
+- **Send after a pause** `heyGhostexSendAfterPause` (one of off | 5 | 7 | 10; default 7): When you stop talking for this long, your message is done, as if you had said “over”. Every word starts the time again, and so does typing, drawing or a click on the card. The Send button counts down the last three seconds. Off: only “over” or the Send button ends it. Option labels: off = Off, 5 = 5 s, 7 = 7 s, 10 = 10 s.
+- **Send to the picked chat** `heyGhostexSendToPicked` (one of off | 5; default 5): Ghostex picks the chat, and without a word from you the message goes there after this long. Say “send it” to send it at once, “no” or “wait” to stop it, or another chat’s name. It never goes by itself when nothing you said points to a chat. Off: it waits for “send it”, unless you said “over” and the chat is clear. Option labels: off = Off, 5 = 5 s.
 - **Your voice** `heyGhostexSetup` (Settings UI row without a settings key; use `ghostex settings open`): Say the name three times again, for example when it often misses you.
 ### Past recordings
 

@@ -166,8 +166,9 @@ impl GhostexGpuiApp {
             };
             open_message[field] = serde_json::json!(account_id);
         }
-        // Another computer's account signs in there, from the page's machine picker (the chat's
-        // Reconnect does the same: CDXC:AgentProviders 2026-11-13 in native_chat/actions.rs).
+        // Another computer's account signs in there, with that computer in the page's title
+        // (the chat's Reconnect does the same: CDXC:AgentProviders 2026-12-28 in
+        // native_chat/actions.rs).
         if let Some(machine) = machine.filter(|machine| *machine != "local") {
             open_message["initialMachineId"] = serde_json::json!(machine);
         }

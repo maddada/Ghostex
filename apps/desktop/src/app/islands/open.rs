@@ -186,6 +186,9 @@ impl GhostexGpuiApp {
             ContentKind::Terminal => self.island_agent_icon(shell_id(content.id)).is_some(),
             ContentKind::Page | ContentKind::View => false,
         };
+        // The card of one that did not start stays until it is closed.
+        let is_chat =
+            |content: &Content| is_chat(content) && !self.island_is_failed_start(content.id);
         let mut chats: Vec<_> = lanes.contents().filter(is_chat).map(|c| c.id).collect();
         // After a start nothing was used yet, and each strip stands at the island it was left at.
         let left_at = lanes.contents_in_front();
@@ -327,6 +330,15 @@ impl GhostexGpuiApp {
     ) {
         let stage = self.islands_stage(cx);
         let closing = stage.read(cx).closing(close);
+        if closing
+            .iter()
+            .any(|content| self.island_is_failed_start(content.id))
+        {
+            if self.islands_close_failed_starts(&closing, cx) {
+                self.islands_close(close, source, cx);
+            }
+            return;
+        }
         let pages = closing
             .iter()
             .filter_map(|content| {

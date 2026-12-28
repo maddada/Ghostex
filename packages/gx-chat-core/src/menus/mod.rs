@@ -25,6 +25,7 @@ pub mod dispatch_run;
 pub mod document;
 pub mod draft_coordinator;
 pub mod draft_worktree;
+pub mod draft_worktree_along;
 pub mod draft_worktree_ask;
 pub mod effort_guide;
 pub mod folder_branch;

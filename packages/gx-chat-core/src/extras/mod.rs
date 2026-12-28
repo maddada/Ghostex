@@ -54,6 +54,7 @@ pub mod owner_asks;
 pub mod page_menu;
 pub mod panels;
 pub mod recent_answers;
+mod recent_menu;
 pub mod relayed_approvals;
 pub mod reply_cards;
 pub mod report;

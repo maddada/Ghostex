@@ -1,27 +1,30 @@
-//! A strip the user emptied: its project's name on the bare ground, the chats used last there as
-//! cards, and under them what else can be done. In the overview it is a tile among the islands.
+//! A strip the user emptied: where a chat would be, on a card like a chat's, its project's name, the
+//! chats used last there as cards, and under them what else can be done. In the overview it is a
+//! tile among the islands.
 //!
 //! CDXC:Islands 2026-12-28 DECISION:
 //! User: "if i close last pane in a project in ghostex flow we shouldn't open a new chat automatically like we do now, we should instead just keep that project main area empty and show 4 recent sessions in that (same style as these cards)", which are the cards of the empty pane's picker. "This is so we can go between projects by swiping up/down in flow and keep 1 project without any open chats or views. We should show this empty pane in overview also to jump to that project easily too". So however the last pane goes, the project stays (`Lane::kept`), also after a restart, and nothing opens by itself. Only a window with no strip at all still gets its message box (`islands_put_message_box`).
 
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use ghostex_gx_chat_core::transcript::message_time::{age_label, age_label_changes_at};
 use ghostex_gx_core::ProjectKey;
 use ghostex_islands_core::metrics::RADIUS;
 use ghostex_islands_core::{
-    Action, ContentId, Frame, Lane, LaneId, Rect, RowFrame, geom::smoothstep,
+    Action, ContentId, Frame, IslandFrame, Lane, LaneId, Rect, RowFrame,
+    geom::{lerp, smoothstep},
 };
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Entity, EventEmitter, FontWeight, Hsla,
+    Animation, AnimationExt as _, AnyElement, Context, Entity, EventEmitter, FontWeight,
     InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 
 use super::bar::tab_icon;
-use super::element::{at, focus_color};
+use super::element::{Card, at};
 use super::lanes::lane_name;
 use super::new_pane_menu::ground_button;
 use super::stage::{Face, IslandsStage};
@@ -30,6 +33,7 @@ use crate::app::consts::{VIEW_PICKER_CARD_GAP, VIEW_PICKER_CONTENT_WIDTH};
 use crate::app::gx_chat::now_millis;
 use crate::app::gx_store::flow_lanes::{GHOSTEX_AI_STRIP, NO_PROJECT_STRIP};
 use crate::app::helpers::*;
+use crate::app::native_chat::render::chat_ground;
 use crate::app::render::view_picker::{PickerCard, picker_card, view_picker_card_colors};
 
 /// How many chats it offers.
@@ -77,6 +81,8 @@ pub(super) struct EmptyProjects {
     pick: Option<(LaneId, usize)>,
     /// How many cards the strip in view shows, and in how many columns.
     shown: Cell<(usize, usize)>,
+    /// The strips whose card lies under the pane that goes or comes there in this frame.
+    under: RefCell<HashSet<LaneId>>,
     /// Draws again when a time on a card reads differently.
     ages: Option<Task<()>>,
 }
@@ -98,6 +104,13 @@ fn fit(count: usize, (w, h): (f32, f32), card: f32) -> (usize, usize) {
     };
     let rows = ((h + VIEW_PICKER_CARD_GAP) / (card + VIEW_PICKER_CARD_GAP)).max(0.0) as usize;
     (count.min(rows * columns), columns)
+}
+
+/// The first pane of a strip is still on its way in, and is to be as wide as the strip's card.
+fn comes_in(lane: LaneId, width: f32, frame: &Frame) -> bool {
+    let open = |island: &&IslandFrame| island.lane == lane && !island.closing;
+    let mut open = frame.islands.iter().filter(open);
+    frame.overview == 0.0 && open.all(|it| it.opacity < 1.0 && it.rect.w > 0.9 * width)
 }
 
 impl GhostexGpuiApp {
@@ -300,22 +313,85 @@ impl IslandsStage {
         pick.map_or(0, |(_, at)| at)
     }
 
-    /// The empty strips of this frame.
-    pub(super) fn empty_strips(&self, frame: &Frame, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let empty = frame.rows.iter().filter(|row| row.empty);
-        let drawn = empty.flat_map(|row| {
+    /// The pane that goes or comes in this strip lies on the strip's own card.
+    pub(super) fn empty_card_under(&self, lane: LaneId) -> bool {
+        self.empty.under.borrow().contains(&lane)
+    }
+
+    /// The empty strips of this frame. The card of one is there before its last pane is gone and
+    /// until one that was opened there is, so between them the ground never shows.
+    pub(super) fn empty_strips(
+        &self,
+        frame: &Frame,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Frame { overview, .. } = *frame;
+        let view = self.scene.view();
+        let mut under = self.empty.under.borrow_mut();
+        under.retain(|lane| frame.rows.iter().any(|row| row.lane == *lane));
+        let drawn = frame.rows.iter().filter_map(|row| {
+            if !row.empty {
+                if !under.contains(&row.lane) {
+                    return None;
+                }
+                let comes = comes_in(row.lane, view.w, frame);
+                if !comes {
+                    under.remove(&row.lane);
+                }
+                let card = Card {
+                    place: Rect::new(view.x, row.rect.y, view.w, row.rect.h),
+                    radius: RADIUS,
+                    opacity: 1.0,
+                    bare: Some(0.0),
+                    focus: 1.0,
+                    overview,
+                };
+                return comes.then(|| {
+                    self.card(("islands-empty", row.lane.0), card, |card| {
+                        card.child(chat_ground(1.0, window))
+                    })
+                });
+            }
+            let Rect { y, w, h, .. } = row.rect;
+            let zoom = w / view.w.max(1.0);
             // What is dragged there now has the room to itself.
             let taken = frame.slot.filter(|(slot, _)| slot.intersects(&row.rect));
             let free = 1.0 - taken.map_or(0.0, |(_, shown)| shown);
+            let there = lerp(free, 1.0, overview);
+            match there < 1.0 {
+                true => _ = under.remove(&row.lane),
+                false => _ = under.insert(row.lane),
+            }
+            // It gets the focus look as it comes into view.
+            let off = ((y - view.y).abs() / view.h.max(1.0)).min(1.0);
+            let card = Card {
+                place: row.rect,
+                radius: (RADIUS * zoom).max(6.0),
+                opacity: there,
+                bare: Some(1.0 - there),
+                focus: lerp(1.0 - off, f32::from(u8::from(row.active)), overview),
+                overview,
+            };
             let (whole, small) = (
-                1.0 - smoothstep(0.0, 0.5, frame.overview),
-                smoothstep(0.35, 1.0, frame.overview),
+                1.0 - smoothstep(0.0, 0.5, overview),
+                smoothstep(0.35, 1.0, overview),
             );
-            let whole = (whole > 0.0).then(|| self.empty_whole(row, whole * free, cx));
-            let small = (small > 0.0).then(|| self.empty_tile(row, small, free, frame.overview));
-            [small.flatten(), whole.flatten()]
+            // Inside the card's border, on the lengths they have without it.
+            let place = Rect::new(-1.0, -1.0, w, h);
+            let inside = RowFrame {
+                rect: place,
+                ..*row
+            };
+            let whole = (whole > 0.0).then(|| self.empty_whole(&inside, whole * free, cx));
+            let small = (small > 0.0).then(|| self.empty_tile(&inside, small * free));
+            Some(self.card(("islands-empty", row.lane.0), card, |card| {
+                card.child(chat_ground(zoom, window))
+                    .children(small.flatten())
+                    .children(whole.flatten())
+            }))
         });
-        drawn.flatten().collect()
+        drawn.collect()
     }
 
     /// At its full size, and that much smaller on the way to the overview.
@@ -379,9 +455,6 @@ impl IslandsStage {
             .items_center()
             .justify_center()
             .overflow_hidden()
-            .rounded(px(RADIUS * zoom))
-            // On an artwork the text needs the calm the panes give theirs.
-            .when_some(art_reading_wash(), |area, wash| area.bg(wash))
             .opacity(opacity)
             .child(
                 div()
@@ -464,13 +537,7 @@ impl IslandsStage {
     }
 
     /// Its tile in the overview, all of which is one place to click (`Scene::press_row`).
-    fn empty_tile(
-        &self,
-        row: &RowFrame,
-        opacity: f32,
-        free: f32,
-        overview: f32,
-    ) -> Option<AnyElement> {
+    fn empty_tile(&self, row: &RowFrame, opacity: f32) -> Option<AnyElement> {
         let project = self.empty.all.get(&row.lane)?;
         let scale = self.scale * SMALL;
         let Rect { w, h, .. } = row.rect;
@@ -494,13 +561,6 @@ impl IslandsStage {
             .cursor_pointer()
             .into_any_element()
         });
-        let ink = Hsla::from(chrome_ink());
-        let line = work_area_frame_border_color();
-        let line = match row.active {
-            true => line.blend(focus_color(overview)),
-            false => line,
-        };
-        let radius = (RADIUS * w / self.scene.view().w.max(1.0)).max(6.0);
         let inside = match shown {
             0 => div()
                 .truncate()
@@ -519,12 +579,8 @@ impl IslandsStage {
                 .justify_center()
                 .overflow_hidden()
                 .cursor_pointer()
-                .rounded(px(radius))
-                .border_1()
-                .border_color(line)
-                .bg(art_reading_wash().unwrap_or(ink.opacity(0.03)))
                 .opacity(opacity)
-                .child(inside.opacity(free))
+                .child(inside)
                 .into_any_element(),
         )
     }

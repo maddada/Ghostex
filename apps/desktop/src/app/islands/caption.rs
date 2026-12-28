@@ -42,8 +42,8 @@ impl GhostexGpuiApp {
                 .absolute()
                 .top(px(WORK_AREA_FRAME_BORDER))
                 .right(px(WORK_AREA_FRAME_MARGIN + WORK_AREA_FRAME_BORDER))
-                // Their own size at every zoom, like the system's, but never lower than a pane's bar,
-                // which would leave them over the chat under it.
+                // They grow with the whole app, not with the chat's own size (Scale areas separately),
+                // but are never lower than a pane's bar, which would leave them over the chat under it.
                 .h(px(HEADER_H * chat_scale().min(1.0) - WORK_AREA_FRAME_BORDER))
                 .child(self.render_titlebar_window_controls(window, cx))
                 .into_any_element()

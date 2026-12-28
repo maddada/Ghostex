@@ -60,7 +60,7 @@ const SIDEBAR_USAGE_FROSTED_PADDING: f32 = 4.0;
 /// dark, glass on and off, by reusing the usage section's colour token rather than copying a value.
 /// The usage strip's three fills moved here from the strip's body, and the button
 /// (native_sidebar/new_session_row.rs) draws with them, its hover and pressed fills being the
-/// cards' hover and open steps.
+/// cards' hover and open steps. Since 2026-12-28 it has no fill at rest (top_rows.rs).
 pub(super) struct UsageCardFills {
     pub(super) rest: gpui::Hsla,
     pub(super) hover: gpui::Hsla,

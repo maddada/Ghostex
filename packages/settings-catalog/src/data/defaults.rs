@@ -616,8 +616,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "sidebarRailPins",
         J::Arr(&[
-            J::Str("allPanes"),
             J::Str("flow"),
+            J::Str("allPanes"),
             J::Str("search"),
             J::Str("heyGhostex"),
             J::Str("allAutomations"),
@@ -636,8 +636,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "sidebarRailKept",
         J::Arr(&[
-            J::Str("allPanes"),
             J::Str("flow"),
+            J::Str("allPanes"),
             J::Str("search"),
             J::Str("settings"),
         ]),
@@ -691,6 +691,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("syncKeybindings", J::Bool(false)),
     ("syncCoordinator", J::Bool(false)),
     ("syncAutopilot", J::Bool(false)),
+    ("syncEverythingElse", J::Bool(false)),
     ("projectSwitchKeepAliveMinutes", J::Num(10.0)),
     ("sidebarSpaceFollowActiveSession", J::Bool(true)),
     // CDXC:Spaces 2026-11-12 DECISION in packages/settings-catalog/src/spaces.rs: Active projects is on by default.
@@ -819,6 +820,14 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "heyGhostexShortcut",
         J::Str(crate::help::HEY_GHOSTEX_SHORTCUT),
+    ),
+    (
+        crate::help::HEY_GHOSTEX_PAUSE.0,
+        J::Str(crate::help::HEY_GHOSTEX_PAUSE.1),
+    ),
+    (
+        crate::help::HEY_GHOSTEX_PICKED_WAIT.0,
+        J::Str(crate::help::HEY_GHOSTEX_PICKED_WAIT.1),
     ),
     // Read aloud's Voice (empty is the system voice) and Speed, on Settings > Chat. Auto-read has no
     // saved value: CDXC:VoiceMode 2026-10-21 DECISION in packages/gx-chat-core/src/read_aloud/events.rs.

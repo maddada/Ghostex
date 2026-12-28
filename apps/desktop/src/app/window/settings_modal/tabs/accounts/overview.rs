@@ -153,6 +153,34 @@ impl AccountsTab {
         });
         let menu = (connected && !fresh && view == AccountsView::Overview)
             .then(|| self.render_page_menu(p, cx));
+        let titled = super::super::super::computer_title::draws_title(
+            self.store.read(cx),
+            super::super::super::model::SettingsTabId::Accounts,
+        );
+        if titled && view == AccountsView::Overview {
+            // The window keeps "Accounts on <computer>" above the page, so the buttons stand
+            // beside the tabs.
+            return h_flex()
+                .id("accounts-toolbar")
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .when(!fresh, |bar| {
+                    bar.pb(px(10.0))
+                        .border_b_1()
+                        .border_color(hsla(p.hairline))
+                        .child(
+                            // Too narrow for both, the buttons go under the tabs.
+                            div().w(px(460.0)).max_w_full().child(tabs),
+                        )
+                })
+                .child(div().flex_1())
+                .children(privacy)
+                .children(add)
+                .children(menu)
+                .into_any_element();
+        }
         let title = if view == AccountsView::Overview {
             "Accounts"
         } else {
@@ -844,11 +872,17 @@ impl AccountsTab {
                 p,
                 SharedString::from(format!("account-{id}-overview-reconnect")),
                 if ends_soon || on_token.is_some() {
-                    "Sign in again"
+                    "Sign in again".to_string()
                 } else if account.synced_from().is_some() {
-                    "Sign in here"
+                    self.here_or_there(
+                        "Sign in here",
+                        |name| {
+                            ghostex_i18n::tr_args("Sign in on {computer}", &[("computer", name)])
+                        },
+                        cx,
+                    )
                 } else {
-                    "Reconnect"
+                    "Reconnect".to_string()
                 },
                 Some("modals/settings/refresh.svg"),
                 None,
@@ -968,7 +1002,19 @@ impl AccountsTab {
                 None => match account.synced_from() {
                     Some(from) => note(
                         format!("Added from {from}"),
-                        Some("No login on this computer".into()),
+                        Some(
+                            self.here_or_there(
+                                "No login on this computer",
+                                |name| {
+                                    ghostex_i18n::tr_args(
+                                        "No login on {computer}",
+                                        &[("computer", name)],
+                                    )
+                                },
+                                cx,
+                            )
+                            .into(),
+                        ),
                     ),
                     None => note("Sign-in needed".into(), Some("Usage checks stopped".into())),
                 },

@@ -46,6 +46,8 @@ pub(crate) enum HubView {
     File(HubFileTarget),
     Folders,
     BuiltIn(String),
+    /// One skill an agent brought with it, to read.
+    BuiltInSkill(HubReadTarget),
     Hooks,
     Commands,
     SettingsFiles,
@@ -61,6 +63,7 @@ impl HubView {
             HubView::File(file) => file.title.clone(),
             HubView::Folders => "Folder files".into(),
             HubView::BuiltIn(_) => "Built into your agents".into(),
+            HubView::BuiltInSkill(target) => target.name.clone(),
             HubView::Hooks => "Hooks".into(),
             HubView::Commands => "Subagents and commands".into(),
             HubView::SettingsFiles => "Agent settings files".into(),
@@ -83,6 +86,31 @@ pub(crate) struct HubFileTarget {
     pub(crate) line: Option<usize>,
     /// The other computer the file is on; `None` for this one.
     pub(crate) place: Option<HubPlace>,
+}
+
+/// A skill an agent brought with it, as its reading page shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct HubReadTarget {
+    pub(crate) agent_id: String,
+    /// The agent whose folder it is in, when that is another one.
+    pub(crate) folder_of: Option<String>,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) plugin: Option<String>,
+    pub(crate) skill_file: String,
+}
+
+impl HubReadTarget {
+    pub(crate) fn new(agent_id: &str, skill: &HubBuiltInSkill) -> Self {
+        Self {
+            agent_id: agent_id.to_string(),
+            folder_of: skill.folder_of.clone(),
+            name: skill.name.clone(),
+            description: skill.description.clone(),
+            plugin: skill.plugin.clone(),
+            skill_file: skill.skill_file.clone(),
+        }
+    }
 }
 
 /// A project on another computer, for the rules files found there.
@@ -224,6 +252,8 @@ pub(crate) struct HubBuiltInSkill {
     pub(crate) description: String,
     pub(crate) plugin: Option<String>,
     pub(crate) skill_file: String,
+    /// One in another agent's folder (Antigravity reads Claude's), that agent.
+    pub(crate) folder_of: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -342,6 +372,14 @@ impl HubAnswer {
             (rank, skill.name.to_lowercase())
         });
         skills
+    }
+
+    /// The built-in skill whose SKILL.md is `path`.
+    pub(crate) fn built_in_at(&self, path: &str) -> Option<HubReadTarget> {
+        self.built_in.iter().find_map(|agent| {
+            let skill = agent.skills.iter().find(|skill| skill.skill_file == path)?;
+            Some(HubReadTarget::new(&agent.agent_id, skill))
+        })
     }
 
     /// How many skills the agents brought with them, all agents together.

@@ -102,10 +102,12 @@ fn now_ms() -> u64 {
 fn frame_saved(frame: Frame) -> Option<SavedFrame> {
     let usable =
         frame.width >= 1.0 && frame.height >= 1.0 && frame.x.is_finite() && frame.y.is_finite();
+    // Saved in the display's points, so the window stays put when the app's zoom changes.
+    let ours = |length: f32| px(crate::app::app_zoom::from_system_points(length.into()));
     usable.then(|| SavedFrame {
         bounds: Bounds::new(
-            point(px(frame.x), px(frame.y)),
-            size(px(frame.width), px(frame.height)),
+            point(ours(frame.x), ours(frame.y)),
+            size(ours(frame.width), ours(frame.height)),
         ),
         display: frame.display,
     })
@@ -113,10 +115,10 @@ fn frame_saved(frame: Frame) -> Option<SavedFrame> {
 
 fn frame_from(saved: SavedFrame) -> Frame {
     Frame {
-        x: f32::from(saved.bounds.origin.x),
-        y: f32::from(saved.bounds.origin.y),
-        width: f32::from(saved.bounds.size.width),
-        height: f32::from(saved.bounds.size.height),
+        x: crate::app::app_zoom::system_points(f32::from(saved.bounds.origin.x)) as f32,
+        y: crate::app::app_zoom::system_points(f32::from(saved.bounds.origin.y)) as f32,
+        width: crate::app::app_zoom::system_points(f32::from(saved.bounds.size.width)) as f32,
+        height: crate::app::app_zoom::system_points(f32::from(saved.bounds.size.height)) as f32,
         display: saved.display,
     }
 }

@@ -445,6 +445,16 @@ pub struct PendingSession {
     pub expires_at_ms: u64,
 }
 
+/// The `expires_at_ms` of a pending row that stands until it is removed: one that could not be
+/// started, and says so.
+pub const PENDING_SESSION_KEPT: u64 = u64::MAX;
+
+impl PendingSession {
+    pub(crate) fn is_kept(&self) -> bool {
+        self.expires_at_ms == PENDING_SESSION_KEPT
+    }
+}
+
 fn format_utc_iso_ms(ms: u64) -> String {
     let total_secs = ms / 1000;
     let millis = ms % 1000;

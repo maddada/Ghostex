@@ -310,8 +310,7 @@ impl GpuiAgentsHubModalWindow {
                 if let Some(age) = edited_ago(file.modified_ms) {
                     parts = parts.right(trailing(&hp, age));
                 }
-                nav_row(
-                    &hp,
+                self.nav_row(
                     SharedString::from(format!("agents-hub-skill-file-{}", file.path)),
                     parts,
                     move |this, window, cx| {

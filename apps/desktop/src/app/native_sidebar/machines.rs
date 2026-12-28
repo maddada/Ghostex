@@ -2,7 +2,7 @@
 //! lists them when the row is short of room.
 //!
 //! CDXC:RemoteMachines 2026-11-11 DECISION:
-//! User: "I told u to make the machines show as icons next to the spaces but i still dont see that??". The computers and the Spaces share one row: the computers first, as icon tiles without words (this computer's monitor, a remote computer's Windows, Apple or Ubuntu mark where the app knows its system, else the cloud), then a hairline, then the Spaces sharing the rest. The picked computer is filled like a picked Space; each tile's tooltip names it and its state ("Windows · connected"), its right-click menu is the one the tab had, and a remote computer's status dot sits in its tile's top-right corner (since 2026-11-21, status.rs `tile_status_dot`). With only this computer there are no computer tiles. When the row cannot hold every computer and every Space at their narrowest, the computers fold into one button showing the picked computer, which lists them all (each row keeps its menu); after that the Spaces fold into their More tile as before. This supersedes the joined Local | Windows control of the same day and the machine tabs before it.
+//! User: "I told u to make the machines show as icons next to the spaces but i still dont see that??". The computers and the Spaces share one row: the computers first, as icon tiles without words (this computer's monitor, a remote computer's Windows, Apple or Ubuntu mark where the app knows its system, else the cloud), then a hairline, then the Spaces sharing the rest. The picked computer looks like a picked Space (a line under it since 2026-12-28, space_tabs.rs); each tile's tooltip names it and its state ("Windows · connected"), its right-click menu is the one the tab had, and a remote computer's status dot sits in its tile's top-right corner (since 2026-11-21, status.rs `tile_status_dot`). With only this computer there are no computer tiles. When the row cannot hold every computer and every Space at their narrowest, the computers fold into one button showing the picked computer, which lists them all (each row keeps its menu); after that the Spaces fold into their More tile as before. This supersedes the joined Local | Windows control of the same day and the machine tabs before it.
 //! SEE-ALSO: native_sidebar/selectors.rs (the row and its room), remote_conn/app_update.rs (`remote_machine_systems`), unified/header.rs (`unified_filter_row_menu`, which opens a listed computer's menu).
 
 use super::{
@@ -187,7 +187,6 @@ impl GhostexGpuiApp {
             && machine.state != ghostex_gx_core::MACHINE_STATE_CONNECTED
             && !ghostex_gx_core::machine_state_is_busy(&machine.state);
         let dot_group = format!("native-machine-dots-{id}");
-        let (selected_background, _) = super::selectors::space_tile_selected_colors(appearance);
         let tooltip = self.native_machine_tooltip(machine);
         let tooltip_span = self.native_sidebar_tooltip_span(scale);
         // An update waiting there: the tab's arrow, small on the tile's top-right corner, or its
@@ -223,7 +222,7 @@ impl GhostexGpuiApp {
             .aria_label(tooltip.clone())
             .aria_selected(selected)
             .relative()
-            .h(px(MACHINE_ICON_SIZE * scale))
+            .h(px(super::space_tabs::TAB_HEIGHT * scale))
             .w(px(MACHINE_ICON_SIZE * scale))
             // Beside the Spaces it may narrow to `SHARED_ROW_TILE_MIN` before anything folds.
             .flex_shrink(1.0)
@@ -232,34 +231,45 @@ impl GhostexGpuiApp {
             .items_center()
             .justify_center()
             .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
-            .bg(super::usage::usage_card_fills(appearance.light).rest)
             .cursor_pointer()
             .when(selected, |tile| {
-                tile.bg(selected_background)
-                    .when(appearance.light && !appearance.glass, |tile| {
-                        tile.shadow_sm()
-                    })
+                tile.child(super::space_tabs::chosen_line(
+                    super::space_tabs::plain_line_ink(),
+                    scale,
+                ))
             })
             .hover(|tile| tile.bg(super::usage::usage_card_fills(appearance.light).hover))
-            .child(self.native_machine_icon(machine, systems, appearance, 15.0 * scale))
-            /*
-            CDXC:Sidebar 2026-09-25 DECISION:
-            User: stop showing the status on the machine we're on and show it on the other machines as dots, not numbers, exactly like the Spaces. The picked computer's sessions are already listed below.
-            Since 2026-11-21 one 4pt dot in the tile's top-right corner (status.rs `tile_status_dot`).
-            */
-            .children(super::status::tile_status_dot(
-                tile_counts,
-                scale,
-                super::status::DotBackdrop::new(appearance, None, dot_group.clone()),
-            ))
-            .children(update.map(|glyph| {
-                div()
-                    .absolute()
-                    .when(has_status, |arrow| arrow.left(px(2.0 * scale)))
-                    .when(!has_status, |arrow| arrow.right(px(2.0 * scale)))
-                    .top(px(2.0 * scale))
-                    .child(glyph)
-            }))
+            .child(
+                super::space_tabs::tab_face(
+                    div()
+                        .when(!selected, |icon| icon.opacity(super::space_tabs::QUIET_TAB))
+                        .child(self.native_machine_icon(
+                            machine,
+                            systems,
+                            appearance,
+                            15.0 * scale,
+                        )),
+                    scale,
+                )
+                /*
+                CDXC:Sidebar 2026-09-25 DECISION:
+                User: stop showing the status on the machine we're on and show it on the other machines as dots, not numbers, exactly like the Spaces. The picked computer's sessions are already listed below.
+                Since 2026-11-21 one 4pt dot in the tile's top-right corner (status.rs `tile_status_dot`).
+                */
+                .children(super::status::tile_status_dot(
+                    tile_counts,
+                    scale,
+                    super::status::DotBackdrop::new(appearance, None, dot_group.clone()),
+                ))
+                .children(update.map(|glyph| {
+                    div()
+                        .absolute()
+                        .when(has_status, |arrow| arrow.left(px(2.0 * scale)))
+                        .when(!has_status, |arrow| arrow.right(px(2.0 * scale)))
+                        .top(px(2.0 * scale))
+                        .child(glyph)
+                })),
+            )
             .when(
                 self.native_sidebar.pointer_inside
                     && self.native_sidebar.menu.is_none()
@@ -407,21 +417,26 @@ impl GhostexGpuiApp {
             .role(gpui::Role::Button)
             .aria_label(tooltip.clone())
             .relative()
-            .size(px(MACHINE_ICON_SIZE * scale))
+            .w(px(MACHINE_ICON_SIZE * scale))
+            .h(px(super::space_tabs::TAB_HEIGHT * scale))
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
-            .bg(super::usage::usage_card_fills(appearance.light).rest)
             .cursor_pointer()
             .hover(|tile| tile.bg(super::usage::usage_card_fills(appearance.light).hover))
-            .child(self.native_machine_icon(picked, systems, appearance, 15.0 * scale))
-            .children(super::status::tile_status_dot(
-                tile_counts,
-                scale,
-                super::status::DotBackdrop::new(appearance, None, dot_group.to_string()),
-            ))
+            .child(
+                super::space_tabs::tab_face(
+                    self.native_machine_icon(picked, systems, appearance, 15.0 * scale),
+                    scale,
+                )
+                .children(super::status::tile_status_dot(
+                    tile_counts,
+                    scale,
+                    super::status::DotBackdrop::new(appearance, None, dot_group.to_string()),
+                )),
+            )
             .when(
                 self.native_sidebar.pointer_inside
                     && self.native_sidebar.menu.is_none()

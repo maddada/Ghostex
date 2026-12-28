@@ -165,9 +165,16 @@ impl ConnectorsTab {
                 p,
                 "connectors-executor-sign-out",
                 if signing_out {
-                    "Signing out…"
+                    "Signing out…".to_string()
                 } else {
-                    "Sign out"
+                    super::super::machine_picker::label_naming(
+                        "Sign out",
+                        "on",
+                        super::super::machine_picker::this_computer_among_others(
+                            self.store.read(cx),
+                        )
+                        .as_deref(),
+                    )
                 },
                 None,
                 ButtonVariant::Outline,

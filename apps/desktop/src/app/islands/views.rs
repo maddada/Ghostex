@@ -23,6 +23,7 @@ use crate::app::claude_web::WebPlace;
 use crate::app::helpers::HeaderSlot;
 use crate::app::model::TitlebarMode;
 use crate::app::render::view_picker::ViewPickerCards;
+use crate::app::workarea::extension_views::forget_failed_extension_start;
 
 /// Which view tab an island holds. `mode: None` is an empty picker tab waiting for the user to pick
 /// a view. `id` distinguishes separate picker or view tabs inside `Contents`.
@@ -147,6 +148,9 @@ impl GhostexGpuiApp {
             }
         }
         self.islands.contents.set_view(id, mode, project);
+        if let TitlebarMode::Extension(extension) = mode {
+            forget_failed_extension_start(extension);
+        }
         if let Some(pane) = self.islands.views.get(&id).cloned() {
             pane.update(cx, |pane, cx| pane.set_mode(Some(mode), cx));
         }

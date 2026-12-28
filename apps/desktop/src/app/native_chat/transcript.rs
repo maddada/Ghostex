@@ -148,10 +148,7 @@ impl NativeChatView {
     /// CDXC:SessionChat 2026-11-09 DECISION:
     /// User: opening a sidebar shrank the chat's content while empty margins stayed on both sides. The percentage was a share of the chat pane, so every panel beside it narrowed the text; it is now a share of the window and only a maximum, like Auto's 768px, so the chosen width no longer changes when a panel opens. Approved by the maintainer on 2026-11-09.
     pub(super) fn transcript_column_cap(&self, p: &ChatAppearance) -> f32 {
-        match p.transcript_width {
-            Some(ratio) => self.window_width * ratio,
-            None => 768.0 * p.scale,
-        }
+        p.transcript_column_cap(self.window_width)
     }
 
     /// The transcript list's own width: the pane less the minimap's column and its mirror

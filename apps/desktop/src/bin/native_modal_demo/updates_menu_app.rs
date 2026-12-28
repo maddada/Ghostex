@@ -2,8 +2,16 @@
 //! (app/titlebar/updates_menu_rows.rs) and the Start menu's rows use
 //! (app/titlebar/actions_menu_rows.rs), so the demo draws those rows from the app's own files.
 //! Colours are the app's dark-theme values.
+#[path = "../../app/app_zoom.rs"]
+pub(crate) mod app_zoom;
+pub(crate) mod element {
+    pub(crate) use super::count_badge::*;
+    pub(crate) use super::on_screen::*;
+}
 #[path = "../../app/element/count_badge.rs"]
-pub(crate) mod element;
+mod count_badge;
+#[path = "../../app/element/on_screen.rs"]
+mod on_screen;
 #[allow(dead_code)]
 #[path = "../../app/native_storage/format.rs"]
 pub(crate) mod storage_format;
@@ -830,6 +838,11 @@ pub(crate) mod render {
 
 pub(crate) mod window {
     pub(crate) use crate::{menu_press, native_modal_kit, popup_dismissal, space_editor_modal};
+
+    /// app/window/window_name.rs: a preview's window keeps the title it opened with.
+    pub(crate) mod window_name {
+        pub(crate) fn name_window(_: &mut gpui::Window, _: &str, _: &mut gpui::App) {}
+    }
 
     /// app/window/popup_frame.rs without its open animation: a preview shows the settled pop-up.
     pub(crate) mod popup_frame {
