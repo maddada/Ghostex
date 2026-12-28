@@ -20,8 +20,9 @@ USAGE
   ghostex coordinator answer "<subject>: <short answer>" --detail "<markdown>" [--link <url|label=url>]
                               [--availability "<pill>"] [--review "<what to check>"]
                               [--coordinator <ref>] [--json]
-  ghostex coordinator suggest "<short idea>" [--type "<save time|bug|risk|save usage|clean up|idea>"]
+  ghostex coordinator suggest "<short idea>" --priority <P0|P1|P2|P3> [--type "<save time|bug|risk|save usage|clean up|idea>"]
                               [--detail "<why>"] [--coordinator <ref>] [--json]
+                              P0 lost, broken or unsafe now; P1 many people or every day; P2 can wait (most); P3 nice to have
   ghostex coordinator thread <ref>      Brief state and latest report headline
   ghostex coordinator panel show [--json] [--coordinator <ref>]
   ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default|auto>]

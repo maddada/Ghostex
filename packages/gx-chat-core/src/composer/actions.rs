@@ -40,7 +40,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         .filter_map(Value::as_str)
         .any(|id| id.starts_with(crate::composer::document::QUEUEING_PROMPT_ID_PREFIX))
     {
-        return Vec::new();
+        return crate::extras::suggestion_queue::press(state, action, context);
     }
     match action.kind {
         ActionKind::CompleteComposerCommand => complete_command(state),
@@ -356,6 +356,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             context,
             string_param(action, "messageId"),
             action.param("timestamp").and_then(Value::as_i64),
+            action.param("mark") == Some(&Value::Bool(true)),
         ),
         ActionKind::SendKey => {
             crate::composer::send::send_key(
@@ -1384,6 +1385,7 @@ fn move_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     let order: Vec<String> = move_queue_row(&prompts, from as isize, to as isize)
         .into_iter()
         .map(|prompt| prompt.id)
+        .filter(|id| !id.starts_with(crate::composer::document::QUEUEING_PROMPT_ID_PREFIX))
         .collect();
     reorder_queue(state, order)
 }

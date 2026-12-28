@@ -244,10 +244,16 @@ impl NativeChatView {
             })
             // A row on an opened quiet line's rail keeps the rail through the gap below it, and a
             // shut line sits close to its reply (quiet_view.rs).
-            .child(match bottom {
-                Some(bottom) => self.transcript_row_column(&p).pb(px(bottom)).child(content),
-                None => self.transcript_row_column(&p).child(content),
-            })
+            .child(
+                match bottom {
+                    Some(bottom) => self.transcript_row_column(&p).pb(px(bottom)).child(content),
+                    None => self.transcript_row_column(&p).child(content),
+                }
+                .when_some(
+                    main.then(|| self.landed_row_mark(index, &p)).flatten(),
+                    |row, mark| row.relative().child(mark),
+                ),
+            )
             .into_any_element()
     }
 

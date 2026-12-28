@@ -9,6 +9,7 @@
 //! apps/mobile/app/src/chat/native/cards/SuggestionReports.tsx (the phone's).
 
 use ghostex_gx_protocol::suggestion_types;
+use ghostex_gx_protocol::suggestion_types::WHY_DRAFT;
 use serde_json::{json, Value};
 
 use super::inbox_statuses::sent_label;
@@ -44,7 +45,7 @@ pub(super) fn of(note: &Value, context: &ChatContext) -> Value {
         let own = text(report, "id");
         json!({
             "id": own,
-            // "5 Dec · Fix the sidebar"
+            // "3d · Fix the sidebar"
             "from": from.join(" \u{b7} "),
             "title": text(report, "title"),
             "body": ask_markdown(text(report, "detail")),
@@ -116,7 +117,7 @@ pub(super) fn dismiss_why(state: &ChatState, id: &str, key: &str, title: &str) -
         return Value::Null;
     }
     json!({
-        "key": format!("{key}:why"),
+        "key": format!("{key}{WHY_DRAFT}"),
         // Only dismisses: it is no message to the agent, so nothing of it goes in the chat box.
         "sendOnly": true,
         "sendLabel": ghostex_gx_protocol::suggestion_types::DISMISS,

@@ -287,9 +287,11 @@ impl NativeChatView {
             return;
         }
         self.sent_history_jump_revision = revision;
+        let marked = jump["mark"] == true;
         let Some(item) = jump["item"].as_u64() else {
             return;
         };
+        self.landed_row = marked.then(|| (item as usize, web_time::Instant::now()));
         self.release_answer_hold();
         self.list.scroll_to(gpui::ListOffset {
             item_ix: item as usize,

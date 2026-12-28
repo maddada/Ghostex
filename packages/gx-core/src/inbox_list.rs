@@ -55,6 +55,15 @@ pub struct InboxProject {
     pub marks_pings_read: bool,
 }
 
+/// A suggestion's place among all of them (gx-protocol `suggestion_ratings`, with the user's words).
+pub(crate) fn suggestion_order(row: &Value) -> (u8, std::cmp::Reverse<i64>) {
+    let rating = row["priority"].as_str().unwrap_or_default();
+    (
+        ghostex_gx_protocol::suggestion_ratings::rank(rating),
+        std::cmp::Reverse(row["at"].as_i64().unwrap_or(0)),
+    )
+}
+
 /// Secret requests lead what is urgent, the oldest of them first, whichever project they are from
 /// (CDXC:Secrets 2026-12-25 in gx-chat-core `extras/secret_requests.rs`); the rest keeps its order.
 pub(crate) fn secrets_first(row: &Value) -> (bool, i64) {
@@ -156,11 +165,15 @@ impl InboxList {
         rows
     }
 
-    /// What the agents of the projects shown suggest, with their project, for the group under them.
+    /// What the agents of the projects shown suggest, with their project, for the group under them:
+    /// by their rating over all projects, and inside each the newest first.
     pub fn suggestions(&self) -> Vec<(&InboxProject, &Value)> {
-        self.shown()
+        let mut rows: Vec<(&InboxProject, &Value)> = self
+            .shown()
             .flat_map(|project| project.suggestions.iter().map(move |row| (project, row)))
-            .collect()
+            .collect();
+        rows.sort_by_key(|(_, row)| suggestion_order(row));
+        rows
     }
 
     /// The number on the sidebar's Inbox row.
