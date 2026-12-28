@@ -67,6 +67,8 @@ struct Picture {
     taken: Instant,
     /// The chat changed since.
     stale: bool,
+    /// The window's scale factor then. Zooming changes it.
+    factor: f32,
 }
 
 impl Picture {
@@ -397,11 +399,11 @@ impl Pictures {
                 return How::Live;
             }
             // What fades in or out is never whole on screen, so it has to be drawn for its picture.
-            self.keep(look.id, look.place, None);
+            self.keep(look.id, look.place, None, window);
             return How::Picture;
         }
         if let Some(picture) = self.kept.get(&look.id) {
-            if !picture.is_whole() {
+            if !picture.is_whole() || picture.factor != window.scale_factor() {
                 return How::Live;
             }
             let fits = same_size(picture.place.size, look.place.size);
@@ -421,9 +423,9 @@ impl Pictures {
         };
         let group = window.capture_view(look.id.0, view);
         if group.is_some() {
-            self.keep(look.id, place, group);
+            self.keep(look.id, place, group, window);
         } else if look.opacity < 1.0 {
-            self.keep(look.id, look.place, None);
+            self.keep(look.id, look.place, None, window);
         } else {
             return How::Live;
         }
@@ -436,7 +438,8 @@ impl Pictures {
         let kept = self.kept.get(&look.id);
         if let Some(picture) = kept {
             let wait = FRESH_SMALL.saturating_sub(picture.taken.elapsed());
-            if same_size(&picture.place) && (!picture.stale || !wait.is_zero()) {
+            let as_it_is = picture.is_whole() && picture.factor == window.scale_factor();
+            if as_it_is && same_size(&picture.place) && (!picture.stale || !wait.is_zero()) {
                 if picture.stale {
                     self.due_in(wait);
                 }
@@ -447,18 +450,24 @@ impl Pictures {
         if let Some(place) = last.filter(same_size)
             && let Some(group) = window.capture_view(look.id.0, view)
         {
-            self.keep(look.id, place, Some(group));
+            self.keep(look.id, place, Some(group), window);
         } else if std::mem::replace(&mut self.spent, true) {
             self.due_in(Duration::ZERO);
             return if known { How::Picture } else { How::Later };
         } else {
-            self.keep(look.id, look.place, None);
+            self.keep(look.id, look.place, None, window);
         }
         How::Picture
     }
 
     /// Without a `group` the frame being drawn records it.
-    fn keep(&mut self, id: ContentId, place: Bounds<Pixels>, group: Option<PaintedGroup>) {
+    fn keep(
+        &mut self,
+        id: ContentId,
+        place: Bounds<Pixels>,
+        group: Option<PaintedGroup>,
+        window: &Window,
+    ) {
         let changed = self.changed.remove(&id);
         let stale = changed && group.is_some();
         if stale {
@@ -469,6 +478,7 @@ impl Pictures {
             place,
             taken: Instant::now(),
             stale,
+            factor: window.scale_factor(),
         };
         self.leaving.extend(self.kept.insert(id, picture));
     }
