@@ -95,6 +95,10 @@ pub(crate) struct CoordinatorBoardView {
     /// What the row said it was replied to when the panel showed it: a change means a Reply from
     /// the panel was taken, which closes it.
     pub(in crate::app::native_chat) dock_modal_replied: String,
+    /// The notice that panel shows, when it is one (notice_card.rs).
+    pub(in crate::app::native_chat) notice: super::super::notice_card::OpenNotice,
+    /// The keyboard's place in the panel's window.
+    pub(in crate::app::native_chat) dock_modal_focus: Option<gpui::FocusHandle>,
     /// Whether the open panel shows its text for agents (`detailsBody`, dock_row_card.rs).
     pub(in crate::app::native_chat) dock_modal_for_agents: bool,
     /// Queue it moved the open card on to the next suggestion: the card no longer shrinks, so the
@@ -172,6 +176,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) picture_preview_task: Option<(String, gpui::Task<()>)>,
     /// The Inbox rows held in place while the pointer is over its list (inbox_hold.rs).
     pub(in crate::app::native_chat) inbox_hold: Option<super::inbox_hold::InboxHold>,
+    /// What the Inbox lists (work_cards/dock_lists.rs).
+    pub(in crate::app::native_chat) dock_lists: super::super::work_cards::KeptLists,
     /// The height the Inbox's list was last drawn at, for `keep_inbox_height`.
     pub(in crate::app::native_chat) inbox_list_height: std::rc::Rc<std::cell::Cell<f32>>,
     /// Which Inbox header count chip the pointer is currently over, so hovering a chip never lights
@@ -190,6 +196,8 @@ pub(crate) struct CoordinatorBoardView {
     /// Optimistic Inbox section fold overrides (`pings`, `statuses`, `beingBuilt`, `queued`).
     pub(in crate::app::native_chat) dock_section_overrides:
         std::collections::HashMap<&'static str, OptimisticToggle>,
+    /// The Inbox's sections that were open when all were folded (work_cards/fold_all.rs).
+    pub(in crate::app::native_chat) dock_open_before: Vec<String>,
     /// Optimistic Work Items section open/collapsed overrides (`toggleCoordinatorBoardGroup`).
     pub(in crate::app::native_chat) board_group_open_overrides:
         std::collections::HashMap<String, OptimisticToggle>,
@@ -376,7 +384,7 @@ impl NativeChatView {
     }
 
     /// Opens the columns over the chat, a margin in from its edges: upward from a trigger as wide
-    /// as the overlay along the chat's bottom, as the Chat Resources modal opens (the variant that
+    /// as the overlay along the chat's bottom (the variant that
     /// opens at a point fits its width to text rows, which a panel has none of).
     fn open_board_columns(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.board_value().is_none() {

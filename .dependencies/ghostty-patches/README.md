@@ -29,24 +29,18 @@ After a sync always:
 1. `cd .dependencies/ghostty && zig build test-lib-vt` (full suite must pass)
 2. `cd apps/desktop && cargo check` (build.rs rebuilds libghostty-vt.a)
 3. Re-audit `apps/desktop/src/ghostty_vt.rs` and
-   `apps/desktop/src/ghostty_kit.rs` against `.dependencies/ghostty/include/` —
-   **the implicit C enums (especially
+   `apps/desktop/src/crash_report/catcher.rs` against `.dependencies/ghostty/include/` and the
+   vendored sentry.h, and `apps/desktop/scripts/build-crash-catcher.sh` against how
+   `src/build/SharedDeps.zig` builds Sentry and Breakpad — **the implicit C enums (especially
    `ghostty_action_tag_e`) renumber when upstream inserts entries, and Rust
    FFI decls are trusted blindly by the compiler.** The 2026-08-14 sync
    caught a silent +2 shift in every action tag this way.
-4. Rebuild the local GhosttyKit xcframework (macOS):
-   `cd .dependencies/ghostty && zig build -Demit-xcframework -Dxcframework-target=universal -Demit-macos-app=false -Doptimize=ReleaseSafe`
-   (with `DEVELOPER_DIR`, `SDKROOT` and `GHOSTTY_METAL_DEVELOPER_DIR` set the
-   way `apps/desktop/scripts/build-macos-app.sh` prints them). The sync keeps
-   the old xcframework in place, so every desktop build keeps linking while
-   this runs; building it in a staging copy first and swapping the files in
-   right after the sync keeps the mismatch window to seconds.
-5. Refresh the web build's cached wasm archive
+4. Refresh the web build's cached wasm archive
    (`apps/gpui-web/target/libghostty-vt-wasm/`): `apps/gpui-web/build-wasm.mjs`
    only builds it when it is missing, so after a sync delete it (or build a new
    one with the flags in that script and swap it in) or the browser build keeps
    the old Ghostty.
-6. Check `copy-on-select` and any other Ghostty config key whose values
+5. Check `copy-on-select` and any other Ghostty config key whose values
    `apps/desktop/src/terminal_ghostty_surface.rs` parses from the finalized
    config string: upstream renames values there (Ghostty 1.4 did for
    `copy-on-select`), and the parse matches on literal strings.
@@ -59,41 +53,24 @@ After a sync always:
   bundled themes in lib-vt builds (the desktop app embeds them), and skips
   the GTK pkg-config probe on Windows (hard-fails when PATH has an
   unavailable drive).
-- **0002-build-xcframework-lazy-universal** — only build the universal
-  (x86_64+arm64) GhosttyKit library when `-Dxcframework-target=universal`
-  is requested.
-- **0003-build-metallib-developer-dir-override** — honor
-  `GHOSTTY_METAL_DEVELOPER_DIR` for the metal/metallib xcrun steps
-  (macOS-27 machines whose default toolchain lacks the Metal compiler).
-- **0005-embed-config-string-apis** — `ghostty_config_load_string` +
-  `ghostty_config_to_string` C APIs used by the desktop app to round-trip
-  Ghostty config through embedded hosts. Its `include/ghostty.h` diff also
-  carries the declaration for 0008 (regen diffs each file whole, so a header
-  can belong to only one patch).
 - **0006-mouse-cmd-click-encode-and-mod-dedupe** — encode macOS Cmd as the
   Ctrl bit in terminal mouse protocols (Cmd-click opens paths/links in
   TUIs) and include binding modifiers in same-cell motion dedupe so
-  pressing Cmd over a cell still reaches the TUI (`last_mods` plumbing;
-  the `Surface.zig` `event_mods` hunks in patch 0007 belong to this
-  feature). Ships two regression tests.
-- **0007-teardown-deadlock-hardening** — every cross-thread mailbox push
-  reachable during `ghostty_surface_free` teardown becomes bounded (1s)
-  instead of `.forever`, the renderer completion callback releases its
-  frame semaphore before any potentially-blocking push, `killCommand`'s
-  process-group kill loop escalates SIGHUP→SIGKILL and gives up after ~5s,
-  and the fork/setsid pgid retry is bounded. Fixes the 2026-07-10/11
-  process-wide freeze family (io-thread ↔ app-thread join cycles). Also
-  contains a bounds guard on the renderer's shaper-cell advance scan.
-- **0008-embed-custom-shader-msl-api** — Darwin-only
-  `ghostty_custom_shader_load_msl`, which runs a Shadertoy custom shader file
-  through Ghostty's own `renderer/shadertoy.zig` pipeline (uniform prefix,
-  glslang, SPIRV-Cross) and returns the MSL for Ghostex terminal shaders. The
-  result is freed with `ghostty_string_free`.
+  pressing Cmd over a cell still reaches the TUI (`last_mods` plumbing).
+  Ships two regression tests.
 - **0009-translate-c-windows-cross-libc** — when lib-vt is cross-compiled for
   Windows MSVC on another OS (the winvm cross-build on Linux), translate-c runs
   get the Zig libc file named by `GHOSTTY_WINDOWS_LIBC`, the same file
   `zig build --libc` gives the compile steps, so the wuffs translation finds
   the Windows SDK headers. Builds on Windows are unchanged.
+
+## Dropped on 2026-12-26 (terminal shaders and GhosttyKit removed)
+
+The app no longer links GhosttyKit, so the changes only that library used are gone from the tree and
+the series: `0002-build-xcframework-lazy-universal`, `0003-build-metallib-developer-dir-override`,
+`0005-embed-config-string-apis`, `0007-teardown-deadlock-hardening`,
+`0008-embed-custom-shader-msl-api`, and the live-environment fix of 2026-11-18 (`src/global.zig`,
+`src/os/open.zig`), which never had a patch here. All of it is in git history.
 
 ## Rebased in the 2026-11-06 sync (Ghostty 1.4.0 and the frozen C ABI)
 

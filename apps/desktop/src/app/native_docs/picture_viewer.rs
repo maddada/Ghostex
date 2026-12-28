@@ -144,7 +144,7 @@ impl GhostexGpuiApp {
                         move |window, cx| {
                             crate::app::window::popup_frame::strip_gpui_popup_window_frame(window);
                             if glass {
-                                crate::app::helpers::apply_frosted_dialog_blur(window);
+                                crate::app::helpers::apply_frosted_menu_blur(window);
                             }
                             crate::app::window::attach_gpui_app_modal_window_to_main_window(
                                 window, parent,

@@ -3,6 +3,16 @@
 This is the published voxl-server 0.4.0 crate (MIT, https://github.com/tembo/voxl), with the changes below
 for Ghostex's remote screen helper. They are meant to go upstream; drop this copy once a release has them.
 
+## Windows: GDI screen-capture fallback
+
+- `src/win/gdi_capture.rs` + `src/tile_diff.rs` + `src/win/capture.rs`: DXGI Desktop Duplication
+  remains the default capture backend on Windows; when `DuplicateOutput` fails at startup (VMs,
+  headless virtual monitors, Basic Display Adapter, or Remote Desktop transitions) or stays
+  unavailable after ~2 s of access-loss retries mid-session, capture falls back automatically to a
+  persistent Win32 GDI `BitBlt` top-down 32-bit BGRA DIB section.
+- `src/tile_diff.rs` compares 64x64 BGRA tiles against the previous frame, copying only changed
+  tiles and emitting zero damage while the screen is still.
+
 ## Windows: `--max-capture-pixels`
 
 macOS already streams a smaller copy of a display above a pixel budget (`--max-capture-pixels`).

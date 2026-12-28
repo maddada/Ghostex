@@ -407,6 +407,7 @@ fn trust_prompt_on_screen(agent: Option<&str>, screen: &str) -> bool {
 /// own Trust button would. Remembering happens first and is never undone by
 /// a prompt that cannot be answered, since that is the part the user asked
 /// for that outlives this one dialog.
+#[crate::one_copy]
 pub(crate) async fn answer_trust_and_remember(
     state: &crate::server::AppState,
     target: &SessionChatSendTarget,

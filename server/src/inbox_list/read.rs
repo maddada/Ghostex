@@ -233,6 +233,7 @@ struct Seen {
 }
 
 /// The session's chat as its own window would have it, or `None` when it cannot be read.
+#[crate::one_copy]
 pub(crate) async fn chat_of(
     state: &AppState,
     project_id: &str,
@@ -301,6 +302,7 @@ pub(crate) fn unread_pings(project_id: &str) -> Vec<(String, Vec<String>)> {
 
 /// The list: `{projects: [{projectId, name, muted, leftOut, unread, pings, finished, snoozed,
 /// suggestions, marksPingsRead}], count}`.
+#[crate::one_copy]
 pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
     let inbox_state = state.clone();
     let (seen, projects, saved) =

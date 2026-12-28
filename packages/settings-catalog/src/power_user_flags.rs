@@ -27,10 +27,7 @@ pub const SECTION_TITLE: &str = "Power User Flags";
 ///
 /// CDXC:Settings 2026-12-27 DECISION in general/terminal.rs (`terminal`): the terminal's look is one fold for everyone, so on that page the section is named after what is in it.
 pub const TERMINAL_FOLD_TITLE: &str = "Customize the terminal";
-pub const TERMINAL_FOLD_NOTE: &str = "Colors, background, scrolling, copy and paste, shaders";
-/// The same line where there are no shaders (they are macOS only).
-pub const TERMINAL_FOLD_NOTE_WITHOUT_SHADERS: &str =
-    "Colors, background, scrolling, copy and paste";
+pub const TERMINAL_FOLD_NOTE: &str = "Colors, background, scrolling, copy and paste";
 
 /// The title of page `page`'s fold.
 pub fn fold_title(page: &str) -> &'static str {
@@ -41,12 +38,8 @@ pub fn fold_title(page: &str) -> &'static str {
 }
 
 /// The small line under page `page`'s fold title, for a page whose fold has one.
-pub fn fold_note(page: &str, platform: Platform) -> Option<&'static str> {
-    match (page, platform) {
-        ("terminal", Platform::MacOs) => Some(TERMINAL_FOLD_NOTE),
-        ("terminal", _) => Some(TERMINAL_FOLD_NOTE_WITHOUT_SHADERS),
-        _ => None,
-    }
+pub fn fold_note(page: &str) -> Option<&'static str> {
+    (page == "terminal").then_some(TERMINAL_FOLD_NOTE)
 }
 
 /// One Settings page's flags. `page` is the page's tab id (`SettingsTabId::id` on the desktop).
@@ -208,7 +201,6 @@ pub const PAGES: &[PageFlags] = &[
             "terminalBackgroundOpacity",
             "terminalBackgroundImage",
             "terminalBackgroundImageOpacity",
-            "terminalShadersEnabled",
             "terminalFontWeight",
             "terminalBoldUsesHeavierFont",
             "terminalLineHeight",

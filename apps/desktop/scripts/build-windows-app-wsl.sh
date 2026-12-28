@@ -204,8 +204,7 @@ ZIG_CACHE="${GHOSTEX_WINDOWS_ZIG_CACHE_DIR:-$GPUI_DIR/build/zig-global-cache-win
 mkdir -p "$CEF_CACHE" "$CARGO_OUTPUT_ROOT" "$WSL_GXSERVER_CARGO_OUTPUT_ROOT" "$WSL_ZMX_CURRENT_PREFIX" "$WSL_ZMX_CACHE_DIR" "$ZIG_CACHE"
 # shellcheck source=cef-distribution.sh
 source "$SCRIPT_DIR/cef-distribution.sh"
-ghostex_prepare_versioned_cef_path "$CEF_CACHE" >/dev/null
-CEF_DISTRIBUTION_DIR="$(ghostex_cef_distribution_dir "$CEF_CACHE" "$RUST_TARGET")"
+ghostex_prepare_cef "$CEF_CACHE" "$RUST_TARGET"
 
 # Windows Bun keeps the large Vite module graph on native NTFS. Running Linux
 # Node against this /mnt/c checkout serializes more than ten thousand small-file
@@ -231,7 +230,7 @@ WINDOWS_CARGO_DIR_WIN="$(wslpath -a -w "$(dirname "$WINDOWS_CARGO")")"
 # WSL path dereferences that symlink, so preserve the proxy basename explicitly.
 WINDOWS_CARGO_WIN="$WINDOWS_CARGO_DIR_WIN\\$(basename "$WINDOWS_CARGO")"
 WINDOWS_ZIG_WIN="$(wslpath -a -w "$WINDOWS_ZIG")"
-CEF_CACHE_WIN="$(wslpath -a -w "$CEF_CACHE")"
+CEF_CACHE_WIN="$(wslpath -a -w "$CEF_PATH")"
 CARGO_OUTPUT_ROOT_WIN="$(wslpath -a -w "$CARGO_OUTPUT_ROOT")"
 ZIG_CACHE_WIN="$(wslpath -a -w "$ZIG_CACHE")"
 WSL_GXSERVER_CARGO_OUTPUT_ROOT_WIN="$(wslpath -a -w "$WSL_GXSERVER_CARGO_OUTPUT_ROOT")"
@@ -256,6 +255,30 @@ if [[ "$ON_DEMAND_COMPONENTS" != "1" && "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "
 	LOCAL_CODE_GRAMMARS=1
 	CODE_GRAMMARS_BATCH=(
 		"cd /d \"$REPO_ROOT_WIN\\tooling\\code-grammars\""
+		'if errorlevel 1 exit /b %errorlevel%'
+		"\"$WINDOWS_CARGO_WIN\" build --release --locked --target $RUST_TARGET --lib"
+		'if errorlevel 1 exit /b %errorlevel%'
+	)
+fi
+# The code-colouring languages the app used to build in, and the Ctrl+G editor: a release downloads
+# them on first use (packages/first-use/parts.json), any other build carries them.
+FIRST_USE_PARTS="$REPO_ROOT/tooling/first-use-parts"
+COMMON_CODE_GRAMMARS=0
+if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]] &&
+	! node "$FIRST_USE_PARTS/parts.mjs" left-out code-grammars-common "windows-$RELEASE_ARCH"; then
+	COMMON_CODE_GRAMMARS=1
+	CODE_GRAMMARS_BATCH+=(
+		"cd /d \"$REPO_ROOT_WIN\\tooling\\code-grammars-common\""
+		'if errorlevel 1 exit /b %errorlevel%'
+		"\"$WINDOWS_CARGO_WIN\" build --release --locked --target $RUST_TARGET --lib"
+		'if errorlevel 1 exit /b %errorlevel%'
+	)
+fi
+DIAGRAMS_MATHS=0
+if ! node "$FIRST_USE_PARTS/parts.mjs" left-out diagrams-maths "windows-$RELEASE_ARCH"; then
+	DIAGRAMS_MATHS=1
+	CODE_GRAMMARS_BATCH+=(
+		"cd /d \"$REPO_ROOT_WIN\\tooling\\diagrams-maths\""
 		'if errorlevel 1 exit /b %errorlevel%'
 		"\"$WINDOWS_CARGO_WIN\" build --release --locked --target $RUST_TARGET --lib"
 		'if errorlevel 1 exit /b %errorlevel%'
@@ -410,20 +433,7 @@ CEF_RESOURCES="$CEF_RELEASE"
 if [[ ! -f "$CEF_RESOURCES/icudtl.dat" ]]; then
 	CEF_RESOURCES="$(dirname "$CEF_RELEASE")/Resources"
 fi
-CEF_DISTRIBUTION_ROOT="$CEF_RELEASE"
-if [[ ! -f "$CEF_DISTRIBUTION_ROOT/include/cef_version.h" ]]; then
-	CEF_DISTRIBUTION_ROOT="$(dirname "$CEF_RELEASE")"
-fi
-CEF_VERSION_HEADER="$CEF_DISTRIBUTION_ROOT/include/cef_version.h"
-if [[ ! -f "$CEF_VERSION_HEADER" ]]; then
-	echo "Could not locate cef_version.h for $CEF_RELEASE" >&2
-	exit 1
-fi
-CEF_COMPONENT_VERSION="$(sed -n 's/^#define CEF_VERSION "\([^"]*\)"$/\1/p' "$CEF_VERSION_HEADER" | head -n 1 | sed 's/[^A-Za-z0-9._-]/-/g')"
-if [[ -z "$CEF_COMPONENT_VERSION" ]]; then
-	echo "Could not resolve the CEF component version from $CEF_VERSION_HEADER" >&2
-	exit 1
-fi
+CEF_COMPONENT_VERSION="$(ghostex_cef_component_version)"
 if [[ ! -f "$CEF_RESOURCES/icudtl.dat" ]]; then
 	echo "CEF resources with icudtl.dat were not found beside $CEF_RELEASE" >&2
 	exit 1
@@ -461,9 +471,11 @@ else
 fi
 cp "$RUST_RELEASE_DIR/ghostex-gpui-cef-helper.exe" "$APP_DIR/"
 # Keep the Windows prompt helper and its composer page together in both build routes.
-mkdir -p "$APP_DIR/resources/GhostexEditor"
-cp "$RUST_RELEASE_DIR/ghostex-editor.exe" "$APP_DIR/resources/GhostexEditor/GhostexEditor.exe"
-cp -R "$REPO_ROOT/apps/editor/dist/web" "$APP_DIR/resources/GhostexEditor/web"
+if ! node "$FIRST_USE_PARTS/parts.mjs" left-out prompt-editor "windows-$RELEASE_ARCH"; then
+	mkdir -p "$APP_DIR/resources/GhostexEditor"
+	cp "$RUST_RELEASE_DIR/ghostex-editor.exe" "$APP_DIR/resources/GhostexEditor/GhostexEditor.exe"
+	cp -R "$REPO_ROOT/apps/editor/dist/web" "$APP_DIR/resources/GhostexEditor/web"
+fi
 mkdir -p "$APP_DIR/resources/native"
 # ghostex.exe is gxserver.exe under the CLI's name, which the app links on the PC (CDXC:Release 2026-10-23 in server/src/main.rs).
 for native_binary in gxserver.exe wmx.exe; do
@@ -501,14 +513,25 @@ mkdir -p "$APP_DIR/dist"
 windows_robocopy "$GPUI_DIR/dist/sidebar" "$APP_DIR/dist/sidebar" /MIR
 # Completion and copy sounds, played from resources/sounds beside the executable.
 # Keep in step with build-windows-app.ps1, build-linux-app.sh and the macOS asset list in build-macos-app.sh.
-mkdir -p "$APP_DIR/resources/sounds"
-cp "$REPO_ROOT"/media/sounds/*.mp3 "$APP_DIR/resources/sounds/"
+node "$FIRST_USE_PARTS/sounds.mjs" app "windows-$RELEASE_ARCH" "$APP_DIR/resources/sounds"
 # The licence notices of the bundled third-party parts (the theme preset palettes among them).
 cp "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$APP_DIR/resources/"
 if [[ "$LOCAL_CODE_GRAMMARS" == "1" ]]; then
 	"$REPO_ROOT/tooling/code-grammars/build-component.sh" --platform "windows-$RELEASE_ARCH" \
 		--library "$RUST_RELEASE_DIR/ghostex_code_grammars.dll" \
 		--stage-only "$APP_DIR/resources/code-grammars" >/dev/null
+fi
+if [[ "$COMMON_CODE_GRAMMARS" == "1" ]]; then
+	mkdir -p "$APP_DIR/resources/code-grammars-common"
+	GHOSTEX_CODE_GRAMMARS_COMMON_LIBRARY="$RUST_RELEASE_DIR/ghostex_code_grammars_common.dll" \
+		"$FIRST_USE_PARTS/recipes/code-grammars-common.sh" "windows-$RELEASE_ARCH" \
+		"$APP_DIR/resources/code-grammars-common" local >/dev/null
+fi
+if [[ "$DIAGRAMS_MATHS" == "1" ]]; then
+	mkdir -p "$APP_DIR/resources/diagrams-maths"
+	GHOSTEX_DIAGRAMS_MATHS_LIBRARY="$RUST_RELEASE_DIR/ghostex_diagrams_maths.dll" \
+		"$FIRST_USE_PARTS/recipes/diagrams-maths.sh" "windows-$RELEASE_ARCH" \
+		"$APP_DIR/resources/diagrams-maths" local >/dev/null
 fi
 # A local build carries its own copy of every language file, since it has no sealed record to
 # download one from (CDXC:Languages 2026-12-03 in build-macos-app.sh). GHOSTEX_LOCAL_LANGUAGE_FILES=0 leaves it out.
@@ -522,7 +545,8 @@ COMPONENT_ASSET_DIR="${GHOSTEX_ON_DEMAND_COMPONENT_ASSET_DIR:-$COMPONENT_ROOT/as
 COMPONENT_MANIFEST="${GHOSTEX_ON_DEMAND_COMPONENTS_MANIFEST:-$COMPONENT_ROOT/components.json}"
 if [[ "$ON_DEMAND_COMPONENTS" == "1" ]]; then
 	CEF_STAGE="$(mktemp -d "$GPUI_DIR/build/cef-windows-component-XXXXXX")"
-	CEF_ASSET="$COMPONENT_ASSET_DIR/cef-$CEF_COMPONENT_VERSION-windows-$RELEASE_ARCH.tar.gz"
+	CEF_ASSET="$COMPONENT_ASSET_DIR/$(node "$REPO_ROOT/tooling/release-gpui/component-archive-name.mjs" \
+		cef "$CEF_COMPONENT_VERSION" "windows-$RELEASE_ARCH")"
 	mkdir -p "$COMPONENT_ASSET_DIR"
 	mkdir -p "$(dirname "$COMPONENT_MANIFEST")"
 	printf '{"components":{}}\n' >"$COMPONENT_MANIFEST"
@@ -543,6 +567,7 @@ if [[ "$ON_DEMAND_COMPONENTS" == "1" ]]; then
 	node "$REPO_ROOT/tooling/release-gpui/publish-component.mjs" \
 		--metadata-only \
 		--require-published-match \
+		--extension "tar.${CEF_ASSET##*.}" \
 		--component cef \
 		--version "$CEF_COMPONENT_VERSION" \
 		--platform "windows-$RELEASE_ARCH" \

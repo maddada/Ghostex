@@ -23,6 +23,7 @@ pub(super) static JOBS: LazyLock<Mutex<HashMap<(PathBuf, String), Job>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
+#[crate::one_copy]
 pub(crate) async fn dispatch(
     paths: &GxserverPaths,
     params: &Map<String, Value>,
@@ -72,6 +73,7 @@ pub(crate) async fn dispatch_with(
 
 /// One agent's state as the Agents page reads it: the copy a new terminal runs, its version, how it was
 /// installed and the update command for it.
+#[crate::one_copy]
 pub(crate) async fn read_agent(home: &Path, agent_id: &str) -> Result<Value, DomainStateError> {
     let definition = CATALOG
         .iter()
@@ -145,6 +147,7 @@ pub(crate) async fn install_default_and_wait(
     run_and_wait(paths, agent_id, "install", &method_id).await
 }
 
+#[crate::one_copy]
 async fn run_and_wait(
     paths: &GxserverPaths,
     agent_id: &str,
@@ -225,6 +228,7 @@ pub(super) fn is_active(progress: &Value) -> bool {
     matches!(progress["status"].as_str(), Some("queued" | "running"))
 }
 
+#[crate::one_copy]
 async fn read(definition: &'static Definition, home: &Path) -> Result<Value, DomainStateError> {
     // A password update whose terminal was closed puts its row back first.
     super::password_runs::sweep(home);
@@ -274,6 +278,7 @@ async fn add_to_path(
     read(definition, home).await
 }
 
+#[crate::one_copy]
 async fn start(
     definition: &'static Definition,
     paths: &GxserverPaths,
@@ -763,6 +768,7 @@ pub(super) async fn read_state(
 const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
 const VERSION_TIMEOUT_AFTER_INSTALL: Duration = Duration::from_secs(60);
 
+#[crate::one_copy]
 async fn read_state_with(
     definition: &'static Definition,
     home: &Path,

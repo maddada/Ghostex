@@ -10,6 +10,8 @@
 //! default. with button like 3 dots next to it to "disable undo""; and "even interrupt and send
 //! should have this undo thing please", so the agent is stopped only when the wait is over. The
 //! default is 5 seconds since 2026-12-24 ("looks great make it 5s by default"), 3 before that.
+//! Since 2026-12-28 a new user starts with it off, and whoever has it on is asked once whether to
+//! keep it (packages/settings-catalog/src/unsend.rs).
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
 //! User: "clicking on the timer itself, like hovering on it, should show an up arrow, and if you
@@ -84,6 +86,19 @@ pub fn wait_from_settings(settings: &serde_json::Map<String, Value>) -> u64 {
         .filter(|seconds| seconds.is_finite())
         .unwrap_or(DEFAULT_SECONDS);
     (seconds * 1_000.0).clamp(MIN_WAIT_MS, MAX_WAIT_MS) as u64
+}
+
+/// How long an answer from the Inbox, Catch up or a Live page can be taken back: as long as Unsend,
+/// and 5 seconds while Unsend is off.
+///
+/// CDXC:Inbox 2026-12-28 DECISION:
+/// User, on the page about Unsend being off for new users, picked "Merge it, and keep a 5 second Undo in the Inbox", so a new user can still take back a wrong answer. Supersedes "with Unsend off it goes out at once" for these answers; a message from a chat box still goes at once then.
+/// SEE-ALSO: apps/mobile/app/src/settingsSync/unsend.ts (`answerUndoMs`).
+pub fn answer_wait_from_settings(settings: &serde_json::Map<String, Value>) -> u64 {
+    match wait_from_settings(settings) {
+        0 => (DEFAULT_SECONDS * 1_000.0) as u64,
+        wait => wait,
+    }
 }
 
 /// The shortest and longest wait, whatever the setting says.

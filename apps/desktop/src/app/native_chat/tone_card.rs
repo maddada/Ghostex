@@ -287,34 +287,7 @@ impl NativeChatView {
         p: &ChatAppearance,
         tip: impl Fn(gpui_component::tooltip::Tooltip) -> gpui_component::tooltip::Tooltip + 'static,
     ) -> Stateful<Div> {
-        let s = p.scale;
-        let v = &VISUAL.shell;
-        let name = label.to_owned();
-        div()
-            .id(id)
-            .role(gpui::Role::Button)
-            .aria_label(label.to_owned())
-            .size(px(v.button_height * s))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(v.button_radius * s))
-            .border_1()
-            .chat_filled(p.neutral_button_fills(), !disabled)
-            .text_color(p.foreground)
-            .when(disabled, |button| button.opacity(0.5))
-            .when(!disabled, |button| button.chat_cursor_pointer())
-            .tooltip(move |window, cx| {
-                tip(crate::app::screenshot_mode::tooltip(name.clone())).build(window, cx)
-            })
-            .child(
-                gpui::svg()
-                    .path(icon)
-                    .size(px(15.0 * s))
-                    .text_color(p.foreground)
-                    .flex_shrink_0(),
-            )
+        draw_square_icon_button(id, label, icon, disabled, p, tip)
     }
 
     /// A footer button whose label changes while the card stays open (a menu's highlighted row).
@@ -587,6 +560,51 @@ pub(super) fn draw_tone_card(
         .into_any_element()
 }
 
+/// [`NativeChatView::tone_square_icon_button_with_tip`], for a card that is in no chat.
+pub(super) fn draw_square_icon_button(
+    id: impl Into<gpui::ElementId>,
+    label: &str,
+    icon: &'static str,
+    disabled: bool,
+    p: &ChatAppearance,
+    tip: impl Fn(gpui_component::tooltip::Tooltip) -> gpui_component::tooltip::Tooltip + 'static,
+) -> Stateful<Div> {
+    let s = p.scale;
+    let v = &VISUAL.shell;
+    let name = label.to_owned();
+    let (size, radius) = if p.on_card {
+        use super::floating_card::{CARD_BUTTON_HEIGHT, CARD_CONTROL_RADIUS};
+        (CARD_BUTTON_HEIGHT, CARD_CONTROL_RADIUS)
+    } else {
+        (v.button_height, v.button_radius)
+    };
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label.to_owned())
+        .size(px(size * s))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius * s))
+        .border_1()
+        .chat_filled(p.neutral_button_fills(), !disabled)
+        .text_color(p.foreground)
+        .when(disabled, |button| button.opacity(0.5))
+        .when(!disabled, |button| button.chat_cursor_pointer())
+        .tooltip(move |window, cx| {
+            tip(crate::app::screenshot_mode::tooltip(name.clone())).build(window, cx)
+        })
+        .child(
+            gpui::svg()
+                .path(icon)
+                .size(px(15.0 * s))
+                .text_color(p.foreground)
+                .flex_shrink_0(),
+        )
+}
+
 /// [`NativeChatView::tone_button_in_slot`], for a card that is in no chat (start_failure_card.rs).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_tone_button(
@@ -623,12 +641,18 @@ pub(super) fn draw_tone_button(
         .flex()
         .items_center()
         .gap(px(6.0 * s))
-        .rounded(px(v.button_radius * s))
-        .border_1()
-        .chat_filled(fills, !disabled)
-        .text_size(px(v.button_text_size * s))
-        .font_weight(FontWeight::MEDIUM)
         .text_color(text)
+        .map(|button| {
+            if p.on_card && kind != ToneButton::Primary {
+                return super::floating_card::card_button_look(button, !disabled, p);
+            }
+            button
+                .rounded(px(v.button_radius * s))
+                .border_1()
+                .chat_filled(fills, !disabled)
+                .text_size(px(v.button_text_size * s))
+                .font_weight(FontWeight::MEDIUM)
+        })
         .when(disabled, |button| button.opacity(0.5))
         .when(!disabled, |button| button.chat_cursor_pointer())
         .when_some(icon, |button, icon| {

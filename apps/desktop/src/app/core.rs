@@ -1021,8 +1021,7 @@ pub struct GhostexGpuiApp {
     On every OS, sessions are claimed exactly when their queued launch payload
     is consumed. Agents, command-pane, restored, and newly launched
     terminals render the composited TerminalElement in the same body slot.
-    GhosttyKit owners remain available in the macOS build but are never selected
-    while this engine is enabled. Records are never persisted.
+    Records are never persisted.
     */
     pub(crate) agents_gpui_engine_terminals:
         HashMap<TerminalSessionId, terminal_gpui_engine::GpuiEngineTerminalRecord>,

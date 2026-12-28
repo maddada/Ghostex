@@ -34,6 +34,8 @@ mod body;
 mod caption;
 mod card;
 mod chats;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod close_window;
 mod code_runtimes;
 mod comeback;
 // Never in a published app: the freeze detector's feature is what sets a local start's build apart

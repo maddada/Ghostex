@@ -67,6 +67,8 @@ const NO_LIST: f32 = 640.0;
 /// How long an item is on screen before it can be answered, so a second press meant for the one
 /// before never answers it.
 const SETTLE: Duration = Duration::from_millis(250);
+/// The same for a card that floats, which is as long as on a chat's (native_chat/notice_card.rs).
+const SETTLE_FLOATING: Duration = Duration::from_millis(400);
 const ANSWER_KEYS: [&str; 4] = [
     "catchUpAnswer1",
     "catchUpAnswer2",
@@ -85,6 +87,10 @@ pub(in crate::app::native_inbox) struct RunView {
     /// What was drawn beside the list last, and when it came.
     shown: Option<(InboxRunPhase, Option<InboxStepId>)>,
     came: Option<Instant>,
+    /// What the floating card asks: its row can come to ask something else while it is open.
+    asks: Option<String>,
+    /// The last press on the card began before it took answers.
+    pressed_early: Cell<bool>,
     reply: Option<ReplyBox>,
     /// The private field of the secret request on screen.
     secret: Option<secret::SecretBox>,
@@ -96,11 +102,14 @@ pub(in crate::app::native_inbox) struct RunView {
     ticks: BTreeSet<usize>,
     snooze_button: MenuOwner,
     more_button: MenuOwner,
+    /// What was on the page under the floating card, for its glass.
+    card_glass: Option<crate::app::helpers::FrozenGlass>,
     /// The done row under the pointer, which shows its Restore.
     hovered: Option<String>,
     list_scroll: ScrollHandle,
     follows_focus: crate::app::element::FollowsFocus,
     steady: crate::app::native_chat::steady_list::SteadyList,
+    lines: std::cell::RefCell<Option<Rc<list::RunLines>>>,
     /// The list still has to be scrolled to the row that is open.
     reveal: Rc<Cell<bool>>,
     /// Where it scrolls to for that, and the glide it is on with when that last moved.
@@ -138,9 +147,11 @@ impl InboxPage {
     }
 
     fn too_soon(&self) -> bool {
-        self.run_view
-            .came
-            .is_some_and(|came| came.elapsed() < SETTLE)
+        let settle = match self.run_view.asks {
+            Some(_) => SETTLE_FLOATING,
+            None => SETTLE,
+        };
+        (self.run_view.came).is_some_and(|came| came.elapsed() < settle)
     }
 
     /// Where the list and the item stand this frame, on their way or at rest.
@@ -357,6 +368,7 @@ impl InboxPage {
         self.close_run_reply(cx);
         self.run_view.shown = now;
         self.run_view.came = Some(Instant::now());
+        self.run_view.asks = None;
         self.run_view.ticks.clear();
         self.run_view.reveal.set(true);
         self.put_secret_aside(cx);
@@ -392,6 +404,9 @@ impl InboxPage {
         if self.run_view.shown.is_some() {
             self.close_run_reply(cx);
             self.run_view.shown = None;
+            if let Some(glass) = self.run_view.card_glass.take() {
+                glass.forget(cx);
+            }
             self.put_secret_aside(cx);
             self.take_keyboard_after_draw(window, cx);
         }

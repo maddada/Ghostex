@@ -59,7 +59,7 @@ export function storageComponentIdentity(platform) {
   return {
     componentVersion,
     downloadTag: `storage-${componentVersion}`,
-    archiveName: platform ? `storage-${componentVersion}-${platform}.tar.gz` : undefined,
+    archiveName: platform ? `storage-${componentVersion}-${platform}.tar.xz` : undefined,
     artifactName: platform ? `storage-component-${platform}` : undefined,
   };
 }

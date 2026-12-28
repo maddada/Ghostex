@@ -611,8 +611,8 @@ fn file_opening_section(
     let media_options = g.options("MEDIA_FILE_OPEN_TARGET_OPTIONS");
     rows.extend(
         [
-            ("videoFileOpenTarget", "Videos", ".webm and .ogv play in Files. Formats Files cannot play, such as .mp4 and .mov, always open in the system app."),
-            ("audioFileOpenTarget", "Audio", ".mp3, .wav, .ogg, .flac and .opus play in Files. Formats Files cannot play, such as .m4a, always open in the system app."),
+            ("videoFileOpenTarget", "Videos", ".mp4, .mov and .webm play in Files. Formats Files cannot play, such as .avi and .mkv, always open in the system app."),
+            ("audioFileOpenTarget", "Audio", ".mp3, .m4a, .wav, .ogg, .flac and .opus play in Files. Formats Files cannot play, such as .aiff, always open in the system app."),
         ]
         .into_iter()
         .filter(|(key, _, _)| g.visible(s, key))

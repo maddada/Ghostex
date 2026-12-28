@@ -25,7 +25,6 @@ mod data_url_image;
 mod fold_motion;
 #[cfg(all(feature = "freeze-detector", unix))]
 mod freeze_detector;
-mod ghostty_kit;
 mod ghostty_vt;
 mod go_back;
 mod heap_counter;
@@ -41,6 +40,8 @@ mod linux_updater;
 mod linux_x11_round_window;
 #[cfg(target_os = "linux")]
 mod linux_x11_scale;
+#[cfg(target_os = "macos")]
+mod mac_languages;
 mod navigation_history;
 mod notification_feed;
 mod opened_into_view;
@@ -54,13 +55,13 @@ mod support_logs;
 mod terminal_chat_claim;
 mod terminal_element;
 mod terminal_environment;
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod terminal_ghostty_surface;
 mod terminal_gpui_engine;
 mod terminal_model;
 mod terminal_osc_title;
 mod terminal_scrollbar_reveal;
-#[cfg(target_os = "macos")]
-mod terminal_shaders;
 mod terminal_wheel;
 mod ui_fonts;
 #[cfg(target_os = "windows")]
@@ -272,8 +273,8 @@ fn main() {
     #[cfg(target_os = "windows")]
     windows_updater::run_startup_hooks();
 
-    // Strip inherited color/session blockers before GPUI, gxserver,
-    // GhosttyKit, or the PTY engine can snapshot the process environment.
+    // Strip inherited color/session blockers before GPUI, gxserver, or the
+    // PTY engine can snapshot the process environment.
     //
     // SAFETY: called before GPUI starts background threads or framework-owned
     // environment readers.
@@ -415,7 +416,7 @@ fn main() {
         // The steps below are for rails saved before them, not for one gxserver has just started new.
         shared_settings::sidebar_rail_bell::skip_rail_steps_on_a_new_rail();
         // Who used Ghostex before is told about Flow once (shared_settings/flow_hello.rs).
-        shared_settings::flow_hello::queue_for_existing_install_once();
+        shared_settings::flow_hello::queue_once_for_this_install();
         // With the rail on, the bell is in the sidebar's top bar; the bell 11.12.0 saved with the
         // rail's pins comes off them once (shared_settings/sidebar_rail_bell.rs).
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_bell_once();
@@ -497,6 +498,11 @@ fn main() {
     cef::prepare_application();
     #[cfg(target_os = "macos")]
     reconcile_gpui_managed_ghostty_config();
+    #[cfg(target_os = "macos")]
+    {
+        mac_languages::set_language_variables();
+        crash_report::catch_native_crashes();
+    }
     // Workspace chrome background follows the `background` color of
     // Ghostex's terminal config (macOS defaultWorkspaceBackgroundColor parity). Read once
     // before the window opens so first paint already uses the real color.
@@ -557,10 +563,8 @@ fn main() {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         crate::app::element::page_keys::install(cx);
         crate::app::element::sign_in_window::install(cx);
-        // Docs grammars (`native_docs::grammars::register`, `code_grammars::install`) initialize
-        // `LanguageRegistry::singleton()` with 26+ tree-sitter grammars (~6 ms on M5 Pro), so they
-        // warm off the main thread right after `firstFrame` (workspace_windows/open.rs) and run
-        // synchronously on demand if a Docs/Chat/Agents Hub view highlights earlier.
+        // The code-colouring languages load off the main thread right after `firstFrame`
+        // (`code_grammars::install`, workspace_windows/open.rs).
         // CDXC:Clipboard 2026-11-14 WHY: the terminal's copy and paste keys work in every text
         // field as they do in the terminal: the CUA keys (Ctrl+Insert / Shift+Insert) on Windows
         // and Linux, and on Linux Ghostty's Ctrl+Shift+C / Ctrl+Shift+V too. Ghostex tags its
@@ -686,6 +690,7 @@ fn main() {
         // Ids dispatch through the shared runGhostexHotkeyAction route regardless of which
         // surface has focus.
         crate::app::shell_hotkeys::gpui_bind_hotkeys_from_settings(cx);
+        crate::app::first_use::note_install();
         gpui_prewarm_ghostex_editor_daemon();
         crate::app::interface_scale_zoom::answer_zoom_keys_everywhere(cx);
         cx.on_action(|_: &NewGhostexGpuiWindow, cx| {

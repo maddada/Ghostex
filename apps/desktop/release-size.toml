@@ -1,0 +1,17 @@
+# Read with `cargo build --config` by every release build of the desktop app (macOS, Linux and Windows), never by a local start.
+# CDXC:Build 2026-12-26 DECISION: build the desktop app for size "Only if the terminal gets no slower" (user). Only the app's own crate changes: the chat core, sidebar core, GPUI and every other dependency keep full optimization, because "s" for all of our crates made chat refreshes 16 to 41% slower. Code that runs for every terminal cell or every chat change is kept cheap or in one of those crates (`VtRow::read_cells`, `CellLook`, `Frame::to_json`); measure the terminal and the chat before moving such work into this crate.
+# WHY not in [profile.release]: local starts inherit it. WHY not codegen-units = 1: it saves half a megabyte more and takes three times as long to compile.
+# WHY the strip line: cargo drops the repository-wide `strip = "symbols"` (.cargo/config.toml) for a crate that has a section of its own, and the release would ship its symbol table.
+# SEE-ALSO: local-start/ (what local starts read instead), .github/workflows/warm-rust-build-cache.yml (must compile with the same settings or its cache is useless).
+[profile.release.package.ghostex-gpui]
+opt-level = "s"
+strip = "symbols"
+
+# CDXC:Build 2026-12-27 DECISION: shorter crash tables on the Mac, picked by the user on the "Heaviest features" page (Q10, "tables").
+# WHY: rustc also describes how each function's exit code unwinds, which Apple's compact unwind format has no room for, so 9 of 10 functions carried a long DWARF record as well: 3.5 MB of the 14.2.0 download. Without the forced tables a function that can panic keeps its compact record (panics are caught and traced as before) and one that never can has none. The second flag gives functions with a Rust cleanup the compact form too; LLVM keeps the long one for them otherwise.
+# WHY not for local starts: their freeze detector walks a thread stopped anywhere, also inside a function that has no record now. Crash reports walk by frame pointer (apps/desktop/src/crash_report/native.rs) and don't read these tables.
+# WHY a link can fail on it: compact records allow three cleanup routines in one program, and the app has three (Rust, C++, Objective-C). A library that brings a fourth stops the link with "too many personality routines".
+# Mac only: Linux and Windows have no compact form.
+# SEE-ALSO: server/release-size.toml has the same block.
+[target.aarch64-apple-darwin]
+rustflags = ["-Cforce-unwind-tables=no", "-Cllvm-args=-emit-compact-unwind-non-canonical"]

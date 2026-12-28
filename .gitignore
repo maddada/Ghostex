@@ -32,6 +32,7 @@ apps/desktop/runtime/
 apps/editor/macos/.build/
 packages/*/target/
 packages/paths/Cargo.lock
+packages/first-use/Cargo.lock
 tmp/
 .dependencies/ghostty/zig-pkg/
 .zig-cache/

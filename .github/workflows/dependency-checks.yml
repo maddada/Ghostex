@@ -71,6 +71,7 @@ jobs:
           - apps/editor/desktop
           - apps/gpui-web
           - apps/history-cli
+          - apps/mac-installer
           - apps/screen-helper
           - apps/tray-helper
           - packages/agent-sync
@@ -86,6 +87,8 @@ jobs:
           - server/push-relay
           - server/share-relay
           - tooling/code-grammars
+          - tooling/code-grammars-common
+          - tooling/diagrams-maths
           - tooling/xtask
     env:
       CARGO_DENY_VERSION: '0.22.0'

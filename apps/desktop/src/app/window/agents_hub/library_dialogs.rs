@@ -137,6 +137,7 @@ impl GpuiAgentsHubModalWindow {
         Some(
             div()
                 .id("agents-hub-dialog-scrim")
+                .occlude()
                 .absolute()
                 .inset_0()
                 .flex()

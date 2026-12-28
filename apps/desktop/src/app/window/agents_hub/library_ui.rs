@@ -6,14 +6,14 @@ use super::palette::HubPalette;
 use super::widgets::{ICON_CHEVRON_RIGHT, agent_logo, icon};
 use super::window::GpuiAgentsHubModalWindow;
 use crate::app::element::on_screen;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 use gpui_component::{h_flex, v_flex};
 
+pub(crate) const ICON_HOME: &str = "titlebar/home.svg";
 pub(crate) const ICON_BACK: &str = "modals/settings/chevron-left.svg";
 pub(crate) const ICON_BOLT: &str = "modals/settings/bolt.svg";
 pub(crate) const ICON_ROBOT: &str = "modals/settings/robot.svg";
@@ -479,8 +479,13 @@ pub(crate) fn info_strip(hp: &HubPalette, text: impl Into<String>) -> AnyElement
         .into_any_element()
 }
 
-/// The library's frame: the Hub's panel (or the main window's backdrop), scrolling as one page.
-pub(crate) fn page_frame(hp: &HubPalette) -> gpui::Div {
+/// A page beside the strip.
+pub(crate) fn page_frame() -> gpui::Div {
+    v_flex().relative().flex_1().size_full().min_w_0().min_h_0()
+}
+
+/// The Hub's panel, or the main window's backdrop.
+pub(crate) fn hub_frame(hp: &HubPalette) -> gpui::Div {
     let frame = match hp.backdrop {
         Some(backdrop) => backdrop.panel(12.0),
         None => div()

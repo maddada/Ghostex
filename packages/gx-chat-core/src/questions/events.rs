@@ -37,7 +37,7 @@ pub fn rpc_settled(
     request_id: u64,
     outcome: &RpcOutcome,
 ) -> Option<Vec<Effect>> {
-    if let Some(effects) = crate::questions::forms::rpc_settled(state, request_id, outcome) {
+    if let Some(effects) = row_settled(state, request_id, outcome) {
         return Some(effects);
     }
     if let Some(effects) = crate::questions::sign_in::rpc_settled(state, request_id, outcome) {
@@ -49,9 +49,6 @@ pub fn rpc_settled(
     if let Some(effects) = crate::questions::page_import::rpc_settled(state, request_id, outcome) {
         return Some(effects);
     }
-    if let Some(effects) = crate::questions::later::rpc_settled(state, request_id, outcome) {
-        return Some(effects);
-    }
     if let Some(effects) = crate::questions::resource_modal::rpc_settled(state, request_id, outcome)
     {
         return Some(effects);
@@ -59,6 +56,37 @@ pub fn rpc_settled(
     if let Some(effects) =
         crate::questions::recorded_answers::rpc_settled(state, request_id, outcome)
     {
+        return Some(effects);
+    }
+    if state.questions.cancel_request == Some(request_id) {
+        state.questions.cancel_request = None;
+        if let RpcOutcome::Err { message, code, .. } = outcome {
+            state.core.fail(message.clone(), code.clone());
+        }
+        return Some(Vec::new());
+    }
+    if state
+        .questions
+        .async_questions
+        .submit
+        .as_ref()
+        .is_some_and(|submit| submit.request_id == request_id)
+    {
+        return Some(async_settled(state, outcome));
+    }
+    None
+}
+
+/// [`rpc_settled`] for the calls a row of the Inbox makes (`crate::questions::row_actions`).
+pub(super) fn row_settled(
+    state: &mut ChatState,
+    request_id: u64,
+    outcome: &RpcOutcome,
+) -> Option<Vec<Effect>> {
+    if let Some(effects) = crate::questions::forms::rpc_settled(state, request_id, outcome) {
+        return Some(effects);
+    }
+    if let Some(effects) = crate::questions::later::rpc_settled(state, request_id, outcome) {
         return Some(effects);
     }
     if state
@@ -102,22 +130,6 @@ pub fn rpc_settled(
         refresh_gates(state);
         state.core.publish_after(&effects);
         return Some(effects);
-    }
-    if state.questions.cancel_request == Some(request_id) {
-        state.questions.cancel_request = None;
-        if let RpcOutcome::Err { message, code, .. } = outcome {
-            state.core.fail(message.clone(), code.clone());
-        }
-        return Some(Vec::new());
-    }
-    if state
-        .questions
-        .async_questions
-        .submit
-        .as_ref()
-        .is_some_and(|submit| submit.request_id == request_id)
-    {
-        return Some(async_settled(state, outcome));
     }
     None
 }
