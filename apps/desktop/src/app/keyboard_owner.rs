@@ -673,6 +673,10 @@ impl GhostexGpuiApp {
                     }
                     // The chat that had it is still there, but not focused any more.
                     self.park_keyboard_on_root_for_loading_chat(window, cx);
+                } else if self.takeover_field_has_keyboard(window, cx) {
+                    // A command tab that sleeps was picked: it wakes on the next key, which the
+                    // page's field must not take.
+                    self.park_keyboard_on_root_for_loading_chat(window, cx);
                 } else {
                     self.hold_unfocused_keyboard_on_root(window, cx);
                 }
