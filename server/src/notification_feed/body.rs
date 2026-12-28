@@ -17,6 +17,24 @@ pub(crate) fn last_assistant_message_text(session: &Value) -> Option<String> {
     last_assistant_message(session).map(|(text, _)| text)
 }
 
+/// The newest reply as a notification row shows it: plain words on one line. Its Markdown and the
+/// blocks only Ghostex reads (`visual`, `questions`) are taken out by the cleaner the desktop
+/// notifications use, so the row and the notification say the same.
+pub(crate) fn last_assistant_message_words(session: &Value) -> Option<String> {
+    if let Some(text) = crate::claude_cloud::notification_text(session) {
+        return Some(text);
+    }
+    // Text blocks stay paragraphs, so a code fence that opens one still starts its line.
+    let (text, _) = last_assistant_message_joined(session, "\n\n")?;
+    plain_words(&text)
+}
+
+fn plain_words(markdown: &str) -> Option<String> {
+    let words = ghostex_gx_chat_core::transcript::reference_words::reference_words(markdown);
+    crate::presentation::reply_preview::format_reply_preview(&words)
+        .map(|preview| preview.lines().collect::<Vec<_>>().join(" "))
+}
+
 /// [`last_assistant_message_text`] with the message's transcript timestamp in milliseconds.
 pub(crate) fn last_assistant_message(session: &Value) -> Option<(String, Option<i64>)> {
     last_assistant_message_joined(session, " ")

@@ -338,22 +338,6 @@ pub(crate) fn row_of(
     let messages_of = |item: &TranscriptItem| -> Vec<crate::document::ProjectedMessage> {
         match item {
             TranscriptItem::Message { message } => vec![message.clone()],
-            TranscriptItem::Summary {
-                user,
-                final_message,
-                earlier_replies,
-                work,
-                outcome,
-                cards,
-                ..
-            } => std::iter::once(user)
-                .chain(earlier_replies)
-                .chain(work)
-                .chain(outcome)
-                .chain(cards)
-                .chain(final_message)
-                .cloned()
-                .collect(),
             TranscriptItem::CompletedWork {
                 work,
                 artifacts,
@@ -380,9 +364,7 @@ pub(crate) fn row_of(
     let mut before = None;
     for (index, item) in rows.iter().enumerate() {
         let item_id = match item {
-            TranscriptItem::Summary { id, .. } | TranscriptItem::CompletedWork { id, .. } => {
-                Some(id.clone())
-            }
+            TranscriptItem::CompletedWork { id, .. } => Some(id.clone()),
             _ => None,
         };
         // A Reduced line stands for each turn it merged.

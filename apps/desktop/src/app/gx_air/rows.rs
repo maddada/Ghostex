@@ -202,11 +202,12 @@ impl GhostexGpuiApp {
         };
         let owner = MenuOwner::default();
         let menu_owner = owner.clone();
-        let menu = self
+        let has_menu = self
             .gx_store
             .unified_sidebar
-            .machine_group_menu(&project.group_id);
+            .has_machine_group(&project.group_id);
         let group_id = project.group_id.clone();
+        let menu_group_id = project.group_id.clone();
         let fold_id = project.group_id.clone();
         let hover = chrome_ink().opacity(0.1);
         let row = h_flex()
@@ -273,18 +274,23 @@ impl GhostexGpuiApp {
                 cx.stop_propagation();
                 app.gx_air_open_project(&group_id, cx);
             }))
-            .when_some(menu, |row, menu| {
-                row.on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                    cx.stop_propagation();
-                    Self::show_native_sidebar_context_menu(
-                        &menu,
-                        menu_owner.get(),
-                        event.position,
-                        scale,
-                        window,
-                        cx,
-                    );
-                })
+            .when(has_menu, |row| {
+                row.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(menu) = app.gx_store_machine_group_menu(&menu_group_id) {
+                            Self::show_native_sidebar_context_menu(
+                                &menu,
+                                menu_owner.get(),
+                                event.position,
+                                scale,
+                                window,
+                                cx,
+                            );
+                        }
+                    }),
+                )
             });
         let row = self.sidebar_focus_stop(row, stop, SidebarStopPlace::List, appearance, cx);
         v_flex()

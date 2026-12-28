@@ -219,6 +219,7 @@ pub(crate) fn open_share_link_popover(
         // Linux already show the card's corners.
         #[cfg(all(target_os = "windows", not(ghostex_web)))]
         super::popup_frame::round_popup_window(window, px(popup_menu_frame().radius), true);
+        crate::app::helpers::glass_behind_menu(window);
         cx.new(|cx| ShareLinkPopoverWindow::new(target, remote, window, cx))
     });
 }

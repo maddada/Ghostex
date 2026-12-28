@@ -180,7 +180,6 @@ fn set_value(state: &mut ChatState, record: &str, value: Option<bool>) -> Option
                 return None;
             }
             view.summary_mode = on;
-            view.projection_inputs = None;
             (summary_key(&session_key), Some(encode_summary(on)))
         }
         SIMPLE_STORE => {
