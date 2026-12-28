@@ -745,27 +745,39 @@ pub(super) fn is_earlier(id: &str, sha: &str) -> bool {
         .is_some_and(|earlier| earlier.iter().any(|known| known == sha))
 }
 
-/// The slot holds `sha`, which another computer takes back, but the account runs on this computer's
-/// own token or has its normal sign-in locked away here (`cswap switch` put `sha` there): that one
-/// comes back into the slot, which must not be removed. False when there is none.
+/// The slot holds `sha`, which another computer takes back, but the account has a cover or its normal
+/// sign-in is locked away here (`cswap switch` put `sha` there): then `sha` leaves the slot, which
+/// must not be removed. False when there is neither. The caller holds [`receive::changing`].
 pub(super) fn give_way(
     state: &AppState,
     db: &Connection,
     id: &str,
+    row: &SwapRow,
     sha: &str,
 ) -> Result<bool, DomainStateError> {
-    if is_covered(id) {
-        // `keep` puts the account's own token over an earlier one.
-        note_earlier(db, id, sha)?;
+    let home = &state.paths.home_dir;
+    if let Some(cover) = cover(id) {
+        let own = tokens::cover_token(&state.paths, id)
+            .filter(|token| token.made_at == cover.token_made_at)
+            .filter(|_| cover.phase == Phase::On && !cover.failed && cover.token_sha256 != sha);
+        let runs_on_own = account(db, id)?.is_some_and(|account| {
+            own.is_some() && !account.user_disabled && !runs_on_default_login(home, &account)
+        });
+        if runs_on_own {
+            // `keep` puts the account's own token over an earlier one, so its chats go on.
+            note_earlier(db, id, sha)?;
+        } else {
+            // The locked away sign-in or the next check fills it again.
+            empty_slot(home, row)?;
+        }
         wake();
-        return Ok(true);
-    }
-    if kept::until(id).is_none() {
+    } else if kept::until(id).is_some() {
+        change_over::put_back(state, db, id)?;
+    } else {
         return Ok(false);
     }
-    let is_back = change_over::put_back(state, db, id)?;
     state.accounts.invalidate();
-    Ok(is_back)
+    Ok(true)
 }
 
 /// Whether none of the account's earlier tokens is anywhere here any more. As for [`clear`].
@@ -778,7 +790,14 @@ pub(super) fn earlier_gone(
         .as_ref()
         .and_then(|saved| saved.earlier.get(id).cloned())
         .unwrap_or_default();
-    for sha in earlier {
+    // The one the account runs on can be among them: it is noted before the next one goes in.
+    let in_use = cover(id)
+        .filter(|cover| cover.phase == Phase::On)
+        .map(|cover| cover.token_sha256);
+    for sha in earlier
+        .into_iter()
+        .filter(|sha| Some(sha) != in_use.as_ref())
+    {
         let gone = match row {
             Some(row) => clear(home, row, &sha)?,
             None => !receive::on_default(home, &sha),
@@ -1672,7 +1691,9 @@ fn keep(
             let Some(works) = works else {
                 return Ok(());
             };
-            note_earlier(db, id, &cover.token_sha256)?;
+            if token.made_at != cover.token_made_at {
+                note_earlier(db, id, &cover.token_sha256)?;
+            }
             if let Some(fingerprint) = put_token(state, db, &account, &token)? {
                 let failed = change(db, |saved| {
                     if works {

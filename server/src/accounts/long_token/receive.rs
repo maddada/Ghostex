@@ -612,7 +612,8 @@ fn drop_kept(
         return Ok(None);
     }
     let forget = || tokens::end(&state.paths, id);
-    let gone = if held::find(id).is_none() {
+    // The check can have found it right and put a cover beside the held record.
+    let gone = if held::find(id).is_none() || night_cover::is_covered(id) {
         night_cover::end(state, id, forget)? || night_cover::is_gone_soon(id)
     } else {
         forget().map_err(DomainStateError::bad_request)?;
@@ -691,7 +692,7 @@ fn drop_token(
     // With a cover the slot is this computer's own, and an earlier token there too.
     let is_ours = matches!(&holds, Login::Token(sha) if *sha == held.token_sha256
         || (!night_cover::is_covered(id) && night_cover::is_earlier(id, sha)));
-    if is_ours && night_cover::give_way(state, &db, id, &held.token_sha256)? {
+    if is_ours && night_cover::give_way(state, &db, id, &row, &held.token_sha256)? {
         // The next try finds it gone from the slot.
         return Ok("inUse");
     }

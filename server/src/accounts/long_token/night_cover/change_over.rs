@@ -321,8 +321,15 @@ fn forget_locked_away(
     row: &SwapRow,
 ) -> Result<bool, DomainStateError> {
     let is_back = receive::saved(home, row)? == Login::SignIn;
-    let sha = cover(id).map(|cover| cover.token_sha256);
-    if is_back && sha.is_none_or(|sha| sha.is_empty() || !receive::on_default(home, &sha)) {
+    let tokens = [
+        cover(id).map(|cover| cover.token_sha256),
+        held::find_any(id).map(|held| held.token_sha256),
+    ];
+    let on_default = tokens
+        .iter()
+        .flatten()
+        .any(|sha| !sha.is_empty() && receive::on_default(home, sha));
+    if is_back && !on_default {
         kept::forget(db, id);
     }
     Ok(is_back)
