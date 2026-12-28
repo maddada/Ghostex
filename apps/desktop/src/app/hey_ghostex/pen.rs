@@ -297,9 +297,13 @@ impl GhostexGpuiApp {
         }
         talk.tool = tool;
         talk.draws = true;
-        if talk.screens.is_empty() {
+        let (types, opens) = (talk.types(), talk.screens.is_empty());
+        if opens {
             self.hey_ghostex_pen(cx);
-        } else {
+        }
+        // Not only once the pictures are there: a field that keeps the keys until then says it was
+        // clicked when the window gets the keyboard back, and what is meant for a tool is text.
+        if types || !opens {
             self.give_hey_ghostex_keyboard(cx);
         }
         self.redraw_hey_ghostex_ink(cx);
