@@ -155,3 +155,58 @@ pub fn join_early_text(draft: &str, written_at: Option<f64>, early: &str, now_ms
     }
     crate::composer::review_comments::append_to_draft(draft, early)
 }
+
+/// What a chat box holds once the text its chat `starts` with is there, and what was `typed` for the
+/// chat before it had a box. `draft` is what the box holds until then, which began as `stored`.
+///
+/// CDXC:Drafts 2026-12-28 WHY:
+/// The text a chat starts with took the place of what the user had typed since. It goes first and apart, so that the rest goes on where they are typing.
+pub fn opening_text(starts: &str, stored: &str, typed: &str, draft: &str) -> String {
+    let since = draft.strip_prefix(stored).filter(|_| !stored.is_empty());
+    let (stored, since) = match since {
+        Some(since) => (stored, since.trim_start_matches('\n')),
+        // Nothing was stored, or it was changed since.
+        None if stored.is_empty() => ("", draft),
+        None => (draft, ""),
+    };
+    let last = format!("{typed}{since}");
+    let mut text = String::new();
+    for part in [starts, stored, last.as_str()] {
+        if !part.trim().is_empty() {
+            text = crate::composer::review_comments::append_to_draft(&text, part);
+        }
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opening_text;
+
+    #[test]
+    fn nothing_typed_is_lost_when_the_starting_text_comes() {
+        assert_eq!(
+            opening_text("Fix it.", "", "", "my wor"),
+            "Fix it.\n\nmy wor"
+        );
+        assert_eq!(
+            opening_text("Fix it.", "", "my w", "or"),
+            "Fix it.\n\nmy wor"
+        );
+        assert_eq!(opening_text("Fix it.", "", "", ""), "Fix it.");
+        assert_eq!(opening_text("", "", "my w", "or"), "my wor");
+    }
+
+    #[test]
+    fn a_stored_draft_stays_apart_from_what_was_typed_ahead() {
+        assert_eq!(
+            opening_text("", "old", "my w", "old\n\nor"),
+            "old\n\nmy wor"
+        );
+        assert_eq!(
+            opening_text("", "old", "my w", "changed"),
+            "changed\n\nmy w"
+        );
+        assert_eq!(opening_text("Fix it.", "old", "", "old"), "Fix it.\n\nold");
+    }
+}

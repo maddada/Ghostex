@@ -556,29 +556,24 @@ impl GhostexGpuiApp {
         content: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        // An island's chat is in no Agents tab, and holds the text itself until its box is ready.
-        if self.island_takes_words(session_id, cx) == Some(IslandWords::Chat) {
-            self.append_to_session_chat_composer(session_id, &content, cx);
-            return;
-        }
-        if !self.agents_chat_mode_sessions.contains(&session_id) {
+        // An island's chat is in no Agents tab.
+        let island = self.island_takes_words(session_id, cx) == Some(IslandWords::Chat);
+        if !island && !self.agents_chat_mode_sessions.contains(&session_id) {
             self.help_chat_timing_tab_step(session_id, "draftNotInChat", serde_json::json!({}));
             return;
         }
-        if self
-            .session_chat_composer_ready_sessions
-            .contains(&session_id)
-            && self.insert_prompt_into_session_chat(session_id, &content, cx)
-        {
+        let Some(key) = self.workspace_terminal_key_for_shell_session(session_id) else {
+            return;
+        };
+        self.chat_starts_with(key.clone(), &content);
+        self.deliver_held_session_chat_composer_text(session_id, cx);
+        if self.session_chat_openings.contains_key(&key) {
             self.help_chat_timing_tab_step(
                 session_id,
-                "draftInComposer",
-                serde_json::json!({ "held": false }),
+                "draftHeldForComposer",
+                serde_json::json!({}),
             );
-            return;
         }
-        self.help_chat_timing_tab_step(session_id, "draftHeldForComposer", serde_json::json!({}));
-        self.hold_for_session_chat_composer(session_id, &content);
     }
 
     pub(crate) fn show_agents_session_chat_mode(
@@ -1230,7 +1225,7 @@ impl GhostexGpuiApp {
             self.account_switch_progress.remove(&key);
             self.forget_session_chat_presentation(&key);
             self.pending_session_chat_composer_insert.remove(&key);
-            self.session_chats_typed_ahead.remove(&key);
+            self.session_chat_openings.remove(&key);
         }
         self.agents_chat_mode_sessions.remove(&session_id);
         self.agents_chat_notice_admitted_sessions
