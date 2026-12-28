@@ -83,8 +83,8 @@ pub(crate) struct SyncStore {
     /// The Windows app the settings file last came from, on a WSL gxserver
     /// (settings_file_owner.rs).
     pub(crate) settings_file_from: Option<String>,
-    /// That app has yet to be handed what is synced.
-    pub(crate) settings_file_waits: bool,
+    /// How often that app is still handed what is synced, until its file says it.
+    pub(crate) settings_file_greetings: u8,
 }
 
 /// This computer's own values that following the main computer replaced, so Settings > Sync can

@@ -486,7 +486,7 @@ fn main() {
         app::voice_agent::dictate_hotkey::move_old_default_chord_once();
     });
     #[cfg(target_os = "windows")]
-    shared_settings::wsl_profile::decide_wsl_profile();
+    shared_settings::wsl_profile::decide_wsl_profile_once();
     // Windowless web views (Settings > Browser > Pages > Draw web pages in the window) is read once, before CEF starts;
     // a closed app's pending choice and the automatic switch-back apply here (cef/windowless_pages.rs).
     cef::start_windowless_pages(

@@ -497,7 +497,7 @@ impl Engine<'_> {
                 && !(self.store.value_baselines.get(prefix))
                     .is_some_and(|baseline| baseline.contains_key(&key))
                 && match self.windows_app_profile() {
-                    Some(app) => app.spaces_started_off,
+                    Some(app) => super::settings_file_owner::spaces_started_off(&app),
                     None => crate::native_mode_default::spaces_started_off(&self.state.paths),
                 }
             {

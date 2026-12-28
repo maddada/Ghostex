@@ -22,12 +22,18 @@ fn chosen() -> Value {
     json!({ "chatUnsendSeconds": 9, "chatEnterSends": false, "chatQueueWhileWorking": true })
 }
 
-/// The copy in WSL of what an app saved at its first start.
-fn started(profile: &str) -> Value {
+/// What an app saves at its first start.
+fn start() -> Value {
     json!({
         "chatUnsend": false, "chatUnsendAsked": true, "chatUnsendStartedOff": true,
-        SPACES: false, "windowsAppProfile": profile,
+        SPACES: false, "agentSessionMode": { "claude": "non-cli" },
     })
+}
+
+/// The copy in WSL of that app's file, once its user chose `own`.
+fn moved_in(own: Value) -> Value {
+    let app = json!({ "id": "app", "usedWslBefore": false, "startedWith": start() });
+    with(with(start(), own), json!({ "windowsAppProfile": app }))
 }
 
 /// The user's computer and their WSL Ghostex, in sync, with settings they changed.
@@ -49,10 +55,13 @@ async fn round_alone(wsl: &mut Computer) {
 
 #[tokio::test]
 async fn a_new_windows_app_over_a_used_wsl_gets_the_settings_and_changes_nothing_elsewhere() {
-    for before in [json!({}), json!({ "windowsAppProfile": "old" })] {
+    for before in [
+        json!({}),
+        json!({ "windowsAppProfile": { "id": "old", "usedWslBefore": true } }),
+    ] {
         let (mut desk, mut wsl) = two_in_use(before).await;
         let own = desk.settings();
-        wsl.write(started("app new spaces-started-off"));
+        wsl.write(moved_in(json!({})));
         round_alone(&mut wsl).await;
         for (key, value) in chosen().as_object().expect("settings") {
             assert_eq!(&wsl.settings()[key], value, "{key}");
@@ -73,24 +82,29 @@ async fn a_new_windows_app_over_a_used_wsl_gets_the_settings_and_changes_nothing
 }
 
 #[tokio::test]
-async fn an_app_in_use_that_moves_to_a_used_wsl_keeps_its_settings_but_turns_nothing_off() {
+async fn an_app_that_moves_to_a_used_wsl_sends_what_its_user_chose_and_nothing_else() {
     let (mut desk, mut wsl) = two_in_use(json!({})).await;
-    let own = json!({ "chatUnsendSeconds": 20, "chatEnterSends": false });
-    wsl.write(with(started("app spaces-started-off"), own));
+    let mut own = desk.settings();
+    wsl.write(moved_in(json!({ "chatUnsendSeconds": 20 })));
     round_alone(&mut wsl).await;
     meet(&mut desk, &mut wsl).await;
+    own["chatUnsendSeconds"] = json!(20);
+    assert_eq!(desk.settings(), own);
     assert_eq!(wsl.settings()["chatUnsendSeconds"], json!(20));
-    assert_eq!(desk.settings()["chatUnsendSeconds"], json!(20));
-    assert_ne!(desk.settings()[SPACES], json!(false));
-    assert_ne!(desk.settings()["chatUnsend"], json!(false));
+    assert_eq!(wsl.settings()["chatQueueWhileWorking"], json!(true));
 }
 
 #[tokio::test]
 async fn the_app_that_already_used_this_wsl_keeps_sending_its_changes_when_it_updates() {
     let (mut desk, mut wsl) = two_in_use(json!({})).await;
-    let update = json!({ "windowsAppProfile": "same", "chatUnsendSeconds": 20, SPACES: false });
+    let app = json!({ "id": "same", "usedWslBefore": true });
+    // Back to the default is a choice too.
+    let update = json!({
+        "windowsAppProfile": app, "chatUnsendSeconds": 20, SPACES: false, "chatEnterSends": true,
+    });
     wsl.write(with(wsl.settings(), update));
     meet(&mut desk, &mut wsl).await;
     assert_eq!(desk.settings()["chatUnsendSeconds"], json!(20));
     assert_eq!(desk.settings()[SPACES], json!(false));
+    assert_eq!(desk.settings()["chatEnterSends"], json!(true));
 }

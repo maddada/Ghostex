@@ -1,60 +1,73 @@
 //! A WSL gxserver whose settings file now comes from another Windows app
 //! (packages/settings-catalog/src/windows_app.rs, which has the reason).
 
-use ghostex_gx_core::settings_sync::setting_of_sync_key;
-use ghostex_settings_catalog::spaces::SWITCH_KEY;
+use ghostex_gx_core::settings_sync::{
+    category_setting_values, setting_of_sync_key, PRIMARY_CATEGORY,
+};
 use ghostex_settings_catalog::windows_app::{WindowsAppProfile, PROFILE_KEY};
 use serde_json::Value;
 
 use super::engine::Engine;
 use crate::domain::DomainStateError;
 
+/// How many rounds hand the app what is synced. More than one, as an app can close or be busy; not
+/// for good, as it could refuse a value.
+const GREETINGS: u8 = 5;
+
 impl Engine<'_> {
     pub(super) fn windows_app_profile(&self) -> Option<WindowsAppProfile> {
-        WindowsAppProfile::parse(self.settings()?.get(PROFILE_KEY)?.as_str()?)
+        WindowsAppProfile::from_value(self.settings()?.get(PROFILE_KEY)?)
     }
 
-    /// Before anything reads what changed: what a new app starts with is no change made here. Its
-    /// values seed as a new computer's do, and what is synced comes back to it. Of an app in use for
-    /// longer that holds only for Spaces and Unsend, where it still has them off from its start.
+    /// Before anything reads what changed: in another app's settings file only what its user chose
+    /// is a change. A default, or what its first start saved, seeds as a new computer's does, and
+    /// what is synced comes back to the app. So do the Sync switches, which gxserver sets itself.
     pub(super) fn meet_settings_file(&mut self) {
         let Some(app) = self.windows_app_profile() else {
             return;
         };
-        if self.store.settings_file_from.as_ref() == Some(&app.id) {
+        let last = self.store.settings_file_from.replace(app.id);
+        if last == self.store.settings_file_from || last.is_none() && app.used_wsl_before {
             return;
         }
-        let spaces_off = app.spaces_started_off
-            && self
-                .settings()
-                .and_then(|settings| settings.get(SWITCH_KEY))
-                == Some(&Value::Bool(false));
-        let mut waits = self.store.settings_file_waits;
         let mut baselines = std::mem::take(&mut self.store.value_baselines);
-        for baseline in baselines.values_mut() {
+        for (prefix, baseline) in &mut baselines {
+            let (_, defaults) = category_setting_values(prefix, self.settings());
             baseline.retain(|key, _| {
                 let Some(setting) = setting_of_sync_key(key) else {
                     return true;
                 };
-                let no_choice = app.new
-                    || (spaces_off && setting == SWITCH_KEY)
-                    || self.unsend_only_started_so(key);
-                waits |= no_choice;
-                !no_choice
+                let saved = self.settings().and_then(|settings| settings.get(setting));
+                prefix != PRIMARY_CATEGORY
+                    && !defaults.contains(key)
+                    && (saved.is_none() || saved != app.started_with.get(setting))
+                    && !self.unsend_only_started_so(key)
             });
         }
         self.store.value_baselines = baselines;
-        self.store.settings_file_waits = waits;
-        self.store.settings_file_from = Some(app.id);
+        self.store.settings_file_greetings = GREETINGS;
     }
 
     /// Takes in what changed here, and hands the app that [`Self::meet_settings_file`] met what is
     /// synced, once it is open. No exchange does that while no other computer has news.
     pub(super) fn export_and_greet_app(&mut self) -> Result<(), DomainStateError> {
-        if self.store.settings_file_waits && self.state.event_hub.has_open_app() {
-            self.store.settings_file_waits = false;
-            return self.import();
+        if self.store.settings_file_greetings == 0 || !self.state.event_hub.has_open_app() {
+            return self.export();
         }
-        self.export()
+        self.import()?;
+        let agrees = (self.settings_patch.keys()).all(|key| self.retry_keys.contains(key));
+        self.store.settings_file_greetings = if agrees {
+            0
+        } else {
+            self.store.settings_file_greetings - 1
+        };
+        Ok(())
     }
+}
+
+/// Whether the app's first start turned Spaces off, not its user.
+pub(super) fn spaces_started_off(app: &WindowsAppProfile) -> bool {
+    app.started_with
+        .get(ghostex_settings_catalog::spaces::SWITCH_KEY)
+        == Some(&Value::Bool(false))
 }

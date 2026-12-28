@@ -6,44 +6,36 @@
 //! A freshly installed Windows app over a WSL Ghostex that was already in use replaced its settings file. Sync there read every value that differed as an edit, and a missing one as the default, so all synced settings went back to their defaults on every computer, and Unsend and Spaces went off. The id travels inside the copy because a second file could be read before or after the copy it is about.
 //! SEE-ALSO: server/src/settings_sync/settings_file_owner.rs.
 
+use serde_json::{json, Map, Value};
+
 /// The key in the WSL copy. It is never in the app's own settings file, and never synced.
 pub const PROFILE_KEY: &str = "windowsAppProfile";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WindowsAppProfile {
     pub id: String,
-    /// Its first setup isn't finished, so nothing in its settings file is the user's choice yet. An
-    /// app in use for longer says what its user wants, also when it moves to WSL later.
-    pub new: bool,
-    /// Spaces are off because this app was a new install, not because the user turned them off.
-    pub spaces_started_off: bool,
+    /// This app already used WSL before it had an id, so the file it replaces is its own.
+    pub used_wsl_before: bool,
+    /// What its first start saved by itself: a value still the same is not the user's choice.
+    pub started_with: Map<String, Value>,
 }
 
 impl WindowsAppProfile {
-    pub fn parse(text: &str) -> Option<Self> {
-        let mut parts = text.trim().split_whitespace();
-        let id = parts.next()?.to_string();
-        let marks: Vec<&str> = parts.collect();
+    pub fn from_value(value: &Value) -> Option<Self> {
         Some(Self {
-            id,
-            new: marks.contains(&NEW),
-            spaces_started_off: marks.contains(&SPACES_OFF),
+            id: value.get("id")?.as_str()?.to_string(),
+            used_wsl_before: value.get("usedWslBefore") == Some(&Value::Bool(true)),
+            started_with: (value.get("startedWith").and_then(Value::as_object))
+                .cloned()
+                .unwrap_or_default(),
+        })
+    }
+
+    pub fn to_value(&self) -> Value {
+        json!({
+            "id": self.id,
+            "usedWslBefore": self.used_wsl_before,
+            "startedWith": self.started_with,
         })
     }
 }
-
-impl std::fmt::Display for WindowsAppProfile {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.id)?;
-        if self.new {
-            write!(f, " {NEW}")?;
-        }
-        if self.spaces_started_off {
-            write!(f, " {SPACES_OFF}")?;
-        }
-        Ok(())
-    }
-}
-
-const NEW: &str = "new";
-const SPACES_OFF: &str = "spaces-started-off";
