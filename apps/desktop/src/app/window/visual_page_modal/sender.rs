@@ -1,4 +1,4 @@
-//! Who sent a Live page, at the left of its window's bar: the agent's logo and the chat's name; a
+//! Who sent a Live page, at the outer end of its window's bar (`bar_group.rs`): the agent's logo and the chat's name; a
 //! click opens that chat where the page was sent.
 //!
 //! CDXC:SessionChat 2026-12-28 DECISION:
@@ -55,8 +55,6 @@ const GAP: f32 = 6.0;
 /// A name with less room than this would be a letter or two, so only the logo stays.
 const NAME_LEAST: f32 = 56.0;
 const NAME_MAX: f32 = 260.0;
-/// Before the button, and left after it to move the window by.
-const BESIDE: f32 = 12.0 + 24.0;
 
 /// The logo's own colour; a white one is dark on a light page, as in the chat (`agent_accent`).
 fn logo_color(agent: &str, light: bool) -> gpui::Rgba {
@@ -67,46 +65,20 @@ fn logo_color(agent: &str, light: bool) -> gpui::Rgba {
 }
 
 impl GpuiVisualPageModalWindow {
-    /// What the send bar leaves for the sender: at least its logo.
+    /// What the count leaves for the sender: at least its logo.
     pub(super) fn sender_least_room(&self) -> f32 {
         self.sender.as_ref().map_or(0.0, |_| LOGO + 2.0 * PAD)
     }
 
-    /// Measures the part of the bar the sender is in, which the page's buttons share.
-    pub(super) fn sender_room_probe(&self, cx: &Context<Self>) -> impl gpui::IntoElement + use<> {
-        let (room, view) = (self.sender_room.clone(), cx.weak_entity());
-        gpui::canvas(
-            move |bounds, _, cx| {
-                let width = f32::from(bounds.size.width);
-                if room.get().is_none_or(|known| (known - width).abs() > 0.5) {
-                    room.set(Some(width));
-                    cx.defer(move |cx| {
-                        let _ = view.update(cx, |_, cx| cx.notify());
-                    });
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full()
-    }
-
+    /// The sender in at most `room` points: its logo and name, shortened, or only the logo.
     pub(super) fn sender_button(
         &self,
+        room: f32,
         glass: ControlGlass,
-        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let sender = self.sender.clone()?;
-        let band = (self.sender_room.get())
-            .unwrap_or_else(|| f32::from(self.page_area(window).size.width) / 2.0);
-        // A notice stands after it in the same place.
-        let band = if self.notice.is_some() {
-            band / 2.0
-        } else {
-            band
-        };
-        let name_room = band - BESIDE - self.sender_least_room() - GAP;
+        let name_room = room - self.sender_least_room() - GAP;
         let name = crate::app::screenshot_mode::masked_string(sender.title.clone());
         let tip = format!("Open the chat: {name}");
         let (icon, icon_color) =

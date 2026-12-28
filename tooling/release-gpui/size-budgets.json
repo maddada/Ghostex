@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "maxGrowthBytes": 2000000,
-  "notes": "Ceilings use decimal MB (1,000,000 bytes) with ~5-10% headroom: both Mac disk images and everything for x64 above the 14.4.0 size cuts as measured on 2026-12-27 (the small Windows update on 2026-12-28: 108.4 MB from 14.3.0), the rest (ARM, WSL, Android) still above v14.2.0. Lower those after the first release with the cuts. Any release whose download grows by more than maxGrowthBytes over the previous stable release requires a written reason under growthOverrides[version][key] (or '*') or GHOSTEX_RELEASE_SIZE_GROWTH_REASON.",
+  "notes": "Ceilings use decimal MB (1,000,000 bytes) with ~5-10% headroom: both Mac disk images and everything for x64 above the 15.0.0 size cuts as measured on 2026-12-27 (the small Windows update on 2026-12-28: 108.4 MB from 14.3.0), the rest (ARM, WSL, Android) still above v14.2.0. Lower those after the first release with the cuts. Any release whose download grows by more than maxGrowthBytes over the previous stable release requires a written reason under growthOverrides[version][key] (or '*') or GHOSTEX_RELEASE_SIZE_GROWTH_REASON.",
   "ceilings": {
     "macos-arm64.dmg": {
       "maxBytes": 88000000,

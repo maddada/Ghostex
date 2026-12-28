@@ -729,6 +729,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "windowGlassSidebarOpacityLight",
             "windowGlassWorkAreaTintLight",
             "sessionChatTheme",
+            "popUpSeconds",
         ],
     ),
     (
@@ -1035,6 +1036,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "windowGlassWorkAreaTintDark",
             "windowGlassSidebarOpacityLight",
             "windowGlassWorkAreaTintLight",
+            "popUpSeconds",
             "appIconSourceId",
         ],
     ),

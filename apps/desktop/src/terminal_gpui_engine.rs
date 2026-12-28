@@ -579,7 +579,7 @@ pub(crate) fn register_gpui_terminal_engine_fonts(cx: &App) {
 /// Unpacks the frame into the four original files, back to back. Outside Windows
 /// the caller keeps this buffer for the rest of the process, because the text
 /// system borrows the faces for as long as the app runs, as it borrowed the
-/// embedded files. Runs once, inside `register_gpui_terminal_engine_fonts`.
+/// embedded files.
 fn unpack_terminal_font_faces() -> Result<Vec<u8>, String> {
     let total = TERMINAL_FONT_FACE_LENGTHS.iter().sum::<usize>();
     let mut bytes = vec![0u8; total];
@@ -590,6 +590,21 @@ fn unpack_terminal_font_faces() -> Result<Vec<u8>, String> {
         return Err(format!("unpacked {written} of {total} bytes"));
     }
     Ok(bytes)
+}
+
+/// Copies of the regular and bold faces, for drawing text outside GPUI (svg_fonts.rs). Unpacks the
+/// frame again; none when that fails.
+pub(crate) fn upright_terminal_font_faces() -> Vec<Vec<u8>> {
+    match unpack_terminal_font_faces() {
+        Ok(faces) => split_terminal_font_faces(&faces)[..2]
+            .iter()
+            .map(|face| face.to_vec())
+            .collect(),
+        Err(error) => {
+            eprintln!("gpui terminal engine font unpacking failed: {error}");
+            Vec::new()
+        }
+    }
 }
 
 /// Splits the unpacked buffer back into the four faces, in registration order.

@@ -1090,7 +1090,7 @@ work.
 
 The script was tried on Linux on 2026-12-28 (14.3.0 to a newer build and back,
 and a terminal ended on purpose, which it reports). Its first run on a Mac is
-14.4.0's: correct here what turns out wrong.
+15.0.0's: correct here what turns out wrong.
 
 ### One-time pop-ups (extras)
 
