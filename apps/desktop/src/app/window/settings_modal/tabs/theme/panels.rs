@@ -1,6 +1,7 @@
 //! Panel sizes (the sidebar's width on double-click) and Panels (Animations, Close side panel with
-//! its last tab) and Pop-ups in General's Power User Flags (general_page.rs), and the Commands pane's side and height for
-//! Settings > Terminal (CDXC:Settings 2026-12-27 in the settings catalog's general/terminal.rs).
+//! its last tab) in General's Power User Flags (general_page.rs), the Commands pane's side and height for
+//! Settings > Terminal (CDXC:Settings 2026-12-27 in the settings catalog's general/terminal.rs), and
+//! Pop-ups in Themes' own Power User Flags.
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
     PageAction, RowSpec, SliderBinding, number_box_field, reset_key, segmented_field, select_field,
@@ -187,7 +188,7 @@ impl ThemeTab {
         settings_section(&p, "Panels", None, None, rows).map(IntoElement::into_any_element)
     }
 
-    /// Pop-ups: how long a plain one stays. The last of General's Power User Flags
+    /// Pop-ups: how long a plain one stays. The last of Themes' Power User Flags
     /// (CDXC:Settings 2026-12-28 in the settings catalog's general/theme.rs).
     pub(super) fn pop_ups_section(
         &mut self,

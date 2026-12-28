@@ -70,7 +70,6 @@ pub const PAGES: &[PageFlags] = &[
             "showActivePaneOutline",
             "workspaceActivePaneBorderColor",
             "workspaceActivePaneBorderColorLight",
-            "popUpSeconds",
         ],
     },
     PageFlags {
@@ -79,6 +78,7 @@ pub const PAGES: &[PageFlags] = &[
             "windowGlassMenuBlurRadius",
             "windowGlassMenuBlurRadiusLight",
             "themeRoles",
+            "popUpSeconds",
         ],
     },
     PageFlags {

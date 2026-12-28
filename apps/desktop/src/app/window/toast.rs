@@ -528,7 +528,7 @@ pub(crate) fn gpui_app_toast_without_repeats_at(
 }
 
 impl GpuiAppToast {
-    /// How long the toast stays: a plain one as long as Settings > General says (`popUpSeconds`),
+    /// How long the toast stays: a plain one as long as Settings > Interface says (`popUpSeconds`),
     /// one raised for a multiple of the default for that multiple of it. A toast with an action
     /// (Undo, a switch request) or any other time keeps its own. Read when the toast is raised, so
     /// a change counts from the next one.
