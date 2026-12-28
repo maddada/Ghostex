@@ -132,8 +132,23 @@ fn write_runtime_metadata_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// The record's text. A server deletes the record as it stops, and Windows refuses every reader of a
+/// deleted file until the last program that has it open lets go, so a refused read is tried again.
+fn read_record(path: &Path) -> io::Result<String> {
+    let mut tries_left = if cfg!(windows) { 25 } else { 0 };
+    loop {
+        match fs::read_to_string(path) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied && tries_left > 0 => {
+                tries_left -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            read => return read,
+        }
+    }
+}
+
 pub fn read_runtime_metadata(paths: &GxserverPaths) -> Result<Option<RuntimeMetadata>> {
-    match fs::read_to_string(&paths.runtime_metadata_file) {
+    match read_record(&paths.runtime_metadata_file) {
         Ok(text) => {
             let parsed: Value =
                 serde_json::from_str(&text).with_context(|| "parse gxserver runtime metadata")?;
