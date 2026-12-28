@@ -134,6 +134,15 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
+      # Every computer names a part's version from its own checkout. Windows once named another one
+      # for the same commit, and its archives would have gone up under a number nobody looks for.
+      - name: Check that this computer names the planned version
+        run: |
+          VERSION="$(node tooling/first-use-parts/parts.mjs version '${{ matrix.part }}')"
+          if [[ "$VERSION" != '${{ matrix.version }}' ]]; then
+            echo "::error::${{ matrix.part }} is $VERSION on ${{ matrix.platform }}, the plan (Linux) says ${{ matrix.version }}. See versionOf in tooling/first-use-parts/parts.mjs."
+            exit 1
+          fi
       - name: Install JavaScript dependencies
         run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
       # The remote screen helper links x264 and Opus into itself (tooling/build-screen-helper.sh).
