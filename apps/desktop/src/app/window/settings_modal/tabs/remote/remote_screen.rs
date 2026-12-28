@@ -547,7 +547,13 @@ fn capture_row(
         return Some(editor_row(&t.p, ID, RowSpec::new(TITLE), value));
     };
     if let Some(download) = status.helper_download.as_ref() {
-        return (download.phase != "waiting").then(|| helper_part_row(tab, t, download, cx));
+        // A failure from before sharing was switched off is no fault of a feature that is off.
+        let shown = match download.phase.as_str() {
+            "waiting" => false,
+            "failed" => status.enabled,
+            _ => true,
+        };
+        return shown.then(|| helper_part_row(tab, t, download, cx));
     }
     if !status.helper_installed {
         return Some(editor_row(

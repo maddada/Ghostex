@@ -20,6 +20,18 @@ impl PartMark {
     }
 }
 
+/// On the element of a mark, for the views that send Enter and Space somewhere else.
+const KEY_CONTEXT: &str = "PartMark";
+
+/// Whether the keyboard is on a mark. Enter and Space press it then: the chat doesn't put them into
+/// its message box, nor the window into a terminal.
+pub(crate) fn part_mark_has_keyboard(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(KEY_CONTEXT))
+}
+
 /// CDXC:FirstUseParts 2026-12-28 DECISION:
 /// User, of the lines that said "Downloading the diagram tool" and how far it was: "we should please say "loading" not "downloading" for all these unless if fails to load then we can say the message u show now", "we show loading spinner when u hover it tells u what going on we don't show actual full text on screen its bad", "for fail we can show red i icon to indicate issue that when u hover says the issue basically".
 /// So everywhere a part is waited for draws this and no words: a spinner while it loads, a red i when it didn't come. A press on the red i tries again.
@@ -38,6 +50,7 @@ pub(crate) fn part_mark(
         None => format!("{} Click to try again.", mark.says),
     });
     let tip = says.clone();
+    let ring = if mark.failed { red } else { ink };
     let place = div()
         .id(id.clone())
         .flex_none()
@@ -46,6 +59,11 @@ pub(crate) fn part_mark(
         .justify_center()
         .size(px(size + 10.0))
         .rounded(px(6.0))
+        .key_context(KEY_CONTEXT)
+        // The spinner is a stop for the Tab key too: after Enter on the red i the keyboard stays here,
+        // and a screen reader says how far the part is.
+        .tab_index(0)
+        .focus_visible(move |this| this.shadow(ui_focus_ring(ring.into())))
         .aria_label(says)
         .tooltip(move |window, cx| {
             crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
@@ -53,8 +71,6 @@ pub(crate) fn part_mark(
     if mark.failed {
         return place
             .role(gpui::Role::Button)
-            .tab_index(0)
-            .focus_visible(move |this| this.shadow(ui_focus_ring(red.into())))
             .cursor_pointer()
             .hover(move |this| this.bg(red.opacity(0.14)))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
