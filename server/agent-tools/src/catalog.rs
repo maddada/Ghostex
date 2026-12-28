@@ -3,9 +3,22 @@
 
 use serde_json::{json, Map, Value};
 
+/// The MCP server's name: its tools read `mcp__ghostex__<tool>`.
+pub const MCP_SERVER_NAME: &str = "ghostex";
+
+/// What the server says it is for. An agent reads it beside the tools, so it also carries the rule
+/// for using them.
+///
+/// CDXC:AgentSandbox 2026-12-19 DECISION:
+/// User (Q1997 to Q1999): Native chats have the tools and Terminal-based ones the command, and an agent is told which it has.
+///
+/// CDXC:AgentSandbox 2026-12-19 WHY:
+/// The rule is here and not in the Ghostex note: Codex keeps the developer instructions a conversation started with, so a chat switched between Native and Terminal-based, or started before it had the tools, would go on with the wrong ones. It does announce this text when the server comes, and says the server went, on every resume; it shows only the first 250 characters there, so the rule comes first (measured on 0.179.0).
+pub const SERVER_ABOUT: &str = "Ghostex's commands as tools: call them instead of running `ghostex` in the shell. Words join with underscores and flags keep their names (`ghostex needs-you add` is needs_you_add); the tool `ghostex` runs any other command. Your sandbox may cut a `ghostex` run in the shell off from Ghostex, so wherever you are told to run one, call its tool: `ghostex needs-you add \"Pick a color\" --answer Red --answer Blue` is needs_you_add with {\"title\": \"Pick a color\", \"answer\": [\"Red\", \"Blue\"]}, and `ghostex agents close <ref>` is ghostex with {\"args\": [\"agents\", \"close\", \"<ref>\"]}. They show the user a Live page, ask them something or add a to-do, request a secret, report a work item, read other chats, and message or start agents. The user is asked before a call messages or starts an agent or changes something else. Only `ghostex visual build` is for the shell: it just writes a file.";
+
 /// How a flag takes its value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Takes {
+pub enum Takes {
     Text,
     Number,
     /// On or off, no value.
@@ -17,10 +30,10 @@ pub(super) enum Takes {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Flag {
-    pub(super) name: &'static str,
-    pub(super) takes: Takes,
-    pub(super) about: &'static str,
+pub struct Flag {
+    pub name: &'static str,
+    pub takes: Takes,
+    pub about: &'static str,
 }
 
 const fn flag(name: &'static str, takes: Takes, about: &'static str) -> Flag {
@@ -29,12 +42,12 @@ const fn flag(name: &'static str, takes: Takes, about: &'static str) -> Flag {
 
 /// A value the command takes by its place, in order.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Word {
-    pub(super) name: &'static str,
-    pub(super) about: &'static str,
-    pub(super) required: bool,
+pub struct Word {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub required: bool,
     /// The only values it takes; any text when empty.
-    pub(super) choices: &'static [&'static str],
+    pub choices: &'static [&'static str],
 }
 
 const fn word(name: &'static str, required: bool, about: &'static str) -> Word {
@@ -49,16 +62,16 @@ const fn word(name: &'static str, required: bool, about: &'static str) -> Word {
 /// Long text a tool sends on the command's standard input, as `<flag> -` (or `-` in place of the
 /// file when `flag` is empty), so its words can never be read as flags.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Body {
-    pub(super) name: &'static str,
-    pub(super) flag: &'static str,
-    pub(super) about: &'static str,
-    pub(super) required: bool,
+pub struct Body {
+    pub name: &'static str,
+    pub flag: &'static str,
+    pub about: &'static str,
+    pub required: bool,
 }
 
 /// How the command reads its arguments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Reads {
+pub enum Reads {
     /// `--flag=value`, and `--` before the words (ghostex_cli/args.rs `parse_args`).
     Inline,
     /// `--flag value` only, and `--` before the words (ghostex_cli/agents/arguments.rs).
@@ -67,24 +80,24 @@ pub(super) enum Reads {
     SeparateWithoutDashes,
 }
 
-pub(super) struct Tool {
-    pub(super) name: &'static str,
-    pub(super) about: &'static str,
-    pub(super) command: &'static [&'static str],
-    pub(super) words: &'static [Word],
-    pub(super) flags: &'static [Flag],
-    pub(super) body: Option<Body>,
-    pub(super) reads: Reads,
+pub struct Tool {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub command: &'static [&'static str],
+    pub words: &'static [Word],
+    pub flags: &'static [Flag],
+    pub body: Option<Body>,
+    pub reads: Reads,
     /// Runs without a question (with these flags); the others are decided as any command is.
-    pub(super) quiet: bool,
-    pub(super) read_only: bool,
+    pub quiet: bool,
+    pub read_only: bool,
 }
 
 const JSON: Flag = flag("json", Takes::Switch, "Print JSON.");
 
-pub(super) const WORK_ITEM_ACTIONS: &[&str] = &["now", "step", "ask", "wait", "done"];
+pub const WORK_ITEM_ACTIONS: &[&str] = &["now", "step", "ask", "wait", "done"];
 
-pub(super) const TOOLS: &[Tool] = &[
+pub const TOOLS: &[Tool] = &[
     Tool {
         name: "show",
         about: "Publish a Live page: check a self-contained HTML file and show it to the user. Paste the block it prints into your reply.",
@@ -364,9 +377,9 @@ pub(super) const TOOLS: &[Tool] = &[
 ];
 
 /// The tool every other command goes through.
-pub(super) const ANY_COMMAND_TOOL: &str = "ghostex";
+pub const ANY_COMMAND_TOOL: &str = "ghostex";
 
-pub(super) fn tool_named(name: &str) -> Option<&'static Tool> {
+pub fn tool_named(name: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|tool| tool.name == name)
 }
 

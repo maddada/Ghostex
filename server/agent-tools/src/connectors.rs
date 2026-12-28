@@ -1,4 +1,4 @@
-//! `ghostex connectors mcp`: the stdio MCP server every Claude and Codex session loads while
+//! `ghostex-mcp connectors mcp`: the stdio MCP server every Claude and Codex session loads while
 //! Connectors is on. It owns nothing: the tool list comes from gxserver
 //! (`/api/listConnectorAgentTools`, the session's workspace's Composio and Executor tools) and
 //! every call goes to `/api/callConnectorAgentTool` with the session it runs in, so gxserver can
@@ -18,24 +18,21 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::ghostex_cli::args::Flags;
-use crate::ghostex_cli::mcp_stdio::McpStdio;
-use crate::ghostex_cli::rpc::{
-    request_gxserver_envelope, resolve_local_gxserver_target, CliError, CliResult, Target,
-    GXSERVER_PROTOCOL_VERSION,
-};
+use crate::link::{CallError, Link};
+use crate::stdio::McpStdio;
+
+/// The server's name in the agents: its tools read `mcp__ghostex-connectors__<tool>`.
+pub const SERVER_NAME: &str = "ghostex-connectors";
 
 /// Longer than the 30 minutes a card may wait.
-const TOOL_CALL_TIMEOUT_MS: u64 = 35 * 60 * 1000;
+const TOOL_CALL_TIMEOUT: Duration = Duration::from_secs(35 * 60);
 /// Listing may start the workspace's Executor once (its tools are kept after that).
-const TOOL_LIST_TIMEOUT_MS: u64 = 120_000;
+const TOOL_LIST_TIMEOUT: Duration = Duration::from_secs(120);
 /// Longer than the few minutes gxserver holds a wait for a change.
-const TOOL_WAIT_TIMEOUT_MS: u64 = 5 * 60 * 1000;
+const TOOL_WAIT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 struct Server {
-    project_id: Option<String>,
-    session_id: Option<String>,
-    target: Target,
+    link: Link,
     stdio: McpStdio,
     /// JSON-RPC request id → the call id gxserver knows, for `notifications/cancelled`.
     calls: Mutex<HashMap<String, String>>,
@@ -60,84 +57,7 @@ const TOOL_WATCH_FOR: Duration = Duration::from_secs(60 * 60);
 /// Between two waits for a change, so a gxserver that answers at once can't spin the helper.
 const WAIT_SPACING: Duration = Duration::from_secs(1);
 
-/// The session an MCP server of Ghostex's runs in: `GHOSTEX_GLOBAL_SESSION_REF` (`server:project:session`),
-/// else the zmx name in `GHOSTEX_SESSION_ID` (`server-project-session`).
-pub fn session_from_env() -> (Option<String>, Option<String>) {
-    let read = |key: &str| {
-        std::env::var(key)
-            .ok()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-    };
-    if let Some(reference) = read("GHOSTEX_GLOBAL_SESSION_REF") {
-        let parts: Vec<&str> = reference.split(':').collect();
-        if parts.len() == 3 && !parts[1].is_empty() && !parts[2].is_empty() {
-            return (Some(parts[1].to_string()), Some(parts[2].to_string()));
-        }
-    }
-    if let Some(name) = read("GHOSTEX_SESSION_ID") {
-        let parts: Vec<&str> = name.split('-').collect();
-        if parts.len() == 3 && !parts[1].is_empty() && !parts[2].is_empty() {
-            return (Some(parts[1].to_string()), Some(parts[2].to_string()));
-        }
-    }
-    (None, None)
-}
-
-/// gxserver as the session sees it (`GHOSTEX_GXSERVER_BASE_URL` + the session's own token, else
-/// the token file), else the CLI's normal local target.
-pub fn target_from_env() -> CliResult<Target> {
-    let base_url = std::env::var("GHOSTEX_GXSERVER_BASE_URL")
-        .ok()
-        .map(|value| value.trim().trim_end_matches('/').to_string())
-        .filter(|value| !value.is_empty());
-    // The session's own token names the session to gxserver, which runs the calls as that
-    // session's (connectors/agent/session.rs `bind_caller`); the token file can't.
-    let token = std::env::var(crate::security::SESSION_TOKEN_ENV)
-        .ok()
-        .map(|token| token.trim().to_string())
-        .filter(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX))
-        .or_else(|| {
-            std::env::var("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")
-                .ok()
-                .and_then(|file| std::fs::read_to_string(file.trim()).ok())
-                .map(|token| token.trim().to_string())
-        })
-        .filter(|token| !token.is_empty());
-    match (base_url, token) {
-        (Some(base_url), Some(token)) => Ok(Target {
-            base_url,
-            forward_plan: None,
-            kind: "direct".to_string(),
-            profile_id: None,
-            server_id: None,
-            tailcat_plan: None,
-            token,
-        }),
-        _ => resolve_local_gxserver_target(),
-    }
-}
-
 impl Server {
-    fn post(&self, path: &str, params: Value, timeout_ms: u64) -> CliResult<Value> {
-        let mut flags = Flags::default();
-        flags.insert_text("timeout", &timeout_ms.to_string());
-        let body = json!({ "params": params, "protocolVersion": GXSERVER_PROTOCOL_VERSION });
-        let envelope = request_gxserver_envelope(&self.target, path, &body, &flags)?;
-        Ok(envelope.get("result").cloned().unwrap_or(Value::Null))
-    }
-
-    fn session_params(&self) -> Value {
-        let mut params = json!({});
-        if let Some(project_id) = &self.project_id {
-            params["projectId"] = json!(project_id);
-        }
-        if let Some(session_id) = &self.session_id {
-            params["sessionId"] = json!(session_id);
-        }
-        params
-    }
-
     fn send(&self, message: &Value) {
         self.stdio.send(message);
     }
@@ -145,11 +65,10 @@ impl Server {
     /// One tool list. A refusal from gxserver (Connectors is off, the session is gone) is an
     /// empty list: the session has no connector tools. Only an unreachable gxserver is an error.
     fn list_tools_once(&self) -> Result<Value, String> {
-        match self.post(
-            "/api/listConnectorAgentTools",
-            self.session_params(),
-            TOOL_LIST_TIMEOUT_MS,
-        ) {
+        match self
+            .link
+            .post("/api/listConnectorAgentTools", json!({}), TOOL_LIST_TIMEOUT)
+        {
             Ok(result) => {
                 if let Some(revision) = result.get("revision").and_then(Value::as_u64) {
                     self.revision.store(revision, Ordering::SeqCst);
@@ -164,7 +83,7 @@ impl Server {
                 }
                 Ok(json!({ "tools": tools }))
             }
-            Err(CliError::Rpc { .. }) => Ok(json!({ "tools": [] })),
+            Err(CallError::Refused(_)) => Ok(json!({ "tools": [] })),
             Err(error) => Err(error.to_string()),
         }
     }
@@ -190,10 +109,10 @@ impl Server {
             loop {
                 std::thread::sleep(WAIT_SPACING);
                 let seen = server.revision.load(Ordering::SeqCst);
-                match server.post(
+                match server.link.post(
                     "/api/waitConnectorAgentTools",
                     json!({ "revision": seen }),
-                    TOOL_WAIT_TIMEOUT_MS,
+                    TOOL_WAIT_TIMEOUT,
                 ) {
                     Ok(result) => {
                         pause = RETRY_FIRST;
@@ -277,7 +196,17 @@ impl Server {
         });
     }
 
-    fn call_tool(&self, request_key: &str, params: &Value) -> Value {
+    /// Takes note of a call, before its thread starts, so a cancellation right behind it finds it.
+    fn register(&self, request_key: &str) -> String {
+        let call_id = uuid::Uuid::new_v4().to_string();
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(request_key.to_string(), call_id.clone());
+        call_id
+    }
+
+    fn call_tool(&self, request_key: &str, call_id: &str, params: &Value) -> Value {
         let name = params
             .get("name")
             .and_then(Value::as_str)
@@ -288,16 +217,15 @@ impl Server {
             .filter(|value| value.is_object())
             .cloned()
             .unwrap_or_else(|| json!({}));
-        let call_id = uuid::Uuid::new_v4().to_string();
-        self.calls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(request_key.to_string(), call_id.clone());
-        let mut body = self.session_params();
-        body["tool"] = json!(name);
-        body["arguments"] = arguments;
-        body["callId"] = json!(call_id);
-        let result = self.post("/api/callConnectorAgentTool", body, TOOL_CALL_TIMEOUT_MS);
+        let result = self.link.call(
+            "/api/callConnectorAgentTool",
+            json!({ "tool": name, "arguments": arguments, "callId": call_id }),
+            TOOL_CALL_TIMEOUT,
+            &|| {
+                let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+                calls.get(request_key).map(String::as_str) != Some(call_id)
+            },
+        );
         self.calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -321,10 +249,10 @@ impl Server {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(request_key);
         if let Some(call_id) = call_id {
-            let _ = self.post(
+            let _ = self.link.post(
                 "/api/cancelConnectorAgentToolCall",
                 json!({ "callId": call_id }),
-                TOOL_LIST_TIMEOUT_MS,
+                TOOL_LIST_TIMEOUT,
             );
         }
     }
@@ -467,7 +395,7 @@ fn handle(server: &Arc<Server>, message: Value) {
             server.send(&reply(json!({
                 "capabilities": { "tools": { "listChanged": true } },
                 "protocolVersion": protocol_version,
-                "serverInfo": { "name": crate::connectors::CONNECTORS_MCP_SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
+                "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
             })));
         }
         "ping" => server.send(&reply(json!({}))),
@@ -492,8 +420,10 @@ fn handle(server: &Arc<Server>, message: Value) {
         }
         "tools/call" => {
             let server = server.clone();
+            let key = request_key(&id);
+            let call_id = server.register(&key);
             std::thread::spawn(move || {
-                let result = server.call_tool(&request_key(&id), &params);
+                let result = server.call_tool(&key, &call_id, &params);
                 server.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
             });
         }
@@ -507,12 +437,9 @@ fn handle(server: &Arc<Server>, message: Value) {
     }
 }
 
-pub(super) fn run() -> CliResult<()> {
-    let (project_id, session_id) = session_from_env();
+pub fn run() {
     let server = Arc::new(Server {
-        project_id,
-        session_id,
-        target: target_from_env()?,
+        link: Link::from_env(),
         stdio: McpStdio::new(),
         calls: Mutex::new(HashMap::new()),
         watching_tools: AtomicBool::new(false),
@@ -539,5 +466,4 @@ pub(super) fn run() -> CliResult<()> {
             handle(&server, message);
         }
     }
-    Ok(())
 }
