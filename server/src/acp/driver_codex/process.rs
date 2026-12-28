@@ -103,6 +103,7 @@ pub(super) fn spawn_and_init_codex(
 ) -> Result<CodexProcess, String> {
     let first_start = my_gen == 1;
     let mut generation = my_gen;
+    let mut ended_on_purpose = 0;
     loop {
         let deny_profiles = cfg.deny_profiles();
         let mut started = start_codex(cfg, deny_profiles.is_some())?;
@@ -138,7 +139,9 @@ pub(super) fn spawn_and_init_codex(
                     .goodbye
                     .take()
                     .is_some();
-                if !on_purpose {
+                // Not for ever: what ends it on purpose may come back with every new one.
+                ended_on_purpose += usize::from(on_purpose);
+                if !on_purpose || ended_on_purpose > 2 {
                     cfg.stop_sharing();
                 }
                 generation = process_gen.fetch_add(1, Ordering::AcqRel) + 1;
