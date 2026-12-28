@@ -111,7 +111,8 @@ fn export(
         html,
         &format!("<script>window.__gxExported={marker};</script>"),
     );
-    let (html, films_left_out) = films_inside(html, film_bytes, film);
+    let room = film_room(&html, film_bytes);
+    let (html, films_left_out) = films_inside(html, room, film);
     ExportedPage {
         id: id.to_string(),
         file_name: file_name(&title),
@@ -119,6 +120,15 @@ fn export(
         html,
         films_left_out,
     }
+}
+
+/// What `page` leaves for its films when films alone could weigh `film_bytes`. Its readers take the
+/// file as one JSON answer (at most 32 MiB, ghostex_cli/rpc.rs), where base64 adds a third to a film
+/// and quotes and line ends add to the page.
+fn film_room(page: &str, film_bytes: u64) -> u64 {
+    const AROUND_THE_PAGE: usize = 64 * 1024;
+    let written = serde_json::to_string(page).map_or(page.len(), |json| json.len());
+    film_bytes.saturating_sub((written + AROUND_THE_PAGE) as u64 * 3 / 4)
 }
 
 /// `<title as words>.html`, in plain ASCII so every browser and mail program keeps it.
