@@ -24,18 +24,39 @@ impl GhostexGpuiApp {
         muted: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let copies: Vec<ProjectKey> = (self.gx_store.sidebar_list.view())
+        for copy in std::iter::once(project.clone()).chain(self.gx_store_other_copies(&project)) {
+            let params = json!({ "op": "mute", "projectId": copy.project_id, "muted": muted });
+            self.gx_store_choose_inbox_project(copy.machine, params, cx);
+        }
+    }
+
+    /// The Muted list in Settings unmutes this computer's copy itself (tabs/general/muted.rs); this
+    /// brings the copies on other computers along.
+    pub(crate) fn gx_store_mute_follows_settings(
+        &mut self,
+        params: &Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let project = ProjectKey {
+            machine: MachineId::Local,
+            project_id: params["projectId"].as_str().unwrap_or_default().to_string(),
+        };
+        for copy in self.gx_store_other_copies(&project) {
+            let mut params = params.clone();
+            params["projectId"] = json!(copy.project_id);
+            self.gx_store_choose_inbox_project(copy.machine, params, cx);
+        }
+    }
+
+    fn gx_store_other_copies(&self, project: &ProjectKey) -> Vec<ProjectKey> {
+        (self.gx_store.sidebar_list.view())
             .project_copies(&project.to_sidebar_group_id())
             .into_iter()
             .flatten()
             .filter(|copy| copy.connected)
             .filter_map(|copy| ProjectKey::parse_sidebar_group_id(&copy.group_id))
-            .filter(|copy| *copy != project)
-            .collect();
-        for copy in std::iter::once(project).chain(copies) {
-            let params = json!({ "op": "mute", "projectId": copy.project_id, "muted": muted });
-            self.gx_store_choose_inbox_project(copy.machine, params, cx);
-        }
+            .filter(|copy| copy != project)
+            .collect()
     }
 
     /// Answers `setProjectMuted` and `setSpaceMuted`. Returns `true` when the command is one.
