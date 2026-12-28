@@ -1,6 +1,7 @@
 //! Direct API and official subscription-worker execution backends for Media Gen.
 
 pub mod endpoint;
+pub mod failure;
 pub mod fal;
 pub mod fetch;
 pub mod gemini;
@@ -13,6 +14,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::paths::GxserverPaths;
+
+pub use failure::Failure;
 
 use super::types::{InlineImage, MediaKind, MediaProviderId, ModelRef};
 
@@ -151,28 +154,37 @@ pub fn execute_blocking(
     paths: &GxserverPaths,
     model_ref: &ModelRef,
     call: &ProviderCallParams<'_>,
-) -> Result<ProviderOutput, String> {
+) -> Result<ProviderOutput, Failure> {
     match model_ref.provider {
         MediaProviderId::Openrouter => {
-            let key =
-                super::keys::read_key(paths, MediaProviderId::Openrouter)?.ok_or_else(|| {
-                    "OpenRouter API key is not set. Add it in Settings > Media Gen.".to_string()
+            let key = super::keys::read_key(paths, MediaProviderId::Openrouter)
+                .map_err(Failure::unpaid)?
+                .ok_or_else(|| {
+                    Failure::unpaid(
+                        "OpenRouter API key is not set. Add it in Settings > Media Gen.",
+                    )
                 })?;
             openrouter::generate(&key, call)
         }
         MediaProviderId::Gemini => {
-            let key = super::keys::read_key(paths, MediaProviderId::Gemini)?.ok_or_else(|| {
-                "Google AI Studio API key is not set. Add it in Settings > Media Gen.".to_string()
-            })?;
+            let key = super::keys::read_key(paths, MediaProviderId::Gemini)
+                .map_err(Failure::unpaid)?
+                .ok_or_else(|| {
+                    Failure::unpaid(
+                        "Google AI Studio API key is not set. Add it in Settings > Media Gen.",
+                    )
+                })?;
             gemini::generate(&key, call)
         }
         MediaProviderId::Fal => {
-            let key = super::keys::read_key(paths, MediaProviderId::Fal)?.ok_or_else(|| {
-                "fal.ai API key is not set. Add it in Settings > Media Gen.".to_string()
-            })?;
+            let key = super::keys::read_key(paths, MediaProviderId::Fal)
+                .map_err(Failure::unpaid)?
+                .ok_or_else(|| {
+                    Failure::unpaid("fal.ai API key is not set. Add it in Settings > Media Gen.")
+                })?;
             fal::generate(&key, call)
         }
-        MediaProviderId::Antigravity => workers::run_antigravity(call),
-        MediaProviderId::Codex => workers::run_codex(call),
+        MediaProviderId::Antigravity => Ok(workers::run_antigravity(call)?),
+        MediaProviderId::Codex => Ok(workers::run_codex(call)?),
     }
 }

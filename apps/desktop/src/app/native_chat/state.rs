@@ -1758,6 +1758,15 @@ impl NativeChatView {
                 .is_none_or(Vec::is_empty)
     }
 
+    /// Whether nothing of the user's is in this draft or on its way into it: no paste or picture that
+    /// is still read or uploads, and no dictation that records or is written out.
+    ///
+    /// CDXC:Drafts 2026-12-29 WHY:
+    /// The box is empty until those are there, so a draft that was left in that moment was closed, and what was pasted or said was lost.
+    pub(crate) fn is_unused_draft(&self, cx: &gpui::App) -> bool {
+        self.is_untouched_draft() && !self.has_work_on_its_way() && !self.dictation_on_its_way(cx)
+    }
+
     /// Rebinds this live `NativeChatView` in place after its draft committed to a pending target
     /// project on Send (Q4849 `"follow"` + Q4850 `"keep-space"`), preserving the 0ms optimistic
     /// user message row, composer focus, and transcript state with zero remount flash.

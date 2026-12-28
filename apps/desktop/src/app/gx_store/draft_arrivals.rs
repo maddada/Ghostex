@@ -146,11 +146,14 @@ impl GhostexGpuiApp {
             if self.islands_on() {
                 return self.islands_show_draft(session, cx);
             }
-            self.gx_store
-                .core
-                .focus()
-                .visible_sessions
-                .contains(session)
+            // A popup from Flow stays while the window shows Classic.
+            self.popped_out_shell_session(session).is_some()
+                || self
+                    .gx_store
+                    .core
+                    .focus()
+                    .visible_sessions
+                    .contains(session)
         }
         #[cfg(ghostex_web)]
         {
@@ -183,7 +186,7 @@ impl GhostexGpuiApp {
                     && chat.config.project_id == session.project_id
                     && chat.config.session_id == session.session_id
                 {
-                    chat.is_untouched_draft()
+                    chat.is_unused_draft(cx)
                 } else {
                     true
                 }
@@ -193,7 +196,7 @@ impl GhostexGpuiApp {
         {
             self.native_chats
                 .get(session)
-                .is_none_or(|(_, view)| view.read(cx).is_untouched_draft())
+                .is_none_or(|(_, view)| view.read(cx).is_unused_draft(cx))
         }
     }
 

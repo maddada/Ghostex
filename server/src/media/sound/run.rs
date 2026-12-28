@@ -12,6 +12,7 @@ use super::models;
 use crate::domain::DomainStateError;
 use crate::media::cards::{self, SpendDecision};
 use crate::media::providers::sound::{make, MadeSound, SoundCall};
+use crate::media::providers::Failure;
 use crate::media::runner::{
     bad, execute_and_deliver, read_main_state, save_defaults_on_main, Making,
 };
@@ -287,7 +288,7 @@ pub(crate) async fn generate(
         )));
     }
     let config: MediaConfig = serde_json::from_value(main["config"].clone()).unwrap_or_default();
-    let spent_today = main["todaySpendUsd"].as_f64().unwrap_or(0.0);
+    let spent_today = second_model::spent_in(&main);
     let limits = Limits::of(&config, spent_today);
     let ready: Vec<MediaProviderId> = main["providers"]
         .as_array()
@@ -573,42 +574,36 @@ pub(crate) async fn execute_on_main(
                 return Ok(None);
             }
             PaidTry::start_second(info, cost, &store::load_config(&paths), || {
-                store::today_spend_usd(&paths)
-            })
-        };
-        let ask_first = |limits: Limits, why: &str| {
-            json!({
-                "modelFailed": why,
-                "todaySpendUsd": limits.spent_today,
-                "runningUsd": limits.running,
+                store::today_spend(&paths)
             })
         };
         // `fallback` is a model nobody picked for this voice.
-        let attempt =
-            |info: &CatalogModel, fallback: bool| -> Result<(Settled, MadeSound), String> {
-                let facts = facts_of(info);
-                let settled = settle(&info.label, &facts, &ask, fallback)?;
-                let made = make(
-                    &paths,
-                    &reference(info),
-                    &SoundCall {
-                        model: &info.id,
-                        facts: &facts,
-                        sound: ask.sound,
-                        text: &ask.text,
-                        voice: settled.voice.as_deref(),
-                        language: settled.language.as_deref(),
-                        seconds: settled.seconds,
-                    },
-                )?;
-                Ok((settled, made))
-            };
+        let attempt = |info: &CatalogModel,
+                       fallback: bool|
+         -> Result<(Settled, MadeSound), Failure> {
+            let facts = facts_of(info);
+            let settled = settle(&info.label, &facts, &ask, fallback).map_err(Failure::unpaid)?;
+            let made = make(
+                &paths,
+                &reference(info),
+                &SoundCall {
+                    model: &info.id,
+                    facts: &facts,
+                    sound: ask.sound,
+                    text: &ask.text,
+                    voice: settled.voice.as_deref(),
+                    language: settled.language.as_deref(),
+                    seconds: settled.seconds,
+                },
+            )?;
+            Ok((settled, made))
+        };
 
         let (first_info, first_cost) = known(&first)?;
         let mut paid_try = if only_within_limits {
             match within_limits(&first_info, first_cost) {
                 Ok(started) => started,
-                Err(limits) => return Ok(ask_first(limits, "")),
+                Err(limits) => return Ok(limits.ask_first("")),
             }
         } else {
             PaidTry::start(&first_info, first_cost)
@@ -655,18 +650,22 @@ pub(crate) async fn execute_on_main(
         let (used, cost, fallback_from, settled, made) =
             match attempt(&first_info, came_from.is_some()) {
                 Ok((settled, made)) => (first_info, first_cost, came_from, settled, made),
-                Err(mut why) => {
-                    drop(paid_try.take());
+                Err(failure) => {
+                    let mut why = second_model::count_failed(
+                        &paths,
+                        paid_try.take(),
+                        &first_info,
+                        first_cost,
+                        failure,
+                    );
                     let Some(second) = &second else {
                         if let Some(left_out) = &without_second {
                             why = format!("{why}\n{left_out}");
                         }
                         fail(&why, None);
                         if report_failure {
-                            return Ok(json!({
-                                "modelFailed": why,
-                                "todaySpendUsd": store::today_spend_usd(&paths),
-                            }));
+                            let limits = Limits::of(&config, store::today_spend(&paths));
+                            return Ok(limits.ask_first(&why));
                         }
                         return Err(bad(why));
                     };
@@ -683,7 +682,7 @@ pub(crate) async fn execute_on_main(
                         Ok(started) => paid_try = started,
                         Err(limits) => {
                             fail(&why, None);
-                            return Ok(ask_first(limits, &why));
+                            return Ok(limits.ask_first(&why));
                         }
                     }
                     match attempt(&info, true) {
@@ -691,7 +690,14 @@ pub(crate) async fn execute_on_main(
                             let from = format!("{} ({why})", first.to_spec());
                             (info, cost, Some(from), settled, made)
                         }
-                        Err(also) => {
+                        Err(failure) => {
+                            let also = second_model::count_failed(
+                                &paths,
+                                paid_try.take(),
+                                &info,
+                                cost,
+                                failure,
+                            );
                             let error = format!(
                                 "{} couldn't make it: {why}; {} couldn't either: {also}",
                                 first.to_spec(),
@@ -722,7 +728,7 @@ pub(crate) async fn execute_on_main(
                 return bad(error);
             }
             let cost = told_cost.unwrap_or(cost);
-            store::note_spend(&paths, &item.id, used.provider, cost);
+            second_model::count_spent(&paths, paid_try.take(), &used, cost);
             bad(format!(
                 "The sound was made for {}, but it couldn't be kept: {error}",
                 about_dollars(cost)
@@ -732,7 +738,7 @@ pub(crate) async fn execute_on_main(
         item.status = "completed".to_string();
         item.fallback_from = fallback_from;
         item.provider = used.provider;
-        item.model = used.id;
+        item.model = used.id.clone();
         item.voice = settled.voice.as_deref().map(|id| {
             facts
                 .voice(id)
@@ -747,7 +753,13 @@ pub(crate) async fn execute_on_main(
         item.mime_type = Some(stored.mime_type);
         item.bytes_len = stored.bytes_len;
         item.completed_at_ms = Some(store::now_ms());
-        store::save_generation(&paths, &item).map_err(bad)?;
+        if let Err(error) = store::save_generation(&paths, &item) {
+            if !item.included_in_plan {
+                let cost = item.actual_cost_usd.unwrap_or(item.est_cost_usd);
+                second_model::count_spent(&paths, paid_try.take(), &used, cost);
+            }
+            return Err(bad(error));
+        }
         drop(paid_try);
         event_hub.broadcast(json!({ "type": "mediaGalleryChanged", "id": item.id }));
 

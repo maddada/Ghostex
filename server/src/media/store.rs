@@ -479,15 +479,20 @@ pub fn read_item_bytes(
 }
 
 /// Counts what a picture, video or sound cost that could not be kept (its folder can't be written).
-pub fn note_spend(paths: &GxserverPaths, id: &str, provider: MediaProviderId, cost_usd: f64) {
-    let Ok(conn) = open_db(paths) else {
-        return;
-    };
-    let _ = conn.execute(
-        "INSERT OR REPLACE INTO media_deleted_spend (id, provider, cost_usd, created_at_ms)
+pub fn note_spend(
+    paths: &GxserverPaths,
+    id: &str,
+    provider: MediaProviderId,
+    cost_usd: f64,
+) -> Result<(), String> {
+    open_db(paths)?
+        .execute(
+            "INSERT OR REPLACE INTO media_deleted_spend (id, provider, cost_usd, created_at_ms)
          VALUES (?1, ?2, ?3, ?4)",
-        params![id, provider.id(), cost_usd, now_ms()],
-    );
+            params![id, provider.id(), cost_usd, now_ms()],
+        )
+        .map(|_| ())
+        .map_err(|e| format!("Couldn't note what it cost: {e}"))
 }
 
 /// The rows that cost money: finished, and not made with a plan the user already pays for.
@@ -518,47 +523,54 @@ fn tenths_of_cents(usd: f64) -> f64 {
 /// What was spent per service since local midnight and since the 1st of this month, deleted
 /// pictures included.
 pub fn spend_by_provider(paths: &GxserverPaths) -> BTreeMap<String, Spend> {
+    read_spend(paths).unwrap_or_default()
+}
+
+fn read_spend(paths: &GxserverPaths) -> Result<BTreeMap<String, Spend>, String> {
     let now = Local::now();
     let midnight = local_ms(now.year(), now.month(), now.day());
     let month = local_ms(now.year(), now.month(), 1);
-    let read = || -> Result<BTreeMap<String, Spend>, String> {
-        let conn = open_db(paths)?;
-        let mut rows = conn
-            .prepare(&format!(
-                "SELECT provider, SUM(CASE WHEN at >= ?1 THEN cost ELSE 0.0 END), SUM(cost) FROM (
+    let conn = open_db(paths)?;
+    let mut rows = conn
+        .prepare(&format!(
+            "SELECT provider, SUM(CASE WHEN at >= ?1 THEN cost ELSE 0.0 END), SUM(cost) FROM (
                      SELECT provider, created_at_ms AS at,
                             COALESCE(actual_cost_usd, est_cost_usd) AS cost
                      FROM media_generations WHERE {PAID}
                      UNION ALL
                      SELECT provider, created_at_ms, cost_usd FROM media_deleted_spend
                  ) WHERE at >= ?2 GROUP BY provider"
+        ))
+        .map_err(|e| e.to_string())?;
+    let spent = rows
+        .query_map(params![midnight, month], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                Spend {
+                    today: tenths_of_cents(row.get(1)?),
+                    month: tenths_of_cents(row.get(2)?),
+                },
             ))
-            .map_err(|e| e.to_string())?;
-        let spent = rows
-            .query_map(params![midnight, month], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    Spend {
-                        today: tenths_of_cents(row.get(1)?),
-                        month: tenths_of_cents(row.get(2)?),
-                    },
-                ))
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(spent.flatten().collect())
-    };
-    read().unwrap_or_default()
+        })
+        .map_err(|e| e.to_string())?;
+    spent.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }
 
 /// Total paid USD spent since local midnight today (plan-included calls count as $0).
 pub fn today_spend_usd(paths: &GxserverPaths) -> f64 {
-    tenths_of_cents(
-        spend_by_provider(paths)
+    today_spend(paths).unwrap_or(0.0)
+}
+
+/// [`today_spend_usd`] for the limits: `None` when it can't be read, which is not "nothing".
+pub fn today_spend(paths: &GxserverPaths) -> Option<f64> {
+    let spent = read_spend(paths).ok()?;
+    Some(tenths_of_cents(
+        spent
             .values()
             .map(|spend| spend.today)
             // Not `sum`: nothing spent would be -0.0, shown as "$-0.00".
             .fold(0.0, |all, usd| all + usd),
-    )
+    ))
 }
 
 pub fn total_count(paths: &GxserverPaths) -> u64 {
@@ -578,4 +590,69 @@ fn count(paths: &GxserverPaths, sql: &str) -> u64 {
         .ok()
         .and_then(|conn| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).ok())
         .map_or(0, |n| n.max(0) as u64)
+}
+
+/// Leaves a gallery nothing can open.
+#[cfg(test)]
+pub(super) fn break_gallery_for_test(paths: &GxserverPaths) {
+    let gallery = gallery_db_path(paths);
+    fs::remove_file(&gallery).expect("there was one");
+    fs::create_dir(&gallery).expect("a folder in its place");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The gallery as 14.3.0 leaves it, with a picture that cost money.
+    #[test]
+    fn a_gallery_from_14_3_0_opens_and_takes_a_sound() {
+        let home = tempfile::tempdir().expect("a folder");
+        let paths = crate::paths::get_gxserver_paths(Some(home.path().to_path_buf()));
+        let gallery = gallery_db_path(&paths);
+        fs::create_dir_all(gallery.parent().expect("a folder")).expect("made");
+        let old = Connection::open(&gallery).expect("opened");
+        old.execute_batch(
+            "CREATE TABLE media_generations (
+                id TEXT PRIMARY KEY, kind TEXT NOT NULL, prompt TEXT NOT NULL,
+                provider TEXT NOT NULL, model TEXT NOT NULL, fallback_from TEXT,
+                status TEXT NOT NULL, error TEXT, file_name TEXT, file_path TEXT, mime_type TEXT,
+                has_thumb INTEGER NOT NULL DEFAULT 0, bytes_len INTEGER NOT NULL DEFAULT 0,
+                width INTEGER, height INTEGER, duration_secs INTEGER, resolution TEXT,
+                est_cost_usd REAL NOT NULL DEFAULT 0.0, actual_cost_usd REAL,
+                included_in_plan INTEGER NOT NULL DEFAULT 0,
+                origin_computer TEXT NOT NULL DEFAULT '', origin_server_id TEXT NOT NULL DEFAULT '',
+                project_id TEXT, session_id TEXT, created_at_ms INTEGER NOT NULL,
+                completed_at_ms INTEGER
+            );",
+        )
+        .expect("the old table");
+        old.execute(
+            "INSERT INTO media_generations
+                 (id, kind, prompt, provider, model, status, est_cost_usd, created_at_ms)
+             VALUES ('mg-old', 'image', 'A fox', 'fal', 'fal-ai/flux/dev', 'completed', 0.5, ?1)",
+            params![now_ms()],
+        )
+        .expect("a picture");
+        drop(old);
+
+        let picture = get_generation(&paths, "mg-old")
+            .expect("readable")
+            .expect("still there");
+        assert_eq!((picture.sound_type, picture.voice.clone()), (None, None));
+        assert_eq!(today_spend(&paths), Some(0.5));
+
+        let mut sound = picture;
+        sound.id = "mg-sound".to_string();
+        sound.kind = MediaKind::Audio;
+        sound.sound_type = Some(SoundType::Voice);
+        sound.voice = Some("George".to_string());
+        save_generation(&paths, &sound).expect("saved");
+        let sound = get_generation(&paths, "mg-sound")
+            .expect("readable")
+            .expect("kept");
+        assert_eq!(sound.voice.as_deref(), Some("George"));
+        assert_eq!(made_count(&paths), 2);
+        assert_eq!(today_spend(&paths), Some(1.0));
+    }
 }

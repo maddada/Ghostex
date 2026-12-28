@@ -6,11 +6,11 @@ use ghostex_gx_protocol::media_sound::SoundType;
 use serde_json::{json, Value};
 
 use super::{agent, json_answer, plain_line, refusal, MadeSound, SoundCall, ANSWER_TIMEOUT};
-use crate::media::providers::endpoint;
+use crate::media::providers::{endpoint, Failure};
 
 const NAME: &str = "Google AI Studio";
 
-pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String> {
+pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, Failure> {
     let mut body = json!({
         "contents": [{ "role": "user", "parts": [{ "text": call.text_with_length() }] }],
     });
@@ -29,10 +29,8 @@ pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String>
         .header("Content-Type", "application/json")
         .send(body.to_string())
         .map_err(|error| {
-            format!(
-                "{NAME} did not answer: {}",
-                plain_line(&error.to_string(), key)
-            )
+            let why = plain_line(&error.to_string(), key);
+            Failure::unanswered(&error, format!("{NAME} did not answer: {why}"))
         })?;
     let status = answer.status().as_u16();
     let body = json_answer(answer);
@@ -51,18 +49,25 @@ pub(super) fn make(key: &str, call: &SoundCall<'_>) -> Result<MadeSound, String>
         ))
     });
     let Some((data, mime)) = sound else {
-        let why = body
+        if let Some(why) = body
             .pointer("/promptFeedback/blockReason")
-            .or_else(|| body.pointer("/candidates/0/finishReason"))
+            .and_then(Value::as_str)
+        {
+            let why = plain_line(why, key);
+            return Err(Failure::unpaid(format!("{NAME} made no sound ({why}).")));
+        }
+        let why = body
+            .pointer("/candidates/0/finishReason")
             .and_then(Value::as_str)
             .filter(|why| *why != "STOP");
         return Err(match why {
             Some(why) => format!("{NAME} made no sound ({}).", plain_line(why, key)),
             None => format!("{NAME} made no sound of this text."),
-        });
+        }
+        .into());
     };
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data.trim())
         .map_err(|_| format!("{NAME} sent a sound that can't be read."))?;
-    MadeSound::new(bytes, mime, None, NAME)
+    Ok(MadeSound::new(bytes, mime, None, NAME)?)
 }

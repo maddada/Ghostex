@@ -726,26 +726,27 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 
 ### What it costs
 
-- **Today** `mediaGenDailyCap` (Settings UI row without a settings key; use `ghostex settings open`): What your agents may spend on pictures and videos in a day, $5 at first. At the limit they ask you before each paid one, until midnight. What your plans make doesn't count.
-- **Ask me before a picture or video costs more than** `mediaGenConfirmAbove` (Settings UI row without a settings key; use `ghostex settings open`): Your agents ask you in the chat before they make one that costs more than this, $0.25 at first.
+- **Today** `mediaGenDailyCap` (Settings UI row without a settings key; use `ghostex settings open`): What your agents may spend on pictures, videos and sounds in a day, $5 at first. At the limit they ask you before each paid one, until midnight. What your plans make doesn't count.
+- **Ask me before a picture, video or sound costs more than** `mediaGenConfirmAbove` (Settings UI row without a settings key; use `ghostex settings open`): Your agents ask you in the chat before they make one that costs more than this, $0.25 at first.
 ### Which model makes it
 
 - **Pictures** `mediaGenImageModels` (Settings UI row without a settings key; use `ghostex settings open`): The model that comes first, and the one that steps in if it fails. A paid one that steps in is held to your limits, and you see what it cost.
 - **Edits** `mediaGenEditModels` (Settings UI row without a settings key; use `ghostex settings open`): The model that changes a picture you have, and the one that steps in if it fails.
 - **Videos** `mediaGenVideoModels` (Settings UI row without a settings key; use `ghostex settings open`): The model that makes videos, or Ask me each time: you pick one in the chat, with the price of each.
+- **Sounds** `mediaGenAudioModels` (Settings UI row without a settings key; use `ghostex settings open`): The model that makes voices, sound effects and music, and the one that steps in if it fails. When neither can make what you ask for, you pick another one that time.
 ### In your plans
 
 - **Antigravity** `mediaGenAntigravityWorker` (Settings UI row without a settings key; use `ghostex settings open`): Makes pictures and edits with your Antigravity plan. Costs nothing extra, but counts toward the plan's own limits.
-- **Codex** `mediaGenCodexWorker` (Settings UI row without a settings key; use `ghostex settings open`): Makes pictures and edits with your ChatGPT plan. Costs nothing extra, but counts toward the plan's own limits.
-### Pay per picture or video
+- **Codex** `mediaGenCodexWorker` (Settings UI row without a settings key; use `ghostex settings open`): Makes pictures, edits and sounds with your ChatGPT plan. Costs nothing extra, but counts toward the plan's own limits.
+### Pay per picture, video or sound
 
-- **OpenRouter** `mediaGenOpenrouterKey` (Settings UI row without a settings key; use `ghostex settings open`): One key for more than 50 models that make pictures, edits and videos. Paste a key, or the 1Password address (op://) it is read from.
-- **fal.ai** `mediaGenFalKey` (Settings UI row without a settings key; use `ghostex settings open`): Quick FLUX pictures, edits, and videos from Kling, Wan and Veo. Paste a key, or the 1Password address (op://) it is read from.
-- **Google AI Studio** `mediaGenGeminiKey` (Settings UI row without a settings key; use `ghostex settings open`): Nano Banana pictures and edits, and Veo videos. Google AI Pro and Ultra include some credit each month. Paste a key, or the 1Password address (op://) it is read from.
+- **OpenRouter** `mediaGenOpenrouterKey` (Settings UI row without a settings key; use `ghostex settings open`): One key for more than 50 models that make pictures, edits, videos and sounds, ElevenLabs too. Paste a key, or the 1Password address (op://) it is read from.
+- **fal.ai** `mediaGenFalKey` (Settings UI row without a settings key; use `ghostex settings open`): Quick FLUX pictures, edits, videos from Kling, Wan and Veo, and ElevenLabs voices, sound effects and music. Paste a key, or the 1Password address (op://) it is read from.
+- **Google AI Studio** `mediaGenGeminiKey` (Settings UI row without a settings key; use `ghostex settings open`): Nano Banana pictures and edits, Veo videos, Gemini voices and Lyria music. Google AI Pro and Ultra include some credit each month. Paste a key, or the 1Password address (op://) it is read from.
 ### Where everything is kept
 
 - **Computer** `mediaGenMainComputer` (Settings UI row without a settings key; use `ghostex settings open`): One computer keeps your keys, models, limits and pictures. Your other computers use them from there, so you set it up once.
-- **Folder** `mediaGenOutputDir` (Settings UI row without a settings key; use `ghostex settings open`): The folder on that computer for new pictures and videos.
+- **Folder** `mediaGenOutputDir` (Settings UI row without a settings key; use `ghostex settings open`): The folder on that computer for new pictures, videos and sounds.
 ## Integrations (tab `integrations`)
 
 ### Integrations
