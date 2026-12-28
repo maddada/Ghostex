@@ -691,7 +691,9 @@ fn forget_replaced(state: &AppState, db: &Connection, id: &str) {
     match receive::login(home, &row) {
         Ok(Login::SignIn) => {}
         // `cswap switch` put it there again from `~/.claude`.
-        Ok(Login::Token(sha)) if sent.left && sha == sent.token_sha256 => {
+        Ok(Login::Token(sha))
+            if sent.left && (sha == sent.token_sha256 || is_earlier(id, &sha)) =>
+        {
             sent.left = false;
             let _ = held::keep(db, id, Some(sent));
             return;
@@ -727,6 +729,15 @@ pub(super) fn note_earlier(db: &Connection, id: &str, sha: &str) -> Result<(), D
             earlier.drain(..too_many);
         }
     })
+}
+
+/// Whether `sha` is an earlier token of the account: `cswap switch` can put one from `~/.claude`
+/// over the account's newer one.
+pub(super) fn is_earlier(id: &str, sha: &str) -> bool {
+    saved()
+        .as_ref()
+        .and_then(|saved| saved.earlier.get(id))
+        .is_some_and(|earlier| earlier.iter().any(|known| known == sha))
 }
 
 /// Whether none of the account's earlier tokens is anywhere here any more. As for [`clear`].
@@ -1142,15 +1153,20 @@ fn write_token(
     };
     // Without force Claude Swap may have kept the sign-in.
     if receive::saved(home, row)? == Login::Token(held::fingerprint(token)) {
-        restore::note_replaced([replaced.clone()]);
-        change(db, |saved| {
-            saved.replaced.retain(|other| *other != replaced);
-            saved.replaced.push(replaced);
-            let too_many = saved.replaced.len().saturating_sub(MAX_REPLACED);
-            saved.replaced.drain(..too_many);
-        })?;
+        note_replaced(db, replaced)?;
     }
     Ok(())
+}
+
+/// A token took the place of the sign-in `replaced`, which must never come back as a newer one.
+pub(super) fn note_replaced(db: &Connection, replaced: String) -> Result<(), DomainStateError> {
+    restore::note_replaced([replaced.clone()]);
+    change(db, |saved| {
+        saved.replaced.retain(|other| *other != replaced);
+        saved.replaced.push(replaced);
+        let too_many = saved.replaced.len().saturating_sub(MAX_REPLACED);
+        saved.replaced.drain(..too_many);
+    })
 }
 
 /// Takes the slot's login away. Claude Swap has no "sign out" that keeps the account: `remove`
@@ -1577,11 +1593,10 @@ fn keep(
             if is_right(state, db, &account, &token)? != Some(true) {
                 return Ok(());
             }
+            // First: gxserver can stop in between.
+            note_earlier(db, id, &cover.token_sha256)?;
             if let Some(fingerprint) = put_token(state, db, &account, &token)? {
                 let failed = cover.failed;
-                if fingerprint != cover.token_sha256 {
-                    note_earlier(db, id, &cover.token_sha256)?;
-                }
                 change_cover(db, id, |cover| {
                     cover.token_sha256 = fingerprint;
                     cover.token_made_at = token.made_at.clone();
@@ -1602,6 +1617,24 @@ fn keep(
         Some(Login::Token(sha)) if Some(&sha) == saved_token(state, id).as_ref() => {
             change(db, |saved| saved.covers.remove(id))?;
             change_over::adopt(state, db, id, &sha).map(|_| ())
+        }
+        Some(Login::Token(sha)) if is_earlier(id, &sha) => {
+            let Some(token) = usable_token(state, id) else {
+                return Ok(());
+            };
+            if token.made_at != cover.token_made_at
+                && is_right(state, db, &account, &token)? != Some(true)
+            {
+                return Ok(());
+            }
+            if let Some(fingerprint) = put_token(state, db, &account, &token)? {
+                change_cover(db, id, |cover| {
+                    cover.token_sha256 = fingerprint;
+                    cover.token_made_at = token.made_at.clone();
+                    cover.token_ends_at = token.ends_at;
+                })?;
+            }
+            Ok(())
         }
         // The account was removed or got another login here.
         Some(Login::Token(_) | Login::Nothing | Login::SignedOut) | None => {
@@ -1756,7 +1789,8 @@ fn finish_leaving(
             // Unreadable isn't "none": the next look tells.
             let own = restore::default_login(home);
             if own.is_err()
-                || receive::login(home, &row)? != Login::Token(sha.to_string())
+                || !matches!(receive::login(home, &row)?, Login::Token(holds)
+                    if holds == sha || is_earlier(id, &holds))
                 || account.is_some_and(|account| has_own_sign_in(home, &account))
             {
                 return Ok(());
@@ -1986,7 +2020,9 @@ fn take_out(state: &AppState, id: &str) -> Result<Out, DomainStateError> {
         if holds == Login::SignIn {
             return Ok(Out::SignedIn);
         }
-        if holds == Login::Token(sha.clone()) || (quiet && holds == Login::SignedOut) {
+        let is_ours = matches!(&holds, Login::Token(holds)
+            if *holds == sha || is_earlier(id, holds));
+        if is_ours || (quiet && holds == Login::SignedOut) {
             empty_slot(home, row)?;
         }
         if !quiet {

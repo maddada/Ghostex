@@ -319,6 +319,11 @@ fn save(
     // A Ghostex from before the wizard says nothing about the use, and wants the token only where
     // no sign-in is.
     let uses = Some(text(params, "use")).filter(|uses| !uses.is_empty());
+    if uses.is_none() && night_cover::is_covered(&id) {
+        // Another computer's one-year sign-in serves the account, and its normal one may be locked
+        // away: this one would replace it for good.
+        return Ok("signedInThere");
+    }
     if let Some(uses) = uses {
         // The newest one counts, so one from the future could never be replaced.
         let made_at = chrono::DateTime::parse_from_rfc3339(text(params, "madeAt")).ok();
@@ -375,6 +380,10 @@ fn save(
             return Ok("signedInThere");
         }
     }
+    let replaces = existing
+        .as_ref()
+        .and_then(|row| restore::newest_login(home, &row.slot, &row.email).ok()?)
+        .and_then(|login| restore::lineage(&login));
     match &holds {
         // Already here: an answer that got lost on the way back.
         Some(Login::Token(fingerprint)) if *fingerprint == sent => {}
@@ -427,6 +436,11 @@ fn save(
         DomainStateError::bad_request("Claude Swap there didn't keep the token. Try again.")
     })?;
     let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
+    if let Some(replaced) = replaces {
+        if saved(home, &row)? == Login::Token(sent.clone()) {
+            night_cover::note_replaced(&db, replaced)?;
+        }
+    }
     if let Some(before) = held::find_any(&id).filter(|held| held.token_sha256 != sent) {
         night_cover::note_earlier(&db, &id, &before.token_sha256)?;
     }
@@ -674,7 +688,9 @@ fn drop_token(
     };
     bring_home(home, &row)?;
     let holds = login(home, &row)?;
-    if holds != Login::Token(held.token_sha256.clone()) {
+    let is_ours = matches!(&holds, Login::Token(sha)
+        if *sha == held.token_sha256 || night_cover::is_earlier(id, sha));
+    if !is_ours {
         // The user signed in here since, or put a token of their own there. A chat may still run
         // on the sent one, or the new sign-in is only with a Claude that runs.
         let gone = night_cover::clear(home, &row, &held.token_sha256)?
