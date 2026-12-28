@@ -7796,7 +7796,7 @@
  "Show the unread notification count on the app icon in the Dock or taskbar.": "在 Dock 或任务栏的应用图标上显示未读通知数。",
  "Show the unread notification count on the app icon in the Dock or taskbar. Needs the Notifications bell, off by default (Settings > Extensions).": "在 Dock 或任务栏的应用图标上显示未读通知数。需要“通知铃铛”（默认关闭，位于 设置 > 扩展）。",
  "Show the window buttons when the sidebar is collapsed": "侧边栏收起时显示窗口按钮",
- "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.": "展开显示最新回复之后的工作内容，或正在运行的一轮，而不是只显示一行。出现更新的回复后会折叠。",
+ "While the agent works, show the turn that is running open instead of as one line. It folds as soon as the agent stops.": "智能体工作时，展开显示正在运行的一轮，而不是只显示一行。智能体一停止就会折叠。",
  "Show them": "显示它们",
  "Show thinking in grey": "以灰色显示思考内容",
  "Show this account's stats in the sidebar": "在侧边栏中显示此账户的统计",

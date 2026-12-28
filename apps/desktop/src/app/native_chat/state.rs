@@ -200,6 +200,9 @@ pub(crate) struct NativeChatView {
     /// The open subagent transcript's items, projected and spliced on their own channel.
     pub(crate) subagent_items: Arc<Vec<TranscriptItem>>,
     pub(crate) error: Option<String>,
+    /// The chat did not start: the card that says so, over the box with what was typed
+    /// (gx_store/create/failed_start.rs).
+    pub(crate) start_failure: Option<Entity<super::start_failure_card::StartFailureCard>>,
     pub(crate) input: Option<Entity<TextareaState>>,
     input_enter_sends: bool,
     /// Send was pressed in a page box (page_box.rs), which happens once in its life.
@@ -694,6 +697,8 @@ pub(crate) struct NativeChatView {
     /// Armed Delayed Send / Close After Done labels drawn on the working card, set by the app (session_chat_armed_actions.rs).
     pub(crate) armed_actions: Value,
     pub(crate) collapsed: FoldKeys,
+    /// The quiet lines kept open under a reader after the agent stopped (`quiet_view_hold.rs`).
+    pub(super) held_quiet_lines: std::collections::HashSet<String>,
     /// How each fenced block the reader has touched wraps; untouched Inbox blocks wrap by default.
     pub(super) code_wrap: Arc<HashMap<String, bool>>,
     /// React's remembered last choice (session-chat-code-wrap.ts (deleted 2026-10-01)): the blocks that
@@ -961,6 +966,7 @@ impl NativeChatView {
             config,
             runtime,
             error,
+            start_failure: None,
             snapshot: Arc::new(json!({
                 "composerPlaceholder": placeholder,
                 "composerActions": {"summary": true, "note": false, "stash": true, "attach": true, "terminal": true},
@@ -1221,6 +1227,7 @@ impl NativeChatView {
             detail_sync_scheduled: false,
             armed_actions: Value::Array(Vec::new()),
             collapsed: FoldKeys::default(),
+            held_quiet_lines: Default::default(),
             code_wrap: Arc::new(HashMap::new()),
             code_wrap_default: false,
             code_expanded: Arc::new(HashSet::new()),
@@ -1662,6 +1669,16 @@ impl NativeChatView {
         cx.notify();
     }
 
+    /// Whether its message box holds something of the user's: text, or a picture or file.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn holds_something_unsent(&self) -> bool {
+        let full = |list: &Value| list.as_array().is_some_and(|list| !list.is_empty());
+        !self.draft.trim().is_empty()
+            || !self.failed_uploads.is_empty()
+            || full(&self.snapshot["attachments"])
+            || full(&self.snapshot["composer"]["attachments"])
+    }
+
     /// Whether this chat is still an untouched draft: no text typed, no setup options changed,
     /// nothing sent, queued, or attached.
     pub(crate) fn is_untouched_draft(&self) -> bool {
@@ -2083,6 +2100,7 @@ impl NativeChatView {
         if !snapshot_changed {
             drop(drawn);
         } else {
+            self.hold_read_quiet_lines(&drawn);
             self.remeasure_changed_quiet_rows(&drawn);
             drop_off_main_thread(drawn, cx);
         }

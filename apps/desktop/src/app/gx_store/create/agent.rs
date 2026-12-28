@@ -27,7 +27,6 @@ use crate::app::gx_store::unified_new_session::{PendingDraftMove, with_moved_dra
 use std::sync::Arc;
 use std::time::Duration;
 
-use ghostex_gx_core::protocol::SessionKind;
 use ghostex_gx_core::{
     ProjectKey, SessionKey, TitleGenerationSettings, agent_session_default_title, created_session,
     created_session_is_native_chat, default_agent_id_for_icon, first_prompt_title_runtime_settings,
@@ -38,7 +37,8 @@ use ghostex_gx_core::{
 use serde_json::{Value, json};
 
 use super::super::gx_rpc;
-use super::terminal::REMOTE_TIMEOUT;
+use super::start::{Landed, Start, StartProblem, StartWhat};
+use super::terminal::{FOLDER_IS_GONE, NOT_NAMED, REMOTE_TIMEOUT};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::gpui_remote_machine_name_from_settings;
 use crate::app::remote_conn::sidebar_rpc::{
@@ -242,6 +242,43 @@ impl GhostexGpuiApp {
         first_input_draft: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.gx_store_launch_agent_for(
+            agent_id,
+            group_id,
+            account_id,
+            None,
+            first_input_draft,
+            None,
+            cx,
+        );
+    }
+
+    /// `pending` is the row of a chat that did not start and is tried again (failed_start.rs).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn gx_store_launch_agent_for(
+        &mut self,
+        agent_id: &str,
+        group_id: Option<&str>,
+        account_id: Option<&str>,
+        run_location: Option<&str>,
+        first_input_draft: Option<&str>,
+        pending: Option<SessionKey>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        // One with a place to run was asked about its hooks already (`confirmAgentHookLaunch`).
+        if run_location.is_some() {
+            self.gx_store_create_agent_session_with_pending(
+                agent_id,
+                group_id,
+                account_id,
+                run_location,
+                first_input_draft,
+                pending,
+                cx,
+            )
+            .detach();
+            return;
+        }
         self.gx_store.create.counters.agent_launches += 1;
         let hud = self.gx_store_launch_hud();
         let normalized = agent_id.trim().to_string();
@@ -256,25 +293,29 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|agent| default_agent_id_for_icon(agent.icon.as_deref()));
         let (Some(agent), Some(hook_agent_id)) = (agent, hook_agent_id) else {
-            self.gx_store_launch_agent_from_sidebar(
+            self.gx_store_create_agent_session_with_pending(
                 agent_id,
                 group_id,
                 account_id,
                 None,
                 first_input_draft,
+                pending,
                 cx,
-            );
+            )
+            .detach();
             return;
         };
         if normalized.is_empty() || hook_agent_id == "zcode" {
-            self.gx_store_launch_agent_from_sidebar(
+            self.gx_store_create_agent_session_with_pending(
                 agent_id,
                 group_id,
                 account_id,
                 None,
                 first_input_draft,
+                pending,
                 cx,
-            );
+            )
+            .detach();
             return;
         }
         let remote = group_id
@@ -302,17 +343,19 @@ impl GhostexGpuiApp {
                 .verified_hook_agents
                 .contains(&(machine_key.clone(), hook_agent_id.to_string()))
         {
-            self.gx_store_launch_agent_from_sidebar(
+            self.gx_store_create_agent_session_with_pending(
                 agent_id,
                 group_id,
                 account_id,
                 None,
                 first_input_draft,
+                pending,
                 cx,
-            );
+            )
+            .detach();
             return;
         }
-        let pending = {
+        let start = {
             let resolved_group = group_id
                 .map(str::to_string)
                 .or_else(|| self.gx_store_new_session_default_group_id());
@@ -323,27 +366,32 @@ impl GhostexGpuiApp {
                     self.gx_store_active_local_project_id()
                         .map(ProjectKey::local)
                 });
-            target_project.and_then(|project| {
+            target_project.map(|project| {
                 let title_name = if project.machine.is_local() {
                     self.gx_store_bot_name(&project.project_id, &agent.agent_id)
                         .unwrap_or_else(|| agent.name.clone())
                 } else {
                     agent.name.clone()
                 };
-                let title = agent_session_default_title(Some(&title_name));
-                self.gx_store_stage_pending_session(
-                    &project,
-                    SessionKind::Agent,
-                    &title,
-                    true,
-                    Some(agent.agent_id.as_str()),
-                    agent.icon.as_deref(),
-                    Some(agent.name.as_str()),
-                    true,
-                    cx,
-                )
+                Start {
+                    project,
+                    what: StartWhat::Agent {
+                        launch_id: agent_id.to_string(),
+                        group_id: group_id.map(str::to_string),
+                        account_id: account_id.map(str::to_string),
+                        run_location: None,
+                        first_input_draft: first_input_draft.map(str::to_string),
+                        draft_move: None,
+                    },
+                    title: agent_session_default_title(Some(&title_name)),
+                    agent_id: Some(agent.agent_id.clone()),
+                    agent_icon: agent.icon.clone(),
+                    agent_name: Some(agent.name.clone()),
+                    asked: None,
+                }
             })
         };
+        let pending = pending.or_else(|| self.gx_store_stage_start(start.as_ref()?, true, cx));
         let params = json!({ "agentIds": [hook_agent_id] });
         let status = self.gx_store_hook_call(remote, "/api/readAgentHookStatus", params, None, cx);
         let agent_id = agent_id.to_string();
@@ -353,19 +401,24 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let answer = status.await;
             let _ = this.update(cx, |this, cx| {
-                let HookAnswer::Status(status) = answer else {
-                    this.gx_store_cancel_pending_session(pending.as_ref(), cx);
-                    this.cancel_agent_launch_placeholder_for_group(group_id.as_deref(), cx);
-                    this.gx_store_create_toast(
-                        "warning",
-                        "Unable to check agent hooks",
-                        Some(&format!(
-                            "Ghostex could not verify {} hooks. Try opening the agent again.",
-                            agent.name
-                        )),
-                        cx,
-                    );
-                    return;
+                let status = match answer {
+                    HookAnswer::Status(status) => status,
+                    HookAnswer::Failed(error) => {
+                        let problem = if error == GPUI_REMOTE_HOOKS_UPDATE_REQUIRED {
+                            let name = remote_computer_name_of_group(group_id.as_deref());
+                            StartProblem::refused(hook_failure_message(&error, name.as_deref()))
+                        } else {
+                            StartProblem::unanswered(error)
+                        };
+                        let Some(mut start) = start else {
+                            return;
+                        };
+                        if let StartWhat::Agent { draft_move, .. } = &mut start.what {
+                            *draft_move = this.gx_store.unified_sidebar.pending_draft_move.take();
+                        }
+                        this.gx_store_start_failed(pending, start, problem, cx);
+                        return;
+                    }
                 };
                 let row_status = status
                     .get("agents")
@@ -411,8 +464,14 @@ impl GhostexGpuiApp {
                     .detach();
                     return;
                 }
-                this.gx_store_cancel_pending_session(pending.as_ref(), cx);
-                this.cancel_agent_launch_placeholder_for_group(group_id.as_deref(), cx);
+                // What is typed stays with its card, which the answer tries again.
+                let kept = start.and_then(|mut start| {
+                    if let StartWhat::Agent { draft_move, .. } = &mut start.what {
+                        draft_move.clone_from(&this.gx_store.unified_sidebar.pending_draft_move);
+                    }
+                    let problem = StartProblem::refused(HOOKS_NOT_ANSWERED);
+                    this.gx_store_start_has_its_notice(pending, start, problem, cx)
+                });
                 this.gx_store.create.counters.hook_dialogs += 1;
                 let mut open = json!({
                     "agentId": normalized,
@@ -429,6 +488,10 @@ impl GhostexGpuiApp {
                 }
                 if let Some(draft) = &first_input_draft {
                     open["firstInputDraft"] = json!(draft);
+                }
+                if let Some(kept) = &kept {
+                    this.gx_store.unified_sidebar.pending_draft_move = None;
+                    open["startRow"] = json!(kept.session_id);
                 }
                 this.open_app_modal_from_bridge(open, cx);
             });
@@ -451,6 +514,7 @@ impl GhostexGpuiApp {
         let group_id = text("groupId");
         let account_id = text("accountId");
         let first_input_draft = text("firstInputDraft");
+        let start_row = text("startRow");
         let hud = self.gx_store_launch_hud();
         let agent_name = resolve_sidebar_agent(hud.as_deref(), &agent_id)
             .map(|agent| agent.name)
@@ -464,6 +528,10 @@ impl GhostexGpuiApp {
                 Some(HOOKS_DECLINED_DETAIL),
                 cx,
             );
+            if let Some(row) = &start_row {
+                self.gx_store_try_row_again(row, cx);
+                return;
+            }
             self.gx_store_launch_agent_from_sidebar(
                 &agent_id,
                 group_id.as_deref(),
@@ -529,6 +597,10 @@ impl GhostexGpuiApp {
                         _ => format!("{agent_name} hooks were not installed on {computer}."),
                     };
                     this.gx_store_create_toast("error", &title, Some(&reason), cx);
+                    return;
+                }
+                if let Some(row) = &start_row {
+                    this.gx_store_try_row_again(row, cx);
                     return;
                 }
                 this.gx_store_launch_agent_from_sidebar(
@@ -679,11 +751,21 @@ impl GhostexGpuiApp {
         if let Some(project_id) = project_id.as_deref()
             && !self.gx_store_ensure_local_project_path_available(project_id, cx)
         {
-            self.gx_store_cancel_pending_session(pending.as_ref(), cx);
-            return gpui::Task::ready(Ok(()));
+            let mut start =
+                self.gx_store_start_of_agent(project_id, agent_id, account_id, None, None);
+            start.what = StartWhat::Agent {
+                launch_id: agent_id.to_string(),
+                group_id,
+                account_id: account_id.map(str::to_string),
+                run_location: run_location.map(str::to_string),
+                first_input_draft: first_input_draft.map(str::to_string),
+                draft_move,
+            };
+            self.gx_store_start_has_its_notice(pending, start, StartProblem::no_folder(), cx);
+            return gpui::Task::ready(Err(FOLDER_IS_GONE.to_string()));
         }
         let normalized = agent_id.trim().to_string();
-        if self.gx_store_creates_the_windows_way() {
+        if self.gx_store_creates_the_windows_way(pending.as_ref()) {
             self.gx_store_cancel_pending_session(pending.as_ref(), cx);
             let Some(project_id) = project_id.filter(|_| !normalized.is_empty()) else {
                 self.gx_store_create_toast("warning", "Agent unavailable", None, cx);
@@ -732,16 +814,33 @@ impl GhostexGpuiApp {
             return gpui::Task::ready(Ok(()));
         }
         let hud = self.gx_store_launch_hud();
-        let (Some(project_id), Some(agent)) =
-            (project_id, resolve_sidebar_agent(hud.as_deref(), agent_id))
-        else {
-            self.gx_store_cancel_pending_session(pending.as_ref(), cx);
-            return gpui::Task::ready(Ok(()));
+        let what = StartWhat::Agent {
+            launch_id: agent_id.to_string(),
+            group_id: group_id.clone(),
+            account_id: account_id.map(str::to_string),
+            run_location: run_location.map(str::to_string),
+            first_input_draft: first_input_draft.map(str::to_string),
+            draft_move: draft_move.clone(),
         };
-        if agent.launch_command().is_none() {
+        let Some(project_id) = project_id else {
             self.gx_store_cancel_pending_session(pending.as_ref(), cx);
-            return gpui::Task::ready(Ok(()));
-        }
+            return gpui::Task::ready(Err("There is no project to start it in.".to_string()));
+        };
+        let agent = resolve_sidebar_agent(hud.as_deref(), agent_id);
+        let Some(agent) = agent.filter(|agent| agent.launch_command().is_some()) else {
+            let start = Start {
+                project: ProjectKey::local(&project_id),
+                what,
+                title: agent_session_default_title(None),
+                agent_id: Some(normalized),
+                agent_icon: None,
+                agent_name: None,
+                asked: None,
+            };
+            let why = "Its command isn't set. Choose it in Settings > Agents.";
+            self.gx_store_start_failed(pending, start, StartProblem::refused(why), cx);
+            return gpui::Task::ready(Err(why.to_string()));
+        };
         let title_settings = first_prompt_title_runtime_settings(
             &self.gx_store_title_generation_settings(),
             hud.as_deref(),
@@ -754,23 +853,20 @@ impl GhostexGpuiApp {
             .gx_store_bot_name(&project_id, &agent.agent_id)
             .unwrap_or_else(|| agent.name.clone());
         let title = agent_session_default_title(Some(&title_name));
+        let start = Start {
+            project: ProjectKey::local(&project_id),
+            what,
+            title: title.clone(),
+            agent_id: Some(agent.agent_id.clone()),
+            agent_icon: agent.icon.clone(),
+            agent_name: Some(agent.name.clone()),
+            asked: None,
+        };
         let mut asked = self.gx_store_asked_from();
         if draft_move.is_some() {
             asked = asked.in_its_place();
         }
-        let pending = pending.or_else(|| {
-            self.gx_store_stage_pending_session(
-                &ProjectKey::local(&project_id),
-                SessionKind::Agent,
-                &title,
-                true,
-                Some(agent.agent_id.as_str()),
-                agent.icon.as_deref(),
-                Some(agent.name.as_str()),
-                true,
-                cx,
-            )
-        });
+        let pending = pending.or_else(|| self.gx_store_stage_start(&start, true, cx));
         let mut params = with_moved_draft_text(
             replacing_empty_sessions(with_run_location(
                 local_agent_launch_params(&agent, &project_id, title_settings, account_id, &title),
@@ -791,27 +887,21 @@ impl GhostexGpuiApp {
             && draft_move
                 .as_ref()
                 .is_none_or(|moved| moved.text.trim().is_empty());
-        let (install_agent_id, install_group_id) = (agent.agent_id.clone(), group_id.clone());
+        let (install_agent_id, install_group_id) = (agent.agent_id.clone(), group_id);
         let install_account_id = account_id.map(str::to_owned);
-        let (refused_agent_name, refused_provider) = (
-            agent.name.clone(),
-            match agent.icon.as_deref().unwrap_or(agent.agent_id.as_str()) {
-                provider @ ("claude" | "codex") => Some(provider.to_string()),
-                _ => None,
-            },
-        );
         cx.spawn(async move |this, cx| {
             let result = gx_rpc(None, "/api/createAgentSession", params).await;
-            let failure = result.as_ref().err().and_then(|error| {
-                (error.code.as_deref() != Some("projectPathUnavailable"))
-                    .then(|| error.message.clone())
-            });
+            let mut failure = result.as_ref().err().map(|error| error.message.clone());
+            if matches!(&result, Ok(made) if created_session(made, Some(&project_id)).is_none()) {
+                failure = Some(NOT_NAMED.to_string());
+            }
             let _ = this.update(cx, |this, cx| match result {
                 Ok(response) => {
                     let Some((created_project, session_id)) =
                         created_session(&response, Some(&project_id))
                     else {
-                        this.gx_store_cancel_pending_session(pending.as_ref(), cx);
+                        let problem = StartProblem::says(NOT_NAMED);
+                        this.gx_store_start_failed(pending, start, problem, cx);
                         return;
                     };
                     let created_project_id = created_project.as_deref().unwrap_or(&project_id);
@@ -820,6 +910,7 @@ impl GhostexGpuiApp {
                         None,
                         created_project_id,
                         &session_id,
+                        pending.as_ref(),
                         cx,
                     ) {
                         this.gx_store_cancel_pending_session(pending.as_ref(), cx);
@@ -835,12 +926,18 @@ impl GhostexGpuiApp {
                             .or_insert_with(|| launch.clone());
                     }
                     let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
-                    if this.gx_store_finish_pending_create(pending.as_ref(), &real_session, cx) {
+                    let landed =
+                        this.gx_store_finish_pending_create(pending.as_ref(), &real_session, cx);
+                    if landed == Landed::Closed {
                         return;
                     }
-                    this.claim_agent_launch_placeholder(&real_session, cx);
+                    this.claim_agent_launch_placeholder(&real_session, pending.as_ref(), cx);
                     if track_untouched {
                         this.gx_store_track_untouched_draft(real_session.clone());
+                    }
+                    if landed == Landed::Behind {
+                        this.gx_store_finish_draft_move(draft_move, cx);
+                        return;
                     }
                     this.gx_store_open_created_session(
                         &asked,
@@ -856,14 +953,15 @@ impl GhostexGpuiApp {
                     this.gx_store_finish_draft_move(draft_move, cx);
                 }
                 Err(error) => {
-                    this.gx_store_cancel_pending_session(pending.as_ref(), cx);
-                    this.cancel_agent_launch_placeholder_for_group(install_group_id.as_deref(), cx);
-                    if error.code.as_deref() == Some("projectPathUnavailable") {
+                    let problem = StartProblem::from(&error);
+                    if problem.folder_is_gone() {
+                        this.gx_store_start_has_its_notice(pending, start, problem, cx);
                         this.gx_store_answer_project_path_unavailable(&project_id, cx);
                     } else if let Some(name) =
                         agent_not_installed_name(error.code.as_deref(), &error.message)
                     {
                         let name = name.to_string();
+                        this.gx_store_start_has_its_notice(pending, start, problem, cx);
                         this.show_agent_not_installed_notice(
                             &name,
                             &error.message,
@@ -875,12 +973,7 @@ impl GhostexGpuiApp {
                             cx,
                         );
                     } else {
-                        this.show_agent_start_refused_notice(
-                            &refused_agent_name,
-                            refused_provider,
-                            &error.message,
-                            cx,
-                        );
+                        this.gx_store_start_failed(pending, start, problem, cx);
                     }
                 }
             });
@@ -910,7 +1003,11 @@ impl GhostexGpuiApp {
         let normalized = agent_id.trim().to_string();
         if normalized.is_empty() {
             self.gx_store_cancel_pending_session(pending.as_ref(), cx);
-            self.cancel_agent_launch_placeholder_for_group(Some(&remote_group_id), cx);
+            self.cancel_agent_launch_placeholder_for_group(
+                pending.as_ref(),
+                Some(&remote_group_id),
+                cx,
+            );
             self.gx_store_create_toast(
                 "warning",
                 "Remote agent unavailable",
@@ -937,6 +1034,23 @@ impl GhostexGpuiApp {
         } else {
             remote_launch_agent_id(hud.as_deref(), &normalized)
         };
+        let title = agent_session_default_title(Some(&agent_name));
+        let start = Start {
+            project: project.clone(),
+            what: StartWhat::Agent {
+                launch_id: agent_id.to_string(),
+                group_id: Some(remote_group_id.clone()),
+                account_id: account_id.map(str::to_string),
+                run_location: run_location.map(str::to_string),
+                first_input_draft: first_input_draft.map(str::to_string),
+                draft_move: draft_move.clone(),
+            },
+            title: title.clone(),
+            agent_id: Some(launch_agent_id.clone()),
+            agent_icon,
+            agent_name: Some(agent_name.clone()),
+            asked: None,
+        };
         // A custom agent of this computer that names no built-in agent (by Works like or by its
         // command) has no command on the other computer: say so instead of sending an id it
         // refuses, since only its id may travel (CDXC:RemoteMachines 2026-06-24-17:19).
@@ -944,36 +1058,17 @@ impl GhostexGpuiApp {
             && launch_agent_id.starts_with("custom-")
             && resolve_sidebar_agent(hud.as_deref(), &launch_agent_id).is_some()
         {
-            self.gx_store_cancel_pending_session(pending.as_ref(), cx);
-            self.cancel_agent_launch_placeholder_for_group(Some(&remote_group_id), cx);
-            self.gx_store_create_toast(
-                "warning",
-                "Remote agent unavailable",
-                Some(&format!(
-                    "{agent_name} is a custom command on this computer, so it can't start on another computer. Set its Works like to the agent it runs in Settings > Agents, or use one of the built-in agents."
-                )),
-                cx,
+            let why = format!(
+                "{agent_name} is a custom command on this computer, so it can't start on another computer. Set its Works like to the agent it runs in Settings > Agents, or use one of the built-in agents."
             );
+            self.gx_store_start_failed(pending, start, StartProblem::refused(why), cx);
             return;
         }
-        let title = agent_session_default_title(Some(&agent_name));
         let mut asked = self.gx_store_asked_from();
         if draft_move.is_some() {
             asked = asked.in_its_place();
         }
-        let pending = pending.or_else(|| {
-            self.gx_store_stage_pending_session(
-                &project,
-                SessionKind::Agent,
-                &title,
-                true,
-                Some(launch_agent_id.as_str()),
-                agent_icon.as_deref(),
-                Some(agent_name.as_str()),
-                true,
-                cx,
-            )
-        });
+        let pending = pending.or_else(|| self.gx_store_stage_start(&start, true, cx));
         let title_settings = first_prompt_title_runtime_settings(
             &self.gx_store_title_generation_settings(),
             hud.as_deref(),
@@ -1022,11 +1117,11 @@ impl GhostexGpuiApp {
                 let response = match result {
                     Ok(response) => response,
                     Err(error) => {
-                        this.gx_store_cancel_pending_session(pending.as_ref(), cx);
-                        this.cancel_agent_launch_placeholder_for_group(Some(&remote_group_id), cx);
+                        let problem = StartProblem::from_other_computer(&error);
                         // That computer has no CLI for the agent: offer to install it there.
                         if let Some(name) = agent_not_installed_name(None, &error) {
                             let name = name.to_string();
+                            this.gx_store_start_has_its_notice(pending, start, problem, cx);
                             this.show_agent_not_installed_notice(
                                 &name,
                                 &error,
@@ -1039,23 +1134,14 @@ impl GhostexGpuiApp {
                             );
                             return;
                         }
-                        this.gx_store_create_toast(
-                            "warning",
-                            "Remote agent failed",
-                            Some(&gpui_remote_sidebar_rpc_failure_reason(
-                                &error,
-                                "The agent didn't start on that computer. Try again.",
-                            )),
-                            cx,
-                        );
+                        this.gx_store_start_failed(pending, start, problem, cx);
                         return;
                     }
                 };
                 let Some((created_project, session_id)) =
                     created_session(&response, Some(&project.project_id))
                 else {
-                    this.gx_store_cancel_pending_session(pending.as_ref(), cx);
-                    this.cancel_agent_launch_placeholder_for_group(Some(&remote_group_id), cx);
+                    this.gx_store_start_failed(pending, start, StartProblem::says(NOT_NAMED), cx);
                     return;
                 };
                 let created_project = created_project.unwrap_or(project.project_id.clone());
@@ -1068,30 +1154,34 @@ impl GhostexGpuiApp {
                     Some(machine_id.as_str()),
                     created_project.as_str(),
                     session_id.as_str(),
+                    pending.as_ref(),
                     cx,
                 ) {
                     this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                     return;
                 }
                 let asked = this.gx_store_asked_for_row(pending.as_ref(), asked);
-                if this.gx_store_finish_pending_create(pending.as_ref(), &session, cx) {
+                let landed = this.gx_store_finish_pending_create(pending.as_ref(), &session, cx);
+                if landed == Landed::Closed {
                     return;
                 }
                 if chat {
-                    this.claim_agent_launch_placeholder(&session, cx);
+                    this.claim_agent_launch_placeholder(&session, pending.as_ref(), cx);
                 }
                 // `setRemotePresentationSessionFocus` put the session on screen through the tab
                 // reconcile; the native open is that same attach, with the view kept.
                 if track_untouched {
                     this.gx_store_track_untouched_draft(session.clone());
                 }
-                this.gx_store_open_created_session(
-                    &asked,
-                    &session,
-                    true,
-                    (chat || created_session_is_native_chat(&response)).then_some("chat"),
-                    cx,
-                );
+                if landed == Landed::InFront {
+                    this.gx_store_open_created_session(
+                        &asked,
+                        &session,
+                        true,
+                        (chat || created_session_is_native_chat(&response)).then_some("chat"),
+                        cx,
+                    );
+                }
                 this.gx_store_finish_draft_move(draft_move, cx);
                 if chat {
                     return;
@@ -1126,6 +1216,9 @@ impl GhostexGpuiApp {
     }
 }
 
+/// On the card, until the question about the hooks is answered.
+const HOOKS_NOT_ANSWERED: &str =
+    "Its hooks aren't set up yet. Try again to choose whether to install them.";
 #[cfg(not(ghostex_web))]
 const HOOKS_DECLINED_DETAIL: &str = "Ghostex won't ask again when it starts. Install them in Settings > Agents for Chat View, resuming and the working and done indicators.";
 #[cfg(ghostex_web)]
@@ -1243,57 +1336,12 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// A New Session gxserver refused for any other reason (GitHub #1578: a Codex account that
-    /// needs Codex Swap, which isn't installed): a card with gxserver's own sentence and, when that
-    /// sentence points at Settings > Accounts or Settings > Agents, the button that opens it.
-    ///
-    /// CDXC:AgentLauncher 2026-12-12 WHY: the refusal used to reach only the background log, so the
-    /// user saw the placeholder row appear and vanish with no reason (#1578).
-    pub(crate) fn show_agent_start_refused_notice(
-        &mut self,
-        agent_name: &str,
-        provider: Option<String>,
-        message: &str,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        use crate::app::window::{
-            GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
-        };
-        let message = message.trim();
-        let description = if message.is_empty() {
-            "Ghostex couldn't start it. Try again, or pick another agent.".to_string()
-        } else {
-            message.to_string()
-        };
-        let action = if description.contains("Settings > Accounts") {
-            Some(GpuiAppToastAction::OpenAccounts { provider })
-        } else if description.contains("Settings > Agents") {
-            Some(GpuiAppToastAction::OpenAgentSettings)
-        } else {
-            None
-        };
-        self.upsert_gpui_app_toast(
-            GpuiAppToast {
-                id: format!("gpui-app-toast-agent-start-refused-{agent_name}"),
-                level: GpuiAppToastLevel::Warning,
-                title: format!("Couldn't start {agent_name}"),
-                description: Some(description),
-                copy_text: None,
-                action,
-                loading: false,
-                persistent: false,
-                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS * 2,
-                epoch: 0,
-            },
-            cx,
-        );
-    }
-
     /// A launch that failed: the not-installed notice when that is why, else the warning toast
     /// launches have always shown.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub(crate) fn show_agent_launch_failure(
         &mut self,
+        start: &Start,
         message: &str,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -1302,7 +1350,10 @@ impl GhostexGpuiApp {
                 let name = name.to_string();
                 self.show_agent_not_installed_notice(&name, message, None, cx);
             }
-            None => self.dispatch_gpui_app_modal_toast("warning", "Agent unavailable", message, cx),
+            None => {
+                let words = self.start_words(start, &StartProblem::says(message));
+                self.gx_store_create_toast("warning", &words.title, Some(&words.sentence), cx);
+            }
         }
     }
 }

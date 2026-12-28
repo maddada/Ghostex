@@ -231,7 +231,7 @@ impl InboxPage {
                 .h_full()
                 .ml(at(-self.run_list_width() * (1.0 - share)))
                 .when(split.moving(), |list| list.w_full())
-                .child(self.render_run_list(run, split, p, cx))
+                .child(self.render_run_list(run, split, p, window, cx))
         });
         let pane = v_flex().min_w_0().h_full().pt(at(8.0)).child(pane);
         let sides = h_flex()

@@ -12,4 +12,5 @@ mod host_desktop;
 #[cfg(target_os = "macos")]
 mod host_macos;
 pub(crate) mod model;
+pub(crate) mod pin;
 pub(crate) mod window;
