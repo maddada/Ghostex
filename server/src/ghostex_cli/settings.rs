@@ -915,8 +915,9 @@ pub fn apply_setting(
             entry.title
         )));
     }
+    let next = what_to_press(entry, &previous, &value);
     if flags.truthy("json") {
-        print_json(&json!({
+        let mut answer = json!({
             "ok": true,
             "key": entry.key,
             "title": entry.title,
@@ -924,7 +925,11 @@ pub fn apply_setting(
             "previousSource": previous_source,
             "value": value,
             "confirmed": true,
-        }));
+        });
+        if let Some(next) = next {
+            answer["note"] = next.into();
+        }
+        print_json(&answer);
     } else {
         println!(
             "{}: {} -> {}",
@@ -932,8 +937,21 @@ pub fn apply_setting(
             format_value(&previous),
             format_value(&value)
         );
+        if let Some(next) = next {
+            println!("{next}");
+        }
     }
     Ok(())
+}
+
+/// What the user still has to press for a saved setting to show.
+///
+/// CDXC:Islands 2026-12-28 WHY: turning Ghostex Flow on only offers it on the rail (the decision of 2026-12-23 beside its switch in packages/settings-catalog/src/data/official_extensions.rs), so an open window stays in Classic and the command looked as if it had done nothing. Turning it off needs no word: every window goes back to Classic by itself.
+fn what_to_press(entry: &CatalogEntry, previous: &Value, value: &Value) -> Option<&'static str> {
+    let turned_on = previous != &Value::Bool(true) && value == &Value::Bool(true);
+    (entry.key == ghostex_settings_catalog::flow::SWITCH_KEY && turned_on).then_some(
+        "The open window stays in Classic. Press Flow near the top of the rail to switch it.",
+    )
 }
 
 /// Two of the swipe and mouse wheel rows (Settings > Hotkeys and Settings > Flow) never have the

@@ -116,6 +116,14 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Browser")),
     ]),
     J::Obj(&[
+        ("description", J::Str("Your Linear, GitHub and Jira tickets and pull requests, with Start chat on each. Shows once one of them is connected.")),
+        ("category", J::Str("planning")),
+        ("id", J::Str("issues")),
+        ("placement", J::Str("view")),
+        ("settingsKey", J::Str("issuesViewTabHidden")),
+        ("title", J::Str("Issues")),
+    ]),
+    J::Obj(&[
         ("description", J::Str("Plan upcoming work and track task progress at a glance.")),
         ("category", J::Str("planning")),
         ("id", J::Str("kanban")),

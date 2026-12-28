@@ -244,7 +244,8 @@ impl GhostexGpuiApp {
         self.gx_store_book_flow_deadline(deadline, cx);
         self.islands_follow_lanes(cx);
         if first {
-            // Which sign-ins a page opens with was not known until now.
+            // Whose strip it is, and which sign-ins a page opens with, was not known until now.
+            self.islands_follow_project(cx);
             self.retry_island_pages(cx);
         }
     }
