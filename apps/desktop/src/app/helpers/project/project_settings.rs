@@ -472,6 +472,11 @@ pub(crate) fn gpui_update_project_settings_metadata(
     let project_id = gpui_trimmed_nonempty_str(Some(update.project_id()))
         .ok_or_else(|| "Missing gxserver project id.".to_string())?
         .to_string();
+    // CDXC:Projects 2026-12-28 WHY: an update reads the whole project object, changes one value and writes the object back, so two at once lost one of them. "Put all changes back" on Settings > Projects sends one for each value.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let project = gpui_find_gxserver_project_by_id(&project_id)?;
     let mut params = serde_json::Map::new();
     params.insert(

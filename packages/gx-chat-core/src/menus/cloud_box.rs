@@ -360,7 +360,7 @@ fn prices_day(facts: &Value, provider: &str) -> Option<Value> {
 }
 
 /// "25 Dec 2026" of "2026-12-25".
-fn plain_day(iso: &str) -> Option<String> {
+pub fn plain_day(iso: &str) -> Option<String> {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];

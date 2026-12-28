@@ -2,8 +2,8 @@
 //! the page's Power User Flags under it (CDXC:Settings 2026-11-27 DECISION in search.rs; it was the Advanced
 //! fold of CDXC:Settings 2026-10-29). Cloud Boxes keeps an Advanced fold of its own for its older
 //! providers (`advanced_fold_header`). The sections themselves are ordinary `settings_section`s the page appends
-//! after this header while it is open. Settings > Projects draws its Global settings fold with the
-//! same row (`settings_fold_row`), as the header of the panel that holds those sections.
+//! after this header while it is open. Settings > Projects draws its For every project fold with the
+//! same row (`settings_fold_row`).
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::SettingsPage;
@@ -106,10 +106,10 @@ pub(crate) fn advanced_fold_header<V: SettingsPage>(
 /// Where a fold row sits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FoldFrame {
-    /// Its own bordered card (Advanced at the bottom of a page).
+    /// Its own bordered card (Advanced and For every project at the bottom of a page).
     Card,
-    /// The header row of a hairline panel that holds the fold's sections (Settings > Projects'
-    /// Global settings): no border of its own, a hairline under it while open.
+    /// The header row of a hairline panel that holds the fold's sections (Settings > Updates'
+    /// checks): no border of its own, a hairline under it while open.
     PanelHeader,
     /// A row of a `settings_section` card, which draws the hairlines between its rows (Settings >
     /// Permissions' log, and the services of Cloud Boxes that aren't connected).

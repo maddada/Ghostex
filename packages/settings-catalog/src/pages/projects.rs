@@ -4,101 +4,53 @@ pub(crate) fn page() -> Page {
     Page {
         id: "projects",
         title: "Projects",
-        sections: vec![
-            new_projects(),
-            no_project(),
-            docs(),
-            global_defaults(),
-            project_settings(),
-            issues_workflow(),
-            cloud_box(),
-        ],
+        sections: vec![project_settings(), cloud_box(), every_project()],
     }
 }
 
-pub(crate) fn new_projects() -> Section {
-    section(
-        "newProjects",
-        "New projects",
-        vec![row(
-            "defaultProjectsFolder",
-            "Default projects folder",
-            "Folder that holds your projects, like ~/dev. Add Project opens here, and its New project makes new projects here. Left blank, Add Project suggests the folder that holds the selected project (else ~/dev) and saves the folder your first new project is made in.",
-        )],
-    )
-}
-
-/// Where chats without a project start (server/src/no_project/project.rs `place_home_cwd`, where
-/// the decision is).
-pub(crate) fn no_project() -> Section {
-    section(
-        "noProject",
-        "No project",
-        vec![row(
-            "noProjectChatsFolder",
-            "No project chats start in",
-            "Folder new No project chats start in, so the files they make stay together, like ~/Scratch. Made if it's missing. Leave blank to start them in your home folder. Chats you already started keep their folder.",
-        )],
-    )
-}
-
-pub(crate) fn docs() -> Section {
-    section(
-        "docs",
-        "Files",
-        vec![row(
-            "docsFolders",
-            "Docs folders",
-            "Comma-separated project-relative folders to scan recursively in the Files view.",
-        )],
-    )
-}
-
-pub(crate) fn global_defaults() -> Section {
-    section(
-        "globalDefaults",
-        "Global Defaults",
-        vec![
-            row("globalWorktreeCommand", "Global worktree command", "Worktree command every project uses unless it sets its own."),
-            row("globalWorktreesFolder", "Worktrees folder", "Folder new worktrees are made in, in a subfolder per project. Leave blank to make them beside the project."),
-            row("globalDocsDirectory", "Global Docs directory", "Extra folder the Files view shows in every project, alongside that project's own docs."),
-        ],
-    )
-}
-
+/// The first group of a project's page, and where its Linear key is
+/// (apps/desktop/src/app/window/settings_modal/tabs/projects/project_page.rs).
 pub(crate) fn project_settings() -> Section {
     section(
         "projectSettings",
-        "Project settings",
+        "Worktrees, docs and tickets",
         vec![
-            row("worktreeCommand", "Worktree command", "Runs in the new worktree folder before the project is added (useful for .envs, installing dependencies, etc.)."),
-            row("ticketKey", "Ticket key", "Three-letter prefix used for Linear-style ticket numbers on the Project board."),
-            row("beadsDirectory", "Beads directory", "Absolute path the Project board reads its Beads workspace (.beads) from."),
-            row("docsDirectory", "Docs directory", "Extra folder this project's Files view shows, in addition to its own docs."),
+            row("worktreeCommand", "Run in new worktrees", "Pick a project to give it its own. Runs in the folder of every new worktree before an agent starts in it, for example to install what the project needs or copy its .env file."),
+            row("docsDirectory", "Extra docs folder", "Pick a project to give it its own. One more folder the Files view shows for that project, beside its own docs."),
+            row("projectLinearApiKey", "Linear key", "Pick a project to give it its own. Without one it uses its workspace's key, else the one every project shares. Linear tickets show once a key applies to the project."),
+            row("ticketKey", "Ticket key", "Pick a project to give it its own: the three letters in front of its ticket numbers on the board."),
+            row("beadsDirectory", "Beads folder", "Pick a project to give it its own: where its tickets are kept (its .beads folder)."),
         ],
     )
 }
 
-/// The picked project's Issues Workflow section on Settings > Projects.
-pub(crate) fn issues_workflow() -> Section {
-    section(
-        "issuesWorkflow",
-        "Issues Workflow",
-        vec![
-            row("projectLinearApiKey", "Project Linear API key", "A Linear key for this project only, used instead of its workspace's or the shared key. Issues Workflow shows Linear tickets once a key applies to the project."),
-        ],
-    )
-}
-
-/// The picked project's Cloud box section on Settings > Projects.
+/// The Cloud box group of a project's page.
 pub(crate) fn cloud_box() -> Section {
     section(
         "projectCloudBox",
         "Cloud box",
         vec![
-            row("projectCloudBoxDefaults", "Cloud box provider and size", "Which provider and machine size a new Cloud Box for this project starts on."),
-            row("projectCloudBoxSnapshots", "Cloud box snapshots", "This project's saved snapshots: what a new Cloud Box starts from. Make one the Default (★), update the Default from a running box, or delete one."),
-            row("projectCloudBoxSecrets", "Send to the box", "Tick the project's .env files and name the variables a Cloud Box gets at start. Their values are read from this computer each time and never saved in a snapshot."),
+            row("projectCloudBoxDefaults", "New boxes start on", "Pick a project: the service and machine size its new cloud boxes start with."),
+            row("projectCloudBoxSnapshots", "Snapshots", "Pick a project: its saved boxes. New boxes start as a copy of the one in use. Use another one, update it from a box that is running, or delete one."),
+            row("projectCloudBoxSecrets", "Files and keys it gets", "Pick a project: the .env files and keys a cloud box gets each time one starts. They are read from this computer and never saved in a snapshot."),
+        ],
+    )
+}
+
+/// The fold at the bottom of the page: used where a project has nothing of its own.
+pub(crate) fn every_project() -> Section {
+    section(
+        "everyProject",
+        "For every project",
+        vec![
+            row("globalWorktreeCommand", "Run in new worktrees", "Runs in the folder of every new worktree before an agent starts in it. A project with its own command, or its own setup file you trusted, runs that one."),
+            row("globalDocsDirectory", "Extra docs folder", "One more folder the Files view shows in every project, beside the project's own docs."),
+            row("globalWorktreesFolder", "New worktrees go in", "Each project gets its own folder in it. With none, new worktrees are made beside the project."),
+            row("defaultProjectsFolder", "New projects go in", "Add Project opens here, and new projects are made here, like ~/dev. With none, it suggests the folder your current project is in, and remembers where you make your first new project."),
+            // Where chats without a project start (server/src/no_project/project.rs
+            // `place_home_cwd`, where the decision is).
+            row("noProjectChatsFolder", "Chats without a project start in", "Keeps the files these chats make together, like ~/Scratch. Made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder."),
+            row("docsFolders", "Folders Files looks for docs in", "More folders of your projects the Files view looks in, with commas between them, on top of docs, artifacts, ai and tmp."),
         ],
     )
 }

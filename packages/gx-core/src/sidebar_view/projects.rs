@@ -144,7 +144,7 @@ fn path_for_comparison(value: &str) -> Cow<'_, str> {
 }
 
 /// The icon a project's sidebar row draws, as a data URL: the image set for the project, else the
-/// one gxserver found in its folder. Settings > Projects' Project dropdown draws the same icon.
+/// one gxserver found in its folder. Settings > Projects draws the same icon.
 pub fn project_sidebar_icon_data_url(
     machine: &MachinePresentation,
     project_id: &str,
