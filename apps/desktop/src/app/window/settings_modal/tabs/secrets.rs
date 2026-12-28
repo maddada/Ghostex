@@ -729,23 +729,6 @@ impl Render for SecretsTab {
         };
         self.follow_picked_machine(cx);
         let mut blocks = Vec::new();
-        if !search.tab.is_searching
-            && let Some(picker) = machine_picker::render_machine_picker_described(
-                self,
-                &p,
-                &self.store.clone(),
-                |shown| match shown {
-                    Some(name) => format!("Showing the 1Password accounts on {name}, read only."),
-                    None => "Pick a connected computer to see its 1Password accounts.".to_string(),
-                },
-                window,
-                cx,
-            )
-        {
-            let mut block = PageBlock::section("machinePicker", picker);
-            block.margin_top += PAGE_TOP_PADDING;
-            blocks.push(block);
-        }
         if self.machine.is_some() {
             blocks.extend(self.remote_blocks(&p, cx));
             return settings_page(&self.store, SettingsTabId::Secrets, &p, blocks, cx);

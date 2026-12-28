@@ -683,18 +683,25 @@ impl NativeChatView {
     }
 
     /// Settings > Accounts, on `account`'s sign-in when named (a notice's Sign in, the account
-    /// cards' dropdown, the Accounts & limits panel's Reconnect).
-    pub(crate) fn open_accounts_settings(&mut self, account: Option<&str>, cx: &mut Context<Self>) {
+    /// cards' dropdown, the Accounts & limits panel's Reconnect). `there`: the button adds or signs
+    /// in an account where this chat runs, also without naming one.
+    ///
+    /// CDXC:AgentProviders 2026-12-28 DECISION:
+    /// User (Q3285, "This computer, unless the button fixes something on another one"): the panel's gear and Open Accounts settings open this computer's accounts, also in a chat on another computer; only a sign-in or Add account opens the chat's computer, where the sign-in runs and its page opens here (Q2779 B, 2026-11-13: the same account id would match this computer's working login). Supersedes the 2026-11-13 rule that every button opened the chat's computer.
+    pub(crate) fn open_accounts_settings(
+        &mut self,
+        account: Option<&str>,
+        there: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let account = account.filter(|account| !account.is_empty());
         let mut open = json!({"type":"open","modal":"settings","initialTab":"accounts"});
-        if let Some(account) = account.filter(|account| !account.is_empty()) {
+        if let Some(account) = account {
             open["initialAccountsReconnect"] = json!(account);
         }
-        // CDXC:AgentProviders 2026-11-13 DECISION: Q2779 B: a session on another computer shows
-        // that computer's accounts, so its Reconnect opens Settings › Accounts already on that
-        // machine (the page's machine picker), where the sign-in runs there and its page opens
-        // here. Before, it opened this computer's accounts, and the same account id matched
-        // this computer's working login.
-        if self.config.machine_id != ghostex_gx_core::LOCAL_MACHINE_ID {
+        if (account.is_some() || there)
+            && self.config.machine_id != ghostex_gx_core::LOCAL_MACHINE_ID
+        {
             open["initialMachineId"] = json!(self.config.machine_id);
         }
         cx.emit(super::state::NativeChatEvent::Host(open));
@@ -731,7 +738,11 @@ impl NativeChatView {
                 cx,
             );
         } else if action.command["type"] == "openAccountsSettings" {
-            self.open_accounts_settings(action.command["reconnectAccountId"].as_str(), cx);
+            self.open_accounts_settings(
+                action.command["reconnectAccountId"].as_str(),
+                action.command["there"] == true,
+                cx,
+            );
         } else if action.command["type"]
             == ghostex_gx_chat_core::extras::autopilot::OPEN_SETTINGS_COMMAND
         {
