@@ -173,18 +173,22 @@ pub fn settle_change(
     request_id: u64,
     answer: Result<&Value, String>,
 ) -> Option<Vec<crate::effect::Effect>> {
-    let status = match state.extras.panels.board_change_requests.get(&request_id)? {
-        crate::state::PendingBoardChange::MarkNoteSeen { id_lower, .. } => Some(id_lower.clone()),
-        crate::state::PendingBoardChange::AnswerSuggestion { key, .. } => {
-            (key.strip_prefix("status-note:")).map(str::to_ascii_lowercase)
+    let (status, queued) = match state.extras.panels.board_change_requests.get(&request_id)? {
+        crate::state::PendingBoardChange::MarkNoteSeen { id_lower, .. } => {
+            (Some(id_lower.clone()), false)
         }
-        _ => None,
+        crate::state::PendingBoardChange::AnswerSuggestion { key, queued, .. } => (
+            (key.strip_prefix("status-note:")).map(str::to_ascii_lowercase),
+            *queued,
+        ),
+        _ => (None, false),
     };
-    let mut effects = settle_one(state, request_id, answer)?;
+    let mut effects = settle_one(state, request_id, answer.clone())?;
     if let Some(status) = status {
-        effects.extend(crate::extras::inbox_statuses::next_note_call(
-            state, &status,
-        ));
+        if let Ok(result) = answer {
+            crate::extras::suggestion_queue::take_queue(state, &status, queued, result);
+        }
+        effects.extend(crate::extras::inbox_statuses::next_note_calls(state));
     }
     Some(effects)
 }

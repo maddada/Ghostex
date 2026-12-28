@@ -2044,6 +2044,7 @@ fn status_seen(
             return Err(bad("It was already sent to the agent."));
         }
     }
+    let was_queued = note.is_some_and(store::StatusNote::is_queued);
     let name = format!("{id} \"{}\" (status seen)", title.trim());
     let now = crate::coordinators::now_iso();
     let why = text(params, "text");
@@ -2057,7 +2058,11 @@ fn status_seen(
             crate::session_chat_dismissed::record(db, &project_id, &session_id, &name);
         }
     }
-    Ok(json!({ "item": id, "seen": !restore }))
+    let mut said = json!({ "item": id, "seen": !restore });
+    if was_queued {
+        super::suggestion_queue::with_queue(&mut said, db, (&project_id, &session_id));
+    }
+    Ok(said)
 }
 
 /// `op: "apart"` takes `report` out of suggestion card `item`, as a card of its own;

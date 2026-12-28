@@ -9929,7 +9929,6 @@
  "It also lets in {names}.": "它也会允许 {names} 使用。",
  "Phones that use all your computers can use the new ones, too.": "使用你所有电脑的手机也可以使用新电脑。",
  "Pick": "选择",
- "This goes to the agent as one message about a minute after the last one you queued, once it isn't busy.": "在你最后一次加入队列约一分钟后，等智能体空闲时，会合并为一条消息发送给它。",
  "{phone} can still sign in to {computer} over SSH": "{phone} 仍可通过 SSH 登录 {computer}",
  "It was removed, but its SSH key is still there. Click Delete the key in Settings › Devices on that computer.": "它已被移除，但其 SSH 密钥仍在那里。请在那台电脑的“设置 › 设备”中点击“删除密钥”。",
  "It was removed, or its computer is not connected.": "它已被移除，或其电脑未连接。",

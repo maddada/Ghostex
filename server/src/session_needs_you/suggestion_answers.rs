@@ -134,7 +134,8 @@ pub(super) fn found_by(note: &StatusNote, owner: &str) -> String {
 }
 
 /// `op: "do" | "reply"` on a suggestion status (`/api/coordinatorBoard {item: "S3", text}`): marks
-/// it seen with its answer. `do` queues it, with `text` as the user's comment; a reply's message is saved and its delivery starts.
+/// it seen with its answer. `do` queues it, with `text` as the user's comment and, from Queue all,
+/// how long its Undo is offered (`undoMs`); a reply's message is saved and its delivery starts.
 pub(super) fn answer(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -172,12 +173,18 @@ pub(super) fn answer(
         note.queued_at = note.seen_at.clone();
         note.answer = suggestion_queue::QUEUED.to_string();
         note.comment = words;
+        note.hold_until =
+            suggestion_queue::held_for(params.get("undoMs").and_then(Value::as_i64).unwrap_or(0));
         let handled =
             super::suggestion_cards::Handled::answered(note, &note.comment, &note.seen_at);
         record.keep_handled(handled);
         store::write(db, &project_id, &session_id, &record)?;
+        // As written: with the row it waits in.
+        let record = NeedsYouRecord::of(&session_of(repository, &project_id, &session_id)?);
         changed(state, db, repository, &project_id, &session_id, &record);
-        return Ok(json!({ "item": id, "seen": true, "answer": suggestion_queue::QUEUED }));
+        let mut said = json!({ "item": id, "seen": true, "answer": suggestion_queue::QUEUED });
+        suggestion_queue::with_queue(&mut said, db, (&project_id, &session_id));
+        return Ok(said);
     }
     let title = note.plain_title().to_string();
     let owner = format!("{project_id}:{session_id}");

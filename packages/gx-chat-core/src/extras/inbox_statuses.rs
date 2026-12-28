@@ -303,7 +303,7 @@ fn settle_note(
             .insert(id_lower.clone());
     }
     state.core.request_publish();
-    let waits = note_call_runs(state, &id_lower);
+    let waits = note_call_runs(state, &id_lower, false, None);
     let params = json!({
         "projectId": state.identity.project_id,
         "sessionId": state.identity.session_id,
@@ -334,17 +334,23 @@ fn settle_note(
     (!waits).then(|| note_call(request_id, params))
 }
 
-/// Whether a call for the status `id_lower` is still on its way: the next one waits for it, so
-/// Queue it and Take back arrive in the order they were pressed.
-fn note_call_runs(state: &ChatState, id_lower: &str) -> bool {
+/// Whether a call for the status `id_lower` waits for one before it, so Queue it and Take back
+/// arrive in the order they were pressed, and (`queues`) several queued ones in the order they stand
+/// in. `at` is its place among the calls that wait, `None` for a new one.
+fn note_call_runs(state: &ChatState, id_lower: &str, queues: bool, at: Option<usize>) -> bool {
+    let panels = &state.extras.panels;
     let answering = note_key(id_lower);
-    (state.extras.panels.board_change_requests.values()).any(|request| match request {
-        crate::state::PendingBoardChange::MarkNoteSeen { id_lower: own, .. } => own == id_lower,
-        crate::state::PendingBoardChange::AnswerSuggestion { key, .. } => {
-            key.eq_ignore_ascii_case(&answering)
-        }
-        _ => false,
-    })
+    let calls = &panels.status_note_calls;
+    let behind = &calls[at.unwrap_or(calls.len())..];
+    (panels.board_change_requests.iter())
+        .filter(|(request_id, _)| !behind.iter().any(|(_, behind, _)| behind == *request_id))
+        .any(|(_, request)| match request {
+            crate::state::PendingBoardChange::MarkNoteSeen { id_lower: own, .. } => own == id_lower,
+            crate::state::PendingBoardChange::AnswerSuggestion { key, queued, .. } => {
+                (queues && *queued) || key.eq_ignore_ascii_case(&answering)
+            }
+            _ => false,
+        })
 }
 
 fn note_call(request_id: u64, params: Value) -> crate::effect::Effect {
@@ -355,12 +361,19 @@ fn note_call(request_id: u64, params: Value) -> crate::effect::Effect {
     }
 }
 
-/// The next call for the status `id_lower`, now that the one before it was answered.
-pub fn next_note_call(state: &mut ChatState, id_lower: &str) -> Option<crate::effect::Effect> {
-    let waiting = &mut state.extras.panels.status_note_calls;
-    let at = waiting.iter().position(|(id, ..)| id == id_lower)?;
-    let (_, request_id, params) = waiting.remove(at);
-    Some(note_call(request_id, params))
+/// The calls that waited for the one that was just answered.
+pub fn next_note_calls(state: &mut ChatState) -> Vec<crate::effect::Effect> {
+    let mut calls = Vec::new();
+    let mut at = 0;
+    while let Some((id, _, params)) = state.extras.panels.status_note_calls.get(at) {
+        if note_call_runs(state, id, text(params, "op") == "do", Some(at)) {
+            at += 1;
+            continue;
+        }
+        let (_, request_id, params) = state.extras.panels.status_note_calls.remove(at);
+        calls.push(note_call(request_id, params));
+    }
+    calls
 }
 
 /// The session's to-do style statuses as gxserver's frame carries them (`needsYou.statuses`).
@@ -882,15 +895,22 @@ pub(super) fn answer_suggestion(
             .insert(key.clone(), sent_at);
     }
     state.core.request_publish();
-    let params = json!({
+    let mut call = json!({
         "projectId": state.identity.project_id,
         "sessionId": state.identity.session_id,
         "op": op,
         "item": id,
         "text": words,
     });
+    if let Some(undo_ms) = params.get("undoMs").filter(|_| op == "do") {
+        call["undoMs"] = undo_ms.clone();
+    }
+    let params = call;
     let id_lower = id.to_ascii_lowercase();
-    let waits = note_call_runs(state, &id_lower);
+    let waits = note_call_runs(state, &id_lower, op == "do", None);
+    if op == "do" {
+        state.extras.panels.placed_suggestions.remove(&id_lower);
+    }
     if waits {
         (state.extras.panels.status_note_calls).push((id_lower, request_id, params.clone()));
     }

@@ -55,6 +55,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
         allocated
     }));
     state.core.next_request_id = allocated;
+    effects.extend(crate::extras::suggestion_queue::run_presses(state, context));
     effects
 }
 

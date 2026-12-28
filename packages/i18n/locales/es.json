@@ -9924,7 +9924,6 @@
  "It also lets in {names}.": "También deja entrar a {names}.",
  "Phones that use all your computers can use the new ones, too.": "Los teléfonos que usan todos tus equipos también pueden usar los nuevos.",
  "Pick": "Elegir",
- "This goes to the agent as one message about a minute after the last one you queued, once it isn't busy.": "Se envía al agente como un solo mensaje alrededor de un minuto después del último que pusiste en cola, cuando no esté ocupado.",
  "{phone} can still sign in to {computer} over SSH": "{phone} aún puede iniciar sesión en {computer} por SSH",
  "It was removed, but its SSH key is still there. Click Delete the key in Settings › Devices on that computer.": "Se quitó, pero su clave SSH sigue allí. Haz clic en Eliminar la clave en Ajustes › Dispositivos en ese equipo.",
  "It was removed, or its computer is not connected.": "Se quitó o su equipo no está conectado.",

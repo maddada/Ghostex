@@ -643,6 +643,7 @@ pub async fn run_gxserver_foreground(
     explicit reason and waits for the user. Never silently re-sent.
     */
     let _ = crate::session_chat_queue::recover_session_chat_queue_after_restart(&paths);
+    let _ = crate::session_needs_you::split_shared_rows(&paths);
     // New coordinators whose first message waits for Start (session_chat_first_message.rs).
     crate::session_chat_first_message::resume_all(&state);
     crate::collab_shim::migrate_at_start(&paths);

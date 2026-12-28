@@ -176,6 +176,12 @@ pub struct PanelsState {
     /// `(its id lowercased, request id, params)`. Sent side by side over a slow connection, an Undo
     /// could arrive after the Seen that followed it.
     pub status_note_calls: Vec<(String, u64, Value)>,
+    /// The suggestions queued here (id lowercased) whose call gxserver answered with the queue they
+    /// wait in: from then on that queue alone says where they are.
+    pub placed_suggestions: std::collections::BTreeSet<String>,
+    /// Presses on the row of a suggestion gxserver has not answered for yet, by the suggestion's id
+    /// lowercased (`extras::suggestion_queue::press`).
+    pub queueing_presses: Vec<(String, crate::action::UserAction)>,
     /// Live page submissions (`Send to agent`, `Submit`, `Seen`, `Archive`) started on
     /// this client, keyed by lowercased `pageId`: hides the page across Inbox, Work panel, Catch
     /// up, Open Questions, and transcript in the same frame and holds until server confirms or
@@ -314,6 +320,8 @@ impl Default for PanelsState {
             status_note_reopening: Default::default(),
             chosen_ratings: Default::default(),
             status_note_calls: Vec::new(),
+            placed_suggestions: Default::default(),
+            queueing_presses: Vec::new(),
             pending_page_submits: Default::default(),
             pending_page_withdrawals: Default::default(),
             pending_page_updates: Default::default(),

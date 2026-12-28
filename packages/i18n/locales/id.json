@@ -9922,7 +9922,6 @@
  "It also lets in {names}.": "Komputer itu juga mengizinkan {names}.",
  "Phones that use all your computers can use the new ones, too.": "Ponsel yang memakai semua komputer Anda juga dapat memakai yang baru.",
  "Pick": "Pilih",
- "This goes to the agent as one message about a minute after the last one you queued, once it isn't busy.": "Ini dikirim ke agen sebagai satu pesan sekitar satu menit setelah yang terakhir Anda antrekan, saat agen tidak sibuk.",
  "{phone} can still sign in to {computer} over SSH": "{phone} masih bisa masuk ke {computer} lewat SSH",
  "It was removed, but its SSH key is still there. Click Delete the key in Settings › Devices on that computer.": "Ponsel itu sudah dihapus, tetapi kunci SSH-nya masih ada di sana. Klik Hapus kunci di Pengaturan › Perangkat pada komputer itu.",
  "It was removed, or its computer is not connected.": "Sudah dihapus, atau komputernya tidak terhubung.",

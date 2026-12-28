@@ -84,9 +84,6 @@ pub const TAKE_BACK: &str = "Take back";
 /// packages/gx-chat-core/src/extras/suggestion_queue.rs).
 pub const QUEUE_ALL: &str = "Queue all";
 pub const DISMISS_ALL: &str = "Dismiss all";
-/// Why one waits in that queue.
-pub const QUEUE_HINT: &str =
-    "This goes to the agent as one message about a minute after the last one you queued, once it isn't busy.";
 pub const DISMISS: &str = "Dismiss";
 /// What the box of "Dismiss and say why…" asks.
 pub const WHY_NOT: &str = "Why not? The next agent that finds this reads it…";

@@ -1,22 +1,14 @@
 //! Queue it on a suggestion: it leaves the Inbox at once and waits in the chat's own queue, at the
-//! chat box, in one entry with the others the user queued. The entry goes to the agent as one
-//! message.
+//! chat box, as a queued message of its own.
 //!
-//! CDXC:Coordinators 2026-12-27 DECISION:
-//! User, who found what they had queued as a "Queued" section at the top of the Inbox: "when i
-//! click queue on a suggestino it's putting it here in top of inbox? that's weird why not put it in
-//! the chatbox?" So queued suggestions wait where every queued message of the chat waits, with the
-//! same look and buttons, and never as text typed into the chat box. The user's own queued messages
-//! are never held up by them or mixed with them. A click still never wakes or interrupts the agent
-//! (user, 2026-12-26: "it doesn't go to agent right away instead it's queued so i can click queue
-//! it on a bunch of these fine"): the entry goes a minute after the last one the user queued, once
-//! the agent is not in the middle of a turn. Supersedes the 2026-12-26 line in the Inbox.
+//! CDXC:Coordinators 2026-12-29 DECISION:
+//! User, who had queued one: "when i click queue on a suggestion it gets added here but i can't do any of these actions here ... also keep in mind we should just queue these regularly not send 5 together it's best to send each one separate". So each suggestion is one row of the queue, with the queue's own buttons from the first moment, and they go out one after the other as any queued message does: one for each time the agent stops, in the queue's order. Queue all makes one row for each. Supersedes 2026-12-27, where all of them waited in one entry that went a minute after the last one, behind the user's own queued messages. What stays of 2026-12-26 and 2026-12-27: they wait at the chat box ("why not put it in the chatbox?"), never as text typed into it and never mixed into the user's own message, and a click never interrupts a running turn.
 //!
 //! CDXC:Coordinators 2026-12-27 WHY:
-//! What is queued is kept on the suggestions (`queuedAt`, `queuedIn`), and an entry
+//! What is queued is kept on the suggestions (`queuedAt`, `queuedIn`), and a row
 //! (session_chat_queue_suggestions.rs) is only what the chat's queue shows and sends of it. Every
-//! write of the record brings the entries in line ([`with_entries`]), in one transaction, so there
-//! is one place to change and the two never disagree. A suggestion whose entry is gone was not
+//! write of the record brings the rows in line ([`with_entries`]), in one transaction, so there
+//! is one place to change and the two never disagree. A suggestion whose row is gone was not
 //! sent (sending marks it in the same transaction), so it is open again and never goes twice.
 
 use ghostex_gx_protocol::suggestion_types;
@@ -30,7 +22,8 @@ use crate::domain::{DomainRepository, DomainStateError};
 use crate::paths::GxserverPaths;
 use crate::session_chat_queue::{read_prompt, with_write_tx, SessionChatQueuedPrompt};
 use crate::session_chat_queue_suggestions::{
-    add_entry, read_entries, set_entry, Entry, EntryRow, QueuedSuggestion,
+    add_entry, chats_with_shared_rows, put_behind, read_entries, set_entry, Entry, EntryRow,
+    QueuedSuggestion, MAX_UNDO_MS,
 };
 
 /// The request id of the message an older gxserver sent the queued ones with (suggestion_answers.rs
@@ -44,7 +37,8 @@ const IN_CHAT_BOX: &str = "In the chat box";
 const MAX_MESSAGE_CHARS: usize = 30_000;
 const MAX_ONE_CHARS: usize = 4_000;
 const MIN_ONE_CHARS: usize = 500;
-/// How the message starts, with one and with several.
+/// How the message starts, with one and with the several of a row an older gxserver already tried
+/// to send.
 const ONE_QUEUED: &str = "The user queued a suggestion for you to do.";
 const SEVERAL_QUEUED: &str = " suggestions for you to do. ";
 /// The longest list of titles a coordinator keeps as the user's request.
@@ -133,8 +127,11 @@ pub(crate) fn queued_request(message: &str) -> Option<String> {
     (!titles.is_empty()).then_some(words)
 }
 
-/// `record` with every queued suggestion in an entry of the chat's queue, and the entries as they
-/// read with it. `None` when nothing is queued in this chat. Runs inside the record's own write.
+/// `record` with every queued suggestion in a row of its own in the chat's queue, and the rows as
+/// they read with it. `None` when nothing is queued in this chat. Runs inside the record's own write.
+///
+/// CDXC:Coordinators 2026-12-29 WHY:
+/// A gxserver from before put several suggestions in one row. The first keeps that row and the others get theirs right behind it, so their place, their order and a Pause stay. A row that was ever on its way stays whole: the agent may have it, and only its own delivery can tell (`can_be_split`).
 pub(super) fn with_entries(
     db: &Connection,
     chat: Chat<'_>,
@@ -157,36 +154,46 @@ pub(super) fn with_entries(
     let coordinator = crate::coordinators::read_coordinator(db, project_id, session_id)
         .is_ok_and(|coordinator| coordinator.is_some());
     let owner = format!("{project_id}:{session_id}");
-    let written = |record: &NeedsYouRecord, id: &str| {
-        let notes = in_entry(record, id);
-        let text = (!notes.is_empty()).then(|| message(&notes, &owner, coordinator));
-        (text.unwrap_or_default(), entry_of(&notes))
+    let own_row = |note: &StatusNote| {
+        let text = message(&[note], &owner, coordinator);
+        add_entry(db, project_id, session_id, &text, &entry_of(&[note]))
     };
-    if in_entry(&record, "").is_empty() {
-        for row in &rows {
-            let (text, entry) = written(&record, &row.id);
-            set_entry(db, project_id, session_id, row, &text, &entry)?;
+    for row in &rows {
+        let more: Vec<String> = (in_entry(&record, &row.id).iter().skip(1))
+            .map(|note| note.id.clone())
+            .collect();
+        if more.is_empty() || !row.can_be_split(db, project_id, session_id)? {
+            continue;
         }
-        return Ok(Some(record));
+        let mut last = row.id.clone();
+        for id in &more {
+            let Some(note) = note_mut(&mut record, id) else {
+                continue;
+            };
+            note.queued_in = own_row(note)?;
+            put_behind(db, project_id, session_id, &note.queued_in, &last)?;
+            last = note.queued_in.clone();
+        }
     }
-    let open = rows.iter().find(|row| row.takes_more());
-    let id = match open {
-        Some(row) => row.id.clone(),
-        None => {
-            let (text, entry) = written(&record, "");
-            add_entry(db, project_id, session_id, &text, &entry)?
-        }
-    };
-    for note in record.statuses.iter_mut() {
-        if note.is_queued() && note.queued_in.is_empty() {
-            note.queued_in = id.clone();
+    let new: Vec<String> = (in_entry(&record, "").iter())
+        .map(|note| note.id.clone())
+        .collect();
+    for id in &new {
+        if let Some(note) = note_mut(&mut record, id) {
+            note.queued_in = own_row(note)?;
         }
     }
     for row in &rows {
-        let (text, entry) = written(&record, &row.id);
-        set_entry(db, project_id, session_id, row, &text, &entry)?;
+        let notes = in_entry(&record, &row.id);
+        let text = (!notes.is_empty()).then(|| message(&notes, &owner, coordinator));
+        let text = text.unwrap_or_default();
+        set_entry(db, project_id, session_id, row, &text, &entry_of(&notes))?;
     }
     Ok(Some(record))
+}
+
+fn note_mut<'a>(record: &'a mut NeedsYouRecord, id: &str) -> Option<&'a mut StatusNote> {
+    record.statuses.iter_mut().find(|note| note.id == id)
 }
 
 /// The queued suggestions of entry `id` (`""`: those not in one yet), the first one queued first.
@@ -212,7 +219,138 @@ fn entry_of(notes: &[&StatusNote]) -> Entry {
                 comment: note.comment.clone(),
             })
             .collect(),
+        hold_until: (notes.first())
+            .map(|note| note.hold_until.clone())
+            .unwrap_or_default(),
+        edited: false,
     }
+}
+
+/// Until when a row whose Undo is offered for `ms` waits; empty for one without.
+pub(super) fn held_for(ms: i64) -> String {
+    if ms <= 0 {
+        return String::new();
+    }
+    let until = chrono::Utc::now() + chrono::Duration::milliseconds(ms.min(MAX_UNDO_MS));
+    until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// Adds the chat's queue as it is now to `answer`, as every other call on the queue answers.
+///
+/// CDXC:Coordinators 2026-12-29 WHY:
+/// The app drew a queued suggestion from the chat's next frame alone. That frame can come late or not at all (a chat on another computer), and until then the row stood there with a spinner and dead buttons.
+pub(super) fn with_queue(answer: &mut Value, db: &Connection, chat: Chat<'_>) {
+    let queue = crate::session_chat_queue::queue_answer(db, chat.0, chat.1);
+    if let (Some(answer), Ok(queue)) = (answer.as_object_mut(), queue) {
+        answer.extend(queue);
+    }
+}
+
+/// Whether `text` can be a suggestion's own message ([`about`]), so that a send looks for one.
+pub(crate) fn names_queued_suggestion(text: &str) -> bool {
+    !named_ids(text).is_empty()
+}
+
+/// Every `S12` that closes a bracket in `text`, `(Bug, S12)`, which is how a suggestion's message
+/// names it. An S3 bucket is none.
+fn named_ids(text: &str) -> Vec<String> {
+    (text.split(')').rev().skip(1))
+        .filter_map(|before| before.rsplit(['(', ' ']).next())
+        .filter(|word| {
+            word.strip_prefix('S').is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// The suggestions whose message the user has in the chat box and that `text` is. An older client's
+/// Edit put them back in the Inbox ([`EntryLeaves::of`]): those count while the message still
+/// starts as Ghostex wrote it.
+fn from_chat_box(record: &NeedsYouRecord, text: &str) -> Vec<String> {
+    let ids = named_ids(text);
+    let as_written = text.trim_start().starts_with("The user queued ");
+    (record.statuses.iter())
+        .filter(|note| note.is_suggestion() && !note.is_queued() && ids.contains(&note.id))
+        .filter(|note| note.answer == IN_CHAT_BOX || (note.seen_at.is_empty() && as_written))
+        .map(|note| note.id.clone())
+        .collect()
+}
+
+/// The user queued `text`, which is row `prompt_id` now, from the chat box. A suggestion's message
+/// they edited there is that suggestion's row again, with their words. The caller holds
+/// [`store::write_lock`], taken before the transaction it is in.
+pub(crate) fn queue_edited_suggestion(
+    db: &Connection,
+    chat: Chat<'_>,
+    prompt_id: &str,
+    text: &str,
+) -> Result<bool, DomainStateError> {
+    settle_from_chat_box(db, chat, text, |record, ids| {
+        let now = crate::coordinators::now_iso();
+        for note in (record.statuses.iter_mut()).filter(|note| ids.contains(&note.id)) {
+            note.seen_at.clone_from(&now);
+            note.queued_at.clone_from(&now);
+            note.queued_in = prompt_id.to_string();
+            note.answer = QUEUED.to_string();
+        }
+        let entry = Entry {
+            edited: true,
+            ..entry_of(&in_entry(record, prompt_id))
+        };
+        db.execute(
+            "UPDATE session_chat_queued_prompts SET suggestions = ?2 WHERE promptId = ?1",
+            rusqlite::params![prompt_id, entry.encode()],
+        )
+        .map(|_| ())
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
+    })
+}
+
+/// The user sent `text` from the chat box: a suggestion's message they edited there has gone.
+pub(crate) fn sent_from_chat_box(
+    db: &Connection,
+    server_id: &str,
+    chat: Chat<'_>,
+    text: &str,
+) -> Result<(), DomainStateError> {
+    let sent = {
+        let _lock = store::write_lock();
+        with_write_tx(db, |db| {
+            settle_from_chat_box(db, chat, text, |record, ids| {
+                let now = crate::coordinators::now_iso();
+                for note in (record.statuses.iter_mut()).filter(|note| ids.contains(&note.id)) {
+                    if note.seen_at.is_empty() {
+                        note.seen_at.clone_from(&now);
+                    }
+                    note.answer = SENT.to_string();
+                }
+                Ok(())
+            })
+        })?
+    };
+    if sent {
+        entry_left(db, server_id, chat);
+    }
+    Ok(())
+}
+
+fn settle_from_chat_box(
+    db: &Connection,
+    chat: Chat<'_>,
+    text: &str,
+    settle: impl FnOnce(&mut NeedsYouRecord, &[String]) -> Result<(), DomainStateError>,
+) -> Result<bool, DomainStateError> {
+    let session = session_of(&DomainRepository::new(db, ""), chat.0, chat.1)?;
+    let mut record = NeedsYouRecord::of(&session);
+    let ids = from_chat_box(&record, text);
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    settle(&mut record, &ids)?;
+    store::write(db, chat.0, chat.1, &record)?;
+    Ok(true)
 }
 
 /// Whether the entry `note` waits in is on its way to the agent right now.
@@ -345,7 +483,22 @@ pub(super) fn bring_back(record: &mut NeedsYouRecord, ids: &[String]) {
     }
 }
 
-/// At gxserver start: what an older gxserver queued on the suggestions alone gets its entry.
+/// At gxserver start, before the queue sends anything: a row an older gxserver put several
+/// suggestions in becomes one row for each.
+pub(crate) fn split_shared_rows(paths: &GxserverPaths) -> Result<(), DomainStateError> {
+    let db = crate::storage::open_gxserver_database(paths)
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+    let repository = DomainRepository::new(&db, "");
+    let _lock = store::write_lock();
+    for (project_id, session_id) in chats_with_shared_rows(&db)? {
+        if let Ok(session) = session_of(&repository, &project_id, &session_id) {
+            store::write(&db, &project_id, &session_id, &NeedsYouRecord::of(&session))?;
+        }
+    }
+    Ok(())
+}
+
+/// At gxserver start: what an older gxserver queued on the suggestions alone gets its row.
 pub(super) fn resume(paths: &GxserverPaths, server_id: &str) {
     let Ok(db) = crate::storage::open_gxserver_database(paths) else {
         return;

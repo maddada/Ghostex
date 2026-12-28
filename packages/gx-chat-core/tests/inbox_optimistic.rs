@@ -1989,3 +1989,158 @@ fn a_waiting_approval_says_when_autopilot_is_deciding() {
         assert_eq!(line["deciding"], deciding, "{state}: {line}");
     }
 }
+
+fn suggestion(id: &str, title: &str) -> Value {
+    json!({
+        "id": id, "title": title, "kind": "suggestion", "suggestionType": "bug",
+        "answerable": true, "replyable": true, "sentAt": "2026-12-28T10:00:00Z",
+    })
+}
+
+fn queued_row(id: &str, suggestion: &str, title: &str) -> Value {
+    json!({
+        "id": id, "text": format!("The user queued a suggestion for you to do.\n\n\"{title}\" (Bug, {suggestion})"),
+        "state": "queued", "paused": false, "createdAt": "2026-12-28T20:09:13Z",
+        "updatedAt": "2026-12-28T20:09:13Z",
+        "suggestions": [{ "id": suggestion, "title": title, "suggestionType": "bug", "comment": "" }],
+    })
+}
+
+/// A coordinator's chat with two suggestions, whose frames never bring news again.
+fn host_with_suggestions() -> TestHost {
+    let mut host = TestHost::new("far");
+    let transport = &mut host.core.state_mut().composer.transport;
+    transport.remove_queued_prompt = true;
+    transport.update_queued_prompt = true;
+    transport.send_queued_prompt = true;
+    transport.reorder_queue = true;
+    host.send_snapshot_frame(
+        1,
+        Some("agent-1"),
+        json!({
+            "inboxVersion": 1, "queue": [], "queueVersion": 1,
+            "needsYou": {
+                "items": [], "queuesSuggestions": true,
+                "statuses": [suggestion("S1", "One"), suggestion("S2", "Two")],
+            },
+        }),
+    );
+    host.clear_rpcs();
+    host
+}
+
+fn queue_rows(host: &TestHost) -> Vec<(String, String)> {
+    let queue = queue_prompts(host);
+    (queue.iter())
+        .map(|row| {
+            (
+                row["id"].as_str().unwrap().into(),
+                row["preview"].as_str().unwrap().into(),
+            )
+        })
+        .collect()
+}
+
+fn queue_prompts(host: &TestHost) -> Vec<Value> {
+    let document = serde_json::to_value(host.core.document()).unwrap();
+    document["queue"]["prompts"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Every button of a queued suggestion works before gxserver has said a word, and each suggestion is
+/// a row of its own (the user, 2026-12-29).
+#[test]
+fn a_queued_suggestion_has_working_buttons_before_gxserver_answers() {
+    let mut host = host_with_suggestions();
+    host.action(json!({ "type": "inboxStatuses", "op": "queueAll", "statusIds": ["S1", "S2"] }));
+    let shown = [
+        ("queueing:s1", "Suggestion: One"),
+        ("queueing:s2", "Suggestion: Two"),
+    ]
+    .map(|(id, preview)| (id.to_string(), preview.to_string()));
+    assert_eq!(queue_rows(&host), shown);
+    for row in queue_prompts(&host) {
+        assert_eq!(row["busy"], false);
+        assert_eq!(row["canPause"], true);
+    }
+    // One after the other, so they stand in the queue as they stood in the list.
+    assert_eq!(host.pending_rpcs.len(), 1);
+    assert_eq!(host.pending_rpcs[0].2["item"], "S1");
+    assert!(host.pending_rpcs[0].2["undoMs"].as_i64().unwrap() > 0);
+
+    // Send now waits for the row, Take back does not.
+    host.action(json!({ "type": "sendQueue", "promptId": "queueing:s1" }));
+    host.action(json!({ "type": "removeQueue", "promptId": "queueing:s2" }));
+    assert_eq!(queue_rows(&host).len(), 1);
+
+    let first = host.pending_rpcs[0].0;
+    host.settle_rpc_ok(
+        first,
+        json!({ "item": "S1", "seen": true, "queueVersion": 2, "queue": [queued_row("Q1", "S1", "One")] }),
+    );
+    let sent: Vec<_> = (host.all_rpcs.iter())
+        .map(|(_, method, params)| (method.clone(), params.clone()))
+        .collect();
+    assert!(sent.iter().any(|(method, params)| {
+        *method == ChatRpcMethod::SendSessionChatQueuedPrompt && params["promptId"] == "Q1"
+    }));
+    let second = sent
+        .iter()
+        .position(|(_, params)| params["item"] == "S2" && params["op"] == "do");
+    assert!(second.is_some());
+    // Its Take back goes once gxserver has it, and only then.
+    assert!(!sent.iter().any(|(_, params)| params["op"] == "restore"));
+    let second = host
+        .pending_rpcs
+        .iter()
+        .find(|(_, _, params)| params["item"] == "S2")
+        .unwrap()
+        .0;
+    host.settle_rpc_ok(second, json!({ "item": "S2", "seen": true }));
+    assert_eq!(host.all_rpcs.last().unwrap().2["op"], "restore");
+}
+
+/// Its row is known from the answer alone, and stays away once it left the queue.
+#[test]
+fn a_queued_suggestion_needs_no_frame() {
+    let mut host = host_with_suggestions();
+    host.action(json!({ "type": "inboxStatuses", "op": "answer", "id": "S1", "answer": "do" }));
+    host.action(json!({ "type": "removeQueue", "promptId": "queueing:s1", "edit": true }));
+    assert_eq!(queue_rows(&host).len(), 1);
+    let request = host.pending_rpcs[0].0;
+    host.settle_rpc_ok(
+        request,
+        json!({ "item": "S1", "seen": true, "queueVersion": 2, "queue": [queued_row("Q1", "S1", "One")] }),
+    );
+    let (request, method, params) = host.all_rpcs.last().unwrap().clone();
+    assert_eq!(method, ChatRpcMethod::RemoveSessionChatQueuedPrompt);
+    assert_eq!(
+        (&params["promptId"], &params["edit"]),
+        (&json!("Q1"), &json!(true))
+    );
+    host.settle_rpc_ok(
+        request,
+        json!({ "queueVersion": 3, "queue": [], "prompt": queued_row("Q1", "S1", "One") }),
+    );
+    assert!(queue_rows(&host).is_empty());
+}
+
+/// A refused Queue it takes its row and the presses on it away again.
+#[test]
+fn a_refused_queue_it_leaves_no_row() {
+    let mut host = host_with_suggestions();
+    host.action(json!({ "type": "inboxStatuses", "op": "answer", "id": "S1", "answer": "do" }));
+    host.action(json!({ "type": "sendQueue", "promptId": "queueing:s1" }));
+    let request = host.pending_rpcs[0].0;
+    host.settle_rpc_err(request, Some("error"), "Refused");
+    assert!(queue_rows(&host).is_empty());
+    assert!(host
+        .status_row_keys()
+        .contains(&"status-note:S1".to_string()));
+    let sent = |(_, method, _): &(u64, ChatRpcMethod, Value)| {
+        *method == ChatRpcMethod::SendSessionChatQueuedPrompt
+    };
+    assert!(!host.all_rpcs.iter().any(sent));
+}

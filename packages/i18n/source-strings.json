@@ -8684,7 +8684,6 @@
  "This file is a link to a place outside the project, or to a file that is gone. Change the real file instead, or replace the link.",
  "This folder is empty.",
  "This goes on by itself.",
- "This goes to the agent as one message about a minute after the last one you queued, once it isn't busy.",
  "This is a file outside a Git repository. Choose a project folder.",
  "This is a repository. Clone it into a folder you pick on the left.",
  "This is all there is to read: the skill has no text besides its description.",

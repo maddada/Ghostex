@@ -70,8 +70,9 @@ pub(crate) use suggestion_answers::resume as resume_suggestion_answers;
 pub(crate) use suggestion_cards::Report as SuggestionReport;
 pub(crate) use suggestion_lines::note_report as note_report_suggestions;
 pub(crate) use suggestion_queue::{
-    entry_left as queued_entry_left, follow_entry as follow_queued_entry, queued_request,
-    remove_queued_entry, settle_entry as settle_queued_entry, EntryLeaves,
+    entry_left as queued_entry_left, follow_entry as follow_queued_entry, names_queued_suggestion,
+    queue_edited_suggestion, queued_request, remove_queued_entry, sent_from_chat_box,
+    settle_entry as settle_queued_entry, split_shared_rows, EntryLeaves,
 };
 pub(crate) use thread::{
     add_for_thread_with, coordinator_of, forward_answer, thread_ask_of, ThreadAsk, ThreadAskOptions,

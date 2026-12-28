@@ -9927,7 +9927,6 @@
  "It also lets in {names}.": "{names}もそのコンピューターを使えるようになります。",
  "Phones that use all your computers can use the new ones, too.": "すべてのコンピューターを使うスマートフォンは、新しいコンピューターも使えます。",
  "Pick": "選択",
- "This goes to the agent as one message about a minute after the last one you queued, once it isn't busy.": "最後にキューに追加してから約1分後、エージェントが作業中でないときに、1つのメッセージとしてまとめて送信されます。",
  "{phone} can still sign in to {computer} over SSH": "{phone}はまだSSHで{computer}にサインインできます",
  "It was removed, but its SSH key is still there. Click Delete the key in Settings › Devices on that computer.": "削除されましたが、SSHキーがまだ残っています。そのコンピューターの「設定 › デバイス」で「キーを削除」をクリックしてください。",
  "It was removed, or its computer is not connected.": "削除されたか、そのコンピューターが接続されていません。",

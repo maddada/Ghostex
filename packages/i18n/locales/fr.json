@@ -9923,7 +9923,6 @@
  "It also lets in {names}.": "Il laisse aussi entrer {names}.",
  "Phones that use all your computers can use the new ones, too.": "Les téléphones qui utilisent tous vos ordinateurs peuvent aussi utiliser les nouveaux.",
  "Pick": "Choisir",
- "This goes to the agent as one message about a minute after the last one you queued, once it isn't busy.": "Cela part à l’agent en un seul message environ une minute après le dernier ajout à la file, dès qu’il n’est pas occupé.",
  "{phone} can still sign in to {computer} over SSH": "{phone} peut encore se connecter à {computer} par SSH",
  "It was removed, but its SSH key is still there. Click Delete the key in Settings › Devices on that computer.": "Il a été retiré, mais sa clé SSH est encore là. Cliquez sur Supprimer la clé dans Réglages › Appareils sur cet ordinateur.",
  "It was removed, or its computer is not connected.": "Il a été retiré, ou son ordinateur n'est pas connecté.",

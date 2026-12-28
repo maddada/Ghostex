@@ -256,7 +256,7 @@ pub(crate) fn is_queued(text: &str) -> bool {
     read_queued(js_trim(text)).is_some()
 }
 
-/// The suggestions the user queued, which go to the agent as one message. A comment is the user's
+/// A suggestion the user queued, or the several an older gxserver sent in one message. A comment is the user's
 /// own words, which stand where "Queued" does without one.
 fn read_queued(text: &str) -> Option<PageChange> {
     if let Some(rest) = text.strip_prefix(QUEUED_ONE) {

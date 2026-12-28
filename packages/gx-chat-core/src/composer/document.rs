@@ -263,6 +263,7 @@ pub fn queue(state: &ChatState) -> Queue {
     crate::extras::suggestion_queue::put_in_queue(
         state,
         state.session.queue_prompts.as_deref().unwrap_or(&[]),
+        capabilities.can_retry,
         &mut prompts,
     );
     prompts.extend(queueing_prompts(state, &prompts));

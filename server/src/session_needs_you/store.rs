@@ -262,6 +262,9 @@ pub(crate) struct StatusNote {
     /// The entry of the chat's queue it waits in then, by its row's id.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) queued_in: String,
+    /// Until when its new row waits for the Undo of Queue all; the row keeps it (suggestion_queue.rs).
+    #[serde(skip)]
+    pub(crate) hold_until: String,
     /// What the user wrote about it as they queued it, which goes to the agent with it. It stays
     /// when they take it back, so its box opens with the words. Additive.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -1187,8 +1190,10 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             }
             value
         }).collect::<Vec<_>>(),
-        // This gxserver queues suggestions and sends them together (suggestion_queue.rs).
+        // This gxserver queues suggestions (suggestion_queue.rs), and answers Queue it and Take back
+        // with the queue they changed.
         "queuesSuggestions": true,
+        "answersWithQueue": true,
         // Queue it takes the user's comment (`op: "do"` with `text`); an older one would drop it.
         "queueComments": true,
         // This gxserver sends a Reply from Recent to whoever asked (recent_reply.rs).
