@@ -433,6 +433,14 @@ impl GhostexGpuiApp {
         if self.native_app_modal.is_some() || self.app_modal_window.is_some() {
             return;
         }
+        // CDXC:FocusRouting 2026-12-28 WHY:
+        // So does an open menu. A right-click on the bar of an island that isn't in front opens its
+        // menu and brings the island forward; its page then got the keyboard, and Escape never
+        // reached the menu. It lands when the menu has closed, unless the picked row opened a field.
+        if self.islands_on() && self.native_sidebar.menu.is_some() {
+            self.pending_keyboard_handoff_returns_from_modal = true;
+            return;
+        }
         /*
         CDXC:FocusRouting 2026-09-26 WHY:
         Quick Access and the new-thread picker close when they lose activation, through the same path as Escape. A click into a main-window text field (sidebar rename, terminal search, browser find or address bar) dismisses them, and the modal's return handoff must not pull the keyboard back out of that field.
