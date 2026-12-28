@@ -13,13 +13,15 @@ use gpui::{
 use super::chats::shell_id;
 use crate::GhostexGpuiApp;
 use crate::app::element::{
-    GroundCards, WorkAreaCardNotch, island_step_fill, island_step_overlay, work_area_ground_card,
+    GroundCards, StepCorner, WorkAreaCardNotch, island_step_fill, island_step_overlay,
+    work_area_ground_card,
 };
 use crate::app::helpers::{
     WORK_AREA_FRAME_BORDER, WORK_AREA_FRAME_MARGIN, pane_ground, work_area_frame_border_color,
     workspace_column_background,
 };
 use crate::app::model::TerminalSessionId;
+use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::{InFlow, InboxPage};
 
 impl GhostexGpuiApp {
@@ -58,8 +60,8 @@ impl GhostexGpuiApp {
     }
 
     /// `left` is where the strip rests from the sidebar's edge. Like an island, the Inbox steps around
-    /// the window's lights (`notch`) with nothing beside the rail under them, and its top row ends
-    /// before the window's own buttons (`caption`).
+    /// the window's lights (`notch`) with nothing beside the rail under them, or around the window's
+    /// own buttons (`caption`), which its top row ends before.
     pub(super) fn render_islands_inbox(
         &mut self,
         left: f32,
@@ -92,11 +94,18 @@ impl GhostexGpuiApp {
                 .flex()
                 .flex_col()
                 .when_some(notch, |page, notch| page.pt(px(notch.height)))
-                .when(caption > 0.0, |page| page.pt(px(HEADER_H)))
+                .when(caption > 0.0, |page| page.pt(px(HEADER_H * chat_scale())))
                 .child(div().flex().flex_1().min_h_0().w_full().child(page))
                 .into_any_element(),
             None => self.render_inbox_page(window, cx),
         };
+        let buttons = (caption > 0.0).then(|| WorkAreaCardNotch {
+            width: caption,
+            height: HEADER_H * chat_scale(),
+        });
+        let step = notch
+            .map(|notch| (StepCorner::Left, notch))
+            .or(buttons.map(|buttons| (StepCorner::Right, buttons)));
         let place = || {
             div()
                 .absolute()
@@ -110,7 +119,7 @@ impl GhostexGpuiApp {
             .rounded(px(RADIUS))
             .overflow_hidden()
             .border_1()
-            .map(|card| match notch {
+            .map(|card| match step {
                 Some(_) => card.border_color(gpui::transparent_black()),
                 None => card
                     .bg(workspace_column_background())
@@ -126,11 +135,11 @@ impl GhostexGpuiApp {
             .absolute()
             .size_full()
             .child(place().child(work_area_ground_card(ground, px(RADIUS))))
-            .children(notch.map(|notch| place().child(island_step_fill(notch, RADIUS))))
+            .children(step.map(|step| place().child(island_step_fill(step, RADIUS))))
             .child(card)
-            .children(notch.map(|notch| {
+            .children(step.map(|step| {
                 let line = work_area_frame_border_color();
-                place().child(island_step_overlay(notch, RADIUS, line))
+                place().child(island_step_overlay(step, RADIUS, line))
             }));
         Some(both.into_any_element())
     }

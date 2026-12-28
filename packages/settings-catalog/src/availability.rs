@@ -55,6 +55,12 @@ const ROWS: &[RowAvailability] = &[
         only_on: &[Platform::MacOs],
         hidden_while: None,
     },
+    // The macOS lights are at the other end of the window from a pane's X, so nothing asks there.
+    RowAvailability {
+        key: crate::pages::FLOW_ASK_BEFORE_WINDOW_CLOSE,
+        only_on: &[Platform::Windows, Platform::Linux],
+        hidden_while: None,
+    },
     // Drawn with Metal (apps/desktop/src/terminal_shaders.rs).
     RowAvailability {
         key: "terminalShadersEnabled",
