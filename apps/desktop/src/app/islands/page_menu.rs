@@ -10,6 +10,7 @@ use crate::GhostexGpuiApp;
 use crate::app::browser_tab_sound::mute;
 use crate::app::element::cef_surface::CefSurface;
 use crate::app::open_outside::Closed;
+use crate::app::open_outside_notice::OutsideFrom;
 use crate::app::window::GpuiTitlebarPopupKind;
 use crate::app::workspace_reconcile::browser_page_gpui_context_menu;
 use crate::cef;
@@ -46,7 +47,10 @@ pub(super) fn wish_of_row(does: &str) -> Option<PageWish> {
     Some(match does {
         "history" => PageWish::History,
         "toggleMuted" => PageWish::ToggleMuted,
-        "openOutside" => PageWish::OpenOutside,
+        "openOutside" => PageWish::OpenOutside {
+            from: OutsideFrom::Menu,
+            typed: None,
+        },
         _ => return None,
     })
 }
@@ -70,6 +74,7 @@ impl GhostexGpuiApp {
 
     /// Escape, which only the page got (CDXC:ContextMenus 2026-12-15 in cef/shell/lifecycle.rs).
     pub(super) fn close_island_page_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_outside_notice(cx);
         let menu = GpuiTitlebarPopupKind::ContextMenu;
         if self.titlebar_popup_menu_open(menu) {
             self.close_gpui_titlebar_popup(Some(menu), window, cx);
@@ -90,15 +95,26 @@ impl GhostexGpuiApp {
 
     /// In the default browser; its tab then closes here, and its pane with its last one
     /// (CDXC:Browser 2026-12-27 DECISION in app/open_outside.rs).
-    pub(super) fn open_island_page_outside(&mut self, page: &PageKey, cx: &mut Context<Self>) {
-        let Some(tab) = self.island_page_tab(page).cloned() else {
+    pub(super) fn open_island_page_outside(
+        &mut self,
+        page: &PageKey,
+        from: OutsideFrom,
+        typed: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut tab) = self.island_page_tab(page).cloned() else {
             return;
         };
         let id = self.islands.contents.id_of_page(page);
         let surface = id.and_then(|id| self.island_page_surface(id)).cloned();
         let page = page.clone();
         let address = tab.url.clone();
-        self.open_browser_page_externally(&tab, surface.as_ref(), cx, move |this, _, cx| {
+        if let Some(typed) = typed {
+            tab.url = typed;
+        }
+        let project = Some(page.project.clone());
+        let surface = surface.as_ref();
+        self.open_browser_page_externally(&tab, project, from, surface, cx, move |this, _, cx| {
             let same = this
                 .island_page_tab(&page)
                 .is_some_and(|tab| tab.url == address);

@@ -6,6 +6,7 @@
 mod actions;
 mod agent_view;
 mod app_view;
+mod claude_slack;
 mod claude_steps;
 mod cli;
 mod cli_start;

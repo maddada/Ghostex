@@ -7,7 +7,8 @@ use gpui::Window;
 use crate::app::actions::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
-use crate::app::open_outside::{Closed, Leaving};
+use crate::app::open_outside::Closed;
+use crate::app::open_outside_notice::OutsideFrom;
 use crate::*;
 
 impl GhostexGpuiApp {
@@ -23,7 +24,23 @@ impl GhostexGpuiApp {
         let Some(tab) = self.browser_tabs.active_tab_for_pane(pane_id).cloned() else {
             return;
         };
-        self.open_browser_tab_outside(&tab, cx);
+        let typed = self.typed_browser_address(pane_id, cx);
+        self.open_browser_tab_outside(&tab, OutsideFrom::Button, typed, cx);
+    }
+
+    /// The address typed in a pane that has no page yet.
+    pub(crate) fn typed_browser_address(
+        &self,
+        pane_id: BrowserPaneId,
+        cx: &gpui::App,
+    ) -> Option<String> {
+        let tab = self.browser_tabs.active_tab_for_pane(pane_id)?;
+        let web = |url: &str| url.starts_with("http://") || url.starts_with("https://");
+        if !tab.has_no_page() {
+            return None;
+        }
+        let input = self.browser_address_inputs.get(&pane_id)?;
+        normalize_address(input.read(cx).value().as_ref()).filter(|url| web(url))
     }
 
     /// Opens a tab of today's window in the default browser and closes it here
@@ -31,52 +48,45 @@ impl GhostexGpuiApp {
     pub(crate) fn open_browser_tab_outside(
         &mut self,
         tab: &BrowserTab,
+        from: OutsideFrom,
+        typed: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
         let (id, address) = (tab.id, tab.url.clone());
+        let mut tab = tab.clone();
+        if let Some(typed) = typed {
+            tab.url = typed;
+        }
         let project = self.browser_tabs_project_id.clone();
         let page = self.browser_surfaces.get(&id).cloned();
-        self.open_browser_page_externally(tab, page.as_ref(), cx, move |this, window, cx| {
-            let at = |tabs: &BrowserTabModel| {
-                tabs.tabs
-                    .iter()
-                    .any(|tab| tab.id == id && tab.url == address)
-            };
-            if this.browser_tabs_project_id == project {
-                if at(&this.browser_tabs) {
-                    this.close_browser_tab(id, window, cx);
+        let of = project.clone();
+        self.open_browser_page_externally(
+            &tab,
+            of,
+            from,
+            page.as_ref(),
+            cx,
+            move |this, window, cx| {
+                let at = |tabs: &BrowserTabModel| {
+                    tabs.tabs
+                        .iter()
+                        .any(|tab| tab.id == id && tab.url == address)
+                };
+                if this.browser_tabs_project_id == project {
+                    if at(&this.browser_tabs) {
+                        this.close_browser_tab(id, window, cx);
+                    }
+                } else if let Some(project) = &project
+                    && this
+                        .parked_browser_tabs_by_project
+                        .get(project)
+                        .is_some_and(at)
+                {
+                    this.close_parked_browser_tab(project, id, cx);
                 }
-            } else if let Some(project) = &project
-                && this
-                    .parked_browser_tabs_by_project
-                    .get(project)
-                    .is_some_and(at)
-            {
-                this.close_parked_browser_tab(project, id, cx);
-            }
-            Closed::Done
-        });
-    }
-
-    /// Opens `tab` in the default browser, then `close`s it.
-    pub(crate) fn open_browser_page_externally(
-        &mut self,
-        tab: &BrowserTab,
-        page: Option<&gpui::Entity<CefSurface>>,
-        cx: &mut gpui::Context<Self>,
-        close: impl FnOnce(&mut Self, &mut Window, &mut gpui::Context<Self>) -> Closed + 'static,
-    ) {
-        match self.browser_tab_system_browser_url(&tab.url, tab.remote_machine_id.as_deref()) {
-            Ok(url) => self.open_outside(Leaving::web(url, page, close), cx),
-            Err(reason) => {
-                self.dispatch_gpui_app_modal_toast(
-                    "info",
-                    "Can't open this page in your browser",
-                    &reason,
-                    cx,
-                );
-            }
-        }
+                Closed::Done
+            },
+        );
     }
 
     pub(crate) fn show_browser_tab_context_menu(

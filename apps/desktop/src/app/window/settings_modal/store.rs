@@ -178,6 +178,11 @@ impl SettingsValues {
         }
     }
 
+    /// Whether this is the same snapshot, so nothing in it changed.
+    pub(crate) fn is(&self, other: &SettingsValues) -> bool {
+        Rc::ptr_eq(&self.settings, &other.settings)
+    }
+
     /// The stored object.
     pub(crate) fn map(&self) -> &Map<String, Value> {
         &self.settings

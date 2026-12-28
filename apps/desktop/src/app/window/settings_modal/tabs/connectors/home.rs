@@ -10,7 +10,7 @@ use super::super::super::store::store_gxserver_rpc;
 use super::ConnectorsTab;
 use super::data::{busy_key, flag, list, text};
 use super::look::{
-    agent_icon, agent_label, app_icon, audience, cell, has_way, nav_row, some_names, through,
+    agent_icon, agent_label, app_icon, audience, brings, cell, nav_row, some_names, through,
 };
 use super::view::View;
 use super::widgets::{detail, note_row};
@@ -398,7 +398,7 @@ impl ConnectorsTab {
             let agent_id = text(&agent, "id");
             let mut names: Vec<String> = rows_of_map
                 .iter()
-                .filter(|row| has_way(cell(row, &agent), "claudeAi"))
+                .filter(|row| brings(cell(row, &agent)))
                 .map(|row| text(row, "name"))
                 .collect();
             for server in found.iter().filter(|f| text(f, "agentId") == agent_id) {

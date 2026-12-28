@@ -36,11 +36,27 @@ use super::gx_rpc;
 use crate::GhostexGpuiApp;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 
-/// How long an answer can be taken back, as Catch up's (gx-chat-core `inbox_catch_up/held.rs`).
-pub(crate) const UNDO: Duration = Duration::from_millis(5_000);
+/// How long an answer can be taken back: as long as Unsend is set to (Settings > Chat), zero while
+/// it is off, as in a chat's own Inbox (gx-chat-core `inbox_catch_up/held.rs`). What tells no agent
+/// (Seen, Snooze, Dismiss) has at least the five seconds it always had.
+fn undo_for(answers: &[InboxAnswer]) -> Duration {
+    const QUIET: Duration = Duration::from_millis(5_000);
+    let setting = Duration::from_millis(crate::app::gx_chat::undo_wait_ms());
+    let quiet =
+        |answer: &InboxAnswer| ghostex_gx_chat_core::extras::inbox_undo::is_quiet(&answer.command);
+    if answers.iter().all(quiet) {
+        setting.max(QUIET)
+    } else {
+        setting
+    }
+}
+
 /// How long a press that takes many rows can be taken back from the list, as in the chat
 /// (gx-chat-core `UNDO_TOAST_MS`) and on the phone; in Catch up, as long as it is open.
-const UNDO_MANY: Duration = Duration::from_millis(8_000);
+fn undo_many() -> Duration {
+    const MANY: Duration = Duration::from_millis(8_000);
+    Duration::from_millis(crate::app::gx_chat::undo_wait_ms()).max(MANY)
+}
 /// How soon a list that could not be read is asked for again, and the longest it comes to wait.
 const RETRY_FIRST: Duration = Duration::from_secs(2);
 const RETRY_LONGEST: Duration = Duration::from_secs(60);
@@ -78,12 +94,19 @@ pub(crate) struct HeldInboxAnswer {
     id: String,
     /// Each answer's own id, and its item.
     answers: Vec<(String, InboxItemRef)>,
-    /// "Allow: Send the test order".
+    /// What was done, and on the next line what it was done to (`done_words`).
     pub(crate) words: String,
     until: Instant,
+    /// What the reader wrote, when this was a reply.
+    reply: Option<String>,
     /// The word of a computer's list that says it can bring these back after their wait too:
     /// `restores` for what was only seen, `restoresClosed` for snoozed and dismissed.
     way_back: Option<&'static str>,
+}
+
+/// The two lines of an Undo notice, "Sent: The street" and the item's title.
+pub(crate) fn done_words(what: &str, title: &str) -> String {
+    format!("{what}\n{title}")
 }
 
 /// How many presses the page can go back through.
@@ -113,6 +136,8 @@ pub(crate) struct InboxHost {
     leaving: Vec<InboxItemRef>,
     asked: Vec<asked::AskedPage>,
     held: Vec<HeldInboxAnswer>,
+    /// The words of the replies that were taken back or did not go through, for their boxes.
+    unsent: Vec<(InboxItemRef, String)>,
     /// The items whose account this device can't sign in, and the words that say where to.
     sign_in_there: Vec<(InboxItemRef, String)>,
     /// The presses of Snooze all that were undone, for the ones still going out.
@@ -129,6 +154,12 @@ pub(crate) struct InboxHost {
 impl InboxHost {
     pub(crate) fn list(&self) -> Rc<InboxList> {
         self.joined.clone()
+    }
+
+    /// Whether Catch up shows what was done last, with its Undo.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn run_is_open(&self) -> bool {
+        self.run.is_some()
     }
 
     /// The newest press, and whether it can still be taken back.
@@ -158,6 +189,12 @@ impl InboxHost {
         self.held.push(held);
         let over = self.held.len().saturating_sub(HELD_MOST);
         self.held.drain(..over);
+    }
+
+    /// Keeps the words of a reply to `item` that nobody got.
+    fn keep_words(&mut self, item: &InboxItemRef, words: String) {
+        self.unsent.retain(|(own, _)| own != item);
+        self.unsent.push((item.clone(), words));
     }
 
     /// What was done before the page was left is not named again.
@@ -424,8 +461,14 @@ impl GhostexGpuiApp {
             self.gx_store_answer_approval(answer, cx);
         }
         let host = &mut self.gx_store.inbox;
-        let wait = if undo.is_some() { UNDO.as_millis() } else { 0 };
+        let wait = undo_for(&answers);
+        let undo = undo.filter(|_| !wait.is_zero());
+        let wait_ms = if undo.is_some() { wait.as_millis() } else { 0 };
         let way_back = answers.iter().all(is_seen).then_some("restores");
+        let reply = match answers.as_slice() {
+            [answer] => answer.command["text"].as_str().map(str::to_string),
+            _ => None,
+        };
         let mut held = Vec::new();
         let mut calls: BTreeMap<MachineId, Vec<(InboxItemRef, Value)>> = BTreeMap::new();
         for answer in answers {
@@ -442,7 +485,7 @@ impl GhostexGpuiApp {
                 "offer": answer.offer,
                 "command": answer.command,
                 "answerId": answer_id,
-                "waitMs": wait as u64,
+                "waitMs": wait_ms as u64,
             });
             let machine = session.machine.clone();
             host.leaving.push(answer.item.clone());
@@ -460,11 +503,12 @@ impl GhostexGpuiApp {
                 id,
                 answers: held,
                 words,
-                until: Instant::now() + UNDO,
+                until: Instant::now() + wait,
+                reply,
                 way_back,
             });
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(UNDO).await;
+                cx.background_executor().timer(wait).await;
                 let _ = this.update(cx, |_, cx| cx.notify());
             })
             .detach();
@@ -523,15 +567,20 @@ impl GhostexGpuiApp {
     fn gx_store_let_go_of_held(&mut self, item: &InboxItemRef, left: &[InboxItemRef]) {
         let host = &mut self.gx_store.inbox;
         let mut over = Vec::new();
+        let mut words = None;
         // Several at once that still wait have sent none.
         for held in (host.held.iter_mut()).filter(|held| !held.answers.is_empty()) {
             held.answers
                 .retain(|(_, own)| own != item && !left.contains(own));
             if held.answers.is_empty() {
                 over.push(held.id.clone());
+                words = held.reply.take().or(words);
             }
         }
         host.held.retain(|held| !over.contains(&held.id));
+        if let Some(words) = words {
+            host.keep_words(item, words);
+        }
         if let Some(open) = &mut host.run {
             for sent in &over {
                 open.change().undo_failed(sent);
@@ -568,6 +617,9 @@ impl GhostexGpuiApp {
         }
         host.leaving
             .retain(|leaving| !held.answers.iter().any(|(_, item)| item == leaving));
+        if let (Some(words), [(_, item)]) = (held.reply, held.answers.as_slice()) {
+            host.keep_words(item, words);
+        }
         let mut undos: BTreeMap<MachineId, Vec<Value>> = BTreeMap::new();
         for (answer_id, item) in held.answers {
             let restore = restore_params(&item);
