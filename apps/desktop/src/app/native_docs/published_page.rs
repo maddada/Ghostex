@@ -24,6 +24,7 @@ use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::open_link_outside::LinkIn;
 use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
+use crate::app::pending_actions::PageSentFrom;
 use crate::cef;
 use crate::prelude::*;
 
@@ -338,6 +339,15 @@ impl GhostexGpuiApp {
                 let _ = app.update(cx, |this, cx| this.native_docs_close_asked_page(&url, cx));
             })
         };
+        let show_again: Rc<dyn Fn(&mut App)> = {
+            let app = cx.weak_entity();
+            let (url, machine_id) = (page_url.clone(), page_machine_id.clone());
+            Rc::new(move |cx| {
+                let _ = app.update(cx, |this, cx| {
+                    this.native_docs_show_page_again(&url, machine_id.clone(), cx)
+                });
+            })
+        };
         let ask_changes: Rc<dyn Fn(&serde_json::Value, &mut gpui::App)> = {
             let app = cx.weak_entity();
             let url = page_url.clone();
@@ -353,6 +363,7 @@ impl GhostexGpuiApp {
             page_url,
             page_machine_id,
             change_sent,
+            show_again,
             ask_changes,
             cx,
         );
@@ -389,8 +400,52 @@ impl GhostexGpuiApp {
                 .and_then(|machine_id| self.gpui_remote_gxserver_request_target(machine_id)),
             machine_id,
             title: if title.is_empty() { "Page" } else { title }.to_string(),
+            sent_from: self.native_docs_page_sent_from(&page.url, page.remote_project.as_ref(), cx),
         };
         crate::app::page_change_box::take_page_message(self, page, message, cx);
+    }
+
+    fn native_docs_page_sent_from(
+        &self,
+        url: &str,
+        remote: Option<&GpuiRemoteProjectReference>,
+        cx: &Context<Self>,
+    ) -> PageSentFrom {
+        let app = cx.weak_entity();
+        let url = url.to_string();
+        let machine_id = remote.map(|remote| remote.remote_machine_id.clone());
+        PageSentFrom::Page(Rc::new(move |cx| {
+            let _ = app.update(cx, |this, cx| {
+                this.native_docs_show_page_again(&url, machine_id.clone(), cx)
+            });
+        }))
+    }
+
+    /// Undo on what the page at `url` sent: it opens again, or is loaded again where it is still
+    /// open, as it says there that it was sent.
+    fn native_docs_show_page_again(
+        &mut self,
+        url: &str,
+        machine_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .native_docs_active_page()
+            .is_some_and(|page| page.url == url)
+            && let Some(surface) = self
+                .native_docs
+                .page_surface
+                .as_ref()
+                .and_then(|page| page.upgrade())
+        {
+            surface.update(cx, |surface, _| surface.reload());
+            return;
+        }
+        let remote = machine_id.map(|remote_machine_id| GpuiRemoteProjectReference {
+            remote_machine_id,
+            project_id: String::new(),
+        });
+        self.open_linked_visual_page(url.to_string(), remote, cx);
     }
 
     /// Closes the page at `url`, which the reader just asked to be changed.

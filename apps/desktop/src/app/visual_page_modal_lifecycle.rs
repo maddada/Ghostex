@@ -412,7 +412,7 @@ impl GhostexGpuiApp {
     /// CDXC:RemoteMachines 2026-12-10 WHY:
     /// User, on the MacBook: "this doesn't load from my macbook pls fix http://127.0.0.1:51878/visual/a597dda6…", a link inside m7-arch's "While you were away" page to another of its pages. The link was rightly moved onto this computer's tunnel to m7-arch (51878), then opened as a web link in the Browser of the remote project on screen, which sends every 127.0.0.1 address through that computer (helpers/remote/browser_route.rs), so it dialled 51878 on m7-arch, where nothing listens. A page's link to a page now opens as the page it is, as a chat link to one does (CDXC:SessionChat 2026-10-26 in session_chat/host_actions.rs).
     /// SEE-ALSO: server/src/visual_pages/theme.rs `PAGE_BOOTSTRAP` (gxserver sends such a link to the address that served the page).
-    fn open_linked_visual_page(
+    pub(crate) fn open_linked_visual_page(
         &mut self,
         url: String,
         remote_project: Option<GpuiRemoteProjectReference>,

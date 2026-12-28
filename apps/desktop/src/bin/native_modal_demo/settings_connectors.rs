@@ -4,9 +4,13 @@
 use serde_json::Value;
 
 const CONNECTORS_ENV: &str = "GHOSTEX_NATIVE_MODAL_DEMO_CONNECTORS_ENV";
-const PATHS: [&str; 5] = [
+const PATHS: [&str; 9] = [
     "/api/readConnectors",
     "/api/readConnectorsMap",
+    "/api/signInClaudeSlack",
+    "/api/finishClaudeSlackSignIn",
+    "/api/cancelClaudeSlackSignIn",
+    "/api/signOutClaudeSlack",
     "/api/signInConnectorCli",
     "/api/cancelConnectorCliSignIn",
     "/api/signOutConnectorCli",

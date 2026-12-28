@@ -27,9 +27,25 @@ pub fn flow_connected_apps(map: &Value) -> Vec<FlowHeld> {
     let rows = workspaces
         .iter()
         .flat_map(|workspace| list(&workspace["rows"]));
-    for row in rows.filter(|row| row["inHub"] == true) {
+    for row in rows {
         let text = |key: &str| row[key].as_str().unwrap_or_default().to_string();
         let (service, name) = (text("service"), text("name"));
+        // An app the workspace's Claude accounts are signed in to themselves (Slack).
+        let on_accounts = row["cells"].as_object().is_some_and(|cells| {
+            cells
+                .values()
+                .any(|cell| list(&cell["ways"]).iter().any(|way| way == "signedIn"))
+        });
+        if on_accounts && !service.is_empty() && apps.iter().all(|known| known.id != service) {
+            apps.push(FlowHeld {
+                id: service.clone(),
+                name: name.clone(),
+                also: None,
+            });
+        }
+        if row["inHub"] != true {
+            continue;
+        }
         for source in list(&row["sources"]) {
             let source = source.as_str().unwrap_or_default();
             let label = source.split_once(" \u{b7} ").map(|(_, label)| label);

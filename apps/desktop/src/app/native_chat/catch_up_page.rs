@@ -25,6 +25,7 @@ use super::state::NativeChatView;
 use crate::app::element::CefSurface;
 use crate::app::helpers::GpuiRemoteProjectReference;
 use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
+use crate::app::pending_actions::PageSentFrom;
 use crate::app::visual_page_modal_lifecycle::{
     ResolvedVisualPageUrl, resolve_visual_page_url_with_target, visual_page_reader_url,
 };
@@ -55,6 +56,8 @@ pub(super) struct CatchUpPage {
     find: crate::app::page_find_bar::PageFind,
     /// Whether Broadcast mode was on when the page was last loaded.
     broadcast_loaded: bool,
+    /// The page was sent and taken back, and the browser still shows it as sent.
+    again: bool,
     /// The page's "Ask for changes" box, under it (app/page_change_box.rs).
     pub(super) change_box: ChangeBoxSlot,
     /// What the browser was given of the background behind it (look.rs).
@@ -198,12 +201,16 @@ impl NativeChatView {
                     );
                 });
             }
-            if flipped || url_changed {
+            let base_changed =
+                self.board.catch_up_page.load_url.split('#').next() != load.split('#').next();
+            let again = std::mem::take(&mut self.board.catch_up_page.again) && !base_changed;
+            if flipped || url_changed || again {
                 self.keep_catch_up_backdrop(cx);
             }
+            if again {
+                CefSurface::hold_until_first_paint(&surface, cx);
+            }
             if url_changed {
-                let base_changed =
-                    self.board.catch_up_page.load_url.split('#').next() != load.split('#').next();
                 self.board.catch_up_page.url = resolved_url;
                 self.board.catch_up_page.load_url = load.clone();
                 if base_changed {
@@ -220,6 +227,9 @@ impl NativeChatView {
                 if !surface.read(cx).is_visible() {
                     surface.update(cx, |surface, _| surface.set_visible(true));
                 }
+            }
+            if again {
+                surface.update(cx, |surface, _| surface.reload());
             }
             if self.look_mut().wants_picture() {
                 self.picture_new_page(cx);
@@ -423,6 +433,7 @@ impl NativeChatView {
                                                 &body,
                                                 subject,
                                                 machine_id,
+                                                PageSentFrom::CatchUp(chat.clone()),
                                                 cx,
                                             );
                                         });
@@ -464,6 +475,21 @@ impl NativeChatView {
         self.invoke(json!({"type": "inboxCatchUp", "op": "sent"}), cx);
     }
 
+    /// Undo on a page sent from here (`undoPage`): it is loaded again when its card is back, as it
+    /// still looks sent, or opens on its own when Catch up is closed (`reopen`).
+    pub(super) fn undo_catch_up_page(&mut self, params: &Value, cx: &mut Context<Self>) {
+        let page_id = params["pageId"].as_str().unwrap_or_default().to_string();
+        let page = &mut self.board.catch_up_page;
+        page.again = crate::app::window::visual_page_modal::page_id(&page.load_url)
+            .is_some_and(|id| id.eq_ignore_ascii_case(&page_id));
+        let machine = self.config.machine_id.clone();
+        let reopen = params["reopen"] == true;
+        cx.defer(move |cx| {
+            crate::app::pending_actions::undo_page(&page_id, Some(&machine), reopen, cx)
+        });
+        cx.notify();
+    }
+
     /// The page's "Ask for changes" (app/page_change_box.rs), from the page on screen only.
     fn take_change_box_message(
         &mut self,
@@ -498,6 +524,7 @@ impl NativeChatView {
             machine_id,
             remote,
             title: if title.is_empty() { "Page" } else { title }.to_string(),
+            sent_from: PageSentFrom::CatchUp(cx.weak_entity()),
         };
         crate::app::page_change_box::take_page_message(self, page, message, cx);
     }
