@@ -360,7 +360,7 @@
  "Add a link": "Добавить ссылку",
  "Add a project": "Добавить проект",
  "Add a screenshot of your window if you like, then press Create.": "При желании добавьте снимок окна, затем нажмите «Создать».",
- "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.": "Добавляет вкладку-звезду в начало панели зон, которая собирает все проекты, над которыми вы сейчас работаете, из всех зон (любой проект с занятой или ожидающей сессией или использованный за последние 8 часов), чтобы переключаться между ними, не меняя зону. Щёлкните звезду правой кнопкой, чтобы скрыть её.",
+ "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy session, one that started waiting for you in the last 24 hours, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.": "Добавляет вкладку-звезду в начало панели зон, которая собирает все проекты, над которыми вы сейчас работаете, из всех зон (любой проект с занятой сессией, с сессией, которая ждёт вас меньше 24 часов, или использованный за последние 8 часов), чтобы переключаться между ними, не меняя зону. Щёлкните звезду правой кнопкой, чтобы скрыть её.",
  "Add a step": "Добавить шаг",
  "Add a terminal or browser action that should be available in every project.": "Добавьте действие терминала или браузера, доступное в каждом проекте.",
  "Add a terminal or browser action.": "Добавьте действие терминала или браузера.",
@@ -10203,5 +10203,8 @@
  "Minimize window": "Свернуть окно",
  "Restore window": "Восстановить окно",
  "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Если на экране есть панель, X в углу окна спрашивает, закрыть окно или только панель. Alt+F4 и панель задач закрывают окно сразу.",
- "Your chats keep running, and the panes are back when you open Ghostex again.": "Чаты продолжат работать, а панели вернутся, когда вы снова откроете Ghostex."
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "Чаты продолжат работать, а панели вернутся, когда вы снова откроете Ghostex.",
+ "Pop-ups": "Всплывающие сообщения",
+ "Pop-ups stay for": "Показывать всплывающие сообщения",
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Сколько секунд всплывающее сообщение остаётся на экране, от 1 до 60. Оно остаётся дольше, пока на него наведён указатель. У сообщений с кнопкой «Отменить» своё время."
 }

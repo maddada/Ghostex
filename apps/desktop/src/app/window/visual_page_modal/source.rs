@@ -121,6 +121,7 @@ impl GpuiVisualPageModalWindow {
                 let starred = status["starred"].as_bool();
                 let sender = super::sender::PageSender::of(&status);
                 if status["refreshable"] != true && questions_left.is_none() {
+                    let _ = this.update(cx, |this, cx| this.sender_settled(cx));
                     return;
                 }
                 let changed = status["refreshable"] == true && status["changed"] == true;
@@ -134,6 +135,7 @@ impl GpuiVisualPageModalWindow {
                         this.sender = sender;
                         cx.notify();
                     }
+                    this.sender_settled(cx);
                     if starred.is_some() && this.page_starred != starred {
                         this.page_starred = starred;
                         menu_changed = true;

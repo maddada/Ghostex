@@ -1199,6 +1199,11 @@ impl Render for ThemeTab {
                 .map(|section| PageBlock::section("artwork", section)),
         );
         blocks.extend(self.customize_blocks(&t, window, cx));
+        // A search shows it here; while browsing it is in the fold below.
+        blocks.extend(
+            self.pop_ups_section(&t, window, cx)
+                .map(|section| PageBlock::section("popUps", section)),
+        );
         // The Power User Flags of this page, in the fold at its bottom (CDXC:Settings 2026-11-27 in
         // search.rs). Only the sections that hold a flag are drawn again.
         if !t.searching {
@@ -1232,6 +1237,10 @@ impl Render for ThemeTab {
                     }),
                 );
             }
+            flag_blocks.extend(
+                self.pop_ups_section(&flags, window, cx)
+                    .map(|section| PageBlock::section("popUps", section)),
+            );
             super::super::fields::push_power_user_flags(
                 &self.store,
                 &p,

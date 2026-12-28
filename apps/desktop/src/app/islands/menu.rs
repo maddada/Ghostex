@@ -182,7 +182,8 @@ impl IslandsStage {
             let bars = self.bars.borrow();
             let button = !bare && in_front && bars.get(&tile).is_some_and(|bar| bar.outside);
             let web = face.is_some_and(|page| page.web);
-            groups.push(page_rows(page.id, muted, web && !button, row));
+            let duplicate = tab.is_some() && face.is_some_and(|page| !page.empty);
+            groups.push(page_rows(page.id, muted, web && !button, duplicate, row));
         }
         if let Some(content) = content
             && let Some(face) = self.face(content.id)
