@@ -114,6 +114,11 @@ fn statuses_kind(id: &str) -> StatusesKind {
     }
 }
 
+/// What the fold of the section `id` goes by here.
+pub(super) fn section_name(id: &str) -> &'static str {
+    statuses_kind(id).section
+}
+
 /// A status row's mark and colour, shared by its Inbox row and its opened card so the two always
 /// match: a to-do style status the to-do's checkbox (a suggestion its type's icon), a page the file, in
 /// Finished's green when the row sits under Finished, else gray.
@@ -305,17 +310,11 @@ impl NativeChatView {
                 turn,
                 p,
             ))
-            .when(line_above, |header| {
-                header.child(dock_group_line(p))
-            })
+            .when(line_above, |header| header.child(dock_group_line(p)))
             .child(self.board.dock_opened.row())
             .on_click(cx.listener(move |this, _, _, cx| {
-                let next_open = this.toggle_optimistic_dock_section(kind.section, core_open, cx);
-                let mut command = serde_json::json!({ "type": "inboxStatuses", "op": if next_open { "unfold" } else { "fold" } });
-                if let Some(id) = kind.id {
-                    command["section"] = serde_json::json!(id);
-                }
-                this.invoke(command, cx);
+                let open = this.effective_dock_section_open(kind.section, core_open);
+                this.press_dock_section(kind.section, open, cx);
             }));
         let mut out = vec![header.into_any_element()];
         if open || motion.is_some() {

@@ -555,11 +555,8 @@ impl NativeChatView {
             .when(line_above, |header| header.child(dock_group_line(p)))
             .child(self.board.dock_opened.row())
             .on_click(cx.listener(|this, _, _, cx| {
-                this.free_inbox_height();
-                if !this.expanded.remove(DOCK_SNOOZED_ROWS) {
-                    this.expanded.insert(DOCK_SNOOZED_ROWS.to_string());
-                }
-                this.notify_composer(cx);
+                let open = this.expanded.contains(DOCK_SNOOZED_ROWS);
+                this.press_dock_section(DOCK_SNOOZED_ROWS, open, cx);
             }));
         let mut out = vec![line.into_any_element()];
         if open || motion.is_some() {

@@ -7,6 +7,16 @@ use std::rc::Rc;
 use super::*;
 
 impl NativeChatView {
+    pub(super) fn dock_recent_open(&self) -> bool {
+        [
+            DOCK_RECENT_ROWS,
+            DOCK_LEGACY_DONE_ROWS,
+            DOCK_LEGACY_ANSWERED_ROWS,
+        ]
+        .iter()
+        .any(|key| self.expanded.contains(*key))
+    }
+
     /// The collapsible Recent drawer below Snoozed: combines recently handled asks/approvals/to-dos
     /// and work finished in the latest turn, newest first, with the Done check icon, "Recent",
     /// count badge and chevron. Collapsed by default; migrates legacy Done/Handled open state on
@@ -21,9 +31,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let s = p.scale;
-        let open = self.expanded.contains(DOCK_RECENT_ROWS)
-            || self.expanded.contains(DOCK_LEGACY_DONE_ROWS)
-            || self.expanded.contains(DOCK_LEGACY_ANSWERED_ROWS);
+        let open = self.dock_recent_open();
         let (motion, turn) = self.dock_fold(DOCK_RECENT_MOTION, open, cx);
         let line_above = above && (open || motion.is_some() || *open_above);
         *open_above = open || motion.is_some();
@@ -67,14 +75,8 @@ impl NativeChatView {
             .when(line_above, |header| header.child(dock_group_line(p)))
             .child(self.board.dock_opened.row())
             .on_click(cx.listener(|this, _, _, cx| {
-                this.free_inbox_height();
-                let was_open = this.expanded.remove(DOCK_RECENT_ROWS)
-                    | this.expanded.remove(DOCK_LEGACY_DONE_ROWS)
-                    | this.expanded.remove(DOCK_LEGACY_ANSWERED_ROWS);
-                if !was_open {
-                    this.expanded.insert(DOCK_RECENT_ROWS.to_string());
-                }
-                this.notify_composer(cx);
+                let open = this.dock_recent_open();
+                this.press_dock_section(DOCK_RECENT_ROWS, open, cx);
             }));
         let mut out = vec![line.into_any_element()];
         if open || motion.is_some() {
