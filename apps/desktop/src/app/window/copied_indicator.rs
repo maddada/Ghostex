@@ -267,7 +267,10 @@ fn pointer_position(cx: &mut App) -> Option<Point<Pixels>> {
         // view, which take the mouse events, and React pages copy from exactly there.
         let (mut x, mut y) = (0f64, 0f64);
         if unsafe { GhostexGpuiPointerScreenLocation(&mut x, &mut y) } {
-            return Some(point(px(x as f32), px(y as f32)));
+            return Some(point(
+                px(crate::app::app_zoom::from_system_points(x)),
+                px(crate::app::app_zoom::from_system_points(y)),
+            ));
         }
     }
     let window = cx.active_window()?;
