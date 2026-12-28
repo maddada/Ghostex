@@ -11106,7 +11106,6 @@
         "flow",
         "allPanes",
         "search",
-        "livePages",
         "heyGhostex",
         "allAutomations",
         "hermes",
@@ -11134,7 +11133,6 @@
         "flow",
         "allPanes",
         "search",
-        "livePages",
         "settings"
       ],
       "agentWritable": false
