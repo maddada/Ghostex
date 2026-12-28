@@ -456,7 +456,9 @@ impl GhostexGpuiApp {
             fullscreen: window.is_fullscreen(),
             window_active: window.is_window_active(),
             getting_started: self.getting_started_rail_percent(cx),
-            overview: self.islands_overview_shown(cx),
+            overview: self
+                .sidebar_rail_item_state(RAIL_ALL_PANES_ITEM, cx)
+                .showing,
         };
 
         let app = cx.weak_entity();
@@ -964,6 +966,8 @@ impl GhostexGpuiApp {
         // The chord goes last, where the tooltip draws a trailing "(⌘P)" as its key icons.
         let tooltip = match rail_item_hotkey(&key) {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
+            // The web build has no Flow, so no overview.
+            #[cfg(not(ghostex_web))]
             None if key == RAIL_ALL_PANES_ITEM => {
                 let keys = crate::app::islands::overview_chord_label();
                 format!("{} ({keys})", ghostex_i18n::tr(&name))
