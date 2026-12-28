@@ -20,27 +20,15 @@ pub(crate) fn rest_mark(row: &Value) -> Option<String> {
     })
 }
 
-/// The space at each side of a mark's words.
-pub(crate) const MARK_GAP: f32 = 8.0;
-
 /// A row's time takes at least this much ("59m"), so the marks before it stand under each other.
 pub(crate) const AGE_WIDTH: f32 = 28.0;
 
-/// [`rest_mark`]'s words as a small pill, no taller than the row's own line.
-pub(crate) fn mark_pill(
-    words: String,
-    scale: f32,
-    fill: gpui::Hsla,
-    ink: gpui::Hsla,
-) -> AnyElement {
+/// [`rest_mark`]'s words, plain like the time after them and in the title's colour.
+pub(crate) fn mark_text(words: String, size: gpui::Pixels, ink: gpui::Hsla) -> AnyElement {
     div()
         .flex_shrink_0()
         .whitespace_nowrap()
-        .px(px(MARK_GAP * scale))
-        .rounded_full()
-        .bg(fill)
-        .text_size(px(12.0 * scale))
-        .line_height(px(19.0 * scale))
+        .text_size(size)
         .text_color(ink)
         .child(words)
         .into_any_element()

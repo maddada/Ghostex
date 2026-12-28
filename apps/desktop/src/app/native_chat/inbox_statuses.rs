@@ -616,9 +616,9 @@ impl NativeChatView {
         let at_rest = !self.row_pointed_at(&menu_key) && !self.dock_row_menu_open(&menu_key);
         let mark_words = super::row_rest::rest_mark(row).filter(|_| at_rest);
         let end_room = if at_rest {
-            let mark_room = mark_words.as_ref().map_or(0.0, |words| {
-                dock_text_width(words, 12.0, p, cx) + 2.0 * super::row_rest::MARK_GAP + DOCK_GAP
-            });
+            let mark_room = mark_words
+                .as_ref()
+                .map_or(0.0, |words| dock_text_width(words, 14.0, p, cx) + DOCK_GAP);
             let age = dock_text_width(&sent, 14.0, p, cx).max(super::row_rest::AGE_WIDTH);
             mark_room + age + DOCK_GAP
         } else {
@@ -707,9 +707,10 @@ impl NativeChatView {
             .child(mark)
             .child(label)
             .when(!at_rest, |line| line.child(act).child(stamp))
-            .children(mark_words.map(|words| {
-                super::row_rest::mark_pill(words, s, p.foreground.opacity(0.1), p.foreground)
-            }))
+            .children(
+                mark_words
+                    .map(|words| super::row_rest::mark_text(words, px(14.0 * s), p.foreground)),
+            )
             .when(at_rest, |line| {
                 line.child(
                     div()

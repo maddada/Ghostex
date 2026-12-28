@@ -5,6 +5,7 @@
 //!
 //! CDXC:Inbox 2026-12-28 DECISION:
 //! User: "please for the Review and for the pings we should show the time on the right side instead of showing to check over and over / also same for pings please / i dont like "to check" "to review"", and just before, of Review: "pls tell me which ask me to merge and which dont need my ok". So a row at rest is its icon, its title and its time, and only one that waits for a yes has a mark before the time: Merge?, Allow? or Secret. Supersedes the quiet word on every row of 2026-12-27 (To answer, To do, To check, "3 choices").
+//! User, on the pictures of it: "Make merge without the pill tho that's the only thing". So a mark is plain words in the title's colour, with nothing drawn around it.
 //! Merge? is never guessed: it stands on a status whose pull request is open and ready
 //! with nothing against it (server/src/session_needs_you/review.rs `settle_why`), where it goes by
 //! itself once the work is in, and on a question with a choice that merges ([`merges`]), where it

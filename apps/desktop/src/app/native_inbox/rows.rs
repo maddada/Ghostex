@@ -27,7 +27,7 @@ use super::parts::{
 };
 use crate::app::gx_store::done_words;
 use crate::app::native_chat::fonts::label_width;
-use crate::app::native_chat::{AGE_WIDTH, DISMISS_ICON, QUEUE_ICON, mark_pill, rest_mark};
+use crate::app::native_chat::{AGE_WIDTH, DISMISS_ICON, QUEUE_ICON, mark_text, rest_mark};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_hover_wash};
@@ -336,12 +336,7 @@ impl InboxPage {
                             })
                             .when(at_rest && !busy, |line| {
                                 line.children(rest_mark(row).map(|words| {
-                                    mark_pill(
-                                        words,
-                                        f32::from(at(1.0)),
-                                        hsla(p.raised),
-                                        hsla(p.foreground),
-                                    )
+                                    mark_text(words, at(ROW_TEXT), hsla(p.foreground))
                                 }))
                                 .child(
                                     div()

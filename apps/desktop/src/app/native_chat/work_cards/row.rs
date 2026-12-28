@@ -534,8 +534,8 @@ impl NativeChatView {
                     .whitespace_nowrap()
                     .text_color(p.muted)
                     .children(mark.map(|words| {
-                        let fill = p.foreground.opacity(0.1);
-                        crate::app::native_chat::mark_pill(words, s, fill, p.foreground)
+                        let size = px(PROSE_SIZE * s);
+                        crate::app::native_chat::mark_text(words, size, p.foreground)
                     }))
                     .child(
                         div()
