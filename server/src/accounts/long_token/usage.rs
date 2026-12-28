@@ -17,7 +17,7 @@
 //! No request is sent to Claude just to learn the numbers. A tiny one would answer, but it is
 //! usage of its own and may start a 5-hour window nobody asked for.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -41,7 +41,7 @@ const USAGE_HOLD: Duration = Duration::from_secs(15 * 60);
 /// A reading up to this old counts as current: the other computer sends one every 4 minutes.
 const CURRENT_FOR: chrono::Duration = chrono::Duration::minutes(15);
 /// A computer that has no token of the account is offered its readings again after this.
-const OFFER_AGAIN_AFTER: Duration = Duration::from_secs(30 * 60);
+const OFFER_AGAIN_AFTER: Duration = Duration::from_secs(10 * 60);
 /// Two resets of the same limit this close are the same window: they are rounded differently.
 const SAME_WINDOW: chrono::Duration = chrono::Duration::minutes(10);
 /// No limit of Claude's runs longer than a week.
@@ -90,6 +90,9 @@ enum Wants {
     NotUntil(Instant),
 }
 static WANTS: LazyLock<Mutex<HashMap<Key, Wants>>> = LazyLock::new(Default::default);
+
+/// The computers that were there at the last look.
+static SEEN: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 fn wants() -> std::sync::MutexGuard<'static, HashMap<Key, Wants>> {
     WANTS.lock().unwrap_or_else(|e| e.into_inner())
@@ -460,20 +463,39 @@ pub(crate) fn from_value(account: &DiscoveredAccount, id: &str) -> Value {
     }
 }
 
-/// Hands what this computer read itself to the computers that run the account on a token: those it
-/// gave one, and those the user connected in the app. A computer that was only linked for its
-/// agents (`ghostex computers add`) neither gets readings nor may send any.
-/// BLOCKING.
-pub(super) fn push(state: &AppState) {
-    let ticked = tokens::computers_on_tokens(&state.paths);
-    let computers: Vec<_> = crate::connected_computers::list()
+/// Whether a computer that gets readings is there again since the last look: it hears them at once,
+/// not at the next round.
+pub(super) fn someone_new(state: &AppState) -> bool {
+    let there: HashSet<String> = computers(&tokens::computers_on_tokens(&state.paths))
+        .into_iter()
+        .map(|computer| computer.server_id)
+        .collect();
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let new: Vec<_> = there.difference(&seen).cloned().collect();
+    wants().retain(|(_, server_id), _| !new.contains(server_id));
+    *seen = there;
+    !new.is_empty()
+}
+
+/// The computers that get readings and can be called now.
+fn computers(ticked: &[Key]) -> Vec<crate::connected_computers::ConnectedComputer> {
+    crate::connected_computers::list()
         .into_iter()
         .filter(|computer| {
             reachable(computer).is_ok()
                 && (crate::connected_computers::app_connected(&computer.server_id)
                     || ticked.iter().any(|(_, id)| *id == computer.server_id))
         })
-        .collect();
+        .collect()
+}
+
+/// Hands what this computer read itself to the computers that run the account on a token: those it
+/// gave one, and those the user connected in the app. A computer that was only linked for its
+/// agents (`ghostex computers add`) neither gets readings nor may send any.
+/// BLOCKING.
+pub(super) fn push(state: &AppState) {
+    let ticked = tokens::computers_on_tokens(&state.paths);
+    let computers = computers(&ticked);
     if computers.is_empty() {
         return;
     }
