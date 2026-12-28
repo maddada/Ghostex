@@ -28,6 +28,9 @@ pub(crate) struct DocsDrawerHost {
     /// Where the window is, in the main window's content coordinates: the list's frame, or the
     /// part of it a slide has uncovered so far.
     placed: Bounds<Pixels>,
+    /// Kept hidden for the next time (`hide_drawer_window`).
+    #[cfg(target_os = "linux")]
+    kept: bool,
 }
 
 impl DocsDrawerHost {
@@ -208,11 +211,19 @@ impl GhostexGpuiApp {
         let Some(drawer) = self.native_docs.drawer.as_mut() else {
             return;
         };
-        if drawer.placed == placed {
+        #[cfg(target_os = "linux")]
+        let comes_back = drawer.shown && std::mem::take(&mut drawer.kept);
+        #[cfg(not(target_os = "linux"))]
+        let comes_back = false;
+        if drawer.placed == placed && !comes_back {
             return;
         }
         drawer.placed = placed;
         place_drawer_window(drawer.window, drawer.native_view, main, parent, placed, cx);
+        #[cfg(target_os = "linux")]
+        if comes_back {
+            show_kept_drawer_window(drawer.window, drawer.native_view, cx);
+        }
     }
 
     /// Whether the drawer's window is out, or on its way out.
@@ -233,6 +244,10 @@ impl GhostexGpuiApp {
         if !drawer.shown && cfg!(target_os = "macos") {
             return;
         }
+        #[cfg(target_os = "linux")]
+        if std::mem::replace(&mut drawer.kept, true) {
+            return;
+        }
         drawer.shown = false;
         let (handle, native_view) = (drawer.window, drawer.native_view);
         let slide = if slide_away {
@@ -240,7 +255,7 @@ impl GhostexGpuiApp {
         } else {
             0.0
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
         {
             self.native_docs.drawer = None;
         }
@@ -311,12 +326,7 @@ impl GhostexGpuiApp {
                 // as it opens.
                 show: !cfg!(target_os = "macos"),
                 kind: gpui::WindowKind::PopUp,
-                // Clear outside its rounded corners when the window is not glass.
-                window_background: if window_glass_active() {
-                    WindowBackgroundAppearance::Blurred
-                } else {
-                    WindowBackgroundAppearance::Transparent
-                },
+                window_background: drawer_window_background(),
                 is_movable: false,
                 is_resizable: false,
                 is_minimizable: false,
@@ -369,6 +379,8 @@ impl GhostexGpuiApp {
                     native_view,
                     shown: true,
                     placed,
+                    #[cfg(target_os = "linux")]
+                    kept: false,
                 });
                 app.native_docs_watch_outside_clicks(cx);
                 // The list may have closed while the window was opening; the next sync hides it.
@@ -489,6 +501,15 @@ impl GhostexGpuiApp {
                     .child(list),
             )
             .into_any_element()
+    }
+}
+
+/// Clear outside its rounded corners when the window is not glass.
+fn drawer_window_background() -> WindowBackgroundAppearance {
+    if window_glass_active() {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Transparent
     }
 }
 
@@ -638,9 +659,39 @@ fn hide_drawer_window(
     unsafe { GhostexGpuiDocsDrawerHide(native_view, slide_seconds) };
 }
 
+/// Takes the window off the screen and keeps it for the next time, as AppKit does on macOS.
+///
+/// CDXC:Docs 2026-12-28 WHY:
+/// It used to close, and the next show opened a new one. Closing it destroys its Vulkan swapchain, and NVIDIA's driver (620.73) sometimes did not come back from that: the whole app stood still for 20 seconds or for good, some of those times with an Xid 32 in the kernel log.
+#[cfg(target_os = "linux")]
+fn hide_drawer_window(
+    _: gpui::WindowHandle<gpui_component::Root>,
+    native_view: *mut std::ffi::c_void,
+    _: f64,
+    _: &mut gpui::App,
+) {
+    crate::app::ghostex_capture::platform::hide_window(native_view as usize);
+}
+
+/// Puts a kept window back on the screen, with the background a new one would open with.
+#[cfg(target_os = "linux")]
+fn show_kept_drawer_window(
+    handle: gpui::WindowHandle<gpui_component::Root>,
+    native_view: *mut std::ffi::c_void,
+    cx: &mut gpui::App,
+) {
+    // Another Ghostex window's list may have had the glass since.
+    set_docs_drawer_glass_window(Some(handle.into()));
+    let _ = handle.update(cx, |_, window, _| {
+        window.set_background_appearance(drawer_window_background());
+        window.refresh();
+    });
+    crate::app::ghostex_capture::platform::show_window(native_view as usize, false);
+}
+
 /// Without an AppKit slide there is nothing to keep the window for: it closes, and the next show
 /// opens a new one.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 fn hide_drawer_window(
     handle: gpui::WindowHandle<gpui_component::Root>,
     _: *mut std::ffi::c_void,
