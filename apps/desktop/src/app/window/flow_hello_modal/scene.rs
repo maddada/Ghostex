@@ -64,6 +64,7 @@ fn project(c: &Colors, project: &Project, top: f32, lit: impl Fn(usize) -> f32) 
         .absolute()
         .left(px(16.0))
         .top(px(top))
+        .w(px(SIDEBAR - 24.0))
         .flex()
         .items_center()
         .gap(px(7.0))
@@ -71,8 +72,13 @@ fn project(c: &Colors, project: &Project, top: f32, lit: impl Fn(usize) -> f32) 
         .line_height(px(16.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(c.muted))
-        .child(modal_icon("titlebar/folder.svg", 13.0, c.muted))
-        .child(words::tr_text(project.name));
+        .child(modal_icon("titlebar/folder.svg", 13.0, c.muted).flex_none())
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(words::tr_text(project.name)),
+        );
     let rows = project.chats.iter().enumerate().map(|(index, chat)| {
         row_at(top, index)
             .place()
