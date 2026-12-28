@@ -697,6 +697,8 @@ pub(crate) struct NativeChatView {
     /// Armed Delayed Send / Close After Done labels drawn on the working card, set by the app (session_chat_armed_actions.rs).
     pub(crate) armed_actions: Value,
     pub(crate) collapsed: FoldKeys,
+    /// The quiet lines kept open under a reader after the agent stopped (`quiet_view_hold.rs`).
+    pub(super) held_quiet_lines: std::collections::HashSet<String>,
     /// How each fenced block the reader has touched wraps; untouched Inbox blocks wrap by default.
     pub(super) code_wrap: Arc<HashMap<String, bool>>,
     /// React's remembered last choice (session-chat-code-wrap.ts (deleted 2026-10-01)): the blocks that
@@ -1225,6 +1227,7 @@ impl NativeChatView {
             detail_sync_scheduled: false,
             armed_actions: Value::Array(Vec::new()),
             collapsed: FoldKeys::default(),
+            held_quiet_lines: Default::default(),
             code_wrap: Arc::new(HashMap::new()),
             code_wrap_default: false,
             code_expanded: Arc::new(HashSet::new()),
@@ -2097,6 +2100,7 @@ impl NativeChatView {
         if !snapshot_changed {
             drop(drawn);
         } else {
+            self.hold_read_quiet_lines(&drawn);
             self.remeasure_changed_quiet_rows(&drawn);
             drop_off_main_thread(drawn, cx);
         }
