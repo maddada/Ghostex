@@ -1,12 +1,14 @@
-//! A swipe to the side over a page: the page's while it can use it, the strip's from its edge on.
+//! A swipe to the side over a page, or over a view that scrolls that way: theirs while they can use
+//! it, the strip's from their edge on.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use ghostex_islands_core::{Hit, Phase, Point, Route, Sideways};
-use gpui::App;
+use gpui::{App, Window};
 
 use super::stage::IslandsStage;
+use crate::app::window::native_modal_kit::sideways_room::sideways_room;
 use crate::cef::{CefBrowser, PageSwipe};
 
 /// A page too busy to say by then does not hold the strip up any longer.
@@ -22,13 +24,26 @@ pub(super) struct Asked {
 }
 
 impl IslandsStage {
-    /// Whose this swipe is, should it go to the side. The page is asked as the fingers come down.
-    pub(super) fn whose_swipe(&mut self, at: Point, phase: Phase, cx: &App) -> Sideways {
+    /// Whose this swipe is, should it go to the side. A page is asked as the fingers come down; it
+    /// cannot say in time for a notch of a mouse wheel, which is the strip's there.
+    pub(super) fn whose_swipe(
+        &mut self,
+        at: Point,
+        phase: Phase,
+        window: &Window,
+        cx: &App,
+    ) -> Sideways {
         if phase == Phase::Began {
             self.asked = self.ask_page_under(at, cx);
         }
-        let Some(asked) = &self.asked else {
-            return Sideways::Strip;
+        let Some(asked) = self.asked.as_ref().filter(|_| phase != Phase::Wheel) else {
+            return match sideways_room(window) {
+                Some(room) => Sideways::Scrolls {
+                    to_start: room.to_start,
+                    to_end: room.to_end,
+                },
+                None => Sideways::Strip,
+            };
         };
         match asked.question.uses_it() {
             Some(true) => Sideways::Content,
