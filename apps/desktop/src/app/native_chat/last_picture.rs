@@ -170,7 +170,7 @@ impl NativeChatView {
         }
         let top = self.list.logical_scroll_top();
         let scrolled_up = !self.list.is_following_tail();
-        let from = match scrolled_up {
+        let first = match scrolled_up {
             // A few rows above, so the reader's row is not the first one there is.
             true if count - top.item_ix.min(count) <= ROWS_WHEN_SCROLLED_UP => top
                 .item_ix
@@ -178,11 +178,12 @@ impl NativeChatView {
                 .min(count.saturating_sub(ROWS)),
             _ => count.saturating_sub(ROWS),
         };
+        let document = Arc::make_mut(&mut self.snapshot);
+        let from = ghostex_gx_chat_core::transcript::quiet_view::keep_rows_from(document, first);
         let reader = (scrolled_up && top.item_ix >= from).then(|| ListOffset {
             item_ix: top.item_ix - from,
             offset_in_item: top.offset_in_item,
         });
-        let document = Arc::make_mut(&mut self.snapshot);
         ghostex_gx_chat_core::extras::saved_copy::leave_out_what_may_be_over(document);
         // What lay over the chat is not there when it comes back.
         for key in [
