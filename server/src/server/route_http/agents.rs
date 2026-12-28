@@ -369,22 +369,34 @@ pub(super) async fn route_agents_http(
                 // `acp-host` on its own `/api/agentChatChannel` to steal or fake-ACK `"mode"`
                 // downgrades. Require the per-session host channel secret (which `acp-host`
                 // strips from the child subprocess environment before spawning the agent).
-                let agent_is_acp = params
-                    .get("agent")
-                    .and_then(Value::as_str)
-                    .is_some_and(|a| a.starts_with("acp:"));
-                let live_is_acp = crate::pi_chat_channel::live(own_project, own_session)
-                    .is_some_and(|info| info.agent.starts_with("acp:"));
-                let stored_is_acp =
-                    crate::acp::channel::session_is_acp_in_db(&state, own_project, own_session);
-                if agent_is_acp || live_is_acp || stored_is_acp {
-                    let provided = params.get("channelSecret").and_then(Value::as_str);
-                    if !crate::acp::channel::verify_channel_secret(
-                        &state.auth_token,
-                        own_project,
-                        own_session,
-                        provided,
-                    ) {
+                // Verify the secret first so authenticated `acp-host` traffic (the hot path)
+                // never touches SQLite, and short-circuit `agent_is_acp`/`live_is_acp` before
+                // running `session_is_acp_in_db` off the async runtime.
+                let provided = params.get("channelSecret").and_then(Value::as_str);
+                if !crate::acp::channel::verify_channel_secret(
+                    &state.auth_token,
+                    own_project,
+                    own_session,
+                    provided,
+                ) {
+                    let agent_is_acp = params
+                        .get("agent")
+                        .and_then(Value::as_str)
+                        .is_some_and(|a| a.starts_with("acp:"));
+                    let is_acp = agent_is_acp
+                        || crate::pi_chat_channel::live(own_project, own_session)
+                            .is_some_and(|info| info.agent.starts_with("acp:"))
+                        || {
+                            let state = state.clone();
+                            let pid = own_project.clone();
+                            let sid = own_session.clone();
+                            tokio::task::spawn_blocking(move || {
+                                crate::acp::channel::session_is_acp_in_db(&state, &pid, &sid)
+                            })
+                            .await
+                            .unwrap_or(true)
+                        };
+                    if is_acp {
                         return Ok(domain_error_response(
                             endpoint.path,
                             request_id,

@@ -1,0 +1,1 @@
+../../ai/zmx-wire-generation.md
