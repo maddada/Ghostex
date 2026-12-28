@@ -35,6 +35,8 @@ pub(crate) const READ_MEDIA_VOICE_SAMPLE_ENDPOINT: &str = "/api/readMediaVoiceSa
 pub(crate) const MEDIA_FILE_ROUTE_PREFIX: &str = "/api/media/file/";
 
 const TIMEOUT_SHORT: Duration = Duration::from_secs(20);
+/// The plans' own CLIs are started to ask whether they are signed in.
+const TIMEOUT_SIGN_IN: Duration = Duration::from_secs(40);
 const TIMEOUT_KEY: Duration = Duration::from_secs(90);
 const TIMEOUT_FILE: Duration = Duration::from_secs(60);
 
@@ -79,7 +81,7 @@ pub(crate) async fn handle_media_http(
         .unwrap_or_default();
 
     let result = match path {
-        READ_MEDIA_GEN_ENDPOINT => handle_read(&state).await,
+        READ_MEDIA_GEN_ENDPOINT => handle_read(&state, params).await,
         SET_MEDIA_GEN_KEY_ENDPOINT => handle_set_key(&state, params, caller).await,
         SET_MEDIA_GEN_CONFIG_ENDPOINT => handle_set_config(&state, params, caller).await,
         super::main_computer::SET_MEDIA_MAIN_COMPUTER_ENDPOINT => {
@@ -112,14 +114,24 @@ pub(crate) async fn handle_media_http(
     }
 }
 
-async fn handle_read(state: &AppState) -> Result<Value, DomainStateError> {
+async fn handle_read(
+    state: &AppState,
+    params: Map<String, Value>,
+) -> Result<Value, DomainStateError> {
     let media_main = pick::status_json(state);
-    let asked = json!({ "audio": true });
-    let mut payload = match call_main_if_remote(state, "readState", asked, TIMEOUT_SHORT).await {
+    let mut asked = params.clone();
+    asked.insert("audio".into(), json!(true));
+    let asked = Value::Object(asked);
+    let timeout = if asked["checkSignIn"] == true {
+        TIMEOUT_SIGN_IN
+    } else {
+        TIMEOUT_SHORT
+    };
+    let mut payload = match call_main_if_remote(state, "readState", asked, timeout).await {
         Ok(ForwardTarget::Remote(val)) => val,
         Ok(ForwardTarget::Local) => {
             let paths = state.paths.clone();
-            tokio::task::spawn_blocking(move || runner::local_read_state(&paths))
+            tokio::task::spawn_blocking(move || runner::local_read_state_for(&paths, &params))
                 .await
                 .map_err(|_| bad("Failed reading Media Gen state."))?
         }
@@ -198,7 +210,7 @@ async fn handle_set_config(
     if matches!(caller, Principal::Session { .. }) {
         return Err(DomainStateError {
             code: "forbidden",
-            message: "Agents can't change Media Gen settings directly. Change defaults or spend caps in Settings > Media Gen."
+            message: "Agents can't change Media Gen settings. The user changes models and limits in Settings > Media Gen."
                 .to_string(),
         });
     }

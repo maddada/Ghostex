@@ -310,6 +310,7 @@ fn catalog_model(row: Row) -> CatalogModel {
         notes: row.notes.to_string(),
         recommended: row.recommended,
         live: false,
+        price_is_a_guess: false,
     }
 }
 
@@ -435,6 +436,7 @@ fn voices_in(list: &Value) -> Vec<CatalogModel> {
                 notes: "From OpenRouter's list.".to_string(),
                 recommended: false,
                 live: true,
+                price_is_a_guess: false,
             })
         })
         .take(80)

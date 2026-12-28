@@ -51,6 +51,7 @@ fn row(
         notes: notes.to_string(),
         recommended,
         live: false,
+        price_is_a_guess: false,
     }
 }
 
@@ -493,6 +494,11 @@ pub fn fetch_live_openrouter_models(api_key: &str, force: bool) -> Vec<CatalogMo
             } else {
                 vec![MediaKind::Video]
             };
+            let price = if kind == MediaKind::Video {
+                price_sec
+            } else {
+                price_img
+            };
             let price_label = match (kind, price_img, price_sec) {
                 (MediaKind::Video, _, Some(s)) if s > 0.0 => {
                     format!("~${s:.2}/s (~${:.2}/5s)", s * 5.0)
@@ -528,6 +534,7 @@ pub fn fetch_live_openrouter_models(api_key: &str, force: bool) -> Vec<CatalogMo
                     .unwrap_or_else(|| "Live model from OpenRouter catalog.".to_string()),
                 recommended: false,
                 live: true,
+                price_is_a_guess: !price.is_some_and(|usd| usd > 0.0),
             });
         }
     }
@@ -651,5 +658,6 @@ pub fn lookup_or_synthesize(model_ref: &ModelRef, kind: MediaKind) -> CatalogMod
         notes: "Custom model specified by user or agent.".to_string(),
         recommended: false,
         live: false,
+        price_is_a_guess: !included,
     }
 }

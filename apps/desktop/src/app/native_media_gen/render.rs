@@ -315,18 +315,23 @@ impl MediaGenPage {
             GenKind::Audio => self.default_audio_secondary.as_deref(),
         };
         let hint_text = if kind == GenKind::Video {
-            "Pick a video model (OpenRouter, fal.ai, Google AI Studio — prices shown for selected duration & resolution):".to_string()
+            "Pick a video model. The prices are for this length and size:".to_string()
         } else if let Some(ref def) = active_default {
-            match active_secondary {
-                Some(sec) => format!(
-                    "Main: {def} · Secondary fallback: {sec} (or pick another / type custom below):"
-                ),
-                None => format!(
-                    "Main: {def} (pick another or type custom below; set a secondary fallback in Settings > Media Gen):"
-                ),
+            let name = |spec: &str| {
+                self.models_for_active_kind()
+                    .into_iter()
+                    .find(|model| model.spec == spec)
+                    .map_or_else(|| spec.to_string(), |model| model.label.clone())
+            };
+            let def = name(def);
+            match active_secondary.map(name) {
+                Some(sec) => {
+                    format!("{def} makes it, and {sec} if that fails. Or pick another one:")
+                }
+                None => format!("{def} makes it. Or pick another one:"),
             }
         } else {
-            "No default saved yet — pick a model below or type any provider:model:".to_string()
+            "Pick a model, or type one as provider:model:".to_string()
         };
 
         v_flex()
@@ -697,7 +702,7 @@ impl MediaGenPage {
                     .child(format!("Cost: {}", item.cost_text()))
                     .child(format!("Origin computer: {}", item.origin_computer))
                     .when_some(item.fallback_from.clone(), |el, fb| {
-                        el.child(format!("Fallback from: {fb}"))
+                        el.child(format!("The first model couldn't make it: {fb}"))
                     })
                     .when_some(item.error.clone(), |el, err| {
                         el.child(

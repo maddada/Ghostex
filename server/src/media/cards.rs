@@ -1,11 +1,13 @@
 //! Interactive Media Gen chat cards (`mediacard:<id>`):
-//! 1. First-use / unset default model picker (Main + Secondary fallback, with custom text input).
-//! 2. Video model picker showing options across OpenRouter, fal.ai & Google AI Studio with prices.
-//! 3. Paid spend-cap confirmation card (Approve once / Switch to cheaper / Cancel).
+//! 1. First use: which model comes first and which one if that fails, with room to type another.
+//! 2. Which video model, with the price of each for this video.
+//! 3. A picture, video or sound above the user's limits: make it, a cheaper model, or cancel.
+//! 4. The first model failed and the second one is above the limits: use it, or cancel.
 //!
 //! Reuses `SessionChatInteractivePrompt::Question`, so Desktop, Web, and all existing phones
 //! (11.2.1+) render and answer these cards with zero new card types. Answering is intercepted in
 //! `server/src/session_chat_send/answer_http.rs` and never types into the agent's terminal.
+//! Autopilot leaves them all to the user: they spend money.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -22,7 +24,8 @@ use crate::session_chat_interactive::{
 };
 use crate::storage::open_gxserver_database;
 
-use super::types::{CatalogModel, MediaKind, MediaProviderId, ModelRef};
+use super::second_model::Limits;
+use super::types::{about_dollars, dollars, CatalogModel, MediaKind, MediaProviderId, ModelRef};
 
 pub(crate) const CARD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const RESHOW_EVERY: Duration = Duration::from_secs(10);
@@ -352,20 +355,20 @@ pub(crate) struct DefaultPickOutcome {
 }
 
 /// Shows an interactive 2-question card letting the user pick Main + Secondary (fallback) models
-/// (or type what they want!) when no default is configured yet. `what` is what gets made; without
-/// `saved` the usual model stays as it is and the pick counts once.
+/// (or type what they want!) when no default is configured yet. `what` is "a picture" or "music";
+/// without `remember` the usual model stays the usual one.
 pub(crate) async fn ask_default_models(
     state: &Arc<AppState>,
     project_id: &str,
     session_id: &str,
     what: &str,
-    saved: bool,
+    remember: bool,
     options: &[CatalogModel],
 ) -> Result<DefaultPickOutcome, String> {
     let capped: Vec<CatalogModel> = options.iter().take(6).cloned().collect();
     if capped.is_empty() {
         return Err(format!(
-            "No providers are ready for {what} yet. Open Settings > Media Gen to add an API key or enable Antigravity/Codex."
+            "Nothing is set up for {what} yet. The user can sign in to Codex or Antigravity, or add a key, in Settings > Media Gen."
         ));
     }
 
@@ -385,13 +388,13 @@ pub(crate) async fn ask_default_models(
         .iter()
         .map(|m| SessionChatQuestionOption {
             label: m.label.clone(),
-            description: Some(format!("Fallback if main fails · {}", m.price_label)),
+            description: Some(m.price_label.clone()),
             preview: None,
         })
         .collect();
     secondary_opts.push(SessionChatQuestionOption {
-        label: "None (no automatic fallback)".to_string(),
-        description: Some("Stop and show the error if the main model fails.".to_string()),
+        label: "None".to_string(),
+        description: Some("Stop when the first one can't make it.".to_string()),
         preview: None,
     });
 
@@ -408,14 +411,16 @@ pub(crate) async fn ask_default_models(
 
     let questions = vec![
         SessionChatQuestion {
-            question: if saved {
+            question: if remember {
                 format!(
-                    "Pick your main {what} model (saved as your default on the main computer — or type any provider:model you want)"
+                    "Which model should make {what}? Ghostex remembers it. You can also type a provider:model."
                 )
             } else {
-                format!("Your usual model can't make {what}. Which one should make it this time?")
+                format!(
+                    "The model you picked can't make {what}. Which one should make it this time? You can also type a provider:model."
+                )
             },
-            header: Some(format!("Main {what} model")),
+            header: Some("First".to_string()),
             multi_select: false,
             allow_custom: Some(true),
             tool_name: Some(CARD_TOOL_NAME.to_string()),
@@ -424,10 +429,8 @@ pub(crate) async fn ask_default_models(
             options: primary_opts,
         },
         SessionChatQuestion {
-            question: format!(
-                "Pick a secondary fallback {what} model if the main one fails (or type another model)"
-            ),
-            header: Some("Secondary fallback".to_string()),
+            question: "And if that one fails?".to_string(),
+            header: Some("If that fails".to_string()),
             multi_select: false,
             allow_custom: Some(true),
             tool_name: Some(CARD_TOOL_NAME.to_string()),
@@ -481,7 +484,7 @@ pub(crate) async fn ask_video_model(
     let capped: Vec<CatalogModel> = options.iter().take(7).cloned().collect();
     if capped.is_empty() {
         return Err(
-            "No video providers are configured yet. Add an OpenRouter, fal.ai, or Google AI Studio API key in Settings > Media Gen."
+            "Nothing is set up for video yet. The user can add an OpenRouter, fal.ai or Google AI Studio key in Settings > Media Gen."
                 .to_string(),
         );
     }
@@ -492,12 +495,12 @@ pub(crate) async fn ask_video_model(
         .map(|m| {
             let est = m.estimate_cost_usd(MediaKind::Video, Some(duration_secs), Some(resolution));
             let cap_warn = if today_spend + est > daily_cap {
-                format!(" · exceeds ${daily_cap:.2} daily cap")
+                format!(" · over your {} a day", dollars(daily_cap))
             } else {
                 String::new()
             };
             SessionChatQuestionOption {
-                label: format!("{} · ~${est:.2}", m.label),
+                label: format!("{} · {}", m.label, about_dollars(est)),
                 description: Some(format!(
                     "{} ({duration_secs}s {resolution}) · {}{cap_warn}",
                     m.quality_tier, m.notes
@@ -507,8 +510,8 @@ pub(crate) async fn ask_video_model(
         })
         .collect();
     model_opts.push(SessionChatQuestionOption {
-        label: "Cancel video generation".to_string(),
-        description: Some("Do not spend money or generate this clip.".to_string()),
+        label: "Cancel".to_string(),
+        description: Some("No video is made and nothing is spent.".to_string()),
         preview: None,
     });
 
@@ -516,9 +519,11 @@ pub(crate) async fn ask_video_model(
     let questions = vec![
         SessionChatQuestion {
             question: format!(
-                "Choose a video model for \"{prompt_snippet}\" ({duration_secs}s, {resolution}; today's spend ${today_spend:.2}/${daily_cap:.2}) — or type any provider:model"
+                "Which model should make this video? \"{prompt_snippet}\" ({duration_secs} s, {resolution}). You have spent {} of {} today. You can also type a provider:model.",
+                dollars(today_spend),
+                dollars(daily_cap)
             ),
-            header: Some("Video model & price".to_string()),
+            header: Some("Video model".to_string()),
             multi_select: false,
             allow_custom: Some(true),
             tool_name: Some(CARD_TOOL_NAME.to_string()),
@@ -527,8 +532,8 @@ pub(crate) async fn ask_video_model(
             options: model_opts,
         },
         SessionChatQuestion {
-            question: "Use this pick just once, or save it as your default video model?".to_string(),
-            header: Some("Default behavior".to_string()),
+            question: "Use this model for the next videos too?".to_string(),
+            header: Some("Next time".to_string()),
             multi_select: false,
             allow_custom: Some(false),
             tool_name: Some(CARD_TOOL_NAME.to_string()),
@@ -536,13 +541,13 @@ pub(crate) async fn ask_video_model(
             preview_layout: false,
             options: vec![
                 SessionChatQuestionOption {
-                    label: "Ask me each time (recommended)".to_string(),
-                    description: Some("Video prices and quality vary widely, so show options every time.".to_string()),
+                    label: "Ask me each time".to_string(),
+                    description: Some("Videos differ a lot in price and quality.".to_string()),
                     preview: None,
                 },
                 SessionChatQuestionOption {
-                    label: "Save as my main video model".to_string(),
-                    description: Some("Save this model as default on the main computer and skip asking next time.".to_string()),
+                    label: "Use it from now on".to_string(),
+                    description: Some("You can change it in Settings > Media Gen.".to_string()),
                     preview: None,
                 },
             ],
@@ -580,61 +585,53 @@ pub(crate) enum SpendDecision {
     Cancel,
 }
 
-/// Shows a paid spend-cap confirmation card when a single call exceeds `confirmAboveUsd` or
-/// would exceed `dailyCapUsd`.
+/// Asks before a picture, video or sound that is above the user's limits, and offers a cheaper model.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn ask_spend_approval(
     state: &Arc<AppState>,
     project_id: &str,
     session_id: &str,
-    what: &str,
+    kind: MediaKind,
     model: &CatalogModel,
     est_cost: f64,
-    today_spend: f64,
-    daily_cap: f64,
+    limits: &Limits,
     prompt: &str,
     cheaper: Option<(&CatalogModel, f64)>,
 ) -> Result<SpendDecision, String> {
     let prompt_snippet: String = prompt.chars().take(90).collect();
-    let over_daily = today_spend + est_cost > daily_cap;
-    let reason = if over_daily {
-        format!(
-            "This {what} call is estimated at ~${est_cost:.2}, which passes your ${daily_cap:.2} daily cap (today's spend: ${today_spend:.2})."
-        )
-    } else {
-        format!(
-            "This {what} call is estimated at ~${est_cost:.2} (today's spend: ${today_spend:.2} of ${daily_cap:.2} daily cap)."
-        )
-    };
-
     let mut options = vec![SessionChatQuestionOption {
-        label: format!("Approve once (~${est_cost:.2})"),
-        description: Some(format!("Run {} for \"{prompt_snippet}\"", model.label)),
+        label: format!("Make It for {}", about_dollars(est_cost)),
+        description: Some(format!("{}: \"{prompt_snippet}\"", model.maker())),
         preview: None,
     }];
     let switch_index = if let Some((alt, alt_cost)) = cheaper {
         options.push(SessionChatQuestionOption {
             label: if alt.included_in_plan {
-                format!("Use {} (Included)", alt.label)
+                format!("Use {}", alt.maker())
             } else {
-                format!("Use {} (~${alt_cost:.2})", alt.label)
+                format!("Use {} for {}", alt.maker(), about_dollars(alt_cost))
             },
-            description: Some(alt.price_label.clone()),
+            description: Some(if alt.included_in_plan {
+                "In your plan, costs nothing extra.".to_string()
+            } else {
+                alt.quality_tier.clone()
+            }),
             preview: None,
         });
         Some(1usize)
     } else {
         None
     };
-    options.push(SessionChatQuestionOption {
-        label: "Cancel".to_string(),
-        description: Some("Stop without spending money.".to_string()),
-        preview: None,
-    });
+    options.push(cancel_option(kind));
 
     let questions = vec![SessionChatQuestion {
-        question: format!("Approve paid Media Gen? {reason}"),
-        header: Some("Paid Media Gen".to_string()),
+        question: format!(
+            "Make this {} for {}? {}",
+            kind.noun(),
+            about_dollars(est_cost),
+            limits.reason(est_cost)
+        ),
+        header: Some("Media Gen".to_string()),
         multi_select: false,
         allow_custom: Some(false),
         tool_name: Some(CARD_TOOL_NAME.to_string()),
@@ -660,8 +657,69 @@ pub(crate) async fn ask_spend_approval(
                 _ => Ok(SpendDecision::Cancel),
             }
         }
-        CardReply::Cancelled | CardReply::Expired | CardReply::Restarting => {
-            Ok(SpendDecision::Cancel)
-        }
+        CardReply::Cancelled | CardReply::Expired | CardReply::Restarting => Err(format!(
+            "The user didn't answer whether {} may make this {} for {}, so nothing was made and nothing was spent.",
+            model.maker(),
+            kind.noun(),
+            about_dollars(est_cost)
+        )),
+    }
+}
+
+fn cancel_option(kind: MediaKind) -> SessionChatQuestionOption {
+    SessionChatQuestionOption {
+        label: "Cancel".to_string(),
+        description: Some(format!("No {} is made and nothing is spent.", kind.noun())),
+        preview: None,
+    }
+}
+
+/// The first model couldn't make it and the second one is above the user's limits. Only their
+/// "Use It" is a yes: no answer, or a restart, spends nothing.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn ask_second_model(
+    state: &Arc<AppState>,
+    project_id: &str,
+    session_id: &str,
+    kind: MediaKind,
+    failed: &str,
+    second: &CatalogModel,
+    cost: f64,
+    limits: &Limits,
+) -> Result<bool, String> {
+    let questions = vec![SessionChatQuestion {
+        question: format!("{failed} couldn't make it. {}", limits.offer(second, cost)),
+        header: Some("Media Gen".to_string()),
+        multi_select: false,
+        allow_custom: Some(false),
+        tool_name: Some(CARD_TOOL_NAME.to_string()),
+        recommended: Some(0),
+        preview_layout: false,
+        options: vec![
+            SessionChatQuestionOption {
+                label: if second.price_is_a_guess {
+                    "Use It".to_string()
+                } else {
+                    format!("Use It for {}", about_dollars(cost))
+                },
+                description: Some(second.maker()),
+                preview: None,
+            },
+            SessionChatQuestionOption {
+                label: "Cancel".to_string(),
+                description: Some(format!("No {} is made.", kind.noun())),
+                preview: None,
+            },
+        ],
+    }];
+    match ask_questions(state, project_id, session_id, questions).await {
+        CardReply::Answered(selections) => Ok(selections
+            .first()
+            .and_then(|s| s.indices.first().copied())
+            == Some(0)),
+        CardReply::Cancelled | CardReply::Expired | CardReply::Restarting => Err(format!(
+            "{failed} couldn't make it, and the user didn't answer whether {} may, so it wasn't used.",
+            second.maker()
+        )),
     }
 }

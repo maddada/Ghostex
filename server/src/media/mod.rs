@@ -13,12 +13,14 @@ pub(crate) mod keys;
 pub(crate) mod main_computer;
 pub(crate) mod providers;
 pub(crate) mod runner;
+mod second_model;
 pub(crate) mod sound;
 pub(crate) mod store;
 pub(crate) mod types;
 
 pub(crate) use cards::{
-    answer_from_chat as answer_media_card_from_chat, waiting_card as waiting_media_card,
+    answer_from_chat as answer_media_card_from_chat, is_media_card,
+    waiting_card as waiting_media_card,
 };
 pub(crate) use http::{
     handle_media_http, is_media_endpoint, serve_media_file, DELETE_MEDIA_ITEM_ENDPOINT,
@@ -33,3 +35,4 @@ pub(crate) use keys::set_up;
 pub(crate) use main_computer::{
     remember_state, MEDIA_REMOTE_ENDPOINT, SET_MEDIA_MAIN_COMPUTER_ENDPOINT,
 };
+pub use types::dollars;
