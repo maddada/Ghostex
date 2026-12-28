@@ -674,7 +674,14 @@ pub fn pin_flow_on_saved_rail_pins(
 pub fn pin_all_panes_on_saved_rail_pins(
     settings: &mut serde_json::Map<String, serde_json::Value>,
 ) -> bool {
-    // Builds of 2026-12-28 pinned it above Flow; their rails get this step once more.
+    pin_first_and_keep(settings, "allPanes", Some("flow"))
+}
+
+/// For a rail that got All panes from a build of 2026-12-28, which put it above Flow: moves it under
+/// Flow where it stands right above, and never pins it again.
+pub fn move_all_panes_under_flow_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
     let mut moved = false;
     for key in ["sidebarRailPins", "sidebarRailKept"] {
         let Some(serde_json::Value::Array(keys)) = settings.get_mut(key) else {
@@ -688,7 +695,7 @@ pub fn pin_all_panes_on_saved_rail_pins(
             moved = true;
         }
     }
-    pin_first_and_keep(settings, "allPanes", Some("flow")) || moved
+    moved
 }
 
 /// Pins `item` first, or right under `below` where that is pinned.
