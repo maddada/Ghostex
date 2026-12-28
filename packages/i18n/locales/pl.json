@@ -10201,5 +10201,8 @@
  "Minimize window": "Minimalizuj okno",
  "Restore window": "Przywróć okno",
  "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "Gdy widać panel, X w rogu okna pyta, czy chodzi o okno, czy tylko o panel. Alt+F4 i pasek zadań zamykają okno od razu.",
- "Your chats keep running, and the panes are back when you open Ghostex again.": "Czaty działają dalej, a panele wrócą, gdy ponownie otworzysz Ghostex."
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "Czaty działają dalej, a panele wrócą, gdy ponownie otworzysz Ghostex.",
+ "Pop-ups": "Komunikaty",
+ "Pop-ups stay for": "Komunikaty widoczne przez",
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "Ile sekund komunikat pozostaje widoczny, zanim zniknie, od 1 do 60. Zostaje dłużej, gdy wskazujesz go kursorem. Komunikaty z przyciskiem Cofnij zachowują własny czas."
 }

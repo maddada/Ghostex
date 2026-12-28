@@ -10204,5 +10204,8 @@
  "Minimize window": "ウィンドウを最小化",
  "Restore window": "ウィンドウを元に戻す",
  "With a pane in view, the X in the window's corner asks if you mean the window or only the pane. Alt+F4 and the taskbar close the window at once.": "ペインが表示されているときは、ウィンドウの角の X を押すと、ウィンドウとペインのどちらを閉じるのか確認します。Alt+F4 とタスクバーはウィンドウをすぐに閉じます。",
- "Your chats keep running, and the panes are back when you open Ghostex again.": "チャットは動き続け、次に Ghostex を開くとペインも元に戻ります。"
+ "Your chats keep running, and the panes are back when you open Ghostex again.": "チャットは動き続け、次に Ghostex を開くとペインも元に戻ります。",
+ "Pop-ups": "ポップアップ",
+ "Pop-ups stay for": "ポップアップの表示時間",
+ "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.": "ポップアップメッセージが消えるまでの秒数（1〜60）。ポインタを合わせている間は消えません。「元に戻す」付きのポップアップは独自の時間のままです。"
 }

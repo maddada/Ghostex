@@ -10456,6 +10456,24 @@
       "agentWritable": false
     },
     {
+      "key": "popUpSeconds",
+      "title": "Pop-ups stay for",
+      "subtitle": "How many seconds a pop-up message stays before it goes away, from 1 to 60. It stays longer while you point at it. Pop-ups with Undo keep their own time.",
+      "tab": "theme",
+      "tabTitle": "Themes",
+      "group": "appearance",
+      "groupTitle": "Interface",
+      "section": "theming",
+      "sectionTitle": "Themes",
+      "type": "number",
+      "default": 8,
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "customSidebarTitlebarBackgroundDarknessPercent",
       "title": "Custom dark mode depth (set by Colourfulness)",
       "subtitle": "How deep the custom dark mode colour is. Colourfulness sets it whenever it moves; it has no control of its own.",
@@ -19660,7 +19678,7 @@
     {
       "id": "openBrowserPane",
       "title": "Open Browser Pane",
-      "description": "Open a browser tab beside the focused tab.",
+      "description": "Open a browser tab beside the focused tab. In Ghostex Flow it adds an empty tab where the pane has a +, and opens a web page in a new pane beside a chat.",
       "defaultKey": "cmd+t",
       "retiredDefaultKeys": [
         "ctrl+shift+b",
