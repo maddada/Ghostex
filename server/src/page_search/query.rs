@@ -101,7 +101,8 @@ pub(super) fn search(
     query: &Query,
 ) -> rusqlite::Result<Value> {
     // One state of the index for the whole answer: its pages are written anew at any time.
-    let index = &*index.unchecked_transaction()?;
+    let read = index.unchecked_transaction()?;
+    let index: &Connection = &read;
     let terms = folded_terms(&query.text);
     let mut corrected = Map::new();
     let mut wanted: Vec<Sought> = Vec::with_capacity(terms.len());
