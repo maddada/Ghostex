@@ -431,15 +431,7 @@ impl GhostexGpuiApp {
             } else {
                 let update_result = handle.update(cx, |_host, modal_window, cx| {
                     modal_window.resize(window_size);
-                    modal_window.set_window_title(
-                        if cfg!(any(target_os = "windows", target_os = "linux"))
-                            || modal.has_titlebar()
-                        {
-                            &window_title
-                        } else {
-                            ""
-                        },
-                    );
+                    modal_window.set_window_title(&window_title);
                     crate::app::window_activation::activate_window_if_frontmost(
                         modal_window,
                         cx,
@@ -512,13 +504,7 @@ impl GhostexGpuiApp {
                         modal_window,
                         window_border,
                     );
-                    modal_window.set_window_title(
-                        if cfg!(any(target_os = "windows", target_os = "linux")) {
-                            &window_title
-                        } else {
-                            ""
-                        },
-                    );
+                    modal_window.set_window_title(&window_title);
                 }
                 crate::app::window_activation::activate_window_if_frontmost(
                     modal_window,
