@@ -183,6 +183,10 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     pub(super) model_effort: Option<String>,
     /// Keeps the source window's tooltips hidden while the menu is up (`Root::suppress_tooltips`).
     tooltips: Option<gpui::TooltipSuppression>,
+    /// Keeps the text selected in the source window's focused box highlighted while the menu is up.
+    ///
+    /// CDXC:SessionChat 2026-12-28 WHY: User: "when i select text in the chat box in ghostex and then right click the selection looks like its gone". The menu is a window of its own and takes the keyboard, and a text box paints no selection in a window that isn't active. The selection itself was never lost.
+    selection_highlight: Option<gpui_base::SelectionHighlightHold>,
     /// The working-row pill this menu belongs to (`chat_pills.rs`), told when the menu goes away.
     pill: Option<&'static str>,
     /// Whether the text box may still be getting the user's typing; see [`typing_belongs_to_message`].
@@ -396,6 +400,7 @@ impl ChatOptionMenu {
         }
         self.closed = true;
         self.tooltips = None;
+        self.selection_highlight = None;
         let restore_focus = restore_focus && !command.as_ref().is_some_and(row_opens_key_window);
         let windows = std::mem::take(&mut self.windows);
         let source = self.source;
@@ -409,6 +414,9 @@ impl ChatOptionMenu {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
             let _ = source.update(cx, |_, window, cx| {
+                // The window may stay inactive (a click into another app), which draws nothing by
+                // itself, and its box shows no selection then.
+                window.refresh();
                 if restore_focus {
                     crate::app::window_activation::activate_window_if_allowed(
                         window,
@@ -1535,6 +1543,8 @@ impl NativeChatView {
             message_started: !self.draft.trim().is_empty(),
         };
         let tooltips = Some(Root::suppress_tooltips(window, cx));
+        let selection_highlight =
+            Some(gpui_base::GlobalState::hold_selection_highlight(window, cx));
         let owner = crate::app::window::popup_frame::PopupOwner::of(window, cx);
         let menu = cx.new(|_| ChatOptionMenu {
             chat,
@@ -1559,6 +1569,7 @@ impl NativeChatView {
             outside_pane,
             model_effort: None,
             tooltips,
+            selection_highlight,
             pill: None,
             typing,
             side,
