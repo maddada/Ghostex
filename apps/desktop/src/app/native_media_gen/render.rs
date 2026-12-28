@@ -247,7 +247,9 @@ impl MediaGenPage {
                 is_picked,
                 move |this, _, cx| {
                     this.selected_model = Some(spec_for_click.clone());
-                    this.banner = None;
+                    if !this.generating {
+                        this.banner = None;
+                    }
                     cx.notify();
                 },
                 cx,
